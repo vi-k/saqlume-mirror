@@ -202,7 +202,16 @@ class ImageFileViewState extends State<ImageFileView> {
               event.path == widget.path || event.destination == widget.path,
         )
         .listen((_) => _changed(), onError: (Object _, StackTrace _) {});
-    unawaited(_read());
+    // Read once the watch hears: a change between a read and the watch's
+    // first look is told by no event when macOS loses it, nor by the look,
+    // for a file gone or a link led elsewhere (codex review of task 210,
+    // round 3).
+    final watching = _watch;
+    unawaited(
+      watcher.ready(folder).then((_) {
+        if (mounted && identical(_watch, watching)) return _read();
+      }),
+    );
   }
 
   void _stop() {

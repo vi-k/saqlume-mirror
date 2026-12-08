@@ -6314,6 +6314,32 @@ void main() {
       expect(_key('tracker-tab-stage-return'), findsOneWidget);
     });
 
+    testWidgets('at a gate, a quiet line under the buttons says the '
+        'owner may write the word instead (task 170)', (tester) async {
+      await pumpStaged(tester, item: staged(stage: 'design'));
+      final words = lookupAppLocalizations(const Locale('en'));
+      final byWord = _key('tracker-tab-stage-accept-by-word');
+      expect(
+        find.descendant(
+          of: byWord,
+          matching: find.text(words.trackerStageAcceptByWord),
+        ),
+        findsOneWidget,
+      );
+      final button = _key('tracker-tab-stage-accept-stage');
+      expect(tester.getTopLeft(byWord).dx, tester.getTopLeft(button).dx);
+      expect(
+        tester.getTopLeft(byWord).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(button).dy),
+      );
+      // The words before the buttons stay on their line.
+      final waits = find.descendant(
+        of: _key('tracker-tab-stage-line'),
+        matching: find.text(words.trackerStageWaits('Design')),
+      );
+      expect(tester.getTopLeft(waits).dy, tester.getTopLeft(button).dy);
+    });
+
     testWidgets('the tab offers the buttons the card does, carrying the '
         'stage and the wait of the task it shows', (tester) async {
       await pumpStaged(tester);
@@ -6323,6 +6349,8 @@ void main() {
         _list(revision: 2, items: [staged()], workflow: workflow),
       );
       expect(_key('tracker-tab-stage-accept'), findsNothing);
+      // Build is no gate: the helper reads no words there (task 170).
+      expect(_key('tracker-tab-stage-accept-by-word'), findsNothing);
       await tester.tap(_key('tracker-tab-stage-accept-stage'));
       await tester.runAsync(pumpEventQueue);
       await tester.pumpAndSettle();

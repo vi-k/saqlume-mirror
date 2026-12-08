@@ -10,6 +10,7 @@ import '../core/model/agent_session.dart';
 import '../launch/new_session_rules.dart';
 import '../tracker/tracker_book.dart';
 import '../tracker/tracker_model.dart';
+import '../tracker/tracker_search.dart' show trackerArchiveMoment;
 import '../tracker/tracker_task_view.dart' show trackerTabItem;
 import 'centre.dart';
 import 'window_controller.dart';
@@ -366,6 +367,107 @@ int? trackerEpicOf(TrackerBook? book, String path) {
     },
     unsure: unsure,
   );
+}
+
+/// A task a session held when it closed (task 182): its [project] and
+/// [number], its [type], whether it is [done] or dropped, its [title] and
+/// when it [closed]; [row], its row of the archive, or null for a task
+/// closed and not archived yet, whose live [folder] (absolute) it has.
+typedef TrackerClosedTask = ({
+  String project,
+  int number,
+  TrackerTaskType? type,
+  bool done,
+  String title,
+  String? closed,
+  TrackerArchiveRow? row,
+  String? folder,
+});
+
+/// The tasks the session that [holds] a holder held before and holds no
+/// longer (task 182). [closed], the tasks it held when they closed, done
+/// or dropped: the rows of each list's archive ([archive]) and the tasks
+/// of [lists] closed and not archived yet, by their holder at the close,
+/// the earliest closed first (an undated one last), then by number. A task
+/// it let go of and another session closed is not among them: «Задачу,
+/// которую сессия отпустила, а закрыла другая, не показывать» (the owner's
+/// task 182). [letGo], the live tasks and epics it let go of and does not
+/// hold again, by number: their folders are where a file it named alone
+/// may lie.
+({
+  List<TrackerClosedTask> closed,
+  List<({String project, TrackerItem item})> letGo,
+})
+trackerTasksHeldBefore({
+  required Iterable<TrackerList> lists,
+  required TrackerArchiveRows? Function(String project) archive,
+  required bool Function(String holder) holds,
+}) {
+  // A holder is asked of once: a session closes many tasks.
+  final asked = <String, bool>{};
+  bool mine(String? holder) =>
+      holder != null && (asked[holder] ??= holds(holder));
+  final closed = <TrackerClosedTask>[];
+  final letGo = <({String project, TrackerItem item})>[];
+  for (final list in lists) {
+    final project = list.project;
+    final live = <int>{};
+    for (final item in list.items) {
+      live.add(item.number);
+      if (item.isRelease || item.duplicate) continue;
+      final status = item.status;
+      final shut =
+          status == TrackerStatus.done || status == TrackerStatus.dropped;
+      if (shut) {
+        if (!item.isEpic && mine(item.heldBy)) {
+          closed.add((
+            project: project,
+            number: item.number,
+            type: item.type,
+            done: status == TrackerStatus.done,
+            title: item.title,
+            closed: item.closed,
+            row: null,
+            folder: '$project/.tracker/${item.folder}',
+          ));
+        }
+      } else if (!mine(item.session) && item.heldBefore.any(mine)) {
+        letGo.add((project: project, item: item));
+      }
+    }
+    for (final row in archive(project)?.rows ?? const <TrackerArchiveRow>[]) {
+      if (live.contains(row.number)) continue;
+      // None for an epic's row and a release's.
+      final status = row.status;
+      if (status == null || !mine(row.heldBy)) continue;
+      closed.add((
+        project: project,
+        number: row.number,
+        type: row.type,
+        done: status == TrackerStatus.done,
+        title: row.title,
+        closed: row.closed,
+        row: row,
+        folder: null,
+      ));
+    }
+  }
+  // The helper's stamps of a close, ISO 8601 with their offset.
+  final moments = {
+    for (final task in closed) task: trackerArchiveMoment(task.closed),
+  };
+  closed.sort((a, b) {
+    final (at, bt) = (moments[a], moments[b]);
+    if (at != null && bt != null && at != bt) return at.compareTo(bt);
+    if ((at == null) != (bt == null)) return at == null ? 1 : -1;
+    final byNumber = a.number.compareTo(b.number);
+    return byNumber != 0 ? byNumber : a.project.compareTo(b.project);
+  });
+  letGo.sort((a, b) {
+    final byNumber = a.item.number.compareTo(b.item.number);
+    return byNumber != 0 ? byNumber : a.project.compareTo(b.project);
+  });
+  return (closed: closed, letGo: letGo);
 }
 
 int _epicsFirst(

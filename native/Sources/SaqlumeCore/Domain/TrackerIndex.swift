@@ -83,6 +83,13 @@ struct TrackerItem: Equatable, Sendable, Codable {
     /// A task's counts on the stage with limits it stands on or stopped at
     /// (task 72); nil when it has none, which the wire leaves out.
     var limits: TrackerItemLimits? = nil
+    /// The session that held a closed item when it closed
+    /// (`TrackerDocument.heldBy`, task 182): its archive row keeps it. On
+    /// the wire too, left out while nil.
+    var heldBy: String? = nil
+    /// The sessions that held the item and let go of it
+    /// (`TrackerDocument.heldBefore`, task 182).
+    var heldBefore: [String] = []
 
     /// A new field of the item goes here too, or it is lost from the wire.
     private enum CodingKeys: String, CodingKey {
@@ -90,6 +97,7 @@ struct TrackerItem: Equatable, Sendable, Codable {
         case images, headerBroken, duplicate, session, mode, tags, type
         case stage, entered, skipped, accepted, heard, atGate, marked, waitSince
         case isRelease, release, next, foundIn, waits, woke, offers, stamp, limits
+        case heldBy, heldBefore
     }
 
     /// The numbers of the offers that wait for the owner's decision.

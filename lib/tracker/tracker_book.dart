@@ -205,6 +205,40 @@ final class TrackerBook extends ChangeNotifier {
   TrackerArchiveRow? archived(String project, int number) =>
       _archives[_keyOf(project)]?.row(number);
 
+  /// The folder, absolute, of the snapshot of archived [row] of [project],
+  /// where the helper lays its files out to read; null until the helper
+  /// said it, and for a snapshot the history lost or a refusal. The first
+  /// call asks the helper ([archivedTask]) and tells the listeners once it
+  /// answers: a Conversation reads a file named alone in the folders of
+  /// the tasks its session held before too, the ones it closed among them
+  /// (task 182).
+  String? archivedFolder(String project, TrackerArchiveRow row) {
+    final key = (_keyOf(project), row.number, row.commit);
+    if (_snapshotFolders.containsKey(key)) return _snapshotFolders[key];
+    _snapshotFolders[key] = null;
+    // Asked after the build that called this: a summary asks while it is
+    // built, and the request tells the controller's listeners.
+    scheduleMicrotask(() {
+      if (_disposed) return;
+      unawaited(
+        archivedTask(project, row.number).then(
+          (task) {
+            if (_disposed || task.lost || task.folder.isEmpty) return;
+            _snapshotFolders[key] = task.folder;
+            _notify();
+          },
+          // Asked once: a refusal stays the answer for this run.
+          onError: (Object _) {},
+        ),
+      );
+    });
+    return null;
+  }
+
+  /// The folders [archivedFolder] was told, by project, number and the
+  /// row's commit; null while asked or for none.
+  final Map<(String, int, String), String?> _snapshotFolders = {};
+
   /// Why the last reading of [project] failed, or else why a change no
   /// view was there to hear was refused ([noteRefusal]); null when neither.
   String? problem(String project) {

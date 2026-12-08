@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
@@ -176,6 +177,32 @@ void main() {
     );
     expect(await press(LogicalKeyboardKey.arrowUp, meta: true), 0);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  // The review of task 225: the words' right edge was taken one cell after
+  // the last's column where no character follows it on the line, half of
+  // a wide one left out.
+  testWidgets('words ending in a wide character at the end of their line '
+      'take both its cells', (tester) async {
+    const text = 'hay 漢';
+    await show(tester, text);
+    final render = mdGridUnder(tester, grid);
+    final at = text.indexOf('漢');
+    final place = render.mdLayout!.placeOf(at)!;
+    final line = render.mdLayout!.line(place.line);
+    expect(place.unit, line.text.length - 1, reason: 'last on its line');
+    final cell = render.cellSize;
+    final across = tester
+        .state<MdGridViewState>(grid)
+        .wordsAcross(
+          render.localToGlobal(Offset(0, (place.line + 0.5) * cell.height)),
+          at,
+          at + 1,
+        )!;
+    final left = render.localToGlobal(Offset(render.left, 0)).dx;
+    final column = line.columns[place.unit];
+    expect(across.left, left + column * cell.width);
+    expect(across.right, left + (column + 2) * cell.width);
+  });
 
   testWidgets('a wide table scrolls sideways alone', (tester) async {
     final header = [for (var i = 0; i < 30; i++) 'c$i'];
@@ -1980,6 +2007,168 @@ void main() {
       await cmdTap(tester, at(tester, 4, 3.5));
       expect(journal, ['cmd-click: no link']);
       expect(tabbed, isEmpty);
+    }, variant: macOS);
+
+    /// [fileLinks] that look for a name in the project, held while [gate]
+    /// gives one to wait for; `md_view.dart` in two folders of it, and
+    /// `docs/b.md` and `docs/one.md`.
+    void findsInProject({Future<void>? Function()? gate}) {
+      Directory('$dir/.git').createSync();
+      for (final path in [
+        'docs/b.md',
+        'docs/one.md',
+        'lib/md_view.dart',
+        'test/md_view.dart',
+      ]) {
+        File('$dir/$path').createSync(recursive: true);
+      }
+      fileLinks =
+          ConsoleLinks(
+              opener: _Opener(opened),
+              home: dir,
+              hostNames: const {},
+              note: (_) {},
+              beep: () {},
+              find: (root, tail) async {
+                await gate?.call();
+                return findInProjectNow(root, tail);
+              },
+            )
+            ..tab = (path, {line}) {
+              tabbed.add(path);
+              return true;
+            };
+    }
+
+    Future<void> rightAt(WidgetTester tester, Offset where) async {
+      await tester.tapAt(
+        where,
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryButton,
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    // The right button's menu and the menu of files found stayed open under
+    // Escape: the page had the keys, and Escape let the selection under the
+    // menu go instead (proposal 86/4 of task 86's review).
+    testWidgets('Escape closes a menu over the page before it lets the '
+        'selection go', (tester) async {
+      findsInProject();
+      await showFile(
+        tester,
+        'see [b](docs/b.md) and md_view.dart here\n',
+        fileFolder: dir,
+      );
+      String? focused() => FocusManager.instance.primaryFocus?.debugLabel;
+      Future<void> escape() async {
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+      }
+
+      final drag = await tester.startGesture(
+        at(tester, 0, 0.1),
+        kind: PointerDeviceKind.mouse,
+      );
+      await drag.moveTo(at(tester, 0, 2.9));
+      await drag.up();
+      await tester.pump(const Duration(milliseconds: 500));
+      await rightAt(tester, at(tester, 0, 4.5));
+      expect(find.text('Show in Finder'), findsOneWidget);
+      await escape();
+      expect(find.text('Show in Finder'), findsNothing);
+      expect(mdGridUnder(tester, grid).selection, isNotNull, reason: 'kept');
+      expect(focused(), 'markdown grid');
+      // With no menu, Escape is the page's, as before.
+      await escape();
+      expect(mdGridUnder(tester, grid).selection, isNull);
+
+      // The several files a Command-click found.
+      await cmdTap(tester, at(tester, 0, 12.5));
+      await tester.pumpAndSettle();
+      expect(find.text('lib/md_view.dart'), findsOneWidget);
+      await escape();
+      expect(find.text('lib/md_view.dart'), findsNothing);
+      expect(focused(), 'markdown grid');
+
+      // And those the right button found.
+      await rightAt(tester, at(tester, 0, 12.5));
+      expect(find.text('test/md_view.dart'), findsOneWidget);
+      await escape();
+      expect(find.text('test/md_view.dart'), findsNothing);
+      expect(focused(), 'markdown grid');
+      expect(tabbed, isEmpty);
+      expect(opened, isEmpty);
+    }, variant: macOS);
+
+    // The right button's menu and the menu of files found stood where they
+    // were while the page scrolled under them, over other words; a search
+    // answered after a scroll offered its menu there all the same
+    // (proposal 86/5 of task 86's review).
+    testWidgets('a scroll closes a menu over the page, and a search answered '
+        'after it offers none', (tester) async {
+      Completer<void>? held;
+      findsInProject(gate: () => held?.future);
+      await showFile(
+        tester,
+        'see [b](docs/b.md) and md_view.dart one.md\n\n'
+        '${[for (var i = 0; i < 60; i++) '- line $i'].join('\n')}\n',
+        fileFolder: dir,
+      );
+      Future<void> scroll(double by) async {
+        tester.binding.handlePointerEvent(
+          PointerScrollEvent(
+            position: tester.getCenter(grid),
+            scrollDelta: Offset(0, by),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+
+      await rightAt(tester, at(tester, 0, 4.5));
+      expect(find.text('Show in Finder'), findsOneWidget);
+      await scroll(60);
+      expect(find.text('Show in Finder'), findsNothing);
+      await scroll(-1000);
+
+      await cmdTap(tester, at(tester, 0, 12.5));
+      expect(find.text('lib/md_view.dart'), findsOneWidget);
+      await scroll(60);
+      expect(find.text('lib/md_view.dart'), findsNothing);
+      await scroll(-1000);
+
+      // A search answered after the page scrolled.
+      for (final command in [false, true]) {
+        held = Completer<void>();
+        if (command) {
+          await cmdTap(tester, at(tester, 0, 12.5));
+        } else {
+          await rightAt(tester, at(tester, 0, 12.5));
+        }
+        expect(find.text('lib/md_view.dart'), findsNothing, reason: 'asked');
+        await scroll(60);
+        held.complete();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(
+          find.text('lib/md_view.dart'),
+          findsNothing,
+          reason: command ? 'Command' : 'right',
+        );
+        expect(find.byType(MenuItemButton), findsNothing);
+        await scroll(-1000);
+      }
+
+      // A Command-click's one file found opens all the same: no menu stands
+      // anywhere for it.
+      held = Completer<void>();
+      await cmdTap(tester, at(tester, 0, 24.5));
+      await scroll(60);
+      held.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(tabbed, ['$dir/docs/one.md']);
+      expect(opened, isEmpty);
     }, variant: macOS);
 
     testWidgets('Cmd-click on a link in a header cell opens it', (

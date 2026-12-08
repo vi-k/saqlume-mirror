@@ -135,6 +135,20 @@ MdLayout mdLaidOut(
   return layout;
 }
 
+/// The column right of [line]'s character at [unit]: where the next one
+/// starts, the line's width after its last, as the line is drawn; a wide
+/// character takes two. A match's right edge counted one cell after its
+/// last column left a wide character's second cell out (the review of
+/// task 225).
+int _columnAfter(MdScreenLine line, int unit) {
+  var after = unit + 1;
+  while (after < line.text.length &&
+      line.columns[after] == line.columns[unit]) {
+    after++;
+  }
+  return after < line.text.length ? line.columns[after] : line.width;
+}
+
 /// A markdown text drawn on the console's grid, read only, as
 /// `docs/records/2026-11-10-md-grid-design.md` lays it: every character in
 /// its column, only the lines in view drawn. A table wider than the view
@@ -211,6 +225,7 @@ class MdGridView extends StatefulWidget {
     this.endRoom = 0,
     this.pastEnd = false,
     this.pastEndCover = 0,
+    this.covered,
     this.endHolds = false,
     this.scrollbar = true,
     this.findable = false,
@@ -273,6 +288,15 @@ class MdGridView extends StatefulWidget {
   /// stops under it rather than going under it. History's header: «из-за
   /// этого весь текст уходит» (the owner, 2026-11-26).
   final double pastEndCover;
+
+  /// Where something standing over the text hides it, in points from the
+  /// top left of the text's view, under the find bar while it is open
+  /// ([MdGridViewState.textRectOf]): a match found under it is brought
+  /// into sight as one out of sight is, and so is the match shown in sight
+  /// that it comes over as it moves. History's filters over its page's
+  /// top: a match under them showed «1 из 1» with nothing in sight (the
+  /// review of the owner's task 225).
+  final Rect? covered;
 
   /// Whether the view's bottom, not its top, holds the text where it is
   /// when the view's height changes: the History drawer's page goes with
@@ -569,6 +593,14 @@ class MdGridViewState extends State<MdGridView>
   /// The file or folder of the link the right button went down on, which
   /// its menu offers.
   ConsoleFile? _file;
+
+  /// The name alone the right button went down on, when two or more tasks
+  /// the session holds have a file of it, and each task's file: the menu
+  /// offers a task each, and the file's items under it (proposal 86/3 of
+  /// task 86's review). Before, the menu offered the first task's file
+  /// without a word, as a Command-click opened it before its own menu.
+  ({String text, List<({MdTaskFolder task, ConsoleFile file})> files})?
+  _inTasks;
   var _busy = false;
 
   /// Closes the menu when the window goes to the back.
@@ -800,7 +832,7 @@ class MdGridViewState extends State<MdGridView>
   void _reveal(MdRange range) {
     final grid = _grid;
     if (grid == null) return;
-    grid.reveal(range.start);
+    grid.reveal(range.start, end: range.end);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _scrolled();
@@ -816,7 +848,7 @@ class MdGridViewState extends State<MdGridView>
       final last = layout.placeOf(math.max(range.start, range.end - 1));
       final to = last == null || last.line != place.line
           ? from + cell
-          : (line.columns[last.unit] + 1) * cell;
+          : _columnAfter(line, last.unit) * cell;
       final shown = grid.sidewaysOf(line.node);
       final room = grid.textWidth;
       if (from < shown) {
@@ -870,15 +902,7 @@ class MdGridViewState extends State<MdGridView>
       last = unit;
     }
     if (first == null || last == null) return null;
-    // The right of the last: where the next character starts, a wide one
-    // taking two cells.
-    var end = line.columns[last] + 1;
-    for (var unit = last + 1; unit < line.columns.length; unit++) {
-      if (line.columns[unit] > line.columns[last]) {
-        end = line.columns[unit];
-        break;
-      }
-    }
+    final end = _columnAfter(line, last);
     final cell = grid.cellSize.width;
     final shift = grid.left - grid.sidewaysOf(line.node);
     return (
@@ -970,6 +994,15 @@ class MdGridViewState extends State<MdGridView>
     );
   }
 
+  /// [global], a rect on the screen, in points from the top left of the
+  /// text's view, under the find bar while it is open, as
+  /// [MdGridView.covered] takes it; null before it is laid out.
+  Rect? textRectOf(Rect global) {
+    final grid = _grid;
+    if (grid == null || !grid.attached || !grid.hasSize) return null;
+    return global.shift(-grid.localToGlobal(Offset.zero));
+  }
+
   /// Scrolls the view's top to [offset] points from the text's top, or as
   /// near as the text's ends let it. [offset] is in the lines the layout has
   /// now ([RenderMdGrid.viewTop]), as [map] and [linesBetween] say them.
@@ -1039,8 +1072,17 @@ class MdGridViewState extends State<MdGridView>
   /// ([MdGridView.placeLines]).
   int get topLines => _grid?.topLines ?? 0;
 
-  /// Tells [MdGridView.onPlace] what is at the top now.
+  /// Tells [MdGridView.onPlace] what is at the top now, and closes the
+  /// menus over the page, which would stand over other words than those
+  /// pressed: the right button's, and those [ConsoleFileMenu] offers
+  /// ([ConsoleFileMenuController.scrolled]).
   void _scrolled() {
+    _seeker.scrolled();
+    if (_menu.isOpen) {
+      afterLayout(() {
+        if (mounted && _menu.isOpen) _menu.close();
+      });
+    }
     final end = _atEnd;
     if (end != _wasAtEnd) {
       _wasAtEnd = end;
@@ -1380,6 +1422,15 @@ class MdGridViewState extends State<MdGridView>
     if (_menu.isOpen) _menu.close();
     if (event.buttons & kSecondaryButton != 0) {
       final link = _linkAt(event.position);
+      final inTasks = link == null ? null : _filesInTasks(link);
+      if (inTasks != null) {
+        setState(() {
+          _file = null;
+          _inTasks = inTasks;
+        });
+        _menu.open(position: event.localPosition);
+        return;
+      }
       final file = link == null || link.anchor || link.own
           ? null
           : widget.links.fileAt(link.text, folder: _folderOf(link.text));
@@ -1399,7 +1450,10 @@ class MdGridViewState extends State<MdGridView>
       // With nothing chosen there is nothing to copy: «если ничего
       // не выделено, не показывай меню и пункты копирования».
       if (file == null && !_chosen) return;
-      setState(() => _file = file);
+      setState(() {
+        _file = file;
+        _inTasks = null;
+      });
       _menu.open(position: event.localPosition);
       return;
     }
@@ -1574,10 +1628,12 @@ class MdGridViewState extends State<MdGridView>
 
   /// The tasks of [MdGridView.taskFolders] [text] is read from, as
   /// [_folderOf] reads it, in their order: each it names something inside,
-  /// one task a file; none when it is the session's. Two or more are
-  /// offered by a Command-click to choose from: an epic's lead holds a
-  /// dozen tasks, and several of them have a `review-1.md` (the owner,
-  /// 2026-12-08, «#86 при нескольких задачах показывай меню выбора»).
+  /// one task a file; none when it is the session's. Two or more for a
+  /// name alone are offered by a Command-click to choose from: an epic's
+  /// lead holds a dozen tasks, and several of them have a `review-1.md`
+  /// (the owner, 2026-12-08, «#86 при нескольких задачах показывай меню
+  /// выбора»). A path with folders in it opens from the first, as before
+  /// the menu (codex's review of task 86's menu, finding 2).
   List<MdTaskFolder> _tasksOf(String text) {
     final tasks = widget.taskFolders?.call() ?? const <MdTaskFolder>[];
     if (tasks.isEmpty) return const [];
@@ -1612,6 +1668,51 @@ class MdGridViewState extends State<MdGridView>
     return null;
   }
 
+  /// Opens [text] from the folder of [task], chosen in the menu [_openAt]
+  /// offered, while the session still holds [task] and [text] still names
+  /// something inside its folder; else the beep, and nothing opens. The
+  /// menu stays open while a task is let go or its file goes, and the
+  /// project's search then opened another file of the name (codex's review
+  /// of task 86's menu, finding 1).
+  void _openTaskFile(String text, MdTaskFolder task) {
+    if (!_stillInTask(text, task, press: 'cmd-click')) return;
+    unawaited(widget.links.open(text, folder: task.folder));
+  }
+
+  /// Whether the session still holds [task] and [text] still names
+  /// something inside its folder, as when a menu offered its file; else
+  /// the beep, and the journal says what [press] chose.
+  bool _stillInTask(String text, MdTaskFolder task, {required String press}) {
+    final links = widget.links;
+    final held = widget.taskFolders?.call() ?? const <MdTaskFolder>[];
+    if (held.contains(task) &&
+        links.targetIn(text, folder: task.folder) != null) {
+      return true;
+    }
+    links.refuse("$press: a task's file, gone from it when chosen");
+    return false;
+  }
+
+  /// The file of [link] in each task it is in, for the right button's
+  /// menu, when it is a name alone two or more tasks have, as a
+  /// Command-click offers them ([_openAt]); null otherwise, and the menu
+  /// offers the one file [_folderOf] reads it from.
+  ({String text, List<({MdTaskFolder task, ConsoleFile file})> files})?
+  _filesInTasks(({String text, bool anchor, bool own}) link) {
+    if (link.anchor || link.own || link.text.contains('/')) return null;
+    final tasks = _tasksOf(link.text);
+    if (tasks.length < 2) return null;
+    return (
+      text: link.text,
+      files: [
+        for (final task in tasks)
+          if (widget.links.fileAt(link.text, folder: task.folder)
+              case final file?)
+            (task: task, file: file),
+      ],
+    );
+  }
+
   /// Opens what is under [global]: a link, or a path its source line names.
   /// [inCell], only a path that names something: else the press takes the
   /// cell. True when it opened something, or beeped for it.
@@ -1622,10 +1723,14 @@ class MdGridViewState extends State<MdGridView>
       widget.onAddress?.call(link.text);
     } else if (link.anchor) {
       _scrollToAnchor(link.text.toLowerCase());
-    } else if (_tasksOf(link.text) case final tasks when tasks.length > 1) {
-      if (!_seeker.choose(link.text, [
+    } else if (_tasksOf(link.text) case final tasks
+        when tasks.length > 1 && !link.text.contains('/')) {
+      if (!_seeker.choose([
         for (final task in tasks)
-          (label: '#${task.number} ${link.text}', folder: task.folder),
+          (
+            label: '#${task.number} ${link.text}',
+            open: () => _openTaskFile(link.text, task),
+          ),
       ], global)) {
         widget.links.journal("cmd-click: a task's file, no menu to choose");
       }
@@ -1937,6 +2042,14 @@ class MdGridViewState extends State<MdGridView>
   }
 
   void _escape() {
+    // A menu open over the page goes first: the keys are the page's while
+    // it is open, and Escape let the selection go under it (proposal 86/4
+    // of task 86's review).
+    if (_menu.isOpen) {
+      _menu.close();
+      return;
+    }
+    if (_seeker.dismiss()) return;
     if (_finding) {
       _closeFind();
       return;
@@ -2100,6 +2213,7 @@ class MdGridViewState extends State<MdGridView>
     final cells = _cells.isNotEmpty;
     final some = _chosen;
     final file = _file;
+    final inTasks = _inTasks;
     return MenuAnchor(
       controller: _menu,
       style: panelMenuStyle(theme),
@@ -2113,6 +2227,25 @@ class MdGridViewState extends State<MdGridView>
       },
       menuChildren: [
         for (final item in [
+          if (inTasks != null) ...[
+            for (final (:task, :file) in inTasks.files)
+              SubmenuButton(
+                style: item,
+                menuStyle: panelMenuStyle(theme),
+                menuChildren: [
+                  for (final entry in consoleFileMenuItems(
+                    context,
+                    widget.links,
+                    file,
+                    still: () =>
+                        _stillInTask(inTasks.text, task, press: 'right click'),
+                  ))
+                    TapRegion(groupId: widget.tapGroup, child: entry),
+                ],
+                child: Text('#${task.number} ${inTasks.text}'),
+              ),
+            if (some) panelMenuDivider(theme),
+          ],
           if (file != null) ...[
             ...consoleFileMenuItems(context, widget.links, file),
             if (some) panelMenuDivider(theme),
@@ -2198,6 +2331,7 @@ class MdGridViewState extends State<MdGridView>
               endRoom: widget.endRoom,
               pastEnd: widget.pastEnd,
               pastEndCover: widget.pastEndCover,
+              covered: widget.covered,
               endHolds: widget.endHolds,
               startsAtEnd: widget.followEnd && widget.place == null,
               sideways: _sideways,
@@ -2271,6 +2405,7 @@ class _Grid extends LeafRenderObjectWidget {
     required this.endRoom,
     required this.pastEnd,
     required this.pastEndCover,
+    this.covered,
     required this.endHolds,
     required this.startsAtEnd,
     required this.sideways,
@@ -2297,6 +2432,7 @@ class _Grid extends LeafRenderObjectWidget {
   final int endRoom;
   final bool pastEnd;
   final double pastEndCover;
+  final Rect? covered;
   final bool endHolds;
   final Map<int, double> sideways;
   final MdSelection? selection;
@@ -2334,6 +2470,7 @@ class _Grid extends LeafRenderObjectWidget {
     endRoom: endRoom,
     pastEnd: pastEnd,
     pastEndCover: pastEndCover,
+    covered: covered,
     endHolds: endHolds,
     startsAtEnd: startsAtEnd,
     sideways: sideways,
@@ -2373,7 +2510,9 @@ class _Grid extends LeafRenderObjectWidget {
     ..flash = flash
     ..glow = glow
     ..found = found
-    ..foundShown = foundShown;
+    ..foundShown = foundShown
+    // After the match shown: what covers it now brings it out.
+    ..covered = covered;
 }
 
 /// The grid of [MdGridView]: lays its doc out at its width and draws the
@@ -2390,6 +2529,7 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     this._endRoom = 0,
     this._pastEnd = false,
     this._pastEndCover = 0,
+    this._covered,
     this.endHolds = false,
     this.startsAtEnd = false,
     this._sideways = const {},
@@ -2761,15 +2901,83 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     markNeedsPaint();
   }
 
-  /// The source offset the next layout brings into sight ([reveal]).
-  int? _reveal;
+  /// The source offsets the next layout brings into sight ([reveal]).
+  (int, int?)? _reveal;
+
+  /// Where something standing over the view hides its text, in points from
+  /// the view's top left ([MdGridView.covered]). Read by [reveal], and
+  /// with [foundShown] in sight: another value lays the view out again to
+  /// bring that match out from under it, as [reveal] would. What covers it
+  /// is told after a layout, at another width too, and the match was
+  /// brought into sight by then (the review of task 225, round 3).
+  Rect? get covered => _covered;
+  Rect? _covered;
+  set covered(Rect? value) {
+    if (value == _covered) return;
+    _covered = value;
+    if (_foundShown == null) return;
+    _coverMoved = true;
+    markNeedsLayout();
+  }
+
+  /// Whether [covered] moved with [foundShown] there since the last layout.
+  var _coverMoved = false;
 
   /// Brings the line of [source] into sight at the next layout: left where
-  /// it is when it is in sight, else a third down the view; the lines above
-  /// counted first ([MdLayout.reachSource]).
-  void reveal(int source) {
-    _reveal = source;
+  /// it is when it is in sight, else a third down the view, or under what
+  /// is [covered] ([_revealedFrom]); the lines above counted first
+  /// ([MdLayout.reachSource]). Out of sight too where what is [covered]
+  /// hides the characters up to [end] on its line, all of a line that
+  /// slides sideways ([MdLayout.sideways]).
+  void reveal(int source, {int? end}) {
+    _reveal = (source, end);
     markNeedsLayout();
+  }
+
+  /// Whether [covered] hides the characters of source offsets [start] up
+  /// to [end] on the line of [layout] [y] points down the view: from
+  /// [start] to the line's right edge when [end] is on another line or
+  /// none, the whole line when it slides sideways, its slide still to come.
+  bool _hides(MdLayout layout, int start, int? end, double y) {
+    final cover = covered;
+    if (cover == null) return false;
+    if (y + cellSize.height <= cover.top || y >= cover.bottom) return false;
+    final place = layout.placeOf(start);
+    if (place == null) return true;
+    final line = layout.line(place.line);
+    final whole = layout.sideways(line.node);
+    final cell = cellSize.width;
+    final from = whole ? left : left + line.columns[place.unit] * cell;
+    final last = end == null ? null : layout.placeOf(math.max(start, end - 1));
+    final to = whole || last == null || last.line != place.line
+        ? size.width
+        : left + _columnAfter(line, last.unit) * cell;
+    return from < cover.right && to > cover.left;
+  }
+
+  /// Where the view's top stands, up to [most], to bring the line [top]
+  /// points down the text, of source offsets [start] up to [end], into
+  /// sight ([reveal]): the line a third down the view; just under what is
+  /// [covered] where that hides the match there, as the scroll stands
+  /// within its ends. A view too low to show the line whole under it shows
+  /// it on its bottom, what is covered over its top; a match the text's
+  /// ends hold under it stays there. A third down a view two lines high
+  /// stood under History's filters (the review of task 225, round 2).
+  double _revealedFrom(
+    MdLayout layout,
+    int start,
+    int? end,
+    double top,
+    double most,
+  ) {
+    final third = (top - size.height / 3).clamp(0.0, most);
+    final cover = covered;
+    if (cover == null || !_hides(layout, start, end, top - third)) return third;
+    final under = math.max(
+      0.0,
+      math.min(cover.bottom, size.height - cellSize.height),
+    );
+    return (top - under).clamp(0.0, most);
   }
 
   /// How lit the drawn [line] is: [glow] when a character of it stands in
@@ -2957,7 +3165,11 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     }
     final reveal = _reveal;
     _reveal = null;
-    if (reveal != null && _offset.hasPixels) layout.reachSource(reveal);
+    if (reveal != null && _offset.hasPixels) layout.reachSource(reveal.$1);
+    // The match shown under what [covered] moved over, unless a reveal
+    // brings something into sight anyway; one not counted is out of sight.
+    final uncovered = _coverMoved && reveal == null ? _foundShown : null;
+    _coverMoved = false;
     final grown = identical(layout, _seen) ? layout.linesAbove - _seenAbove : 0;
     if (!identical(layout, _seen)) {
       if (_seen?.onGrown == _grew) _seen?.onGrown = null;
@@ -3022,10 +3234,26 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
       _offset.correctBy(target - _offset.pixels);
     }
     if (reveal != null && _offset.hasPixels && layout.lineCount > 0) {
-      final top = layout.lineNear(reveal) * cellSize.height;
+      final (source, end) = reveal;
+      final top = layout.lineNear(source) * cellSize.height;
       final seen = _offset.pixels;
-      if (top < seen || top + cellSize.height > seen + size.height) {
-        final target = (top - size.height / 3).clamp(0.0, most);
+      if (top < seen ||
+          top + cellSize.height > seen + size.height ||
+          _hides(layout, source, end, top - seen)) {
+        final target = _revealedFrom(layout, source, end, top, most);
+        _offset.correctBy(target - _offset.pixels);
+      }
+    } else if (uncovered != null &&
+        _offset.hasPixels &&
+        layout.lineCount > 0 &&
+        layout.countedAt(uncovered.start)) {
+      final (:start, :end) = uncovered;
+      final top = layout.lineNear(start) * cellSize.height;
+      final seen = _offset.pixels;
+      if (top + cellSize.height > seen &&
+          top < seen + size.height &&
+          _hides(layout, start, end, top - seen)) {
+        final target = _revealedFrom(layout, start, end, top, most);
         _offset.correctBy(target - _offset.pixels);
       }
     }

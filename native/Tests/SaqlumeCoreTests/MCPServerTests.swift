@@ -284,7 +284,9 @@ final class MCPServerTests: XCTestCase {
         let advice = try XCTUnwrap(SaqlumeTools.advice(for: "tracker_stage_limit"))
         XCTAssertFalse(advice.contains("Stop or Continue"), advice)
         XCTAssertTrue(advice.contains("Stop as well when the stage's time ran out"), advice)
-        XCTAssertTrue(advice.contains("quote of set_stage"), advice)
+        // The tracker reads the owner's "continue" itself (task 170).
+        XCTAssertFalse(advice.contains("quote"), advice)
+        XCTAssertTrue(advice.contains("«продолжай», «продолжи»"), advice)
     }
 
     /// A finding beyond the task is offered to the owner with offer_task,
@@ -902,14 +904,17 @@ final class MCPServerTests: XCTestCase {
         let tool = try XCTUnwrap(tools.first { $0["name"] as? String == "set_stage" })
         let schema = try XCTUnwrap(tool["inputSchema"] as? [String: Any])
         let properties = try XCTUnwrap(schema["properties"] as? [String: Any])
-        XCTAssertEqual(Set(properties.keys), ["task", "epic", "release", "stage", "skip", "quote"])
+        // No quote: the tracker reads the owner's acceptance and their
+        // "continue" itself (task 170).
+        XCTAssertEqual(Set(properties.keys), ["task", "epic", "release", "stage", "skip"])
         XCTAssertEqual(schema["required"] as? [String], ["stage"])
         XCTAssertEqual((properties["stage"] as? [String: Any])?["type"] as? String, "string")
         XCTAssertEqual((properties["skip"] as? [String: Any])?["type"] as? String, "string")
-        XCTAssertEqual((properties["quote"] as? [String: Any])?["type"] as? String, "string")
         let description = try XCTUnwrap(tool["description"] as? String)
         XCTAssertTrue(description.contains("exactly one of task and epic"), description)
         XCTAssertTrue(description.contains("take_task"), description)
+        XCTAssertTrue(description.contains("tracker_no_accept"), description)
+        XCTAssertTrue(description.contains("accept_word"), description)
     }
 
     /// An epic hands over at a gate with set_task review: its description no

@@ -1,7 +1,0 @@
-# The handing over keeps the names of the owner's words before it: a gate named while the
-# session worked would be passed over on words at the next gate. Words before the handing
-# over name nothing, as they accept nothing. Task 127.
-in: HandOver
-property: GateNotSkippedInInteractive
--     /\ named' = IF i \in Tasks /\ ~BugEarlyWord THEN [named EXCEPT ![i] = {}] ELSE named
-+     /\ named' = named

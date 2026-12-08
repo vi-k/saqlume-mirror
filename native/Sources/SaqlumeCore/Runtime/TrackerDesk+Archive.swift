@@ -1533,6 +1533,7 @@ extension TrackerDesk {
         row.stage = item.stage
         row.entered = item.entered
         row.skipped = item.skipped
+        row.heldBy = item.heldBy
         return row
     }
 
@@ -1766,7 +1767,10 @@ extension TrackerDesk {
         if row.kind == .task { doc.set("status", TrackerStatus.open.rawValue) }
         // The stage stays; an acceptance and a gate do not outlive the close,
         // nor the counts of the stages' limits (task 72): going on with a
-        // closed task is the owner's decision, as their Return is.
+        // closed task is the owner's decision, as their Return is. Who held
+        // it at the close is one who held it before now, as the row names
+        // them: `/clear` hands the row on, not the snapshot (task 182).
+        doc.reopenHold(heldBy: row.heldBy)
         doc.header.removeAll {
             ["closed", "session", "accepted", "heard", "at_gate", "rounds", "worked", "extra", "over"]
                 .contains($0.key)

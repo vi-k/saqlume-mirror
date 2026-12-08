@@ -2,7 +2,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/formatting.dart' show formatDuration;
 import '../console/console_font.dart';
+import '../console/drawer_colour.dart' show historyPaint;
+import '../console/drawer_line.dart' show drawerLineColours;
 import '../l10n/app_localizations.dart';
+import '../markdown/md_glyphs.dart' show timeColour;
 import '../panel/block_menu.dart' show panelMenuItemStyle, panelMenuStyle;
 import '../panel/blocks/agents_block.dart' show markCalling;
 import 'tracker_feed.dart' show TrackerActionWord;
@@ -32,6 +35,7 @@ final class TrackerStageActions {
     required this.number,
     this.accept = false,
     this.acceptStage = false,
+    this.byWord = false,
     this.acceptedLast = false,
     this.returnTo = const [],
     this.stage,
@@ -56,6 +60,12 @@ final class TrackerStageActions {
   final int number;
   final bool accept;
   final bool acceptStage;
+
+  /// Whether the owner's words accept the stage too: a task at a gate
+  /// before its last stage goes on once their last words end in the
+  /// accepting word, which the helper reads itself (task 170). The buttons
+  /// say so under «Accept stage».
+  final bool byWord;
 
   /// The owner accepted the task on its last stage in this wait, and the
   /// session that heard it lives: it closes the task now.
@@ -233,6 +243,9 @@ TrackerStageActions trackerStageActions(
     number: item.number,
     accept: accepts && last,
     acceptStage: accepts && !last && !heldBack,
+    // The helper reads the owner's words at a gate of the task's cycle
+    // only: on a stage the cycle lost, only the press accepts.
+    byWord: isTask && inCycle && cycle[at].gate && accepts && !last,
     acceptedLast: acceptedLast,
     returnTo: [
       for (final stage in inCycle ? cycle.take(at + 1) : cycle) stage.id,
@@ -582,19 +595,74 @@ class _TrackerStageButtonsState extends State<TrackerStageButtons> {
       lineStyle = theme.textTheme.bodySmall;
       row = Wrap(spacing: 4, runSpacing: 4, children: buttons);
     }
-    if (line == null) return row;
+    // A quiet line under «Accept stage» or «Continue»: the owner's word
+    // does it too (tasks 72 and 170).
+    final byWord = actions.byWord && accepted != null
+        ? words.trackerStageAcceptByWord
+        : actions.over != null
+        ? words.trackerLimitContinueByWord
+        : null;
+    if (line == null && byWord == null) return row;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          line,
-          key: ValueKey('$prefix-stage-limit-line'),
-          style: lineStyle?.copyWith(color: markCalling(theme.brightness)),
-        ),
-        SizedBox(height: widget.onGrid ? 0 : 4),
+        if (line != null) ...[
+          Text(
+            line,
+            key: ValueKey('$prefix-stage-limit-line'),
+            style: lineStyle?.copyWith(color: markCalling(theme.brightness)),
+          ),
+          SizedBox(height: widget.onGrid ? 0 : 4),
+        ],
         row,
+        if (byWord != null) ...[
+          if (!widget.onGrid) const SizedBox(height: 2),
+          _ByWord(
+            key: ValueKey(
+              actions.over != null
+                  ? '$prefix-stage-continue-by-word'
+                  : '$prefix-stage-accept-by-word',
+            ),
+            byWord,
+            onGrid: widget.onGrid,
+          ),
+        ],
       ],
+    );
+  }
+}
+
+/// The quiet line that says the owner's word accepts the stage, or lets a
+/// stopped task go on, too: in the card's small type, or on the console's grid in the colour of its words
+/// at rest.
+class _ByWord extends StatelessWidget {
+  const _ByWord(this.text, {super.key, required this.onGrid});
+
+  final String text;
+  final bool onGrid;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    if (onGrid) {
+      final brightness = theme.brightness;
+      final grid = TrackerGrid.of(ConsoleFont.of(context));
+      final line = drawerLineColours(brightness, historyPaint).line;
+      return Text(
+        text,
+        style: grid.text.copyWith(color: timeColour(brightness, line)),
+        strutStyle: grid.strut,
+        maxLines: 1,
+        softWrap: false,
+        overflow: TextOverflow.clip,
+      );
+    }
+    return Text(
+      text,
+      style: theme.textTheme.bodySmall?.copyWith(
+        color: theme.colorScheme.onSurfaceVariant,
+      ),
     );
   }
 }

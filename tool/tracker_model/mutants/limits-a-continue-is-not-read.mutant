@@ -1,0 +1,6 @@
+# The owner's «продолжай» is not read: the desk holds the session on a stop though
+# their last entry since it lets it go. Task 170, the codex review.
+in: Say
+property: ContinueLetsTheSessionGo
+-     /\ word' = acc
++     /\ word' = FALSE

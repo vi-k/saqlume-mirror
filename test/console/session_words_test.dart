@@ -38,7 +38,8 @@ import 'package:saqlume/shared/sign_beside.dart';
 import 'package:saqlume/tracker/tracker_grid.dart' show trackerHeadingSignSize;
 import 'package:saqlume/tracker/tracker_model.dart' show TrackerTaskType;
 import 'package:saqlume/tracker/tracker_pill.dart';
-import 'package:saqlume/tracker/tracker_row_parts.dart' show TrackerTypeSign;
+import 'package:saqlume/tracker/tracker_row_parts.dart'
+    show TrackerTypeSign, trackerTypeColour;
 
 /// The field under a session's console, with what the agent said, and the
 /// session's line of state at the bottom of the centre: its name, then what
@@ -2785,6 +2786,160 @@ void main() {
     });
   });
 
+  /// «кратко показать остальные задачи этой сессии — выполненные и
+  /// снятые: номер и состояние, нажатие открывает вкладку задачи, при
+  /// наведении — полное название» (the owner's task 182, 2026-12-08).
+  group('the tasks the session closed', () {
+    late List<int> opened;
+    setUp(() => opened = []);
+
+    ClosedTask closed(
+      int number, {
+      bool done = true,
+      TrackerTaskType? type = TrackerTaskType.feature,
+      String? title,
+    }) => (
+      number: number,
+      type: type,
+      done: done,
+      title: title ?? 'the task $number',
+      open: () => opened.add(number),
+    );
+
+    Finder task(int number) =>
+        find.byKey(ValueKey('session-words-closed-$number'));
+
+    TextSpan spanOf(WidgetTester tester, int number) =>
+        tester.widget<Text>(task(number)).textSpan! as TextSpan;
+
+    testWidgets('stand under the tasks held, each its number in its kind\'s '
+        'colour and how it ended in the stages\' sign and colour', (
+      tester,
+    ) async {
+      final held =
+          _Held([
+              (
+                type: TrackerTaskType.feature,
+                label: '#80 the header',
+                state: 'in progress',
+                pill: const SizedBox(width: 10, height: 10),
+                open: () {},
+                turnType: null,
+                stages: null,
+              ),
+            ])
+            ..closed = [
+              closed(89),
+              closed(196, type: TrackerTaskType.bug),
+              closed(118, done: false, type: TrackerTaskType.debt),
+              closed(7, type: null),
+            ];
+      addTearDown(held.dispose);
+      await pump(
+        tester,
+        session(
+          project,
+          summary: SessionSummary(overall: 'the console field', at: now),
+        ),
+        held: held,
+      );
+
+      expect(
+        [
+          for (final number in [89, 196, 118, 7])
+            spanOf(tester, number).toPlainText(),
+        ],
+        ['#89 ✓', '#196 ✓', '#118 ✗', '#7 ✓'],
+      );
+      Color? colour(int number, int part) =>
+          (spanOf(tester, number).children![part] as TextSpan).style?.color;
+      const dark = Brightness.dark;
+      expect(colour(89, 0), trackerTypeColour(TrackerTaskType.feature, dark));
+      expect(colour(196, 0), trackerTypeColour(TrackerTaskType.bug, dark));
+      expect(colour(118, 0), trackerTypeColour(TrackerTaskType.debt, dark));
+      expect(colour(7, 0), trackerTypeColour(TrackerTaskType.feature, dark));
+      expect(colour(89, 1), sectionHueColour(SectionHue.green, dark));
+      expect(colour(118, 1), sectionHueColour(SectionHue.red, dark));
+      // In the order given, on one line under the task held, where the
+      // other lines' words start, over the session's task.
+      final line = find.byKey(const ValueKey('session-words-held-0'));
+      final overall = find.byKey(const ValueKey('session-words-overall'));
+      expect(tester.getTopLeft(task(89)).dx, tester.getTopLeft(line).dx);
+      expect(tester.getTopLeft(task(89)).dy, tester.getBottomLeft(line).dy);
+      expect(tester.getTopLeft(task(196)).dy, tester.getTopLeft(task(89)).dy);
+      expect(
+        tester.getTopLeft(task(196)).dx,
+        greaterThan(tester.getTopRight(task(89)).dx),
+      );
+      expect(tester.getTopLeft(overall).dy, tester.getBottomLeft(task(89)).dy);
+    });
+
+    testWidgets('a click opens the task, the pointer over it shows its '
+        'title', (tester) async {
+      final held = _Held(const [])
+        ..closed = [closed(89, title: 'Pay by card'), closed(118, done: false)];
+      addTearDown(held.dispose);
+      await pump(tester, session(project), held: held);
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(task(89)));
+      await tester.pump();
+      expect(
+        RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1),
+        SystemMouseCursors.click,
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Pay by card'), findsOneWidget);
+
+      await tester.tapAt(
+        tester.getCenter(task(118)),
+        kind: PointerDeviceKind.mouse,
+      );
+      expect(opened, [118]);
+    });
+
+    testWidgets('many wrap to the next line', (tester) async {
+      final held = _Held(const [])
+        ..closed = [
+          for (var number = 100; number < 160; number++) closed(number),
+        ];
+      addTearDown(held.dispose);
+      await pump(tester, session(project), held: held);
+
+      final first = tester.getTopLeft(task(100));
+      final last = tester.getTopLeft(task(159));
+      expect(last.dy, greaterThan(first.dy));
+      expect(tester.getTopLeft(task(159)).dx, lessThan(800));
+      // A line starts where the first did.
+      final starts = {
+        for (var number = 100; number < 160; number++)
+          tester.getTopLeft(task(number)).dx,
+      };
+      expect(starts.reduce((a, b) => a < b ? a : b), first.dx);
+    });
+
+    testWidgets('none, no line; it fills a field with nothing said', (
+      tester,
+    ) async {
+      final held = _Held(const []);
+      addTearDown(held.dispose);
+      await pump(tester, session(project), held: held, blank: true);
+      expect(find.byKey(const ValueKey('session-words-closed')), findsNothing);
+      expect(find.byKey(const ValueKey('session-words-blank')), findsOneWidget);
+
+      held.closed = [closed(89)];
+      await tester.pump();
+      expect(task(89), findsOneWidget);
+      expect(find.byKey(const ValueKey('session-words-blank')), findsNothing);
+
+      // Not blank: the field stands for them alone too.
+      await pump(tester, session(project), held: held);
+      expect(task(89), findsOneWidget);
+    });
+  });
+
   /// In Russian, as the owner wrote it.
   testWidgets('«ответов: 3» in Russian', (tester) async {
     await pump(
@@ -2832,6 +2987,16 @@ final class _Held extends ChangeNotifier implements HeldTasks {
 
   set tasks(List<HeldTask> tasks) {
     _tasks = tasks;
+    notifyListeners();
+  }
+
+  List<ClosedTask> _closed = const [];
+
+  @override
+  List<ClosedTask> get closed => _closed;
+
+  set closed(List<ClosedTask> closed) {
+    _closed = closed;
     notifyListeners();
   }
 

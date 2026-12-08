@@ -308,6 +308,42 @@ void main() {
     expect(item.skipped, ['requirements']);
   });
 
+  /// Task 182: who held a task when it closed, and who held one and let
+  /// go of it; none from a helper from before them.
+  test('an archive row and an item read who held them', () {
+    final row = TrackerArchiveRow.fromJson({
+      'number': 6,
+      'kind': 'task',
+      'status': 'done',
+      'title': 'Pay',
+      'path': '6-pay',
+      'commit': 'abc1234',
+      'held_by': 'claude 7f3a',
+    });
+    expect(row.heldBy, 'claude 7f3a');
+    final old = TrackerArchiveRow.fromJson({
+      'number': 7,
+      'kind': 'task',
+      'status': 'dropped',
+      'path': '7-old',
+      'commit': 'abc1234',
+    });
+    expect(old.heldBy, isNull);
+
+    final item = TrackerItem.fromJson({
+      'number': 8,
+      'folder': '8-x',
+      'status': 'done',
+      'held_by': 'codex t-1',
+      'held_before': ['claude a', 'claude b'],
+    });
+    expect(item.heldBy, 'codex t-1');
+    expect(item.heldBefore, ['claude a', 'claude b']);
+    final older = TrackerItem.fromJson({'number': 9, 'folder': '9-y'});
+    expect(older.heldBy, isNull);
+    expect(older.heldBefore, isEmpty);
+  });
+
   test('an old archive row has no cycle', () {
     final old = TrackerArchiveRow.fromJson({
       'number': 7,

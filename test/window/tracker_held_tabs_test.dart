@@ -131,6 +131,155 @@ void main() {
     });
   });
 
+  /// Task 182: the tasks a session closed, which its summary names, and
+  /// those it let go of, whose folders its page reads too.
+  group('trackerTasksHeldBefore', () {
+    TrackerArchiveRow row(
+      int number, {
+      String? heldBy,
+      String status = 'done',
+      String? closed,
+      String kind = 'task',
+      String? type,
+    }) => TrackerArchiveRow.fromJson({
+      'number': number,
+      'kind': kind,
+      'status': kind == 'task' ? status : 'closed',
+      'title': 'Row $number',
+      'path': '$number-row',
+      'commit': 'c$number',
+      'closed': closed,
+      'type': ?type,
+      'held_by': ?heldBy,
+    });
+
+    TrackerItem live(
+      int number, {
+      String? session,
+      TrackerStatus status = TrackerStatus.open,
+      String? heldBy,
+      List<String> heldBefore = const [],
+      String? closed,
+      bool isEpic = false,
+    }) => TrackerItem(
+      number: number,
+      folder: '$number-item',
+      isEpic: isEpic,
+      epic: null,
+      title: 'Item $number',
+      status: status,
+      order: number,
+      created: null,
+      closed: closed,
+      entries: 0,
+      images: 0,
+      headerBroken: false,
+      duplicate: false,
+      session: session,
+      heldBy: heldBy,
+      heldBefore: heldBefore,
+    );
+
+    // The session is `claude a` and, after its `/clear`, `claude a2`.
+    bool holds(String holder) => holder == 'claude a' || holder == 'claude a2';
+
+    test('the tasks it held at their close, the earliest first; not one it '
+        'let go of and another closed, nor an epic', () {
+      final archives = {
+        '/p': TrackerArchiveRows(
+          version: 'v',
+          complete: true,
+          rows: [
+            row(3, heldBy: 'claude a', closed: '2026-12-08T10:00:00+05:00'),
+            row(
+              4,
+              heldBy: 'claude a2',
+              status: 'dropped',
+              closed: '2026-12-08T09:00:00+05:00',
+              type: 'bug',
+            ),
+            row(5, heldBy: 'claude b', closed: '2026-12-08T08:00:00+05:00'),
+            row(6, closed: '2026-12-08T08:00:00+05:00'),
+            row(7, heldBy: 'claude a', kind: 'epic'),
+            row(8, heldBy: 'claude a'),
+            // Live as well, its list the newer word.
+            row(9, heldBy: 'claude a', closed: '2026-12-08T07:00:00+05:00'),
+          ],
+        ),
+      };
+      final before = trackerTasksHeldBefore(
+        lists: [
+          list('/p', [
+            // Closed and not archived yet, held at the close.
+            live(
+              9,
+              status: TrackerStatus.done,
+              heldBy: 'claude a',
+              closed: '2026-12-08T09:30:00+05:00',
+            ),
+            // An epic it led.
+            live(
+              16,
+              isEpic: true,
+              status: TrackerStatus.done,
+              heldBy: 'claude a',
+            ),
+            // Let go of by it and closed by another.
+            live(
+              10,
+              status: TrackerStatus.done,
+              heldBy: 'claude b',
+              heldBefore: ['claude a'],
+            ),
+          ]),
+        ],
+        archive: (project) => archives[project],
+        holds: holds,
+      );
+      expect(
+        [
+          for (final task in before.closed)
+            (task.number, task.done, task.type, task.title),
+        ],
+        [
+          (4, false, TrackerTaskType.bug, 'Row 4'),
+          (9, true, null, 'Item 9'),
+          (3, true, null, 'Row 3'),
+          // Undated last.
+          (8, true, null, 'Row 8'),
+        ],
+      );
+      expect(before.closed[0].row?.number, 4);
+      expect(before.closed[1].row, isNull);
+      expect(before.closed[1].folder, '/p/.tracker/9-item');
+      expect(before.letGo, isEmpty);
+    });
+
+    test('the live tasks and epics it let go of and holds not again', () {
+      final before = trackerTasksHeldBefore(
+        lists: [
+          list('/p', [
+            live(12, heldBefore: ['claude b', 'claude a']),
+            live(11, heldBefore: ['claude a'], isEpic: true),
+            live(13, session: 'claude a2', heldBefore: ['claude a']),
+            live(14, session: 'claude b', heldBefore: ['claude a2']),
+            live(15, heldBefore: ['claude b']),
+          ]),
+        ],
+        archive: (_) => null,
+        holds: holds,
+      );
+      expect(
+        [
+          for (final (:project, :item) in before.letGo)
+            '$project#${item.number}',
+        ],
+        ['/p#11', '/p#12', '/p#14'],
+      );
+      expect(before.closed, isEmpty);
+    });
+  });
+
   group('trackerHolderTabs', () {
     AgentSession row(Map<String, Object?> json) => AgentSession.fromJson(json);
 

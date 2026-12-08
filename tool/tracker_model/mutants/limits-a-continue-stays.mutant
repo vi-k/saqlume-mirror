@@ -1,0 +1,6 @@
+# «продолжай» stays though the owner wrote after it: the desk reads any entry since the
+# stop, not the last. Task 170.
+in: Say
+property: StopHoldsTheSession
+-     /\ word' = acc
++     /\ word' = (word \/ acc)

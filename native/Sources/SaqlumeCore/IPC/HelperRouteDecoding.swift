@@ -696,9 +696,12 @@ extension HelperRouteRequest {
                     throw HelperRouteValidationError.invalidPayload
                 }
             }
-            return .setTask(
-                target, status: status, quote: try nullable(payload["quote"], skipReason), waits: waits,
-                reason: reason)
+            // quote is read with waiting alone: the tracker reads the owner's
+            // acceptance itself, and a session started before task 170 may
+            // still send one with done, left unread whatever it holds (the
+            // codex review of task 170).
+            let quote = status == .waiting ? try nullable(payload["quote"], skipReason) : nil
+            return .setTask(target, status: status, quote: quote, waits: waits, reason: reason)
         case .takeRelease:
             try requireKeys(payload, kind: kind, required: ["release"])
             return .takeRelease(release: try itemNumber(payload["release"]))
@@ -757,11 +760,14 @@ extension HelperRouteRequest {
                 target, title: try trackerTitle(payload["title"]), text: text,
                 project: try nullable(payload["project"], anotherProject))
         case .setStage:
+            // A session started before task 170 may still send quote: the
+            // tracker reads the owner's words itself, and the key is left
+            // unread.
             try requireKeys(
                 payload, kind: kind, required: ["stage"], optional: ["task", "epic", "release", "skip", "quote"])
             return .setStage(
                 try trackerTarget(payload), stage: try stageName(payload["stage"]),
-                skip: try nullable(payload["skip"], skipReason), quote: try nullable(payload["quote"], skipReason))
+                skip: try nullable(payload["skip"], skipReason))
         case .addTask:
             try requireKeys(
                 payload, kind: kind, required: ["title"],

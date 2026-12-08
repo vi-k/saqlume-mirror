@@ -25,6 +25,54 @@ void main() {
     expect(ways.of('s', list: later), {'почини тесты'});
   });
 
+  // The review of task 208, finding 1: the window's ways under an error
+  // are a list of their own, and the session's lists and theirs are chosen
+  // of by turns.
+  test("a way chosen of one list leaves another's chosen, the last few "
+      'kept', () {
+    final ways = ChosenWays();
+    final underError = (windowWaysAfter: later);
+    ways.choose('s', 'да, собери', list: first);
+    ways.choose('s', 'продолжи', list: underError);
+    expect(ways.of('s', list: first), {'да, собери'});
+    expect(ways.of('s', list: underError), {'продолжи'});
+    ways.choose('s', 'почини тесты', list: first);
+    expect(ways.of('s', list: underError), {'продолжи'});
+
+    for (var minute = 1; minute <= 3; minute++) {
+      ways.choose('s', 'да', list: later.add(Duration(minutes: minute)));
+    }
+    expect(ways.of('s', list: underError), isEmpty, reason: 'the oldest');
+    expect(ways.of('s', list: first), {'да, собери', 'почини тесты'});
+  });
+
+  // The review of task 208, round 2, finding 2.
+  test('ways chosen of spent lists are kept apart and push out none of '
+      'those of the lists shown', () {
+    final ways = ChosenWays();
+    final underError = (windowWaysAfter: later);
+    ways.choose('s', 'продолжи', list: underError);
+    for (var minute = 1; minute <= 5; minute++) {
+      final spent = spentWaysList(first.subtract(Duration(minutes: minute)));
+      ways.choose('s', 'да', list: spent);
+      expect(ways.of('s', list: spent), {'да'});
+    }
+    expect(ways.of('s', list: underError), {'продолжи'});
+    expect(
+      ways.of(
+        's',
+        list: spentWaysList(first.subtract(const Duration(minutes: 1))),
+      ),
+      isEmpty,
+      reason: 'the oldest spent one',
+    );
+    expect(
+      ways.of('s', list: first.subtract(const Duration(minutes: 5))),
+      isEmpty,
+      reason: 'apart from a shown list of the same time',
+    );
+  });
+
   // «подсказки вносят текст в это поле» (the owner's task 74, 2026-12-03):
   // History's prompt takes the ways pressed on its page, and with none
   // offered they are not pressed.
@@ -32,8 +80,10 @@ void main() {
     final ways = ChosenWays();
     final first = <String>[];
     final second = <String>[];
-    void toFirst(String text, {required bool send}) => first.add(text);
-    void toSecond(String text, {required bool send}) => second.add(text);
+    void toFirst(String text, {required bool send, Object? list}) =>
+        first.add(text);
+    void toSecond(String text, {required bool send, Object? list}) =>
+        second.add(text);
 
     expect(ways.takes('s'), isFalse);
     expect(ways.press('s', 'a', send: true), isFalse);

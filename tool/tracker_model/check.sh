@@ -72,10 +72,12 @@ expected_violation() {
 
 # The model, its root and its world a mutant is for, by the prefix of its
 # name: releases-* are mutants of the releases model, waits-* of the waits
-# model, offers-* of the offers model, limits-* of the limits model, the
-# others of the stages model.
+# model, offers-* of the offers model, limits-* of the limits model,
+# trial-* of the stages model in the world with the trial on s2
+# (stages_trial.cfg), the others of the stages model.
 mutant_model() {
   case "$1" in
+    trial-*) echo "TrackerStages.tla MCStages.tla stages_trial.cfg" ;;
     releases-*) echo "TrackerReleases.tla MCReleases.tla releases.cfg" ;;
     waits-*) echo "TrackerWaits.tla MCWaits.tla waits.cfg" ;;
     offers-*) echo "TrackerOffers.tla MCOffers.tla offers.cfg" ;;

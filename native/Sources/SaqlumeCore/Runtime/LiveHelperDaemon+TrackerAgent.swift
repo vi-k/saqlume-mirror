@@ -67,6 +67,18 @@ extension LiveHelperDaemon {
         // Taken: where it stands, and what to do there, the workflow's first
         // thing on no stage yet (the design's "Who moves").
         if status == .working { payload.merge(Self.stageFields(of: written.item, by: workflow)) { $1 } }
+        // Handed over: the word the owner's entry accepts with, in the
+        // user's language, for the session to name to them (task 170).
+        // A task stopped there, the session's call among them, goes on with
+        // the word of going on instead (the codex review of task 170).
+        if status == .review, !written.item.isEpic, !written.item.isRelease, written.item.status == .review {
+            let language = trackerLanguage()()
+            if written.doc.over != nil {
+                payload["continue_word"] = .string(TrackerAcceptance.words(language).goOn[0])
+            } else {
+                payload["accept_word"] = .string(TrackerAcceptance.acceptWord(language))
+            }
+        }
         // Set to wait: on what, as the desk took the list (task 135).
         if written.item.status == .waiting {
             payload["waits"] = .array(written.item.waits.map { .number(Double($0)) })
@@ -103,7 +115,7 @@ extension LiveHelperDaemon {
     /// session holds (coupling after the archive, rulings 7 and 25). The
     /// answer says where the item stands now and the stage's text.
     func setStage(
-        _ target: TrackerTarget, stage: String, skip: String?, quote: String? = nil,
+        _ target: TrackerTarget, stage: String, skip: String?,
         context: RequestContext
     ) async throws -> HelperRouteResponse {
         let number = target.number
@@ -114,8 +126,7 @@ extension LiveHelperDaemon {
         let workflow = trackerWorkflow(project: place.index.project)
         let written = try await agentWrite(
             .agentStage(
-                number: number, by: agent, stage: stage, skip: skip, workflow: workflow, expecting: held,
-                quote: quote),
+                number: number, by: agent, stage: stage, skip: skip, workflow: workflow, expecting: held),
             number: number, place: place
         )
         var payload: [String: JSONValue] = [

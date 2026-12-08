@@ -9,13 +9,16 @@ import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/console/chosen_ways.dart';
 import 'package:saqlume/console/console_link.dart';
 import 'package:saqlume/console/console_palette.dart';
+import 'package:saqlume/console/conversation_prompt.dart'
+    show ConversationPrompt;
 import 'package:saqlume/console/conversation_view.dart';
 import 'package:saqlume/console/drawer_colour.dart'
     show historyPaint, questionPaint, tasksPaint;
 import 'package:saqlume/console/drawer_line.dart'
     show DrawerLineColours, drawerLineColours;
 import 'package:saqlume/console/project_files.dart' show findInProjectNow;
-import 'package:saqlume/console/session_words.dart' show HeldTask, HeldTasks;
+import 'package:saqlume/console/session_words.dart'
+    show ClosedTask, HeldTask, HeldTasks;
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/conversation.dart';
 import 'package:saqlume/core/native/native_control.dart';
@@ -75,36 +78,51 @@ void main() {
     ConsoleLinks? ownLinks,
     double height = 300,
     Brightness brightness = Brightness.light,
+    Locale locale = const Locale('ru'),
+    FocusNode? prompt,
   }) async {
     tester.view
       ..physicalSize = Size(600, height)
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
+    final view = ConversationView(
+      session: of ?? session,
+      read: (_) async => said ?? entries,
+      links: ownLinks ?? links,
+      place: place,
+      onPlace: onPlace ?? (_) {},
+      edge: edge,
+      colours: colours,
+      tasks: tasks,
+      filter: filter,
+      onWhole: onWhole,
+      lit: lit,
+      shownAsked: shownAsked,
+      trackerTasks: trackerTasks,
+      heldTasks: heldTasks,
+    );
     await tester.pumpWidget(
       MaterialApp(
-        locale: const Locale('ru'),
+        locale: locale,
         localizationsDelegates: localizationDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         theme: brightness == Brightness.dark
             ? ThemeData(brightness: Brightness.dark)
             : null,
         home: Material(
-          child: ConversationView(
-            session: of ?? session,
-            read: (_) async => said ?? entries,
-            links: ownLinks ?? links,
-            place: place,
-            onPlace: onPlace ?? (_) {},
-            edge: edge,
-            colours: colours,
-            tasks: tasks,
-            filter: filter,
-            onWhole: onWhole,
-            lit: lit,
-            shownAsked: shownAsked,
-            trackerTasks: trackerTasks,
-            heldTasks: heldTasks,
-          ),
+          // With [prompt], History's own prompt under the page, as History
+          // has it: what is pressed on the page goes into it.
+          child: prompt == null
+              ? view
+              : Column(
+                  children: [
+                    Expanded(child: view),
+                    ConversationPrompt(
+                      session: of ?? session,
+                      focusNode: prompt,
+                    ),
+                  ],
+                ),
         ),
       ),
     );
@@ -241,7 +259,8 @@ void main() {
     /// The page of [text], an answer of a session in [worktree] holding
     /// [task], task 160, or the tasks [held]; what a Command-click at
     /// [column] of the answer's [line] opens, added to as it opens more.
-    /// [beep] hears the beep of a click that opens nothing.
+    /// [beep] hears the beep of a click that opens nothing; [right], the
+    /// right button's press instead of the Command-click.
     Future<List<Uri>> cmdClick(
       WidgetTester tester,
       String text, {
@@ -251,6 +270,7 @@ void main() {
       required int line,
       required int column,
       void Function()? beep,
+      bool right = false,
     }) async {
       final opener = _Opener();
       final own = ConsoleLinks(
@@ -288,9 +308,17 @@ void main() {
         grid.left + (MdFrame.lead + column + 0.5) * cell.width,
         grid.top + words.top + (line + 0.5) * cell.height,
       );
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
-      await tester.tapAt(at, kind: PointerDeviceKind.mouse);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      if (right) {
+        await tester.tapAt(
+          at,
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryButton,
+        );
+      } else {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      }
       await tester.runAsync(() => Future<void>.delayed(Duration.zero));
       await tester.pump(const Duration(milliseconds: 500));
       return opener.opened;
@@ -541,6 +569,196 @@ void main() {
         expect(first, findsNothing);
         expect(second, findsNothing);
         expect(opened, isEmpty);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      // The menu stays open while the world changes; the item chosen asked
+      // nothing again, and its folder went to the project's search, which
+      // opened another file of the name (codex's review of task 86's menu,
+      // finding 1).
+      testWidgets('the file gone from the task chosen, nothing opens', (
+        tester,
+      ) async {
+        final (:worktree, :task, :other, :held) = twoTasks();
+        var beeps = 0;
+        final opened = await cmdClick(
+          tester,
+          text,
+          worktree: worktree,
+          task: task,
+          held: held,
+          line: 0,
+          column: 3,
+          beep: () => beeps++,
+        );
+        expect(second, findsOneWidget);
+        File('$other/review-1.md').deleteSync();
+        // The project's own, which the search would find.
+        File('${Directory(worktree).parent.parent.parent.path}/review-1.md')
+            .writeAsStringSync('# Project\n');
+
+        await tester.tap(second);
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(opened, isEmpty);
+        expect(beeps, 1);
+        expect(find.textContaining('review-1.md'), findsNothing);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets('the task chosen let go, nothing opens', (tester) async {
+        final (:worktree, :task, :other, :held) = twoTasks();
+        var beeps = 0;
+        final opened = await cmdClick(
+          tester,
+          text,
+          worktree: worktree,
+          task: task,
+          held: held,
+          line: 0,
+          column: 3,
+          beep: () => beeps++,
+        );
+        expect(second, findsOneWidget);
+        // The session let task 161 go while the menu was open.
+        held.removeLast();
+
+        await tester.tap(second);
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(opened, isEmpty);
+        expect(beeps, 1);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      // Before the menu a path with folders opened from the first task that
+      // has it (codex's review of task 86's menu, finding 2).
+      testWidgets('a path with folders in both opens from the first at once', (
+        tester,
+      ) async {
+        final (:worktree, :task, :other, :held) = twoTasks();
+        for (final folder in [task, other]) {
+          Directory('$folder/sub').createSync();
+          File('$folder/sub/review-1.md').writeAsStringSync('# Sub\n');
+        }
+        final opened = await cmdClick(
+          tester,
+          '`sub/review-1.md` лежит в задаче',
+          worktree: worktree,
+          task: task,
+          held: held,
+          line: 0,
+          column: 3,
+        );
+        expect(opened, [Uri.file('$task/sub/review-1.md')]);
+        expect(find.text('#161 sub/review-1.md'), findsNothing);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      // The menu stood over other words once the page scrolled under it
+      // (codex's review of task 86's menu, finding 3).
+      testWidgets('a scroll of the page closes the menu, opening none', (
+        tester,
+      ) async {
+        final (:worktree, :task, :other, :held) = twoTasks();
+        const lines = 40;
+        final opened = await cmdClick(
+          tester,
+          '${[for (var i = 0; i < lines; i++) '- строка $i'].join('\n')}'
+          '\n\n$text',
+          worktree: worktree,
+          task: task,
+          held: held,
+          line: lines + 1,
+          column: 3,
+        );
+        expect(second, findsOneWidget);
+
+        final page = tester.getRect(find.byType(MdGridView));
+        tester.binding.handlePointerEvent(
+          PointerScrollEvent(
+            position: page.bottomRight - const Offset(40, 40),
+            scrollDelta: const Offset(0, -60),
+          ),
+        );
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(first, findsNothing);
+        expect(second, findsNothing);
+        expect(opened, isEmpty);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      // The right button's menu offered the first task's file without a
+      // word, as a Command-click opened it before its menu (proposal 86/3
+      // of task 86's review).
+      testWidgets("the right button offers a task each, and the item chosen "
+          "under one does it to that task's file", (tester) async {
+        final (:worktree, :task, :other, :held) = twoTasks();
+        final opened = await cmdClick(
+          tester,
+          text,
+          worktree: worktree,
+          task: task,
+          held: held,
+          line: 0,
+          column: 3,
+          right: true,
+        );
+        expect(first, findsOneWidget);
+        expect(second, findsOneWidget);
+        expect(tester.getRect(first).top, lessThan(tester.getRect(second).top));
+        expect(find.text('Открыть в редакторе кода'), findsNothing);
+
+        await tester.tap(second);
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.tap(find.text('Открыть в редакторе кода'));
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(opened, [Uri.file('$other/review-1.md')]);
+        expect(second, findsNothing);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets("the right button's task let go, its file's item does "
+          'nothing', (tester) async {
+        final (:worktree, :task, :other, :held) = twoTasks();
+        var beeps = 0;
+        final opened = await cmdClick(
+          tester,
+          text,
+          worktree: worktree,
+          task: task,
+          held: held,
+          line: 0,
+          column: 3,
+          beep: () => beeps++,
+          right: true,
+        );
+        await tester.tap(second);
+        await tester.pump(const Duration(milliseconds: 500));
+        // The session let task 161 go while the menu was open.
+        held.removeLast();
+
+        await tester.tap(find.text('Открыть в редакторе кода'));
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(opened, isEmpty);
+        expect(beeps, 1);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets("in one of them, the right button offers its file's items "
+          'at once', (tester) async {
+        final (:worktree, :task, :other, :held) = twoTasks(inBoth: false);
+        final opened = await cmdClick(
+          tester,
+          text,
+          worktree: worktree,
+          task: task,
+          held: held,
+          line: 0,
+          column: 3,
+          right: true,
+        );
+        expect(second, findsNothing);
+        await tester.tap(find.text('Открыть в редакторе кода'));
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(opened, [Uri.file('$other/review-1.md')]);
       }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
       testWidgets('in one of them, it opens at once', (tester) async {
@@ -1689,6 +1907,9 @@ void main() {
         entry(ConversationEntryKind.prompt, linesSaying('вопрос', 3)),
         entry(ConversationEntryKind.failure, linesSaying('API Error', 2)),
         entry(ConversationEntryKind.now, linesSaying('шаг', 2)),
+        // The agent's own ways after the error: the window gives none of
+        // its own (task 208), and the page is [said]'s.
+        entry(ConversationEntryKind.suggestions, 'продолжи'),
         ...talk.skip(4),
       ];
       await show(tester, said: said);
@@ -1959,12 +2180,59 @@ void main() {
     // the page is counted up from its end and once it is counted whole.
     testWidgets('the last entry\'s stroke is as high as its lines before and '
         'after the long page is counted whole', (tester) async {
+      // A prompt: an error is no page's last entry since task 208, the
+      // ways to go on stand under it.
+      final said = [
+        for (var i = 0; i < 40; i++) ...talk,
+        entry(ConversationEntryKind.prompt, linesSaying('вопрос', 12)),
+      ];
+      final last = said.length - 1;
+      await show(tester, said: said);
+      final layout = mdGridUnder(tester, find.byType(MdGridView)).mdLayout!;
+      final width = map(tester);
+      final stroke = (width - 1) / 2;
+
+      expect(layout.complete, isFalse, reason: 'still counting up');
+      expect(linesOf(tester, said, last), 12);
+      expect(
+        drawn(tester).strokes,
+        contains(
+          Rect.fromLTWH(width - stroke, at(tester, said, last), stroke, 6.5),
+        ),
+      );
+      await countAll(tester);
+      scrolled(tester).jumpTo(textEnd(tester));
+      await tester.pump();
+      expect(linesOf(tester, said, last), 12);
+      expect(
+        drawn(tester).strokes,
+        contains(
+          Rect.fromLTWH(width - stroke, at(tester, said, last), stroke, 6.5),
+        ),
+      );
+    });
+
+    // The review of task 208, finding 4: the case above ended on an error
+    // till the window's ways came to stand under one, its red stroke so
+    // left unwatched in a page counted in part.
+    testWidgets('an error\'s red stroke at the long page\'s end, the '
+        'window\'s ways under it, is as high as its lines before and after '
+        'the page is counted whole', (tester) async {
       final said = [
         for (var i = 0; i < 40; i++) ...talk,
         entry(ConversationEntryKind.failure, linesSaying('API Error', 12)),
       ];
       final failure = said.length - 1;
+      // The page as the view makes it, the window's ways last.
+      final shown = failureWaysIn(
+        said,
+        ways: ['продолжи', 'повтори'],
+        recommended: ['продолжи'],
+      ).entries;
+      expect(shown, hasLength(said.length + 1));
       await show(tester, said: said);
+      final grid = tester.widget<MdGridView>(find.byType(MdGridView));
+      expect(grid.frames.last.mark, '›', reason: 'the ways under it');
       final layout = mdGridUnder(tester, find.byType(MdGridView)).mdLayout!;
       final width = map(tester);
       Rect drawnRed() {
@@ -1989,18 +2257,18 @@ void main() {
       }
 
       expect(layout.complete, isFalse, reason: 'still counting up');
-      expect(linesOf(tester, said, failure), 12);
+      expect(linesOf(tester, shown, failure), 12);
       expect(
         drawnRed(),
-        Rect.fromLTWH(0, at(tester, said, failure), (width - 1) / 2, 6.5),
+        Rect.fromLTWH(0, at(tester, shown, failure), (width - 1) / 2, 6.5),
       );
       await countAll(tester);
       scrolled(tester).jumpTo(textEnd(tester));
       await tester.pump();
-      expect(linesOf(tester, said, failure), 12);
+      expect(linesOf(tester, shown, failure), 12);
       expect(
         drawnRed(),
-        Rect.fromLTWH(0, at(tester, said, failure), (width - 1) / 2, 6.5),
+        Rect.fromLTWH(0, at(tester, shown, failure), (width - 1) / 2, 6.5),
       );
     });
 
@@ -2144,6 +2412,8 @@ void main() {
           'step\'s, in its ∷\'s red, where it stands, and the steps are left '
           'out as before (${brightness.name})', (tester) async {
         // Right under a step, a point apart at the most, and on its own.
+        // The agent's own ways after each: the window gives none of its own
+        // after an error (task 208), and both pages are [saying]'s.
         List<ConversationEntry> saying(ConversationEntryKind kind) => [
           ...talk.take(4),
           ConversationEntry(
@@ -2151,10 +2421,20 @@ void main() {
             text: 'API Error: Connection lost mid-response.',
             at: DateTime.utc(2026, 11, 12, 11),
           ),
+          ConversationEntry(
+            kind: ConversationEntryKind.suggestions,
+            text: 'продолжи',
+            at: DateTime.utc(2026, 11, 12, 11),
+          ),
           ...talk.skip(4).take(20),
           ConversationEntry(
             kind: kind,
             text: 'API Error: Overloaded.',
+            at: DateTime.utc(2026, 11, 12, 12),
+          ),
+          ConversationEntry(
+            kind: ConversationEntryKind.suggestions,
+            text: 'продолжи',
             at: DateTime.utc(2026, 11, 12, 12),
           ),
           ...talk.skip(24),
@@ -2669,7 +2949,8 @@ void main() {
       tester,
     ) async {
       final taken = <(String, bool)>[];
-      void take(String text, {required bool send}) => taken.add((text, send));
+      void take(String text, {required bool send, Object? list}) =>
+          taken.add((text, send));
       chosenWays.offer(session.id, take);
       addTearDown(() => chosenWays.withdraw(session.id, take));
       final said = [
@@ -2714,13 +2995,28 @@ void main() {
         entry(ConversationEntryKind.answer, 'готово', 0),
         entry(ConversationEntryKind.suggestions, 'да, собери\nпочини тесты', 1),
       ];
-      await show(tester, said: said);
+      // The session's latest list, the field's under the console: given
+      // before the answer they stand under.
+      final listed = AgentSession.fromJson({
+        ...agentSessionJson(state: 'idleInferred'),
+        'conversation': {'key': 'claude:abc', 'length': 60},
+        'summary': {
+          'now': 'жду',
+          'suggestions': ['да, собери', 'почини тесты'],
+          'at': '2026-11-16T09:59:00.000Z',
+          'suggestions_at': '2026-11-16T09:59:00.000Z',
+        },
+      });
+      final list = listed.summary!.suggestionsAt;
+      expect(list, isNotNull);
+      await show(tester, said: said, of: listed);
       MdFrame ways() =>
           tester.widget<MdGridView>(find.byType(MdGridView)).frames[1];
       bool grey(MdFrame frame) =>
           frame.spans.any((span) => span.ink == MdInk.quiet);
       expect(grey(ways()), isFalse);
-      chosenWays.choose(session.id, 'да, собери');
+      // As the field chooses one: of the summary's list.
+      chosenWays.choose(session.id, 'да, собери', list: list);
       await tester.pump();
       expect(
         ways().spans.where((span) => span.ink == MdInk.quiet),
@@ -2745,7 +3041,8 @@ void main() {
       tester,
     ) async {
       final taken = <(String, bool)>[];
-      void take(String text, {required bool send}) => taken.add((text, send));
+      void take(String text, {required bool send, Object? list}) =>
+          taken.add((text, send));
       chosenWays.offer(session.id, take);
       addTearDown(() => chosenWays.withdraw(session.id, take));
       final said = [
@@ -2827,7 +3124,8 @@ void main() {
       // «прошлые варианты подсказок пусть остаются, но не будут кнопками»
       // (the owner, 2026-11-29).
       final taken = <(String, bool)>[];
-      void take(String text, {required bool send}) => taken.add((text, send));
+      void take(String text, {required bool send, Object? list}) =>
+          taken.add((text, send));
       chosenWays.offer(session.id, take);
       addTearDown(() => chosenWays.withdraw(session.id, take));
       final said = [
@@ -2865,7 +3163,8 @@ void main() {
       tester,
     ) async {
       final taken = <(String, bool)>[];
-      void take(String text, {required bool send}) => taken.add((text, send));
+      void take(String text, {required bool send, Object? list}) =>
+          taken.add((text, send));
       chosenWays.offer(session.id, take);
       addTearDown(() => chosenWays.withdraw(session.id, take));
       final said = [
@@ -2951,7 +3250,8 @@ void main() {
       final note = '${room.path}/notes.md';
       File(note).writeAsStringSync('# notes\n');
       final taken = <(String, bool)>[];
-      void take(String text, {required bool send}) => taken.add((text, send));
+      void take(String text, {required bool send, Object? list}) =>
+          taken.add((text, send));
       chosenWays.offer(session.id, take);
       addTearDown(() => chosenWays.withdraw(session.id, take));
       opener.opened.clear();
@@ -3033,7 +3333,8 @@ void main() {
       tester,
     ) async {
       final taken = <(String, bool)>[];
-      void take(String text, {required bool send}) => taken.add((text, send));
+      void take(String text, {required bool send, Object? list}) =>
+          taken.add((text, send));
       chosenWays.offer(session.id, take);
       addTearDown(() => chosenWays.withdraw(session.id, take));
       opener.opened.clear();
@@ -3084,7 +3385,8 @@ void main() {
       tester,
     ) async {
       final taken = <(String, bool)>[];
-      void take(String text, {required bool send}) => taken.add((text, send));
+      void take(String text, {required bool send, Object? list}) =>
+          taken.add((text, send));
       chosenWays.offer(session.id, take);
       addTearDown(() => chosenWays.withdraw(session.id, take));
       opener.opened.clear();
@@ -3128,7 +3430,8 @@ void main() {
     testWidgets("a spent way that comes under a pointer standing still takes "
         "Command at once", (tester) async {
       final taken = <(String, bool)>[];
-      void take(String text, {required bool send}) => taken.add((text, send));
+      void take(String text, {required bool send, Object? list}) =>
+          taken.add((text, send));
       chosenWays.offer(session.id, take);
       addTearDown(() => chosenWays.withdraw(session.id, take));
       final said = [
@@ -3175,7 +3478,8 @@ void main() {
     testWidgets('with the agent at work its last ways take a click with '
         'Command alone', (tester) async {
       final taken = <(String, bool)>[];
-      void take(String text, {required bool send}) => taken.add((text, send));
+      void take(String text, {required bool send, Object? list}) =>
+          taken.add((text, send));
       chosenWays.offer(session.id, take);
       addTearDown(() => chosenWays.withdraw(session.id, take));
       final said = [
@@ -3205,6 +3509,658 @@ void main() {
       await tester.tapAt(first, kind: PointerDeviceKind.mouse);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
       expect(taken, [('да, собери\n', false)]);
+    });
+
+    // The owner's task 208: «после ошибок предлагать подсказку, чтобы
+    // продолжить», «только "продолжи", а не "продолжай"» (2026-12-08).
+    group('after an error that ended a turn', () {
+      const ways = '★ продолжи  \n  повтори';
+
+      /// The page's frames, as the grid has them.
+      List<MdFrame> frames(WidgetTester tester) =>
+          tester.widget<MdGridView>(find.byType(MdGridView)).frames;
+
+      /// The words of [frame] of the page, to the next one's start.
+      String wordsOf(WidgetTester tester, int frame) {
+        final all = frames(tester);
+        return text(tester).substring(
+          all[frame].start,
+          frame + 1 < all.length ? all[frame + 1].start - 2 : null,
+        );
+      }
+
+      /// A point on [line] of the ways at [frame] of the page, in their
+      /// words.
+      Offset wayAt(WidgetTester tester, int frame, int line) {
+        final all = frames(tester);
+        final view = tester.state<MdGridViewState>(find.byType(MdGridView));
+        final grid = tester.getRect(find.byType(MdGridView));
+        final cell = mdGridUnder(tester, find.byType(MdGridView)).cellSize;
+        final lines = view.linesBetween(
+          all[frame].start,
+          frame + 1 < all.length ? all[frame + 1].start : null,
+        )!;
+        return Offset(
+          grid.left + 6 * cell.width,
+          grid.top + lines.top + (line + 0.5) * cell.height,
+        );
+      }
+
+      testWidgets('the window\'s two ways stand right under it, «продолжи» '
+          'starred, as the agent\'s ways stand', (tester) async {
+        await show(
+          tester,
+          said: [
+            entry(ConversationEntryKind.prompt, 'собери', 0),
+            entry(ConversationEntryKind.failure, 'API Error: Overloaded.', 1),
+          ],
+        );
+        expect(frames(tester), hasLength(3));
+        expect(frames(tester)[2].mark, '›');
+        expect(wordsOf(tester, 2), ways);
+        expect(frames(tester)[2].ink & MdInk.quiet, 0, reason: 'not spent');
+
+        // The session's task and step after the error leave the turn ended
+        // on it: the ways under the error, above them. A view made anew
+        // reads its conversation anew.
+        await tester.pumpWidget(const SizedBox());
+        await show(
+          tester,
+          said: [
+            entry(ConversationEntryKind.prompt, 'собери', 0),
+            entry(ConversationEntryKind.failure, 'API Error: Overloaded.', 1),
+            entry(ConversationEntryKind.task, 'сборка', 2),
+            entry(ConversationEntryKind.now, 'собираю', 3),
+          ],
+        );
+        expect(frames(tester).map((frame) => frame.mark), [
+          '❯',
+          '∷',
+          '›',
+          '◆',
+          '◇',
+        ]);
+        expect(wordsOf(tester, 2), ways);
+      });
+
+      testWidgets('a click on a way sends it, with Command into the prompt, '
+          'as the agent\'s ways are pressed', (tester) async {
+        final taken = <(String, bool)>[];
+        void take(String text, {required bool send, Object? list}) =>
+            taken.add((text, send));
+        chosenWays.offer(session.id, take);
+        addTearDown(() => chosenWays.withdraw(session.id, take));
+        // The session's draft of the same words makes no draft of the
+        // window's way: it is sent all the same.
+        await show(
+          tester,
+          said: [
+            entry(ConversationEntryKind.prompt, 'собери', 0),
+            entry(ConversationEntryKind.failure, 'API Error: Overloaded.', 1),
+          ],
+          of: AgentSession.fromJson({
+            ...agentSessionJson(state: 'idleInferred'),
+            'conversation': {'key': 'claude:abc', 'length': 60},
+            'summary': {
+              'now': 'жду',
+              'suggestions': ['продолжи', 'повтори'],
+              'drafts': ['продолжи', 'повтори'],
+              'at': '2026-11-13T06:40:00.000Z',
+            },
+          }),
+        );
+        expect(wordsOf(tester, 2), ways, reason: 'no pencil');
+
+        await tester.tapAt(wayAt(tester, 2, 0), kind: PointerDeviceKind.mouse);
+        expect(taken, [('продолжи', true)]);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.tapAt(wayAt(tester, 2, 1), kind: PointerDeviceKind.mouse);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        expect(taken.last, ('повтори\n', false));
+      });
+
+      testWidgets('the owner\'s prompt after them spends them: they stay, '
+          'quiet, and take a click with Command alone', (tester) async {
+        final taken = <(String, bool)>[];
+        void take(String text, {required bool send, Object? list}) =>
+            taken.add((text, send));
+        chosenWays.offer(session.id, take);
+        addTearDown(() => chosenWays.withdraw(session.id, take));
+        await show(
+          tester,
+          said: [
+            entry(ConversationEntryKind.prompt, 'собери', 0),
+            entry(ConversationEntryKind.failure, 'API Error: Overloaded.', 1),
+            entry(ConversationEntryKind.prompt, 'продолжи', 2),
+            entry(ConversationEntryKind.answer, 'собрал', 3),
+          ],
+        );
+        expect(frames(tester).map((frame) => frame.mark), [
+          '❯',
+          '∷',
+          '›',
+          '❯',
+          '⏺',
+        ]);
+        expect(wordsOf(tester, 2), ways);
+        expect(frames(tester)[2].ink & MdInk.quiet, isNot(0));
+        await tester.tapAt(wayAt(tester, 2, 1), kind: PointerDeviceKind.mouse);
+        expect(taken, isEmpty);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.tapAt(wayAt(tester, 2, 1), kind: PointerDeviceKind.mouse);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        expect(taken, [('повтори\n', false)]);
+      });
+
+      testWidgets('the agent\'s own ways after the error stand alone, and an '
+          'error the agent went on after, or none, gives none', (tester) async {
+        await show(
+          tester,
+          said: [
+            entry(ConversationEntryKind.prompt, 'собери', 0),
+            // Gone on after: the turn did not end on it.
+            entry(ConversationEntryKind.failure, 'API Error: Timeout.', 1),
+            entry(ConversationEntryKind.answer, 'собрал', 2),
+            entry(ConversationEntryKind.prompt, 'проверь', 3),
+            // The agent's ways after the error, past its step.
+            entry(ConversationEntryKind.failure, 'API Error: Overloaded.', 4),
+            entry(ConversationEntryKind.now, 'жду', 5),
+            entry(ConversationEntryKind.suggestions, 'почини\nоткати', 6),
+            entry(ConversationEntryKind.prompt, 'почини', 7),
+            // Ended on it: the window's.
+            entry(ConversationEntryKind.failure, 'API Error: Overloaded.', 8),
+          ],
+        );
+        expect(frames(tester).map((frame) => frame.mark), [
+          '❯',
+          '∷',
+          '⏺',
+          '❯',
+          '∷',
+          '◇',
+          '›',
+          '❯',
+          '∷',
+          '›',
+        ]);
+        expect(wordsOf(tester, 6), 'почини  \nоткати');
+        expect(wordsOf(tester, 9), ways);
+
+        // No error, no ways.
+        await tester.pumpWidget(const SizedBox());
+        await show(tester, said: mixed);
+        expect(frames(tester), hasLength(mixed.length));
+        expect(text(tester), isNot(contains('продолжи')));
+      });
+
+      // Where an entry starts in the whole page counts the ways' signs
+      // before it, the window's and the session's: a click on a prompt
+      // after them opened the whole page short of it.
+      testWidgets('a click on a filtered entry after them tells where it '
+          'starts in the whole page', (tester) async {
+        final said = [
+          entry(ConversationEntryKind.prompt, 'собери', 0),
+          entry(ConversationEntryKind.answer, 'готово', 1),
+          entry(ConversationEntryKind.suggestions, 'да, собери\nпочини', 2),
+          entry(ConversationEntryKind.prompt, 'да, собери', 3),
+          entry(ConversationEntryKind.failure, 'API Error: Overloaded.', 4),
+          entry(ConversationEntryKind.prompt, 'продолжи', 5),
+        ];
+        final starred = AgentSession.fromJson({
+          ...agentSessionJson(state: 'idleInferred'),
+          'conversation': {'key': 'claude:abc', 'length': 60},
+          'summary': {
+            'now': 'жду',
+            'suggestions': ['да, собери', 'почини'],
+            'recommended': ['да, собери'],
+            'at': '2026-11-13T06:40:00.000Z',
+          },
+        });
+        await show(tester, said: said, of: starred);
+        expect(frames(tester), hasLength(said.length + 1));
+        final start = frames(tester).last.start;
+        expect(text(tester).substring(start), 'продолжи');
+
+        final told = <int>[];
+        await tester.pumpWidget(const SizedBox());
+        await show(
+          tester,
+          said: said,
+          of: starred,
+          filter: HistoryFilter.prompts,
+          onWhole: told.add,
+        );
+        // A short page rests on the bottom: its last line is the last
+        // prompt's.
+        final grid = tester.getRect(find.byType(MdGridView));
+        await tester.tapAt(
+          Offset(grid.center.dx, grid.bottom - 2),
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.pump();
+        expect(told, [start]);
+      });
+
+      /// The inks of the ways at [frame] of the page, a way each, as they
+      /// are written: lit, quiet once chosen, none once spent.
+      List<int> inksOf(WidgetTester tester, int frame) => [
+        for (final span in [
+          ...frames(tester)[frame].spans,
+        ]..sort((a, b) => a.start.compareTo(b.start)))
+          span.ink,
+      ];
+      const fresh = MdInk.said | MdInk.quiet;
+
+      // The review of task 208, finding 1: both lists were keyed as the
+      // session's latest, the same for each, and «продолжи» chosen under
+      // one error stood chosen under the next.
+      testWidgets('a way chosen under one error goes quiet there, the same '
+          'way under the next one fresh and starred', (tester) async {
+        final ofItsOwn = AgentSession.fromJson({
+          ...agentSessionJson(id: 'session-208', state: 'idleInferred'),
+          'conversation': {'key': 'claude:task-208', 'length': 4},
+        });
+        final typed = <String>[];
+        bool type(String text, {required void Function() onDropped}) {
+          typed.add(text);
+          return true;
+        }
+
+        chosenWays.offerPrompt(ofItsOwn.id, type);
+        addTearDown(() => chosenWays.withdrawPrompt(ofItsOwn.id, type));
+        final keys = FocusNode();
+        addTearDown(keys.dispose);
+        final first = [
+          entry(ConversationEntryKind.prompt, 'собери', 0),
+          entry(ConversationEntryKind.failure, 'API Error: Overloaded.', 1),
+        ];
+        await show(tester, said: first, of: ofItsOwn, prompt: keys);
+        expect(inksOf(tester, 2), [fresh, fresh]);
+        await tester.tapAt(wayAt(tester, 2, 0), kind: PointerDeviceKind.mouse);
+        await tester.pump();
+        expect(typed, ['продолжи'], reason: 'sent through the prompt');
+        expect(inksOf(tester, 2), [MdInk.quiet, fresh], reason: 'chosen');
+        expect(
+          chosenWays.of(ofItsOwn.id),
+          isEmpty,
+          reason: "none of the session's own list",
+        );
+
+        // The prompt came, and the turn ended on another error.
+        await tester.pumpWidget(const SizedBox());
+        await show(
+          tester,
+          said: [
+            ...first,
+            entry(ConversationEntryKind.prompt, 'продолжи', 2),
+            entry(ConversationEntryKind.failure, 'API Error: Overloaded.', 3),
+          ],
+          of: ofItsOwn,
+          prompt: keys,
+        );
+        expect(frames(tester).map((frame) => frame.mark), [
+          '❯',
+          '∷',
+          '›',
+          '❯',
+          '∷',
+          '›',
+        ]);
+        expect(frames(tester)[2].ink & MdInk.quiet, isNot(0), reason: 'spent');
+        expect(wordsOf(tester, 5), ways, reason: 'starred');
+        expect(frames(tester)[5].ink & MdInk.quiet, 0);
+        expect(inksOf(tester, 5), [fresh, fresh], reason: 'none chosen');
+      });
+
+      // The review of task 208: a way of a list of the session's spent long
+      // since, chosen with Command, was chosen of its latest list, and the
+      // same words there went quiet.
+      testWidgets("a way of the session's spent list chosen with Command "
+          'leaves its latest list fresh; one of the latest is chosen as the '
+          'field under the console chooses it', (tester) async {
+        final listed = AgentSession.fromJson({
+          ...agentSessionJson(id: 'session-208-lists', state: 'idleInferred'),
+          'conversation': {'key': 'claude:task-208-lists', 'length': 6},
+          'summary': {
+            'now': 'жду',
+            'suggestions': ['да, собери', 'проверь'],
+            'at': '2026-11-16T10:04:00.000Z',
+            'suggestions_at': '2026-11-16T10:04:00.000Z',
+          },
+        });
+        final latest = listed.summary!.suggestionsAt;
+        final keys = FocusNode();
+        addTearDown(keys.dispose);
+        await show(
+          tester,
+          said: [
+            entry(ConversationEntryKind.prompt, 'собери', 0),
+            entry(ConversationEntryKind.answer, 'собрал', 1),
+            entry(ConversationEntryKind.suggestions, 'да, собери\nпочини', 1),
+            entry(ConversationEntryKind.prompt, 'почини', 2),
+            entry(ConversationEntryKind.answer, 'починил', 5),
+            entry(ConversationEntryKind.suggestions, 'да, собери\nпроверь', 5),
+          ],
+          of: listed,
+          prompt: keys,
+        );
+        expect(frames(tester).map((frame) => frame.mark), [
+          '❯',
+          '⏺',
+          '›',
+          '❯',
+          '⏺',
+          '›',
+        ]);
+        expect(frames(tester)[2].ink & MdInk.quiet, isNot(0), reason: 'spent');
+        expect(inksOf(tester, 5), [fresh, fresh]);
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.tapAt(wayAt(tester, 2, 0), kind: PointerDeviceKind.mouse);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pump();
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          'да, собери',
+          reason: 'into the prompt',
+        );
+        expect(inksOf(tester, 5), [fresh, fresh], reason: 'still fresh');
+        expect(chosenWays.of(listed.id, list: latest), isEmpty);
+
+        // A way of the latest list: chosen of the list the field shows.
+        await tester.tapAt(wayAt(tester, 5, 1), kind: PointerDeviceKind.mouse);
+        await tester.pump();
+        expect(inksOf(tester, 5), [fresh, MdInk.quiet]);
+        expect(chosenWays.of(listed.id, list: latest), {'проверь'});
+      });
+
+      // The review of task 208, round 2, finding 1: a list of the turn
+      // before in the latest's words was taken for the latest, past the
+      // owner's prompt between them.
+      testWidgets("a way of the turn before's list in the latest's words, "
+          'chosen with Command, leaves the latest fresh', (tester) async {
+        final listed = AgentSession.fromJson({
+          ...agentSessionJson(id: 'session-208-again', state: 'idleInferred'),
+          'conversation': {'key': 'claude:task-208-again', 'length': 6},
+          'summary': {
+            'now': 'жду',
+            'suggestions': ['да, собери', 'проверь'],
+            'at': '2026-11-16T10:04:00.000Z',
+            'suggestions_at': '2026-11-16T10:04:00.000Z',
+          },
+        });
+        final latest = listed.summary!.suggestionsAt;
+        final keys = FocusNode();
+        addTearDown(keys.dispose);
+        await show(
+          tester,
+          said: [
+            entry(ConversationEntryKind.prompt, 'собери', 0),
+            entry(ConversationEntryKind.answer, 'собрал', 1),
+            entry(ConversationEntryKind.suggestions, 'да, собери\nпроверь', 1),
+            entry(ConversationEntryKind.prompt, 'проверь', 2),
+            entry(ConversationEntryKind.answer, 'проверил', 5),
+            entry(ConversationEntryKind.suggestions, 'да, собери\nпроверь', 5),
+          ],
+          of: listed,
+          prompt: keys,
+        );
+        expect(frames(tester)[2].ink & MdInk.quiet, isNot(0), reason: 'spent');
+        expect(inksOf(tester, 5), [fresh, fresh]);
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.tapAt(wayAt(tester, 2, 0), kind: PointerDeviceKind.mouse);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pump();
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          'да, собери',
+          reason: 'into the prompt',
+        );
+        expect(inksOf(tester, 5), [fresh, fresh], reason: 'still fresh');
+        expect(chosenWays.of(listed.id, list: latest), isEmpty);
+
+        // The same way of the latest list: chosen of it.
+        await tester.tapAt(wayAt(tester, 5, 0), kind: PointerDeviceKind.mouse);
+        await tester.pump();
+        expect(inksOf(tester, 5), [MdInk.quiet, fresh]);
+        expect(chosenWays.of(listed.id, list: latest), {'да, собери'});
+      });
+
+      // The review of task 208, round 3: a turn the scheduler fired has no
+      // prompt in the conversation, and the list before it, in the latest's
+      // words, was taken for the latest all the same.
+      testWidgets("a way of a list before a scheduler's turn in the latest's "
+          'words, chosen with Command, leaves the latest fresh', (
+        tester,
+      ) async {
+        final listed = AgentSession.fromJson({
+          ...agentSessionJson(id: 'session-208-fired', state: 'idleInferred'),
+          'conversation': {'key': 'claude:task-208-fired', 'length': 5},
+          'summary': {
+            'now': 'жду',
+            'suggestions': ['да, собери', 'проверь'],
+            'at': '2026-11-16T10:04:00.000Z',
+            'suggestions_at': '2026-11-16T10:04:00.000Z',
+          },
+        });
+        final latest = listed.summary!.suggestionsAt;
+        final keys = FocusNode();
+        addTearDown(keys.dispose);
+        await show(
+          tester,
+          said: [
+            entry(ConversationEntryKind.prompt, 'собери', 0),
+            entry(ConversationEntryKind.answer, 'собрал', 1),
+            entry(ConversationEntryKind.suggestions, 'да, собери\nпроверь', 1),
+            entry(ConversationEntryKind.answer, 'проверил по расписанию', 5),
+            entry(ConversationEntryKind.suggestions, 'да, собери\nпроверь', 5),
+          ],
+          of: listed,
+          prompt: keys,
+        );
+        expect(inksOf(tester, 4), [fresh, fresh]);
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.tapAt(wayAt(tester, 2, 0), kind: PointerDeviceKind.mouse);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pump();
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          'да, собери',
+          reason: 'into the prompt',
+        );
+        expect(inksOf(tester, 4), [fresh, fresh], reason: 'still fresh');
+        expect(chosenWays.of(listed.id, list: latest), isEmpty);
+      });
+
+      // The review of task 208, round 2, finding 2: ways of four spent
+      // lists, chosen with Command after «продолжи», pushed its choice out
+      // of the lists kept, and it stood fresh again under the error.
+      testWidgets('ways of spent lists chosen with Command leave the way '
+          'chosen under the error chosen', (tester) async {
+        final ofItsOwn = AgentSession.fromJson({
+          ...agentSessionJson(id: 'session-208-kept', state: 'idleInferred'),
+          'conversation': {'key': 'claude:task-208-kept', 'length': 10},
+        });
+        final keys = FocusNode();
+        addTearDown(keys.dispose);
+        await show(
+          tester,
+          said: [
+            entry(ConversationEntryKind.suggestions, 'первый путь\nещё', 0),
+            entry(ConversationEntryKind.prompt, 'первый путь', 1),
+            entry(ConversationEntryKind.suggestions, 'второй путь\nещё', 2),
+            entry(ConversationEntryKind.prompt, 'второй путь', 3),
+            entry(ConversationEntryKind.suggestions, 'третий путь\nещё', 4),
+            entry(ConversationEntryKind.prompt, 'третий путь', 5),
+            entry(ConversationEntryKind.suggestions, 'четвёртый путь\nещё', 6),
+            entry(ConversationEntryKind.prompt, 'четвёртый путь', 7),
+            entry(ConversationEntryKind.failure, 'API Error: Overloaded.', 8),
+          ],
+          of: ofItsOwn,
+          prompt: keys,
+          height: 600,
+        );
+        expect(frames(tester).map((frame) => frame.mark), [
+          '›',
+          '❯',
+          '›',
+          '❯',
+          '›',
+          '❯',
+          '›',
+          '❯',
+          '∷',
+          '›',
+        ]);
+        expect(inksOf(tester, 9), [fresh, fresh]);
+
+        Future<void> chooseWithCommand(int frame) async {
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+          await tester.tapAt(
+            wayAt(tester, frame, 0),
+            kind: PointerDeviceKind.mouse,
+          );
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+          await tester.pump();
+        }
+
+        await chooseWithCommand(9);
+        expect(inksOf(tester, 9), [MdInk.quiet, fresh], reason: 'chosen');
+        for (final frame in [0, 2, 4, 6]) {
+          await chooseWithCommand(frame);
+        }
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          'продолжи\nпервый путь\nвторой путь\nтретий путь\n'
+          'четвёртый путь',
+          reason: 'into the prompt, each',
+        );
+        expect(inksOf(tester, 9), [MdInk.quiet, fresh], reason: 'still chosen');
+      });
+
+      // The review of task 208, finding 2: the turn's bounds after an
+      // error, the next error and the owner's prompt.
+      testWidgets('of errors one after another the last alone has them', (
+        tester,
+      ) async {
+        await show(
+          tester,
+          said: [
+            entry(ConversationEntryKind.prompt, 'собери', 0),
+            entry(ConversationEntryKind.failure, 'API Error: Timeout.', 1),
+            entry(ConversationEntryKind.failure, 'API Error: Overloaded.', 2),
+          ],
+        );
+        expect(frames(tester).map((frame) => frame.mark), ['❯', '∷', '∷', '›']);
+        expect(wordsOf(tester, 3), ways);
+      });
+
+      testWidgets("the owner's prompt with no answer yet spends them", (
+        tester,
+      ) async {
+        await show(
+          tester,
+          said: [
+            entry(ConversationEntryKind.prompt, 'собери', 0),
+            entry(ConversationEntryKind.failure, 'API Error: Overloaded.', 1),
+            entry(ConversationEntryKind.prompt, 'продолжи', 2),
+          ],
+        );
+        expect(frames(tester).map((frame) => frame.mark), ['❯', '∷', '›', '❯']);
+        expect(wordsOf(tester, 2), ways);
+        expect(frames(tester)[2].ink & MdInk.quiet, isNot(0));
+        expect(inksOf(tester, 2), isEmpty, reason: 'none lit');
+      });
+
+      // The review of task 208, finding 3.
+      testWidgets('in English they are «continue» and «try again»', (
+        tester,
+      ) async {
+        await show(
+          tester,
+          said: [
+            entry(ConversationEntryKind.prompt, 'build it', 0),
+            entry(ConversationEntryKind.failure, 'API Error: Overloaded.', 1),
+          ],
+          locale: const Locale('en'),
+        );
+        // Under the starred one's words: two no-break spaces in.
+        expect(wordsOf(tester, 2), '★ continue  \n  try again');
+      });
+
+      testWidgets("an error the agent went on after with a picker's "
+          'question, answered, gives none', (tester) async {
+        await show(
+          tester,
+          said: [
+            entry(ConversationEntryKind.prompt, 'собери', 0),
+            entry(ConversationEntryKind.failure, 'API Error: Overloaded.', 1),
+            entry(
+              ConversationEntryKind.question,
+              '**Имя**\nКак назвать блок?\n- Копия — слово\n- Worktree',
+              2,
+            ),
+            entry(ConversationEntryKind.prompt, '\u001CИмя →\u001D Копия', 2),
+          ],
+        );
+        expect(frames(tester).map((frame) => frame.mark), isNot(contains('›')));
+        expect(text(tester), isNot(contains('продолжи')));
+      });
+
+      // The owner's word on the proposal of task 208 (2026-12-08):
+      // «продолжи» and «повтори» «и в поле под консолью», by the page's
+      // rule.
+      test('the field under the console is given the ways the page ends '
+          'with, and none once anything but a task or a step follows', () {
+        WindowWays? last(List<ConversationEntry> said) => windowWaysLast(
+          said,
+          ways: ['продолжи', 'повтори'],
+          recommended: ['продолжи'],
+        );
+        final failed = [
+          entry(ConversationEntryKind.prompt, 'собери', 0),
+          entry(ConversationEntryKind.failure, 'API Error: Overloaded.', 1),
+        ];
+        final given = last(failed)!;
+        expect(given.at, failed[1].at, reason: "their list is the error's");
+        expect(given.ways, ['продолжи', 'повтори']);
+        expect(given.recommended, ['продолжи']);
+        expect(
+          last([
+            ...failed,
+            entry(ConversationEntryKind.task, 'сборка', 2),
+            entry(ConversationEntryKind.now, 'собираю', 3),
+          ])?.at,
+          failed[1].at,
+        );
+        final again = entry(ConversationEntryKind.failure, 'API Error', 2);
+        expect(last([...failed, again])?.at, again.at, reason: 'the last');
+
+        for (final (kind, text) in [
+          (ConversationEntryKind.prompt, 'продолжи'),
+          (ConversationEntryKind.suggestions, 'проверь'),
+          (ConversationEntryKind.answer, 'собрал'),
+          (ConversationEntryKind.question, 'Собрать?'),
+        ]) {
+          expect(
+            last([...failed, entry(kind, text, 2)]),
+            isNull,
+            reason: '$kind',
+          );
+        }
+        expect(
+          last([
+            ...failed,
+            entry(ConversationEntryKind.prompt, 'продолжи', 2),
+            entry(ConversationEntryKind.answer, 'собрал', 3),
+          ]),
+          isNull,
+          reason: 'spent with its turn',
+        );
+        expect(last(failed.take(1).toList()), isNull, reason: 'no error');
+      });
     });
 
     testWidgets('prompts with no answer between them are one block', (
@@ -4017,6 +4973,9 @@ final class _Held extends ChangeNotifier implements HeldTasks {
 
   @override
   List<HeldTask> get tasks => const [];
+
+  @override
+  List<ClosedTask> get closed => const [];
 }
 
 class _Opener implements LinkOpener {

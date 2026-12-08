@@ -62,7 +62,7 @@ final class TodoConflict extends TodoState {
 /// written ([mergeTodo]), and if they touch the same lines the document turns
 /// [TodoConflict]. The document's own writes are known by their bytes.
 final class TodoDocument extends ChangeNotifier {
-  TodoDocument._(this.path, this._settle, this._rewatch) {
+  TodoDocument._(this.path, this._settle, this._rewatch, this._watcher) {
     _name = todoBaseName(path);
     unawaited(_serially(_open));
   }
@@ -71,6 +71,9 @@ final class TodoDocument extends ChangeNotifier {
   final String path;
 
   final Duration _settle;
+
+  /// The watcher of the document's folders.
+  final FolderWatcher _watcher;
 
   /// How often a folder that is not watched is tried again.
   final Duration _rewatch;
@@ -104,6 +107,11 @@ final class TodoDocument extends ChangeNotifier {
   bool _dirty = false;
 
   String? _writeFailure;
+
+  /// Whether the last write found the file's folder gone: the edit waits
+  /// for it, and goes at the next event of the folder ([_reread]) or try
+  /// at it ([_watchLater]).
+  bool _folderWent = false;
 
   /// Why the last write did not go to a file that is there — read-only, a
   /// full disk — in the system's words; null once a write goes through. The
@@ -342,7 +350,7 @@ final class TodoDocument extends ChangeNotifier {
     if (!await folder.exists()) return _watchLater();
     if (_closed || _watch != null) return;
     try {
-      _watch = FolderWatcher.shared
+      _watch = _watcher
           .watch(folder.path)
           .listen(
             _changed,
@@ -354,7 +362,7 @@ final class TodoDocument extends ChangeNotifier {
     }
     // The watch starts in the watcher's isolate: a change before that would
     // not be heard, and the read that follows would miss it.
-    await FolderWatcher.shared.ready(folder.path);
+    await _watcher.ready(folder.path);
   }
 
   /// The watch ended: the folder went, which ends a watch on macOS, or the
@@ -379,10 +387,31 @@ final class TodoDocument extends ChangeNotifier {
       () => unawaited(
         _watchFolder().then((_) {
           if (_closed || _watch == null) return;
-          _dirty ? unawaited(flush()) : _rereadSoon();
+          if (!_dirty) return _rereadSoon();
+          // An edit whose write found the folder gone waits for it without
+          // a try that cannot go, which would show the document ready and
+          // missing again at every one: a link's folder stands while the
+          // folder it leads to is gone (codex review of task 210, round 3).
+          if (_folderWent && !_placeThere()) return _watchLater();
+          unawaited(flush());
         }),
       ),
     );
+  }
+
+  /// Whether the folder the file is written into is there: the folder of
+  /// the file a link at [path] leads to, or [path]'s own.
+  bool _placeThere() {
+    var place = path;
+    try {
+      if (FileSystemEntity.isLinkSync(path)) {
+        final target = Link(path).targetSync();
+        place = target.startsWith('/') ? target : '${todoParent(path)}/$target';
+      }
+    } on FileSystemException {
+      return false;
+    }
+    return Directory(todoParent(place)).existsSync();
   }
 
   /// Something changed in the folder.
@@ -416,7 +445,7 @@ final class TodoDocument extends ChangeNotifier {
     if (target == null) return;
     _target = target;
     try {
-      _targetWatch = FolderWatcher.shared
+      _targetWatch = _watcher
           .watch(todoParent(target))
           .listen(
             _changed,
@@ -473,10 +502,19 @@ final class TodoDocument extends ChangeNotifier {
     }
     final taken = _take(bytes, read: read, decoded: decoded);
     _reads++;
+    // An edit the file has already waits for no folder.
+    if (!_dirty) _folderWent = false;
     // A merge goes to the file at once: the file has the outside change, the
     // window both. So does an edit a write failed on: what changed in the
-    // folder may be what let it through, a file made writable again.
-    if (taken || (_writeFailure != null && _dirty)) unawaited(flush());
+    // folder may be what let it through, a file made writable again, or the
+    // folder made again. A folder deleted and made again between two looks
+    // of the watcher's backstop does not end the watch, as an event of its
+    // going would: the backstop tells the file gone from it, and the edit
+    // goes then (codex review of task 210, round 1).
+    if (taken ||
+        ((_writeFailure != null || (_folderWent && _placeThere())) && _dirty)) {
+      unawaited(flush());
+    }
   }
 
   /// The bytes of the file, or null if there is none or it cannot be read.
@@ -625,7 +663,12 @@ final class TodoDocument extends ChangeNotifier {
       if (error.osError?.errorCode == _noSuchFile) {
         // The folder went away under the write.
         _known = null;
+        _folderWent = true;
         if (!_closed) _set(const TodoMissing());
+        // And again in [_rewatch]: the folder may come back before the
+        // watcher's backstop looks, and its event may be lost (codex review
+        // of task 210, round 2).
+        _watchLater();
         return;
       }
       // The file is there and was not written: it is still what was last
@@ -637,6 +680,7 @@ final class TodoDocument extends ChangeNotifier {
       }
       return;
     }
+    _folderWent = false;
     if (_writeFailure != null) {
       _writeFailure = null;
       notifyListeners();
@@ -944,17 +988,21 @@ final class TodoBook extends ChangeNotifier {
   /// [settle] is how long after the last edit a document writes it;
   /// [rewatch], how often a document tries again at watching a folder that
   /// is gone. [ignore] is the window's git of the files; by default one
-  /// that asks nothing.
+  /// that asks nothing. [watcher] watches the files' folders, the window's
+  /// own by default.
   TodoBook({
     this._settle = const Duration(milliseconds: 500),
     this._rewatch = const Duration(seconds: 2),
     TodoFinder finder = findTodoApart,
     TodoIgnore? ignore,
+    FolderWatcher? watcher,
   }) : find = finder,
-       ignore = ignore ?? TodoIgnore.off();
+       ignore = ignore ?? TodoIgnore.off(),
+       _watcher = watcher ?? FolderWatcher.shared;
 
   final Duration _settle;
   final Duration _rewatch;
+  final FolderWatcher _watcher;
 
   /// Looks for the task files of a project, for its offer: off the window's
   /// isolate, as a project's folder can be on a network disk.
@@ -1024,7 +1072,7 @@ final class TodoBook extends ChangeNotifier {
       return known;
     }
     known?.dispose();
-    return _documents[path] = TodoDocument._(path, _settle, _rewatch);
+    return _documents[path] = TodoDocument._(path, _settle, _rewatch, _watcher);
   }
 
   bool _disposed = false;

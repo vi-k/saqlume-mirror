@@ -1,0 +1,381 @@
+import Foundation
+
+/// Whether an entry of the owner's accepts the stage a task waits at, read
+/// by its form alone (task 170): the tracker decides, not the session.
+///
+/// The entry is cut into pieces at commas, full stops, semicolons, dashes
+/// (an em or en dash, or a hyphen with spaces around it) and line breaks.
+/// One piece is the word of acceptance alone, the last but for the skip
+/// that may follow it; the pieces before it are the owner's remarks; after
+/// it stands nothing, or only the skip: a word of skipping and the names of
+/// stages ahead, joined by commas or a conjunction, the word before the
+/// names or after them («пропусти проектирование и план», «проектирование
+/// пропускай»). A «?» in the piece makes it a question, and no acceptance.
+/// Case, spaces, a «!» or «…» at a piece's end and a task's number (#170)
+/// do not matter.
+///
+/// The words are those of the user's language and English, which every
+/// user may write in (the owner's word of 2026-12-07). A language written in
+/// Cyrillic is read in Latin letters too, in their common spellings.
+enum TrackerAcceptance {
+    /// An entry that accepts: the owner's remarks before the word, and the
+    /// keys of the stages ahead the skip names, in their order.
+    struct Accepted: Equatable, Sendable {
+        let remarks: [String]
+        let skips: [String]
+    }
+
+    /// The words of one language.
+    struct Words: Equatable, Sendable {
+        let accept: String
+        let skip: [String]
+        let and: [String]
+        /// The words that tell a task stopped at a stage's limit to go on
+        /// (task 72), the first the one a session names.
+        let goOn: [String]
+        /// Written in Cyrillic: read in Latin letters too.
+        let cyrillic: Bool
+    }
+
+    /// The words of [language]. A new language of the app brings its own
+    /// here: the switch has no default.
+    static func words(_ language: AppLanguage.Resolved) -> Words {
+        switch language {
+        case .ru:
+            Words(
+                accept: "принимаю", skip: ["пропусти", "пропускай"], and: ["и"],
+                goOn: ["продолжай", "продолжи"], cyrillic: true)
+        case .en: Words(accept: "accept", skip: ["skip"], and: ["and"], goOn: ["continue"], cyrillic: false)
+        }
+    }
+
+    /// The languages an entry is read in when the user's language is
+    /// [language]: it and English.
+    static func languages(for language: AppLanguage.Resolved) -> [AppLanguage.Resolved] {
+        language == .en ? [.en] : [language, .en]
+    }
+
+    /// The word of acceptance a session names to the owner: in the user's
+    /// language.
+    static func acceptWord(_ language: AppLanguage.Resolved) -> String { words(language).accept }
+
+    /// [entry], already without a reply's quote and pictures, read for the
+    /// user's [language] at a gate with [ahead] the stages after it: what
+    /// it accepts, or nil when it is no acceptance. Each line is read by
+    /// itself (the owner's word of 2026-12-08: «принимаю» on one line, «бери
+    /// #143» on the next): the entry accepts when a line does, the other
+    /// lines are remarks or words for other tasks, and two lines that
+    /// accept with different skips hold the gate.
+    static func parse(
+        _ entry: String, language: AppLanguage.Resolved, ahead: [TrackerStage]
+    ) -> Accepted? {
+        let read = languages(for: language).map(words)
+        var remarks: [String] = []
+        var skips: [String]?
+        for line in lines(of: entry) {
+            guard let accepted = parse(line: line, read: read, ahead: ahead) else {
+                remarks += pieces(of: line)
+                continue
+            }
+            // The same stages named in another order are the same skip
+            // (the codex review of task 170, round 4).
+            if let skips, Set(skips) != Set(accepted.skips) { return nil }
+            skips = accepted.skips
+            remarks += accepted.remarks
+        }
+        guard let skips else { return nil }
+        return Accepted(remarks: remarks, skips: skips)
+    }
+
+    /// The lines of [entry] with words, as the owner wrote them, but for a
+    /// fenced block of code: a sample in it is no word of theirs (the codex
+    /// review of task 170, round 4).
+    static func lines(of entry: String) -> [String] {
+        var fence: String?
+        var kept: [String] = []
+        for line in entry.split(whereSeparator: \.isNewline).map(String.init) {
+            let mark = fenceMark(line)
+            if let open = fence {
+                if mark == open { fence = nil }
+                continue
+            }
+            if let mark {
+                fence = mark
+                continue
+            }
+            if !pieces(of: line).isEmpty { kept.append(line) }
+        }
+        return kept
+    }
+
+    /// The fence [line] opens or closes a block of code with, «```» or
+    /// «~~~», or nil.
+    static func fenceMark(_ line: String) -> String? {
+        let head = line.trimmingCharacters(in: .whitespaces)
+        return head.hasPrefix("```") ? "```" : head.hasPrefix("~~~") ? "~~~" : nil
+    }
+
+    /// [line], one line of an entry, read as [parse] reads an entry: what
+    /// it accepts, or nil.
+    private static func parse(line: String, read: [Words], ahead: [TrackerStage]) -> Accepted? {
+        let pieces = Self.pieces(of: line)
+        guard let at = pieces.lastIndex(where: { piece in read.contains { accepts(piece, $0) } }) else {
+            return nil
+        }
+        let remarks = Array(pieces[..<at])
+        let tail = Array(pieces[(at + 1)...])
+        if tail.isEmpty { return Accepted(remarks: remarks, skips: []) }
+        // A skip asked about is no skip, and no acceptance (the codex
+        // review of task 170, finding 4).
+        guard !tail.contains(where: { $0.contains("?") }) else { return nil }
+        guard let skips = skipped(tail, read: read, ahead: ahead) else { return nil }
+        return Accepted(remarks: remarks, skips: skips)
+    }
+
+    /// Whether [entry], already without a reply's quote and pictures,
+    /// tells a task stopped at a stage's limit to go on, read for the
+    /// user's [language] (tasks 72 and 170): a line of it, each read by
+    /// itself as [parse] reads them, ends with a word of going on of that
+    /// language or English, the owner's remarks before it on the line.
+    static func continues(_ entry: String, language: AppLanguage.Resolved) -> Bool {
+        let read = languages(for: language).map(words)
+        return lines(of: entry).contains { line in
+            guard let last = pieces(of: line).last, !last.contains("?") else { return false }
+            return read.contains { words in words.goOn.contains { same(last, $0, cyrillic: words.cyrillic) } }
+        }
+    }
+
+    /// Every word of going on of every language, for a session to name:
+    /// it names to the owner the one of their language.
+    static var everyContinueWord: [String] {
+        AppLanguage.Resolved.allCases.flatMap { words($0).goOn }
+    }
+
+    // MARK: Pieces
+
+    /// The pieces of [entry]: without task numbers and Claude Code's marks
+    /// of a pasted picture (`[Image #1]`), cut at the separators, trimmed of
+    /// spaces, quotation marks, «!» and «…», empty ones dropped.
+    static func pieces(of entry: String) -> [String] {
+        var text = entry
+        for (pattern, with) in [(imagePattern, " "), (numberPattern, " "), (dashPattern, "\n")] {
+            text = pattern.stringByReplacingMatches(
+                in: text, range: NSRange(text.startIndex..., in: text), withTemplate: with)
+        }
+        let cuts = CharacterSet(charactersIn: ",.;—–\n\r")
+        let trim = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "!…«»\"“”„'‘’"))
+        return text.components(separatedBy: cuts)
+            .map { $0.trimmingCharacters(in: trim).split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+            .filter { !$0.isEmpty }
+    }
+
+    /// Claude Code's mark of a picture pasted into the console: a picture,
+    /// not words, and no border of a piece either: «Пока не [Image #1]
+    /// принимаю» is one piece (the codex review of task 170, rounds 1
+    /// and 2).
+    private static let imagePattern = try! NSRegularExpression(pattern: #"\[Image #\d+\]"#)
+
+    /// A task's number, as `TrackerDesk.namedTasks` finds one.
+    private static let numberPattern = try! NSRegularExpression(
+        pattern: #"(?<![\p{L}\p{N}_/#&])#[1-9][0-9]{0,8}(?![\p{L}\p{N}_])"#)
+
+    /// A hyphen with spaces (or the entry's edge) around it: a dash. One
+    /// inside a word («во-первых») is not.
+    private static let dashPattern = try! NSRegularExpression(
+        pattern: #"(?:^|(?<=\s))-(?=\s|$)"#, options: .anchorsMatchLines)
+
+    /// Whether [piece] is the word of acceptance of [words].
+    private static func accepts(_ piece: String, _ words: Words) -> Bool {
+        !piece.contains("?") && same(piece, words.accept, cyrillic: words.cyrillic)
+    }
+
+    // MARK: Skip
+
+    /// The keys the skip [tail] names, or nil when [tail] is not a skip
+    /// alone: the word of skipping once, first or last, and between it and
+    /// the other end only names of stages of [ahead], each naming one,
+    /// separated by commas or a conjunction. A conjunction may stand inside
+    /// a name («Ревью и проверка»): the names are read every way the
+    /// conjunctions may cut them, and the skip names its stages only when
+    /// every way that reads gives the same (the codex review of task 170).
+    /// A word of anything but letters, digits, apostrophes and dashes
+    /// («проектирование👍») is no name.
+    private static func skipped(_ tail: [String], read: [Words], ahead: [TrackerStage]) -> [String]? {
+        let and = read.flatMap { language in language.and.map { (word: $0, cyrillic: language.cyrillic) } }
+        let skip = read.flatMap { language in language.skip.map { (word: $0, cyrillic: language.cyrillic) } }
+        func isAnd(_ word: String) -> Bool { and.contains { same(word, $0.word, cyrillic: $0.cyrillic) } }
+        func isSkip(_ word: String) -> Bool { skip.contains { same(word, $0.word, cyrillic: $0.cyrillic) } }
+        var pieces = tail.map { $0.split(separator: " ").map(String.init) }
+        guard pieces.allSatisfy({ piece in
+            piece.allSatisfy { word in word.allSatisfy { $0.isLetter || $0.isNumber || "'’-".contains($0) } }
+        }) else { return nil }
+        guard pieces.flatMap({ $0 }).filter(isSkip).count == 1 else { return nil }
+        if let first = pieces.first?.first, isSkip(first) {
+            pieces[0].removeFirst()
+        } else if let last = pieces.last?.last, isSkip(last) {
+            pieces[pieces.count - 1].removeLast()
+        } else {
+            return nil
+        }
+        var keys: [String] = []
+        for piece in pieces {
+            guard let named = named(piece, isAnd: isAnd, ahead: ahead) else { return nil }
+            for key in named where !keys.contains(key) { keys.append(key) }
+        }
+        return keys
+    }
+
+    /// The keys of the stages of [ahead] that the words of [piece] name,
+    /// cut at its conjunctions every way: nil when no way names a stage
+    /// with each part, two ways name different ones, or a part of a way
+    /// that reads to the end names several stages (the codex review of task
+    /// 170, round 2). Read from the end: what the groups from each
+    /// conjunction on name, so that every cut is weighed once per pair of
+    /// conjunctions, however many there are.
+    private static func named(
+        _ piece: [String], isAnd: (String) -> Bool, ahead: [TrackerStage]
+    ) -> [String]? {
+        guard !piece.isEmpty else { return nil }
+        // Group g holds the words between bounds[g] and bounds[g + 1].
+        let bounds = [-1] + piece.indices.filter { isAnd(piece[$0]) } + [piece.count]
+        let groups = bounds.count - 1
+        var from = [Reading](repeating: .none, count: groups + 1)
+        from[groups] = .one([])
+        for g in stride(from: groups - 1, through: 0, by: -1) {
+            var reading = Reading.none
+            for h in (g + 1)...groups {
+                guard from[h] != .none else { continue }
+                let keys = stages(
+                    namedBy: Array(piece[(bounds[g] + 1)..<bounds[h]]), ahead: ahead, isAnd: isAnd)
+                guard !keys.isEmpty else { continue }
+                guard keys.count == 1, case let .one(rest) = from[h] else {
+                    reading = .several
+                    continue
+                }
+                switch reading {
+                case .none: reading = .one([keys[0]] + rest)
+                case let .one(other) where other == [keys[0]] + rest: break
+                default: reading = .several
+                }
+            }
+            from[g] = reading
+        }
+        guard case let .one(keys) = from[0] else { return nil }
+        return keys
+    }
+
+    /// What words name: nothing, one list of keys, or several.
+    private enum Reading: Equatable {
+        case none
+        case one([String])
+        case several
+    }
+
+    /// The keys of the stages of [ahead] that [phrase] names. A key written
+    /// alone names its stage, whatever another stage's name (the codex
+    /// review of task 170).
+    private static func stages(
+        namedBy phrase: [String], ahead: [TrackerStage], isAnd: (String) -> Bool
+    ) -> [String] {
+        guard !phrase.isEmpty else { return [] }
+        if phrase.count == 1,
+           let byKey = ahead.first(where: { $0.id.lowercased() == phrase[0].lowercased() })
+        {
+            return [byKey.id]
+        }
+        return ahead.filter { names(phrase, $0, isAnd: isAnd) }.map(\.id)
+    }
+
+    /// Whether the words of [phrase] are, all of them, the name of [stage]
+    /// or its key: every word of the name given by a word of the phrase
+    /// and every word of the phrase giving one, by their stems
+    /// (`TrackerStageRules.stem`, task 127), and in Latin letters too;
+    /// each word of the phrase gives a word of the name of its own
+    /// («design and and plan», «planning and and», the codex review of task
+    /// 170, rounds 2 and 3). A conjunction of [isAnd] gives itself in any
+    /// case, as where it cuts the names («ПРОЕКТИРОВАНИЕ И ПЛАН», round 3).
+    static func names(
+        _ phrase: [String], _ stage: TrackerStage, isAnd: (String) -> Bool = { _ in false }
+    ) -> Bool {
+        if phrase.count == 1, phrase[0].lowercased() == stage.id.lowercased() { return true }
+        let parts = TrackerStageRules.wordRanges(stage.name).map { String(stage.name[$0]) }
+        guard !parts.isEmpty, phrase.count <= parts.count else { return false }
+        func gives(_ word: String, _ part: String) -> Bool {
+            Self.gives(word, part) || (isAnd(word) && isAnd(part) && fold(word) == fold(part))
+        }
+        guard parts.allSatisfy({ part in phrase.contains { gives($0, part) } }) else { return false }
+        var taken = [Bool](repeating: false, count: parts.count)
+        func match(_ at: Int) -> Bool {
+            guard at < phrase.count else { return true }
+            for j in parts.indices where !taken[j] && gives(phrase[at], parts[j]) {
+                taken[j] = true
+                if match(at + 1) { return true }
+                taken[j] = false
+            }
+            return false
+        }
+        return match(0)
+    }
+
+    /// Whether [word] gives [part], a word of a stage's name, as task 127
+    /// read the owner's words: a part with a digit by itself,
+    /// one whose stem is shorter than three letters by itself as written,
+    /// another by a word starting with its stem; a Cyrillic part by its
+    /// Latin spellings too.
+    private static func gives(_ word: String, _ part: String) -> Bool {
+        let folded = fold(word)
+        let partFolded = fold(part)
+        if part.contains(where: \.isNumber) { return folded == partFolded }
+        let stem = TrackerStageRules.stem(of: part)
+        if stem.count < 3 { return word == part || latin(word, matches: part, whole: true) }
+        // The Latin spellings of the stem as written: «ё» has its own.
+        let written = String(part.lowercased().prefix(stem.count))
+        return folded.hasPrefix(stem) || latin(word, matches: written, whole: false)
+    }
+
+    // MARK: Letters
+
+    /// [text] in lower case, «ё» as «е».
+    static func fold(_ text: String) -> String {
+        text.lowercased().replacingOccurrences(of: "ё", with: "е")
+    }
+
+    /// Whether [said] is [word]: folded alike, or, for a Cyrillic [word],
+    /// one of its Latin spellings.
+    private static func same(_ said: String, _ word: String, cyrillic: Bool) -> Bool {
+        fold(said) == fold(word) || (cyrillic && latin(said, matches: word, whole: true))
+    }
+
+    /// Whether [said], in Latin letters, spells the Cyrillic [word] whole,
+    /// or starts with a spelling of it.
+    static func latin(_ said: String, matches word: String, whole: Bool) -> Bool {
+        let folded = fold(said)
+        guard folded.contains(where: { $0.isLetter }),
+              folded.allSatisfy({ !$0.isLetter || ("a"..."z").contains($0) })
+        else { return false }
+        let letters = word.lowercased()
+        guard letters.contains(where: { spellings[$0] != nil }) else { return false }
+        var pattern = "^"
+        for letter in letters {
+            if let options = spellings[letter] {
+                pattern += "(?:" + options.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|") + ")"
+            } else {
+                pattern += NSRegularExpression.escapedPattern(for: String(letter))
+            }
+        }
+        if whole { pattern += "$" }
+        return folded.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    /// The common Latin spellings of each Cyrillic letter (the
+    /// requirements of task 170, «Транслит»): «ь» and «ъ» are left out or
+    /// written as an apostrophe, and only they.
+    static let spellings: [Character: [String]] = [
+        "а": ["a"], "б": ["b"], "в": ["v"], "г": ["g"], "д": ["d"], "е": ["e"], "ё": ["yo", "jo", "e"],
+        "ж": ["zh"], "з": ["z"], "и": ["i"], "й": ["y", "j", "i"], "к": ["k"], "л": ["l"],
+        "м": ["m"], "н": ["n"], "о": ["o"], "п": ["p"], "р": ["r"], "с": ["s"], "т": ["t"],
+        "у": ["u"], "ф": ["f"], "х": ["kh", "h", "x"], "ц": ["ts", "c"], "ч": ["ch"],
+        "ш": ["sh"], "щ": ["shch", "sch"], "ъ": ["", "'", "’"], "ы": ["y", "i"], "ь": ["", "'", "’"],
+        "э": ["e"], "ю": ["yu", "ju", "iu"], "я": ["ya", "ja", "ia"],
+    ]
+}

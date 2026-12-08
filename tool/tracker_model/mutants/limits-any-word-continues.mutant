@@ -1,0 +1,6 @@
+# Any entry of the owner's after a stop goes on, as a quote of it did before task 170:
+# «посмотрю позже» lets the session step on. Task 170.
+in: Say
+property: StopHoldsTheSession
+-     /\ word' = acc
++     /\ word' = TRUE

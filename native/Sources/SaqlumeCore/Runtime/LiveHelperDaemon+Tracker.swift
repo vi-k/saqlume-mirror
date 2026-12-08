@@ -407,6 +407,8 @@ extension LiveHelperDaemon {
         if let stage = row.stage { object["stage"] = .string(stage) }
         if !row.entered.isEmpty { object["entered"] = .array(row.entered.map(JSONValue.string)) }
         if !row.skipped.isEmpty { object["skipped"] = .array(row.skipped.map(JSONValue.string)) }
+        // Task 182: absent from a row closed with nobody holding it.
+        if let held = row.heldBy { object["held_by"] = .string(held) }
         return .object(object)
     }
 
@@ -747,7 +749,15 @@ extension LiveHelperDaemon {
             },
             sameSession: { one, other in
                 LiveHelperDaemon.trackerSameSession(one, other, in: registry)
-            })
+            },
+            language: trackerLanguage())
+    }
+
+    /// The user's language for the tracker, read anew at each call: the
+    /// owner's words accept a stage in it and in English (task 170).
+    func trackerLanguage() -> @Sendable () -> AppLanguage.Resolved {
+        let preferred = dependencies.preferredLanguages.preferredLanguages
+        return { [shared] in shared.settings().language.resolved(preferring: preferred) }
     }
 
     /// Whether two headers' `session` values name one session: one id, or
@@ -1156,7 +1166,9 @@ extension LiveHelperDaemon {
                 for task in open where named.contains(task.number) {
                     tellTheHolder(of: task, named: "in a comment on epic \(number)", in: index)
                 }
-                if named.isEmpty,
+                // A line naming no task is said to it, though another
+                // names one (task 170, the codex review, round 4).
+                if !TrackerDesk.everyLineNamesATask(text),
                    let one = TrackerDesk.only(before.items.filter {
                        $0.epic == number && $0.closed == nil && $0.status == .review
                    }.map(\.number)),

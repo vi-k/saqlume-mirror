@@ -5,7 +5,7 @@ import 'package:flutter/widgets.dart';
 import '../markdown/md_grid_view.dart' show MdGridChosen;
 import 'console_font.dart';
 import 'console_metrics.dart' show consoleCell;
-import 'conversation_view.dart' show ConversationShow;
+import 'conversation_view.dart' show ConversationShow, WindowWays;
 import 'session_words.dart' show HeldTasks;
 
 /// History, handed down from the window's centre to the frame round the
@@ -27,8 +27,8 @@ final class HistorySlot extends InheritedWidget {
     this.prompt,
     this.held,
     this.page,
+    this.windowWays,
     required this.ground,
-    required this.filters,
     required super.child,
   });
 
@@ -66,21 +66,24 @@ final class HistorySlot extends InheritedWidget {
   /// header, names first ([SessionWordsField.held]); none, none named.
   final HeldTasks? held;
 
-  /// Its page while its tab is shown; none else.
+  /// Its page while its tab is shown, its filters over its top
+  /// (`ConversationView.tabs`); none else. The filters stood in a row of
+  /// their own at the foot of its header, on its [rule], from «вкладки
+  /// Фильтров перенеси в шапку отдельной строкой» (the owner's task 74,
+  /// 2026-12-04) till «и убери освободившуюся строку в шапке Беседы»
+  /// (task 225, 2026-12-08); on the terminal's strip before that.
   final Widget? page;
+
+  /// The window's own ways to go on under the error the session's last
+  /// turn ended on, when its conversation ends with them
+  /// (`windowWaysLast`): the field under the console, the terminal's strip,
+  /// offers them in place of the session's, as History's page does under
+  /// the error. None else, or while its tab is shown.
+  final WindowWays? windowWays;
 
   /// Its page's ground: what the terminal's strip under the page stands on
   /// while it is shown.
   final Color ground;
-
-  /// The filters of the page shown, on the ground given, its header's;
-  /// none while its tab is not shown. They stand in a row of their own at
-  /// the foot of its header, on
-  /// its [rule]: «вкладки Фильтров перенеси в шапку отдельной строкой» (the
-  /// owner's task 74, 2026-12-04); on the terminal's strip at its left end
-  /// till then, «фильтры пусть появляются внизу на линии терминала слева
-  /// от края» (2026-11-26).
-  final Widget? Function({required Color ground}) filters;
 
   static HistorySlot? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<HistorySlot>();

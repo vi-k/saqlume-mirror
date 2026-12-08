@@ -1,0 +1,324 @@
+import XCTest
+
+@testable import SaqlumeCore
+
+/// The form of an entry that accepts a stage (task 170): the tables of the
+/// requirements, row by row, and the edges around them.
+final class TrackerAcceptanceTests: XCTestCase {
+    private let ahead = [
+        TrackerStage(id: "design", name: "Проектирование", gate: true, optional: true, text: "", line: 1),
+        TrackerStage(id: "plan", name: "План", gate: false, optional: true, text: "", line: 2),
+        TrackerStage(id: "build", name: "Реализация", gate: false, optional: false, text: "", line: 3),
+    ]
+
+    private func parse(_ entry: String, _ language: AppLanguage.Resolved = .ru) -> TrackerAcceptance.Accepted? {
+        TrackerAcceptance.parse(entry, language: language, ahead: ahead)
+    }
+
+    private func accepted(_ remarks: [String] = [], _ skips: [String] = []) -> TrackerAcceptance.Accepted {
+        TrackerAcceptance.Accepted(remarks: remarks, skips: skips)
+    }
+
+    /// The table «Форма записи» of the requirements.
+    func testTheRequirementsTable() {
+        XCTAssertEqual(parse("принимаю"), accepted())
+        XCTAssertEqual(parse("вариант А, принимаю"), accepted(["вариант А"]))
+        XCTAssertEqual(parse("А — второй, Б — как есть. Принимаю"), accepted(["А", "второй", "Б", "как есть"]))
+        XCTAssertEqual(parse("принимаю, пропусти проектирование и план"), accepted([], ["design", "plan"]))
+        XCTAssertEqual(
+            parse("вариант А, принимаю, пропускай проектирование"), accepted(["вариант А"], ["design"]))
+        XCTAssertEqual(
+            parse("variant A, prinimayu, propusti proektirovanie"), accepted(["variant A"], ["design"]))
+        XCTAssertEqual(
+            parse("option A, accept, skip design and plan"), accepted(["option A"], ["design", "plan"]))
+        XCTAssertNil(parse("пока не принимаю"))
+        XCTAssertNil(parse("принимаю, но поправь Б"))
+        XCTAssertNil(parse("принимаю. Б оставь как было"))
+        XCTAssertNil(parse("принимаю А"))
+        XCTAssertNil(parse("это было исправление в А"))
+    }
+
+    /// The table «Транслит»: each common spelling, and the stage's name.
+    func testTransliteration() {
+        for word in ["prinimayu", "prinimaju", "prinimaiu", "Prinimayu", "PRINIMAJU"] {
+            XCTAssertEqual(parse(word), accepted(), word)
+        }
+        for skip in ["propusti", "propuskay", "propuskaj", "propuskai"] {
+            XCTAssertEqual(parse("prinimayu, \(skip) proektirovanie"), accepted([], ["design"]), skip)
+        }
+        for name in ["proektirovanie", "proektirovanija", "proektirovaniya"] {
+            XCTAssertEqual(parse("prinimayu, propusti \(name)"), accepted([], ["design"]), name)
+        }
+        XCTAssertEqual(parse("prinimayu, propusti proektirovanie i plan"), accepted([], ["design", "plan"]))
+        XCTAssertNil(parse("prinimau"), "a sloppy spelling is not in the table")
+        XCTAssertNil(parse("ne prinimayu"))
+    }
+
+    /// The skip in either order, by name in its forms or by key, and only
+    /// stages ahead, each named whole.
+    func testTheSkip() {
+        XCTAssertEqual(parse("принимаю, проектирование пропускай"), accepted([], ["design"]))
+        XCTAssertEqual(parse("принимаю, проектирование и план пропусти"), accepted([], ["design", "plan"]))
+        XCTAssertEqual(parse("принимаю, пропусти проектирование, план"), accepted([], ["design", "plan"]))
+        XCTAssertEqual(parse("принимаю, пропусти проектирования"), accepted([], ["design"]))
+        XCTAssertEqual(parse("принимаю, пропусти design"), accepted([], ["design"]))
+        XCTAssertNil(parse("принимаю, пропусти"), "the skip names no stage")
+        XCTAssertNil(parse("принимаю, пропусти требования"), "not a stage ahead")
+        XCTAssertNil(parse("принимаю, пропусти проектирование полностью"), "a word that is no name")
+        XCTAssertNil(parse("принимаю, пропусти проектирование, пропусти план"), "the word of skipping twice")
+        XCTAssertNil(parse("принимаю, проектирование пропусти план"), "the word in the middle")
+        XCTAssertNil(parse("принимаю, пропусти проектирование и"), "an empty name")
+    }
+
+    /// The findings of the codex review of task 170 on the form: a skip
+    /// asked about, a sign glued to a name, Claude Code's mark of a picture,
+    /// a key against another stage's name, a conjunction inside a name,
+    /// «ё» in Latin letters and an apostrophe away from «ь».
+    func testTheReviewsEdges() {
+        XCTAssertNil(parse("Принимаю, пропусти проектирование?"), "a skip asked about")
+        XCTAssertNil(parse("принимаю, пропусти проектирование👍"), "a sign glued to the name")
+        XCTAssertEqual(parse("Принимаю\n[Image #1]"), accepted())
+        XCTAssertEqual(parse("[Image #2] вариант А, принимаю"), accepted(["вариант А"]))
+        XCTAssertTrue(TrackerAcceptance.continues("Продолжай\n[Image #1]", language: .ru))
+        let clash = [
+            TrackerStage(id: "design", name: "Проектирование", gate: true, optional: true, text: "", line: 1),
+            TrackerStage(id: "ux", name: "Design", gate: true, optional: true, text: "", line: 2),
+        ]
+        XCTAssertEqual(
+            TrackerAcceptance.parse("accept, skip design", language: .ru, ahead: clash)?.skips, ["design"])
+        let joined = [
+            TrackerStage(id: "review", name: "Ревью и проверка", gate: true, optional: true, text: "", line: 1),
+            TrackerStage(id: "notes", name: "Заметки", gate: false, optional: true, text: "", line: 2),
+        ]
+        XCTAssertEqual(
+            TrackerAcceptance.parse("принимаю, пропусти ревью и проверку", language: .ru, ahead: joined)?.skips,
+            ["review"])
+        XCTAssertEqual(
+            TrackerAcceptance.parse("принимаю, пропусти ревью и проверку и заметки", language: .ru, ahead: joined)?
+                .skips,
+            ["review", "notes"])
+        let report = [TrackerStage(id: "report", name: "Отчёт", gate: true, optional: true, text: "", line: 1)]
+        for said in ["prinimayu, propusti otchyot", "prinimayu, propusti otchjot", "принимаю, пропусти отчёт"] {
+            XCTAssertEqual(TrackerAcceptance.parse(said, language: .ru, ahead: report)?.skips, ["report"], said)
+        }
+        XCTAssertNil(parse("при'нимаю"), "no «ь» there")
+        XCTAssertFalse(TrackerAcceptance.continues("продо'лжай", language: .ru))
+        XCTAssertFalse(TrackerAcceptance.continues("prodo'lzhay", language: .ru))
+    }
+
+    /// The findings of the codex review of task 170, round 2: a picture's
+    /// mark inside a line cuts nothing, a name several stages answer to
+    /// holds the skip, a long list of keys by conjunctions reads, and a
+    /// name takes no extra words.
+    func testTheSecondRoundsEdges() {
+        XCTAssertNil(parse("Пока не [Image #1] принимаю"))
+        XCTAssertFalse(TrackerAcceptance.continues("Пока не [Image #1] продолжай", language: .ru))
+        XCTAssertEqual(parse("Принимаю [Image #1]"), accepted())
+        func stage(_ id: String, _ name: String) -> TrackerStage {
+            TrackerStage(id: id, name: name, gate: true, optional: true, text: "", line: 1)
+        }
+        let three = [stage("design", "Design"), stage("plan", "Plan"), stage("ux", "Design and Plan")]
+        let four = three + [stage("qa", "Design and Plans")]
+        for ahead in [three, four] {
+            XCTAssertNil(
+                TrackerAcceptance.parse("accept, skip design and plan", language: .en, ahead: ahead),
+                "\(ahead.count) stages")
+        }
+        XCTAssertEqual(
+            TrackerAcceptance.parse("accept, skip design, plan", language: .en, ahead: four)?.skips,
+            ["design", "plan"])
+        let ten = (1...10).map { stage("stage-\($0)", "Stage \($0)") }
+        let list = (1...10).map { "stage-\($0)" }
+        XCTAssertEqual(
+            TrackerAcceptance.parse(
+                "accept, skip " + list.joined(separator: " and "), language: .en, ahead: ten)?.skips,
+            list)
+        let ux = [stage("ux", "Design and Plan")]
+        XCTAssertEqual(
+            TrackerAcceptance.parse("accept, skip design and plan", language: .en, ahead: ux)?.skips, ["ux"])
+        XCTAssertNil(TrackerAcceptance.parse("accept, skip design and and plan", language: .en, ahead: ux))
+    }
+
+    /// The findings of the codex review of task 170, round 3: a
+    /// conjunction in capitals reads inside a name as where it cuts, and
+    /// each word of a phrase gives a word of the name of its own.
+    func testTheThirdRoundsEdges() {
+        func stage(_ id: String, _ name: String) -> TrackerStage {
+            TrackerStage(id: id, name: name, gate: true, optional: true, text: "", line: 1)
+        }
+        let ahead = [
+            stage("design", "Проектирование"), stage("plan", "План"), stage("both", "Проектирование и план"),
+        ]
+        for said in ["принимаю, пропусти проектирование и план", "принимаю, пропусти ПРОЕКТИРОВАНИЕ И ПЛАН"] {
+            XCTAssertNil(TrackerAcceptance.parse(said, language: .ru, ahead: ahead), said)
+        }
+        let grouping = [stage("grouping", "Plan and planning")]
+        XCTAssertEqual(
+            TrackerAcceptance.parse("accept, skip plan and planning", language: .en, ahead: grouping)?.skips,
+            ["grouping"])
+        XCTAssertNil(TrackerAcceptance.parse("accept, skip planning and and", language: .en, ahead: grouping))
+    }
+
+    /// Each line is read by itself (the owner's word of 2026-12-08): a
+    /// line that accepts accepts the entry, the others are remarks, and
+    /// two lines accepting with different skips hold the gate.
+    func testEachLineIsReadByItself() {
+        XCTAssertEqual(parse("принимаю\nбери #143"), accepted(["бери"]))
+        XCTAssertEqual(parse("А — второй\nпринимаю\nБ оставь"), accepted(["А", "второй", "Б оставь"]))
+        XCTAssertEqual(parse("принимаю, пропусти план\nспасибо"), accepted(["спасибо"], ["plan"]))
+        XCTAssertNil(parse("принимаю. Б оставь как было"), "one line: the word is not last")
+        XCTAssertNil(parse("принимаю, пропусти план\nпринимаю"), "two acceptances skip differently")
+        XCTAssertEqual(parse("принимаю, пропусти план\nпринимаю, пропусти план"), accepted([], ["plan"]))
+        XCTAssertNil(parse("принимаю?\nподумаю"))
+        XCTAssertTrue(TrackerAcceptance.continues("продолжай\nбери #143", language: .ru))
+        XCTAssertFalse(TrackerAcceptance.continues("продолжай?\nбери #143", language: .ru))
+    }
+
+    /// The codex review of task 170, round 4: a sample in a fenced block of
+    /// code is no word of the owner's, and the same stages skipped in
+    /// another order are the same skip.
+    func testTheFourthRoundsEdges() {
+        XCTAssertNil(parse("пример для документации:\n```\naccept\n```"))
+        XCTAssertNil(parse("~~~\nпринимаю\n~~~\nглянь"))
+        XCTAssertEqual(parse("```\nкод\n```\nпринимаю"), accepted())
+        XCTAssertFalse(TrackerAcceptance.continues("```swift\nif skip {\n    continue\n}\n```", language: .en))
+        XCTAssertEqual(
+            parse("принимаю, пропусти проектирование и план\nпринимаю, пропусти план и проектирование")
+                .map { Set($0.skips) },
+            ["design", "plan"])
+    }
+
+    /// A name of the skip names a stage whole, in any form of its words by
+    /// their stems, or by its key in any case (task 127, moved here with
+    /// task 170): of the Russian standard workflow, and English names.
+    func testAPhraseNamesAStageWhole() throws {
+        guard case let .success(workflow) = TrackerWorkflow.parse(TrackerWorkflowStandard.text(.ru)),
+              let russian = workflow.cycles[.task]
+        else { return XCTFail("the Russian standard workflow does not parse") }
+        func names(_ phrase: String, _ key: String) throws -> Bool {
+            TrackerAcceptance.names(phrase.split(separator: " ").map(String.init), try XCTUnwrap(russian.stage(key)))
+        }
+        XCTAssertTrue(try names("проектирование", "design"))
+        XCTAssertTrue(try names("Проектирования", "design"))
+        XCTAssertTrue(try names("проектированием", "design"))
+        XCTAssertTrue(try names("ПРОЕКТИРОВАНИЕ", "design"))
+        XCTAssertTrue(try names("DESIGN", "design"))
+        XCTAssertTrue(try names("требований", "requirements"))
+        XCTAssertTrue(try names("плана", "plan"))
+        XCTAssertFalse(try names("проект", "design"))
+        XCTAssertFalse(try names("redesign", "design"))
+        XCTAssertFalse(try names("проектирование", "plan"))
+        XCTAssertFalse(try names("без плана", "plan"), "a word that gives no word of the name")
+        func english(_ name: String) -> TrackerStage {
+            TrackerStage(id: "x", name: name, gate: true, optional: true, text: "", line: 1)
+        }
+        XCTAssertTrue(TrackerAcceptance.names(["designs"], english("Design")))
+        XCTAssertFalse(TrackerAcceptance.names(["redesign"], english("Design")))
+        // An English plural «s» is no part of the stem.
+        XCTAssertTrue(TrackerAcceptance.names(["requirement"], english("Requirements")))
+    }
+
+    // The codex review of task 127, findings 1 and 3: a name's word with
+    // a digit is given only by itself, and one with a stem shorter than
+    // three letters by itself as written.
+    func testAShortOrNumberedNameIsNamedOnlyByItself() {
+        func stage(_ name: String) -> TrackerStage {
+            TrackerStage(id: "extra", name: name, gate: true, optional: true, text: "", line: 1)
+        }
+        XCTAssertFalse(TrackerAcceptance.names(["по"], stage("ПО")))
+        XCTAssertTrue(TrackerAcceptance.names(["ПО"], stage("ПО")))
+        XCTAssertTrue(TrackerAcceptance.names(["UI"], stage("UI")))
+        XCTAssertFalse(TrackerAcceptance.names(["шаг", "20"], stage("Шаг 2")))
+        XCTAssertTrue(TrackerAcceptance.names(["шаги", "2"], stage("Шаг 2")))
+        XCTAssertFalse(TrackerAcceptance.names(["QA-10"], stage("QA-1")))
+        XCTAssertTrue(TrackerAcceptance.names(["qa-1"], stage("QA-1")))
+        XCTAssertTrue(TrackerAcceptance.names(["EXTRA"], stage("ПО")), "the key, in any case")
+        XCTAssertEqual(
+            TrackerAcceptance.parse(
+                "принимаю, ПО пропускай", language: .ru, ahead: [stage("ПО")]),
+            TrackerAcceptance.Accepted(remarks: [], skips: ["extra"]))
+    }
+
+    /// The edges of the pieces: a question, «!», quotation marks, a task's
+    /// number, a dash and a hyphen, line breaks, several pieces of the word.
+    func testThePieces() {
+        XCTAssertNil(parse("принимаю?"))
+        XCTAssertNil(parse("Б, принимаю?"))
+        XCTAssertEqual(parse("Принимаю!"), accepted())
+        XCTAssertEqual(parse("«принимаю»"), accepted())
+        XCTAssertEqual(parse("#170 принимаю"), accepted())
+        XCTAssertEqual(parse("принимаю #170."), accepted())
+        XCTAssertEqual(parse("А второй - принимаю"), accepted(["А второй"]))
+        XCTAssertEqual(parse("во-первых А\nпринимаю"), accepted(["во-первых А"]))
+        XCTAssertNil(parse("принимаю-то"), "a hyphen inside a word does not cut it")
+        XCTAssertEqual(parse("Принимаю.  "), accepted())
+        XCTAssertEqual(parse("принимаю, принимаю"), accepted(["принимаю"]))
+        XCTAssertEqual(parse("ПРИНИМАЮ"), accepted())
+        XCTAssertNil(parse(""))
+        XCTAssertNil(parse("да"))
+        XCTAssertNil(parse("👍"))
+    }
+
+    /// The languages: the user's and English; another language of the app is
+    /// not read.
+    func testTheLanguages() {
+        XCTAssertEqual(parse("accept", .ru), accepted())
+        XCTAssertEqual(parse("Accept.", .en), accepted())
+        XCTAssertNil(parse("принимаю", .en), "Russian is not the user's language")
+        XCTAssertNil(parse("prinimayu", .en))
+        XCTAssertEqual(parse("вариант А, accept, пропусти план", .ru), accepted(["вариант А"], ["plan"]))
+        XCTAssertNil(parse("accept, пропусти план", .en))
+        XCTAssertEqual(parse("accept, skip plan", .en), accepted([], ["plan"]))
+        XCTAssertNil(parse("accepted"))
+        XCTAssertEqual(TrackerAcceptance.acceptWord(.ru), "принимаю")
+        XCTAssertEqual(TrackerAcceptance.acceptWord(.en), "accept")
+    }
+
+    /// The window's quiet line under «Accept stage» names the very word the
+    /// desk reads in each language: the ARB's trackerStageAcceptByWord holds
+    /// it in quotes.
+    func testTheWindowNamesTheWordTheDeskReads() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        for language in AppLanguage.Resolved.allCases {
+            let file = root.appendingPathComponent("lib/l10n/app_\(language.rawValue).arb")
+            let arb = try XCTUnwrap(
+                JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+            let named = [
+                "trackerStageAcceptByWord": TrackerAcceptance.acceptWord(language),
+                "trackerLimitContinueByWord": TrackerAcceptance.words(language).goOn[0],
+            ]
+            for (key, word) in named {
+                let line = try XCTUnwrap(arb[key] as? String, "\(language) \(key)")
+                let quoted = line.split(whereSeparator: { "«»“”\"".contains($0) })
+                XCTAssertEqual(quoted.count, 2, line)
+                XCTAssertEqual(quoted.last.map(String.init), word, line)
+            }
+        }
+    }
+
+    // "continue" past a stop at a stage's limit is read by its form as
+    // the acceptance is (tasks 72 and 170): the word last, remarks before
+    // it, in the user's language, English or Latin letters.
+    func testContinueByItsForm() {
+        let goes = [
+            "продолжай", "Продолжи!", "ладно, продолжай", "#170 продолжай", "prodolzhay", "prodolzhai",
+            "prodolzhi", "Continue.", "ok — continue",
+        ]
+        for entry in goes {
+            XCTAssertTrue(TrackerAcceptance.continues(entry, language: .ru), entry)
+        }
+        let holds = [
+            "посмотрю позже", "продолжай, но сначала покажи", "продолжай?", "не продолжай",
+            "продолжаю", "проложи", "",
+        ]
+        for entry in holds {
+            XCTAssertFalse(TrackerAcceptance.continues(entry, language: .ru), entry)
+        }
+        // A user writing English is read in English alone.
+        XCTAssertTrue(TrackerAcceptance.continues("continue", language: .en))
+        XCTAssertFalse(TrackerAcceptance.continues("продолжай", language: .en))
+        XCTAssertEqual(Set(TrackerAcceptance.everyContinueWord), ["продолжай", "продолжи", "continue"])
+    }
+}

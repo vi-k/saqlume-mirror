@@ -216,12 +216,14 @@ final class TrackerRouteTests: XCTestCase {
         // folder's names changed then, its title not yet.
         let desks = await running.daemon.trackerState.desks
         let desk = try XCTUnwrap(desks[project])
-        let moved = await DaemonFixture.poll(timeout: 5) {
+        // The watch's event or, when macOS lost it, its look two seconds on;
+        // under load either comes late (task 211).
+        let moved = await DaemonFixture.poll(timeout: 60) {
             let revision = await running.daemon.shared.snapshot()?.trackers.first?.revision ?? 0
             let title = await desk.index().items.first?.title
             return revision > before && title == "Fix the login page"
         }
-        XCTAssertTrue(moved, "no new revision with the new title in the snapshot within five seconds")
+        XCTAssertTrue(moved, "no new revision with the new title in the snapshot within a minute")
         let listed = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
         XCTAssertEqual(try Self.items(listed).first?["title"], .string("Fix the login page"))
         await running.runtime.shutdown()
@@ -467,22 +469,35 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertEqual(moved.type, "tracker_stage")
         let notLast = await session("set_task", ["task": .number(1), "status": .string("done")])
         XCTAssertEqual(notLast.error?.code, "tracker_stage_not_last")
-        // The owner's words pass a gate through the route with quote, and
-        // without it they are refused (the codex review of task 65,
-        // finding 6).
+        // The owner's words pass a gate through the route by their form,
+        // whatever a session quotes (task 170, after the codex review of
+        // task 65, finding 6); the handing over names the word.
         let waits = await session("set_task", ["task": .number(1), "status": .string("review")])
         XCTAssertNil(waits.error)
+        XCTAssertNotNil(waits.payload?["accept_word"])
         let said = await owner([
-            "kind": .string("comment"), "number": .number(1), "text": .string("Требования принимаю"),
+            "kind": .string("comment"), "number": .number(1), "text": .string("Требования годятся"),
         ])
         XCTAssertNil(said.error)
-        let unquoted = await session("set_stage", ["task": .number(1), "stage": .string("design")])
-        XCTAssertEqual(unquoted.error?.code, "tracker_quote")
-        let quoted = await session("set_stage", [
-            "task": .number(1), "stage": .string("design"), "quote": .string("требования принимаю"),
+        let quoting = await session("set_stage", [
+            "task": .number(1), "stage": .string("design"), "quote": .string("требования годятся"),
         ])
-        XCTAssertNil(quoted.error)
-        XCTAssertEqual(quoted.payload?["status"], .string("working"))
+        XCTAssertEqual(quoting.error?.code, "tracker_no_accept")
+        let accepts = await owner([
+            "kind": .string("comment"), "number": .number(1), "text": .string("Требования годятся, accept"),
+        ])
+        XCTAssertNil(accepts.error)
+        let passed = await session("set_stage", ["task": .number(1), "stage": .string("design")])
+        XCTAssertNil(passed.error)
+        XCTAssertEqual(passed.payload?["status"], .string("working"))
+        // The session's call stops the task: the answer names the word of
+        // going on, not of accepting (the codex review of task 170).
+        let called = await session("set_task", [
+            "task": .number(1), "status": .string("review"), "reason": .string("нужен ответ"),
+        ])
+        XCTAssertNil(called.error)
+        XCTAssertNil(called.payload?["accept_word"])
+        XCTAssertNotNil(called.payload?["continue_word"])
         let epic = await owner(["kind": .string("add_epic"), "title": .string("Payments")])
         XCTAssertNil(epic.error)
         // The window asked about task 1 on review in the epic; it has none.
@@ -1195,6 +1210,23 @@ final class TrackerRouteTests: XCTestCase {
 
     /// Every agent route has its lines in the fixtures, each read into the
     /// request it names.
+    /// An old session's quote with done is left unread, whatever it holds:
+    /// one past the limit of a quote refuses nothing (the codex review of
+    /// task 170).
+    func testAnOldQuoteWithDoneIsLeftUnread() throws {
+        let long = String(repeating: "я", count: 9000)
+        let read = try HelperRouteRequest.decode(
+            kind: .setTask, payload: ["task": .number(1), "status": .string("done"), "quote": .string(long)])
+        XCTAssertEqual(read, .setTask(.task(1), status: .done))
+        XCTAssertThrowsError(
+            try HelperRouteRequest.decode(
+                kind: .setTask,
+                payload: [
+                    "task": .number(1), "status": .string("waiting"), "waits": .array([.number(2)]),
+                    "quote": .string(long),
+                ]))
+    }
+
     func testEveryAgentRouteHasAFixtureLine() throws {
         var read: [HelperRouteRequest] = []
         for kind in Self.agentRoutes {
@@ -1213,15 +1245,17 @@ final class TrackerRouteTests: XCTestCase {
             .takeTask(.epic(3), slug: nil),
             .setTask(.task(14), status: .review),
             .setTask(.epic(3), status: .open),
-            .setTask(.task(14), status: .done, quote: "#14 принимаю"),
+            // quote with done is left unread (task 170).
+            .setTask(.task(14), status: .done),
             .setTask(.release(5), status: .review),
             .setTask(.task(11), status: .waiting, waits: [10]),
             .setTask(.task(11), status: .waiting, quote: "пусть ждёт #10", waits: [10, 12]),
             .setStage(.task(14), stage: "build", skip: nil),
             .setStage(.task(14), stage: "build", skip: "A one-line fix needs no plan."),
             .setStage(.epic(3), stage: "work", skip: nil),
-            .setStage(
-                .task(14), stage: "build", skip: "A one-line fix needs no plan.", quote: "#14 дизайн принимаю"),
+            // A session started before task 170 may still send quote: it
+            // is left unread.
+            .setStage(.task(14), stage: "build", skip: "A one-line fix needs no plan."),
             .setStage(.release(5), stage: "version", skip: nil),
             .addTask(epic: nil, title: "Fix the logout", text: nil, slug: nil),
             .addTask(epic: 3, title: "Refunds", text: nil, slug: nil),
@@ -1967,6 +2001,16 @@ final class TrackerRouteTests: XCTestCase {
             note, "Saqlume: the owner's words in a comment on epic \(epic), naming no task, are said to "
                 + "task 1 \"Fix the login\", the epic's one task on review. "
                 + "Read it with describe_tracker, epic \(epic).")
+        // A line naming another task beside them (the codex review of task
+        // 170, round 4).
+        try await Self.owner(project, running, [
+            "kind": .string("comment"), "number": .number(Double(epic)), "text": .string("Годится.\nглянь #143"),
+        ])
+        note = await Self.notice(running, session: Self.secondSession)
+        XCTAssertEqual(
+            note, "Saqlume: the owner's words in a comment on epic \(epic), naming no task, are said to "
+                + "task 1 \"Fix the login\", the epic's one task on review. "
+                + "Read it with describe_tracker, epic \(epic).")
         await running.runtime.shutdown()
     }
 
@@ -2030,9 +2074,9 @@ final class TrackerRouteTests: XCTestCase {
                 try Self.agent(.setTask, ["task": .number(Double(number)), "status": .string("review")]),
                 context: Self.sessionCaller)
         }
-        try await say("C#2 потом, а #1 и #3 принимаю, видно на [Image #2]")
+        try await say("C#2 потом, а #1 и #3 видно на [Image #2], accept")
 
-        let words = "C#2 потом, а #1 и #3 принимаю, видно на [Image #2]\n"
+        let words = "C#2 потом, а #1 и #3 видно на [Image #2], accept\n"
         for number in [1, 3, 4] {
             let said = try await owners(number)
             XCTAssertEqual(said, [look, words], "#\(number)")
@@ -2045,7 +2089,6 @@ final class TrackerRouteTests: XCTestCase {
             let closed = try await running.daemon.handle(
                 try Self.agent(.setTask, [
                     "task": .number(Double(number)), "status": .string("done"),
-                    "quote": .string("#1 и #3 принимаю"),
                 ]),
                 context: Self.sessionCaller)
             XCTAssertEqual(closed.payload["status"], .string("done"), "#\(number)")
@@ -3166,12 +3209,12 @@ final class TrackerRouteTests: XCTestCase {
         _ = try await desk.apply(.setWaits(number: 3, waits: [4]))
         _ = try await desk.apply(.agentStatus(number: 4, by: lead, status: .working, slug: nil, expecting: nil))
         _ = try await desk.apply(.agentStatus(number: 4, by: lead, status: .review, slug: nil, expecting: nil))
-        _ = try await desk.apply(.ownerSaid(number: 4, holder: lead.holder, text: "Принято."))
+        _ = try await desk.apply(.ownerSaid(number: 4, holder: lead.holder, text: "Accept."))
 
         let done = await RequestRouter(runtimeHandler: running.daemon).handle(
             RequestEnvelope(
                 requestID: "req-135", type: "set_task",
-                payload: ["task": .number(4), "status": .string("done"), "quote": .string("принято")]),
+                payload: ["task": .number(4), "status": .string("done")]),
             context: Self.sessionCaller)
 
         XCTAssertNil(done.error)
@@ -5497,6 +5540,39 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertEqual(words[2]?.map { $0.text.trimmingCharacters(in: .newlines) }, ["дизайн принимаю"])
     }
 
+    /// The codex review of task 170, round 4: the owner's words are said
+    /// line by line, so a line naming another task leaves the stages'
+    /// count the words of the addressee's.
+    func testTheStagesCountReadsTheWordsLineByLine() {
+        let epic = TrackerFormat.parse("""
+            ---
+            title: Эпик
+            addressed: 0=2
+            ---
+            Body.
+
+            ## 2026-12-05 10:00 · owner
+            принимаю
+            бери #143
+
+            """)
+        XCTAssertEqual(LiveHelperDaemon.epicWords(epic).keys.sorted(), [2, 143])
+        let task = TrackerFormat.parse("""
+            ---
+            title: Задача
+            addressed: 0=2
+            ---
+            Body.
+
+            ## 2026-12-05 10:00 · owner
+            принимаю
+            бери #143
+
+            """)
+        XCTAssertEqual(LiveHelperDaemon.ownEntries(of: 2, feed: task).count, 1)
+        XCTAssertEqual(LiveHelperDaemon.ownEntries(of: 143, feed: task).count, 1)
+    }
+
     /// Codex review of task 165, round 5, finding 1: git failing one file of
     /// a commit the history has leaves the commit's other files read.
     func testOneFileGitFailedLeavesItsCommitsOthersRead() async throws {
@@ -6669,12 +6745,12 @@ final class TrackerRouteTests: XCTestCase {
             try Self.agent(.setTask, ["task": .number(2), "status": .string("review")]), context: Self.sessionCaller)
         try await Self.owner(
             project, running,
-            ["kind": .string("comment"), "number": .number(2), "text": .string("Принято.")], delivered: true)
+            ["kind": .string("comment"), "number": .number(2), "text": .string("Accept.")], delivered: true)
         let before = await desk.index()
         let folder = try XCTUnwrap(before.item(2)?.folder)
 
         let closed = try await running.daemon.handle(
-            try Self.agent(.setTask, ["task": .number(2), "status": .string("done"), "quote": .string("Принято.")]),
+            try Self.agent(.setTask, ["task": .number(2), "status": .string("done")]),
             context: Self.sessionCaller)
 
         XCTAssertEqual(closed.type, "tracker_task_status")
@@ -7780,12 +7856,12 @@ extension TrackerRouteTests {
         }
         _ = try await Self.ask(running, .setTask, ["task": .number(1), "status": .string("review")])
         try await Self.owner(
-            project, running, ["kind": .string("comment"), "number": .number(1), "text": .string("Принято.")],
+            project, running, ["kind": .string("comment"), "number": .number(1), "text": .string("Accept.")],
             delivered: true)
         _ = await Self.notice(running)
 
         let closed = try await Self.ask(
-            running, .setTask, ["task": .number(1), "status": .string("done"), "quote": .string("Принято.")])
+            running, .setTask, ["task": .number(1), "status": .string("done")])
 
         XCTAssertEqual(closed.payload["status"], .string("done"))
         XCTAssertEqual(closed.payload["archived"], .bool(true))
@@ -9247,7 +9323,8 @@ extension TrackerRouteTests {
         try Self.skippingWorkflow.write(toFile: outside, atomically: true, encoding: .utf8)
         try FileManager.default.createSymbolicLink(
             atPath: Self.projectWorkflow(project), withDestinationPath: outside)
-        let linked = await DaemonFixture.poll { (await revision() ?? 0) > initial }
+        // Heard by the tracker's watch, by its event or its look (task 211).
+        let linked = await DaemonFixture.poll(timeout: 60) { (await revision() ?? 0) > initial }
         XCTAssertTrue(linked, "the link came and the revision stayed")
         let alpha = try await firstStage()
         XCTAssertEqual(alpha, .string("Alpha"))
@@ -11745,6 +11822,122 @@ extension TrackerRouteTests {
             .map { "\($0.agentSessionID ?? "-") \($0.state)" }
         let text = try Self.taskFile(project)
         XCTAssertTrue(text.contains("over: requirements time"), "\(state)\n\(text)")
+        await running.runtime.shutdown()
+    }
+
+    /// «continue» typed into the console of the session whose one task ran
+    /// its stage's time out at work is said to that task, and lets it go
+    /// on (the codex review of task 170, round 2).
+    func testAContinueInTheConsoleReachesATaskOutOfTime() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try """
+            <!-- saqlume-workflow: extends -->
+
+            # Task
+
+            ## Requirements {id: requirements, rounds: 2, limit: 1m}
+            """.write(toFile: project + "/.tracker/workflow.md", atomically: true, encoding: .utf8)
+        await running.daemon.runSamplingCycle()
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller)
+        _ = try await running.daemon.handle(
+            try Self.agent(.setStage, ["task": .number(1), "stage": .string("requirements")]),
+            context: Self.sessionCaller)
+        func say(_ prompt: String?) async throws {
+            _ = try await running.daemon.handle(.hookEvent(HookEvent(
+                vendor: .claude, event: "UserPromptSubmit", sessionID: Self.claudeSession,
+                cwdBasename: (project as NSString).lastPathComponent, timestamp: fixture.clock.now(),
+                prompt: prompt
+            )), context: .unknown)
+        }
+        try await say(nil)
+        for _ in 0..<4 {
+            await running.daemon.runSamplingCycle()
+            fixture.clock.advance(by: 61)
+        }
+        XCTAssertTrue(try Self.taskFile(project).contains("over: requirements time"))
+        func step() async -> String? {
+            await Self.failureCode {
+                try await running.daemon.handle(
+                    try Self.agent(.setStage, ["task": .number(1), "stage": .string("requirements")]),
+                    context: Self.sessionCaller)
+            }
+        }
+        let held = await step()
+        XCTAssertEqual(held, "tracker_stage_limit")
+        // English, which reads in any language of the user's.
+        try await say("continue")
+        let went = await step()
+        let file = try Self.taskFile(project)
+        XCTAssertNil(went, file)
+        XCTAssertFalse(try Self.taskFile(project).contains("over:"))
+        await running.runtime.shutdown()
+    }
+
+    /// Words typed into the console of a session holding one task on review
+    /// and another out of its stage's time at work: «accept» is said to
+    /// the one on review, «continue» to the stopped one (the codex review
+    /// of task 170, round 3); a line naming another task beside «accept»
+    /// takes nothing from it (the owner's word of 2026-12-08).
+    func testTheConsolesWordsKeepToTheTaskOnReviewBesideAStoppedOne() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try await Self.owner(project, running, ["kind": .string("add_task"), "title": .string("Fix the logout")])
+        try """
+            <!-- saqlume-workflow: extends -->
+
+            # Task
+
+            ## Requirements {id: requirements, rounds: 2, limit: 1m}
+            """.write(toFile: project + "/.tracker/workflow.md", atomically: true, encoding: .utf8)
+        await running.daemon.runSamplingCycle()
+        func agent(_ kind: HelperRouteKind, _ payload: [String: JSONValue]) async -> String? {
+            await Self.failureCode {
+                try await running.daemon.handle(try Self.agent(kind, payload), context: Self.sessionCaller)
+            }
+        }
+        for number in [1, 2] {
+            let took = await agent(.takeTask, ["task": .number(Double(number))])
+            XCTAssertNil(took, "take \(number)")
+            let moved = await agent(.setStage, ["task": .number(Double(number)), "stage": .string("requirements")])
+            XCTAssertNil(moved, "stage \(number)")
+        }
+        let handed = await agent(.setTask, ["task": .number(1), "status": .string("review")])
+        XCTAssertNil(handed)
+        func say(_ prompt: String?) async throws {
+            _ = try await running.daemon.handle(.hookEvent(HookEvent(
+                vendor: .claude, event: "UserPromptSubmit", sessionID: Self.claudeSession,
+                cwdBasename: (project as NSString).lastPathComponent, timestamp: fixture.clock.now(),
+                prompt: prompt
+            )), context: .unknown)
+        }
+        try await say(nil)
+        for _ in 0..<4 {
+            await running.daemon.runSamplingCycle()
+            fixture.clock.advance(by: 61)
+        }
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let stopped = await desk.index().items.filter { $0.limits?.over != nil }.map(\.number)
+        XCTAssertEqual(stopped, [2])
+        // English, which reads in any language of the user's.
+        // A «continue» naming another task chooses no addressee (the codex
+        // review, round 4).
+        try await say("accept\n#143 continue")
+        let passed = await agent(.setStage, ["task": .number(1), "stage": .string("design")])
+        XCTAssertNil(passed, "the acceptance is said to the task on review")
+        // A line naming a task the session holds leaves the addressee's
+        // feed the line said to it (round 4).
+        try await say("continue\n#1 look again")
+        let went = await agent(.setStage, ["task": .number(2), "stage": .string("requirements")])
+        XCTAssertNil(went, "the continue is said to the stopped task")
         await running.runtime.shutdown()
     }
 

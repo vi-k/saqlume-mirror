@@ -234,6 +234,28 @@ final class TrackerScanTests: XCTestCase {
         XCTAssertEqual(index.items.map(\.folder), ["5-one", "5-two", "6-other"])
     }
 
+    /// Who held a task, and the counts of its stage's limits, are the
+    /// scan's of a twin too: marking the twins made the item anew and lost
+    /// the fields set after it was made (task 182).
+    func testATwinKeepsWhoHeldItAndItsLimits() throws {
+        write(
+            "5-one/task.md",
+            "---\ntitle: One\nstatus: done\nheld_by: claude A\nheld_before: claude B, codex t-1\n"
+                + "stage: review\nrounds: review 2\n---\n")
+        let alone = try XCTUnwrap(scan().item(5))
+        XCTAssertNotNil(alone.limits)
+        task("5-two", title: "Two")
+        let one = try XCTUnwrap(scan().items.first { $0.folder == "5-one" })
+        XCTAssertTrue(one.duplicate)
+        XCTAssertEqual(one.heldBy, "claude A")
+        XCTAssertEqual(one.heldBefore, ["claude B", "codex t-1"])
+        XCTAssertEqual(one.limits, alone.limits)
+        // On the wire as the window reads them.
+        let fields = try ProtocolCodec.encodeDomain(one)
+        XCTAssertEqual(fields["held_by"], .string("claude A"))
+        XCTAssertEqual(fields["held_before"], .array([.string("claude B"), .string("codex t-1")]))
+    }
+
     func testMissingTitleComesFromSlug() {
         task("8-fix-the-thing")
         task("9")

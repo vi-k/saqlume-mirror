@@ -91,10 +91,11 @@ enum TrackerStageRules {
     /// for the owner's acceptance since the entry, and every stage passed
     /// over is optional, never entered, and needs a reason; in interactive
     /// (the mode now) none of them is a gate but one that holds only once
-    /// entered, `gate: entered`, or one in [ownerSkips]: the gates the
+    /// entered, `gate: entered`, or one in [ownerSkips]: the stages the
     /// owner's words name on the step that leaves a gate on those words
     /// (tasks 116, 121 and 127, the model's GateNotSkippedInInteractive,
-    /// OnEntry and named). Back goes to
+    /// OnEntry and named), which may have been entered before (task 170,
+    /// SkipOnlyOptionalUnentered). Back goes to
     /// any earlier stage from working or review: `entered` keeps growing,
     /// `skipped` keeps only the stages of the cycle before the target, and
     /// `accepted` and `atGate` go. A current stage the cycle no longer has
@@ -153,7 +154,11 @@ enum TrackerStageRules {
             return .failure(.stageMissed(key))
         }
         let passed = Array(cycle.stages[((current ?? -1) + 1)..<target])
-        for stage in passed where !stage.optional || from.entered.contains(stage.id) {
+        // A stage the item entered before is passed over only when the
+        // owner's words name it: a session may have stepped onto it by
+        // mistake and back (task 170, the owner's word of 2026-12-07).
+        for stage in passed
+        where !stage.optional || (from.entered.contains(stage.id) && !ownerSkips.contains(stage.id)) {
             return .failure(.stageSkip(stage.id))
         }
         // In interactive a gate is the owner's to pass, whatever the reason
@@ -215,47 +220,14 @@ enum TrackerStageRules {
         kind == .release && index == cycle.stages.count - 2 && cycle.stages[index].gate
     }
 
-    /// Whether [words] name [stage] (task 127), as [naming] finds it.
-    static func names(_ words: String, stage: TrackerStage) -> Bool {
-        naming(stage, in: words) != nil
-    }
-
-    /// Where [words] name [stage] (task 127): the first word of [words] that
-    /// is its key, or that, with the other words of [words], gives every
-    /// word of its name by its stem; nil when they do not name it. The stem
-    /// is the word in lower case, «ё» as «е», with the vowels, «й» and «ь»
-    /// at its end cut off, and then an English plural «s», so a form of the
-    /// word counts: «Проектирование» is named by «проектирования», «План» by
-    /// «плана», «Requirements» by «requirement». A word of [words] gives
-    /// a stem it starts with. A name's word with a digit is given only by
-    /// itself, «Шаг 2» not by «шаг 20», and one whose stem is shorter than
-    /// three letters by itself as written, «ПО» not by «принимаю» or «по»,
-    /// «UI» by «UI». A name with no letters names nothing; its key still
-    /// does (the codex review of task 127, findings 1 and 3).
-    static func naming(_ stage: TrackerStage, in words: String) -> Range<String.Index>? {
-        let said = wordRanges(words).map { (range: $0, word: words[$0], folded: fold(words[$0])) }
-        let key = stage.id.lowercased()
-        if let found = said.first(where: { $0.folded == key }) { return found.range }
+    /// The stem of a word of a stage's name (task 127): in lower
+    /// case, «ё» as «е», the vowels, «й» and «ь» at its end cut off, and
+    /// then an English plural «s».
+    static func stem(of part: String) -> String {
         let soft = Set("aeiouyаеиоуыэюяйь")
-        let parts = wordRanges(stage.name).map { stage.name[$0] }
-        guard !parts.isEmpty else { return nil }
-        var first: Range<String.Index>?
-        for part in parts {
-            let folded = fold(part)
-            var stem = String(folded.reversed().drop(while: { soft.contains($0) }).reversed())
-            if stem.count > 3, stem.hasSuffix("s") { stem.removeLast() }
-            let given: ((range: Range<String.Index>, word: Substring, folded: String)) -> Bool
-            if part.contains(where: \.isNumber) {
-                given = { $0.folded == folded }
-            } else if stem.count < 3 {
-                given = { $0.word == part }
-            } else {
-                given = { $0.folded.hasPrefix(stem) }
-            }
-            guard let found = said.first(where: given) else { return nil }
-            if first.map({ found.range.lowerBound < $0.lowerBound }) ?? true { first = found.range }
-        }
-        return first
+        var stem = String(fold(Substring(part)).reversed().drop(while: { soft.contains($0) }).reversed())
+        if stem.count > 3, stem.hasSuffix("s") { stem.removeLast() }
+        return stem
     }
 
     /// The word [text] in lower case with «ё» as «е».

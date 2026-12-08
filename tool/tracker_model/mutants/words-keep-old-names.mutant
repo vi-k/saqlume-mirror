@@ -1,0 +1,6 @@
+# A later entry keeps the stages an earlier one named: «принимаю, пропусти проектирование»,
+# then «принимаю» still passes design over. Task 170.
+in: Words
+property: GateNotSkippedInInteractive
+-     /\ named' = [named EXCEPT ![t] = n]
++     /\ named' = [named EXCEPT ![t] = @ \cup n]

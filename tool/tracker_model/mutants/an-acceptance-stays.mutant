@@ -1,0 +1,6 @@
+# A later entry does not take the owner's acceptance back: «принимаю», then «нет, погоди»
+# still lets a session go on. Task 170.
+in: Say
+property: AgentDoneOnlyOnOwnersWord
+-     /\ spoke' = [spoke EXCEPT ![t] = acc]
++     /\ spoke' = [spoke EXCEPT ![t] = @ \/ acc]

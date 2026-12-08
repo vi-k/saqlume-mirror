@@ -65,6 +65,26 @@ TLC_SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
 # it, and any module may reach it through another standard one.
 TLC_STANDARD_MODULES="Bags FiniteSets Integers Naturals Randomization RealTime Reals Sequences TLC Toolbox"
 
+# Runs of the models are paused while the file models-paused stands in the
+# common git folder of the repository of model folder $1, which every
+# worktree shares: the owner stopped them in every session until they are
+# fast (2026-12-08, epic 138), as a run of hours held sessions waiting. A
+# run then says so, with what the file says, and exits 4, before it takes a
+# place in the queue or starts TLC. MODEL_PAUSE_IGNORE=1 runs anyway, on the
+# owner's word.
+model_paused() {
+  local common
+  [[ "${MODEL_PAUSE_IGNORE:-}" == 1 ]] && return 0
+  common="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
+  [[ -f "${common}/models-paused" ]] || return 0
+  {
+    echo "model runs are paused: ${common}/models-paused"
+    cat "${common}/models-paused"
+    echo "MODEL_PAUSE_IGNORE=1 runs anyway, on the owner's word."
+  } >&2
+  exit 4
+}
+
 # Sets the model in folder $1 up: MODEL_NAME, BUILD, JAR (TLC, downloaded
 # once into the lease model's build/ and checked on every run), MODEL_FRESH,
 # and MODEL_ARGS, the arguments after $1 without --fresh and --no-queue; then
@@ -219,6 +239,7 @@ model_queue() {
 # What the cases of model_check_test.dart call.
 model_begin() {
   local argument
+  model_paused "$1"
   MODEL_HERE="$1"
   shift
   MODEL_NAME="$(basename "${MODEL_HERE}")"

@@ -18,11 +18,15 @@ import 'package:saqlume/console/drawer_colour.dart'
     show DrawerColour, DrawerKind, consolePaint, historyPaint;
 import 'package:saqlume/console/drawer_line.dart'
     show DrawerLine, drawerLineColours;
+import 'package:saqlume/console/sent_prompts.dart'
+    show sentKeyOfJob, sentPrompts;
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/model/conversation.dart';
 import 'package:saqlume/dashboard/settings/settings_page.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_doc.dart';
+import 'package:saqlume/markdown/md_grid_view.dart' show MdGridView;
+import 'package:saqlume/markdown/md_inline.dart' show MdInk;
 import 'package:saqlume/markdown/md_view.dart';
 import 'package:saqlume/panel/blocks/section_colours.dart' show SectionHue;
 import 'package:saqlume/tracker/tracker_book.dart';
@@ -487,9 +491,9 @@ void main() {
     });
 
     /// The window's consoles, whose links find the files there are and no
-    /// folder.
-    WindowConsoles tabConsoles() {
-      final consoles = windowConsoles();
+    /// folder, on [world] when given.
+    WindowConsoles tabConsoles({FakeConsoleWorld? world}) {
+      final consoles = windowConsoles(world: world);
       return (
         world: consoles.world,
         conductor: consoles.conductor,
@@ -2150,6 +2154,158 @@ void main() {
       expect(find.byKey(const ValueKey('tracker-tab-mode-auto')), findsOne);
     });
 
+    /// «кратко показать остальные задачи этой сессии — выполненные и
+    /// снятые ... Задачу, которую сессия отпустила, а закрыла другая,
+    /// не показывать» and the offer 1 of task 86: its page reads a file
+    /// named alone in the folders of the tasks it held before too (the
+    /// owner's task 182, 2026-12-08).
+    testWidgets('the tasks a session closed stand under its own, a press '
+        "opens one; its page reads the folders of those it held before", (
+      tester,
+    ) async {
+      const project = '/Users/owner/dev/app';
+      const job = 'job:975e0f1b';
+      const me = 'claude conv-it';
+      Map<String, Object?> live(
+        int number,
+        String status, {
+        String? session,
+        List<String> heldBefore = const [],
+      }) => {
+        'number': number,
+        'folder': '$number-item',
+        'is_epic': false,
+        'epic': null,
+        'title': 'Item $number',
+        'status': status,
+        'order': number * 1024,
+        'created': '2026-11-19T15:40:00+05:00',
+        'closed': null,
+        'entries': 0,
+        'images': 0,
+        'header_broken': false,
+        'duplicate': false,
+        'session': session,
+        'held_before': heldBefore,
+      };
+      Map<String, Object?> row(
+        int number,
+        String status,
+        String holder,
+        String closed,
+      ) => {
+        'number': number,
+        'kind': 'task',
+        'status': status,
+        'title': 'Row $number',
+        'epic': null,
+        'path': '$number-row',
+        'created': null,
+        'closed': closed,
+        'commit': 'c$number',
+        'held_by': holder,
+      };
+      final rows = [
+        row(89, 'done', me, '2026-12-08T09:00:00+05:00'),
+        row(118, 'dropped', me, '2026-12-08T10:00:00+05:00'),
+        row(50, 'done', 'claude other', '2026-12-08T08:00:00+05:00'),
+      ];
+      final items = [
+        live(21, 'working', session: me),
+        live(20, 'open', heldBefore: [me]),
+      ];
+      helper
+        ..reply('tracker_archive', {
+          'version': 'v1',
+          'rows': rows,
+          'next': null,
+        })
+        ..reply('tracker_list', {
+          'project': project,
+          'exists': true,
+          'revision': 1,
+          'archive': {'version': 'v1'},
+          'items': items,
+          'aliases': <String, Object?>{},
+          'notes': null,
+        })
+        ..replyBy('tracker_archived_task', (payload) {
+          final number = payload['number']! as int;
+          return {
+            'archived': true,
+            'row': rows.firstWhere((row) => row['number'] == number),
+            'item': {...live(number, 'done'), 'folder': '$number-row'},
+            'folder': '/cache/$number-c$number',
+            'body': '',
+            'entries': <Object?>[],
+          };
+        });
+      late TrackerBook book;
+      final (controller, _) = await console(
+        tester,
+        tracker: (controller) => book = TrackerBook(controller),
+      );
+      helper.publish(
+        snapshotJson(
+          agents: [
+            agentSessionJson(
+              id: 'it',
+              vendor: 'claude',
+              jobId: '975e0f1b',
+              conversationId: 'CONV-IT',
+            ),
+            agentSessionJson(id: 'other', jobId: 'aaaaaaaa'),
+          ],
+        ),
+      );
+      await tester.runAsync(() async {
+        await book.watch(project);
+        await pumpEventQueue();
+      });
+      await tester.pumpAndSettle();
+      window.holdTrackerTabs({
+        job: [trackerTabPath(project, 21)],
+      });
+      await _pressHistoryTab(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('history-intro-switch')));
+      await tester.pumpAndSettle();
+      // The snapshots the line asked for.
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+
+      Finder closed(int number) =>
+          find.byKey(ValueKey('session-words-closed-$number'));
+      expect(find.byKey(const ValueKey('session-words-held-0')), findsOne);
+      expect(closed(89), findsOne);
+      expect(closed(118), findsOne);
+      expect(closed(50), findsNothing, reason: "another session's");
+      expect(
+        tester.getTopLeft(closed(89)).dx,
+        lessThan(tester.getTopLeft(closed(118)).dx),
+        reason: 'the earlier closed first',
+      );
+      // Its own task's folder first; then the one it let go of, and those
+      // it closed, the latest first, in their snapshots.
+      expect(
+        tester
+            .widget<ConversationView>(find.byType(ConversationView))
+            .heldTasks
+            ?.folders,
+        [
+          (number: 21, folder: '$project/.tracker/21-item'),
+          (number: 20, folder: '$project/.tracker/20-item'),
+          (number: 118, folder: '/cache/118-c118'),
+          (number: 89, folder: '/cache/89-c89'),
+        ],
+      );
+
+      await tester.tap(closed(89));
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(controller.centreItem, trackerTabPath(project, 89));
+    });
+
     testWidgets('closing the shown tab shows the console', (tester) async {
       final (_, consoles) = await console(tester);
       await cmdClick(tester, consoles, a);
@@ -2853,6 +3009,239 @@ void main() {
         expect(centreFilesKey(controller, consoles.conductor), 'page:settings');
         // History is a row's: over a page there is none to put.
         expect(centreTabsKey(controller, consoles.conductor), isNull);
+      });
+    });
+
+    // The owner's word on the proposal of task 208 (2026-12-08): «продолжи»
+    // and «повтори» after an error «и в поле под консолью», the terminal's
+    // strip, as in History under the error, by one rule and one choice.
+    group("the window's ways after an error on the strip", () {
+      final failedAt = DateTime.utc(2026, 11, 12, 10, 1);
+      Map<String, Object?> entry(String kind, String text, int minute) => {
+        'kind': kind,
+        'text': text,
+        'at': '2026-11-12T10:0$minute:00Z',
+      };
+      final failed = [
+        entry('prompt', 'fix the panel', 0),
+        entry('failure', 'API Error: Overloaded.', 1),
+      ];
+
+      /// The helper's list with the console's row, [id], saying its
+      /// conversation is [length] long, and what the session said,
+      /// [summary]. Each case a row of its own: the ways chosen are the
+      /// window's, kept across cases.
+      Map<String, Object?> said(
+        String id,
+        int length, {
+        Map<String, Object?>? summary,
+      }) => snapshotJson(
+        agents: [
+          {
+            // Waiting, as a session whose turn an error ended: one at
+            // work has its ways spent.
+            ...agentSessionJson(
+              id: id,
+              jobId: '975e0f1b',
+              state: 'idleInferred',
+            ),
+            'conversation': {'key': 'claude:failed', 'length': length},
+            'summary': ?summary,
+          },
+        ],
+      );
+
+      /// The console of the row over [entries], its prompt up, what it was
+      /// written so far let go. It tells what it sends the window's own
+      /// book, as the window's consoles do, for History to read
+      /// ([sentPrompts]); the case leaves it as it found it.
+      Future<FakeConsolePty> failing(
+        WidgetTester tester,
+        String id,
+        List<Map<String, Object?>> entries, {
+        Map<String, Object?>? summary,
+      }) async {
+        window.setHistoryDrawer(const HistoryDrawerPlace(askNoMore: true));
+        helper.reply('describe_conversation', {
+          'key': 'claude:failed',
+          'entries': entries,
+        });
+        final consoles = tabConsoles(world: FakeConsoleWorld()..sent = null);
+        addTearDown(() => sentPrompts.forget(sentKeyOfJob('975e0f1b')));
+        final controller = await open(
+          tester,
+          consoles: consoles,
+          window: window,
+          snapshot: said(id, entries.length, summary: summary),
+        );
+        await show(tester, controller, consoles, '975e0f1b');
+        final pty = consoles.world.ptys.last;
+        pty.say('\x1b[?2004h> ');
+        await tester.pump();
+        pty.written.clear();
+        return pty;
+      }
+
+      Finder box(int index) => find.byKey(ValueKey('strip-suggestion-$index'));
+      final strip = find.byKey(const ValueKey('strip-suggestions'));
+
+      /// The words of box [index] on the strip.
+      Text wordsOf(WidgetTester tester, int index) => tester.widget<Text>(
+        find.descendant(of: box(index), matching: find.byType(Text)),
+      );
+
+      /// The words on the strip, a box each.
+      List<String> onStrip(WidgetTester tester) => [
+        for (var index = 0; box(index).evaluate().isNotEmpty; index++)
+          wordsOf(tester, index).data!,
+      ];
+
+      /// Whether the way of box [index] is drawn quiet: chosen.
+      bool quiet(WidgetTester tester, int index) =>
+          wordsOf(tester, index).style!.color!.a < 1;
+
+      /// The inks of the ways under the error on History's page, its tab
+      /// shown, a way each, as they are written: lit, quiet once chosen,
+      /// none once spent.
+      Future<List<int>> inHistory(WidgetTester tester) async {
+        await _pressHistoryTab(tester);
+        await tester.pumpAndSettle();
+        final ways = tester
+            .widget<MdGridView>(find.byType(MdGridView))
+            .frames
+            .singleWhere((frame) => frame.mark == '›');
+        return [
+          for (final span in [
+            ...ways.spans,
+          ]..sort((a, b) => a.start.compareTo(b.start)))
+            span.ink,
+        ];
+      }
+
+      testWidgets('the strip offers «★ continue» and «try again», and a click '
+          "sends one, History's spent by it at once", (tester) async {
+        final pty = await failing(tester, 'strip-sends', failed);
+        expect(onStrip(tester), ['★ continue', 'try again']);
+        expect(quiet(tester, 0), isFalse);
+
+        await tester.tap(box(0));
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.pump(const Duration(seconds: 1));
+        expect(pty.written, ['\x1b[200~continue\x1b[201~', '\r']);
+        expect(chosenWays.of('strip-sends', list: windowWaysList(failedAt)), {
+          'continue',
+        }, reason: "chosen of the list History keys the error's ways by");
+        expect(
+          chosenWays.of('strip-sends'),
+          isEmpty,
+          reason: "not of the session's",
+        );
+        expect(quiet(tester, 0), isTrue);
+        expect(quiet(tester, 1), isFalse);
+
+        // On History's page the prompt sent stands after them before the
+        // helper brings it: spent, none lit.
+        final inks = await inHistory(tester);
+        expect(
+          tester
+              .widget<MdGridView>(find.byType(MdGridView))
+              .frames
+              .map((frame) => frame.mark),
+          ['❯', '∷', '›', '❯'],
+          reason: 'the prompt sent on the page, after them',
+        );
+        expect(inks, isEmpty, reason: 'spent, they take a Command-click alone');
+        expect(strip, findsNothing, reason: 'none on the strip under it');
+      });
+
+      testWidgets('a Command-click puts one into the prompt, chosen on '
+          "History's page too, and one chosen there goes quiet on the strip", (
+        tester,
+      ) async {
+        final pty = await failing(tester, 'strip-puts', failed);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.tap(box(1));
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.pump(const Duration(seconds: 11));
+        expect(pty.written, ['\x1b[200~try again\n\x1b[201~']);
+        expect(quiet(tester, 1), isTrue);
+        expect(quiet(tester, 0), isFalse);
+
+        // History's page: the way chosen quiet, the other lit.
+        final inks = await inHistory(tester);
+        expect(inks, [MdInk.said | MdInk.quiet, MdInk.quiet]);
+
+        // Chosen there, as a press on the page chooses it, it goes quiet on
+        // the strip.
+        chosenWays.choose(
+          'strip-puts',
+          'continue',
+          list: windowWaysList(failedAt),
+        );
+        await tester.tap(find.text(words.fileTabConsole));
+        await tester.pumpAndSettle();
+        expect(onStrip(tester), ['★ continue', 'try again']);
+        expect(quiet(tester, 0), isTrue);
+        expect(quiet(tester, 1), isTrue);
+      });
+
+      testWidgets("the owner's prompt after the error takes them off the "
+          'strip', (tester) async {
+        await failing(tester, 'strip-prompted', failed);
+        expect(onStrip(tester), ['★ continue', 'try again']);
+
+        final prompted = [...failed, entry('prompt', 'continue', 2)];
+        helper.reply('describe_conversation', {
+          'key': 'claude:failed',
+          'entries': prompted,
+        });
+        helper.publish(said('strip-prompted', prompted.length));
+        await tester.pumpAndSettle();
+        expect(strip, findsNothing);
+      });
+
+      testWidgets("the session's ways given before the error give way to the "
+          "window's, and those it gave after it stand alone", (tester) async {
+        const before = '2026-11-12T10:00:30Z';
+        final listed = [
+          entry('prompt', 'fix the panel', 0),
+          {...entry('suggestions', 'build it', 0), 'at': before},
+          entry('failure', 'API Error: Overloaded.', 1),
+        ];
+        await failing(
+          tester,
+          'strip-own',
+          listed,
+          summary: {
+            'now': 'building',
+            'suggestions': ['build it'],
+            'at': before,
+            'suggestions_at': before,
+          },
+        );
+        expect(onStrip(tester), ['★ continue', 'try again']);
+
+        // The session gives its own after the error: the summary says so
+        // with the row, before the conversation is read again.
+        final given = {
+          'now': 'building',
+          'suggestions': ['check it'],
+          'at': '2026-11-12T10:02:00Z',
+          'suggestions_at': '2026-11-12T10:02:00Z',
+        };
+        helper.publish(said('strip-own', listed.length, summary: given));
+        await tester.pumpAndSettle();
+        expect(onStrip(tester), ['check it']);
+
+        final answered = [...listed, entry('suggestions', 'check it', 2)];
+        helper.reply('describe_conversation', {
+          'key': 'claude:failed',
+          'entries': answered,
+        });
+        helper.publish(said('strip-own', answered.length, summary: given));
+        await tester.pumpAndSettle();
+        expect(onStrip(tester), ['check it']);
       });
     });
   });

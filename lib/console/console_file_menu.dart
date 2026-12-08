@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -47,9 +48,9 @@ class ConsoleFileMenu extends StatefulWidget {
   State<ConsoleFileMenu> createState() => _ConsoleFileMenuState();
 }
 
-/// A folder a Command-click's file is offered from
-/// ([ConsoleFileMenuController.choose]), by the words of its item.
-typedef ConsoleFolderChoice = ({String label, String folder});
+/// An item of the menu [ConsoleFileMenuController.choose] offers: its
+/// words, and what choosing it does.
+typedef ConsoleMenuChoice = ({String label, void Function() open});
 
 /// How long a search goes before it is shown: a quick one does not blink.
 const consoleSearchShownAfter = Duration(milliseconds: 150);
@@ -88,18 +89,31 @@ class ConsoleFileMenuController {
     return true;
   }
 
-  /// Offers at the global [position] the files [text] names in [folders],
-  /// an item a folder by its label, in their order; the one chosen opens
-  /// as [follow] opens [text] read from its folder. Escape or a press
-  /// elsewhere opens none. False when no menu is there to do it. Where a
-  /// session names a file several of the tasks it holds have: the owner,
+  /// Offers at the global [position] the [choices], an item each by its
+  /// label, in their order; the one chosen does its `open`, which is to
+  /// look again whether what it opens is still there: the menu stays open
+  /// while the world changes. Escape, a press elsewhere or [scrolled]
+  /// opens none. False when no menu is there to do it. Where a session
+  /// names a file several of the tasks it holds have: the owner,
   /// 2026-12-08, «#86 при нескольких задачах показывай меню выбора».
-  bool choose(String text, List<ConsoleFolderChoice> folders, Offset position) {
+  bool choose(List<ConsoleMenuChoice> choices, Offset position) {
     final menu = _menu;
     if (menu == null) return false;
-    menu._offerFolders(text, folders, position);
+    menu._offerChoices(choices, position);
     return true;
   }
+
+  /// The page under the menu scrolled: closes the menu open, choosing
+  /// none, and a search under way offers no menu when it ends; a
+  /// Command-click's one file found still opens. The menu would stand over
+  /// other words than those pressed (codex's review of task 86's menu,
+  /// finding 3, and of the menu choosing a task, proposal 86/5).
+  void scrolled() => _menu?._scrolledAway();
+
+  /// Closes the menu open, choosing none: Escape over a view whose keys
+  /// take it before the menu, the focus staying in the view (proposal
+  /// 86/4 of task 86's review). False when no menu was open.
+  bool dismiss() => _menu?._dismiss() ?? false;
 }
 
 class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
@@ -113,9 +127,9 @@ class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
   /// Whether the menu offers the files found for a Command-click to open.
   var _choose = false;
 
-  /// The folders the menu offers the file [ConsoleFileMenuController.choose]
-  /// was given from, and its text and place; none when it offers files.
-  ({String text, Offset at, List<ConsoleFolderChoice> folders})? _choices;
+  /// The items [ConsoleFileMenuController.choose] gave the menu; none when
+  /// it offers files.
+  List<ConsoleMenuChoice>? _choices;
 
   /// Set by the press that opened the menu, which reaches the terminal
   /// before the listener around it that closes the menu at every press.
@@ -123,6 +137,10 @@ class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
 
   /// The search under way, by its number: a press drops it.
   var _search = 0;
+
+  /// The number of the search the page last scrolled under: its menu
+  /// would stand over other words ([ConsoleFileMenuController.scrolled]).
+  int? _movedUnder;
   ({String name, Offset at})? _lookingFor;
   Timer? _lookingShown;
 
@@ -239,6 +257,13 @@ class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
       );
       return;
     }
+    if (_movedUnder == mine) {
+      links.journal(
+        '$press: a name, ${found.files.length} found in $ms ms, '
+        'no menu: the page scrolled',
+      );
+      return;
+    }
     final files = consoleFilesNamedAbove(found.files, above, home: links.home);
     final first = identical(files, found.files)
         ? ''
@@ -249,15 +274,32 @@ class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
     _show(files, at: position, found: found, choose: open);
   }
 
-  void _offerFolders(
-    String text,
-    List<ConsoleFolderChoice> folders,
-    Offset at,
-  ) {
+  void _offerChoices(List<ConsoleMenuChoice> choices, Offset at) {
     widget.links.journal(
-      'cmd-click: a name in ${folders.length} folders, a menu',
+      'cmd-click: a name in ${choices.length} folders, a menu',
     );
-    _show(const [], at: at, choices: (text: text, at: at, folders: folders));
+    _show(const [], at: at, choices: choices);
+  }
+
+  void _scrolledAway() {
+    _movedUnder = _search;
+    if (!_menu.isOpen && _lookingFor == null) return;
+    if (_menu.isOpen) widget.links.journal('file menu: let go, a scroll');
+    // A scroll told in the middle of a frame's build or layout: the menu's
+    // overlay and the search's name by the pointer are rebuilt after it.
+    afterLayout(() {
+      if (!mounted) return;
+      // The name stood by the words pressed; the search goes on.
+      _stopLooking();
+      if (_menu.isOpen) _menu.close();
+    });
+  }
+
+  bool _dismiss() {
+    if (!_menu.isOpen) return false;
+    widget.links.journal('file menu: let go, Escape');
+    _menu.close();
+    return true;
   }
 
   void _show(
@@ -265,7 +307,7 @@ class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
     required Offset at,
     ConsoleFound? found,
     bool choose = false,
-    ({String text, Offset at, List<ConsoleFolderChoice> folders})? choices,
+    List<ConsoleMenuChoice>? choices,
   }) {
     final box = context.findRenderObject();
     if (box is! RenderBox) {
@@ -309,17 +351,17 @@ class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
 
   List<Widget> _items(BuildContext context) {
     final links = widget.links;
-    if (_choices case (:final text, :final at, :final folders)) {
+    if (_choices case final choices?) {
       final item = panelMenuItemStyle(Theme.of(context));
       return [
-        for (final (index, (:label, :folder)) in folders.indexed)
+        for (final (index, (:label, :open)) in choices.indexed)
           MenuItemButton(
             style: item,
             // The menu takes the keys, as a menu does: Escape closes it,
             // which the view under it would take for its own, and the
             // arrows and Return choose.
             autofocus: index == 0,
-            onPressed: () => _follow(text, at, folder: folder),
+            onPressed: open,
             child: Text(label),
           ),
       ];
@@ -426,49 +468,76 @@ class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
 /// 2026-11-22, «для файлов нужна возможность скопировать путь»; «Copy
 /// Relative Path», its path from its git checkout's root, when it lies in
 /// one.
+///
+/// [still], when given, is asked again by each item chosen, which does
+/// nothing when it says no: the menu stays open while the world changes,
+/// and a task's file is the task's while the session holds it (proposal
+/// 86/3 of task 86's review).
 List<Widget> consoleFileMenuItems(
   BuildContext context,
   ConsoleLinks links,
-  ConsoleFile file,
-) {
+  ConsoleFile file, {
+  bool Function()? still,
+}) {
   final words = AppLocalizations.of(context)!;
   final item = panelMenuItemStyle(Theme.of(context));
+  void Function() asked(void Function() act) => () {
+    if (still?.call() ?? true) act();
+  };
   return [
     if (file.tab && links.tab != null)
       MenuItemButton(
         style: item,
-        onPressed: () => links.openInTab(file.path, line: file.place?.line),
+        onPressed: asked(
+          () => links.openInTab(file.path, line: file.place?.line),
+        ),
         child: Text(words.menuOpenInTab),
       ),
     if (!file.folder)
       MenuItemButton(
         style: item,
-        onPressed: () => unawaited(
-          links.editFile(
-            file.path,
-            line: file.place?.line,
-            column: file.place?.column,
+        onPressed: asked(
+          () => unawaited(
+            links.editFile(
+              file.path,
+              line: file.place?.line,
+              column: file.place?.column,
+            ),
           ),
         ),
         child: Text(words.menuOpenInEditor),
       ),
     MenuItemButton(
       style: item,
-      onPressed: () => unawaited(links.revealFile(file.path)),
+      onPressed: asked(() => unawaited(links.revealFile(file.path))),
       child: Text(words.menuRevealInFinder),
     ),
     MenuItemButton(
       style: item,
-      onPressed: () =>
-          unawaited(Clipboard.setData(ClipboardData(text: file.path))),
+      onPressed: asked(
+        () => unawaited(Clipboard.setData(ClipboardData(text: file.path))),
+      ),
       child: Text(words.menuCopyPath),
     ),
     if (links.relativePath(file.path) case final relative?)
       MenuItemButton(
         style: item,
-        onPressed: () =>
-            unawaited(Clipboard.setData(ClipboardData(text: relative))),
+        onPressed: asked(
+          () => unawaited(Clipboard.setData(ClipboardData(text: relative))),
+        ),
         child: Text(words.menuCopyRelativePath),
       ),
   ];
+}
+
+/// Runs [act] now, or after this frame when it is told in the middle of
+/// the frame's build or layout: a scroll told there, and a menu's overlay
+/// is not rebuilt in the middle of a layout.
+void afterLayout(void Function() act) {
+  final scheduler = SchedulerBinding.instance;
+  if (scheduler.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+    scheduler.addPostFrameCallback((_) => act());
+  } else {
+    act();
+  }
 }

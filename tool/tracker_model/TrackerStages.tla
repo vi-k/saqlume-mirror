@@ -151,10 +151,13 @@ Statuses == {"open", "working", "review", "returned", "done", "dropped",
              "deferred"}
 Modes == {"interactive", "auto"}
 
-(* The gates the owner's words may name for a session to pass over: a     *)
-(* gate that holds in interactive whatever (task 127). Naming the trial   *)
-(* or the last stage changes nothing, so the words name none of them.     *)
-Nameable == Gates \ (OnEntry \cup {Last})
+(* The stages the owner's words may name for a session to pass over: a    *)
+(* gate that holds in interactive whatever (task 127), and an optional     *)
+(* stage, the trial too, that the item entered before (task 170). Naming   *)
+(* the first stage or the last changes nothing: the first is ahead of no   *)
+(* gate, and nothing is passed over onto the last. So the words name none  *)
+(* of them, and the world does not grow by names that do nothing.          *)
+Nameable == {Cycle[n] : n \in 2..Len(Cycle) - 1} \cap (Gates \cup Optional)
 
 (* The last stage is in every variant: a file with except on it is an      *)
 (* error (the design of task 104, "Проверки файла").                       *)
@@ -210,6 +213,16 @@ GatesOf(i) == Gates \cap KeysOf(i)
 Idx(i, k) ==
     IF k \in KeysOf(i) THEN CHOOSE n \in 1..Len(CycleOf(i)) : CycleOf(i)[n] = k ELSE 0
 Off(i) == stage[i] # "none" /\ stage[i] \notin KeysOf(i)
+(* The stages an owner's skip may name for item i: those ahead of the one  *)
+(* it stands on (TrackerAcceptance.parse reads the stages after the gate,  *)
+(* the codex review of task 170).                                          *)
+(* An item on no stage of its cycle — an old task without the mark, or a  *)
+(* stage its type left — has none ahead: its gate is not in the cycle (the *)
+(* codex review of task 170, round 2).                                     *)
+Ahead(i) ==
+    IF stage[i] \in KeysOf(i)
+    THEN {k \in Nameable \cap KeysOf(i) : Idx(i, k) > Idx(i, stage[i])}
+    ELSE {}
 Between(i, a, b) == {CycleOf(i)[n] : n \in (Idx(i, a) + 1)..(Idx(i, b) - 1)}
 FromOn(i, k) == {j \in KeysOf(i) : Idx(i, j) >= Idx(i, k)}
 (* The stages before k in the whole cycle, Gone among them whatever a      *)
@@ -328,7 +341,8 @@ ForwardOK(i, k) ==
 
 (* A task waiting at a gate before its last stage goes on on the owner's   *)
 (* word since its handing over, as set_task done reads it (CanClose): the  *)
-(* session quotes the words, and the step accepts the gate (task 65).      *)
+(* desk keeps whether the last of the owner's words accepts by its form    *)
+(* (task 170), and the step accepts the gate (task 65).                    *)
 PassesOnWord(s, i) ==
     /\ i \in Tasks /\ status[i] = "review"
     /\ stage[i] \in GatesOf(i) /\ stage[i] # Last
@@ -337,14 +351,16 @@ PassesOnWord(s, i) ==
 (* set_stage: forward only while working (no at_gate for the epic), or     *)
 (* from a gate on the owner's word (PassesOnWord), back also from review,  *)
 (* where it withdraws the review. The step on the owner's word passes over *)
-(* the gates their words name (task 127). A step from a stage the item's   *)
-(* cycle lacks goes back, to any stage of it (TrackerStageRules.isBack).   *)
+(* the gates their words name (task 127), and an optional stage they name *)
+(* though the item entered it before (task 170). A step from a stage the   *)
+(* item's cycle lacks goes back, to any stage of it                        *)
+(* (TrackerStageRules.isBack).                                             *)
 StageOK(s, i, k) ==
     /\ k \in KeysOf(i) /\ k # stage[i]
     /\ IF ~Off(i) /\ Idx(i, k) > Idx(i, stage[i])
        THEN IF PassesOnWord(s, i)
             THEN \A j \in Between(i, stage[i], k) :
-                   /\ j \in Optional /\ (BugBackSkip \/ j \notin entered[i])
+                   /\ j \in Optional /\ (BugBackSkip \/ j \notin entered[i] \/ j \in named[i])
                    /\ j \in Gates \ OnEntry => ModeOf(i) # "interactive" \/ j \in named[i]
             ELSE /\ ForwardOK(i, k)
                  /\ IF i \in Tasks THEN status[i] = "working" ELSE atGate = "none"
@@ -439,35 +455,37 @@ HandOverRight(s, i) ==
 
 (* The design's rule for set_stage of item i onto k by s: s holds i or     *)
 (* leads its epic while nobody holds it. A step forward passes over        *)
-(* optional stages never entered only, and in interactive no gate but one *)
-(* that holds only once entered (tasks 116, 121); it goes from work (a task working,                                *)
-(* the epic without at_gate) and leaves a gate it entered in interactive   *)
-(* on the owner's acceptance since the entry and the last handing over, or *)
-(* it goes from a task's review at a gate before the last stage on the     *)
-(* owner's word since the handing over (task 65), and then passes over in  *)
-(* interactive the gates the owner's words since the handing over name     *)
-(* (task 127). A step back goes from work or review. On a stage its type   *)
-(* took out of its cycle the task goes on to a stage of the cycle the      *)
-(* session chooses, as on a step back (the design of task 104, "Смена      *)
-(* типа на ходу").                                                          *)
+(* optional stages only, and in interactive no gate but one that holds    *)
+(* only once entered (tasks 116, 121); it goes from work (a task working,  *)
+(* the epic without at_gate), passes over stages never entered and leaves  *)
+(* a gate it entered in interactive on the owner's acceptance since the    *)
+(* entry and the last handing over, or it goes from a task's review at a   *)
+(* gate before the last stage on the owner's word since the handing over   *)
+(* (task 65), and then passes over in interactive the gates the owner's    *)
+(* words since the handing over name (task 127), and the stages entered    *)
+(* before they name (task 170). A step back goes from work or review. On a *)
+(* stage its type took out of its cycle the task goes on to a stage of the *)
+(* cycle the session chooses, as on a step back (the design of task 104,   *)
+(* "Смена типа на ходу").                                                  *)
 StepRight(s, i, k) ==
     /\ holder[i] = s \/ (EpicLead(s, i) /\ holder[i] = None)
     /\ k \in KeysOf(i) /\ k # stage[i]
     /\ IF stage[i] \in KeysOf(i) \cup {"none"} /\ Idx(i, k) > Idx(i, stage[i])
-       THEN /\ \A j \in PassedOver(i, stage[i], k) :
-                 /\ j \in Optional /\ j \notin visited[i]
+       THEN /\ \A j \in PassedOver(i, stage[i], k) : j \in Optional
             /\ \/ /\ IF i \in Tasks THEN status[i] = "working"
                      ELSE ~OwnerWaits(E)
                   /\ (stage[i] \in GatesOf(i) /\ stage[i] \in visited[i]
                       /\ DesignMode(i) = "interactive") => sinceEntry[i]
                   /\ \A j \in PassedOver(i, stage[i], k) :
-                       j \in Gates \ OnEntry => DesignMode(i) # "interactive"
+                       /\ j \notin visited[i]
+                       /\ j \in Gates \ OnEntry => DesignMode(i) # "interactive"
                \/ /\ i \in Tasks /\ status[i] = "review"
                   /\ stage[i] \in GatesOf(i) \ {Last}
                   /\ word[i] \/ (i = T /\ wordEpic)
                   /\ \A j \in PassedOver(i, stage[i], k) :
-                       j \in Gates \ OnEntry =>
-                         DesignMode(i) # "interactive" \/ j \in wordNamed[i]
+                       /\ j \notin visited[i] \/ j \in wordNamed[i]
+                       /\ j \in Gates \ OnEntry =>
+                            DesignMode(i) # "interactive" \/ j \in wordNamed[i]
        ELSE i \in Tasks => status[i] \in {"working", "review"}
 
 ----------------------------------------------------------------------------
@@ -672,24 +690,31 @@ Accept(i) ==
     /\ seenOver' = [seenOver EXCEPT ![i] = FALSE]
 
 (* A comment of the owner's or words typed into the holder's console, at   *)
-(* any time the task is open.                                              *)
-Say(t) ==
-    /\ status[t] \notin {"done", "dropped"} /\ ~spoke[t]
-    /\ spoke' = [spoke EXCEPT ![t] = TRUE]
-    /\ word' = [word EXCEPT ![t] = TRUE]
+(* any time the task is open; acc: the entry accepts by its form (task     *)
+(* 170). The last entry decides, in either feed: a later one takes an      *)
+(* acceptance back, and one in the task's feed the epic's acceptance of    *)
+(* its task T. The desk keeps it in spoke, the design in the ghost word.   *)
+Say(t, acc) ==
+    /\ status[t] \notin {"done", "dropped"}
+    /\ spoke' = [spoke EXCEPT ![t] = acc]
+    /\ word' = [word EXCEPT ![t] = acc]
+    /\ spokeEpic' = IF t = T THEN FALSE ELSE spokeEpic
+    /\ wordEpic' = IF t = T THEN FALSE ELSE wordEpic
     /\ UNCHANGED <<stage, entered, skipped, cut, accepted, holder, status, mode,
-                   atGate, waitSince, spokeEpic, closedBy, pending, clicked,
+                   atGate, waitSince, closedBy, pending, clicked,
                    visited, handedAt, sinceEntry, passedGate, closedAs,
-                   released, wordEpic, chosen, seenOver>>
+                   released, chosen, seenOver>>
 
-(* Words in the epic's feed: the lead's console. *)
-SayEpic ==
-    /\ status[T] \notin {"done", "dropped"} /\ ~spokeEpic
-    /\ spokeEpic' = TRUE
-    /\ wordEpic' = TRUE
+(* Words in the epic's feed said to its task T: the lead's console. *)
+SayEpic(acc) ==
+    /\ status[T] \notin {"done", "dropped"}
+    /\ spokeEpic' = acc
+    /\ wordEpic' = acc
+    /\ spoke' = [spoke EXCEPT ![T] = FALSE]
+    /\ word' = [word EXCEPT ![T] = FALSE]
     /\ UNCHANGED <<stage, entered, skipped, cut, accepted, holder, status, mode,
-                   atGate, waitSince, spoke, closedBy, pending, clicked,
-                   visited, handedAt, sinceEntry, passedGate, closedAs, word,
+                   atGate, waitSince, closedBy, pending, clicked,
+                   visited, handedAt, sinceEntry, passedGate, closedAs,
                    released, chosen, seenOver>>
 
 (* "Return" to the current stage or one before it, skipped ones too; an    *)
@@ -828,18 +853,24 @@ Retype(t) ==
 
 ----------------------------------------------------------------------------
 
-(* The owner's words on task t name the gates n for a session to pass      *)
-(* over (task 127): «принимаю, проектирование пропускай».                  *)
-Words(t, n) ==
-    /\ Say(t)
-    /\ named' = [named EXCEPT ![t] = @ \cup n]
-    /\ wordNamed' = [wordNamed EXCEPT ![t] = @ \cup n]
+(* The owner's entry on task t, accepting or not (acc), whose skip names    *)
+(* the stages n for a session to pass over (tasks 127 and 170):            *)
+(* «принимаю, пропусти проектирование». Only an accepting entry names      *)
+(* any, and the last entry's names are the ones that count. An entry that  *)
+(* changes nothing the design keeps is left out: the world would only      *)
+(* grow.                                                                   *)
+Words(t, acc, n) ==
+    /\ word[t] # acc \/ wordNamed[t] # n \/ (t = T /\ wordEpic)
+    /\ Say(t, acc)
+    /\ named' = [named EXCEPT ![t] = n]
+    /\ wordNamed' = [wordNamed EXCEPT ![t] = n]
 
-(* Words in the epic's feed name gates of its task T, as the task's own. *)
-WordsEpic(n) ==
-    /\ SayEpic
-    /\ named' = [named EXCEPT ![T] = @ \cup n]
-    /\ wordNamed' = [wordNamed EXCEPT ![T] = @ \cup n]
+(* An entry in the epic's feed said to its task T, as the task's own. *)
+WordsEpic(acc, n) ==
+    /\ wordEpic # acc \/ wordNamed[T] # n \/ word[T]
+    /\ SayEpic(acc)
+    /\ named' = [named EXCEPT ![T] = n]
+    /\ wordNamed' = [wordNamed EXCEPT ![T] = n]
 
 (* set_task review: the words before it name nothing any more, as they     *)
 (* accept nothing (Review).                                                *)
@@ -856,8 +887,8 @@ OwnerNext ==
           \/ \E x \in {L, E} : Mode(x)
           \/ Release
        /\ UNCHANGED names
-    \/ \E t \in Tasks, n \in SUBSET Nameable : Words(t, n)
-    \/ \E n \in SUBSET Nameable : WordsEpic(n)
+    \/ \E t \in Tasks : Words(t, FALSE, {}) \/ \E n \in SUBSET Ahead(t) : Words(t, TRUE, n)
+    \/ WordsEpic(FALSE, {}) \/ \E n \in SUBSET Ahead(T) : WordsEpic(TRUE, n)
 
 SessionNext ==
     \/ /\ \/ \E s \in Sessions, i \in Items : TakeTask(s, i)
@@ -904,27 +935,35 @@ OnOwnersWord(i) ==
          /\ holder[i] = s \/ EpicLead(s, i)
          /\ word[i] \/ (i = T /\ wordEpic)
 
+(* A stage the item entered before that the step leaving a gate on the     *)
+(* owner's word passes over: their last words since the handing over name  *)
+(* it (task 170, a step taken by mistake and back, as task 168's).         *)
+NamedOnWord(i, j) ==
+    OnOwnersWord(i) /\ status[i] = "review" /\ j \in wordNamed[i]
+
 (* No step forward leaves a gate the item entered without the owner's      *)
 (* acceptance since the last entry and handing over while interactive,     *)
 (* their Accept stage or their word since the handing over there, and none *)
-(* passes over a stage the item entered: not straight, not through a step  *)
-(* back.                                                                   *)
+(* passes over a stage the item entered, not straight, not through a step  *)
+(* back, but one the owner's word names (NamedOnWord).                     *)
 GateHeld ==
     [][\A i \in Items :
          Forward(i) =>
            /\ (stage[i] \in GatesOf(i) /\ stage[i] \in visited[i]
                /\ DesignMode(i) = "interactive") => sinceEntry[i] \/ OnOwnersWord(i)
-           /\ \A j \in PassedOver(i, stage[i], stage'[i]) : j \notin visited[i]]_vars
+           /\ \A j \in PassedOver(i, stage[i], stage'[i]) :
+                j \notin visited[i] \/ NamedOnWord(i, j)]_vars
 
 (* A step forward passes over optional stages the item never entered only, *)
-(* and only such stages come into skipped.                                 *)
+(* or one the owner's word names (NamedOnWord), and only such stages come  *)
+(* into skipped.                                                           *)
 SkipOnlyOptionalUnentered ==
     [][\A i \in Items :
          /\ Forward(i) =>
               \A j \in PassedOver(i, stage[i], stage'[i]) :
-                j \in Optional /\ j \notin visited[i]
+                j \in Optional /\ (j \notin visited[i] \/ NamedOnWord(i, j))
          /\ \A k \in skipped'[i] \ skipped[i] :
-              k \in Optional /\ k \notin visited[i]]_vars
+              k \in Optional /\ (k \notin visited[i] \/ NamedOnWord(i, k))]_vars
 
 (* In interactive a step forward passes over no gate: the session enters   *)
 (* it, puts there what the owner is to decide and hands over (task 116).   *)

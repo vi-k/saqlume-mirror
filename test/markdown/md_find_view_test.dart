@@ -33,6 +33,7 @@ void main() {
     MdLook look = MdLook.text,
     bool followEnd = false,
     List<MdFrame> frames = const [],
+    Rect? covered,
   }) async {
     tester.view
       ..physicalSize = const Size(600, 200)
@@ -52,6 +53,7 @@ void main() {
             findsUp: findsUp,
             followEnd: followEnd,
             frames: frames,
+            covered: covered,
           ),
         ),
       ),
@@ -355,6 +357,137 @@ void main() {
     expect(
       mdGridDrawn(tester, grid),
       contains(contains('the needle at the top')),
+    );
+  });
+
+  // The review of task 225, round 3: what covers the view came over the
+  // match shown after it had been brought into sight, as the window
+  // narrowed, and nothing brought it out from under.
+  testWidgets('a cover that comes over the match shown brings it out', (
+    tester,
+  ) async {
+    await show(tester, text);
+    await chord(tester, LogicalKeyboardKey.keyF);
+    await tester.enterText(field, 'needle');
+    await tester.pump();
+    await tester.pump();
+    expect(count(tester), '1 of 4');
+    final shown = render(tester);
+    final cell = shown.cellSize.height;
+    final line = shown.mdLayout!.lineNear(text.indexOf('needle'));
+    final down = line * cell - shown.viewTop;
+    expect(down, inInclusiveRange(0, shown.size.height - cell));
+    final cover = Rect.fromLTWH(0, down, 600, cell);
+    await show(tester, text, covered: cover);
+    final now = line * cell - shown.viewTop;
+    expect(now, greaterThanOrEqualTo(cover.bottom), reason: 'out from under');
+    expect(now + cell, lessThanOrEqualTo(shown.size.height), reason: 'seen');
+    expect(count(tester), '1 of 4');
+  });
+
+  testWidgets('a cover that comes over no match shown, over another line, '
+      'or over a match out of sight leaves the page', (tester) async {
+    await show(tester, text);
+    final shown = render(tester);
+    final cell = shown.cellSize.height;
+    await show(tester, text, covered: Rect.fromLTWH(0, 0, 600, 3 * cell));
+    expect(shown.viewTop, 0, reason: 'no match shown');
+    await chord(tester, LogicalKeyboardKey.keyF);
+    await tester.enterText(field, 'needle');
+    await tester.pump();
+    await tester.pump();
+    final line = shown.mdLayout!.lineNear(text.indexOf('needle'));
+    final top = shown.viewTop;
+    final down = line * cell - top;
+    final away = down >= 2 * cell ? 0.0 : down + 2 * cell;
+    await show(tester, text, covered: Rect.fromLTWH(0, away, 600, cell));
+    expect(shown.viewTop, top, reason: 'over another line');
+    final below = line * cell + shown.size.height;
+    tester.state<MdGridViewState>(grid).scrollTo(below);
+    await tester.pump();
+    await tester.pump();
+    expect(shown.viewTop, below);
+    await show(tester, text, covered: Rect.fromLTWH(0, 0, 600, 4 * cell));
+    expect(shown.viewTop, below, reason: 'the match out of sight');
+    expect(count(tester), '1 of 4');
+  });
+
+  // The review of task 225: a match whose wide character's second cell
+  // stood under what covers the view counted as in sight, its right edge
+  // taken one cell after its column.
+  testWidgets('a match whose wide character ends under what covers the '
+      'view is brought out', (tester) async {
+    final wide = [for (var i = 0; i < 100; i++) i == 40 ? 'hay 漢' : 'hay $i']
+        .join('\n\n');
+    final at = wide.indexOf('漢');
+    await show(tester, wide);
+    final layout = render(tester).mdLayout!;
+    final place = layout.placeOf(at)!;
+    final column = layout.line(place.line).columns[place.unit];
+    final cell = render(tester).cellSize;
+    // Its left edge through the character's second cell, over the top line.
+    final cover = Rect.fromLTRB(
+      render(tester).left + (column + 1.5) * cell.width,
+      0,
+      600,
+      cell.height,
+    );
+    await show(tester, wide, covered: cover);
+    await chord(tester, LogicalKeyboardKey.keyF);
+    for (var frame = 0; frame < 3; frame++) {
+      await tester.pump();
+    }
+    tester.state<MdGridViewState>(grid).scrollTo(place.line * cell.height);
+    await tester.pump();
+    await tester.pump();
+    expect(
+      render(tester).viewTop,
+      place.line * cell.height,
+      reason: 'its line at the top, the cover over it',
+    );
+    await tester.enterText(field, '漢');
+    for (var frame = 0; frame < 3; frame++) {
+      await tester.pump();
+    }
+    expect(count(tester), '1 of 1');
+    final down = place.line * cell.height - render(tester).viewTop;
+    expect(down, greaterThanOrEqualTo(cover.bottom), reason: 'out from under');
+  });
+
+  // The review of task 225: a match off the right of a line that slides
+  // sideways slid in short of its wide character's second cell.
+  testWidgets('a match ending in a wide character off the right of a '
+      'sideways line slides in whole', (tester) async {
+    final header = [
+      for (var i = 0; i < 30; i++)
+        if (i == 25) 'x漢' else 'c$i',
+    ];
+    final table =
+        'para\n\n| ${header.join(' | ')} |\n'
+        '|${List.filled(30, '---').join('|')}|';
+    await show(tester, table);
+    await chord(tester, LogicalKeyboardKey.keyF);
+    await tester.enterText(field, 'x漢');
+    for (var frame = 0; frame < 4; frame++) {
+      await tester.pump();
+    }
+    expect(count(tester), '1 of 1');
+    final shown = render(tester);
+    final layout = shown.mdLayout!;
+    final place = layout.placeOf(table.indexOf('漢'))!;
+    final line = layout.line(place.line);
+    expect(layout.sideways(line.node), isTrue);
+    final cell = shown.cellSize.width;
+    final right = (line.columns[place.unit] + 2) * cell;
+    expect(
+      shown.sidewaysOf(line.node),
+      greaterThan(0),
+      reason: 'slid to the match',
+    );
+    expect(
+      shown.sidewaysOf(line.node) + shown.textWidth,
+      greaterThanOrEqualTo(right),
+      reason: 'both cells of 漢 in sight',
     );
   });
 

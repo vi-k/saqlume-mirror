@@ -434,11 +434,15 @@ final class _ShellViewState extends State<ShellView> {
 
   /// One of codex's suggestions on the strip, sent
   /// ([ShellTerminal.sendTask]) or with [send] false only put into its
-  /// composer ([ShellTerminal.putTask]), as in a console; the keys go to
-  /// the terminal.
-  void _suggest(String text, {required bool send}) {
+  /// composer ([ShellTerminal.putTask]), as in a console, chosen of the
+  /// list [list] says; the keys go to the terminal.
+  void _suggest(String text, {required bool send, Object? list}) {
     if (widget.session case final session?) {
-      chosenWays.choose(session.id, text, list: session.summary?.suggestionsAt);
+      chosenWays.choose(
+        session.id,
+        text,
+        list: list ?? session.summary?.suggestionsAt,
+      );
     }
     final terminal = widget.terminal;
     if (send ? _send(text) : terminal.putTask(text)) {

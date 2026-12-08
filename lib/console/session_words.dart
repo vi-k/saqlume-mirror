@@ -24,7 +24,8 @@ import '../markdown/md_inline.dart' show MdInk, mdRuns;
 import '../markdown/md_layout.dart';
 import '../panel/blocks/agents_block.dart'
     show agentStateColour, isCalling, panelLabel, sessionMark;
-import '../panel/blocks/section_colours.dart' show defaultSectionPaint;
+import '../panel/blocks/section_colours.dart'
+    show SectionHue, defaultSectionPaint, sectionHueColour;
 import '../panel/blocks/session_sections.dart';
 import '../panel/blocks/vendor_mark.dart';
 import '../panel/card_beside.dart' show cardMargin, cardWidth;
@@ -36,8 +37,9 @@ import '../project/git_watch.dart';
 import '../shared/charts/metric_chart.dart' show MetricChart;
 import '../shared/sign_beside.dart';
 import '../tracker/tracker_grid.dart' show trackerHeadingSignSize;
-import '../tracker/tracker_model.dart' show TrackerTaskType;
-import '../tracker/tracker_row_parts.dart' show TrackerTypeSign;
+import '../tracker/tracker_model.dart' show TrackerStatus, TrackerTaskType;
+import '../tracker/tracker_row_parts.dart'
+    show TrackerTypeSign, trackerGlyph, trackerTypeColour;
 import 'console_file_menu.dart';
 import 'console_font.dart';
 import 'console_link.dart';
@@ -95,7 +97,13 @@ import 'session_heading.dart';
 /// Over the task, the tracker's tasks the session holds ([held]), a line
 /// each: «первой строкой над "Задачей" поместить задачу трекера с её
 /// состоянием и этапом. подобрать цвет из палитры. по нажатию открывать
-/// задачу» (the owner's task 80, 2026-12-04).
+/// задачу» (the owner's task 80, 2026-12-04). Under them, in one line that
+/// wraps, the tasks it held when they closed ([HeldTasks.closed]), each by
+/// its number and a sign of how: «кратко показать остальные задачи этой
+/// сессии — выполненные и снятые: номер и состояние, нажатие открывает
+/// вкладку задачи, при наведении — полное название» (the owner's task 182,
+/// 2026-12-08). The tooltip with its title is the one tooltip of the field:
+/// the owner asked for it in task 182 over the word of 2026-11-28 above.
 ///
 /// The session's name and its facts are not here: they are its line of state
 /// at the bottom of the centre ([SessionStatusLine]).
@@ -105,7 +113,6 @@ final class SessionWordsField extends StatelessWidget {
     required this.session,
     required this.links,
     this.selection,
-    this.onSuggestion,
     this.onShow,
     this.held,
     this.drawsRule = true,
@@ -183,11 +190,6 @@ final class SessionWordsField extends StatelessWidget {
   /// press.
   final ValueChanged<ConversationShow>? onShow;
 
-  /// Sends one of the session's suggestions to it, or with [send] false
-  /// only puts it into its prompt; none where the field has no prompt to
-  /// put it in, and its boxes take no press.
-  final void Function(String text, {required bool send})? onSuggestion;
-
   /// Where the words chosen in the field go, its console's; none chosen
   /// without it.
   final WordsSelection? selection;
@@ -253,12 +255,17 @@ final class SessionWordsField extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: held ?? const _NoTasks(),
-    builder: (context, _) => _build(context, held?.tasks ?? const []),
+    builder: (context, _) =>
+        _build(context, held?.tasks ?? const [], held?.closed ?? const []),
   );
 
-  Widget _build(BuildContext context, List<HeldTask> tasks) {
+  Widget _build(
+    BuildContext context,
+    List<HeldTask> tasks,
+    List<ClosedTask> closed,
+  ) {
     final lines = _lines(session);
-    if (lines.isEmpty && tasks.isEmpty && !blank) {
+    if (lines.isEmpty && tasks.isEmpty && closed.isEmpty && !blank) {
       return const SizedBox.shrink();
     }
     final words = AppLocalizations.of(context)!;
@@ -326,6 +333,7 @@ final class SessionWordsField extends StatelessWidget {
       context,
       lines: lines,
       tasks: tasks,
+      closed: closed,
       words: words,
       said: said,
       label: label,
@@ -341,6 +349,7 @@ final class SessionWordsField extends StatelessWidget {
     BuildContext context, {
     required List<(_Line, String, DateTime)> lines,
     required List<HeldTask> tasks,
+    required List<ClosedTask> closed,
     required AppLocalizations words,
     required TextStyle said,
     required TextStyle label,
@@ -396,6 +405,7 @@ final class SessionWordsField extends StatelessWidget {
             child: _rows(
               lines: lines,
               tasks: tasks,
+              closed: closed,
               words: words,
               said: said,
               label: label,
@@ -522,6 +532,7 @@ final class SessionWordsField extends StatelessWidget {
   Widget _rows({
     required List<(_Line, String, DateTime)> lines,
     required List<HeldTask> tasks,
+    required List<ClosedTask> closed,
     required AppLocalizations words,
     required TextStyle said,
     required TextStyle label,
@@ -600,11 +611,18 @@ final class SessionWordsField extends StatelessWidget {
                 said: said,
                 paint: paint,
               ),
+            if (closed.isNotEmpty)
+              _closedRow(
+                closed,
+                labelWidth: labelWidth,
+                said: said,
+                brightness: paint.brightness,
+              ),
             // Nothing said, a row of the type saying so in the labels'
             // grey, where a line's words start ([blank]): «в пустой сводке
             // пиши подсказку как предложил» (the owner, 2026-11-28). Not
             // under a task held: the field is not empty then.
-            if (lines.isEmpty && tasks.isEmpty)
+            if (lines.isEmpty && tasks.isEmpty && closed.isEmpty)
               Padding(
                 padding: EdgeInsets.only(left: labelWidth),
                 child: SelectionContainer.disabled(
@@ -855,6 +873,70 @@ final class SessionWordsField extends StatelessWidget {
     );
   }
 
+  /// The tasks the session held when they closed ([closed]), in the order
+  /// they closed, where the other lines' words start: each its number in
+  /// its kind's colour, a feature's for none, as its sign has it, and the
+  /// strip of stages' sign of how it ended (`TrackerStageStrip`, task 89),
+  /// a tick in the palette's green for done, a cross in its red for
+  /// dropped; two cells apart, wrapping to the next line. A click opens
+  /// its tab; the pointer over it shows its title.
+  Widget _closedRow(
+    List<ClosedTask> closed, {
+    required double labelWidth,
+    required TextStyle said,
+    required Brightness brightness,
+  }) => Padding(
+    key: const ValueKey('session-words-closed'),
+    padding: EdgeInsets.only(left: labelWidth),
+    child: SelectionContainer.disabled(
+      child: Wrap(
+        spacing: labelWidth,
+        children: [
+          for (final task in closed)
+            Tooltip(
+              message: task.title,
+              waitDuration: const Duration(milliseconds: 400),
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  onTap: task.open,
+                  child: Text.rich(
+                    key: ValueKey('session-words-closed-${task.number}'),
+                    TextSpan(
+                      children: [
+                        TextSpan(
+                          text: '#${task.number}',
+                          style: said.copyWith(
+                            color: trackerTypeColour(
+                              task.type ?? TrackerTaskType.feature,
+                              brightness,
+                            ),
+                          ),
+                        ),
+                        TextSpan(
+                          text: task.done
+                              ? ' ${trackerGlyph(TrackerStatus.done)}'
+                              : ' ✗',
+                          style: said.copyWith(
+                            color: sectionHueColour(
+                              task.done ? SectionHue.green : SectionHue.red,
+                              brightness,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    maxLines: 1,
+                    softWrap: false,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    ),
+  );
+
   /// The most of a line a held task's state and stage take, cut short with
   /// an ellipsis past it: its title has the rest.
   static const stateShare = 0.4;
@@ -884,16 +966,35 @@ typedef HeldTask = ({
   Widget Function(Color colour)? stages,
 });
 
+/// A task a session held when it closed, as its summary names it in short
+/// ([HeldTasks.closed], task 182): its [number]; its [type], whose colour
+/// its number is in; whether it is [done] or dropped; its [title], shown
+/// over it; [open] opens its tab.
+typedef ClosedTask = ({
+  int number,
+  TrackerTaskType? type,
+  bool done,
+  String title,
+  VoidCallback open,
+});
+
 /// The tracker's tasks, epics and releases a session holds, in the order
 /// their tabs stand beside its console, for its summary to name first; told
 /// when they may have changed.
 abstract interface class HeldTasks implements Listenable {
   List<HeldTask> get tasks;
 
+  /// The tasks the session held when they closed, done or dropped, in the
+  /// order they closed, for its summary to name in short under [tasks]
+  /// (task 182).
+  List<ClosedTask> get closed;
+
   /// The folders of the tasks held, absolute, with their numbers, in their
   /// tabs' order, a task whose list is not read yet left out: where
   /// `put_file` lays a task's files, which the session's conversation names
-  /// by their names alone.
+  /// by their names alone. After them, the folders of the tasks it held
+  /// before: those it let go of, and those it closed, in their snapshots
+  /// (task 182, the owner's offer 1 of task 86).
   List<MdTaskFolder> get folders;
 }
 
@@ -2815,7 +2916,7 @@ final _ruleLine = '═' * 600;
 /// The ways the session offers the owner to go on: a box each, in the
 /// colours the answers' boxes had, whole and wrapped. A click sends its words to
 /// the session, a Command-click only puts them into its prompt
-/// ([SessionWordsField.onSuggestion]): «сделай в подсказках Cmd-click вместо
+/// (`AgentFrame.onSuggestion`): «сделай в подсказках Cmd-click вместо
 /// долгого нажатия» (the owner's TODO.md, 2026-11-13); before, a long press
 /// put them in, «подсказки при обычном нажатии отправляй сразу. долгое
 /// нажатие - только вставка». What is put in ends with a new line, so a few

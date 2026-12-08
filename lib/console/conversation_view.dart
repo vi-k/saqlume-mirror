@@ -7,13 +7,17 @@ import 'package:flutter/gestures.dart'
         Drag,
         DragStartBehavior,
         GestureBinding,
+        HitTestResult,
         PointerDeviceKind,
+        PointerPanZoomEndEvent,
+        PointerPanZoomStartEvent,
         PointerScrollEvent,
         PointerSignalEvent,
         TapGestureRecognizer,
         VerticalDragGestureRecognizer,
         computeHitSlop,
         kPrimaryMouseButton;
+import 'package:flutter/rendering.dart' show BoxHitTestResult;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart'
     show HardwareKeyboard, KeyEvent, LogicalKeyboardKey;
@@ -42,7 +46,7 @@ import 'console_font.dart';
 import 'console_link.dart';
 import 'console_palette.dart';
 import 'drawer_colour.dart' show questionPaint, tasksPaint;
-import 'drawer_line.dart' show DrawerLineColours, drawerLineColours;
+import 'drawer_line.dart' show DrawerLine, DrawerLineColours, drawerLineColours;
 import 'picker_card.dart';
 import 'picker_drafts.dart';
 import 'sent_prompts.dart';
@@ -87,9 +91,23 @@ class ConversationView extends StatefulWidget {
     this.pickerDrafts,
     this.pickerKeys,
     this.sent,
+    this.tabs,
   });
 
   final AgentSession session;
+
+  /// What hangs from the page's top edge over its text, at its right end,
+  /// [DrawerLine.inset] in as the terminal's handle under it: History's
+  /// filters, «переверни вкладки верх ногами, что бы они были направлены
+  /// в беседу. пустую строку для этого не надо. пусть накладываются на
+  /// текст беседы» (the owner's task 225, 2026-12-08). They stood in a row
+  /// of their own at the foot of its header till then. Under the find bar
+  /// while it is open, its buttons at the same end. The text goes on under
+  /// them; at the page's start its blank line over the first entry
+  /// ([MdGridView.startLines]), a console's line, is room enough for them.
+  /// A match found under them is brought out ([MdGridView.covered]), and a
+  /// wheel or a trackpad over them scrolls the page; a press is theirs.
+  final Widget? tabs;
 
   /// Where the prompts the window sent the session wait for the helper to
   /// bring them; [sentPrompts] when not told.
@@ -239,21 +257,73 @@ class _ConversationViewState extends State<ConversationView> {
 
   SentPrompts get _book => widget.sent ?? sentPrompts;
 
-  /// [_entries] and after them the prompts the window sent the session that
-  /// the helper has not brought yet ([sentPrompts]): «ставь сразу, а потом
-  /// уже проверяй» (the owner's task 99). [_entries] itself with none.
+  /// [_entries] with the window's ways to go on after an error that ended a
+  /// turn ([_given]), and after them the prompts the window sent the session
+  /// that the helper has not brought yet ([sentPrompts]): «ставь сразу, а
+  /// потом уже проверяй» (the owner's task 99). [_given]'s entries
+  /// themselves with none sent.
   List<ConversationEntry> get _all {
+    final given = _given.entries;
     final sent = _book.of(_sentKey);
-    if (sent.isEmpty) return _entries;
-    if (!identical(_allOf, _entries) || !identical(_allSent, sent)) {
-      _allOf = _entries;
+    if (sent.isEmpty) return given;
+    if (!identical(_allOf, given) || !identical(_allSent, sent)) {
+      _allOf = given;
       _allSent = sent;
       _allEntries = List.unmodifiable([
-        ..._entries,
+        ...given,
         for (final each in sent) each.entry,
       ]);
     }
     return _allEntries;
+  }
+
+  /// The words of the window's ways to go on after an error, in the page's
+  /// language, set as it is built: «продолжи», recommended, and «повтори».
+  /// None before the first build, and no ways.
+  ({String goOn, String again})? _failureWords;
+
+  /// [_entries] with the window's ways to go on under each error that ended
+  /// a turn, and which entries those are ([failureWaysIn]), made again only
+  /// when the entries or the words change.
+  ({
+    List<ConversationEntry> entries,
+    Map<ConversationEntry, List<String>> windowWays,
+  })
+  get _given {
+    final words = _failureWords;
+    if (words == null) return (entries: _entries, windowWays: const {});
+    if (!identical(_givenOf, _entries) || _givenBy != words) {
+      _givenOf = _entries;
+      _givenBy = words;
+      _givenWays = failureWaysIn(
+        _entries,
+        ways: [words.goOn, words.again],
+        recommended: [words.goOn],
+      );
+    }
+    return _givenWays;
+  }
+
+  List<ConversationEntry>? _givenOf;
+  ({String goOn, String again})? _givenBy;
+  ({
+    List<ConversationEntry> entries,
+    Map<ConversationEntry, List<String>> windowWays,
+  })
+  _givenWays = (entries: const [], windowWays: const {});
+
+  /// Which of the ways to go on of [entry] wear a star and which a pencil
+  /// ([waySigns]).
+  ({List<String> recommended, List<String> drafts}) _signsOf(
+    ConversationEntry entry,
+  ) {
+    final summary = widget.session.summary;
+    return waySigns(
+      entry,
+      windowWays: _given.windowWays,
+      recommended: summary?.recommended ?? const [],
+      drafts: summary?.drafts ?? const [],
+    );
   }
 
   List<ConversationEntry>? _allOf;
@@ -472,11 +542,90 @@ class _ConversationViewState extends State<ConversationView> {
 
   void _chose() {
     if (!mounted) return;
-    final chosen = chosenWays.of(
-      widget.session.id,
-      list: widget.session.summary?.suggestionsAt,
-    );
-    if (chosen != _pageChosen) setState(() {});
+    if (_chosenNow() != _pageChosen) setState(() {});
+  }
+
+  /// The list [ways], an entry of ways to go on, is of, as [chosenWays]
+  /// keys them: the error's under it for the window's own ways
+  /// ([windowWaysList]); for the session's, its latest list's time
+  /// (`SessionSummary.suggestionsAt`), as the field under the console keys
+  /// it, when they are that list ([_ofLatestList]), and their own time
+  /// else ([_sessionWaysList]): a way of a list spent long since, chosen
+  /// with Command, left the same words of the latest list quiet (the review
+  /// of task 208).
+  Object? _listOf(ConversationEntry ways) {
+    if (_given.windowWays.containsKey(ways)) return windowWaysList(ways.at);
+    final summary = widget.session.summary;
+    final latest = summary?.suggestionsAt;
+    return latest != null && _ofLatestList(ways, summary!.suggestions)
+        ? latest
+        : _sessionWaysList(ways.at);
+  }
+
+  /// Whether the session's ways [ways] are its latest list, [latest]: the
+  /// conversation keeps no list's time, the entry has the time of the answer
+  /// it stands under, said before or after the list was given. They are when
+  /// they are the session's last ways, the window's left aside, after the
+  /// owner's last prompt, and say [latest]'s words. Any ways before them are
+  /// a list of their own, in the same words too: taken for the latest, a way
+  /// of a list of the turn before chosen with Command left the latest's
+  /// quiet (the review of task 208, round 2), and so did one of a turn the
+  /// scheduler fired, whose prompt the conversation leaves out (round 3).
+  bool _ofLatestList(ConversationEntry ways, List<String> latest) {
+    List<String> said(Iterable<String> lines) => [
+      for (final line in lines)
+        if (line.trim().isNotEmpty) line.trim(),
+    ];
+    final words = said(latest);
+    if (words.isEmpty) return false;
+    final all = _all;
+    final window = _given.windowWays;
+    for (var index = all.length - 1; index >= 0; index--) {
+      final each = all[index];
+      if (each.kind == ConversationEntryKind.prompt) return false;
+      if (each.kind != ConversationEntryKind.suggestions ||
+          window.containsKey(each)) {
+        continue;
+      }
+      return identical(each, ways) &&
+          listEquals(said(each.text.split('\n')), words);
+    }
+    return false;
+  }
+
+  /// The ways chosen of the latest ways to go on, the only ones to be
+  /// chosen ([waysSpent]): of the window's under an error, their own, not
+  /// those chosen under an error before (the review of task 208, finding
+  /// 1: both lists were the session's, its latest, and the fresh one stood
+  /// chosen already).
+  Set<String> _chosenNow() =>
+      chosenWays.of(widget.session.id, list: _shownList());
+
+  /// The list whose chosen ways the page shows ([_chosenNow]), as
+  /// [chosenWays] keys them.
+  Object? _shownList() {
+    final all = _all;
+    for (var index = all.length - 1; index >= 0; index--) {
+      final kind = all[index].kind;
+      // Past the owner's prompt every list is spent: whose chosen ways
+      // the page is given does not matter.
+      if (kind == ConversationEntryKind.prompt) break;
+      if (kind == ConversationEntryKind.suggestions) return _listOf(all[index]);
+    }
+    return widget.session.summary?.suggestionsAt;
+  }
+
+  /// The list a way of [ways] pressed on the page is chosen of: [_listOf],
+  /// kept apart as spent ([spentWaysList]) unless the page or the field
+  /// under the console shows its chosen ways. Four ways of spent lists
+  /// chosen with Command pushed the one chosen under an error out of the
+  /// lists kept, and it stood fresh again (the review of task 208, round
+  /// 2).
+  Object? _pressedListOf(ConversationEntry ways) {
+    final list = _listOf(ways);
+    return list == _shownList() || list == widget.session.summary?.suggestionsAt
+        ? list
+        : spentWaysList(list);
   }
 
   /// The latest question asked: an answer to an earlier one that comes
@@ -494,6 +643,108 @@ class _ConversationViewState extends State<ConversationView> {
   /// Whether the grid's find bar is open: an entry brought to the top
   /// stands under it.
   final _finding = ValueNotifier(false);
+
+  /// How far down [ConversationView.tabs] hang: under the find bar where it
+  /// stands over them, at the page's top; from the top else, a short page's
+  /// bar standing over its text, lower ([_placeTabs]).
+  final _tabsTop = ValueNotifier(0.0);
+
+  /// [ConversationView.tabs] as laid out, for their height.
+  final _tabsKey = GlobalKey();
+
+  /// Where [ConversationView.tabs] hide the page's text, in points from the
+  /// top left of its view ([MdGridView.covered]): a match found under them
+  /// is brought into sight. Null with no tabs, or before the page is laid
+  /// out.
+  final _covered = ValueNotifier<Rect?>(null);
+
+  /// The page under [ConversationView.tabs], which a wheel or a trackpad
+  /// over them scrolls ([_scrollThrough]).
+  final _underTabs = GlobalKey();
+
+  /// What lies under the tabs where a trackpad's pan over them began, by
+  /// its pointer, for the rest of the pan ([_scrollThrough]).
+  final _pansUnder = <int, HitTestResult>{};
+
+  /// A [_placeTabs] is asked for the end of this frame.
+  var _tabsAsked = false;
+
+  /// Asks [_placeTabs] for the end of this frame, once: where the find bar
+  /// stands, and the text under the tabs, is known once the page is laid
+  /// out. Shut, the tabs go back up at once.
+  void _askTabs() {
+    if (widget.tabs == null) return;
+    if (!_finding.value) _tabsTop.value = 0;
+    _placeTabsLater();
+  }
+
+  /// Asks [_placeTabs] for the end of this frame, once, and nothing else:
+  /// called while the page is laid out as well.
+  void _placeTabsLater() {
+    if (_tabsAsked) return;
+    _tabsAsked = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _tabsAsked = false;
+      if (mounted) _placeTabs();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  /// Hangs [ConversationView.tabs] from under the find bar, if it stands
+  /// where they would, else from the page's top, and tells the grid what
+  /// of its text they hide there ([_covered]).
+  void _placeTabs() {
+    final view = context.findRenderObject();
+    final bar = _grid.currentContext?.findRenderObject();
+    final tabs = _tabsKey.currentContext?.findRenderObject();
+    if (view is! RenderBox ||
+        bar is! RenderBox ||
+        tabs is! RenderBox ||
+        !bar.attached ||
+        !bar.hasSize ||
+        !tabs.hasSize) {
+      return;
+    }
+    // The grid's top is its bar's while it is open.
+    final top = bar.localToGlobal(Offset.zero, ancestor: view).dy;
+    final hang = _tabsTop.value = _finding.value && top < tabs.size.height
+        ? top + MdFindBar.height
+        : 0.0;
+    // Where they hang from now, which the frame to come shows.
+    final left = tabs.localToGlobal(Offset.zero, ancestor: view).dx;
+    _covered.value = _grid.currentState?.textRectOf(
+      view.localToGlobal(Offset(left, hang)) & tabs.size,
+    );
+  }
+
+  /// Hands [event], a wheel's or a trackpad's over [ConversationView.tabs],
+  /// to the page under them, as the window would were they not there: the
+  /// page scrolls under them, and a press is theirs alone. A trackpad's pan
+  /// goes on to what it began over, as the window's own pans do.
+  void _scrollThrough(PointerEvent event) {
+    final HitTestResult under;
+    if (event is PointerPanZoomStartEvent || event is PointerSignalEvent) {
+      final page = _underTabs.currentContext?.findRenderObject();
+      if (page is! RenderBox || !page.attached) return;
+      final result = BoxHitTestResult()
+        ..addWithPaintTransform(
+          transform: page.getTransformTo(null),
+          position: event.position,
+          hitTest: (result, local) => page.hitTest(result, position: local),
+        );
+      under = result;
+      if (event is PointerPanZoomStartEvent) _pansUnder[event.pointer] = under;
+    } else {
+      final kept = event is PointerPanZoomEndEvent
+          ? _pansUnder.remove(event.pointer)
+          : _pansUnder[event.pointer];
+      if (kept == null) return;
+      under = kept;
+    }
+    for (final entry in under.path) {
+      entry.target.handleEvent(event.transformed(entry.transform), entry);
+    }
+  }
 
   /// The colours of the tasks and their steps ([ConversationView.tasks]).
   DrawerLineColours _tasks(Brightness brightness) =>
@@ -522,8 +773,16 @@ class _ConversationViewState extends State<ConversationView> {
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  /// Brings the entry a filtered page opened «Всё» at to the page's first
-  /// line, under the find bar when it is open, a few frames running.
+  /// Brings the entry a filtered page opened «Всё» at, or the summary
+  /// named ([ConversationView.shownAsked]), to the page's first line, a
+  /// few frames running: the first under the find bar when it is open, the
+  /// text's view standing under it. To its second under
+  /// [ConversationView.tabs], as the first entry stands at the page's
+  /// start ([MdGridView.startLines]): the tabs over the first would hide
+  /// its end (the owner's task 225, 2026-12-08). The bar's height taken
+  /// off as well stood it that much lower (the review of task 225). Near
+  /// the page's end, and on a short page, it stands where the scroll lets
+  /// it.
   void _placeLit() {
     final grid = _grid.currentState;
     final page = _made;
@@ -534,12 +793,19 @@ class _ConversationViewState extends State<ConversationView> {
     if (entry < 0) return;
     final at = grid.map([lit])?.at.single;
     if (at != null) {
-      grid.scrollTo(at - (_finding.value ? MdFindBar.height : 0));
+      final tabs = widget.tabs == null ? 0.0 : _lineHeight(context);
+      grid.scrollTo(at - tabs);
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _askLit();
     });
   }
+
+  /// A line of the page, as its map counts them ([_HistoryMap.widthOf]).
+  static double _lineHeight(BuildContext context) => MdGlyphs.cellFor(
+    MdPaint.of(context, claudeLinks: true),
+    MediaQuery.textScalerOf(context),
+  ).height;
 
   /// Where a click on a filtered page went down, until it moves or lets
   /// go; null for any other press.
@@ -678,9 +944,7 @@ class _ConversationViewState extends State<ConversationView> {
       return null;
     }
     var at = page.frames[index].start;
-    final summary = widget.session.summary;
-    final recommended = summary?.recommended ?? const <String>[];
-    final drafts = summary?.drafts ?? const <String>[];
+    final (:recommended, :drafts) = _signsOf(entry);
     final ways = entry.text.split('\n');
     final signed = waysSigned(ways, recommended: recommended, drafts: drafts);
     for (final way in ways) {
@@ -805,11 +1069,19 @@ class _ConversationViewState extends State<ConversationView> {
     final from = _wayFrom;
     _wayFrom = null;
     if (from == null || _farFrom(from, event.position)) return;
-    final way = _wayUnder(from)?.way;
-    if (way == null) return;
-    final draft = widget.session.summary?.drafts.contains(way) ?? false;
+    final under = _wayUnder(from);
+    final shown = _pageOf;
+    if (under == null || shown == null) return;
+    final way = under.way;
+    final ways = shown[under.entry];
+    final draft = _signsOf(ways).drafts.contains(way);
     final send = !draft && !HardwareKeyboard.instance.isMetaPressed;
-    chosenWays.press(widget.session.id, send ? way : '$way\n', send: send);
+    chosenWays.press(
+      widget.session.id,
+      send ? way : '$way\n',
+      send: send,
+      list: _pressedListOf(ways),
+    );
   }
 
   /// [grid], whose ways to go on are pressed as the field under the
@@ -868,8 +1140,16 @@ class _ConversationViewState extends State<ConversationView> {
     final all = _all;
     final whole = all.indexWhere((each) => identical(each, entry));
     if (whole < 0) return;
-    // Where an entry starts does not hang on its time.
-    final frames = conversationPage(all, time: (_) => '').frames;
+    // Where an entry starts does not hang on its time, but does on the
+    // signs of the ways to go on before it, as the whole page writes them.
+    final summary = widget.session.summary;
+    final frames = conversationPage(
+      all,
+      time: (_) => '',
+      recommended: summary?.recommended ?? const [],
+      drafts: summary?.drafts ?? const [],
+      windowWays: _given.windowWays,
+    ).frames;
     onWhole(frames[whole].start);
   }
 
@@ -887,6 +1167,8 @@ class _ConversationViewState extends State<ConversationView> {
     _overWay.dispose();
     _moved.dispose();
     _finding.dispose();
+    _tabsTop.dispose();
+    _covered.dispose();
     _leavePlace();
     super.dispose();
   }
@@ -948,6 +1230,9 @@ class _ConversationViewState extends State<ConversationView> {
     HardwareKeyboard.instance.addHandler(_metaChanged);
     widget.trackerTasks?.addListener(_tasksChanged);
     _moved.addListener(_askLit);
+    _moved.addListener(_askTabs);
+    _finding.addListener(_askTabs);
+    _askTabs();
     _read();
   }
 
@@ -1190,11 +1475,14 @@ class _ConversationViewState extends State<ConversationView> {
 
     final day = DateTime(now.year, now.month, now.day);
     final locale = Localizations.localeOf(context);
-    final shown = _filtered();
-    final chosen = chosenWays.of(
-      widget.session.id,
-      list: widget.session.summary?.suggestionsAt,
+    // Sent to the session as the owner's own words, in the window's
+    // language, as everything the window types into a session is.
+    _failureWords = (
+      goOn: words.conversationFailureGoOn,
+      again: words.conversationFailureAgain,
     );
+    final shown = _filtered();
+    final chosen = _chosenNow();
     final working = agentAtWork(widget.session);
     final inTurn = _inTurn(widget.session);
     final recommended = widget.session.summary?.recommended ?? const [];
@@ -1241,6 +1529,7 @@ class _ConversationViewState extends State<ConversationView> {
             working: working,
             recommended: recommended,
             drafts: drafts,
+            windowWays: _given.windowWays,
           );
     if (before != null && was != null && !identical(page, before)) {
       // A sent prompt its hook brought is where it stood: the reader on it
@@ -1308,7 +1597,46 @@ class _ConversationViewState extends State<ConversationView> {
     _askLit();
     return ColoredBox(
       color: widget.ground ?? console.background,
-      child: _withPicker(_body(shown, page, marks, words)),
+      child: _withPicker(_withTabs(_body(shown, page, marks, words))),
+    );
+  }
+
+  /// [page] with [ConversationView.tabs] over its top, under the find bar
+  /// where it stands there ([_tabsTop]); over an empty page's words too, so
+  /// that a filter that shows nothing can be left.
+  Widget _withTabs(Widget page) {
+    final tabs = widget.tabs;
+    if (tabs == null) return page;
+    // Laid out again, at another width too, they stand elsewhere over the
+    // text with no scroll and no line wrapped to tell it: what they hide is
+    // told the grid again (the review of task 225, round 2).
+    return LayoutBuilder(
+      builder: (context, _) {
+        _placeTabsLater();
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            KeyedSubtree(key: _underTabs, child: page),
+            ValueListenableBuilder(
+              valueListenable: _tabsTop,
+              builder: (context, top, _) => Positioned(
+                top: top,
+                right: DrawerLine.inset,
+                // A wheel and a trackpad over them scroll the page: «над
+                // вкладками не работает колесо» (the review of the owner's
+                // task 225).
+                child: Listener(
+                  onPointerSignal: _scrollThrough,
+                  onPointerPanZoomStart: _scrollThrough,
+                  onPointerPanZoomUpdate: _scrollThrough,
+                  onPointerPanZoomEnd: _scrollThrough,
+                  child: KeyedSubtree(key: _tabsKey, child: tabs),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -1426,7 +1754,10 @@ class _ConversationViewState extends State<ConversationView> {
       child: _pressed(
         Stack(
           children: [
-            _gridOf(page, place),
+            ValueListenableBuilder(
+              valueListenable: _covered,
+              builder: (context, covered, _) => _gridOf(page, place, covered),
+            ),
             // The agent's state in the page, a blank line under its last
             // entry, as its row on the panel says it: «верни состояние
             // агента в беседу» (the owner, 2026-11-27). It stood there from
@@ -1467,6 +1798,7 @@ class _ConversationViewState extends State<ConversationView> {
   Widget _gridOf(
     ({String text, List<MdFrame> frames}) page,
     BoxConstraints place,
+    Rect? covered,
   ) => MdGridView(
     key: _grid,
     text: page.text,
@@ -1500,6 +1832,8 @@ class _ConversationViewState extends State<ConversationView> {
     startLines: 1,
     endLines: _AgentState.lines,
     endRoom: _AgentState.room,
+    // A match found under the tabs is brought out of them.
+    covered: covered,
     // The map's window shows where the page stands.
     scrollbar: false,
     findable: true,
@@ -2485,7 +2819,9 @@ class ConversationToEnd extends StatelessWidget {
 /// [recommended] wears a star before it, one of its [drafts] a pencil, as
 /// the field had them: «как будто у подсказок пропали звездочки
 /// у рекомендуемых» (the owner, 2026-11-27). The entry keeps the ways
-/// alone: the session's latest say which.
+/// alone: the session's latest say which. The window's own ways after an
+/// error, [windowWays] ([failureWaysIn]), say theirs themselves, and are
+/// never drafts.
 ({String text, List<MdFrame> frames}) conversationPage(
   List<ConversationEntry> entries, {
   required String Function(DateTime at) time,
@@ -2497,6 +2833,7 @@ class ConversationToEnd extends StatelessWidget {
   bool working = false,
   List<String> recommended = const [],
   List<String> drafts = const [],
+  Map<ConversationEntry, List<String>> windowWays = const {},
   bool ways = true,
   List<(int, int)>? numbered,
 }) {
@@ -2678,6 +3015,12 @@ class ConversationToEnd extends StatelessWidget {
         // отличаются от промптов» (2026-11-29).
         final ways = entry.text.split('\n');
         final spent = waysSpent(entries, index, working: working);
+        final signs = waySigns(
+          entry,
+          windowWays: windowWays,
+          recommended: recommended,
+          drafts: drafts,
+        );
         final quiet = <MdRange>[];
         final lit = <MdRange>[];
         var at = start;
@@ -2687,8 +3030,8 @@ class ConversationToEnd extends StatelessWidget {
         // 2026-11-27).
         final signed = waysSigned(
           ways,
-          recommended: recommended,
-          drafts: drafts,
+          recommended: signs.recommended,
+          drafts: signs.drafts,
         );
         for (final (line, way) in ways.indexed) {
           if (line > 0) {
@@ -2698,8 +3041,8 @@ class ConversationToEnd extends StatelessWidget {
           }
           final written = wayWritten(
             way,
-            recommended: recommended,
-            drafts: drafts,
+            recommended: signs.recommended,
+            drafts: signs.drafts,
             signed: signed,
           );
           text.write(written);
@@ -3123,6 +3466,138 @@ final class ConversationShow {
 
   @override
   int get hashCode => Object.hash(kind, back);
+}
+
+/// [entries] with the window's own ways to go on right under each error
+/// that ended a turn ([ConversationEntryKind.failure]), when the session
+/// gave none of its own after it: [ways], a line each, of the error's
+/// time. The owner's task 208: «после ошибок предлагать подсказку, чтобы
+/// продолжить», «только "продолжи", а не "продолжай"» (2026-12-08).
+///
+/// An error ended its turn when nothing of the agent's comes after it
+/// before the owner's next prompt: only the session's task and steps
+/// ([ConversationEntryKind.task], [ConversationEntryKind.now]) may. The
+/// session's own ways after it ([ConversationEntryKind.suggestions]) stand
+/// in their place.
+///
+/// The window's ways are told apart from the session's by [windowWays]:
+/// each of them, by identity, with those of its ways it recommends,
+/// [recommended]. As the session's, they are spent once the owner's prompt
+/// comes after them ([waysSpent]), and stay quiet in the conversation.
+///
+/// [entries] itself, and no [windowWays], when there is no such error.
+({
+  List<ConversationEntry> entries,
+  Map<ConversationEntry, List<String>> windowWays,
+})
+failureWaysIn(
+  List<ConversationEntry> entries, {
+  required List<String> ways,
+  required List<String> recommended,
+}) {
+  List<ConversationEntry>? given;
+  final windowWays = Map<ConversationEntry, List<String>>.identity();
+  for (final (index, entry) in entries.indexed) {
+    given?.add(entry);
+    if (entry.kind != ConversationEntryKind.failure) continue;
+    if (!_turnEndsAt(entries, index)) continue;
+    final own = ConversationEntry(
+      kind: ConversationEntryKind.suggestions,
+      text: ways.join('\n'),
+      at: entry.at,
+    );
+    windowWays[own] = recommended;
+    (given ??= [...entries.take(index + 1)]).add(own);
+  }
+  return given == null
+      ? (entries: entries, windowWays: windowWays)
+      : (entries: List.unmodifiable(given), windowWays: windowWays);
+}
+
+/// The list the window's own ways to go on under the error of [at] are of,
+/// as [ChosenWays] keys the lists: its own, apart from those under another
+/// error and from the session's, whose lists are keyed by their time
+/// (`SessionSummary.suggestionsAt`). A way chosen under one error so leaves
+/// the same way under the next one unchosen.
+Object windowWaysList(DateTime at) => (windowWaysAfter: at);
+
+/// The window's own ways to go on under an error ([failureWaysIn]): the
+/// error's time, which keys their list ([windowWaysList]), the ways, and
+/// those of them recommended.
+typedef WindowWays = ({
+  DateTime at,
+  List<String> ways,
+  List<String> recommended,
+});
+
+/// The window's own ways to go on [entries] end with, by the one rule of
+/// [failureWaysIn]: those under the error the last turn ended on, while
+/// nothing of the agent's and no prompt of the owner's came after them,
+/// the session's task and steps aside. None else: the session's own ways,
+/// or none, stand in their place. The field under the console offers them
+/// as the conversation does: «продолжи» и «повтори» после ошибки «и в поле
+/// под консолью» (the owner's word on the proposal of task 208,
+/// 2026-12-08).
+WindowWays? windowWaysLast(
+  List<ConversationEntry> entries, {
+  required List<String> ways,
+  required List<String> recommended,
+}) {
+  final given = failureWaysIn(entries, ways: ways, recommended: recommended);
+  for (final entry in given.entries.reversed) {
+    switch (entry.kind) {
+      case ConversationEntryKind.task || ConversationEntryKind.now:
+        continue;
+      default:
+        return switch (given.windowWays[entry]) {
+          final recommended? => (
+            at: entry.at,
+            ways: ways,
+            recommended: recommended,
+          ),
+          null => null,
+        };
+    }
+  }
+  return null;
+}
+
+/// The list the session's ways to go on of [at] are of, an entry of the
+/// conversation that is not its latest list: their own, apart from the
+/// latest's and from the window's.
+Object _sessionWaysList(DateTime at) => (sessionWaysAt: at);
+
+/// Which ways of the ways to go on [entry] wear a star and which a pencil
+/// ([wayWritten]): those the window's own ways recommend, of [windowWays],
+/// and none a draft; the session's [recommended] and [drafts] for the
+/// session's.
+({List<String> recommended, List<String> drafts}) waySigns(
+  ConversationEntry entry, {
+  required Map<ConversationEntry, List<String>> windowWays,
+  required List<String> recommended,
+  required List<String> drafts,
+}) => switch (windowWays[entry]) {
+  final own? => (recommended: own, drafts: const []),
+  null => (recommended: recommended, drafts: drafts),
+};
+
+/// Whether the turn ended on the error of [entries] at [index], the session
+/// giving no ways to go on after it ([failureWaysIn]).
+bool _turnEndsAt(List<ConversationEntry> entries, int index) {
+  for (var after = index + 1; after < entries.length; after++) {
+    switch (entries[after].kind) {
+      case ConversationEntryKind.task || ConversationEntryKind.now:
+        continue;
+      case ConversationEntryKind.prompt:
+        return true;
+      case ConversationEntryKind.answer ||
+          ConversationEntryKind.question ||
+          ConversationEntryKind.failure ||
+          ConversationEntryKind.suggestions:
+        return false;
+    }
+  }
+  return true;
 }
 
 /// Whether the ways to go on of [entries] at [index] are spent: the agent

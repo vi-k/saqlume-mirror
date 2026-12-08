@@ -250,6 +250,8 @@ enum TrackerScan {
             offers: isRelease ? nil : TrackerItemOffer.list(doc.offers))
         item.stamp = stamp(text: text, folder: entry.path, names: names)
         if !isEpic, !isRelease { item.limits = TrackerItemLimits(doc) }
+        item.heldBy = doc.heldBy
+        item.heldBefore = doc.heldBefore
         return Row(item: item, names: names)
     }
 
@@ -346,8 +348,11 @@ enum TrackerScan {
 }
 
 extension TrackerItem {
+    /// The item with [duplicate] set and the rest as it is, the fields
+    /// set after the scan made it too: a twin's counts of its stage's
+    /// limits were lost here before task 182.
     fileprivate func marked(duplicate: Bool) -> TrackerItem {
-        TrackerItem(
+        var item = TrackerItem(
             number: number, folder: folder, isEpic: isEpic, isRelease: isRelease, epic: epic,
             title: title,
             status: status, order: order, created: created, closed: closed, entries: entries,
@@ -355,5 +360,9 @@ extension TrackerItem {
             tags: tags, type: type, stage: stage, entered: entered, skipped: skipped, accepted: accepted,
             heard: heard, atGate: atGate, marked: marked, waitSince: waitSince, release: release, next: next,
             foundIn: foundIn, waits: waits, woke: woke, offers: offers, stamp: stamp)
+        item.limits = limits
+        item.heldBy = heldBy
+        item.heldBefore = heldBefore
+        return item
     }
 }

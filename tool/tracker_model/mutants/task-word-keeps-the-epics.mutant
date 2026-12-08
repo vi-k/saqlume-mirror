@@ -1,0 +1,7 @@
+# A later entry in the task's own feed does not take back the acceptance in the epic's
+# feed: the last of the two feeds does not decide, and a session passes the gate on an
+# acceptance taken back. Task 170.
+in: Say
+property: GateHeld
+-     /\ spokeEpic' = IF t = T THEN FALSE ELSE spokeEpic
++     /\ spokeEpic' = spokeEpic

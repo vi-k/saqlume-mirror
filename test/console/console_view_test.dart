@@ -274,15 +274,6 @@ final class _Rig {
                 )
               : null,
           ground: historyGround,
-          // On its tab alone, as History's own.
-          filters: ({required ground}) => historyFull
-              ? SizedBox(
-                  key: const Key('fake-history-filters'),
-                  width: 80,
-                  height: DrawerLine.handleHeight,
-                  child: ColoredBox(color: ground),
-                )
-              : null,
           page: historyFull
               ? SizedBox.expand(
                   key: const Key('fake-history-page'),
@@ -3225,8 +3216,10 @@ void main() {
       // The console's tab, none, as a summary with words.
       expect(field, findsNothing);
 
-      // History's tab: at its top, its filters' row and the line between
-      // it and the page under it.
+      // History's tab: at its top, the line between it and the page under
+      // it right under it, no row of filters between: «и убери
+      // освободившуюся строку в шапке Беседы» (the owner's task 225,
+      // 2026-12-08).
       rig.historyFull = true;
       await rig.pump(tester, size: const Size(800, 600));
       final cell = consoleCell(style: ConsoleFont.of(tester.element(page)))
@@ -3235,10 +3228,17 @@ void main() {
       expect(field, findsOneWidget);
       expect(rect(field).top, rect(over).top);
       expect(rect(field).height, moreOrLessEquals(cell));
-      final filters = find.byKey(const ValueKey('history-header-filters'));
-      expect(rect(filters).top, rect(field).bottom);
-      expect(rect(rule).top, rect(filters).bottom);
+      expect(
+        find.byKey(const ValueKey('history-header-filters')),
+        findsNothing,
+      );
+      expect(rect(rule).top, rect(field).bottom);
       expect(rect(page).top, rect(rule).bottom);
+      expect(
+        rect(page).top - rect(over).top,
+        moreOrLessEquals(cell + DrawerLine.thickness),
+        reason: 'the header a row and its line high',
+      );
       // A quiet hint in it, where a line's words start: «в пустой сводке
       // пиши подсказку как предложил» (the owner, 2026-11-28).
       final words = AppLocalizations.of(tester.element(field))!;
@@ -3290,8 +3290,9 @@ void main() {
     // закрывая консоль полностью. табы сводки и истории в этом случае
     // не нужны» (the owner, 2026-11-27).
     testWidgets('History over the whole agent hides the console, its '
-        'height kept, the summary over its page, no tab of either, the filters '
-        'in its header', (tester) async {
+        'height kept, the summary over its page, no tab of either', (
+      tester,
+    ) async {
       final rig = _Rig()
         ..history = true
         ..session = AgentSession.fromJson({
@@ -3314,11 +3315,9 @@ void main() {
       final field = find.byKey(const ValueKey('session-words'));
       final page = find.byKey(const Key('fake-history-page'));
       final strip = find.byKey(const ValueKey('bottom-strip-ground'));
-      final filters = find.byKey(const Key('fake-history-filters'));
       Rect rect(Finder box) => tester.getRect(box);
 
       expect(find.byKey(const ValueKey('strip-suggestions')), findsNothing);
-      expect(find.descendant(of: over, matching: filters), findsOneWidget);
       // Over the console, which keeps its height under it.
       expect(tester.getSize(main).height, closed);
       expect(rect(over).top, rect(main).top);
@@ -3333,13 +3332,17 @@ void main() {
       // 2026-12-04). One stood there from «а раскрытой беседе показывай
       // верхнюю разделительную полосу. сейчас её не видно» (2026-11-28).
       expect(rect(field).top, rect(over).top);
-      // The line between them under the summary, not on it, the filters'
-      // row between: «вкладки Фильтров перенеси в шапку отдельной строкой»
-      // (the owner's task 74, 2026-12-04).
+      // The line between them under the summary, not on it, no row of
+      // filters between: they hang from it over the page, «и убери
+      // освободившуюся строку в шапке Беседы» (the owner's task 225,
+      // 2026-12-08). Their row stood there from «вкладки Фильтров перенеси
+      // в шапку отдельной строкой» (task 74, 2026-12-04).
       final rule = find.byKey(const ValueKey('history-summary-rule'));
-      final row = find.byKey(const ValueKey('history-header-filters'));
-      expect(rect(field).bottom, rect(row).top);
-      expect(rect(row).bottom, rect(rule).top);
+      expect(
+        find.byKey(const ValueKey('history-header-filters')),
+        findsNothing,
+      );
+      expect(rect(field).bottom, rect(rule).top);
       expect(rect(rule).bottom, rect(page).top);
       expect(rect(page).bottom, rect(strip).top);
       expect(
@@ -3355,13 +3358,15 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    /// «вкладки Фильтров перенеси в шапку отдельной строкой» (the owner's
-    /// task 74, 2026-12-04); on the terminal's strip till then, «фильтры
-    /// пусть появляются внизу на линии терминала слева от края»
-    /// (2026-11-26).
-    testWidgets("on History's tab its filters stand in its header, on its "
-        "line, not on the terminal's strip, and the terminal opened under it "
-        'takes from its page', (tester) async {
+    /// «и убери освободившуюся строку в шапке Беседы» (the owner's task
+    /// 225, 2026-12-08): History's filters hang over its page
+    /// (`ConversationView.tabs`). In a row of their own in its header from
+    /// «вкладки Фильтров перенеси в шапку отдельной строкой» (task 74,
+    /// 2026-12-04); on the terminal's strip till then, «фильтры пусть
+    /// появляются внизу на линии терминала слева от края» (2026-11-26).
+    testWidgets("on History's tab its page comes up to the line under its "
+        "summary, nothing on the terminal's strip, and the terminal opened "
+        'under it takes from its page', (tester) async {
       final rig = _Rig()
         ..history = true
         ..historyFull = true
@@ -3378,44 +3383,25 @@ void main() {
       await rig.open(tester, 'aaaaaaaa');
 
       final page = find.byKey(const Key('fake-history-page'));
-      final filters = find.byKey(const Key('fake-history-filters'));
       final suggestions = find.byKey(const ValueKey('strip-suggestions'));
       final strip = find.byKey(const ValueKey('bottom-strip-ground'));
       final terminal = find.byKey(const Key('bottom-handle'));
       Rect rect(Finder box) => tester.getRect(box);
       expect(suggestions, findsNothing, reason: 'the page has them');
-      // In a row of their own under the summary, standing on the line
-      // under it as they stood on the strip's, «переверни кнопки фильтров,
-      // нижнюю линию убери» (2026-11-28), at its right end, the last
-      // filter's edge over the terminal's handle's: «перенеси вправо.
-      // выровняй по Терминалу» (the owner's task 129, 2026-12-05). They
-      // stood at its left end, where the summary's words start, from the
-      // owner's task 115. On the header's ground, the summary's.
       final field = find.byKey(const ValueKey('session-words'));
       final rule = find.byKey(const ValueKey('history-summary-rule'));
-      expect(find.descendant(of: strip, matching: filters), findsNothing);
-      expect(rect(filters).top, greaterThanOrEqualTo(rect(field).bottom));
-      expect(rect(filters).bottom, rect(rule).top);
-      expect(rect(filters).right, rect(terminal).right);
-      expect(rect(filters).right, rect(strip).right - DrawerLine.inset);
-      final header = panelGround(Theme.of(tester.element(filters)).brightness);
       expect(
-        tester
-            .widget<ColoredBox>(
-              find.descendant(of: filters, matching: find.byType(ColoredBox)),
-            )
-            .color,
-        header,
+        find.byKey(const ValueKey('history-header-filters')),
+        findsNothing,
       );
-      // The row itself on the header's ground, its whole width.
-      expect(
-        tester
-            .widget<ColoredBox>(
-              find.byKey(const ValueKey('history-header-filters')),
-            )
-            .color,
-        header,
-      );
+      expect(rect(rule).top, rect(field).bottom);
+      expect(rect(page).top, rect(rule).bottom);
+      // The whole width, its filters [DrawerLine.inset] in from its right
+      // as the terminal's handle from the strip's, the last filter's edge
+      // over the handle's: «перенеси вправо. выровняй по Терминалу» (the
+      // owner's task 129, 2026-12-05).
+      expect(rect(page).right, rect(strip).right);
+      expect(rect(terminal).right, rect(strip).right - DrawerLine.inset);
       // Nothing at the strip's left end now, the handles at its right.
       expect(rect(terminal).left, greaterThan(rect(strip).center.dx));
 
@@ -3431,7 +3417,7 @@ void main() {
       expect(rect(page).bottom, rect(strip).top);
       // The open terminal's handle, its close on it, keeps its right edge,
       // and the filters theirs over it.
-      expect(rect(filters).right, rect(terminal).right);
+      expect(rect(terminal).right, rect(strip).right - DrawerLine.inset);
       await rig.conductor
           .existingBottomOf(rig.conductor.shown!)
           ?.release(quitting: true);

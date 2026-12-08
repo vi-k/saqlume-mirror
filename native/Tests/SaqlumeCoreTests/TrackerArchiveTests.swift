@@ -310,4 +310,47 @@ final class TrackerArchiveTests: XCTestCase {
         XCTAssertNil(TrackerArchive.parse(line { $0["release"] = 0 }))
         XCTAssertNil(TrackerArchive.parse(line { $0["release"] = "7" }))
     }
+
+    /// Task 182: the session that held the item at its close, last of the
+    /// keys; a row without it, as every row before it, reads with none and
+    /// is written back without it.
+    func testTheHolderAtTheCloseRoundTrips() throws {
+        let held =
+            "{\"number\":12,\"kind\":\"task\",\"status\":\"done\",\"title\":\"t\",\"epic\":null,"
+            + "\"release\":null,\"path\":\"12-t\",\"created\":null,\"closed\":null,\"commit\":\"\(sha)\","
+            + "\"type\":\"bug\",\"held_by\":\"claude 7f3a\"}\n"
+        let old =
+            "{\"number\":13,\"kind\":\"task\",\"status\":\"dropped\",\"title\":\"o\",\"epic\":null,"
+            + "\"release\":null,\"path\":\"13-o\",\"created\":null,\"closed\":null,\"commit\":\"\(sha)\"}\n"
+        let archive = try XCTUnwrap(TrackerArchive.parse(Data((held + old).utf8)))
+        XCTAssertEqual(archive.rows[0].heldBy, "claude 7f3a")
+        XCTAssertEqual(archive.rows[0].type, .bug)
+        XCTAssertNil(archive.rows[1].heldBy)
+        XCTAssertEqual(String(decoding: archive.rendered(), as: UTF8.self), held + old)
+        // One of another shape reads as none, the row kept.
+        let odd = try XCTUnwrap(TrackerArchive.parse(line { $0["held_by"] = 5 }))
+        XCTAssertNil(odd.rows[0].heldBy)
+        XCTAssertNil(try XCTUnwrap(TrackerArchive.parse(line { $0["held_by"] = "" })).rows[0].heldBy)
+        // The window reads it as the file has it.
+        guard case let .object(object) = LiveHelperDaemon.archiveRowObject(archive.rows[0]),
+              case let .object(none) = LiveHelperDaemon.archiveRowObject(archive.rows[1])
+        else { return XCTFail("a row is no object") }
+        XCTAssertEqual(object["held_by"], .string("claude 7f3a"))
+        XCTAssertNil(none["held_by"])
+    }
+
+    /// `/clear` hands the rows a session held on to its new id, the others
+    /// as they are; with none of its, nothing to write.
+    func testHandingTheHolderOnMovesItsRows() throws {
+        var mine = row(1)
+        mine.heldBy = "claude A"
+        var other = row(2)
+        other.heldBy = "claude B"
+        let archive = TrackerArchive(rows: [mine, other, row(3)])
+
+        let handed = try XCTUnwrap(archive.handingHolder(from: "claude A", to: "claude C"))
+
+        XCTAssertEqual(handed.rows.map(\.heldBy), ["claude C", "claude B", nil])
+        XCTAssertNil(archive.handingHolder(from: "claude Z", to: "claude C"))
+    }
 }

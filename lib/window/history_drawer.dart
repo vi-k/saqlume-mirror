@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:clock/clock.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart' show HitTestResult;
 import 'package:flutter/services.dart' show HardwareKeyboard;
 import 'package:material_ui/material_ui.dart';
@@ -188,9 +191,64 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
   /// later lights nothing.
   int? _opened;
 
+  /// The session's conversation as last read while History's tab is not
+  /// shown, for the field under the console to offer the window's own ways
+  /// under the error its last turn ended on ([HistorySlot.windowWays]):
+  /// with its tab not shown, no page reads it. Of the session [_entriesOf]
+  /// names.
+  List<ConversationEntry> _entries = const [];
+  String? _entriesOf;
+
+  /// The latest read asked ([_readEntries]): an answer to an earlier one
+  /// that comes after it is let go.
+  var _asked = 0;
+
+  /// Reads the session's conversation again for [_entries] while History's
+  /// tab is not shown: the page reads its own while it is. Called as the
+  /// widget is made or changed, before it builds: what changes before the
+  /// read needs no rebuild of its own.
+  Future<void> _readEntries() async {
+    final session = widget.session;
+    final mark = session?.conversation;
+    final asked = ++_asked;
+    // On its tab, nothing is kept: shown again, none of before stands
+    // till it is read.
+    if (session?.id != _entriesOf || mark == null || widget.place.full) {
+      _entries = const [];
+      _entriesOf = session?.id;
+    }
+    if (session == null || mark == null || widget.place.full) return;
+    final read = await widget.read(mark.key);
+    if (!mounted || asked != _asked || read == null) return;
+    final entries = pickerAnswersInPlace(read);
+    if (listEquals(entries, _entries)) return;
+    setState(() => _entries = entries);
+  }
+
+  /// The window's ways [_entries] end with ([windowWaysLast]), in [goOn]'s
+  /// and [again]'s words, made again only when those change.
+  WindowWays? _windowWays(String goOn, String again) {
+    final by = (goOn: goOn, again: again);
+    if (!identical(_waysOf, _entries) || _waysBy != by) {
+      _waysOf = _entries;
+      _waysBy = by;
+      _ways = windowWaysLast(
+        _entries,
+        ways: [goOn, again],
+        recommended: [goOn],
+      );
+    }
+    return _ways;
+  }
+
+  List<ConversationEntry>? _waysOf;
+  ({String goOn, String again})? _waysBy;
+  WindowWays? _ways;
+
   @override
   void initState() {
     super.initState();
+    unawaited(_readEntries());
     widget.keys?._give = _give;
     // Built on its tab: the keys go to its own prompt, as when it is shown.
     if (widget.session != null && widget.place.full) {
@@ -203,6 +261,11 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
   @override
   void didUpdateWidget(HistoryDrawer old) {
     super.didUpdateWidget(old);
+    if (old.session?.id != widget.session?.id ||
+        old.session?.conversation != widget.session?.conversation ||
+        old.place.full != widget.place.full) {
+      unawaited(_readEntries());
+    }
     if (!identical(old.keys, widget.keys)) {
       if (old.keys?._give == _give) old.keys?._give = null;
       widget.keys?._give = _give;
@@ -312,6 +375,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
     final session = widget.session;
     final full = session != null && widget.place.full;
     final brightness = Theme.of(context).brightness;
+    final words = AppLocalizations.of(context)!;
     return Actions(
       // Always there, its map empty with no session: the console keeps its
       // place in the tree.
@@ -355,16 +419,21 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
           // сделай, как сейчас линия фильтров» (the owner, 2026-11-28); in
           // History's line's colour from «разделитель между сводкой
           // и беседой цвета беседы» (2026-11-27), the tasks' before. The
-          // ground of the filter chosen, which stands on it in the header
-          // from «вкладки Фильтров перенеси в шапку отдельной строкой»
-          // (2026-12-04): on the header's ground, the summary's.
+          // ground of the filter chosen, which hangs from it over the page
+          // ([_filters]): on the header's ground, the summary's.
           rule: DrawerChoice.lineOf(_colours(context), panelGround(brightness)),
           // The console's, either page's: «фон у истории сделай таким же,
           // как у консоли» (the owner, 2026-11-26).
           ground: consoleTheme(brightness).background,
-          filters: ({required ground}) =>
-              full ? _filters(context, ground) : null,
           page: full ? _page(context, session) : null,
+          // In the window's language, as the page's under the error: sent
+          // to the session as the owner's own words.
+          windowWays: full || _entriesOf != session?.id
+              ? null
+              : _windowWays(
+                  words.conversationFailureGoOn,
+                  words.conversationFailureAgain,
+                ),
           child: widget.child,
         ),
       ),
@@ -412,6 +481,12 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
             onAnswerPicker: widget.onAnswerPicker,
             pickerDrafts: widget.pickerDrafts,
             pickerKeys: _pickerKeys,
+            // On the page, a press on them one on the page: History's own
+            // prompt keeps its keys ([_onPage]). In the header they took
+            // them, «сейчас после переключения вкладок уходит фокус из
+            // поля промпта. не надо так» (the owner's task 225,
+            // 2026-12-08).
+            tabs: _filters(context),
           ),
         ),
       ),
@@ -539,11 +614,18 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
     widget.onPlace(place.copyWith(filter: filter));
   }
 
-  /// History's filters on [ground], standing on a line as the terminal's
-  /// handle does: «переверни кнопки фильтров, нижнюю линию убери» (the
-  /// owner, 2026-11-28), where they hung from a line of their own.
-  Widget _filters(BuildContext context, Color ground) {
+  /// History's filters, hanging from the line under its header over the
+  /// page's text ([ConversationView.tabs]), on the header's ground, the
+  /// line's: «переверни вкладки верх ногами, что бы они были направлены
+  /// в беседу» (the owner's task 225, 2026-12-08). They stood on a line as
+  /// the terminal's handle does from «переверни кнопки фильтров, нижнюю
+  /// линию убери» (2026-11-28), there in a row of their own at the foot of
+  /// the header from «вкладки Фильтров перенеси в шапку отдельной строкой»
+  /// (2026-12-04) till «и убери освободившуюся строку в шапке Беседы»
+  /// (task 225).
+  Widget _filters(BuildContext context) {
     final words = AppLocalizations.of(context)!;
+    final ground = panelGround(Theme.of(context).brightness);
     final menu = _menu(context, words);
     return DrawerChoice(
       key: const Key('history-filters'),

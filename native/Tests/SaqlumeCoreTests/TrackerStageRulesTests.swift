@@ -110,8 +110,8 @@ final class TrackerStageRulesTests: XCTestCase {
 
     // named (task 127): leaving a gate on the owner's words, the step passes
     // over the gates those words name (ownerSkips) as optional stages. A
-    // gate not named holds, a required stage or one entered cannot be
-    // passed over whatever the words, and the last stage is never passed.
+    // gate not named holds, a required stage cannot be passed over whatever
+    // the words, and the last stage is never passed.
     func testAGateTheOwnersWordsNameIsPassedOver() throws {
         let accepted = state("requirements", entered: ["requirements"], accepted: "requirements")
         func move(_ from: TrackerStageState, _ to: String, _ skips: Set<String>)
@@ -132,68 +132,22 @@ final class TrackerStageRulesTests: XCTestCase {
         let onTrial = state(
             "trial", entered: ["requirements", "design", "build", "trial"], accepted: "trial")
         XCTAssertEqual(refusal(move(onTrial, "acceptance", ["acceptance"])), .stageSkip("review"))
-        // An entered gate stays entered: the words do not pass over it again.
+        // A stage entered before and stepped back from (task 168's design,
+        // a step taken by mistake) is passed over on the owner's words that
+        // name it, and on nothing else (task 170).
         let back = state("requirements", entered: ["requirements", "design"], accepted: "requirements")
-        XCTAssertEqual(refusal(move(back, "build", ["design"])), .stageSkip("design"))
+        XCTAssertEqual(try move(back, "build", ["design"]).get().skipped, ["design", "plan"])
+        XCTAssertEqual(refusal(move(back, "build", [])), .stageSkip("design"))
+        XCTAssertEqual(
+            refusal(TrackerStageRules.move(
+                from: back, to: "build", skip: "said so", mode: .auto, cycle: cycle)),
+            .stageSkip("design"))
         // Still a reason is needed for the stages passed over.
         XCTAssertEqual(
             refusal(TrackerStageRules.move(
                 from: accepted, to: "build", skip: nil, mode: .interactive, cycle: cycle,
                 ownerSkips: ["design"])),
             .stageSkip("design"))
-    }
-
-    // Task 127: the owner names a stage by its name in any form of the word,
-    // or by its key, in any case; the name must begin a word.
-    func testTheOwnersWordsNameAStageInAnyFormOfTheWord() throws {
-        guard case let .success(workflow) = TrackerWorkflow.parse(TrackerWorkflowStandard.text(.ru)),
-              let russian = workflow.cycles[.task]
-        else { return XCTFail("the Russian standard workflow does not parse") }
-        func names(_ words: String, _ key: String) throws -> Bool {
-            TrackerStageRules.names(words, stage: try XCTUnwrap(russian.stage(key)))
-        }
-        XCTAssertTrue(try names("принимаю, проектирование пропускай", "design"))
-        XCTAssertTrue(try names("Проектирования не будет", "design"))
-        XCTAssertTrue(try names("обойдёмся без проектированием", "design"))
-        XCTAssertTrue(try names("ПРОЕКТИРОВАНИЕ пропусти", "design"))
-        XCTAssertTrue(try names("design skip", "design"))
-        XCTAssertTrue(try names("требований хватит", "requirements"))
-        XCTAssertTrue(try names("без плана", "plan"))
-        XCTAssertFalse(try names("принимаю", "design"))
-        XCTAssertFalse(try names("проект годится", "design"))
-        XCTAssertFalse(try names("redesign", "design"))
-        XCTAssertFalse(try names("принимаю, проектирование пропускай", "plan"))
-        // The English names by their stems too.
-        XCTAssertTrue(TrackerStageRules.names("skip the design", stage: try XCTUnwrap(cycle.stage("design"))))
-        XCTAssertTrue(TrackerStageRules.names("no designs", stage: try XCTUnwrap(cycle.stage("design"))))
-        XCTAssertFalse(TrackerStageRules.names("The redesign is complete.", stage: try XCTUnwrap(cycle.stage("design"))))
-        // An English plural «s» is no part of the stem.
-        XCTAssertTrue(TrackerStageRules.names(
-            "skip the requirement", stage: try XCTUnwrap(cycle.stage("requirements"))))
-    }
-
-    // The codex review of task 127, findings 1 and 3: a name's word with
-    // a digit is given only by itself, and one with a stem shorter than
-    // three letters by itself as written.
-    func testAShortOrNumberedNameIsNamedOnlyByItself() {
-        func stage(_ name: String) -> TrackerStage {
-            TrackerStage(id: "extra", name: name, gate: true, optional: true, text: "", line: 1)
-        }
-        XCTAssertFalse(TrackerStageRules.names("принимаю", stage: stage("ПО")))
-        XCTAssertFalse(TrackerStageRules.names("принимаю по сути", stage: stage("ПО")))
-        XCTAssertTrue(TrackerStageRules.names("принимаю, ПО пропускай", stage: stage("ПО")))
-        XCTAssertTrue(TrackerStageRules.names("Принимаю, UI пропускай", stage: stage("UI")))
-        XCTAssertFalse(TrackerStageRules.names("принимаю, шаг 20 пропускай", stage: stage("Шаг 2")))
-        XCTAssertTrue(TrackerStageRules.names("принимаю, шаги 2 пропускай", stage: stage("Шаг 2")))
-        XCTAssertFalse(TrackerStageRules.names("skip QA-10", stage: stage("QA-1")))
-        XCTAssertTrue(TrackerStageRules.names("skip qa-1", stage: stage("QA-1")))
-        // The key still names it, in any case.
-        XCTAssertTrue(TrackerStageRules.names("skip EXTRA", stage: stage("ПО")))
-        // Where the words name the stage: the first of the words it takes.
-        let words = "Принимаю. Без плана и без проектирования"
-        let design = TrackerStage(id: "design", name: "Проектирование", gate: true, optional: true, text: "", line: 1)
-        let at = TrackerStageRules.naming(design, in: words)
-        XCTAssertEqual(at.map { String(words[$0]) }, "проектирования")
     }
 
     // OnEntry (task 121): the trial is a gate that holds only once entered.

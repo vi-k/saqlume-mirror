@@ -89,10 +89,11 @@ enum SaqlumeTools {
         You move the stages of a task of the epic no other live session holds. In either \
         mode a task is done only on the owner's word: once you have checked a task's work, \
         set_task review on it and ask the owner to look, one task at a time or several \
-        together, as suits the work. When they approve, in your console or in a feed, \
-        clean up after those tasks as the project's rules say and set_task done on each \
-        the approval covers, quote their words; when they ask for changes, set_stage the task back (one with no stage: \
-        set_task working) and go on. The lead \
+        together, as suits the work, naming the word that accepts (set_task review's \
+        accept_word). When they accept, in your console or in a feed, clean up after those \
+        tasks as the project's rules say and set_task done on each: the tracker itself reads \
+        whether their last words accept it (tracker_no_accept); when they ask for changes, \
+        set_stage the task back (one with no stage: set_task working) and go on. The lead \
         may hand tasks to subagents; the statuses are set by the lead. A comment of the \
         owner's is told, not quoted: read it with describe_tracker. \
         While you lead an epic, after a turn that answered the owner's words in your \
@@ -423,10 +424,14 @@ enum SaqlumeTools {
             + "the owner. done closes a task on its last stage waiting for review once the owner "
             + "has spoken since it was handed over, in its feed (your console's words land "
             + "there) or, for its epic's lead, in the epic's feed: the session holding it or "
-            + "the lead closes it then, in any mode, if the owner's words approve it, quoting them; "
-            + "words count for the task they name (#48), words naming none only while it is the one "
-            + "task on review you may close. Its answer's event_text says what is left to do. Before "
-            + "that done, like dropped and returned, is the owner's: refused with owner_only. "
+            + "the lead closes it then, in any mode, if the owner's last words for it accept, "
+            + "which the tracker reads itself (tracker_no_accept); words count for the task they "
+            + "name (#48), words naming none only while it is the one task on review you may close. "
+            + "Its answer's event_text says what is left to do. Before that done, like dropped and "
+            + "returned, is the owner's: refused with owner_only. review on a task answers "
+            + "accept_word, the word the owner accepts with: name it when you ask them to look; "
+            + "one stopped there (your call with reason, a stage's limit) answers continue_word "
+            + "instead, the word that lets it go on. "
             + "waiting, with waits, lets go of a task that cannot go on until other tasks of this "
             + "tracker close: the task you hold at work, on any stage; one on review only on the "
             + "owner's words since you handed it over, which you quote; as an epic's lead, an open "
@@ -451,9 +456,9 @@ enum SaqlumeTools {
             "quote": .object([
                 "type": .string("string"),
                 "description": .string(
-                    "With done on the owner's words: the words that approve the task, copied as the "
-                        + "owner wrote them; the feed's note of closing shows them (tracker_quote). With "
-                        + "waiting on a task on review: the owner's words it waits on."),
+                    "With waiting on a task on review, and only there: the owner's words it waits "
+                        + "on, copied as the owner wrote them. done needs none: the tracker reads the "
+                        + "owner's words itself."),
             ]),
             "waits": .object([
                 "type": .string("array"),
@@ -486,22 +491,26 @@ enum SaqlumeTools {
             + "reason: enter it and put there the proposal to skip it or the options for the "
             + "owner (tracker_gate_skip); only a gate marked gate_entered, such as the trial, is "
             + "skipped with a reason like an optional stage, and once entered it waits like any "
-            + "gate. Leaving a gate on the owner's words, the step also passes over the gates "
-            + "ahead that the quoted words name, by the stage's name in its usual forms or "
-            + "its key (\"принимаю, проектирование пропускай\"). A required stage behind the item it never went through "
+            + "gate. A required stage behind the item it never went through "
             + "(the workflow changed) is gone through first (tracker_stage_missed). "
             + "A gate you entered in interactive mode waits for the owner: "
             + "set_task review there, and move on once they accept (tracker_gate): their Accept "
-            + "stage, or, on a task's gate before its last stage, their words since you handed it "
-            + "over that accept the stage, in its feed (your console's words land there) or in its "
-            + "epic's feed, which you quote. Words count for the task they "
-            + "name (#48), words naming none only when said to it. Back is open, and on "
-            + "review it takes the task back to working. A stage with rounds counts each step onto "
-            + "it, onto the stage you stand on too, as a round; one past its rounds is refused "
-            + "(tracker_stage_limit) and the task waits for the owner, every step held until they "
-            + "answer. When a stage's time ran out, finish what runs and start no new round: going "
-            + "on to the next stage is open. The owner's \"continue\" («продолжай») since the "
-            + "stop, quoted, goes on as their Continue does.",
+            + "stage, or, on a task's gate before its last stage, their last words since you "
+            + "handed it over, in its feed (your console's words land there) or in its epic's "
+            + "feed, if they accept by their form, which the tracker reads itself "
+            + "(tracker_no_accept), each line by itself: a line's last piece, between commas, "
+            + "full stops, semicolons or dashes, is the word set_task review answered as accept_word, in the user's "
+            + "language or English (\"accept\"), and before it come the changes you make first. "
+            + "After it, a skip may name stages ahead to pass over: gates, and optional stages "
+            + "the task entered before (\"вариант А, принимаю, пропусти проектирование\"). "
+            + "Words count for the task they name (#48), words naming none only when said to it. "
+            + "Back is open, and on review it takes the task back to working. A stage with rounds "
+            + "counts each step onto it, onto the stage you stand on too, as a round; one past its "
+            + "rounds is refused (tracker_stage_limit) and the task waits for the owner, every step "
+            + "held until they answer. When a stage's time ran out, finish what runs and start no "
+            + "new round: going on to the next stage is open. The owner's last words since the stop go on as their "
+            + "Continue › Anew does when a line of them ends with \"continue\" or its word in the user's "
+            + "language («продолжай», «продолжи»): the tracker reads them itself.",
         properties: [
             "task": taskNumber,
             "epic": epicNumber,
@@ -516,14 +525,6 @@ enum SaqlumeTools {
                 "type": .string("string"),
                 "maxLength": .number(500),
                 "description": .string("Why the optional stages passed over are skipped."),
-            ]),
-            "quote": .object([
-                "type": .string("string"),
-                "description": .string(
-                    "Forward from a gate the task waits at, on the owner's words: the words that "
-                        + "accept the stage, copied as the owner wrote them; the feed's note of the "
-                        + "acceptance shows them (tracker_quote). At a stage's limit: the owner's "
-                        + "words since the stop that say \"continue\" («продолжай»)."),
             ]),
         ],
         required: ["stage"]
@@ -1027,8 +1028,8 @@ enum SaqlumeTools {
             "Go through that stage, or give a reason in skip when it is optional and never entered."
         case "tracker_stage_limit":
             "The owner answers with Continue in the window, and with Stop as well when the stage's "
-                + "time ran out; once they wrote \"continue\" («продолжай») in the task's feed, give "
-                + "their words in quote of set_stage."
+                + "time ran out; once their last words in the task's feed end with \"continue\" or its word "
+                + "in the user's language («продолжай», «продолжи»), set_stage goes on."
         case "tracker_stage_missed":
             "Go back to that stage with set_stage, then on through the stages after it."
         case "tracker_gate_skip":
@@ -1038,8 +1039,9 @@ enum SaqlumeTools {
             "Move the task on to its last stage with set_stage, or ask the owner to close it."
         case "tracker_no_such_stage":
             "Read the stages the workflow lists with describe_tracker and use one of their keys."
-        case "tracker_quote":
-            "Quote the owner's words that approve the task; if none do, ask the owner."
+        case "tracker_no_accept":
+            "Make the changes the owner's last words ask for, if any, and wait: the owner accepts "
+                + "with the word the refusal names, last on a line of their words, or with Accept stage."
         case "tracker_not_held":
             "Take the task with take_task first, a release with take_release, or leave it to the "
                 + "session that holds it."

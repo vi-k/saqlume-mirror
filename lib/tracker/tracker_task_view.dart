@@ -1797,6 +1797,9 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
         key: const ValueKey('tracker-tab-stage-line'),
         padding: EdgeInsets.only(left: grid.across(MdFrame.lead)),
         child: Row(
+          // The buttons may bring a second line under them (task 170):
+          // the words before them stay on the first.
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (said != null) ...[
               Flexible(

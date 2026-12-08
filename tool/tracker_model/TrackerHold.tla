@@ -58,7 +58,14 @@
 (*    перезапуск helper, у окон Codex (CodexWindowThreads) — тоже, с       *)
 (*    CodexOnDisk (код с 2026-12-02), а без неё — только в памяти;         *)
 (*  - перезапуск helper теряет реестр, goingOn, ждущие переносы и вызовы   *)
-(*    в пути; до первого цикла вызовы сессий отказывают.                   *)
+(*    в пути; до первого цикла вызовы сессий отказывают;                   *)
+(*  - память о прежних держателях (задача 182): heldBy — кто держал        *)
+(*    задачу, когда её закрыли (held_by заголовка и строки архива),        *)
+(*    heldBefore — кто держал её и отпустил (held_before). Архив модель    *)
+(*    не строит: строка архива несёт heldBy закрытой задачи, и перенос     *)
+(*    (rekeyHolder) правит её так же, как заголовок. Закрывает задачу      *)
+(*    в модели только владелец: done сессии и приёмка этапа пишут heldBy   *)
+(*    так же, держателем в миг закрытия.                                   *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets, TLC
 
@@ -99,6 +106,8 @@ VARIABLES
     also,     \* реестр: прежняя нить, на которой цикл видел окно Codex
               \* рядом с нынешней; 0 — нет
     holder,   \* держатель задачи (session заголовка) или None
+    heldBy,   \* кто держал задачу, когда её закрыли (held_by), или None
+    heldBefore, \* кто держал задачу и отпустил её (held_before)
     status,   \* статус задачи; у эпика — "open" или "working"
     req,      \* вызов сессии в пути: None или запись
     moved,    \* переносы, сделанные столом с запуска helper: <<from, to>>
@@ -106,7 +115,11 @@ VARIABLES
     stolen    \* призрак: задачу живого процесса взял другой
 
 vars == <<pos, alive, wrote, seen, also, rowed, cycled, known, goingOn,
-          pending, handing, holder, status, req, moved, ownRefused, stolen>>
+          pending, handing, holder, heldBy, heldBefore, status, req, moved,
+          ownRefused, stolen>>
+
+(* Память о прежних держателях: шаг, который её не трогает, держит её.    *)
+memory == <<heldBy, heldBefore>>
 
 TypeOK ==
     /\ \A p \in Procs : pos[p] \in 1..Len(IdsOf[p])
@@ -122,6 +135,8 @@ TypeOK ==
     /\ pending \subseteq (Ids \X Ids)
     /\ handing \in BOOLEAN
     /\ holder \in [Items -> Ids \cup {None}]
+    /\ heldBy \in [Items -> Ids \cup {None}]
+    /\ heldBefore \in [Items -> SUBSET Ids]
     /\ status \in [Items -> Statuses]
     /\ \A p \in Procs : req[p] = None \/ req[p].item \in Items
 
@@ -139,6 +154,8 @@ Init ==
     /\ handing = FALSE
     /\ also = [p \in Procs |-> 0]
     /\ holder = [i \in Items |-> None]
+    /\ heldBy = [i \in Items |-> None]
+    /\ heldBefore = [i \in Items |-> {}]
     /\ status = [i \in Items |-> "open"]
     /\ req = [p \in Procs |-> None]
     /\ moved = {}
@@ -180,7 +197,7 @@ Clear(p) ==
     /\ pos' = [pos EXCEPT ![p] = @ + 1]
     /\ UNCHANGED <<alive, wrote, seen, also, rowed, cycled, known, goingOn,
                    pending, handing, holder, status, req, moved, ownRefused,
-                   stolen>>
+                   stolen, memory>>
 
 (* Codex записывает нынешнюю нить: первый ход или /rename.                 *)
 Write(p) ==
@@ -188,7 +205,7 @@ Write(p) ==
     /\ wrote' = [wrote EXCEPT ![p] = pos[p]]
     /\ UNCHANGED <<pos, alive, seen, also, rowed, cycled, known, goingOn,
                    pending, handing, holder, status, req, moved, ownRefused,
-                   stolen>>
+                   stolen, memory>>
 
 Die(p) ==
     /\ alive[p]
@@ -196,7 +213,7 @@ Die(p) ==
     /\ req' = [req EXCEPT ![p] = None]
     /\ UNCHANGED <<pos, wrote, seen, also, rowed, cycled, known, goingOn,
                    pending, handing, holder, status, moved, ownRefused,
-                   stolen>>
+                   stolen, memory>>
 
 ----------------------------------------------------------------------------
 (* Цикл helper *)
@@ -236,12 +253,18 @@ Observe ==
          /\ pending' = moves
          /\ handing' = (moves # {})
     /\ UNCHANGED <<pos, alive, wrote, holder, status, req, moved, ownRefused,
-                   stolen>>
+                   stolen, memory>>
 
-(* rekeyHolder: всё, что держал старый id, переходит к новому.            *)
+(* rekeyHolder: всё, что держал старый id, переходит к новому, и память   *)
+(* о нём тоже: heldBy закрытой задачи и её строки архива, heldBefore       *)
+(* (задача 182).                                                           *)
+Renamed(id, m) == IF id = m[1] THEN m[2] ELSE id
+
 Hand(m) ==
     /\ m \in pending
-    /\ holder' = [i \in Items |-> IF holder[i] = m[1] THEN m[2] ELSE holder[i]]
+    /\ holder' = [i \in Items |-> Renamed(holder[i], m)]
+    /\ heldBy' = [i \in Items |-> Renamed(heldBy[i], m)]
+    /\ heldBefore' = [i \in Items |-> {Renamed(id, m) : id \in heldBefore[i]}]
     /\ pending' = pending \ {m}
     /\ moved' = moved \cup {m}
     /\ UNCHANGED <<pos, alive, wrote, seen, also, rowed, cycled, known,
@@ -253,7 +276,8 @@ HandedOn ==
     /\ goingOn' = {}
     /\ handing' = FALSE
     /\ UNCHANGED <<pos, alive, wrote, seen, also, rowed, cycled, known,
-                   pending, holder, status, req, moved, ownRefused, stolen>>
+                   pending, holder, status, req, moved, ownRefused, stolen,
+                   memory>>
 
 Restart ==
     /\ AllowRestart
@@ -275,7 +299,9 @@ Restart ==
     /\ also' = [p \in Procs |-> 0]
     /\ req' = [p \in Procs |-> None]
     /\ moved' = {}
-    /\ UNCHANGED <<pos, alive, wrote, holder, status, ownRefused, stolen>>
+    \* Память о держателях лежит в заголовках и архиве, на диске.
+    /\ UNCHANGED <<pos, alive, wrote, holder, status, ownRefused, stolen,
+                   memory>>
 
 ----------------------------------------------------------------------------
 (* Вызов сессии: take_task (working), set_task review или open *)
@@ -299,10 +325,16 @@ Check(p, i, s) ==
                                               expecting |-> held]]
                /\ UNCHANGED <<ownRefused, stolen>>
     /\ UNCHANGED <<pos, alive, wrote, seen, also, rowed, cycled, known,
-                   goingOn, pending, handing, holder, status, moved>>
+                   goingOn, pending, handing, holder, status, moved, memory>>
 
 (* agentStatus на столе. Закрытая и отложенная задача — отказ: отложенную *)
-(* поднимает в план только владелец (задача 76).                          *)
+(* поднимает в план только владелец (задача 76). Отпущенная (open) и       *)
+(* перехваченная у ушедшего держателя (working) задача запоминает его      *)
+(* в heldBefore (задача 182).                                              *)
+Remember(i, held) ==
+    IF held = None THEN heldBefore
+    ELSE [heldBefore EXCEPT ![i] = @ \cup {held}]
+
 Apply(p) ==
     /\ req[p] # None
     /\ LET r0 == req[p]
@@ -310,11 +342,11 @@ Apply(p) ==
            i == r.item
            held == holder[i]
        IN \/ /\ i \in Tasks /\ status[i] \in {"done", "deferred"}
-             /\ UNCHANGED <<holder, status, ownRefused, stolen>>
+             /\ UNCHANGED <<holder, status, ownRefused, stolen, heldBefore>>
           \/ /\ ~(i \in Tasks /\ status[i] \in {"done", "deferred"})
              /\ held # None /\ held # r.me /\ held # r.expecting
              /\ ownRefused' = (ownRefused \/ ProcOf(held) = p)
-             /\ UNCHANGED <<holder, status, stolen>>
+             /\ UNCHANGED <<holder, status, stolen, heldBefore>>
           \/ /\ ~(i \in Tasks /\ status[i] \in {"done", "deferred"})
              /\ ~(held # None /\ held # r.me /\ held # r.expecting)
              /\ status' = [status EXCEPT ![i] = r.st]
@@ -322,37 +354,46 @@ Apply(p) ==
                              CASE r.st = "working" -> r.me
                                [] r.st = "open" -> None
                                [] OTHER -> held]
+             /\ heldBefore' =
+                  CASE r.st = "open" -> Remember(i, held)
+                    [] r.st = "working" /\ held # r.me -> Remember(i, held)
+                    [] OTHER -> heldBefore
              /\ stolen' = (stolen \/
                     (r.st = "working" /\ held # None /\ ProcOf(held) # p
                      /\ alive[ProcOf(held)]))
              /\ UNCHANGED ownRefused
     /\ req' = [req EXCEPT ![p] = None]
     /\ UNCHANGED <<pos, alive, wrote, seen, also, rowed, cycled, known,
-                   goingOn, pending, handing, moved>>
+                   goingOn, pending, handing, moved, heldBy>>
 
 ----------------------------------------------------------------------------
 (* Владелец *)
 
 (* release: эпик теряет ведущего, его задачи у того же держателя — тоже;   *)
-(* working становится open.                                                *)
+(* working становится open. Отпущенные помнят ведущего (задача 182).      *)
 Release ==
     /\ holder[E] # None
     /\ LET h == holder[E] IN
          /\ holder' = [i \in Items |->
                          IF i = E \/ (EpicOf(i) = E /\ holder[i] = h) THEN None
                          ELSE holder[i]]
+         /\ heldBefore' = [i \in Items |->
+                         IF i = E \/ (EpicOf(i) = E /\ holder[i] = h)
+                         THEN heldBefore[i] \cup {h} ELSE heldBefore[i]]
          /\ status' = [i \in Items |->
                          IF i = E THEN "open"
                          ELSE IF EpicOf(i) = E /\ holder[i] = h
                                  /\ status[i] = "working"
                               THEN "open" ELSE status[i]]
     /\ UNCHANGED <<pos, alive, wrote, seen, also, rowed, cycled, known,
-                   goingOn, pending, handing, req, moved, ownRefused, stolen>>
+                   goingOn, pending, handing, req, moved, ownRefused, stolen,
+                   heldBy>>
 
 (* releaseHolder (задача 193): владелец удалил сессию, и всё, что держал   *)
 (* её id, отпущено — эпик, как Release, задача в работе — в open, на       *)
 (* сдаче так и ждёт. Окно зовёт его после удаления, когда процесса уже    *)
 (* нет; модель позволяет и живого держателя — шире, чем бывает в коде.    *)
+(* Удалённую сессию задачи не помнят: её Беседы больше нет.               *)
 ReleaseHolder(h) ==
     /\ \E i \in Items : holder[i] = h
     /\ holder' = [i \in Items |-> IF holder[i] = h THEN None ELSE holder[i]]
@@ -360,14 +401,23 @@ ReleaseHolder(h) ==
                     IF holder[i] = h /\ (i = E \/ status[i] = "working")
                     THEN "open" ELSE status[i]]
     /\ UNCHANGED <<pos, alive, wrote, seen, also, rowed, cycled, known,
-                   goingOn, pending, handing, req, moved, ownRefused, stolen>>
+                   goingOn, pending, handing, req, moved, ownRefused, stolen,
+                   memory>>
 
-(* setStatus: open и deferred отпускают задачу, done держателя оставляет. *)
+(* setStatus: done снимает держателя и запоминает его в heldBy; open       *)
+(* и deferred отпускают задачу, и её держатель уходит в heldBefore, как    *)
+(* и heldBy закрытой задачи, открытой снова (задача 182). Прежняя строка   *)
+(* модели «done держателя оставляет» расходилась с кодом: закрытие         *)
+(* снимало session и до задачи 182.                                        *)
 OwnerSets(i, s) ==
     /\ i \in Tasks /\ s \in {"open", "done", "deferred"} /\ status[i] # s
     /\ status' = [status EXCEPT ![i] = s]
-    /\ holder' = IF s \in {"open", "deferred"} THEN [holder EXCEPT ![i] = None]
-                 ELSE holder
+    /\ holder' = [holder EXCEPT ![i] = None]
+    /\ heldBy' = [heldBy EXCEPT ![i] = IF s = "done" THEN holder[i] ELSE None]
+    /\ heldBefore' =
+         IF s = "done" THEN heldBefore
+         ELSE [heldBefore EXCEPT ![i] =
+                 @ \cup ({holder[i], heldBy[i]} \ {None})]
     /\ UNCHANGED <<pos, alive, wrote, seen, also, rowed, cycled, known,
                    goingOn, pending, handing, req, moved, ownRefused, stolen>>
 
@@ -413,4 +463,17 @@ NoStrandedHold ==
     Settled =>
       \A i \in Items : holder[i] # None /\ alive[ProcOf(holder[i])] =>
          holder[i] = IdAt(ProcOf(holder[i]), pos[ProcOf(holder[i])])
+
+(* Нынешний id процесса, которому принадлежит id.                          *)
+Current(id) == IdAt(ProcOf(id), pos[ProcOf(id)])
+
+(* Задача 182: живой процесс помнит закрытые и отпущенные задачи под       *)
+(* нынешним id, как держит свои (NoStrandedHold): иначе после /clear       *)
+(* его Беседа теряет выполненные задачи и папки отпущенных.               *)
+NoStrandedMemory ==
+    Settled =>
+      \A i \in Items :
+        /\ heldBy[i] # None /\ alive[ProcOf(heldBy[i])] =>
+             heldBy[i] = Current(heldBy[i])
+        /\ \A id \in heldBefore[i] : alive[ProcOf(id)] => id = Current(id)
 =============================================================================

@@ -170,11 +170,10 @@ final class TrackerStagesTests: XCTestCase {
 
     private func stage(
         _ number: Int, _ key: String, by: TrackerAgent? = nil, skip: String? = nil,
-        expecting: String? = nil, quote: String? = nil
+        expecting: String? = nil
     ) -> TrackerChange {
         .agentStage(
-            number: number, by: by ?? a, stage: key, skip: skip, workflow: workflow,
-            expecting: expecting, quote: quote)
+            number: number, by: by ?? a, stage: key, skip: skip, workflow: workflow, expecting: expecting)
     }
 
     private func status(
@@ -416,11 +415,11 @@ final class TrackerStagesTests: XCTestCase {
     func testAnOldTaskWithoutTheMarkClosesAsBefore() async throws {
         let desk = try await taskDesk(["title": "z", "status": "working", "session": a.holder])
         _ = try await desk.apply(status(1, .review))
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Принято."))
-        var index = try await desk.apply(status(1, .done, quote: "Принято."))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Принимаю."))
+        var index = try await desk.apply(status(1, .done))
         XCTAssertNil(index.item(1))
         XCTAssertEqual(
-            notes(TrackerFormat.parse(archived(index, 1, "task.md"))).last, "done by a on the owner's word: Принято.")
+            notes(TrackerFormat.parse(archived(index, 1, "task.md"))).last, "done by a on the owner's word: Принимаю.")
         let told = await desk.lastEvents
         XCTAssertEqual(told, [])
 
@@ -431,8 +430,11 @@ final class TrackerStagesTests: XCTestCase {
         write("2-epik/epic.md", item(["title": "Эпик", "session": a.holder]))
         write("2-epik/3-a/task.md", item(["title": "a", "status": "working", "session": a.holder]))
         _ = try await desk.apply(status(3, .review))
-        _ = try await desk.apply(.ownerSaid(number: 2, holder: a.holder, text: "Обе годятся."))
-        index = try await desk.apply(status(3, .done, quote: "Обе годятся."))
+        // A second after the handing over: the epic's words of its very
+        // second accept nothing (the codex review of task 170).
+        clock.advance(1)
+        _ = try await desk.apply(.ownerSaid(number: 2, holder: a.holder, text: "Обе годятся, принимаю."))
+        index = try await desk.apply(status(3, .done))
         XCTAssertNil(index.item(3))
         XCTAssertEqual(TrackerFormat.parse(archived(index, 3, "task.md")).status, .done)
     }
@@ -671,42 +673,47 @@ final class TrackerStagesTests: XCTestCase {
 
     // Task 65: the owner's words since the handing over pass the gate as
     // their Accept stage does, in the same write as the step, and the note
-    // shows them. Words before the handing over, words naming another task
-    // and a quote that is not in the words pass nothing and write nothing.
+    // shows them. Task 170: the tracker reads them by their form, not the
+    // session; the last entry decides. Words before the handing over and
+    // words naming another task pass nothing; words that do not accept, or
+    // an acceptance a later entry takes back, are refused and write nothing.
     func testTheOwnersWordsLetTheHolderPassAGate() async throws {
         let desk = try await taskDesk([
             "title": "z", "status": "working", "session": a.holder, "workflow": "1",
             "stage": "design", "entered": "design", "skipped": "requirements",
         ])
-        _ = try await desk.apply(.comment(number: 1, text: "дизайн принимаю", images: []))
+        _ = try await desk.apply(.comment(number: 1, text: "принимаю", images: []))
         let index = try await desk.apply(status(1, .review))
         let wait = try XCTUnwrap(index.item(1)?.waitSince)
-        func step(_ quote: String?) async -> TrackerRefusal? {
-            await refusal { try await desk.apply(self.stage(1, "build", skip: "ясно", quote: quote)) }
+        func step() async -> TrackerRefusal? {
+            await refusal { try await desk.apply(self.stage(1, "build", skip: "ясно")) }
         }
-        var refused = await step("дизайн принимаю")
+        var refused = await step()
         XCTAssertEqual(refused, .gate(1, "design"), "words before the handing over")
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#7 дизайн принимаю"))
-        refused = await step("дизайн принимаю")
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#7 принимаю"))
+        refused = await step()
         XCTAssertEqual(refused, .gate(1, "design"), "words naming another task")
 
         _ = try await desk.apply(
-            .ownerSaid(number: 1, holder: a.holder, text: "Дизайн #1 принимаю, план   не пиши."))
+            .ownerSaid(number: 1, holder: a.holder, text: "Дизайн #1 годится, план   не пиши."))
         let held = snapshot()
-        refused = await step(nil)
-        XCTAssertEqual(refused, .noGateQuote(1, "design"), "no quote")
-        refused = await step("одобряю")
-        XCTAssertEqual(refused, .noGateQuote(1, "design"), "a quote not in the words")
+        refused = await step()
+        XCTAssertEqual(refused, .noAccept(1, "design", word: "принимаю"), "words that do not accept")
         XCTAssertEqual(snapshot(), held, "a refusal writes nothing")
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Дизайн #1 годится, принимаю"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#1 хотя подожди"))
+        refused = await step()
+        XCTAssertEqual(refused, .noAccept(1, "design", word: "принимаю"), "an acceptance taken back")
 
-        _ = try await desk.apply(stage(1, "build", skip: "план не нужен", quote: "«дизайн #1 принимаю»"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#1 вариант Б, принимаю"))
+        _ = try await desk.apply(stage(1, "build", skip: "план не нужен"))
         let after = doc("1-zadacha/task.md")
         XCTAssertEqual(after.status, .working)
         XCTAssertEqual(after.stage, "build")
         XCTAssertNil(after.accepted)
         XCTAssertEqual(after.skipped, ["requirements", "plan"])
         XCTAssertEqual(notes(after).suffix(3), [
-            "stage design accepted by a on the owner's word: Дизайн #1 принимаю, план не пиши.",
+            "stage design accepted by a on the owner's word: #1 вариант Б, принимаю",
             "stage plan skipped by a: план не нужен",
             "stage build by a",
         ])
@@ -717,69 +724,84 @@ final class TrackerStagesTests: XCTestCase {
         XCTAssertEqual(refused, .stageStale(1))
     }
 
-    // Task 127: the step that leaves a gate on the owner's words passes over
-    // the gates ahead the quoted words name, and the note of the skip shows
-    // the words. A quote that names none holds the next gate and writes
-    // nothing; words that name it elsewhere do not count.
+    // Tasks 127 and 170: the step that leaves a gate on the owner's words
+    // passes over the stages ahead their skip names, and the note of the
+    // skip shows the entry. An acceptance with no skip holds the next gate
+    // and writes nothing.
     func testTheOwnersWordsSkipTheGateTheyName() async throws {
         let desk = try await taskDesk([
             "title": "z", "status": "working", "session": a.holder, "workflow": "1",
             "stage": "requirements", "entered": "requirements",
         ])
         _ = try await desk.apply(status(1, .review))
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Requirements accepted."))
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Skip the design, no plan."))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Requirements fine, accept."))
         let held = snapshot()
-        var refused = await refusal {
-            try await desk.apply(self.stage(1, "build", skip: "no plan", quote: "requirements accepted"))
-        }
-        XCTAssertEqual(refused, .gateSkip(1, "design"), "a quote naming no gate ahead")
+        var refused = await refusal { try await desk.apply(self.stage(1, "build", skip: "no plan")) }
+        XCTAssertEqual(refused, .gateSkip(1, "design"), "an acceptance naming no gate ahead")
         XCTAssertEqual(snapshot(), held, "a refusal writes nothing")
 
-        _ = try await desk.apply(stage(1, "build", skip: "no plan", quote: "skip the design"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Accept, skip the design"))
+        refused = await refusal { try await desk.apply(self.stage(1, "build", skip: "no plan")) }
+        XCTAssertEqual(refused, .noAccept(1, "requirements", word: "принимаю"), "«the» names no stage")
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Accept, skip design."))
+        _ = try await desk.apply(stage(1, "build", skip: "no plan"))
         let after = doc("1-zadacha/task.md")
         XCTAssertEqual(after.status, .working)
         XCTAssertEqual(after.stage, "build")
         XCTAssertEqual(after.skipped, ["design", "plan"])
         XCTAssertEqual(notes(after).suffix(4), [
-            "stage requirements accepted by a on the owner's word: Skip the design, no plan.",
-            "stage design skipped by a on the owner's word: Skip the design, no plan.",
+            "stage requirements accepted by a on the owner's word: Accept, skip design.",
+            "stage design skipped by a on the owner's word: Accept, skip design.",
             "stage plan skipped by a: no plan",
             "stage build by a",
         ])
     }
 
-    // The codex review of task 127, findings 2, 4 and 6: the gate is named
-    // in the quoted words only, read as whole words, and the note of its
-    // skip keeps the word that names it.
-    func testTheGateIsNamedInTheWholeWordsOfTheQuote() async throws {
+    // The codex review of task 127, findings 2, 4 and 6, as task 170 reads
+    // them: a skip names whole stages, «redesign» none, and the note of a
+    // long entry keeps it whole, the word and the skip at its end.
+    func testASkipNamesWholeStagesAndALongNoteKeepsItWhole() async throws {
         let desk = try await taskDesk([
             "title": "z", "status": "working", "session": a.holder, "workflow": "1",
             "stage": "requirements", "entered": "requirements",
         ])
         _ = try await desk.apply(status(1, .review))
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "The redesign is complete."))
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Accepted. The design can wait."))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Accept, skip redesign"))
         let held = snapshot()
-        // «design» cut out of «redesign» names nothing.
-        var refused = await refusal {
-            try await desk.apply(self.stage(1, "plan", skip: "no plan", quote: "design"))
-        }
-        XCTAssertEqual(refused, .gateSkip(1, "design"), "a word cut by the quote")
-        // The rest of the entry the quote stands in names nothing either.
-        refused = await refusal {
-            try await desk.apply(self.stage(1, "plan", skip: "no plan", quote: "Accepted."))
-        }
-        XCTAssertEqual(refused, .gateSkip(1, "design"), "a name outside the quote")
+        let refused = await refusal { try await desk.apply(self.stage(1, "plan", skip: "no plan")) }
+        XCTAssertEqual(refused, .noAccept(1, "requirements", word: "принимаю"), "a word that is no name")
         XCTAssertEqual(snapshot(), held, "a refusal writes nothing")
 
-        // A long entry: the note keeps the name, not the entry's tail.
-        let long = "Skip design. " + String(repeating: "Continue as discussed. ", count: 16) + "Thanks."
+        let long = String(repeating: "Continue as discussed. ", count: 16) + "Accept, skip design."
         _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: long))
-        _ = try await desk.apply(stage(1, "plan", skip: "no plan", quote: long))
+        _ = try await desk.apply(stage(1, "plan", skip: "no plan"))
         let skip = try XCTUnwrap(notes(doc("1-zadacha/task.md")).first { $0.hasPrefix("stage design skipped") })
-        XCTAssertTrue(skip.hasPrefix("stage design skipped by a on the owner's word: Skip design."), skip)
-        XCTAssertLessThanOrEqual(skip.count - "stage design skipped by a on the owner's word: ".count, 300)
+        XCTAssertEqual(skip, "stage design skipped by a on the owner's word: " + long)
+    }
+
+    // Task 170, the owner's word of 2026-12-07: a stage the task entered by
+    // mistake and stepped back from (task 168's design) is passed over on
+    // the owner's words that name it, and the session alone cannot.
+    func testTheOwnersWordsSkipAStageTheTaskEnteredBefore() async throws {
+        let desk = try await taskDesk([
+            "title": "z", "status": "working", "session": a.holder, "workflow": "1",
+            "stage": "requirements", "entered": "requirements, design",
+        ])
+        _ = try await desk.apply(status(1, .review))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "принимаю"))
+        let refused = await refusal { try await desk.apply(self.stage(1, "build", skip: "no plan")) }
+        XCTAssertEqual(refused, .stageSkip(1, "design"), "not named, entered before")
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "принимаю, пропусти design"))
+        _ = try await desk.apply(stage(1, "build", skip: "no plan"))
+        let after = doc("1-zadacha/task.md")
+        XCTAssertEqual(after.stage, "build")
+        XCTAssertEqual(after.skipped, ["design", "plan"])
+        XCTAssertEqual(notes(after).suffix(4), [
+            "stage requirements accepted by a on the owner's word: принимаю, пропусти design",
+            "stage design skipped by a on the owner's word: принимаю, пропусти design",
+            "stage plan skipped by a: no plan",
+            "stage build by a",
+        ])
     }
 
     // Task 127: a step from work passes over no gate, whatever the owner
@@ -789,15 +811,13 @@ final class TrackerStagesTests: XCTestCase {
             "title": "z", "status": "working", "session": a.holder, "workflow": "1",
             "stage": "requirements", "entered": "requirements", "accepted": "requirements",
         ])
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Skip the design."))
-        let refused = await refusal {
-            try await desk.apply(self.stage(1, "build", skip: "no plan", quote: "skip the design"))
-        }
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Accept, skip design."))
+        let refused = await refusal { try await desk.apply(self.stage(1, "build", skip: "no plan")) }
         XCTAssertEqual(refused, .gateSkip(1, "design"))
     }
 
     // Task 65: after the owner's words a step back is still a withdrawal,
-    // with no quote asked for and no acceptance written.
+    // with no acceptance asked for and none written.
     func testAStepBackAfterTheOwnersWordsWithdrawsTheReview() async throws {
         let desk = try await taskDesk([
             "title": "z", "status": "working", "session": a.holder, "workflow": "1",
@@ -817,7 +837,7 @@ final class TrackerStagesTests: XCTestCase {
     // from the gate stays a withdrawal, and the last stage is closed, not
     // passed.
     func testTheLeadPassesATasksGateOnTheOwnersWordsInTheEpic() async throws {
-        let handed = "\n## 2026-11-19 15:40 · note\nready for review by b\n"
+        let handed = "\n## 2026-11-19 15:39 · note\nready for review by b\n"
         let desk = try await epicDesk(
             ["title": "Эпик", "session": a.holder, "workflow": "1", "stage": "work", "entered": "work"],
             ["title": "a", "status": "review", "workflow": "1", "stage": "design", "entered": "design"])
@@ -825,14 +845,14 @@ final class TrackerStagesTests: XCTestCase {
             ["title": "a", "status": "review", "workflow": "1", "stage": "design", "entered": "design"],
             feed: handed))
         await desk.rescan()
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "годится", addressee: 2))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "принимаю", addressee: 2))
         XCTAssertEqual(doc("1-epik/epic.md").addressed.values.sorted(), [2])
-        _ = try await desk.apply(stage(2, "plan", quote: "Годится"))
+        _ = try await desk.apply(stage(2, "plan"))
         let after = doc("1-epik/2-a/task.md")
         XCTAssertEqual(after.status, .working)
         XCTAssertEqual(after.stage, "plan")
         XCTAssertEqual(notes(after).suffix(2), [
-            "stage design accepted by a on the owner's word: годится", "stage plan by a",
+            "stage design accepted by a on the owner's word: принимаю", "stage plan by a",
         ])
     }
 
@@ -840,7 +860,7 @@ final class TrackerStagesTests: XCTestCase {
     // holder of the epic's task, not the lead, passes its gate on words in
     // the epic's feed that name the task.
     func testTheHolderPassesAGateOnWordsInTheEpicNamingTheTask() async throws {
-        let handed = "\n## 2026-11-19 15:40 · note\nready for review by b\n"
+        let handed = "\n## 2026-11-19 15:39 · note\nready for review by b\n"
         let desk = try await epicDesk(
             ["title": "Эпик", "session": a.holder, "workflow": "1", "stage": "work", "entered": "work"],
             ["title": "a", "status": "review", "session": b.holder, "workflow": "1", "stage": "design",
@@ -850,13 +870,51 @@ final class TrackerStagesTests: XCTestCase {
              "entered": "design"],
             feed: handed))
         await desk.rescan()
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#2 дизайн принимаю"))
-        _ = try await desk.apply(stage(2, "plan", by: b, quote: "#2 дизайн принимаю"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#2 дизайн годится, принимаю"))
+        _ = try await desk.apply(stage(2, "plan", by: b))
         let after = doc("1-epik/2-a/task.md")
         XCTAssertEqual(after.stage, "plan")
         XCTAssertEqual(notes(after).suffix(2), [
-            "stage design accepted by b on the owner's word: #2 дизайн принимаю", "stage plan by b",
+            "stage design accepted by b on the owner's word: #2 дизайн годится, принимаю", "stage plan by b",
         ])
+    }
+
+    // Task 170: the last entry of the task's feed and of its epic's decides,
+    // by time; an entry in either takes back an acceptance in the other, and
+    // two that may be of one moment hold the gate unless both accept.
+    func testTheLastWordOfTheTwoFeedsDecides() async throws {
+        let handed = "\n## 2026-11-19 15:39 · note\nready for review by b\n"
+        let desk = try await epicDesk(
+            ["title": "Эпик", "session": a.holder, "workflow": "1", "stage": "work", "entered": "work"],
+            ["title": "a", "status": "review", "session": b.holder, "workflow": "1", "stage": "design",
+             "entered": "design"])
+        write("1-epik/2-a/task.md", item(
+            ["title": "a", "status": "review", "session": b.holder, "workflow": "1", "stage": "design",
+             "entered": "design"],
+            feed: handed))
+        await desk.rescan()
+        func step() async -> TrackerRefusal? {
+            await refusal { try await desk.apply(self.stage(2, "plan", by: self.b)) }
+        }
+        // An acceptance in the task's feed, a word in the epic's a minute
+        // later: taken back.
+        clock.advance(60)
+        _ = try await desk.apply(.ownerSaid(number: 2, holder: b.holder, text: "принимаю"))
+        clock.advance(60)
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#2 нет, стоп"))
+        var refused = await step()
+        XCTAssertEqual(refused, .noAccept(2, "design", word: "принимаю"), "taken back in the epic")
+        // The same second in both feeds: one accepts, one does not.
+        clock.advance(60)
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#2 принимаю"))
+        _ = try await desk.apply(.ownerSaid(number: 2, holder: b.holder, text: "погоди"))
+        refused = await step()
+        XCTAssertEqual(refused, .noAccept(2, "design", word: "принимаю"), "one moment, one does not accept")
+        // A second later in the task's feed: it decides.
+        clock.advance(1)
+        _ = try await desk.apply(.ownerSaid(number: 2, holder: b.holder, text: "принимаю"))
+        _ = try await desk.apply(stage(2, "plan", by: b))
+        XCTAssertEqual(doc("1-epik/2-a/task.md").stage, "plan")
     }
 
     // Task 65, codex review finding 1: the epic's feed is stamped to the
@@ -867,7 +925,7 @@ final class TrackerStagesTests: XCTestCase {
         let handed = """
 
             ## 2026-11-19 15:40 · note
-            stage requirements accepted by a on the owner's word: годится
+            stage requirements accepted by a on the owner's word: принимаю
 
             ## 2026-11-19 15:40 · note
             ready for review by a
@@ -881,26 +939,27 @@ final class TrackerStagesTests: XCTestCase {
              "entered": "requirements, design", "accepted": "requirements"],
             feed: handed))
         await desk.rescan()
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "годится", addressee: 2))
-        let refused = await refusal { try await desk.apply(stage(2, "plan", quote: "годится")) }
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "принимаю", addressee: 2))
+        let refused = await refusal { try await desk.apply(stage(2, "plan")) }
         XCTAssertEqual(refused?.routeFailureCode, "tracker_gate")
         XCTAssertEqual(doc("1-epik/2-a/task.md").stage, "design")
 
         clock.advance(60)
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "дизайн годится", addressee: 2))
-        _ = try await desk.apply(stage(2, "plan", quote: "дизайн годится"))
+        _ = try await desk.apply(
+            .ownerSaid(number: 1, holder: a.holder, text: "дизайн годится, принимаю", addressee: 2))
+        _ = try await desk.apply(stage(2, "plan"))
         let after = doc("1-epik/2-a/task.md")
         XCTAssertEqual(after.stage, "plan")
         XCTAssertEqual(notes(after).suffix(2), [
-            "stage design accepted by a on the owner's word: дизайн годится", "stage plan by a",
+            "stage design accepted by a on the owner's word: дизайн годится, принимаю", "stage plan by a",
         ])
     }
 
-    // Review of task 164, finding 2: a task's note of the minute it was
-    // handed over in that is no step of it — a file put — leaves the epic's
-    // words of the minute after the handing over, as the stage figures
-    // hear them.
-    func testAnEpicWordOfTheMinuteOfAFileAndAHandingOverAcceptsIt() async throws {
+    // Review of task 164, finding 2, and of task 170, finding 1: the
+    // epic's words of the minute the task was handed over in may be from
+    // before it, a file put or not: the tracker, reading the acceptance
+    // itself, takes them for none, and words a minute later accept.
+    func testAnEpicWordOfTheMinuteOfAFileAndAHandingOverAcceptsNothing() async throws {
         let handed = """
 
             ## 2026-11-19 15:40 · note
@@ -918,9 +977,123 @@ final class TrackerStagesTests: XCTestCase {
              "entered": "requirements, design", "accepted": "requirements"],
             feed: handed))
         await desk.rescan()
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "годится", addressee: 2))
-        _ = try await desk.apply(stage(2, "plan", quote: "годится"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "принимаю", addressee: 2))
+        let refused = await refusal { try await desk.apply(stage(2, "plan")) }
+        XCTAssertEqual(refused?.routeFailureCode, "tracker_gate")
+        clock.advance(60)
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "принимаю", addressee: 2))
+        _ = try await desk.apply(stage(2, "plan"))
         XCTAssertEqual(doc("1-epik/2-a/task.md").stage, "plan")
+    }
+
+    // The codex review of task 170, finding 1: the owner's words in the
+    // epic of the very second the task is handed over may come before it:
+    // they accept nothing; a second later they do.
+    func testAnEpicWordOfTheSecondOfTheHandingOverAcceptsNothing() async throws {
+        let desk = try await epicDesk(
+            ["title": "Эпик", "session": a.holder, "workflow": "1", "stage": "work", "entered": "work"],
+            ["title": "a", "status": "working", "session": b.holder, "mode": "interactive", "workflow": "1",
+             "stage": "design", "entered": "design"])
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#2 принимаю"))
+        _ = try await desk.apply(status(2, .review, by: b))
+        let refused = await refusal { try await desk.apply(self.stage(2, "plan", by: self.b)) }
+        XCTAssertEqual(refused?.routeFailureCode, "tracker_gate")
+        XCTAssertEqual(doc("1-epik/2-a/task.md").stage, "design")
+        clock.advance(1)
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#2 принимаю"))
+        _ = try await desk.apply(stage(2, "plan", by: b))
+        XCTAssertEqual(doc("1-epik/2-a/task.md").stage, "plan")
+    }
+
+    // The codex review of task 170, round 2: the owner's «принимаю» in the
+    // task's feed and «#2 подожди» in the epic's, both in the second of the
+    // handing over, are told apart by nothing: the gate holds, and a word a
+    // second later decides.
+    func testAWaitInTheEpicOfTheSecondOfTheHandingOverHoldsTheGate() async throws {
+        let desk = try await epicDesk(
+            ["title": "Эпик", "session": a.holder, "workflow": "1", "stage": "work", "entered": "work"],
+            ["title": "a", "status": "working", "session": b.holder, "mode": "interactive", "workflow": "1",
+             "stage": "design", "entered": "design"])
+        _ = try await desk.apply(status(2, .review, by: b))
+        _ = try await desk.apply(.ownerSaid(number: 2, holder: b.holder, text: "принимаю"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#2 подожди"))
+        let refused = await refusal { try await desk.apply(self.stage(2, "plan", by: self.b)) }
+        XCTAssertEqual(refused, .noAccept(2, "design", word: "принимаю"))
+        clock.advance(1)
+        _ = try await desk.apply(.ownerSaid(number: 2, holder: b.holder, text: "принимаю"))
+        _ = try await desk.apply(stage(2, "plan", by: b))
+        XCTAssertEqual(doc("1-epik/2-a/task.md").stage, "plan")
+    }
+
+    // The owner's word of 2026-12-08: each line of an entry is said by
+    // itself. «принимаю» on one line and «бери #143» on the next accept
+    // the task the entry was said to; the line naming #143 is not its.
+    func testALineNamingAnotherTaskLeavesTheAcceptance() async throws {
+        let desk = try await taskDesk([
+            "title": "z", "status": "working", "session": a.holder, "workflow": "1",
+            "stage": "design", "entered": "design", "skipped": "requirements",
+        ])
+        _ = try await desk.apply(status(1, .review))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "принимаю\nбери #143"))
+        XCTAssertEqual(doc("1-zadacha/task.md").addressed.values.sorted(), [1])
+        _ = try await desk.apply(stage(1, "plan"))
+        let after = doc("1-zadacha/task.md")
+        XCTAssertEqual(after.stage, "plan")
+        XCTAssertEqual(notes(after).suffix(2), [
+            "stage design accepted by a on the owner's word: принимаю бери #143", "stage plan by a",
+        ])
+    }
+
+    // The codex review of task 170, round 4: a line of nothing but Claude
+    // Code's mark of a picture is said to no one, and takes no acceptance
+    // back.
+    func testAPicturesMarkOnItsLineTakesNothingBack() async throws {
+        let desk = try await taskDesk([
+            "title": "z", "status": "working", "session": a.holder, "workflow": "1",
+            "stage": "design", "entered": "design", "skipped": "requirements",
+        ])
+        _ = try await desk.apply(status(1, .review))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "принимаю"))
+        clock.advance(1)
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "бери #143\n[Image #1]"))
+        _ = try await desk.apply(stage(1, "plan"))
+        XCTAssertEqual(doc("1-zadacha/task.md").stage, "plan")
+    }
+
+    // The same, in reverse: a line naming the task accepts it though the
+    // entry was said to none, and a line of another task's acceptance
+    // accepts nothing here.
+    func testALineNamingTheTaskAcceptsItAlone() async throws {
+        let desk = try await taskDesk([
+            "title": "z", "status": "working", "session": a.holder, "workflow": "1",
+            "stage": "design", "entered": "design", "skipped": "requirements",
+        ])
+        _ = try await desk.apply(status(1, .review))
+        _ = try await desk.apply(
+            .ownerSaid(number: 1, holder: a.holder, text: "#7 принимаю\nпогоди", addressee: 0))
+        let refused = await refusal { try await desk.apply(self.stage(1, "plan")) }
+        XCTAssertEqual(refused?.routeFailureCode, "tracker_gate", "no line is said to task 1")
+        clock.advance(1)
+        _ = try await desk.apply(
+            .ownerSaid(number: 1, holder: a.holder, text: "погоди\n#1 принимаю", addressee: 0))
+        _ = try await desk.apply(stage(1, "plan"))
+        XCTAssertEqual(doc("1-zadacha/task.md").stage, "plan")
+    }
+
+    // The codex review of task 170: the note of the acceptance shows the
+    // owner's entry whole, however long, its remarks first.
+    func testTheNoteShowsALongAcceptanceWhole() async throws {
+        let desk = try await taskDesk([
+            "title": "z", "status": "working", "session": a.holder, "workflow": "1",
+            "stage": "design", "entered": "design", "skipped": "requirements",
+        ])
+        _ = try await desk.apply(status(1, .review))
+        let long = "Исправь заголовок. " + String(repeating: "очень длинная поправка ", count: 20) + "\nпринимаю"
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: long))
+        _ = try await desk.apply(stage(1, "plan"))
+        let note = try XCTUnwrap(notes(doc("1-zadacha/task.md")).dropLast().last)
+        XCTAssertTrue(note.hasPrefix("stage design accepted by a on the owner's word: Исправь заголовок."), note)
+        XCTAssertTrue(note.hasSuffix(" принимаю"), note)
     }
 
     // StaleClickWritesNothing: a press on a wait that has ended writes
@@ -1225,8 +1398,8 @@ final class TrackerStagesTests: XCTestCase {
                 "stage": "acceptance", "entered": "acceptance",
             ]))
         _ = try await desk.apply(status(3, .review))
-        _ = try await desk.apply(.ownerSaid(number: 3, holder: a.holder, text: "Принято."))
-        let write = try await desk.applyingForAgent(status(3, .done, quote: "Принято."), number: 3)
+        _ = try await desk.apply(.ownerSaid(number: 3, holder: a.holder, text: "Принимаю."))
+        let write = try await desk.applyingForAgent(status(3, .done), number: 3)
         XCTAssertTrue(write.archived)
         XCTAssertEqual(write.events.map(\.session), [a.holder])
         XCTAssertTrue(write.events.first?.text.contains("DONE-TEXT") == true)
@@ -1234,29 +1407,50 @@ final class TrackerStagesTests: XCTestCase {
 
     // The design's "Events": closing an epic gives an event to each task's
     // holder and one to the epic's lead, gathered before the archive takes
-    // them; a task nobody holds keeps its text in its feed.
+    // them. A gone holder's text stays in its task's feed; a task nobody
+    // holds has nobody to clean up after it and keeps only its notes (task
+    // 118, the owner's word on its second offer).
     func testClosingAnEpicGivesAnEventPerTask() async throws {
+        let gone = "claude Gone"
         let desk = try await epicDesk(
             ["title": "Эпик", "session": a.holder, "workflow": "1", "stage": "summary"],
             [
                 "title": "a", "status": "review", "session": b.holder, "workflow": "1",
                 "stage": "acceptance", "entered": "acceptance",
             ],
-            ["title": "b", "status": "review", "workflow": "1", "stage": "build"])
+            ["title": "b", "status": "review", "workflow": "1", "stage": "build"],
+            isLive: { $0 != gone })
+        _ = try await desk.apply(.addTask(epic: 1, title: "c", body: nil, after: nil))
+        write(
+            "1-epik/4-c/task.md",
+            item([
+                "title": "c", "status": "review", "session": gone, "workflow": "1",
+                "stage": "acceptance", "entered": "acceptance",
+            ]))
+        await desk.rescan()
 
         let index = try await desk.apply(.setStatus(number: 1, status: .done, workflow: workflow))
 
         let events = await desk.lastEvents
-        XCTAssertEqual(events.map(\.number).sorted(), [1, 2, 3])
+        XCTAssertEqual(events.map(\.number).sorted(), [1, 2, 3, 4])
         XCTAssertEqual(events.first { $0.number == 1 }?.session, a.holder)
         XCTAssertTrue(events.first { $0.number == 1 }?.text.contains("EPIC-DONE-TEXT") == true)
         XCTAssertEqual(events.first { $0.number == 2 }?.session, b.holder)
         XCTAssertTrue(events.first { $0.number == 2 }?.text.contains("DONE-TEXT") == true)
-        XCTAssertNil(events.first { $0.number == 3 }?.session)
-        let three = TrackerFormat.parse(archived(index, 3, "task.md"))
-        XCTAssertTrue(notes(three).contains("DONE-TEXT"), "\(notes(three))")
         let two = TrackerFormat.parse(archived(index, 2, "task.md"))
         XCTAssertFalse(notes(two).contains("DONE-TEXT"))
+        // Nobody held task 3: the notes of the close, no text of done.
+        let three = archived(index, 3, "task.md")
+        XCTAssertEqual(
+            Array(notes(TrackerFormat.parse(three)).suffix(2)), ["closed with epic 1", "closed at stage build"])
+        XCTAssertFalse(three.contains("DONE-TEXT"), three)
+        let told = try XCTUnwrap(events.first { $0.number == 3 })
+        XCTAssertNil(told.session)
+        XCTAssertFalse(told.text.contains("DONE-TEXT"), told.text)
+        // The holder of task 4 is gone: the text waits in its feed.
+        let four = TrackerFormat.parse(archived(index, 4, "task.md"))
+        XCTAssertEqual(Array(notes(four).suffix(2)), ["closed with epic 1", "DONE-TEXT"])
+        XCTAssertNil(events.first { $0.number == 4 }?.session)
     }
 
     // MARK: The rest of the session's work (task 173)
@@ -1407,7 +1601,8 @@ final class TrackerStagesTests: XCTestCase {
 
     // Task 173: an epic closed with its tasks names none of them to one
     // another, only the work that stays, each holder its own; a task of it
-    // with no holder keeps the text in its feed.
+    // with no holder hears of no other work and keeps no text of done in
+    // its feed (task 118).
     func testAnEpicClosedWithItsTasksNamesOnlyWorkThatStays() async throws {
         let desk = try await epicDesk(
             ["title": "Эпик", "session": a.holder, "workflow": "1", "stage": "summary"],
@@ -1440,7 +1635,7 @@ final class TrackerStagesTests: XCTestCase {
         let three = try XCTUnwrap(events.first { $0.number == 3 })
         XCTAssertNil(three.session)
         XCTAssertFalse(three.text.contains("other work"), three.text)
-        XCTAssertTrue(notes(TrackerFormat.parse(archived(index, 3, "task.md"))).contains("DONE-TEXT"))
+        XCTAssertFalse(notes(TrackerFormat.parse(archived(index, 3, "task.md"))).contains("DONE-TEXT"))
     }
 
     // Task 173: a session closing its task on the owner's word hears the
@@ -1458,8 +1653,8 @@ final class TrackerStagesTests: XCTestCase {
         await desk.rescan()
         _ = try await desk.apply(.rekeyHolder(from: a.holder, to: b.holder))
         _ = try await desk.apply(status(1, .review, by: b))
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: b.holder, text: "Принято."))
-        let write = try await desk.applyingForAgent(status(1, .done, by: b, quote: "Принято."), number: 1)
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: b.holder, text: "Принимаю."))
+        let write = try await desk.applyingForAgent(status(1, .done, by: b), number: 1)
         let event = try XCTUnwrap(write.events.first)
         XCTAssertEqual(event.session, b.holder)
         XCTAssertEqual(
@@ -1496,13 +1691,34 @@ final class TrackerStagesTests: XCTestCase {
                 + otherWork("task 2 \"Old\" (stage verify)", closed: "task", 1) + "\n\nDROPPED-TEXT")
     }
 
-    // The design's "Events": with no holder the text goes into the feed as
-    // a note in the commit that closes, before the archive's snapshot.
-    func testWithNoHolderTheEventTextGoesToTheFeedInTheSameCommit() async throws {
+    // Task 118, the owner's word on its first offer: a task nobody holds,
+    // closed by the owner, has nobody to clean up after it. Its feed keeps
+    // the notes of the close, without the text of `done`.
+    func testADoneOfATaskNobodyHoldsLeavesOnlyItsNotesInTheFeed() async throws {
         let desk = try await taskDesk([
             "title": "z", "status": "returned", "workflow": "1", "stage": "build",
             "entered": "build",
         ])
+        let index = try await desk.apply(.setStatus(number: 1, status: .done, workflow: workflow))
+        let file = archived(index, 1, "task.md")
+        XCTAssertEqual(
+            Array(notes(TrackerFormat.parse(file)).suffix(2)), ["closed by the owner", "closed at stage build"])
+        XCTAssertFalse(file.contains("DONE-TEXT"), file)
+        let events = await desk.lastEvents
+        XCTAssertEqual(events.map(\.session), [nil])
+        XCTAssertFalse(events.first?.text.contains("DONE-TEXT") ?? true)
+    }
+
+    // The design's "Events": a holder gone still held the task, and the text
+    // goes into its feed as a note in the commit that closes, before the
+    // archive's snapshot.
+    func testADeadHoldersDoneTextGoesToTheFeedInTheSameCommit() async throws {
+        let holder = a.holder
+        let desk = try await taskDesk(
+            [
+                "title": "z", "status": "returned", "session": a.holder, "workflow": "1",
+                "stage": "build", "entered": "build",
+            ], isLive: { $0 != holder })
         let index = try await desk.apply(.setStatus(number: 1, status: .done, workflow: workflow))
         let closed = TrackerFormat.parse(archived(index, 1, "task.md"))
         XCTAssertEqual(
@@ -1682,7 +1898,9 @@ final class TrackerStagesTests: XCTestCase {
         let closed = TrackerFormat.parse(archived(index, 2, "task.md"))
         XCTAssertEqual(closed.status, .done)
         XCTAssertTrue(notes(closed).contains("stage acceptance accepted by owner"))
-        XCTAssertEqual(notes(closed).last, "DONE-TEXT")
+        // Nobody held it: no text of done to clean up after it (task 118).
+        XCTAssertEqual(notes(closed).last, "closed by the owner")
+        XCTAssertFalse(archived(index, 2, "task.md").contains("DONE-TEXT"))
     }
 
     // Note 15 of the coupling: a done task the archive left live, set open
@@ -1906,6 +2124,11 @@ extension TrackerStagesTests {
         XCTAssertEqual(Array(notes(closed).suffix(2)), ["closed by the owner", "DONE-TEXT"])
         let events = await desk.lastEvents
         XCTAssertEqual(events.map(\.session), [nil])
+        // The session gone held it at the close (task 182): its row says so.
+        XCTAssertNil(closed.session)
+        XCTAssertNil(closed.heard)
+        XCTAssertEqual(closed.heldBy, a.holder)
+        XCTAssertEqual(index.archive?.row(1)?.heldBy, a.holder)
     }
 
     /// N1 (re-review of the fix wave): the holder that heard "Accept" on the
@@ -2328,8 +2551,7 @@ extension TrackerStagesTests {
 
     private func typedStage(_ number: Int, _ key: String, skip: String? = nil) -> TrackerChange {
         .agentStage(
-            number: number, by: a, stage: key, skip: skip, workflow: typed, expecting: nil,
-            quote: nil)
+            number: number, by: a, stage: key, skip: skip, workflow: typed, expecting: nil)
     }
 
     /// A bug goes by its cycle: design is not in it, so the step over it

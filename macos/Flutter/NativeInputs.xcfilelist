@@ -54,6 +54,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/Settings.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/Snapshot.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/SpokenSpan.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TelegramChannelState.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerAcceptance.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerArchive.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerComposition.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerFormat.swift

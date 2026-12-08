@@ -1191,6 +1191,9 @@ final class TrackerReleasesTests: XCTestCase {
         let shipped = archived(index, 4, "release.md")
         XCTAssertEqual(shipped.value("closed"), row.closed)
         XCTAssertNil(shipped.session)
+        // Its lead led it at the close (task 182).
+        XCTAssertEqual(shipped.heldBy, lead.holder)
+        XCTAssertEqual(row.heldBy, lead.holder)
         XCTAssertEqual(notes(shipped).last, "closed by lead")
         XCTAssertEqual(
             composition(shipped),

@@ -520,8 +520,8 @@ extension LiveHelperDaemon {
             return try await setTaskStatus(
                 target, status: status, slug: nil, quote: quote, waits: waits, reason: reason,
                 context: context)
-        case let .setStage(target, stage, skip, quote):
-            return try await setStage(target, stage: stage, skip: skip, quote: quote, context: context)
+        case let .setStage(target, stage, skip):
+            return try await setStage(target, stage: stage, skip: skip, context: context)
         case let .addTask(epic, title, text, slug, type, tags, deferred, project, quote):
             return try await addTask(
                 epic: epic, title: title, text: text, slug: slug, type: type, tags: tags, deferred: deferred,

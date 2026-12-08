@@ -170,6 +170,18 @@ final class TrackerWaitsTests: XCTestCase {
             notes("1-zhdushchaya/task.md").last, "waits on #2 by app on the owner's word: Вливай, пусть ждёт #2.")
     }
 
+    /// The codex review of task 170, round 4: words a task waits on count
+    /// when all the entry names is among them, line by line as before.
+    func testAWaitTakesTheWholeEntrysNumbers() async throws {
+        let desk = try await desk()
+        try await task(desk, "Ждущая", folder: "1-zhdushchaya", "status: working\nsession: claude A\n")
+        try await task(desk, "Нужная", folder: "2-nuzhnaya")
+        _ = try await desk.apply(.agentStatus(number: 1, by: agent, status: .review, slug: nil, expecting: nil))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: agent.holder, text: "пусть ждёт #2\nбери #3"))
+        let refused = await refusal { try await self.wait(desk, 1, on: [2], quote: "пусть ждёт #2") }
+        XCTAssertEqual(refused?.routeFailureCode, "tracker_bad_wait")
+    }
+
     /// AgentMayWait: the epic's lead, on an open task of the epic nobody
     /// holds; not on one another session holds, nor outside its epic.
     func testTheLeadSetsAnOpenTaskOfItsEpicToWait() async throws {
@@ -317,10 +329,10 @@ final class TrackerWaitsTests: XCTestCase {
         try await task(desk, "Нужная", folder: "2-nuzhnaya", "status: working\nsession: claude L\n")
         _ = try await wait(desk, 1, on: [2])
         _ = try await desk.apply(.agentStatus(number: 2, by: lead, status: .review, slug: nil, expecting: nil))
-        _ = try await desk.apply(.ownerSaid(number: 2, holder: lead.holder, text: "Принято."))
+        _ = try await desk.apply(.ownerSaid(number: 2, holder: lead.holder, text: "Принимаю."))
 
         let index = try await desk.apply(
-            .agentStatus(number: 2, by: lead, status: .done, slug: nil, expecting: nil, quote: "принято"))
+            .agentStatus(number: 2, by: lead, status: .done, slug: nil, expecting: nil))
 
         XCTAssertNil(index.item(2))
         XCTAssertEqual(index.item(1)?.status, .open)

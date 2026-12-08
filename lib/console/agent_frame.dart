@@ -14,6 +14,7 @@ import '../panel/blocks/section_colours.dart' show SectionPaint;
 import '../panel/blocks/session_sections.dart' show SessionSectionsScope;
 import 'bottom_memory.dart';
 import 'bottom_terminal.dart';
+import 'chosen_ways.dart';
 import 'console_conductor.dart';
 import 'console_file_drop.dart';
 import 'console_file_menu.dart';
@@ -25,7 +26,12 @@ import 'console_palette.dart';
 import 'console_view.dart'
     show consoleLinkTextAt, consoleTextAbove, openPlainLink;
 import 'conversation_view.dart'
-    show historyStepGround, historyStepWords, historyTaskWords;
+    show
+        WindowWays,
+        historyStepGround,
+        historyStepWords,
+        historyTaskWords,
+        windowWaysList;
 import 'drawer_colour.dart';
 import 'drawer_line.dart';
 import 'drawer_menu.dart';
@@ -118,8 +124,12 @@ final class AgentFrame extends StatefulWidget {
   final WordsSelection? words;
 
   /// Sends one of [session]'s suggestions to the agent, or puts it into its
-  /// prompt for the owner to finish ([SessionWordsField.onSuggestion]).
-  final void Function(String text, {required bool send})? onSuggestion;
+  /// prompt for the owner to finish, from the terminal's strip;
+  /// `list` says which list it is chosen of ([ChosenWays.choose]): the
+  /// window's own under an error ([windowWaysList]), or the session's
+  /// latest.
+  final void Function(String text, {required bool send, Object? list})?
+  onSuggestion;
 
   @override
   State<AgentFrame> createState() => _AgentFrameState();
@@ -580,13 +590,19 @@ final class _AgentFrameState extends State<AgentFrame> {
     // the field shows: a session that said only its step has nothing there
     // since «"Сейчас" в сводку не надо» (the owner, 2026-11-28), and its
     // ways still.
-    final suggestions = switch (session?.summary) {
-      final summary? when slot != null && summary.suggestions.isNotEmpty =>
-        SessionSuggestions(
-          summary.suggestions,
+    final ways = slot == null ? null : _stripWays(session, slot.windowWays);
+    final suggest = widget.onSuggestion;
+    final suggestions = switch (ways) {
+      // Quiet as History's once chosen, in either place: the list is the
+      // one History keys them by ([chosenWays]).
+      final ways? => ListenableBuilder(
+        listenable: chosenWays,
+        builder: (context, _) => SessionSuggestions(
+          ways.ways,
           key: const ValueKey('strip-suggestions'),
-          recommended: summary.recommended,
-          drafts: summary.drafts,
+          recommended: ways.recommended,
+          drafts: ways.drafts,
+          quiet: chosenWays.of(session!.id, list: ways.list),
           // Not the handle's bold: «подсказки на полосе сделай не
           // жирными» (the owner, 2026-11-13).
           style: DrawerLine.wordStyle.copyWith(
@@ -595,8 +611,12 @@ final class _AgentFrameState extends State<AgentFrame> {
           ),
           inLine: true,
           height: DrawerLine.handleHeight,
-          onPressed: widget.onSuggestion,
+          onPressed: suggest == null
+              ? null
+              : (text, {required send}) =>
+                    suggest(text, send: send, list: ways.list),
         ),
+      ),
       _ => null,
     };
     // Keyed alike in either place: the field keeps its state as History's
@@ -608,7 +628,6 @@ final class _AgentFrameState extends State<AgentFrame> {
         session: session!,
         links: widget.links,
         selection: widget.words,
-        onSuggestion: widget.onSuggestion,
         onShow: inHistory ? slot.show : null,
         held: inHistory ? slot.held : null,
         drawsRule: !inHistory,
@@ -619,43 +638,26 @@ final class _AgentFrameState extends State<AgentFrame> {
     // In History, over its page, the line between them in the tasks'
     // colour, under the summary's last row and not on it: «у Сводки линия
     // раздедительная находится над символами или внутри? если внутри, то
-    // перенеси над» (the owner, 2026-11-27). Over the line, in a row of
-    // their own at the header's foot, its filters stand on it as they stood
-    // on the terminal's strip under the page till «вкладки Фильтров
-    // перенеси в шапку отдельной строкой» (the owner's task 74,
-    // 2026-12-04), at its right end, the last filter's edge over the
-    // terminal's handle's: «перенеси вправо. выровняй по Терминалу» (the
-    // owner's task 129, 2026-12-05). They stood at its left end, under
-    // where the summary's words start, from «у вкладок фильтров в Беседе
-    // сделать отступ, равным двум символам, чтобы они легли ровно под
-    // текстами шапки» (the owner's task 115, 2026-12-05), and as far from
-    // the left edge as the handles from the right before that.
+    // перенеси над» (the owner, 2026-11-27). Its filters hang from the line
+    // over the page ([HistorySlot.page]): «и убери освободившуюся строку
+    // в шапке Беседы» (the owner's task 225, 2026-12-08). They stood on it
+    // in a row of their own at the header's foot from «вкладки Фильтров
+    // перенеси в шапку отдельной строкой» (task 74, 2026-12-04) till then,
+    // on the terminal's strip under the page before.
     Widget ruledField({required bool ruled}) {
       if (!ruled) return field();
       final rule = slot?.rule;
-      final header = panelGround(brightness);
-      final filters = slot?.filters(ground: header);
-      if (rule == null && filters == null) return field();
+      if (rule == null) return field();
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           field(),
-          if (filters != null)
-            ColoredBox(
-              key: const ValueKey('history-header-filters'),
-              color: header,
-              child: Padding(
-                padding: const EdgeInsets.only(right: DrawerLine.inset),
-                child: Align(alignment: Alignment.bottomRight, child: filters),
-              ),
-            ),
-          if (rule != null)
-            SizedBox(
-              key: const ValueKey('history-summary-rule'),
-              height: DrawerLine.thickness,
-              child: ColoredBox(color: rule),
-            ),
+          SizedBox(
+            key: const ValueKey('history-summary-rule'),
+            height: DrawerLine.thickness,
+            child: ColoredBox(color: rule),
+          ),
         ],
       );
     }
@@ -663,7 +665,7 @@ final class _AgentFrameState extends State<AgentFrame> {
     // History's ground under the terminal's strip while its tab is shown:
     // «фон строки под линией пусть всегда будет фона истории (а не
     // сводки)» (the owner, 2026-11-27), its filters on it till they went
-    // into its header ([ruledField]).
+    // into its header, and over its page since ([ruledField]).
     final terminalGround = full
         ? slot.ground
         : summaryOpen
@@ -786,6 +788,41 @@ final class _AgentFrameState extends State<AgentFrame> {
     for (final other in {...widget.beside}..remove(job))
       widget.bottoms.of(other),
   ];
+
+  /// The ways to go on the terminal's strip offers for [session], and the
+  /// list they are chosen of ([ChosenWays.of]): the window's own under the
+  /// error its last turn ended on, [window] ([HistorySlot.windowWays]), as
+  /// History's page has them, else the session's, of its latest list
+  /// (`SessionSummary.suggestionsAt`). The session's given after that
+  /// error stand all the same while its conversation, which says so, is
+  /// read: the summary comes with the row, the conversation after it.
+  static ({
+    List<String> ways,
+    List<String> recommended,
+    List<String> drafts,
+    Object? list,
+  })?
+  _stripWays(AgentSession? session, WindowWays? window) {
+    final summary = session?.summary;
+    if (session == null) return null;
+    final given = summary != null && summary.suggestions.isNotEmpty;
+    if (window != null &&
+        !(given && (summary.suggestionsAt?.isAfter(window.at) ?? false))) {
+      return (
+        ways: window.ways,
+        recommended: window.recommended,
+        drafts: const [],
+        list: windowWaysList(window.at),
+      );
+    }
+    if (!given) return null;
+    return (
+      ways: summary.suggestions,
+      recommended: summary.recommended,
+      drafts: summary.drafts,
+      list: summary.suggestionsAt,
+    );
+  }
 
   /// [height] down to the bottom terminal's whole rows, the part of a row
   /// left going to the agent over it: «можешь выравнить высоту терминала по

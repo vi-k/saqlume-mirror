@@ -48,6 +48,7 @@ void main() {
     WidgetTester tester, {
     Matrix4? place,
     ValueChanged<Matrix4>? onPlace,
+    Future<void> Function()? meanwhile,
   }) async {
     tester.view
       ..physicalSize = const Size(400, 300)
@@ -70,6 +71,7 @@ void main() {
           ),
         ),
       );
+      await meanwhile?.call();
       await _read(tester);
     });
     await tester.pump();
@@ -147,6 +149,22 @@ void main() {
     File(path).writeAsBytesSync(larger);
     await change(tester);
     expect(note(), isNull);
+    expect(size(), '5 × 4');
+  });
+
+  testWidgets('the file is read once its watch hears: what changed before '
+      'is not lost (task 210, review round 3)', (tester) async {
+    File(path).writeAsBytesSync(small);
+    watcher.holdReady = true;
+    await show(
+      tester,
+      meanwhile: () async {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        // Before the watch's first look, told by no event.
+        File(path).writeAsBytesSync(larger);
+        watcher.heard!.complete();
+      },
+    );
     expect(size(), '5 × 4');
   });
 
@@ -372,6 +390,17 @@ class _Watcher extends FolderWatcher {
   }
 
   void tell(String path) => _changes.add((path: path, destination: null));
+
+  /// Whether [ready] waits for [heard]; it completes at once otherwise.
+  bool holdReady = false;
+
+  /// What [ready] waits for, made where the view asks: a completer made in
+  /// the test's fake time would tell it only at a pump.
+  Completer<void>? heard;
+
+  @override
+  Future<void> ready(String folder, {bool recursive = false}) =>
+      holdReady ? (heard ??= Completer<void>()).future : Future.value();
 
   void close() => unawaited(_changes.close());
 }

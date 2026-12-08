@@ -926,10 +926,10 @@ final class TrackerArchivingTests: XCTestCase {
             .agentStatus(number: 2, by: agent, status: .working, slug: nil, expecting: nil))
         _ = try await desk.apply(
             .agentStatus(number: 2, by: agent, status: .review, slug: nil, expecting: nil))
-        _ = try await desk.apply(.ownerSaid(number: 2, holder: agent.holder, text: "Принято."))
+        _ = try await desk.apply(.ownerSaid(number: 2, holder: agent.holder, text: "Принимаю."))
 
         let index = try await desk.apply(
-            .agentStatus(number: 2, by: agent, status: .done, slug: "finished", expecting: nil, quote: "Принято."))
+            .agentStatus(number: 2, by: agent, status: .done, slug: "finished", expecting: nil))
 
         XCTAssertNil(index.item(2))
         let row = try XCTUnwrap(index.archive?.row(2))
@@ -943,6 +943,155 @@ final class TrackerArchivingTests: XCTestCase {
         XCTAssertEqual(archived?.items.map(\.number), [2])
         assertClean()
         assertNumberInExactlyOnePlace([1, 2])
+    }
+
+    // MARK: Who held it (task 182)
+
+    /// The owner closing or dropping a task a session holds leaves the
+    /// session in its row; one nobody holds has none, and one a session let
+    /// go of and another closed names only the other.
+    func testTheRowKeepsWhoHeldTheTaskAtTheClose() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "Held")
+        try await addTask(desk, "Nobody")
+        try await addTask(desk, "Passed on")
+        let other = TrackerAgent(holder: "claude B", author: "session B")
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(
+            .agentStatus(number: 3, by: agent, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(
+            .agentStatus(number: 3, by: agent, status: .open, slug: nil, expecting: nil))
+        _ = try await desk.apply(
+            .agentStatus(number: 3, by: other, status: .working, slug: nil, expecting: nil))
+
+        _ = try await desk.apply(.setStatus(number: 1, status: .done, workflow: Self.noReleases))
+        _ = try await desk.apply(.setStatus(number: 2, status: .dropped, workflow: Self.noReleases))
+        let index = try await desk.apply(.setStatus(number: 3, status: .dropped, workflow: Self.noReleases))
+
+        XCTAssertEqual(index.archive?.row(1)?.heldBy, agent.holder)
+        XCTAssertNil(index.archive?.row(2)?.heldBy)
+        XCTAssertEqual(index.archive?.row(3)?.heldBy, other.holder)
+        XCTAssertEqual(rows().map(\.heldBy), [agent.holder, nil, other.holder])
+        // The snapshot says so too, and nobody holds it there.
+        let first = try XCTUnwrap(index.archive?.row(1))
+        let snapshot = try XCTUnwrap(show(first.commit, "1-held/task.md"))
+        XCTAssertTrue(snapshot.contains("held_by: claude A\n"), snapshot)
+        XCTAssertFalse(snapshot.contains("session:"), snapshot)
+        let third = try XCTUnwrap(index.archive?.row(3))
+        let passed = TrackerFormat.parse(try XCTUnwrap(show(third.commit, "3-passed-on/task.md")))
+        XCTAssertEqual(passed.heldBy, other.holder)
+        XCTAssertEqual(passed.heldBefore, [agent.holder])
+        assertClean()
+    }
+
+    /// A session closing on the owner's word is who held the task.
+    func testASessionClosingIsWhoHeldIt() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "Task")
+        await unmarked(desk, "1-task/task.md")
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent, status: .review, slug: nil, expecting: nil))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: agent.holder, text: "Принимаю."))
+
+        let index = try await desk.apply(
+            .agentStatus(number: 1, by: agent, status: .done, slug: nil, expecting: nil))
+
+        let row = try XCTUnwrap(index.archive?.row(1))
+        XCTAssertEqual(row.heldBy, agent.holder)
+        let snapshot = TrackerFormat.parse(try XCTUnwrap(show(row.commit, "1-task/task.md")))
+        XCTAssertNil(snapshot.session)
+        XCTAssertEqual(snapshot.heldBy, agent.holder)
+        assertClean()
+    }
+
+    /// The epic closed with its tasks on review: each task's row names its
+    /// holder, the epic's its lead.
+    func testAnEpicClosingKeepsItsTasksHolders() async throws {
+        let desk = try await createdDesk()
+        _ = try await desk.apply(.addEpic(title: "Epic", after: nil))
+        try await addTask(desk, "Review me", epic: 1)
+        await unmarked(desk, "1-epic/2-review-me/task.md")
+        let lead = TrackerAgent(holder: "codex t-1", author: "lead")
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: lead, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(
+            .agentStatus(number: 2, by: agent, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(
+            .agentStatus(number: 2, by: agent, status: .review, slug: nil, expecting: nil))
+
+        let index = try await desk.apply(.setStatus(number: 1, status: .done, workflow: Self.noReleases))
+
+        XCTAssertEqual(index.archive?.row(1)?.heldBy, lead.holder)
+        XCTAssertEqual(index.archive?.row(2)?.heldBy, agent.holder)
+        assertClean()
+    }
+
+    /// `/clear` hands the session's closed rows on with its live items, in
+    /// the change's one commit; the others stay.
+    func testClearHandsTheClosedRowsOn() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "Mine")
+        try await addTask(desk, "Live")
+        try await addTask(desk, "Let go")
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(.setStatus(number: 1, status: .done, workflow: Self.noReleases))
+        _ = try await desk.apply(
+            .agentStatus(number: 2, by: agent, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(
+            .agentStatus(number: 3, by: agent, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(
+            .agentStatus(number: 3, by: agent, status: .open, slug: nil, expecting: nil))
+        let commits = commitCount()
+
+        let index = try await desk.apply(.rekeyHolder(from: agent.holder, to: "claude C"))
+
+        XCTAssertEqual(index.archive?.row(1)?.heldBy, "claude C")
+        XCTAssertEqual(rows().first?.heldBy, "claude C")
+        XCTAssertEqual(index.item(2)?.session, "claude C")
+        XCTAssertEqual(index.item(3)?.heldBefore, ["claude C"])
+        XCTAssertEqual(TrackerFormat.parse(read("3-let-go/task.md") ?? "").heldBefore, ["claude C"])
+        XCTAssertEqual(commitCount(), commits + 1)
+        assertClean()
+    }
+
+    /// Let go of, by the session, the owner or a wait, or taken from a
+    /// holder gone, a task remembers who held it; a reopened one, who held
+    /// it at its close, as its row names them after `/clear`.
+    func testATaskLetGoOfRemembersWhoHeldIt() async throws {
+        let desk = try await createdDesk()
+        for title in ["Opened", "Deferred", "Waits", "Taken over", "Reopened"] {
+            try await addTask(desk, title)
+        }
+        for number in 1...5 {
+            _ = try await desk.apply(
+                .agentStatus(number: number, by: agent, status: .working, slug: nil, expecting: nil))
+        }
+        let other = TrackerAgent(holder: "claude B", author: "session B")
+
+        _ = try await desk.apply(.setStatus(number: 1, status: .open, workflow: Self.noReleases))
+        _ = try await desk.apply(.setStatus(number: 2, status: .deferred, workflow: Self.noReleases))
+        _ = try await desk.apply(
+            .agentStatus(number: 3, by: agent, status: .waiting, slug: nil, expecting: nil, waits: [1]))
+        _ = try await desk.apply(
+            .agentStatus(number: 4, by: other, status: .working, slug: nil, expecting: agent.holder))
+        _ = try await desk.apply(.setStatus(number: 5, status: .done, workflow: Self.noReleases))
+        _ = try await desk.apply(.rekeyHolder(from: agent.holder, to: "claude C"))
+        let index = try await desk.apply(.reopen(number: 5))
+
+        XCTAssertEqual(index.item(1)?.heldBefore, ["claude C"])
+        XCTAssertEqual(index.item(2)?.heldBefore, ["claude C"])
+        XCTAssertEqual(index.item(3)?.heldBefore, ["claude C"])
+        XCTAssertEqual(index.item(4)?.session, other.holder)
+        XCTAssertEqual(index.item(4)?.heldBefore, ["claude C"])
+        let reopened = try XCTUnwrap(index.item(5))
+        XCTAssertNil(reopened.session)
+        XCTAssertNil(reopened.heldBy)
+        XCTAssertEqual(reopened.heldBefore, ["claude C"])
+        assertClean()
     }
 
     // MARK: Reopen and forget

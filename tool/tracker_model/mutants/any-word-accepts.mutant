@@ -1,0 +1,6 @@
+# Any entry of the owner's accepts, as before task 170: «годится» or a question lets a
+# session close the task or pass its gate. Task 170.
+in: Say
+property: AgentDoneOnlyOnOwnersWord
+-     /\ spoke' = [spoke EXCEPT ![t] = acc]
++     /\ spoke' = [spoke EXCEPT ![t] = TRUE]

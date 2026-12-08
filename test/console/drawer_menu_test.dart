@@ -56,7 +56,7 @@ void main() {
     byOwner: false,
   );
 
-  /// History on its tab, its filters under it, under a scope of the
+  /// History on its tab, its filters on its page, under a scope of the
   /// drawers' colours that starts from [chosen] and keeps what the menu
   /// chooses.
   Future<Map<DrawerKind, DrawerColour>> show(
@@ -90,15 +90,7 @@ void main() {
       onKeep: kept.add,
       read: (_) async => const <ConversationEntry>[],
       links: links,
-      child: Builder(
-        builder: (context) => Column(
-          children: [
-            const Expanded(child: HistoryUnder(child: SizedBox.expand())),
-            ?HistorySlot.maybeOf(context)!
-                .filters(ground: const Color(0xFF000000)),
-          ],
-        ),
-      ),
+      child: const HistoryUnder(child: SizedBox.expand()),
     );
     await tester.pumpWidget(
       MaterialApp(

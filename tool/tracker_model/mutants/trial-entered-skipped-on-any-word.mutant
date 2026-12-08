@@ -1,0 +1,7 @@
+# The desk passes over an optional stage the task entered on any accepting word, named or
+# not. Task 170. In the stages world the one such stage ahead of a gate is a full gate,
+# which the words must name anyway: only the trial on s2 tells the mutant apart.
+in: StageOK
+property: GateHeld
+-                    /\ j \in Optional /\ (BugBackSkip \/ j \notin entered[i] \/ j \in named[i])
++                    /\ j \in Optional

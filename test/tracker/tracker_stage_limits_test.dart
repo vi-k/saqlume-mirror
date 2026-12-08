@@ -361,6 +361,15 @@ void main() {
         reason: 'the line over the buttons says the counts',
       );
       expect(_key('tracker-card-stage-accept-stage'), findsNothing);
+      // The owner's word goes on too, and the window says it (task 170).
+      expect(
+        find.descendant(
+          of: _key('tracker-card-stage-continue-by-word'),
+          matching: find.text(words.trackerLimitContinueByWord),
+        ),
+        findsOneWidget,
+      );
+      expect(_key('tracker-card-stage-accept-by-word'), findsNothing);
 
       await tester.tap(_key('tracker-card-stage-stop'));
       await tester.pumpAndSettle();
@@ -405,6 +414,7 @@ void main() {
         ),
       );
       expect(_key('tracker-card-stage-stop'), findsNothing);
+      expect(_key('tracker-card-stage-continue-by-word'), findsOneWidget);
       await tester.tap(_key('tracker-card-stage-continue'));
       await tester.pumpAndSettle();
       expect(find.text(words.trackerLimitOneMore), findsOneWidget);
@@ -424,6 +434,7 @@ void main() {
         ),
       );
       expect(find.text(words.trackerLimitGoOn), findsOneWidget);
+      expect(_key('tracker-card-stage-continue-by-word'), findsOneWidget);
       await tester.tap(_key('tracker-card-stage-continue'));
       await tester.pumpAndSettle();
       expect(changes.single.toJson(), containsPair('action', 'one_more'));

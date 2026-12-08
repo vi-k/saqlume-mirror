@@ -80,6 +80,7 @@ void main() {
       _ref,
     );
     expect(actions.acceptStage, isTrue);
+    expect(actions.byWord, isTrue, reason: 'the owner may write it too');
     expect(actions.accept, isFalse);
     expect(actions.returnTo, ['requirements', 'design']);
     // The press carries what the row it is drawn from says.
@@ -97,6 +98,7 @@ void main() {
     );
     expect(actions.accept, isTrue);
     expect(actions.acceptStage, isFalse);
+    expect(actions.byWord, isFalse, reason: 'the hint is for «Accept stage»');
     expect(actions.returnTo, [
       'requirements',
       'design',
@@ -258,6 +260,7 @@ void main() {
       _ref,
     );
     expect(actions.acceptStage, isTrue);
+    expect(actions.byWord, isFalse, reason: 'an epic goes on by the press');
     expect(actions.accept, isFalse, reason: 'an epic has no acceptance');
     expect(actions.returnTo, ['plan', 'work', 'summary']);
     expect(actions.stage, 'summary');
@@ -295,6 +298,11 @@ void main() {
     final actions = trackerStageActions(_item(stage: 'old-design'), _ref);
     expect(actions.accept, isFalse);
     expect(actions.acceptStage, isTrue);
+    expect(
+      actions.byWord,
+      isFalse,
+      reason: 'the helper reads words at a gate of the cycle only',
+    );
     expect(actions.stage, 'old-design');
     expect(
       trackerStageActions(

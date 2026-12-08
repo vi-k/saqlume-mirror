@@ -17,7 +17,7 @@ import '../console/console_view.dart';
 import '../console/conversation_view.dart' show ConversationTasks;
 import '../console/drawer_colour.dart';
 import '../console/drawer_menu.dart';
-import '../console/session_words.dart' show HeldTask, HeldTasks;
+import '../console/session_words.dart' show ClosedTask, HeldTask, HeldTasks;
 import '../console/shell_terminal.dart';
 import '../console/shell_view.dart';
 import '../core/ipc/helper_client.dart';
@@ -54,7 +54,12 @@ import 'file_tabs_bar.dart';
 import 'history_drawer.dart';
 import 'image_file_view.dart';
 import 'quit_plaque.dart';
-import 'tracker_held_tabs.dart' show trackerPlaceOf;
+import 'tracker_held_tabs.dart'
+    show
+        TrackerClosedTask,
+        trackerHolderTabs,
+        trackerPlaceOf,
+        trackerTasksHeldBefore;
 import 'window_controller.dart';
 import 'window_layout.dart';
 
@@ -997,17 +1002,24 @@ class _CentrePagesState extends State<CentrePages> {
                                     _SessionTasks(tracker, cwd, _openItem),
                                   _ => null,
                                 },
-                                heldTasks: switch ((
-                                  widget.tracker,
-                                  _tabs.value[key]?.held,
-                                )) {
-                                  (final tracker?, final held?)
-                                      when key != null && held.isNotEmpty =>
+                                // The tasks it closed and let go of are its
+                                // too (task 182): one held none now has some.
+                                heldTasks: switch (widget.tracker) {
+                                  final tracker? when key != null =>
                                     _SessionHeld(
                                       tracker,
-                                      held,
+                                      _tabs.value[key]?.held ?? const [],
                                       AppLocalizations.of(context)!,
                                       (path) => _open(key, path),
+                                      key: key,
+                                      holds: (holder) =>
+                                          trackerHolderTabs(
+                                            holder,
+                                            controller.agentRows,
+                                            widget.conductor.shellTerminals,
+                                          )?.key ==
+                                          key,
+                                      onOpenItem: _openItem,
                                     ),
                                   _ => null,
                                 },
@@ -1879,14 +1891,63 @@ class _HeldFileState extends State<_HeldFile> {
 /// The tasks a session holds, its tabs pinned beside its console
 /// ([FileTabs.held]), for the summary over its conversation to name first
 /// ([trackerTabHeld]); [onOpen] opens one's tab. A tab whose list is not
-/// read yet is left out.
+/// read yet is left out. The tasks it held before, by the holders it
+/// [holds] (task 182): those it closed, named under them, whose press opens
+/// a task's tab as a `#12` of the page does ([onOpenItem]), and those it
+/// let go of; the folders of both after its own.
 final class _SessionHeld implements HeldTasks {
-  _SessionHeld(this.book, this.paths, this.words, this.onOpen);
+  _SessionHeld(
+    this.book,
+    this.paths,
+    this.words,
+    this.onOpen, {
+    required this.key,
+    required this.holds,
+    required this.onOpenItem,
+  });
 
   final TrackerBook book;
   final List<String> paths;
   final AppLocalizations words;
   final void Function(String path) onOpen;
+
+  /// The key of the session's tabs, as [holds] compares a holder's.
+  final String key;
+
+  /// Whether a holder is this session: one of its ids, as the tabs of the
+  /// tasks it holds are found ([trackerHolderTabs]).
+  final bool Function(String holder) holds;
+  final void Function(String project, int number) onOpenItem;
+
+  ({
+    List<TrackerClosedTask> closed,
+    List<({String project, TrackerItem item})> letGo,
+  })
+  get _before => trackerTasksHeldBefore(
+    lists: book.lists,
+    archive: book.archive,
+    holds: holds,
+  );
+
+  /// Named, each closed task's snapshot is asked for: a press on a file
+  /// its page names reads [folders] then, and finds the folder there.
+  @override
+  List<ClosedTask> get closed {
+    final closed = _before.closed;
+    for (final task in closed) {
+      if (task.row case final row?) book.archivedFolder(task.project, row);
+    }
+    return [
+      for (final task in closed)
+        (
+          number: task.number,
+          type: task.type,
+          done: task.done,
+          title: task.title,
+          open: () => onOpenItem(task.project, task.number),
+        ),
+    ];
+  }
 
   @override
   List<HeldTask> get tasks => [
@@ -1903,15 +1964,34 @@ final class _SessionHeld implements HeldTasks {
         ),
   ];
 
+  /// The folders of the tasks it holds, in their tabs' order; then of
+  /// those it let go of, by number, and of those it closed, the latest
+  /// closed first, each in its snapshot once the helper laid it out
+  /// ([TrackerBook.archivedFolder]: the first look asks for it). Each
+  /// folder once.
   @override
-  List<MdTaskFolder> get folders => [
-    for (final path in paths)
-      if ((trackerTabOf(path), trackerTabFiles(book, path)) case (
-        final tab?,
-        final files?,
-      ))
-        (number: tab.number, folder: files.folder),
-  ];
+  List<MdTaskFolder> get folders {
+    final seen = <String>{};
+    final before = _before;
+    return [
+      for (final path in paths)
+        if ((trackerTabOf(path), trackerTabFiles(book, path))
+            case (final tab?, final files?) when seen.add(files.folder))
+          (number: tab.number, folder: files.folder),
+      for (final (:project, :item) in before.letGo)
+        if ('$project/.tracker/${item.folder}' case final folder
+            when seen.add(folder))
+          (number: item.number, folder: folder),
+      for (final task in before.closed.reversed)
+        if ((task.folder ??
+                switch (task.row) {
+                  final row? => book.archivedFolder(task.project, row),
+                  null => null,
+                })
+            case final folder? when seen.add(folder))
+          (number: task.number, folder: folder),
+    ];
+  }
 
   /// Gives the task of [path] the kind after its [type], as its card's sign
   /// does; a refusal is said in the tracker's block.
@@ -1942,10 +2022,11 @@ final class _SessionHeld implements HeldTasks {
       other is _SessionHeld &&
       identical(other.book, book) &&
       listEquals(other.paths, paths) &&
-      other.words == words;
+      other.words == words &&
+      other.key == key;
 
   @override
-  int get hashCode => Object.hash(book, Object.hashAll(paths), words);
+  int get hashCode => Object.hash(book, Object.hashAll(paths), words, key);
 }
 
 /// The tasks of the tracker of a session's folder [cwd], for its

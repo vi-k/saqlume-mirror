@@ -291,6 +291,23 @@ fi
     );
   });
 
+  test('a run refuses while the models are paused, and runs with '
+      'MODEL_PAUSE_IGNORE', () async {
+    File('${root.path}/.git/models-paused')
+        .writeAsStringSync('the owner stopped them (epic 138)\n');
+    final result = await Process.run('bash', [
+      '$model/check.sh',
+      'fixed',
+    ], environment: base);
+    expect(result.exitCode, 4, reason: '${result.stdout}${result.stderr}');
+    expect(result.stdout, isEmpty, reason: 'no world ran');
+    expect(result.stderr, contains('model runs are paused'));
+    expect(result.stderr, contains('the owner stopped them (epic 138)'));
+    expect(await ran(['fixed'], environment: {'MODEL_PAUSE_IGNORE': '1'}), {
+      'fixed',
+    });
+  });
+
   test('a change runs again the worlds that read it, and only them', () async {
     final changes = <String, (void Function(), Set<String>)>{
       'its root module': (

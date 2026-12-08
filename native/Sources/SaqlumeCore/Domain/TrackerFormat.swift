@@ -114,6 +114,48 @@ struct TrackerDocument: Equatable, Sendable {
     /// none does.
     var session: String? { nonEmpty("session") }
 
+    /// The session that held the item when it closed, as `session` named
+    /// it (task 182): its Conversation lists the task among its own done
+    /// and dropped ones. None for an item closed with nobody holding it,
+    /// and for one closed before the key.
+    var heldBy: String? { nonEmpty("held_by") }
+
+    /// The sessions that held the item and let go of it, each once, in the
+    /// order they did (task 182): a Conversation reads a file named alone
+    /// in the folders of the tasks its session held before too.
+    var heldBefore: [String] { keys("held_before") }
+
+    /// Lets go of the holder: `session` goes, and the session it named
+    /// joins `held_before`.
+    mutating func letGoOfHolder() {
+        let holder = session
+        header.removeAll { $0.key == "session" }
+        if let holder { rememberHolder(holder) }
+    }
+
+    /// [holder] joins `held_before`, once; one with a comma in it, which
+    /// the list cannot keep, does not.
+    mutating func rememberHolder(_ holder: String) {
+        var list = heldBefore
+        guard !holder.contains(","), !list.contains(holder) else { return }
+        list.append(holder)
+        setKeys("held_before", list)
+    }
+
+    /// The item closes: `session` goes, and [holder], the session that held
+    /// it at the close, stays as `held_by`; none takes the key away.
+    mutating func closeHold(heldBy holder: String?) {
+        header.removeAll { $0.key == "session" || $0.key == "held_by" }
+        if let holder { set("held_by", holder) }
+    }
+
+    /// The item opens again: the session that held it at the close
+    /// ([holder], else `held_by`) joins `held_before`, and `held_by` goes.
+    mutating func reopenHold(heldBy holder: String? = nil) {
+        if let held = holder ?? heldBy { rememberHolder(held) }
+        header.removeAll { $0.key == "held_by" }
+    }
+
     /// The session of another project that added the task, as
     /// `<vendor> <session id>`; nil for a task made in its own project
     /// (task 93). Only that session puts files into it from there.
@@ -547,6 +589,14 @@ enum TrackerFormat {
 
     /// Whether an entry's time says its offset: one written since task 163.
     static func hasOffset(_ at: String) -> Bool { timeParts(at)?.offset != nil }
+
+    /// The moments an entry's time [at] may name: its second, or the whole
+    /// minute of one written without seconds (before task 164). Nil as for
+    /// [moment].
+    static func span(_ at: String, zone: TimeZone) -> Range<Date>? {
+        guard let parts = timeParts(at), let start = moment(at, zone: zone) else { return nil }
+        return start..<start.addingTimeInterval(parts.second == nil ? 60 : 1)
+    }
 
     /// The numbers of an entry's time, its seconds when it has them and its
     /// offset in seconds east of UTC when it has one; nil for another form

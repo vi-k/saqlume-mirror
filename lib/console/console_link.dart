@@ -737,6 +737,14 @@ final class ConsoleLinks {
   /// conversation says (`ConsoleJournal` of the host).
   void journal(String line) => _note(line);
 
+  /// The no of a press that has nothing to open after all: [line] in the
+  /// journal, as [journal] writes it, and the beep a path that names
+  /// nothing gives ([open]).
+  void refuse(String line) {
+    _note(line);
+    _beep();
+  }
+
   /// Whether [text], read from [folder], is a file's name, or the end of
   /// its path, without the folders before it, which names nothing there:
   /// what [search] looks for in the project [folder] is in. The owner on

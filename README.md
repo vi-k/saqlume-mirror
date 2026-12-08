@@ -254,12 +254,19 @@ current one in bold and those ahead dimmed. A task or epic waiting at a gate
 offers **Accept stage** in its card and its tab, which lets the session go on,
 and **Return ▾**, which sends it back to the current stage or an earlier one,
 in the tab with what you have typed in its comment field. A task's gate opens
-on your words too: say in the session's console or in the task's feed that you
-accept the stage, and the session quotes you and goes on. Name a gate ahead in
-the same words, as in "requirements accepted, skip the design", and the session
-passes over it too; the stage's name may be inflected, and its key will do too. On the last stage,
-**Accept** is your word that the work is done: the session cleans up after
-itself and closes the task. No session closes a task before its last stage; you
+on your words too, as the quiet line under **Accept stage** says: end a line
+of your last words in the session's console or in the task's feed with
+"accept", or the word of your language, «принимаю» in Russian, and the
+session goes on. Each line is read by itself, so the next line may say
+something else, "take #143" for another task. Saqlume reads the word itself,
+not the session: a question, "looks fine" or words after it on its line
+accept nothing. Before the word, write the changes
+you want first, as in "option A, accept"; after it, the stages ahead to skip,
+as in "accept, skip design": gates, or an optional stage the task went to by
+mistake. The stage's name may be inflected, and its key will do too. On the
+last stage, **Accept** is your word that the work is done, and so are your
+words with a line ending with "accept": the session cleans up after itself and closes the
+task. No session closes a task before its last stage; you
 may, at any stage, after a question. When you close, drop or return a task, its
 session hears what the workflow says to do then. A task made before the tracker
 had stages keeps the old rules until a session moves it onto a stage. The
@@ -279,8 +286,10 @@ the stage **One more round** (half an hour more with it where the stage has a
 time limit), **30 more minutes** when its time ran out, or counts it **Anew**.
 A notification tells you when a stage's time runs out. A session that sees it
 will not finish within the limits calls you itself, and **Continue** lets it go
-on. Telling the session to continue works as **Anew**, and **Return ▾** counts
-the stage anew too. The counts are shown after the current stage in the task's
+on. Ending a line of your last words in the task's feed or the session's
+console with «continue» (in Russian «продолжай» or «продолжи») works as **Anew**, as the
+quiet line under **Continue** says, and **Return ▾** counts the stage anew
+too. The counts are shown after the current stage in the task's
 tab and on its card, as round 2 of 3 · 40 min of 2 h.
 
 **Your own workflow.** **Tracker workflow** in Settings changes the workflow
@@ -511,20 +520,30 @@ each in sky blue: a task's kind sign, which a press turns to the next kind, its
 number and title, which a click opens the tab of, and on the right the pill of
 its state the panel's row has, in its colours; under the line, in sky blue too,
 its stages as its tab's heading shows them, the pointer on a stage skipped
-saying why. From the second answer on, `answers: 3` stands under them, and a
-click takes the Conversation to the first answer since your last message. The
-summary is there whenever the Conversation is shown, even before the session
-has said anything. At the end of a turn the agent may leave suggestions,
-messages you might send it next. Under the console they stand on the
-**Terminal** strip: a click sends one as it is, and a Command-click puts it
-into the console's prompt for you to finish. In the Conversation they stand
-under the agent's answer: a click sends one at once, after what you have
-written in the Conversation's prompt, and a Command-click puts it into that
-prompt. A draft the session left for you to finish (marked ✎ in the
-Conversation) a click only puts in. The earlier ones go grey there and take
-only a Command-click. An address or a path in a suggestion opens nothing: the
-click is the suggestion's. A session that keeps working is reminded to update
-its step.
+saying why. Under them, in one line that wraps, stand the tasks the session
+held when they closed, in the order they closed: `#89 ✓  #196 ✓  #118 ✗`, each
+number in its kind's colour, a green tick for done and a red cross for dropped;
+the pointer on one shows its title, and a click opens its tab. A task the
+session let go of and another closed is not among them. A file the Conversation
+names by its name alone is looked for in the folders of the tasks the session
+holds, then of those it let go of and those it closed; when several have it, a
+Command-click on it offers a menu of them. From the second answer on,
+`answers: 3` stands under them, and a click takes the Conversation to the first
+answer since your last message. The summary is there whenever the Conversation
+is shown, even before the session has said anything. At the end of a turn the
+agent may leave suggestions, messages you might send it next. Under the console
+they stand on the **Terminal** strip: a click sends one as it is, and a
+Command-click puts it into the console's prompt for you to finish. In the
+Conversation they stand under the agent's answer: a click sends one at once,
+after what you have written in the Conversation's prompt, and a Command-click
+puts it into that prompt. A draft the session left for you to finish (marked ✎
+in the Conversation) a click only puts in. The earlier ones go grey there and
+take only a Command-click, and one you chose goes grey in both places. When a
+turn ended on an error and the agent left no suggestions after it, the window
+offers its own, **★ continue** and **try again**, under the error in the
+Conversation and on the **Terminal** strip, and they work the same way. An
+address or a path in a suggestion opens nothing: the click is the suggestion's.
+A session that keeps working is reminded to update its step.
 
 To start a new Claude Code session, press **+** in the heading of the
 **Agents** block on the left, or ⌘N (**File → New Session…**), and pick a

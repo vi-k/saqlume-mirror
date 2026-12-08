@@ -27,8 +27,13 @@ bool agentAtWork(AgentSession session) => switch (session.state) {
 final chosenWays = ChosenWays();
 
 /// How History's prompt takes a way to go on: sent with what is written,
-/// or with `send` false put into it.
-typedef TakeWay = void Function(String text, {required bool send});
+/// or with `send` false put into it. The way is of the list `list` says, as
+/// [ChosenWays.of] keys them; of the session's latest with none.
+typedef TakeWay = void Function(
+  String text, {
+  required bool send,
+  Object? list,
+});
 
 /// How a console takes a prompt written in History's own field: sent as
 /// the owner's, true once it is on its way; `onDropped` is called once if
@@ -38,9 +43,23 @@ typedef TakePrompt = bool Function(
   required void Function() onDropped,
 });
 
+/// The key [ChosenWays] keeps the ways chosen of [list] by when it is
+/// spent, its ways chosen no longer shown: a list of a turn before, or the
+/// window's under an error before. Kept apart from the lists shown, a few
+/// ways chosen of spent lists with Command never push out those chosen of
+/// the list the owner answers now (the review of task 208, round 2).
+SpentWaysList spentWaysList(Object? list) => (spentWays: list);
+
+/// See [spentWaysList].
+typedef SpentWaysList = ({Object? spentWays});
+
 /// See [chosenWays].
 final class ChosenWays extends ChangeNotifier {
-  final _of = <String, ({DateTime? list, Set<String> ways})>{};
+  /// The ways chosen of each session's lists ([of]), by the lists' keys,
+  /// the one chosen of last last; of its spent ones ([spentWaysList]) in
+  /// [_ofSpent], apart.
+  final _of = <String, Map<Object?, Set<String>>>{};
+  final _ofSpent = <String, Map<Object?, Set<String>>>{};
   final _takes = <String, TakeWay>{};
   final _prompts = <String, TakePrompt>{};
 
@@ -55,12 +74,13 @@ final class ChosenWays extends ChangeNotifier {
   /// Whether History's prompt takes [session]'s ways.
   bool takes(String session) => _takes.containsKey(session);
 
-  /// Hands [way] to History's prompt of [session]; false with none to take
-  /// it.
-  bool press(String session, String way, {required bool send}) {
+  /// Hands [way] of the list [list] says ([of]) to History's prompt of
+  /// [session], of the session's latest list with none; false with none to
+  /// take it.
+  bool press(String session, String way, {required bool send, Object? list}) {
     final take = _takes[session];
     if (take == null) return false;
-    take(way, send: send);
+    take(way, send: send, list: list);
     return true;
   }
 
@@ -86,22 +106,38 @@ final class ChosenWays extends ChangeNotifier {
   }) => _prompts[session]?.call(text, onDropped: onDropped) ?? false;
 
   /// The ways chosen of [session]'s list given at [list]
-  /// (`SessionSummary.suggestionsAt`), a new set each time one is chosen.
-  /// A later list starts with none chosen, the same way in it too: «не надо
-  /// в новом списке отмечать серым то, что нажималось ранее, а не сейчас.
-  /// если вернула мне ту же подсказку, значит так надо» (the owner,
-  /// 2026-11-29).
-  Set<String> of(String session, {DateTime? list}) => switch (_of[session]) {
-    (list: final at, :final ways) when at == list => ways,
-    _ => const {},
-  };
+  /// (`SessionSummary.suggestionsAt`), or of the window's own under an
+  /// error, keyed by that error (`windowWaysList`), a new set each time one
+  /// is chosen. A later list starts with none chosen, the same way in it
+  /// too: «не надо в новом списке отмечать серым то, что нажималось ранее,
+  /// а не сейчас. если вернула мне ту же подсказку, значит так надо» (the
+  /// owner, 2026-11-29).
+  ///
+  /// The lists chosen of last are kept, [_listsKept] of them, and as many
+  /// spent ones ([spentWaysList]) apart: a way chosen of the session's list
+  /// leaves those chosen under an error chosen, and the other way round.
+  Set<String> of(String session, {Object? list}) =>
+      _keptOf(list)[session]?[list] ?? const {};
+
+  /// Where the ways chosen of [list] are kept: a spent list's apart.
+  Map<String, Map<Object?, Set<String>>> _keptOf(Object? list) =>
+      list is SpentWaysList ? _ofSpent : _of;
+
+  /// How many lists of a session's [of] keeps the chosen ways of.
+  static const _listsKept = 4;
 
   /// Says [way] of [session]'s list given at [list] was pressed, in
   /// History, in the summary or on a strip.
-  void choose(String session, String way, {DateTime? list}) {
+  void choose(String session, String way, {Object? list}) {
+    final lists = _keptOf(list).putIfAbsent(session, () => {});
     final chosen = of(session, list: list);
-    if (!chosen.contains(way.trim()) || _of[session]?.list != list) {
-      _of[session] = (list: list, ways: {...chosen, way.trim()});
+    // Chosen last, kept last.
+    lists.remove(list);
+    lists[list] = chosen.contains(way.trim())
+        ? chosen
+        : {...chosen, way.trim()};
+    while (lists.length > _listsKept) {
+      lists.remove(lists.keys.first);
     }
     notifyListeners();
   }

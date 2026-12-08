@@ -374,13 +374,19 @@ final class _ConsoleViewState extends State<ConsoleView> {
 
   /// One of the session's suggestions on the strip, sent as a task from To
   /// Do is, or with [send] false put into its prompt for the owner to
-  /// finish, «чтобы дописал» (2026-11-12). The keys go to the console
+  /// finish, «чтобы дописал» (2026-11-12). Chosen of the list [list] says,
+  /// the window's own under an error ([AgentFrame.onSuggestion]), of the
+  /// session's latest with none. The keys go to the console
   /// either way. Ways pressed before the console took the one before join
   /// it ([ConsoleSession.type]'s `after`): the owner gathers a few into one
   /// message.
-  void _suggest(String text, {required bool send}) {
+  void _suggest(String text, {required bool send, Object? list}) {
     if (widget.session case final session?) {
-      chosenWays.choose(session.id, text, list: session.summary?.suggestionsAt);
+      chosenWays.choose(
+        session.id,
+        text,
+        list: list ?? session.summary?.suggestionsAt,
+      );
     }
     widget.console.type(text, send: send, after: true);
     _consoleFocus.requestFocus();

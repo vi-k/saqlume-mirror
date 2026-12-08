@@ -19,8 +19,9 @@ extension LiveHelperDaemon {
     ///
     /// Words naming no task are said to the one task on review the session
     /// may close, across every project ([addressee]), and to none when
-    /// there are more: decided once, before any feed is written, so one
-    /// prompt is said to the same task in every feed.
+    /// there are more; a «продолжай» by its form to the one task stopped at
+    /// a stage's limit, when there is one. Decided once, before any feed is
+    /// written, so one prompt is said to the same task in every feed.
     ///
     /// Every prompt of every session comes here, so the desks the helper
     /// has are asked first, from the index they keep (the desk checks the
@@ -44,7 +45,16 @@ extension LiveHelperDaemon {
             held = await Self.feeds(of: desk, heldBy: holder, words: words).map { (desk, $0) }
         }
         let named = TrackerDesk.ownersNamedTasks(in: words)
-        let addressee = named.isEmpty ? await addressee(of: holder, in: held.map(\.desk)) : nil
+        // Only the lines naming no task choose their addressee: a
+        // «#143 продолжай» is no «продолжай» to it (the codex review of
+        // task 170, round 4).
+        let continuing = TrackerAcceptance.continues(
+            TrackerDesk.unnamedLines(words), language: trackerLanguage()())
+        // Each line is said by itself (task 170): a line naming no task
+        // goes to the addressee, though another names one.
+        let addressee =
+            TrackerDesk.everyLineNamesATask(words)
+            ? nil : await addressee(of: holder, in: held.map(\.desk), continuing: continuing)
         for (desk, number) in held {
             do {
                 let (index, revision) = try await desk.applying(
@@ -82,23 +92,30 @@ extension LiveHelperDaemon {
     /// The one task on review, of the [desks] that have the session's items,
     /// that [holder] may close: one it holds, or one of an epic it leads
     /// that no other live session holds. Nil when there are none or more.
+    /// Words [continuing], a «продолжай» by its form, go to the one such
+    /// task on review or at work stopped at a stage's limit, whose
+    /// «продолжай» the desk reads, when there are any (task 170, the codex
+    /// review, rounds 2 and 3): other words keep to the task on review, a
+    /// stop of another task taking nothing from it.
     private func addressee(
-        of holder: String, in desks: [TrackerDesk]
+        of holder: String, in desks: [TrackerDesk], continuing: Bool
     ) async -> (desk: TrackerDesk, number: Int)? {
         var found: [(desk: TrackerDesk, number: Int)] = []
+        var stopped: [(desk: TrackerDesk, number: Int)] = []
         var seen: Set<ObjectIdentifier> = []
         for desk in desks where seen.insert(ObjectIdentifier(desk)).inserted {
             let items = await desk.index().items.filter { $0.closed == nil }
             let led = Set(items.filter { $0.isEpic && $0.session == holder }.map(\.number))
-            for item in items where !item.isEpic && item.status == .review {
+            for item in items where !item.isEpic && (item.status == .review || item.status == .working) {
                 let mine = item.session == holder
                 let others = item.session.flatMap(Self.trackerHolder).map { trackerLive($0) } ?? false
-                if mine || ((item.epic.map(led.contains) ?? false) && !others) {
-                    found.append((desk, item.number))
-                }
+                guard mine || ((item.epic.map(led.contains) ?? false) && !others) else { continue }
+                if item.status == .review { found.append((desk, item.number)) }
+                if item.limits?.over != nil { stopped.append((desk, item.number)) }
             }
         }
-        return found.count == 1 ? found[0] : nil
+        let pool = continuing && !stopped.isEmpty ? stopped : found
+        return pool.count == 1 ? pool[0] : nil
     }
 
     /// Tells the live session holding [task], when it is not the one the
@@ -134,13 +151,16 @@ extension LiveHelperDaemon {
     /// «#45 принимаю» is no word on #48, which the session holds as well,
     /// and «#5 принимаю» on a task of its epic, whoever holds it, is a word
     /// on none of the others (task 63). Words that name none of them go
-    /// into all of them.
+    /// into all of them, and so do words with a line naming no task
+    /// (task 170).
     static func feeds(of desk: TrackerDesk, heldBy holder: String, words: String) async -> [Int] {
         let items = await desk.index().items.filter { $0.closed == nil }
         let held = items.filter { $0.session == holder }
         let led = Set(held.filter(\.isEpic).map(\.number))
         let mentioned = TrackerDesk.namedTasks(in: words)
-        let named = items.contains { item in
+        // A line naming no task beside them goes to the addressee, whose
+        // feed has to have it (task 170, the codex review, round 4).
+        let named = TrackerDesk.everyLineNamesATask(words) && items.contains { item in
             !item.isEpic && mentioned.contains(item.number)
                 && (item.session == holder || (item.epic.map(led.contains) ?? false))
         }

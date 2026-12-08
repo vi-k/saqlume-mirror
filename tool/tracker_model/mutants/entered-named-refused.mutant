@@ -1,0 +1,7 @@
+# The desk refuses to pass over an optional stage the task entered before though the
+# owner's words name it: a step taken by mistake (task 168) holds the task for good.
+# Task 170.
+in: StageOK
+property: RightCallsGoThrough
+-                    /\ j \in Optional /\ (BugBackSkip \/ j \notin entered[i] \/ j \in named[i])
++                    /\ j \in Optional /\ (BugBackSkip \/ j \notin entered[i])

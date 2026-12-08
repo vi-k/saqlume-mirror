@@ -230,13 +230,17 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
   }
 
   /// A way to go on pressed on History's page: into the field after what
-  /// is written, and, [send], sent with it. Chosen, as a console marks one
-  /// it takes.
-  void _take(String text, {required bool send}) {
+  /// is written, and, [send], sent with it. Chosen of its [list], the
+  /// session's latest with none, as a console marks one it takes.
+  void _take(String text, {required bool send, Object? list}) {
     final session = widget.session;
     final way = text.trim();
     if (way.isEmpty) return;
-    chosenWays.choose(session.id, way, list: session.summary?.suggestionsAt);
+    chosenWays.choose(
+      session.id,
+      way,
+      list: list ?? session.summary?.suggestionsAt,
+    );
     final written = _text.text.trimRight();
     final joined = written.trim().isEmpty ? way : '$written\n$way';
     _put(

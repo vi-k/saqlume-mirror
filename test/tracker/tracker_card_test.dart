@@ -710,6 +710,11 @@ void main() {
       expect(find.text(' · Plan'), findsOneWidget);
       expect(find.text(ru.trackerStageAcceptStage), findsOneWidget);
       expect(ru.trackerStageAcceptStage, 'Принять этап');
+      expect(
+        _key('tracker-card-stage-accept-by-word'),
+        findsNothing,
+        reason: 'an epic goes on by the press only',
+      );
       expect(ru.trackerStageAccept, 'Принять');
       expect(ru.trackerStageReturn, 'Вернуть ▾');
       await tester.tap(_key('tracker-card-stage-accept-stage'));
@@ -811,6 +816,16 @@ void main() {
       ]) {
         expect(taskWords, isNot(contains(word)), reason: key);
       }
+      // A task at its gate: a quiet line says the owner's word accepts it
+      // too (task 170).
+      expect(
+        find.descendant(
+          of: _key('tracker-card-stage-accept-by-word'),
+          matching: find.text(words.trackerStageAcceptByWord),
+        ),
+        findsOneWidget,
+      );
+      expect(words.trackerStageAcceptByWord, 'or write “accept”');
       // The «Return ▾» menu goes along: its items are built under its button.
       await tester.tap(_key('tracker-card-stage-return'));
       await tester.pumpAndSettle();

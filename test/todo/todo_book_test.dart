@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saqlume/project/folder_watcher.dart';
 import 'package:saqlume/todo/todo_book.dart';
 
 /// Directory watching on macOS is FSEvents and comes late, so the cases wait
@@ -51,8 +52,9 @@ void main() {
   TodoBook newBook({
     Duration settle = Duration.zero,
     Duration rewatch = const Duration(seconds: 2),
+    FolderWatcher? watcher,
   }) {
-    final book = TodoBook(settle: settle, rewatch: rewatch);
+    final book = TodoBook(settle: settle, rewatch: rewatch, watcher: watcher);
     books.add(book);
     return book;
   }
@@ -338,6 +340,45 @@ void main() {
     expect((await loaded(newBook().open(bad))).state, isA<TodoNotUtf8>());
   }, timeout: _wait);
 
+  group('as if macOS lost every event of the folder (task 210)', () {
+    /// A watcher that hears no event of the system's: its backstop alone
+    /// tells what changed.
+    FolderWatcher blind() => FolderWatcher(
+      events: false,
+      every: const Duration(milliseconds: 100),
+      treeEvery: const Duration(milliseconds: 100),
+    );
+
+    test('an outside change is read when nothing is pending', () async {
+      final doc = await loaded(newBook(watcher: blind()).open(path));
+      File(path).writeAsStringSync('- [ ] c\n');
+      await settleWatch(() => doc.text == '- [ ] c\n');
+      expect(doc.state, isA<TodoReady>());
+    }, timeout: _wait);
+
+    test('a deleted file is missing until it comes back', () async {
+      final doc = await loaded(newBook(watcher: blind()).open(path));
+      File(path).deleteSync();
+      await settleWatch(() => doc.state is TodoMissing);
+      File(path).writeAsStringSync('- [ ] a\n');
+      await settleWatch(() => doc.state is TodoReady);
+      expect(doc.text, '- [ ] a\n');
+    }, timeout: _wait);
+
+    test('a folder deleted and made again is watched again', () async {
+      final inner = Directory('$dir/inner')..createSync();
+      final file = '${inner.path}/TODO.md';
+      File(file).writeAsStringSync('- [ ] a\n');
+      final doc = await loaded(newBook(watcher: blind()).open(file));
+      inner.deleteSync(recursive: true);
+      await settleWatch(() => doc.state is TodoMissing);
+      inner.createSync();
+      File(file).writeAsStringSync('- [ ] b\n');
+      await settleWatch(() => doc.text == '- [ ] b\n');
+      expect(doc.state, isA<TodoReady>());
+    }, timeout: _wait);
+  });
+
   test('a deleted file is missing until it comes back', () async {
     final doc = await loaded(newBook().open(path));
     File(path).deleteSync();
@@ -454,6 +495,133 @@ void main() {
     },
     timeout: _wait,
   );
+
+  test('an edit waiting on a folder made again before the backstop looked goes '
+      'to it (task 210, review round 1)', () async {
+    final folder = Directory('$dir/project')..createSync();
+    final file = File('${folder.path}/TODO.md')..writeAsStringSync('- [ ] a\n');
+    // Hears no event of the system's, as if macOS lost them, and looks
+    // only once the case has made the folder again.
+    final watcher = FolderWatcher(
+      events: false,
+      every: const Duration(seconds: 2),
+    );
+    final book = newBook(
+      settle: const Duration(hours: 1),
+      rewatch: const Duration(hours: 1),
+      watcher: watcher,
+    );
+    final doc = await loaded(book.open(file.path));
+    doc.edit('- [ ] mine\n');
+
+    folder.deleteSync(recursive: true);
+    await doc.flush();
+    expect(doc.state, isA<TodoMissing>());
+    folder.createSync();
+
+    await settleWatch(
+      () => file.existsSync() && file.readAsStringSync() == '- [ ] mine\n',
+    );
+    await settleWatch(() => doc.state is TodoReady);
+  }, timeout: _wait);
+
+  test('an edit waiting on a folder whose event of coming back is lost goes to '
+      'it (task 210, review round 2)', () async {
+    final folder = Directory('$dir/project')..createSync();
+    final file = File('${folder.path}/TODO.md')..writeAsStringSync('- [ ] a\n');
+    // Hears only the events the case gives it, and looks only at first.
+    final watcher = FolderWatcher(
+      events: false,
+      every: const Duration(hours: 1),
+    );
+    final book = newBook(
+      settle: const Duration(hours: 1),
+      rewatch: const Duration(milliseconds: 100),
+      watcher: watcher,
+    );
+    final doc = await loaded(book.open(file.path));
+    doc.edit('- [ ] mine\n');
+
+    folder.deleteSync(recursive: true);
+    await doc.flush();
+    expect(doc.state, isA<TodoMissing>());
+    // The file's going told while the folder is still gone, and its
+    // coming back never.
+    await watcher.hear(folder.path, file.path);
+    await pumpEventQueue();
+    folder.createSync();
+
+    await settleWatch(
+      () => file.existsSync() && file.readAsStringSync() == '- [ ] mine\n',
+    );
+    await settleWatch(() => doc.state is TodoReady);
+  }, timeout: _wait);
+
+  test('an edit the file came back with waits for no folder: the next edit '
+      'waits its settle (task 210, review round 2)', () async {
+    final folder = Directory('$dir/project')..createSync();
+    final file = File('${folder.path}/TODO.md')..writeAsStringSync('- [ ] a\n');
+    final watcher = FolderWatcher(
+      events: false,
+      every: const Duration(hours: 1),
+    );
+    final book = newBook(
+      settle: const Duration(hours: 1),
+      rewatch: const Duration(hours: 1),
+      watcher: watcher,
+    );
+    final doc = await loaded(book.open(file.path));
+    doc.edit('- [ ] mine\n');
+    folder.deleteSync(recursive: true);
+    await doc.flush();
+    expect(doc.state, isA<TodoMissing>());
+
+    // The file comes back with the edit itself.
+    folder.createSync();
+    file.writeAsStringSync('- [ ] mine\n');
+    await watcher.hear(folder.path, file.path);
+    await settleWatch(() => doc.state is TodoReady);
+
+    doc.edit('- [ ] next\n');
+    await watcher.hear(folder.path, file.path);
+    await pumpEventQueue(times: 50);
+    expect(file.readAsStringSync(), '- [ ] mine\n');
+  }, timeout: _wait);
+
+  test('an edit waiting on the folder a link leads to tries no write until it '
+      'is back (task 210, review round 3)', () async {
+    final folder = Directory('$dir/project')..createSync();
+    final away = Directory('$dir/away')..createSync();
+    File('${away.path}/TODO.md').writeAsStringSync('- [ ] a\n');
+    final file = '${folder.path}/TODO.md';
+    Link(file).createSync('${away.path}/TODO.md');
+    final watcher = FolderWatcher(
+      events: false,
+      every: const Duration(hours: 1),
+    );
+    final book = newBook(
+      settle: const Duration(hours: 1),
+      rewatch: const Duration(milliseconds: 50),
+      watcher: watcher,
+    );
+    final doc = await loaded(book.open(file));
+    doc.edit('- [ ] mine\n');
+
+    away.deleteSync(recursive: true);
+    await doc.flush();
+    expect(doc.state, isA<TodoMissing>());
+    final states = <Type>[];
+    doc.addListener(() => states.add(doc.state.runtimeType));
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(states, isEmpty, reason: 'no try at a folder that is not there');
+
+    away.createSync();
+    await settleWatch(
+      () =>
+          File('${away.path}/TODO.md').existsSync() &&
+          File('${away.path}/TODO.md').readAsStringSync() == '- [ ] mine\n',
+    );
+  }, timeout: _wait);
 
   test('a file deleted under an unsaved edit is written again', () async {
     final doc = await loaded(

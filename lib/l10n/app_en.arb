@@ -4360,17 +4360,13 @@
   "@sessionWordsAnswers": {
     "description": "Label of the top line of the field under an agent's console: a box for each thing the agent said at the end of a turn since the owner's latest message, shown from the second one on. A colon follows it."
   },
-  "sessionWordsSuggestions": "Next",
-  "@sessionWordsSuggestions": {
-    "description": "Label of the bottom line of the field under an agent's console: a box for each message the agent suggests the owner might send it next. A click sends the message to the agent, a Command-click only puts it into the agent's prompt, on a line of its own. A colon follows it."
-  },
   "sessionWordsSuggestionTip": "Click to send; ⌘-click to put into the prompt on a line of its own: gather several and send them at once",
   "@sessionWordsSuggestionTip": {
-    "description": "Tooltip of a box on the Next line of the field under an agent's console."
+    "description": "Tooltip of a way to go on on the Terminal strip under an agent's console: a message the agent, or the window after an error, suggests the owner might send next."
   },
   "sessionWordsDraftSuggestionTip": "Click to put into the prompt and correct: the agent asks you to edit it before sending",
   "@sessionWordsDraftSuggestionTip": {
-    "description": "Tooltip of a box on the Next line that the agent marked as needing the owner's correction; a click never sends it."
+    "description": "Tooltip of a way to go on on the Terminal strip that the agent marked as needing the owner's correction; a click never sends it."
   },
   "sessionWordsAnswerCount": "answers: {count}",
   "@sessionWordsAnswerCount": {
@@ -7609,6 +7605,14 @@
   "@conversationPromptLost": {
     "description": "In place of the time of a prompt the window sent a session, on its conversation's page, when the session's hook never brought it though the agent has been quiet for half a minute."
   },
+  "conversationFailureGoOn": "continue",
+  "@conversationFailureGoOn": {
+    "description": "A way to go on the window offers under an error that ended a session's turn on its conversation's page, when the agent offered none after it: sent to the session as the owner's prompt when clicked, so it is the word the owner would type to the agent to go on where it stopped. Recommended, with a star before it. Lower case, as a prompt typed."
+  },
+  "conversationFailureAgain": "try again",
+  "@conversationFailureAgain": {
+    "description": "The second way to go on the window offers under an error that ended a session's turn (see conversationFailureGoOn): sent to the session as the owner's prompt, asking the agent to do again what failed. Lower case, as a prompt typed."
+  },
   "historyFilterAll": "All",
   "@historyFilterAll": {
     "description": "The History drawer's filter that shows the whole conversation: a tab beside its handle and an item of its menu."
@@ -8102,6 +8106,14 @@
   "trackerStageAcceptStage": "Accept stage",
   "@trackerStageAcceptStage": {
     "description": "A button of a tracker task's or epic's hover card and of its tab: the owner accepts the stage the item waits at, and its session goes on to the next stage."
+  },
+  "trackerStageAcceptByWord": "or write “accept”",
+  "@trackerStageAcceptByWord": {
+    "description": "A quiet line under «Accept stage» of a tracker task waiting at a gate: the owner's words accept the stage too when a line of them ends with this word (task 170). The word in the quotes is the one the helper reads for this language (TrackerAcceptance in the helper); a test holds the two the same."
+  },
+  "trackerLimitContinueByWord": "or write “continue”",
+  "@trackerLimitContinueByWord": {
+    "description": "A quiet line under «Continue» of a tracker task stopped at a stage's limit: the owner's words go on too when a line of them ends with this word (tasks 72 and 170). The word in the quotes is the first the helper reads for this language (TrackerAcceptance in the helper); a test holds the two the same."
   },
   "trackerStageReturn": "Return ▾",
   "@trackerStageReturn": {

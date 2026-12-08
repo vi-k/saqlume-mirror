@@ -10,6 +10,18 @@ and this project uses
 
 ### Added
 
+- **The tasks a session finished, in its Conversation.** Under the tasks a
+  session holds, the summary over its Conversation now names the ones it
+  held when they closed, in short and in the order they closed:
+  `#89 ✓  #196 ✓  #118 ✗`, each number in its kind's colour, a green tick for
+  done and a red cross for dropped. Hover one for its title, click it to open its
+  tab. A task the session let go of and another closed is not among them. A
+  file the Conversation names by its name alone is now found in the folders
+  of the tasks the session let go of and of those it closed too, after the
+  tasks it holds now; the menu to choose among several offers them all. The
+  tracker remembers who held a task when it closed and who held it before, and
+  after `/clear` the session's new id takes both over.
+
 - **Limits of a stage.** A stage of the tracker's workflow may limit its
   rounds and its time (`rounds: 3`, `limit: 2h`; the standard Review has
   both), and the app keeps the count, not the session. A round past the limit
@@ -269,6 +281,22 @@ and this project uses
 
 ### Changed
 
+- **Your word «принимаю» moves a task on, and only it.** A task waiting at a
+  gate goes on, and one on its last stage closes, on your words only when
+  a line of your last entry about it ends with the accepting word, each line
+  read by itself, so the next may speak of another task: «принимаю» in your
+  language, Russian typed in Latin letters too («prinimayu»), or «accept» in
+  any. Before it you may write changes for the
+  session to make first, «вариант А, принимаю»; after it, a skip of stages
+  ahead, «принимаю, пропусти проектирование». A question, «годится», or a
+  later entry of yours is no acceptance: the session waits. The tracker
+  reads this itself, not the session, so a session can no longer take a
+  note of yours for an acceptance. Under **Accept stage** a quiet line
+  says so. The words may also skip an optional stage the task already went
+  to by mistake. A task stopped at a stage's limit goes on the same way:
+  a line of your last entry in its feed ends with «продолжай» or «продолжи»
+  («prodolzhay»), or «continue», and a quiet line under **Continue** says
+  so.
 - **A feed's time says its zone and its seconds.** Each new entry of a
   tracker task's or epic's feed is headed with its time, its seconds and the
   offset from UTC of the Mac that wrote it: `## 2026-12-07 10:26:53 +05:00 ·
@@ -426,6 +454,15 @@ and this project uses
 
 ### Fixed
 
+- **A change made outside reaches the app when macOS loses its event.**
+  Under load macOS drops some of the events it tells of changes in a
+  folder, and says nothing of it: a task file an agent wrote, a Markdown
+  file open in a tab, the tracker's files or a project's tree could stay as
+  they were until something else changed. The app now also looks at the
+  files it watches every few seconds — at their times and sizes, not their
+  text — and takes in what changed. A project's whole tree is looked at
+  less often, and the bigger the tree the rarer, so that the looks take at
+  most a hundredth of a core.
 - **A task edited in an editor shows in its open tab.** An edit of a task's
   request or of an entry made in an editor, which changed neither its title
   nor its count of entries, did not reach the tab open on it until something

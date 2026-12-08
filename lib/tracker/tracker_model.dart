@@ -299,6 +299,8 @@ final class TrackerItem {
     this.offers = const [],
     this.stamp = '',
     this.limits,
+    this.heldBy,
+    this.heldBefore = const [],
   });
 
   factory TrackerItem.fromJson(Map<String, Object?> json) => TrackerItem(
@@ -356,6 +358,9 @@ final class TrackerItem {
     // every revision, as it did then.
     stamp: json['stamp'] as String? ?? '',
     limits: TrackerItemLimits.fromJson(json['limits']),
+    // None from a helper from before task 182.
+    heldBy: json['held_by'] as String?,
+    heldBefore: _keys(json['held_before']),
   );
 
   /// The stage keys of a list the helper wrote, none when it wrote none.
@@ -478,6 +483,16 @@ final class TrackerItem {
   /// A task's counts on the stage with limits it stands on or stopped at
   /// (task 72); none without them.
   final TrackerItemLimits? limits;
+
+  /// The holder a closed item had when it closed, `claude <id>` or
+  /// `codex <thread>` as [session] names one; null for one closed with
+  /// nobody holding it (task 182).
+  final String? heldBy;
+
+  /// The holders that held the item and let go of it, each once, in the
+  /// order they did (task 182): a Conversation reads a file named alone in
+  /// their folders after its own tasks' ones.
+  final List<String> heldBefore;
 
   /// Whether the task waits for the owner's answer to a stop at a stage's
   /// limit (task 72): on review, or at work with its time run out.
@@ -1344,6 +1359,7 @@ final class TrackerArchiveRow {
     this.stage,
     this.entered = const [],
     this.skipped = const [],
+    this.heldBy,
   });
 
   factory TrackerArchiveRow.fromJson(Map<String, Object?> json) {
@@ -1379,6 +1395,9 @@ final class TrackerArchiveRow {
       stage: json['stage'] as String?,
       entered: TrackerItem._keys(json['entered']),
       skipped: TrackerItem._keys(json['skipped']),
+      // None from a helper from before task 182, and in a row closed with
+      // nobody holding it.
+      heldBy: json['held_by'] as String?,
     );
   }
 
@@ -1425,6 +1444,12 @@ final class TrackerArchiveRow {
   final String? stage;
   final List<String> entered;
   final List<String> skipped;
+
+  /// The holder it had when it closed, `claude <id>` or `codex <thread>`,
+  /// handed on with `/clear` as a live holder is; null for one closed with
+  /// nobody holding it and for a row from before task 182. Its session's
+  /// Conversation lists it among its done and dropped tasks.
+  final String? heldBy;
 
   /// The row as an item of a list, for a view that shows an item: its
   /// folder is [path]; no feed was read, and it has no holder.

@@ -462,9 +462,9 @@ extension LiveHelperDaemon {
         let addressed = feed.addressed
         return feed.entries.enumerated().filter { place, entry in
             guard entry.author == "owner" else { return true }
-            let named = TrackerDesk.ownersNamedTasks(in: entry.text)
-            if !named.isEmpty { return named.contains(number) }
-            return (addressed[place] ?? number) == number
+            // Line by line (task 170): a line naming no task is said to
+            // the entry's addressee, though another names one.
+            return TrackerDesk.saidTo(entry.text, addressee: addressed[place] ?? number).contains(number)
         }.map(\.element)
     }
 
@@ -475,11 +475,12 @@ extension LiveHelperDaemon {
         let lead = epic.addressed
         var words: [Int: [TrackerEntry]] = [:]
         for (place, entry) in epic.entries.enumerated() where entry.author == "owner" {
-            let named = TrackerDesk.ownersNamedTasks(in: entry.text)
             // `addressed` 0 names no task: such words are kept for none
-            // (codex review of task 165, round 5, finding 7).
-            let to = named.isEmpty ? (lead[place].map { [$0] } ?? []) : Array(Set(named))
-            for task in to where task > 0 { words[task, default: []].append(entry) }
+            // (codex review of task 165, round 5, finding 7). Line by line
+            // (task 170): the tasks the lines name, and the addressee of
+            // those naming none.
+            let to = TrackerDesk.saidTo(entry.text, addressee: lead[place])
+            for task in to.sorted() where task > 0 { words[task, default: []].append(entry) }
         }
         return words
     }

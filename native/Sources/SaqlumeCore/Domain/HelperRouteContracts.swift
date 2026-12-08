@@ -559,16 +559,17 @@ enum HelperRouteRequest: Equatable, Sendable {
     case takeTask(TrackerTarget, slug: String?)
     /// A session sets a task working, review or open, an epic it leads working
     /// or open; the owner's statuses are refused by the desk. `quote`, with
-    /// done, is the owner's words the session closes the task on, with
-    /// waiting on a task on review the owner's words it waits on. `waits`,
+    /// waiting on a task on review, is the owner's words it waits on; done
+    /// goes on the owner's words the tracker reads itself (task 170). `waits`,
     /// with waiting alone, is the tasks the task waits on (task 135).
     case setTask(
         TrackerTarget, status: TrackerStatus, quote: String? = nil, waits: [Int] = [],
         reason: String? = nil)
     /// A session moves a task or an epic it holds (or a task of the epic it
     /// leads) onto stage `stage` of its workflow; the optional stages passed
-    /// over are skipped for the reason `skip`.
-    case setStage(TrackerTarget, stage: String, skip: String?, quote: String? = nil)
+    /// over are skipped for the reason `skip`. The owner's words that pass
+    /// a gate or go on past a stop the tracker reads itself (task 170).
+    case setStage(TrackerTarget, stage: String, skip: String?)
     /// A session adds a task, last in `epic` or at the top level. With
     /// `project`, a path of another project's folder, the task goes into
     /// that project's tracker, deferred (task 93). `quote`, with deferred or

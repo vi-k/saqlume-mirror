@@ -47,6 +47,12 @@ struct TrackerArchiveRow: Equatable, Sendable {
     var stage: String? = nil
     var entered: [String] = []
     var skipped: [String] = []
+    /// The session that held the item when it closed, as the header's
+    /// `session` named it (task 182): its Conversation lists the task among
+    /// its own. Nil for one closed with nobody holding it, and for a row
+    /// from before the key. `/clear` hands it on as it does a live holder
+    /// (`rekeyHolder`).
+    var heldBy: String? = nil
 }
 
 /// The archive index: rows by number, read and written as JSON lines with
@@ -139,6 +145,9 @@ struct TrackerArchive: Equatable, Sendable {
         // refused the whole index, and the helper restored an older one,
         // losing the rows archived since.
         if let filled = parseNewKeys(object, into: row) { row = filled }
+        // Task 182's key: one of another shape reads as none, the row as it
+        // was before the key.
+        if let held = object["held_by"] as? String, !held.isEmpty { row.heldBy = held }
         return row
     }
 
@@ -243,6 +252,7 @@ struct TrackerArchive: Equatable, Sendable {
             if let stage = row.stage { text += ",\"stage\":\(Self.quoted(stage))" }
             if !row.entered.isEmpty { text += ",\"entered\":\(Self.list(row.entered))" }
             if !row.skipped.isEmpty { text += ",\"skipped\":\(Self.list(row.skipped))" }
+            if let held = row.heldBy { text += ",\"held_by\":\(Self.quoted(held))" }
             text += "}\n"
         }
         return Data(text.utf8)
@@ -281,6 +291,20 @@ struct TrackerArchive: Equatable, Sendable {
                 guard row.number == number else { return row }
                 var changed = row
                 changed.release = release
+                return changed
+            })
+    }
+
+    /// The rows held by [from] when they closed held by [to] instead, as
+    /// `/clear` hands a holder on (`TrackerDesk.rekeyHolder`, task 182); nil
+    /// when none was.
+    func handingHolder(from: String, to: String) -> TrackerArchive? {
+        guard rows.contains(where: { $0.heldBy == from }) else { return nil }
+        return TrackerArchive(
+            rows: rows.map { row in
+                guard row.heldBy == from else { return row }
+                var changed = row
+                changed.heldBy = to
                 return changed
             })
     }

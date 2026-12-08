@@ -601,16 +601,20 @@ final class _HandleButtonsState extends State<_HandleButtons> {
   }
 }
 
-/// Choices standing on a drawer's line, beside its handle or at its other
-/// end, one of them chosen: History's filters, «вся переписка / только сводка сессии /
-/// только задачи сессии», «промпты четвёртым фильтром» (the owner,
-/// 2026-11-16). A tab as the handle is, rounded on the side away from its
-/// line, a word a choice: the chosen one on the handle's fill, the others
-/// on a muted one, the fill mixed into the [ground] they hang over, solid
-/// all: «сейчас вкладки фильтров полупрозрачные и их плохо видно, на фоне
-/// текста консоли. сделай непрозрачные, но приглушённым цветом» (the
-/// owner, 2026-11-16). Each brighter under the pointer; a press chooses. Its
-/// keys are `<name>-<choice>`, the chosen one's words `<name>-chosen`.
+/// Choices hanging from a line, one of them chosen: History's filters,
+/// «вся переписка / только сводка сессии / только задачи сессии», «промпты
+/// четвёртым фильтром» (the owner, 2026-11-16). A tab as a handle is,
+/// rounded on the side away from its line, the bottom: they hang from the
+/// line under History's header over its page, «переверни вкладки верх
+/// ногами, что бы они были направлены в беседу» (the owner's task 225,
+/// 2026-12-08); they stood on it, round at the top, from «переверни кнопки
+/// фильтров, нижнюю линию убери» (2026-11-28) till then. A word a choice:
+/// the chosen one on the handle's fill, the line's colour, the others on a
+/// muted one, the fill mixed into the [ground], solid all: «сейчас вкладки
+/// фильтров полупрозрачные и их плохо видно, на фоне текста консоли. сделай
+/// непрозрачные, но приглушённым цветом» (the owner, 2026-11-16). Each
+/// brighter under the pointer; a press chooses. Its keys are
+/// `<name>-<choice>`, the chosen one's words `<name>-chosen`.
 final class DrawerChoice extends StatefulWidget {
   const DrawerChoice({
     super.key,
@@ -630,12 +634,15 @@ final class DrawerChoice extends StatefulWidget {
   /// the line their own over the choices was, «линию над фильтрами сделай
   /// тусклее, как фон выделенной вкладки» (the owner, 2026-11-26), until
   /// «переверни кнопки фильтров, нижнюю линию убери» (2026-11-28) stood them
-  /// on the strip's line.
+  /// on the strip's line; the line under History's header, which they hang
+  /// from since the owner's task 225.
   static Color lineOf(DrawerLineColours colours, Color ground) =>
       Color.alphaBlend(colours.fill, ground.withValues(alpha: 1));
 
-  /// What the choices stand on: History's header's ground, where its
-  /// filters stand (`HistorySlot.filters`).
+  /// The ground their fill is mixed into: History's header's, the line's
+  /// they hang from ([lineOf]), so that the chosen one is of a piece with
+  /// it. Not the page's they hang over: the chosen one would part from the
+  /// line by a shade.
   final Color ground;
 
   /// Each choice's key and word, in their order along the line.
@@ -678,7 +685,7 @@ final class _DrawerChoiceState extends State<DrawerChoice> {
       key: _menu,
       menu: widget.menu,
       child: ClipRRect(
-        borderRadius: const BorderRadius.vertical(top: round),
+        borderRadius: const BorderRadius.vertical(bottom: round),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
