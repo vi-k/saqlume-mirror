@@ -18,11 +18,11 @@ final class TrackerStageRulesTests: XCTestCase {
 
     private func state(
         _ stage: String?, entered: [String] = [], skipped: [String] = [], accepted: String? = nil,
-        atGate: String? = nil, marked: Bool = true
+        atGate: String? = nil, marked: Bool = true, cleared: [String] = []
     ) -> TrackerStageState {
         TrackerStageState(
             stage: stage, entered: entered, skipped: skipped, accepted: accepted, atGate: atGate,
-            marked: marked)
+            marked: marked, cleared: cleared)
     }
 
     private func refusal(
@@ -148,6 +148,70 @@ final class TrackerStageRulesTests: XCTestCase {
                 from: accepted, to: "build", skip: nil, mode: .interactive, cycle: cycle,
                 ownerSkips: ["design"])),
             .stageSkip("design"))
+    }
+
+    // Task 188: the trial the owner accepted on this path comes into
+    // cleared as the task leaves it forward, and a session passes over it
+    // again with a reason once the task is back from further on. Entering it
+    // or going back from it ends that: the old acceptance no longer speaks.
+    func testATrialTheOwnerAcceptedIsSkippedAgainWithAReason() throws {
+        func move(_ from: TrackerStageState, _ to: String, _ skip: String? = nil, _ mode: TrackerMode = .interactive)
+            -> Result<TrackerStageState, TrackerStageRefusal>
+        {
+            TrackerStageRules.move(from: from, to: to, skip: skip, mode: mode, cycle: cycle)
+        }
+        let entered = ["requirements", "design", "build", "trial"]
+        let accepted = state("trial", entered: entered, skipped: ["plan"], accepted: "trial")
+        let onReview = try move(accepted, "review").get()
+        XCTAssertEqual(onReview.cleared, ["trial"])
+        // Back from acceptance to build: the trial stays accepted.
+        let onAcceptance = try move(try move(onReview, "verify").get(), "acceptance").get()
+        let back = try TrackerStageRules.returning(from: onAcceptance, to: "build", cycle: cycle).get()
+        XCTAssertEqual(back.cleared, ["trial"])
+        let byStep = try move(onReview, "build").get()
+        XCTAssertEqual(byStep.cleared, ["trial"])
+
+        // Skipped again with a reason, and it stays accepted for the next round.
+        let skipped = try move(back, "review", "only tests changed").get()
+        XCTAssertEqual(skipped.stage, "review")
+        XCTAssertEqual(skipped.skipped, ["plan", "trial"])
+        XCTAssertEqual(skipped.cleared, ["trial"])
+        XCTAssertEqual(refusal(move(back, "review")), .stageSkip("trial"), "no reason")
+        XCTAssertEqual(refusal(move(back, "review", "   ")), .stageSkip("trial"), "a blank reason")
+        XCTAssertEqual(
+            refusal(move(back, "review", String(repeating: "x", count: TrackerStageRules.longestReason + 1))),
+            .stageSkip("trial"), "a reason too long")
+
+        // Entered again, it waits for a new acceptance.
+        let onTrial = try move(back, "trial").get()
+        XCTAssertEqual(onTrial.cleared, [])
+        XCTAssertEqual(refusal(move(onTrial, "review")), .gate("trial"))
+
+        // Sent back from the trial itself: no longer accepted.
+        let redo = try move(accepted, "build").get()
+        XCTAssertEqual(redo.cleared, [])
+        XCTAssertEqual(refusal(move(redo, "review", "fixed")), .stageSkip("trial"))
+        var held = accepted
+        held.accepted = nil
+        let returned = try TrackerStageRules.returning(from: held, to: "build", cycle: cycle).get()
+        XCTAssertEqual(returned.cleared, [])
+        // The owner's Return onto the trial from further on: it waits anew.
+        XCTAssertEqual(
+            try TrackerStageRules.returning(from: onReview, to: "trial", cycle: cycle).get().cleared, [],
+            "a Return onto the trial forgets it")
+
+        // Left forward with no acceptance (auto), it is not accepted.
+        let inAuto = try move(state("trial", entered: entered), "review", nil, .auto).get()
+        XCTAssertEqual(inAuto.cleared, [])
+        // Only a gate that holds once entered comes in: requirements does not.
+        let fromRequirements = try move(
+            state("requirements", entered: ["requirements"], accepted: "requirements"), "design").get()
+        XCTAssertEqual(fromRequirements.cleared, [])
+        // A cleared key on a stage that is no trial lets nothing pass.
+        let written = state(
+            "requirements", entered: ["requirements", "design"], accepted: "requirements",
+            cleared: ["design"])
+        XCTAssertEqual(refusal(move(written, "plan", "x", .auto)), .stageSkip("design"))
     }
 
     // OnEntry (task 121): the trial is a gate that holds only once entered.

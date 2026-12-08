@@ -43,6 +43,36 @@ final class LiveHelperDaemonFailureTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// The error's moment reaches the window to the millisecond, spelled as
+    /// the row's `suggestions_at` is: the window weighs the one against the
+    /// other, and with its second cut the error stood before the ways the
+    /// session gave earlier in that second (the review of task 208, round
+    /// 4, finding 3).
+    func testTheErrorsMomentGoesToTheWindowToTheMillisecond() async throws {
+        let fixture = try DaemonFixture(
+            settings: Settings(sleepMode: .off, monitoringEnabled: true),
+            processes: [[]]
+        )
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        fixture.clock.advance(by: 0.8)
+        let moment = fixture.clock.now()
+        _ = try await running.daemon.handle(.hookEvent(HookEvent(
+            vendor: .claude, event: "StopFailure", sessionID: Self.session, cwdBasename: "project",
+            timestamp: moment, failure: "server_error", failureText: "API Error: Overloaded."
+        )), context: .unknown)
+
+        let answer = try await running.daemon.handle(.describeConversation(key: "claude:\(Self.session)"))
+        guard case let .array(entries)? = answer.payload["entries"],
+              case let .object(failure)? = entries.first,
+              case let .string(at)? = failure["at"] else {
+            return XCTFail("no error in the conversation")
+        }
+        XCTAssertEqual(at, ProtocolCodec.wireMoment(moment))
+        XCTAssertTrue(at.hasSuffix(".800Z"), at)
+        await running.runtime.shutdown()
+    }
+
     /// The prompt after Esc is a new turn's, not the cut one's: Claude
     /// Code's `Interrupt` ends the turn as a `Stop` does (the codex review
     /// of task 130, 2026-12-06). A subagent's end is the subagent's.

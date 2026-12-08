@@ -228,7 +228,10 @@ extension LiveHelperDaemon {
     /// the entries start in the whole conversation, `dropped` how many of its
     /// oldest went past the most, `more` that a page of them stopped short of
     /// the end; none of them, and no entries, when there is no such
-    /// conversation.
+    /// conversation. Each entry's moment to the millisecond, as the row's
+    /// `suggestions_at` (`ProtocolCodec.wireMoment`): the window weighs the
+    /// one against the other, and an error whose second was cut stood
+    /// before ways given earlier in it (the review of task 208, round 4).
     func describeConversation(key: String, since: Int? = nil, run: String? = nil) -> HelperRouteResponse {
         let slice = sessionConversations.slice(key: key, since: since, run: run)
         var payload: [String: JSONValue] = [
@@ -237,7 +240,7 @@ extension LiveHelperDaemon {
                 .object([
                     "kind": .string(entry.kind.rawValue),
                     "text": .string(entry.text),
-                    "at": .string(entry.at.formatted(.iso8601)),
+                    "at": .string(ProtocolCodec.wireMoment(entry.at)),
                 ])
             }),
         ]

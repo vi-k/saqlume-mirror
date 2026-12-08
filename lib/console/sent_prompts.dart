@@ -82,8 +82,9 @@ final class SentPrompts extends ChangeNotifier {
   /// The helper's prompts [confirm] has gone through already, by key, and
   /// how many times each stands in the conversation: one brings a prompt
   /// sent once, and never another on the next read. Counted, not only
-  /// kept: the helper dates its prompts to the second, and two «yes» of
-  /// one second are two prompts. Kept past the read that brought them:
+  /// kept: the helper dates its prompts to the millisecond, to the second
+  /// those it kept over its restart, and two «yes» of one moment are two
+  /// prompts. Kept past the read that brought them:
   /// a conversation read empty, or cut, and then whole again brings none of
   /// them twice. Let go once no read can take them ([_floorOfAll]), a key
   /// all of whose are so going as a whole, and past [usedMost] of a key,

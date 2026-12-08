@@ -665,4 +665,50 @@ final class TrackerWorkflowTests: XCTestCase {
             return XCTFail("not an addition: \(TrackerWorkflowDocument.parse(text))")
         }
     }
+
+    /// Task 169's review, finding 4: a file the open block makes broken
+    /// names the block in its problem, a full file and an addition alike.
+    func testABrokenFileNamesItsOpenCodeBlock() throws {
+        let note = " A code block opened on line 3 is not closed; the rest of the file reads as code."
+        let full = broken("# Task\n## Build {id: build}\n```\n## Verify {id: verify, gate}\n")
+        XCTAssertEqual(full?.message, "The last stage of the task cycle must be a gate." + note)
+        let base = try TrackerWorkflow.parse("# Task\n## Build {id: build, gate}\n").get()
+        let addition = try TrackerWorkflowOverlay.parse(
+            TrackerWorkflowDocument.extendsMark + "\n# Task\n```\n## Verify {id: verify, gate, after: build}\n").get()
+        XCTAssertEqual(addition.warnings.map(\.line), [3])
+        // The addition reads; it is the composing that fails, at the base's
+        // stages, which an addition with no sections keeps as they are.
+        XCTAssertNoThrow(try addition.applied(to: base).get())
+        // A composing that fails leaves the block to the addition's warning,
+        // shown beside the problem: the problem does not say it twice.
+        let replacing = try TrackerWorkflowOverlay.parse(
+            TrackerWorkflowDocument.extendsMark + "\n# Task\n## Build {id: build, replace}\n```\n## B {gate}\n").get()
+        XCTAssertEqual(replacing.warnings.map(\.line), [4])
+        guard case .failure(let issue) = replacing.applied(to: base) else {
+            return XCTFail("expected a broken composing")
+        }
+        XCTAssertEqual(issue.message, "The last stage of the task cycle must be a gate.")
+        // An addition that does not read has no warnings to show: its
+        // problem names the block.
+        let unread = TrackerWorkflowOverlay.parse(
+            TrackerWorkflowDocument.extendsMark
+                + "\n# Task\n## Done {on: done}\nA.\n## Done {on: done}\nB.\n```\n")
+        guard case .failure(let twice) = unread else { return XCTFail("expected a broken addition") }
+        XCTAssertTrue(
+            twice.message.hasSuffix(" A code block opened on line 7 is not closed; the rest of the file reads as code."),
+            twice.message)
+    }
+
+    /// Task 169: a code block left open runs to the end of the file, as in
+    /// Markdown, and the reading says so where it opens.
+    func testAnOpenCodeBlockRunsToTheEndAndWarns() throws {
+        let workflow = try TrackerWorkflow.parse(
+            "# Task\n## A {id: a, gate}\nRun:\n```sh\nmake\n## B {id: b}\nB's text.\n").get()
+        XCTAssertEqual(workflow.cycles[.task]?.stages.map(\.id), ["a"])
+        XCTAssertEqual(workflow.cycles[.task]?.stage("a")?.text, "Run:\n```sh\nmake\n## B {id: b}\nB's text.")
+        XCTAssertTrue(
+            workflow.warnings.contains(
+                TrackerWorkflowIssue(line: 4, message: "A code block is not closed; the rest of the file reads as code.")),
+            "\(workflow.warnings)")
+    }
 }

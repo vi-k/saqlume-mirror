@@ -189,7 +189,22 @@ struct TrackerWorkflow: Equatable, Sendable {
                     message: "The file extends another workflow; it is read over its base."))
         }
         var parser = Parser(scan)
-        return parser.run()
+        return parser.run().mapError { $0.naming(openFenceAt: scan.openFence.map { $0.line + 1 }) }
+    }
+}
+
+extension TrackerWorkflowIssue {
+    /// The warning at a code block left open (task 169).
+    static let openFence = "A code block is not closed; the rest of the file reads as code."
+
+    /// This problem with the code block left open at [line] named after it:
+    /// what such a block hides is often what the file lacks, and the problem
+    /// alone does not say so (task 169's review).
+    func naming(openFenceAt line: Int?) -> TrackerWorkflowIssue {
+        guard let line else { return self }
+        return TrackerWorkflowIssue(
+            line: self.line,
+            message: message + " A code block opened on line \(line) is not closed; the rest of the file reads as code.")
     }
 }
 
@@ -236,6 +251,17 @@ struct TrackerWorkflowScan {
     /// mark line and a code block, its fences included (task 103: the
     /// owner's notes are found as the reader finds `###`).
     let outside: [String?]
+    /// The code block still open at the end of the text: the 0-based index
+    /// of its opening line and the fence that would close it. Markdown runs
+    /// such a block to the end, and so does the reader (task 169).
+    let openFence: (line: Int, closing: String)?
+    /// Each `<!--` with no `-->` after it that stays text: its line, 0-based,
+    /// and where it stands in the line, in characters. A `-->` put after it
+    /// would end it as a comment (task 169's review).
+    let keptOpeners: [(line: Int, at: Int)]
+    /// For each line, whether a comment is still open at its end: what is
+    /// put in after it lands inside the comment (task 169's review).
+    let commentOpen: [Bool]
 
     init(_ text: String) {
         // A byte order mark is not the first line's: whether decoding the
@@ -270,11 +296,15 @@ struct TrackerWorkflowScan {
         var warnings: [TrackerWorkflowIssue] = []
         var outside: [String?] = []
         var fence: (character: Character, length: Int)?
+        var fenceLine = 0
+        var keptOpeners: [(line: Int, at: Int)] = []
+        var commentOpen: [Bool] = []
         var inComment = false
         // Whether a `-->` stands on a line after `offset`: found once, so a
         // file of unclosed `<!--` lines is not scanned again for each of them.
         let lastClose = lines.lastIndex { $0.contains("-->") } ?? -1
         for (offset, raw) in lines.enumerated() {
+            defer { commentOpen.append(inComment) }
             if offset == markIndex {
                 outside.append(nil)
                 continue
@@ -288,7 +318,18 @@ struct TrackerWorkflowScan {
                 line = Self.strippingComments(
                     raw, inComment: &inComment,
                     hasClose: { lastClose > offset },
-                    unclosed: {
+                    unclosed: { at in
+                        // The rest of the line is text: every `<!--` in it
+                        // outside code is kept.
+                        let spans = Self.codeSpans(raw)
+                        var from = at
+                        while let found = raw[from...].range(of: "<!--") {
+                            if !spans.contains(where: { $0.contains(found.lowerBound) }) {
+                                keptOpeners.append(
+                                    (offset, raw.distance(from: raw.startIndex, to: found.lowerBound)))
+                            }
+                            from = found.upperBound
+                        }
                         warnings.append(
                             TrackerWorkflowIssue(
                                 line: offset + 1,
@@ -301,6 +342,7 @@ struct TrackerWorkflowScan {
                 }
                 if let opened = Self.opens(line) {
                     fence = opened
+                    fenceLine = offset
                     outside.append(nil)
                 } else {
                     outside.append(line)
@@ -332,6 +374,12 @@ struct TrackerWorkflowScan {
                 }
             }
         }
+        if let fence {
+            warnings.append(TrackerWorkflowIssue(line: fenceLine + 1, message: TrackerWorkflowIssue.openFence))
+        }
+        openFence = fence.map { (fenceLine, String(repeating: $0.character, count: $0.length)) }
+        self.keptOpeners = keptOpeners
+        self.commentOpen = commentOpen
         self.mark = mark
         self.preamble = preamble
         self.headings = headings
@@ -344,7 +392,7 @@ struct TrackerWorkflowScan {
     /// start with no `-->` anywhere after it is no comment: it stays text and
     /// warns.
     private static func strippingComments(
-        _ line: String, inComment: inout Bool, hasClose: () -> Bool, unclosed: () -> Void
+        _ line: String, inComment: inout Bool, hasClose: () -> Bool, unclosed: (String.Index) -> Void
     ) -> String {
         var result = ""
         var rest = Substring(line)
@@ -376,7 +424,7 @@ struct TrackerWorkflowScan {
                     inComment = true
                     return result
                 } else {
-                    unclosed()
+                    unclosed(start.lowerBound)
                     return result + rest[start.lowerBound...]
                 }
             }
@@ -422,6 +470,51 @@ struct TrackerWorkflowScan {
             }
         }
         return spans
+    }
+
+    /// [text], a stage's or the like as read, as a file must say it for a
+    /// reader to take it back as it is, whatever comes after it (task 169):
+    /// a code block it leaves open is closed on a line of its own, and every
+    /// `<!--` outside code is written `<!\--`, which Markdown shows as `<!--`
+    /// and the reader keeps as text. A text read has no comments of its own:
+    /// they went when it was read, so any `<!--` in it is text.
+    static func literal(_ text: String) -> String {
+        var fence: (character: Character, length: Int)?
+        var lines: [String] = []
+        for raw in text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
+            if let open = fence {
+                if closes(raw, open) { fence = nil }
+                lines.append(raw)
+                continue
+            }
+            let line = escapingOpeners(raw)
+            fence = opens(line)
+            lines.append(line)
+        }
+        if let fence { lines.append(String(repeating: fence.character, count: fence.length)) }
+        return lines.joined(separator: "\n")
+    }
+
+    /// [line] with each `<!--` outside its code spans written `<!\--`, or
+    /// only those at [offsets], in characters.
+    static func escapingOpeners(_ line: String, at offsets: [Int]? = nil) -> String {
+        let spans = codeSpans(line)
+        var result = ""
+        var index = line.startIndex
+        var offset = 0
+        while index < line.endIndex {
+            let wanted = offsets.map { $0.contains(offset) } ?? true
+            if wanted, line[index...].hasPrefix("<!--"), !spans.contains(where: { $0.contains(index) }) {
+                result += "<!\\--"
+                index = line.index(index, offsetBy: 4)
+                offset += 4
+                continue
+            }
+            result.append(line[index])
+            index = line.index(after: index)
+            offset += 1
+        }
+        return result
     }
 
     private static func opens(_ line: String) -> (character: Character, length: Int)? {
@@ -835,7 +928,9 @@ enum TrackerWorkflowReading {
     }
 
     static func nameIssue(_ heading: TrackerWorkflowHeading) -> TrackerWorkflowIssue? {
-        guard heading.name.count > TrackerWorkflow.longestName else { return nil }
+        // A `<!--` a written file escapes counts as shown (task 169's review).
+        let shown = heading.name.replacingOccurrences(of: "<!\\--", with: "<!--")
+        guard shown.count > TrackerWorkflow.longestName else { return nil }
         return TrackerWorkflowIssue(
             line: heading.line,
             message: "A stage name is longer than \(TrackerWorkflow.longestName) characters.")

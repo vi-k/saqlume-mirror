@@ -895,7 +895,7 @@ final class SessionSummaryTests: XCTestCase {
         guard case let .array(entries)? = answer.payload["entries"] else { return XCTFail("no entries") }
         XCTAssertEqual(entries.count, 2)
         XCTAssertEqual(entries.first, .object([
-            "kind": .string("prompt"), "text": .string(long), "at": .string("2033-05-18T03:33:20Z"),
+            "kind": .string("prompt"), "text": .string(long), "at": .string("2033-05-18T03:33:20.000Z"),
         ]))
         guard case let .object(said)? = entries.last else { return XCTFail("no answer") }
         XCTAssertEqual(said["kind"], .string("answer"))

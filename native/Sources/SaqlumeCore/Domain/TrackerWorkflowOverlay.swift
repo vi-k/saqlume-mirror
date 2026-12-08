@@ -71,8 +71,9 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
         var isEmpty: Bool { text.isEmpty && !replace && !drop && after == nil && before == nil }
     }
 
-    /// Parses the text, or names the first fatal problem and its line. The
-    /// mark is not looked at: `TrackerWorkflowDocument` decides by it.
+    /// Parses the text, or names the first fatal problem and its line, and
+    /// a code block left open after it (task 169's review). The mark is not
+    /// looked at: `TrackerWorkflowDocument` decides by it.
     static func parse(_ text: String, scan known: TrackerWorkflowScan? = nil)
         -> Result<TrackerWorkflowOverlay, TrackerWorkflowIssue>
     {
@@ -83,6 +84,12 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
                     message: "The file is longer than \(TrackerWorkflow.maximumBytes) bytes."))
         }
         let scan = known ?? TrackerWorkflowScan(text)
+        return parsing(scan).mapError { $0.naming(openFenceAt: scan.openFence.map { $0.line + 1 }) }
+    }
+
+    private static func parsing(_ scan: TrackerWorkflowScan)
+        -> Result<TrackerWorkflowOverlay, TrackerWorkflowIssue>
+    {
         var warnings = scan.warnings
         func warn(_ line: Int, _ message: String) {
             warnings.append(TrackerWorkflowIssue(line: line, message: message))
@@ -194,6 +201,8 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
     /// The base with this addition laid over it, or the first rule the result
     /// breaks. Warnings are the addition's: its parse and its composing, not
     /// the base's. Stage lines point into the addition.
+    /// A code block left open is not named in the problem here: the
+    /// addition's warnings, shown beside it, already say so.
     func applied(to base: TrackerWorkflow) -> Result<TrackerWorkflow, TrackerWorkflowIssue> {
         var warnings = self.warnings
         var composed: [TrackerCycleKind: TrackerCycle] = [:]
@@ -251,10 +260,14 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
 
     /// Own text goes after the base's through an empty line; an empty side
     /// leaves the other as it is.
+    /// [own] after [base], each read as its own file says it: a code block
+    /// [base] leaves open is closed and a `<!--` it keeps is escaped
+    /// (`TrackerWorkflowScan.literal`), or [own] would read on inside them
+    /// (task 169's review).
     private static func append(_ base: String, _ own: String) -> String {
         if own.isEmpty { return base }
         if base.isEmpty { return own }
-        return base + "\n\n" + own
+        return TrackerWorkflowScan.literal(base) + "\n\n" + own
     }
 
     /// One cycle while the sections go over it, each over what the ones above

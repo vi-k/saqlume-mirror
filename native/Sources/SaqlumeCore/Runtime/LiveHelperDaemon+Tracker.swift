@@ -965,19 +965,26 @@ extension LiveHelperDaemon {
     }
 
     /// The stage and the reason of a note `stage <key> skipped by <name>:
-    /// <reason>`, as the desk writes one on a skip; nil for any other entry.
-    /// The reason is all after the first `: ` that follows the name, which
-    /// has none of its own: a session's name is cut to one line, and the
-    /// name stands before the reason.
+    /// <reason>`, or `stage <key> skipped as accepted before by <name>:
+    /// <reason>` (task 188), as the desk writes one on a skip; nil for any
+    /// other entry. The key is read first, up to its space. The reason is all
+    /// after the first `: ` that follows the name, which has none of its own:
+    /// a session's name is cut to one line, and the name stands before the
+    /// reason.
     static func skipReason(_ entry: TrackerEntry) -> (key: String, reason: String)? {
         guard entry.author == "note" else { return nil }
         let text = entry.text.trimmingCharacters(in: .newlines)
         let head = "stage "
-        guard text.hasPrefix(head), let by = text.range(of: " skipped by ") else { return nil }
-        let key = String(text[text.index(text.startIndex, offsetBy: head.count)..<by.lowerBound])
-        guard TrackerStageRules.isKey(key), let colon = text.range(of: ": ", range: by.upperBound..<text.endIndex)
+        guard text.hasPrefix(head) else { return nil }
+        let rest = text.dropFirst(head.count)
+        guard let space = rest.firstIndex(of: " ") else { return nil }
+        let key = String(rest[..<space])
+        let tail = rest[space...]
+        guard TrackerStageRules.isKey(key),
+            let by = [" skipped by ", " skipped as accepted before by "].first(where: { tail.hasPrefix($0) }),
+            let colon = tail.dropFirst(by.count).range(of: ": ")
         else { return nil }
-        return (key, String(text[colon.upperBound...]))
+        return (key, String(tail[colon.upperBound...]))
     }
 
     /// The mode [item] works in by [index]: a task of an epic works in the

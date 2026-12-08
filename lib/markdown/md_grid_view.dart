@@ -517,6 +517,14 @@ final class MdGridChosen extends ChangeNotifier {
   /// в беседе, то передавать Cmd+C в консоль» (the owner, 2026-11-27).
   KeyEventResult? copyOn(KeyEvent event) => _view?._copyOn(event);
 
+  /// Escape while a menu stands open over the view, the keys elsewhere:
+  /// the menu closes, choosing none, and the key goes no further, its
+  /// release too. Null for any other key, or with no menu open: the keys
+  /// go their own way then. History's page takes no keys, and Escape in
+  /// its prompt left the menu standing (the fourth review of task 86,
+  /// finding 1).
+  KeyEventResult? dismissOn(KeyEvent event) => _view?._dismissOn(event);
+
   void _told() => notifyListeners();
 }
 
@@ -835,7 +843,10 @@ class MdGridViewState extends State<MdGridView>
     grid.reveal(range.start, end: range.end);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _scrolled();
+      // A match in sight already moves nothing: the menus over the page
+      // stay, and a search under way is not taken for one the page left
+      // (the fourth review of task 86, finding 3).
+      _scrolled(moved: _grid?.takeBroughtMoved() ?? false);
       final grid = _grid;
       final layout = grid?.mdLayout;
       if (grid == null || layout == null) return;
@@ -1072,17 +1083,10 @@ class MdGridViewState extends State<MdGridView>
   /// ([MdGridView.placeLines]).
   int get topLines => _grid?.topLines ?? 0;
 
-  /// Tells [MdGridView.onPlace] what is at the top now, and closes the
-  /// menus over the page, which would stand over other words than those
-  /// pressed: the right button's, and those [ConsoleFileMenu] offers
-  /// ([ConsoleFileMenuController.scrolled]).
-  void _scrolled() {
-    _seeker.scrolled();
-    if (_menu.isOpen) {
-      afterLayout(() {
-        if (mounted && _menu.isOpen) _menu.close();
-      });
-    }
+  /// Tells [MdGridView.onPlace] what is at the top now, and, the page
+  /// [moved], closes the menus over it ([_movedUnderMenus]).
+  void _scrolled({bool moved = true}) {
+    if (moved) _movedUnderMenus();
     final end = _atEnd;
     if (end != _wasAtEnd) {
       _wasAtEnd = end;
@@ -1090,6 +1094,19 @@ class MdGridViewState extends State<MdGridView>
     }
     final place = _grid?.topSource;
     if (place != null) widget.onPlace?.call(place);
+  }
+
+  /// The words under the page moved, up and down or sideways: closes the
+  /// menus over it, which would stand over other words than those pressed,
+  /// the right button's and those [ConsoleFileMenu] offers
+  /// ([ConsoleFileMenuController.scrolled]).
+  void _movedUnderMenus() {
+    _seeker.scrolled();
+    if (_menu.isOpen) {
+      afterLayout(() {
+        if (mounted && _menu.isOpen) _menu.close();
+      });
+    }
   }
 
   @override
@@ -1104,6 +1121,14 @@ class MdGridViewState extends State<MdGridView>
       _finding = false;
       _found = const [];
       _current = null;
+    }
+    if (widget.covered != old.covered) {
+      // The match shown brought out from under what covers it moves the
+      // view in the layout, which tells no scroll: the menus over the page
+      // go as at one (found beside the fourth review of task 86).
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && (_grid?.takeBroughtMoved() ?? false)) _scrolled();
+      });
     }
     if (widget.flash case final flash? when flash != old.flash) {
       _lit = flash;
@@ -1251,6 +1276,32 @@ class MdGridViewState extends State<MdGridView>
       }
     }
     return KeyEventResult.handled;
+  }
+
+  /// Whether the press of Escape closed a menu ([_dismissOn]): its release
+  /// goes no further either.
+  var _escapeTaken = false;
+
+  KeyEventResult? _dismissOn(KeyEvent event) {
+    if (!mounted || event.logicalKey != LogicalKeyboardKey.escape) return null;
+    if (event is KeyUpEvent) {
+      if (!_escapeTaken) return null;
+      _escapeTaken = false;
+      return KeyEventResult.handled;
+    }
+    if (event is! KeyDownEvent || !_dismissMenus()) return null;
+    _escapeTaken = true;
+    return KeyEventResult.handled;
+  }
+
+  /// Closes the menu open over the page, the right button's or one
+  /// [ConsoleFileMenu] offers, choosing none: false with none open.
+  bool _dismissMenus() {
+    if (_menu.isOpen) {
+      _menu.close();
+      return true;
+    }
+    return _seeker.dismiss();
   }
 
   /// Selects [selection], as a mouse would.
@@ -2045,11 +2096,7 @@ class MdGridViewState extends State<MdGridView>
     // A menu open over the page goes first: the keys are the page's while
     // it is open, and Escape let the selection go under it (proposal 86/4
     // of task 86's review).
-    if (_menu.isOpen) {
-      _menu.close();
-      return;
-    }
-    if (_seeker.dismiss()) return;
+    if (_dismissMenus()) return;
     if (_finding) {
       _closeFind();
       return;
@@ -2129,6 +2176,9 @@ class MdGridViewState extends State<MdGridView>
     if (to == from) return;
     final key = grid.mdLayout?.sidewaysKey(node) ?? node;
     setState(() => _sideways = {..._sideways, key: to});
+    // The words under a menu slid away from it as a scroll takes them (the
+    // fourth review of task 86, finding 2).
+    _movedUnderMenus();
   }
 
   /// The keys of the view. Under the menu's anchor: it takes Esc for
@@ -2934,6 +2984,18 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     markNeedsLayout();
   }
 
+  /// Whether a layout since the last ask moved the view itself, with no
+  /// scroll to tell it: to bring what [reveal] named into sight, false
+  /// where it was in sight already, or the match shown out from under
+  /// what [covered] moved over.
+  bool takeBroughtMoved() {
+    final moved = _broughtMoved;
+    _broughtMoved = false;
+    return moved;
+  }
+
+  var _broughtMoved = false;
+
   /// Whether [covered] hides the characters of source offsets [start] up
   /// to [end] on the line of [layout] [y] points down the view: from
   /// [start] to the line's right edge when [end] is on another line or
@@ -3241,6 +3303,7 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
           top + cellSize.height > seen + size.height ||
           _hides(layout, source, end, top - seen)) {
         final target = _revealedFrom(layout, source, end, top, most);
+        if (target != _offset.pixels) _broughtMoved = true;
         _offset.correctBy(target - _offset.pixels);
       }
     } else if (uncovered != null &&
@@ -3254,6 +3317,7 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
           top < seen + size.height &&
           _hides(layout, start, end, top - seen)) {
         final target = _revealedFrom(layout, start, end, top, most);
+        if (target != _offset.pixels) _broughtMoved = true;
         _offset.correctBy(target - _offset.pixels);
       }
     }

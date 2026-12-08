@@ -140,7 +140,7 @@ void main() {
       String status = 'done',
       String? closed,
       String kind = 'task',
-      String? type,
+      int? epic,
     }) => TrackerArchiveRow.fromJson({
       'number': number,
       'kind': kind,
@@ -149,7 +149,7 @@ void main() {
       'path': '$number-row',
       'commit': 'c$number',
       'closed': closed,
-      'type': ?type,
+      'epic': ?epic,
       'held_by': ?heldBy,
     });
 
@@ -161,11 +161,12 @@ void main() {
       List<String> heldBefore = const [],
       String? closed,
       bool isEpic = false,
+      int? epic,
     }) => TrackerItem(
       number: number,
       folder: '$number-item',
       isEpic: isEpic,
-      epic: null,
+      epic: epic,
       title: 'Item $number',
       status: status,
       order: number,
@@ -183,8 +184,8 @@ void main() {
     // The session is `claude a` and, after its `/clear`, `claude a2`.
     bool holds(String holder) => holder == 'claude a' || holder == 'claude a2';
 
-    test('the tasks it held at their close, the earliest first; not one it '
-        'let go of and another closed, nor an epic', () {
+    test('the tasks it held at their close, the earliest first, each with '
+        'its epic; not one it let go of and another closed, nor an epic', () {
       final archives = {
         '/p': TrackerArchiveRows(
           version: 'v',
@@ -196,7 +197,7 @@ void main() {
               heldBy: 'claude a2',
               status: 'dropped',
               closed: '2026-12-08T09:00:00+05:00',
-              type: 'bug',
+              epic: 16,
             ),
             row(5, heldBy: 'claude b', closed: '2026-12-08T08:00:00+05:00'),
             row(6, closed: '2026-12-08T08:00:00+05:00'),
@@ -216,6 +217,7 @@ void main() {
               status: TrackerStatus.done,
               heldBy: 'claude a',
               closed: '2026-12-08T09:30:00+05:00',
+              epic: 16,
             ),
             // An epic it led.
             live(
@@ -239,11 +241,11 @@ void main() {
       expect(
         [
           for (final task in before.closed)
-            (task.number, task.done, task.type, task.title),
+            (task.number, task.done, task.epic, task.title),
         ],
         [
-          (4, false, TrackerTaskType.bug, 'Row 4'),
-          (9, true, null, 'Item 9'),
+          (4, false, 16, 'Row 4'),
+          (9, true, 16, 'Item 9'),
           (3, true, null, 'Row 3'),
           // Undated last.
           (8, true, null, 'Row 8'),

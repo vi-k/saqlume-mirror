@@ -8286,6 +8286,26 @@ extension TrackerRouteTests {
         await running.runtime.shutdown()
     }
 
+    /// Task 188 and its codex review: the reason of a skip reads the same
+    /// from the note of a trial accepted before, and a reason or a name that
+    /// says "skipped by" moves neither the key nor the reason.
+    func testASkipReasonReadsEveryFormOfTheNote() {
+        func reason(_ text: String) -> [String]? {
+            LiveHelperDaemon.skipReason(TrackerEntry(at: "2026-12-08 10:00", author: "note", text: text))
+                .map { [$0.key, $0.reason] }
+        }
+        XCTAssertEqual(reason("stage plan skipped by s: one step"), ["plan", "one step"])
+        XCTAssertEqual(
+            reason("stage trial skipped as accepted before by s: tests only: it was skipped by x"),
+            ["trial", "tests only: it was skipped by x"])
+        XCTAssertEqual(
+            reason("stage design skipped by s on the owner's word: принимаю, пропусти design"),
+            ["design", "принимаю, пропусти design"])
+        XCTAssertNil(reason("stage design accepted by s on the owner's word: it was skipped by me: ok"))
+        XCTAssertNil(reason("stage trial by s"))
+        XCTAssertNil(reason("file plan.md by s"))
+    }
+
     /// The window's answer about one task says why each stage it skips was
     /// skipped: the latest reason of each, as a stage skipped again after
     /// a step back has a new one. It says the stages as the list does,
@@ -9090,6 +9110,28 @@ extension TrackerRouteTests {
         _ = try await Self.workflow(running, ["action": .string("reset_user")])
         _ = try await Self.workflow(running, ["action": .string("copy_to_project"), "project": .string(project)])
         XCTAssertEqual(Self.read(Self.projectWorkflow(project)), TrackerWorkflowStandard.text(.en))
+        await running.runtime.shutdown()
+    }
+
+    /// Task 169's review, round 2: the owner's addition composed over its
+    /// base may be longer than one file may be. Such a copy would not read
+    /// in the project, so it is refused and nothing is written.
+    func testACopyOfAComposedOrderTooLongForAFileIsRefused() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        let filler = String(repeating: "a", count: 60_000)
+        let addition = TrackerWorkflowDocument.extendsMark + "\n" + filler + "\n"
+        XCTAssertNoThrow(try TrackerWorkflowOverlay.parse(addition).get())
+        try addition.write(toFile: Self.userWorkflow(fixture), atomically: true, encoding: .utf8)
+
+        let code = await Self.failureCode {
+            try await Self.workflow(running, ["action": .string("copy_to_project"), "project": .string(project)])
+        }
+        XCTAssertEqual(code, "tracker_write_failed")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: Self.projectWorkflow(project)))
         await running.runtime.shutdown()
     }
 

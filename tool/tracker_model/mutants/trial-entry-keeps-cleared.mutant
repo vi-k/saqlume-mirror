@@ -1,0 +1,6 @@
+# Entering the trial again leaves it in cleared: the old acceptance speaks for the new
+# round. Task 188.
+in: MoveTo
+property: ClearedOnlyAccepted
+-                      (@ \cup (IF ~back /\ stage[i] \in OnEntry /\ DeskAccepted(i) THEN {stage[i]} ELSE {})) \ {k}]
++                      (@ \cup (IF ~back /\ stage[i] \in OnEntry /\ DeskAccepted(i) THEN {stage[i]} ELSE {}))]

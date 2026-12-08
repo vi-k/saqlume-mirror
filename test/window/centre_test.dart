@@ -2159,7 +2159,7 @@ void main() {
     /// не показывать» and the offer 1 of task 86: its page reads a file
     /// named alone in the folders of the tasks it held before too (the
     /// owner's task 182, 2026-12-08).
-    testWidgets('the tasks a session closed stand under its own, a press '
+    testWidgets('the tasks a session closed stand with its own, a press '
         "opens one; its page reads the folders of those it held before", (
       tester,
     ) async {
@@ -2275,7 +2275,7 @@ void main() {
       await tester.pumpAndSettle();
 
       Finder closed(int number) =>
-          find.byKey(ValueKey('session-words-closed-$number'));
+          find.byKey(ValueKey('session-words-closed-$project#$number'));
       expect(find.byKey(const ValueKey('session-words-held-0')), findsOne);
       expect(closed(89), findsOne);
       expect(closed(118), findsOne);
@@ -2304,6 +2304,142 @@ void main() {
       await tester.runAsync(pumpEventQueue);
       await tester.pumpAndSettle();
       expect(controller.centreItem, trackerTabPath(project, 89));
+    });
+
+    /// «выполненные задачи должны становиться или НАД работающими
+    /// задачами, или сразу под строкой своего эпика (если они в эпике).
+    /// если есть эпик, но задачи не в эпике, то они становятся НАД эпиком»
+    /// (the owner's task 182, 2026-12-08).
+    testWidgets('a task a session closed of the epic it leads stands under '
+        "the epic's line, one of no epic over it", (tester) async {
+      const project = '/Users/owner/dev/app';
+      const job = 'job:975e0f1b';
+      const me = 'claude conv-it';
+      Map<String, Object?> live(
+        int number,
+        String status, {
+        bool isEpic = false,
+        int? epic,
+      }) => {
+        'number': number,
+        'folder': '$number-item',
+        'is_epic': isEpic,
+        'epic': epic,
+        'title': 'Item $number',
+        'status': status,
+        'order': number * 1024,
+        'created': '2026-11-19T15:40:00+05:00',
+        'closed': null,
+        'entries': 0,
+        'images': 0,
+        'header_broken': false,
+        'duplicate': false,
+        'session': me,
+        'held_before': const <String>[],
+      };
+      Map<String, Object?> row(
+        int number,
+        String status,
+        int? epic,
+        String closed,
+      ) => {
+        'number': number,
+        'kind': 'task',
+        'status': status,
+        'title': 'Row $number',
+        'epic': epic,
+        'path': '$number-row',
+        'created': null,
+        'closed': closed,
+        'commit': 'c$number',
+        'held_by': me,
+      };
+      final rows = [
+        row(89, 'done', 30, '2026-12-08T09:00:00+05:00'),
+        row(118, 'dropped', null, '2026-12-08T10:00:00+05:00'),
+      ];
+      helper
+        ..reply('tracker_archive', {
+          'version': 'v1',
+          'rows': rows,
+          'next': null,
+        })
+        ..reply('tracker_list', {
+          'project': project,
+          'exists': true,
+          'revision': 1,
+          'archive': {'version': 'v1'},
+          'items': [
+            live(30, 'working', isEpic: true),
+            live(31, 'working', epic: 30),
+          ],
+          'aliases': <String, Object?>{},
+          'notes': null,
+        })
+        ..replyBy('tracker_archived_task', (payload) {
+          final number = payload['number']! as int;
+          return {
+            'archived': true,
+            'row': rows.firstWhere((row) => row['number'] == number),
+            'item': {...live(number, 'done'), 'folder': '$number-row'},
+            'folder': '/cache/$number-c$number',
+            'body': '',
+            'entries': <Object?>[],
+          };
+        });
+      late TrackerBook book;
+      await console(
+        tester,
+        tracker: (controller) => book = TrackerBook(controller),
+      );
+      helper.publish(
+        snapshotJson(
+          agents: [
+            agentSessionJson(
+              id: 'it',
+              vendor: 'claude',
+              jobId: '975e0f1b',
+              conversationId: 'CONV-IT',
+            ),
+          ],
+        ),
+      );
+      await tester.runAsync(() async {
+        await book.watch(project);
+        await pumpEventQueue();
+      });
+      await tester.pumpAndSettle();
+      window.holdTrackerTabs({
+        job: [trackerTabPath(project, 30), trackerTabPath(project, 31)],
+      });
+      await _pressHistoryTab(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('history-intro-switch')));
+      await tester.pumpAndSettle();
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+
+      Finder closed(int number) =>
+          find.byKey(ValueKey('session-words-closed-$project#$number'));
+      Finder line(int index) =>
+          find.byKey(ValueKey('session-words-held-$index'));
+      expect(line(0), findsOne);
+      expect(line(1), findsOne);
+      expect(
+        tester.getBottomLeft(closed(118)).dy,
+        tester.getTopLeft(line(0)).dy,
+        reason: 'of no epic, over the epic',
+      );
+      expect(
+        tester.getTopLeft(closed(89)).dy,
+        tester.getBottomLeft(line(0)).dy,
+        reason: "the epic's own, right under its line",
+      );
+      expect(
+        tester.getBottomLeft(closed(89)).dy,
+        tester.getTopLeft(line(1)).dy,
+        reason: 'over its task at work',
+      );
     });
 
     testWidgets('closing the shown tab shows the console', (tester) async {
@@ -3035,16 +3171,13 @@ void main() {
         String id,
         int length, {
         Map<String, Object?>? summary,
+        String state = 'idleInferred',
       }) => snapshotJson(
         agents: [
           {
             // Waiting, as a session whose turn an error ended: one at
             // work has its ways spent.
-            ...agentSessionJson(
-              id: id,
-              jobId: '975e0f1b',
-              state: 'idleInferred',
-            ),
+            ...agentSessionJson(id: id, jobId: '975e0f1b', state: state),
             'conversation': {'key': 'claude:failed', 'length': length},
             'summary': ?summary,
           },
@@ -3060,6 +3193,7 @@ void main() {
         String id,
         List<Map<String, Object?>> entries, {
         Map<String, Object?>? summary,
+        String state = 'idleInferred',
       }) async {
         window.setHistoryDrawer(const HistoryDrawerPlace(askNoMore: true));
         helper.reply('describe_conversation', {
@@ -3072,7 +3206,7 @@ void main() {
           tester,
           consoles: consoles,
           window: window,
-          snapshot: said(id, entries.length, summary: summary),
+          snapshot: said(id, entries.length, summary: summary, state: state),
         );
         await show(tester, controller, consoles, '975e0f1b');
         final pty = consoles.world.ptys.last;
@@ -3119,7 +3253,9 @@ void main() {
       }
 
       testWidgets('the strip offers «★ continue» and «try again», and a click '
-          "sends one, History's spent by it at once", (tester) async {
+          "sends one, History's and the strip's spent by it at once", (
+        tester,
+      ) async {
         final pty = await failing(tester, 'strip-sends', failed);
         expect(onStrip(tester), ['★ continue', 'try again']);
         expect(quiet(tester, 0), isFalse);
@@ -3136,8 +3272,11 @@ void main() {
           isEmpty,
           reason: "not of the session's",
         );
-        expect(quiet(tester, 0), isTrue);
-        expect(quiet(tester, 1), isFalse);
+        // The prompt sent after the error takes them off the strip at once,
+        // as the helper's does, History's page having it after them: they
+        // stood, and a second click sent «continue» again (the review of
+        // task 208, round 4, finding 2).
+        expect(strip, findsNothing, reason: 'spent by the prompt sent');
 
         // On History's page the prompt sent stands after them before the
         // helper brings it: spent, none lit.
@@ -3242,6 +3381,129 @@ void main() {
         helper.publish(said('strip-own', answered.length, summary: given));
         await tester.pumpAndSettle();
         expect(onStrip(tester), ['check it']);
+      });
+
+      // The review of task 208, round 4, finding 2: a turn the scheduler
+      // fires (`/loop`) comes with no prompt, and a plain click on the
+      // strip sent «continue» into it, where History's page has them spent.
+      testWidgets("with the agent at work they stand spent, as History's: "
+          'quiet, a click sends nothing, one with Command puts the way into '
+          'the prompt', (tester) async {
+        final pty = await failing(
+          tester,
+          'strip-working',
+          failed,
+          state: 'working',
+        );
+        expect(onStrip(tester), ['★ continue', 'try again']);
+
+        await tester.tap(box(0));
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.pump(const Duration(seconds: 11));
+        expect(pty.written, isEmpty, reason: 'a plain click sends nothing');
+        expect(
+          chosenWays.of('strip-working', list: windowWaysList(failedAt)),
+          isEmpty,
+        );
+        expect(quiet(tester, 0), isTrue);
+        expect(quiet(tester, 1), isTrue);
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.tap(box(1));
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.pump(const Duration(seconds: 11));
+        expect(pty.written, ['\x1b[200~try again\n\x1b[201~']);
+      });
+
+      // The review of task 208, round 4, finding 4: the helper writes the
+      // session's ways into the conversation with an answer alone, and the
+      // strip showed those given after the error by `set_summary`, History's
+      // page the window's under the same error.
+      testWidgets('ways the session gave after the error with no answer '
+          "stand under it on History's page as on the strip, the window's "
+          'nowhere', (tester) async {
+        await failing(
+          tester,
+          'strip-later',
+          failed,
+          summary: {
+            'now': 'building',
+            'suggestions': ['check it'],
+            'at': '2026-11-12T10:02:00Z',
+            'suggestions_at': '2026-11-12T10:02:00Z',
+          },
+        );
+        expect(onStrip(tester), ['check it']);
+
+        await _pressHistoryTab(tester);
+        await tester.pumpAndSettle();
+        final grid = tester.widget<MdGridView>(find.byType(MdGridView));
+        expect(grid.frames.map((frame) => frame.mark), ['❯', '∷', '›']);
+        expect(grid.text.substring(grid.frames.last.start), 'check it');
+        expect(grid.text, isNot(contains('continue')));
+      });
+
+      // The session's own ways on the strip are spent as History's are
+      // (`latestWaysSpent` by `waysSpent`): a plain click sent them in the
+      // agent's turn, and after a prompt sent from the strip, before the
+      // helper brought it and cleared them (task 208, after the review's
+      // round 4).
+      group("the session's own ways on the strip", () {
+        final asked = [entry('prompt', 'fix the panel', 0)];
+        const given = {
+          'now': 'building',
+          'suggestions': ['check it', 'build it'],
+          'at': '2026-11-12T10:00:30Z',
+          'suggestions_at': '2026-11-12T10:00:30Z',
+        };
+
+        testWidgets('are spent by a prompt sent from it: a plain click on '
+            'another sends nothing', (tester) async {
+          final pty = await failing(tester, 'own-sent', asked, summary: given);
+          expect(onStrip(tester), ['check it', 'build it']);
+          expect(quiet(tester, 1), isFalse);
+
+          await tester.tap(box(0));
+          await tester.pump(const Duration(milliseconds: 600));
+          await tester.pump(const Duration(seconds: 1));
+          expect(pty.written, ['\x1b[200~check it\x1b[201~', '\r']);
+          pty.written.clear();
+
+          await tester.tap(box(1));
+          await tester.pump(const Duration(milliseconds: 600));
+          await tester.pump(const Duration(seconds: 11));
+          expect(pty.written, isEmpty, reason: 'spent by the prompt sent');
+          expect(quiet(tester, 1), isTrue);
+        });
+
+        testWidgets('are spent while the agent is at work: a plain click '
+            'sends nothing, one with Command puts the way into the prompt', (
+          tester,
+        ) async {
+          final pty = await failing(
+            tester,
+            'own-working',
+            asked,
+            summary: given,
+            state: 'working',
+          );
+          expect(onStrip(tester), ['check it', 'build it']);
+
+          await tester.tap(box(0));
+          await tester.pump(const Duration(milliseconds: 600));
+          await tester.pump(const Duration(seconds: 11));
+          expect(pty.written, isEmpty, reason: 'a plain click sends nothing');
+          expect(quiet(tester, 0), isTrue);
+          expect(quiet(tester, 1), isTrue);
+
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+          await tester.tap(box(1));
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+          await tester.pump(const Duration(milliseconds: 600));
+          await tester.pump(const Duration(seconds: 11));
+          expect(pty.written, ['\x1b[200~build it\n\x1b[201~']);
+        });
       });
     });
   });

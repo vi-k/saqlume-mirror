@@ -335,6 +335,7 @@ void main() {
     String? name(String key) => const {
       'design': 'Design',
       'build': 'Build',
+      'trial': 'Trial',
       'acceptance': 'Acceptance',
     }[key];
 
@@ -372,6 +373,37 @@ void main() {
             'claude 1',
             'Design',
             'принимаю: проектирование пропускай',
+          ),
+        ),
+        // A trial the owner accepted before, passed over again (task 188):
+        // the mark stands before the name, the reason keeps its colons.
+        (
+          'stage trial skipped as accepted before by claude 1: '
+              'only tests: nothing to look at',
+          words.trackerNoteStageSkippedAccepted(
+            'claude 1',
+            'Trial',
+            'only tests: nothing to look at',
+          ),
+          ru.trackerNoteStageSkippedAccepted(
+            'claude 1',
+            'Trial',
+            'only tests: nothing to look at',
+          ),
+        ),
+        // A plain skip by a session whose name says «as accepted before»
+        // stays a plain skip (the codex review of task 188).
+        (
+          'stage plan skipped by Build as accepted before: only docs',
+          words.trackerNoteStageSkipped(
+            'Build as accepted before',
+            'plan',
+            'only docs',
+          ),
+          ru.trackerNoteStageSkipped(
+            'Build as accepted before',
+            'plan',
+            'only docs',
           ),
         ),
         // A plain skip whose reason says «on the owner's word: » stays

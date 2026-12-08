@@ -2763,6 +2763,8 @@ void main() {
             vendor: 'claude',
             name: 'panel',
             jobId: 'aaaaaaaa',
+            // Waiting for the owner: at work, its ways are spent.
+            state: 'idleInferred',
           ),
           'summary': {
             'now': 'жду',
@@ -2878,6 +2880,8 @@ void main() {
             vendor: 'claude',
             name: 'panel',
             jobId: 'aaaaaaaa',
+            // Waiting for the owner: at work, its ways are spent.
+            state: 'idleInferred',
           ),
           'summary': {
             'now': 'жду',
@@ -2933,6 +2937,8 @@ void main() {
               vendor: 'claude',
               name: 'panel',
               jobId: 'aaaaaaaa',
+              // Waiting for the owner: at work, its ways are spent.
+              state: 'idleInferred',
             ),
             'summary': {
               'now': 'жду',
@@ -2990,6 +2996,8 @@ void main() {
               vendor: 'claude',
               name: 'panel',
               jobId: 'aaaaaaaa',
+              // Waiting for the owner: at work, its ways are spent.
+              state: 'idleInferred',
             ),
             'summary': {
               'now': 'жду',
@@ -3062,6 +3070,8 @@ void main() {
             vendor: 'claude',
             name: 'panel',
             jobId: 'aaaaaaaa',
+            // Waiting for the owner: at work, its ways are spent.
+            state: 'idleInferred',
           ),
           'summary': {
             'overall': 'Чиню панель',

@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
 import 'package:flutter/rendering.dart' show RenderEditable;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -383,6 +384,44 @@ void main() {
     expect(now, greaterThanOrEqualTo(cover.bottom), reason: 'out from under');
     expect(now + cell, lessThanOrEqualTo(shown.size.height), reason: 'seen');
     expect(count(tester), '1 of 4');
+  });
+
+  // A cover that comes over the match shown moves the page in its layout,
+  // which tells no scroll: the right button's menu stood over other words
+  // (found past the fourth review of task 86).
+  testWidgets('a cover that brings the match shown out closes a menu over '
+      'the page; one over another line leaves it', (tester) async {
+    await show(tester, text);
+    await chord(tester, LogicalKeyboardKey.keyF);
+    await tester.enterText(field, 'needle');
+    await tester.pump();
+    await tester.pump();
+    final shown = render(tester);
+    final cell = shown.cellSize.height;
+    final line = shown.mdLayout!.lineNear(text.indexOf('needle'));
+    final down = line * cell - shown.viewTop;
+    tester.state<MdGridViewState>(grid).debugSelect(const MdSelection(0, 3));
+    await tester.pump();
+    await tester.tapAt(
+      tester.getCenter(grid),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryButton,
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    final menu = find.text('Copy Text');
+    expect(menu, findsOneWidget);
+    final top = shown.viewTop;
+
+    final away = down >= 2 * cell ? 0.0 : down + 2 * cell;
+    await show(tester, text, covered: Rect.fromLTWH(0, away, 600, cell));
+    await tester.pump();
+    expect(shown.viewTop, top);
+    expect(menu, findsOneWidget, reason: 'over another line');
+
+    await show(tester, text, covered: Rect.fromLTWH(0, down, 600, cell));
+    await tester.pump();
+    expect(shown.viewTop, isNot(top), reason: 'out from under');
+    expect(menu, findsNothing);
   });
 
   testWidgets('a cover that comes over no match shown, over another line, '

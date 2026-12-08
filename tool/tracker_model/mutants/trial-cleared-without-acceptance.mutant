@@ -1,0 +1,6 @@
+# Any step forward from the trial puts it into cleared, accepted or not: in auto it then
+# never comes round again. Task 188.
+in: MoveTo
+property: ClearedOnlyAccepted
+-                      (@ \cup (IF ~back /\ stage[i] \in OnEntry /\ DeskAccepted(i) THEN {stage[i]} ELSE {})) \ {k}]
++                      (@ \cup (IF ~back /\ stage[i] \in OnEntry THEN {stage[i]} ELSE {})) \ {k}]

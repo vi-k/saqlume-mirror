@@ -283,8 +283,9 @@ class _ConversationViewState extends State<ConversationView> {
   ({String goOn, String again})? _failureWords;
 
   /// [_entries] with the window's ways to go on under each error that ended
-  /// a turn, and which entries those are ([failureWaysIn]), made again only
-  /// when the entries or the words change.
+  /// a turn, and which entries those are ([failureWaysIn]), the session's
+  /// latest list under the error it was given after; made again only when
+  /// the entries, the words or that list change.
   ({
     List<ConversationEntry> entries,
     Map<ConversationEntry, List<String>> windowWays,
@@ -292,13 +293,19 @@ class _ConversationViewState extends State<ConversationView> {
   get _given {
     final words = _failureWords;
     if (words == null) return (entries: _entries, windowWays: const {});
-    if (!identical(_givenOf, _entries) || _givenBy != words) {
+    final latest = latestWaysOf(widget.session);
+    if (!identical(_givenOf, _entries) ||
+        _givenBy != words ||
+        _givenLatest?.at != latest?.at ||
+        !listEquals(_givenLatest?.ways, latest?.ways)) {
       _givenOf = _entries;
       _givenBy = words;
+      _givenLatest = latest;
       _givenWays = failureWaysIn(
         _entries,
         ways: [words.goOn, words.again],
         recommended: [words.goOn],
+        latest: latest,
       );
     }
     return _givenWays;
@@ -306,6 +313,7 @@ class _ConversationViewState extends State<ConversationView> {
 
   List<ConversationEntry>? _givenOf;
   ({String goOn, String again})? _givenBy;
+  LatestWays? _givenLatest;
   ({
     List<ConversationEntry> entries,
     Map<ConversationEntry, List<String>> windowWays,
@@ -3485,6 +3493,13 @@ final class ConversationShow {
 /// [recommended]. As the session's, they are spent once the owner's prompt
 /// comes after them ([waysSpent]), and stay quiet in the conversation.
 ///
+/// The session's [latest] list of ways ([latestWaysOf]) stands under the
+/// error in their place when it was given after the error and before the
+/// owner's next prompt: the helper writes a list into the conversation
+/// with an answer alone, and one given by `set_summary` after the error
+/// came with none (the review of task 208, round 4, finding 4). A list
+/// of the error's own moment is of the turn it ended: the window's stand.
+///
 /// [entries] itself, and no [windowWays], when there is no such error.
 ({
   List<ConversationEntry> entries,
@@ -3494,25 +3509,45 @@ failureWaysIn(
   List<ConversationEntry> entries, {
   required List<String> ways,
   required List<String> recommended,
+  LatestWays? latest,
 }) {
   List<ConversationEntry>? given;
   final windowWays = Map<ConversationEntry, List<String>>.identity();
   for (final (index, entry) in entries.indexed) {
     given?.add(entry);
     if (entry.kind != ConversationEntryKind.failure) continue;
-    if (!_turnEndsAt(entries, index)) continue;
+    final end = _turnEndAt(entries, index);
+    if (end == null) continue;
+    final next = end.prompt?.at;
+    final theirs =
+        latest != null &&
+        latest.at.isAfter(entry.at) &&
+        (next == null || next.isAfter(latest.at));
     final own = ConversationEntry(
       kind: ConversationEntryKind.suggestions,
-      text: ways.join('\n'),
-      at: entry.at,
+      text: (theirs ? latest.ways : ways).join('\n'),
+      at: theirs ? latest.at : entry.at,
     );
-    windowWays[own] = recommended;
+    if (!theirs) windowWays[own] = recommended;
     (given ??= [...entries.take(index + 1)]).add(own);
   }
   return given == null
       ? (entries: entries, windowWays: windowWays)
       : (entries: List.unmodifiable(given), windowWays: windowWays);
 }
+
+/// The session's latest list of ways to go on and when it was given
+/// (`SessionSummary.suggestionsAt`), which [failureWaysIn] puts under the
+/// error it was given after.
+typedef LatestWays = ({DateTime at, List<String> ways});
+
+/// [session]'s latest list of ways ([LatestWays]); none while it has none.
+LatestWays? latestWaysOf(AgentSession session) => switch (session.summary) {
+  SessionSummary(suggestionsAt: final at?, :final suggestions)
+      when suggestions.isNotEmpty =>
+    (at: at, ways: suggestions),
+  _ => null,
+};
 
 /// The list the window's own ways to go on under the error of [at] are of,
 /// as [ChosenWays] keys the lists: its own, apart from those under another
@@ -3522,45 +3557,94 @@ failureWaysIn(
 Object windowWaysList(DateTime at) => (windowWaysAfter: at);
 
 /// The window's own ways to go on under an error ([failureWaysIn]): the
-/// error's time, which keys their list ([windowWaysList]), the ways, and
-/// those of them recommended.
+/// error's time, which keys their list ([windowWaysList]), the ways, those
+/// of them recommended, and whether they are spent ([waysSpent]).
 typedef WindowWays = ({
   DateTime at,
   List<String> ways,
   List<String> recommended,
+  bool spent,
 });
 
 /// The window's own ways to go on [entries] end with, by the one rule of
 /// [failureWaysIn]: those under the error the last turn ended on, while
 /// nothing of the agent's and no prompt of the owner's came after them,
 /// the session's task and steps aside. None else: the session's own ways,
-/// or none, stand in their place. The field under the console offers them
-/// as the conversation does: «продолжи» и «повтори» после ошибки «и в поле
-/// под консолью» (the owner's word on the proposal of task 208,
-/// 2026-12-08).
+/// or none, stand in their place, its [latest] list too when it was given
+/// after the error. The field under the console offers them as the
+/// conversation does: «продолжи» и «повтори» после ошибки «и в поле под
+/// консолью» (the owner's word on the proposal of task 208, 2026-12-08).
+///
+/// A prompt the window [sent] the session after the error, which the
+/// helper has not brought yet, takes them as the helper's prompt does:
+/// History's page has it after them at once (the review of task 208,
+/// round 4, finding 2). While the agent is [working], a turn the
+/// scheduler fired with no prompt, they are spent as on the page
+/// ([waysSpent]): a click with Command alone takes one.
 WindowWays? windowWaysLast(
   List<ConversationEntry> entries, {
   required List<String> ways,
   required List<String> recommended,
+  LatestWays? latest,
+  Iterable<ConversationEntry> sent = const [],
+  bool working = false,
 }) {
-  final given = failureWaysIn(entries, ways: ways, recommended: recommended);
-  for (final entry in given.entries.reversed) {
+  final given = failureWaysIn(
+    entries,
+    ways: ways,
+    recommended: recommended,
+    latest: latest,
+  );
+  final all = given.entries;
+  for (var index = all.length - 1; index >= 0; index--) {
+    final entry = all[index];
     switch (entry.kind) {
       case ConversationEntryKind.task || ConversationEntryKind.now:
         continue;
       default:
-        return switch (given.windowWays[entry]) {
-          final recommended? => (
-            at: entry.at,
-            ways: ways,
-            recommended: recommended,
-          ),
-          null => null,
-        };
+        final own = given.windowWays[entry];
+        if (own == null || _sentAfter(entry.at, sent).isNotEmpty) return null;
+        return (
+          at: entry.at,
+          ways: ways,
+          recommended: own,
+          spent: waysSpent(all, index, working: working),
+        );
     }
   }
   return null;
 }
+
+/// Whether the session's latest list of ways, given [at]
+/// (`SessionSummary.suggestionsAt`), is spent on the field under the
+/// console as History's page has its ways spent ([waysSpent]): the agent
+/// [working], or a prompt the window [sent] after the list, which the
+/// helper has not brought yet. The helper's prompt clears the list. A
+/// plain click on the strip sent them in the agent's turn, where the page
+/// takes a click with Command alone (task 208, after the review's round 4).
+bool latestWaysSpent(
+  DateTime? at, {
+  Iterable<ConversationEntry> sent = const [],
+  required bool working,
+}) => waysSpent(
+  [
+    ConversationEntry(
+      kind: ConversationEntryKind.suggestions,
+      text: '',
+      at: at ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+    ),
+    ..._sentAfter(at, sent),
+  ],
+  0,
+  working: working,
+);
+
+/// The prompts of [sent] the window sent after [at]; all of them with no
+/// [at].
+Iterable<ConversationEntry> _sentAfter(
+  DateTime? at,
+  Iterable<ConversationEntry> sent,
+) => at == null ? sent : sent.where((said) => said.at.isAfter(at));
 
 /// The list the session's ways to go on of [at] are of, an entry of the
 /// conversation that is not its latest list: their own, apart from the
@@ -3582,22 +3666,27 @@ Object _sessionWaysList(DateTime at) => (sessionWaysAt: at);
 };
 
 /// Whether the turn ended on the error of [entries] at [index], the session
-/// giving no ways to go on after it ([failureWaysIn]).
-bool _turnEndsAt(List<ConversationEntry> entries, int index) {
+/// giving no ways to go on after it ([failureWaysIn]): null when it did
+/// not, else the owner's next prompt, none while the conversation ends
+/// with the error.
+({ConversationEntry? prompt})? _turnEndAt(
+  List<ConversationEntry> entries,
+  int index,
+) {
   for (var after = index + 1; after < entries.length; after++) {
     switch (entries[after].kind) {
       case ConversationEntryKind.task || ConversationEntryKind.now:
         continue;
       case ConversationEntryKind.prompt:
-        return true;
+        return (prompt: entries[after]);
       case ConversationEntryKind.answer ||
           ConversationEntryKind.question ||
           ConversationEntryKind.failure ||
           ConversationEntryKind.suggestions:
-        return false;
+        return null;
     }
   }
-  return true;
+  return (prompt: null);
 }
 
 /// Whether the ways to go on of [entries] at [index] are spent: the agent

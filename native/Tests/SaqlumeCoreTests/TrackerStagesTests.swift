@@ -804,6 +804,51 @@ final class TrackerStagesTests: XCTestCase {
         ])
     }
 
+    // Task 188: the trial the owner accepted is written into cleared as the
+    // task leaves it, and once the task is back from further on the session
+    // passes over it with a reason, its note saying so. Sent back from the
+    // trial itself, the task goes through it again.
+    func testATrialTheOwnerAcceptedIsSkippedAgainFromBuild() async throws {
+        // The standard workflow: this one's short cycle has no trial.
+        let standard = TrackerWorkflowChoice.standard(.en)
+        func stage(_ key: String, skip: String? = nil) -> TrackerChange {
+            .agentStage(number: 1, by: a, stage: key, skip: skip, workflow: standard, expecting: nil)
+        }
+        func review() -> TrackerChange {
+            .agentStatus(
+                number: 1, by: a, status: .review, slug: nil, expecting: nil, workflow: standard, quote: nil)
+        }
+        let desk = try await taskDesk([
+            "title": "z", "status": "working", "session": a.holder, "workflow": "1",
+            "stage": "trial", "entered": "requirements, design, build, trial", "skipped": "plan",
+        ])
+        _ = try await desk.apply(review())
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "принимаю"))
+        _ = try await desk.apply(stage("review"))
+        XCTAssertEqual(doc("1-zadacha/task.md").value("cleared"), "trial")
+        _ = try await desk.apply(stage("build"))
+        _ = try await desk.apply(stage("review", skip: "only tests changed"))
+        let after = doc("1-zadacha/task.md")
+        XCTAssertEqual(after.stage, "review")
+        XCTAssertEqual(after.skipped, ["plan", "trial"])
+        XCTAssertEqual(after.value("cleared"), "trial")
+        XCTAssertEqual(notes(after).suffix(2), [
+            "stage trial skipped as accepted before by a: only tests changed",
+            "stage review by a",
+        ])
+
+        // Into the trial again: it waits for a new word, and leaves cleared.
+        _ = try await desk.apply(stage("build"))
+        _ = try await desk.apply(stage("trial"))
+        XCTAssertNil(doc("1-zadacha/task.md").value("cleared"))
+        _ = try await desk.apply(review())
+        // Sent back from it: the session cannot pass it over again.
+        _ = try await desk.apply(stage("build"))
+        let refused = await refusal { try await desk.apply(stage("review", skip: "fixed")) }
+        XCTAssertEqual(refused, .stageSkip(1, "trial"))
+        XCTAssertNil(doc("1-zadacha/task.md").value("cleared"))
+    }
+
     // Task 127: a step from work passes over no gate, whatever the owner
     // said: only the step that leaves a gate on their words reads them.
     func testTheOwnersWordsSkipNoGateOnAStepFromWork() async throws {

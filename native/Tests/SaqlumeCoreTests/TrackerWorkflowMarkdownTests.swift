@@ -322,4 +322,173 @@ final class TrackerWorkflowMarkdownTests: XCTestCase {
         let feature = try XCTUnwrap(read.cycles[.task]?.stage("build")?.typeTexts[.feature])
         XCTAssertEqual(Array(feature.utf8), Array(composed.utf8))
     }
+
+    /// Task 169: an addition's last stage whose code block runs to its
+    /// file's end is written with the block closed, so the stages and
+    /// events of the base after it read back as they were.
+    func testAnOpenCodeBlockOfAStageIsClosedInTheFullFile() throws {
+        let base = try standard(.ru)
+        let body = "# Задача\n## Демо {id: demo, after: verify}\nСобери так:\n```sh\nmake demo"
+        let composed = try TrackerWorkflowOverlay
+            .parse(TrackerWorkflowDocument.extendsMark + "\n" + body).get().applied(to: base).get()
+        let demo = try XCTUnwrap(composed.cycles[.task]?.stage("demo"))
+        XCTAssertEqual(demo.text, "Собери так:\n```sh\nmake demo")
+        let text = TrackerWorkflowMarkdown.render(composed, language: .ru, note: nil)
+        let read = try TrackerWorkflow.parse(text).get()
+        XCTAssertEqual(read.warnings, [])
+        let cycle = try XCTUnwrap(read.cycles[.task])
+        XCTAssertEqual(cycle.stage("demo")?.text, demo.text + "\n```")
+        XCTAssertEqual(cycle.stages.map(\.id), composed.cycles[.task]?.stages.map(\.id))
+        for stage in composed.cycles[.task]?.stages ?? [] where stage.id != "demo" {
+            XCTAssertEqual(cycle.stage(stage.id)?.text, stage.text, stage.id)
+        }
+        XCTAssertEqual(cycle.events, composed.cycles[.task]?.events)
+        XCTAssertEqual(read.cycles[.epic]?.stages.map(\.id), composed.cycles[.epic]?.stages.map(\.id))
+    }
+
+    /// Task 169: a type text with its code block open is written closed,
+    /// and the type texts after it stay their own.
+    func testAnOpenCodeBlockOfATypeTextIsClosedInTheFullFile() throws {
+        let base = try standard(.ru)
+        let body = "# Задача\n## Реализация {id: build}\n### Баг {type: bug}\nСлучай:\n```\nred"
+        let composed = try TrackerWorkflowOverlay
+            .parse(TrackerWorkflowDocument.extendsMark + "\n" + body).get().applied(to: base).get()
+        let build = try XCTUnwrap(composed.cycles[.task]?.stage("build"))
+        let bug = try XCTUnwrap(build.typeTexts[.bug])
+        XCTAssertTrue(bug.hasSuffix("Случай:\n```\nred"), bug)
+        XCTAssertGreaterThan(build.typeTexts.count, 1)
+        let text = TrackerWorkflowMarkdown.render(composed, language: .ru, note: nil)
+        let read = try TrackerWorkflow.parse(text).get()
+        let readBuild = try XCTUnwrap(read.cycles[.task]?.stage("build"))
+        XCTAssertEqual(readBuild.typeTexts[.bug], bug + "\n```")
+        for (type, typed) in build.typeTexts where type != .bug {
+            XCTAssertEqual(readBuild.typeTexts[type], typed, type.rawValue)
+        }
+        XCTAssertEqual(readBuild.text, build.text)
+        XCTAssertEqual(read.cycles[.task]?.stages.map(\.id), composed.cycles[.task]?.stages.map(\.id))
+        XCTAssertEqual(read.cycles[.task]?.events, composed.cycles[.task]?.events)
+    }
+
+    /// Task 169, by the way: an opening comment mark a text keeps as text,
+    /// with no closing mark after it in its own file, must not take a
+    /// closing mark of a later text in the full file for its end.
+    func testAnOpenCommentMarkDoesNotSwallowTheStagesAfterIt() throws {
+        let base = try TrackerWorkflow.parse("# Task\n## Build {id: build, gate}\nArrows --> point on.\n").get()
+        let addition = TrackerWorkflowDocument.extendsMark + "\n# Task\n## Note {id: note, before: build}\nKeep <!-- this\n"
+        let composed = try TrackerWorkflowOverlay.parse(addition).get().applied(to: base).get()
+        XCTAssertEqual(composed.cycles[.task]?.stages.map(\.id), ["note", "build"])
+        XCTAssertEqual(composed.cycles[.task]?.stage("note")?.text, "Keep <!-- this")
+        let text = TrackerWorkflowMarkdown.render(composed, language: .en, note: nil)
+        let read = try TrackerWorkflow.parse(text).get()
+        XCTAssertEqual(read.cycles[.task]?.stages.map(\.id), ["note", "build"], text)
+        // The opening mark is written as Markdown shows it, and nothing
+        // after it changes.
+        XCTAssertEqual(read.cycles[.task]?.stage("note")?.text, "Keep <!\\-- this")
+        XCTAssertEqual(read.cycles[.task]?.stage("build")?.text, "Arrows --> point on.")
+    }
+
+    /// Task 169's review, round 3: an addition's text after a base's that
+    /// leaves a code block open is its own: its closed example stays code,
+    /// in the order as composed and in the file written of it.
+    func testAnAdditionAfterAnOpenCodeBlockStaysItsOwn() throws {
+        let base = try TrackerWorkflow.parse("# Task\n## Build {id: build, gate}\n```\nopen\n").get()
+        let addition = TrackerWorkflowDocument.extendsMark
+            + "\n# Task\n## Build {id: build}\n```\n## Example {id: example, gate}\n```\n"
+        let composed = try TrackerWorkflowOverlay.parse(addition).get().applied(to: base).get()
+        XCTAssertEqual(
+            composed.cycles[.task]?.stage("build")?.text,
+            "```\nopen\n```\n\n```\n## Example {id: example, gate}\n```")
+        let text = TrackerWorkflowMarkdown.render(composed, language: .en, note: nil)
+        let read = try TrackerWorkflow.parse(text).get()
+        XCTAssertEqual(read.cycles[.task]?.stages.map(\.id), ["build"], text)
+    }
+
+    /// Task 169's review, round 3: a name as long as a name may be, with a
+    /// `<!--` the file writes escaped, still reads back.
+    func testANameAtItsLongestWithAnOpenCommentMarkReadsBack() throws {
+        let name = String(repeating: "a", count: 55) + " <!--"
+        XCTAssertEqual(name.count, TrackerWorkflow.longestName)
+        let workflow = try TrackerWorkflow.parse("# Task\n## \(name) {id: build, gate}\nB.\n").get()
+        let text = TrackerWorkflowMarkdown.render(workflow, language: .en, note: nil)
+        let read = try TrackerWorkflow.parse(text).get()
+        XCTAssertEqual(read.cycles[.task]?.stage("build")?.name, String(repeating: "a", count: 55) + " <!\\--")
+        // A name longer than that as shown is still too long.
+        if case .success = TrackerWorkflow.parse("# Task\n## a\(name) {id: build, gate}\nB.\n") {
+            XCTFail("a name of 61 characters as shown reads")
+        }
+    }
+
+    /// Task 169's review, round 2: a `<!--` in a stage's name is written
+    /// escaped too, so a `-->` after it in the file takes no tags away.
+    func testAnOpenCommentMarkInAStageNameKeepsItsTags() throws {
+        let base = try TrackerWorkflow.parse(
+            "Keep <!-- example\n# Task\n## Build <!-- example {id: build, gate}\nBuild.\n").get()
+        XCTAssertEqual(base.cycles[.task]?.stage("build")?.name, "Build <!-- example")
+        let addition = TrackerWorkflowDocument.extendsMark + "\n# Task\n## Build {id: build}\nArrow --> stays.\n"
+        let composed = try TrackerWorkflowOverlay.parse(addition).get().applied(to: base).get()
+        let text = TrackerWorkflowMarkdown.render(composed, language: .en, note: nil)
+        let read = try TrackerWorkflow.parse(text).get()
+        let build = try XCTUnwrap(read.cycles[.task]?.stage("build"))
+        XCTAssertEqual(build.name, "Build <!\\-- example")
+        XCTAssertTrue(build.gate)
+        XCTAssertEqual(build.text, "Build.\n\nArrow --> stays.")
+    }
+
+    /// Task 169's review, round 2: a file written from what the written
+    /// file reads is the same file, its type sections grouped as before.
+    func testAFileWrittenFromItsOwnReadingIsTheSame() throws {
+        let workflow = try TrackerWorkflow.parse(
+            "# Task\n## Build {id: build, gate}\nB.\n### Bug {type: bug}\nKeep <!\\-- this\n"
+                + "### Feature {type: feature}\nKeep <!-- this\n").get()
+        let once = TrackerWorkflowMarkdown.render(workflow, language: .en, note: nil)
+        let twice = TrackerWorkflowMarkdown.render(try TrackerWorkflow.parse(once).get(), language: .en, note: nil)
+        XCTAssertEqual(twice, once)
+        XCTAssertEqual(once.components(separatedBy: "{type:").count, 2, once)
+    }
+
+    /// Task 169's review, finding 1: a closing mark inside a code block
+    /// after a kept opening mark ends no comment, and the code stays.
+    func testAnOpenCommentMarkLeavesACodeBlockAfterItAlone() throws {
+        let base = try TrackerWorkflow.parse(
+            "# Task\n## Build {id: build, gate}\nRun:\n```text\n-->\n```\nUse `-->`.\n").get()
+        let addition = TrackerWorkflowDocument.extendsMark + "\nKeep <!-- this\n# Task\n"
+        let composed = try TrackerWorkflowOverlay.parse(addition).get().applied(to: base).get()
+        XCTAssertTrue(composed.firstThing.hasSuffix("Keep <!-- this"), composed.firstThing)
+        let text = TrackerWorkflowMarkdown.render(composed, language: .en, note: nil)
+        let read = try TrackerWorkflow.parse(text).get()
+        XCTAssertTrue(read.firstThing.hasSuffix("Keep <!\\-- this"), read.firstThing)
+        XCTAssertEqual(read.cycles[.task]?.stage("build")?.text, "Run:\n```text\n-->\n```\nUse `-->`.")
+    }
+
+    /// Task 169's review, finding 5: one type's text joined of the base's
+    /// and the addition's keeps both, though together they look like a
+    /// comment.
+    func testATypeTextJoinedOfTwoFilesKeepsItsMarks() throws {
+        let base = try TrackerWorkflow.parse(
+            "# Task\n## Build {id: build, gate}\nBuild.\n### Feature {type: feature}\nKeep <!-- this\n").get()
+        let addition = TrackerWorkflowDocument.extendsMark
+            + "\n# Task\n## Build {id: build}\n### Feature {type: feature}\nArrows --> point on.\n"
+        let composed = try TrackerWorkflowOverlay.parse(addition).get().applied(to: base).get()
+        // Joined, the base's part is said as its own file says it (round 3).
+        XCTAssertEqual(
+            composed.cycles[.task]?.stage("build")?.typeTexts[.feature], "Keep <!\\-- this\n\nArrows --> point on.")
+        let text = TrackerWorkflowMarkdown.render(composed, language: .en, note: nil)
+        let read = try TrackerWorkflow.parse(text).get()
+        XCTAssertEqual(
+            read.cycles[.task]?.stage("build")?.typeTexts[.feature], "Keep <!\\-- this\n\nArrows --> point on.")
+    }
+
+    /// Task 169's review, finding 2: a type section several types share,
+    /// its code block left open, is still written once: each type on its
+    /// own would make the file longer than a file may be.
+    func testASharedTypeTextWithAnOpenBlockIsWrittenOnce() throws {
+        let body = String(repeating: "a", count: 24_000)
+        let workflow = try TrackerWorkflow.parse(
+            "# Task\n## Build {id: build, gate}\nBuild.\n### All {type: feature bug debt}\n```\n" + body + "\n").get()
+        XCTAssertEqual(workflow.cycles[.task]?.stage("build")?.typeTexts.count, 3)
+        let text = TrackerWorkflowMarkdown.render(workflow, language: .en, note: nil)
+        XCTAssertLessThan(text.utf8.count, TrackerWorkflow.maximumBytes)
+        let read = try TrackerWorkflow.parse(text).get()
+        XCTAssertEqual(read.cycles[.task]?.stage("build")?.typeTexts[.bug], "```\n" + body + "\n```")
+    }
 }

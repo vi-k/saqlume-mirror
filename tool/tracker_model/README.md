@@ -330,8 +330,8 @@ helper, и TLC находит `NoStrandedHold`: перезапуск после 
 ### Свойства
 
 Все, кроме инвариантов `WaitOnlyAfterHandingOver`, `AcceptEndsTheWait`,
-`ClosedStaysClosed`, `AutoNoMiddleWait`, `SkippedOnlyBehind`, `ModeAsChosen`,
-`RightCallsGoThrough`, `DeferredHeldByNobody`, `TypeShapesTheCycle`
+`ClosedStaysClosed`, `AutoNoMiddleWait`, `SkippedOnlyBehind`,
+`ClearedOnlyAccepted`, `ModeAsChosen`, `RightCallsGoThrough`, `DeferredHeldByNobody`, `TypeShapesTheCycle`
 и `WaitHasAWayOut`, — свойства
 шага (`[][A]_vars`): TLC проверяет их на каждом переходе. Запись стола
 о прошлом (`entered`, `accepted`, `spoke`, `spokeEpic`, `waitSince`) не читает
@@ -353,11 +353,14 @@ helper, и TLC находит `NoStrandedHold`: перезапуск после 
   тоже); ни один шаг вперёд не перепрыгивает этап, на который предмет входил
   (`visited`), — ни прямо, ни через шаг назад, — кроме того, что называет
   принимающая запись владельца в шаге по ней (`NamedOnWord`; задача 170:
-  след ошибочного шага задачи 168).
+  след ошибочного шага задачи 168), и кроме пробы, которую владелец принял
+  на этом пути (`Approved`, задача 188).
 - `SkipOnlyOptionalUnentered` — шаг вперёд проходит только необязательные
   этапы, на которые предмет не входил (`visited`, этапы между — своей
   копией `PassedOver`) или которые называет слово владельца в шаге по нему
-  (`NamedOnWord`, задача 170), и в `skipped` попадают только такие. Первая
+  (`NamedOnWord`, задача 170), или проба, которую владелец уже принял
+  на этом пути (`Approved`, задача 188), и в `skipped` попадают только
+  такие. Первая
   половина нужна, чтобы стол, который не видит этапов между (`Between`)
   и потому их не пишет, не выключил свойство.
 - `GateNotSkippedInInteractive` — в интерактивном режиме шаг вперёд
@@ -454,6 +457,12 @@ helper, и TLC находит `NoStrandedHold`: перезапуск после 
   (задача на `review`, эпик с `at_gate`) одно действие владельца ведёт туда,
   где сессия может действовать: взять или двигать задачу, закрыть её по слову
   владельца; эпик теряет `at_gate`.
+- `ClearedOnlyAccepted` (инвариант, задача 188) — в `cleared` стола только
+  ворота `OnEntry`, которые владелец принял, когда предмет уходил с них
+  вперёд (своим «Принять этап» или словом в шаге по нему), и на которые
+  предмет с тех пор не входил и с которых не уходил назад. Призрак
+  `approved` ставят те же шаги по словам замысла, `OwnerLetGo` читает
+  `sinceEntry`, `word` и `wordEpic`, а не `accepted` стола.
 - `SkippedOnlyBehind` (инвариант) — в `skipped` только этапы позади текущего,
   как их рисует окно: шаг вперёд добавляет пройденные, шаг назад и «Вернуть»
   убирают целевой этап и все после него в общем порядке цикла. Пропуск этапа,
@@ -773,6 +782,16 @@ tool/tracker_model/check.sh mutants <имя> ...  # выбранные
   в ленте эпика (`pass-refused-on-the-epics-word`).
 - `RightStepTaken` — запись `set_stage` отказывает ведущей, которую пропустило
   чтение (`step-end-refuses-the-lead`).
+- Задача 188, принятая проба. `ClearedOnlyAccepted` ловит стол, который
+  оставляет пробу в `cleared` после «Вернуть» на неё
+  (`trial-return-keeps-cleared`) и после нового входа на неё
+  (`trial-entry-keeps-cleared`), и стол, который пишет её в `cleared`
+  без принятия (`trial-cleared-without-acceptance`). Шагу назад с пробы
+  снимать её не нужно: она вышла из `cleared` при входе (ревью codex задачи
+  188 нашло, что такой мутант ничего не ломает). `RightCallsGoThrough` —
+  стол отказывает в пропуске принятой пробы (`trial-cleared-skip-refused`).
+  Мир с ними не прогнан: прогоны моделей остановлены до эпика 138 (слово
+  владельца 2026-12-08), модель разобрана только SANY.
 - `SkippedOnlyBehind` — шаг назад (`back-step-keeps-skipped`) или «Вернуть»
   (`return-keeps-skipped`) оставляют в `skipped` целевой этап и этапы после
   него.

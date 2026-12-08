@@ -834,6 +834,13 @@ final _stageSkippedQuoting = RegExp(
   "^stage $_stageKey skipped by ((?:(?!: ).)+?) on the owner's word: (.+)\$",
   dotAll: true,
 );
+// A session passing over again a trial the owner accepted on this path
+// (task 188), with its reason: the mark stands before the name, which runs
+// to the first «: » as for a plain skip, so no name reads as the mark.
+final _stageSkippedAccepted = RegExp(
+  '^stage $_stageKey skipped as accepted before by (.+?): (.+)\$',
+  dotAll: true,
+);
 final _stageAccepted = RegExp('^stage $_stageKey accepted by owner\$');
 // A session passing a gate on the owner's words, which it quoted (task
 // 65): the name runs to the first « on the owner's word: ».
@@ -859,6 +866,9 @@ String? _stageNoted(
   // Before the plain skip, whose name would run to the owner's words.
   if (_stageSkippedQuoting.firstMatch(said) case final m?) {
     return words.trackerNoteStageSkippedQuoting(m[2]!, name(m[1]!), m[3]!);
+  }
+  if (_stageSkippedAccepted.firstMatch(said) case final m?) {
+    return words.trackerNoteStageSkippedAccepted(m[2]!, name(m[1]!), m[3]!);
   }
   if (_stageSkipped.firstMatch(said) case final m?) {
     return words.trackerNoteStageSkipped(m[2]!, name(m[1]!), m[3]!);

@@ -520,10 +520,12 @@ each in sky blue: a task's kind sign, which a press turns to the next kind, its
 number and title, which a click opens the tab of, and on the right the pill of
 its state the panel's row has, in its colours; under the line, in sky blue too,
 its stages as its tab's heading shows them, the pointer on a stage skipped
-saying why. Under them, in one line that wraps, stand the tasks the session
-held when they closed, in the order they closed: `#89 ✓  #196 ✓  #118 ✗`, each
-number in its kind's colour, a green tick for done and a red cross for dropped;
-the pointer on one shows its title, and a click opens its tab. A task the
+saying why. Among these lines, in grey, in a line that wraps, stand the tasks
+the session held when they closed, in the order they closed:
+`✓ #89  ✓ #196  ✗ #118`, a tick before a task done and a cross before one
+dropped. Those of an epic whose line is there stand right under it, before its
+tasks at work; the others stand over the tasks held and the epic. The pointer
+on one shows its title, and a click opens its tab. A task the
 session let go of and another closed is not among them. A file the Conversation
 names by its name alone is looked for in the folders of the tasks the session
 holds, then of those it let go of and those it closed; when several have it, a

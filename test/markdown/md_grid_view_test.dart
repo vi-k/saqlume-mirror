@@ -14,7 +14,7 @@ import 'package:saqlume/markdown/md_copy.dart';
 import 'package:saqlume/markdown/md_doc.dart';
 import 'package:saqlume/markdown/md_grid_selection.dart';
 import 'package:saqlume/markdown/md_grid_view.dart';
-import 'package:saqlume/markdown/md_inline.dart' show MdInk;
+import 'package:saqlume/markdown/md_inline.dart' show MdInk, MdRange;
 
 import 'md_grid_helpers.dart';
 
@@ -1503,6 +1503,7 @@ void main() {
       bool Function(String address)? ownsAddress,
       ValueChanged<String>? onAddress,
       List<MdFrame> frames = const [],
+      bool findable = false,
     }) async {
       tester.view
         ..physicalSize = size
@@ -1523,6 +1524,7 @@ void main() {
               fileFolder: fileFolder,
               ownsAddress: ownsAddress,
               onAddress: onAddress,
+              findable: findable,
             ),
           ),
         ),
@@ -2168,6 +2170,153 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       expect(tabbed, ['$dir/docs/one.md']);
+      expect(opened, isEmpty);
+    }, variant: macOS);
+
+    // A wide table slid sideways under the right button's menu, by a wheel
+    // or a trackpad, and the menu stood over other words (the fourth review
+    // of task 86, finding 2); a slide that moves nothing leaves it.
+    testWidgets('a wide table slid sideways closes a menu over the page', (
+      tester,
+    ) async {
+      findsInProject();
+      final header = [for (var i = 0; i < 30; i++) 'c$i'];
+      await showFile(
+        tester,
+        'see [b](docs/b.md) here\n\n| ${header.join(' | ')} |\n'
+        '|${List.filled(30, '---').join('|')}|\n',
+        fileFolder: dir,
+      );
+      final render = mdGridUnder(tester, grid);
+      expect(render.mdLayout!.sideways(1), isTrue);
+      // Clear of the menu, which stands over the table's left.
+      final table = at(tester, 3, 35);
+      final wheel = TestPointer(1, PointerDeviceKind.mouse);
+      Future<void> turn(double by) async {
+        await tester.sendEventToBinding(wheel.hover(table));
+        await tester.sendEventToBinding(wheel.scroll(Offset(by, 0)));
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+
+      final menu = find.text('Show in Finder');
+      await rightAt(tester, at(tester, 0, 4.5));
+      expect(menu, findsOneWidget);
+      // At its left end already: nothing slides.
+      await turn(-60);
+      expect(render.sidewaysOf(1), 0);
+      expect(menu, findsOneWidget, reason: 'nothing slid');
+      await turn(60);
+      expect(render.sidewaysOf(1), 60);
+      expect(menu, findsNothing, reason: 'a wheel');
+
+      await rightAt(tester, at(tester, 0, 4.5));
+      expect(menu, findsOneWidget);
+      final pad = TestPointer(2, PointerDeviceKind.trackpad);
+      await tester.sendEventToBinding(pad.panZoomStart(table));
+      await tester.sendEventToBinding(
+        pad.panZoomUpdate(table, pan: const Offset(-60, 0)),
+      );
+      await tester.sendEventToBinding(pad.panZoomEnd());
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(render.sidewaysOf(1), 120);
+      expect(menu, findsNothing, reason: 'a trackpad');
+      expect(tabbed, isEmpty);
+      expect(opened, isEmpty);
+    }, variant: macOS);
+
+    // ⌘F again on the match in sight, or an entry brought into sight where
+    // it stood already, closed the menus over the page and took a search
+    // under way for one the page had left, though nothing moved (the fourth
+    // review of task 86, finding 3).
+    testWidgets('what is brought into sight where it stands closes no menu, '
+        'and a search under way still offers its own', (tester) async {
+      Completer<void>? held;
+      findsInProject(gate: () => held?.future);
+      // Under the find bar, which stands over the top lines.
+      final text =
+          '${[for (var i = 0; i < 6; i++) '- line $i'].join('\n')}\n\n'
+          'see [b](docs/b.md) and md_view.dart one.md\n\n'
+          '${[for (var i = 6; i < 60; i++) '- line $i'].join('\n')}\n';
+      await showFile(tester, text, fileFolder: dir, findable: true);
+      final layout = mdGridUnder(tester, grid).mdLayout!;
+      final see = [
+        for (var i = 0; i < layout.lineCount; i++) layout.line(i).text,
+      ].indexWhere((line) => line.startsWith('see'));
+      // Read off the text, which the find bar open stands over.
+      Offset onSee(double column) {
+        final render = mdGridUnder(tester, grid);
+        final cell = render.cellSize;
+        return render.localToGlobal(
+          Offset(render.left + column * cell.width, (see + 0.5) * cell.height),
+        );
+      }
+
+      final view = tester.state<MdGridViewState>(grid);
+      final vertical = tester
+          .state<ScrollableState>(
+            find.descendant(of: grid, matching: find.byType(Scrollable)),
+          )
+          .position;
+      MdRange words(String these) {
+        final start = text.indexOf(these);
+        return (start: start, end: start + these.length);
+      }
+
+      final menu = find.text('Show in Finder');
+      // The layout brings it into sight, and the frame after it closes a
+      // menu where the page moved.
+      Future<void> twoFrames() async {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+
+      // ⌘F again over the match the bar shows, in sight, as Command-F in
+      // the console asks of History's page.
+      view.openFind();
+      await tester.pump();
+      await tester.enterText(
+        find.byKey(const ValueKey('markdown-find-field')),
+        'line 3',
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(vertical.pixels, 0);
+      await rightAt(tester, onSee(4.5));
+      expect(menu, findsOneWidget);
+      view.openFind();
+      await twoFrames();
+      expect(vertical.pixels, 0);
+      expect(menu, findsOneWidget, reason: '⌘F');
+
+      // An entry brought into sight where it stands.
+      view.bring(words('line 4'));
+      await twoFrames();
+      expect(vertical.pixels, 0);
+      expect(menu, findsOneWidget, reason: 'bring');
+
+      // A search under way, answered after it; the menu first let go by a
+      // press under it, as it stands over the name.
+      await tester.tapAt(
+        onSee(30) + Offset(0, mdGridUnder(tester, grid).cellSize.height),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(menu, findsNothing);
+      held = Completer<void>();
+      await rightAt(tester, onSee(12.5));
+      expect(find.text('lib/md_view.dart'), findsNothing, reason: 'asked');
+      view.bring(words('line 4'));
+      await twoFrames();
+      held.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('lib/md_view.dart'), findsOneWidget);
+
+      // One out of sight moves the page, and the menu goes.
+      view.bring(words('line 59'));
+      await twoFrames();
+      expect(vertical.pixels, greaterThan(0));
+      expect(find.text('lib/md_view.dart'), findsNothing, reason: 'moved');
+      expect(tabbed, isEmpty);
       expect(opened, isEmpty);
     }, variant: macOS);
 

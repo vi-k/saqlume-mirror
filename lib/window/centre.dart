@@ -1892,9 +1892,10 @@ class _HeldFileState extends State<_HeldFile> {
 /// ([FileTabs.held]), for the summary over its conversation to name first
 /// ([trackerTabHeld]); [onOpen] opens one's tab. A tab whose list is not
 /// read yet is left out. The tasks it held before, by the holders it
-/// [holds] (task 182): those it closed, named under them, whose press opens
-/// a task's tab as a `#12` of the page does ([onOpenItem]), and those it
-/// let go of; the folders of both after its own.
+/// [holds] (task 182): those it closed, named among them, those of an epic
+/// it holds under the epic's line, whose press opens a task's tab as a
+/// `#12` of the page does ([onOpenItem]), and those it let go of; the
+/// folders of both after its own.
 final class _SessionHeld implements HeldTasks {
   _SessionHeld(
     this.book,
@@ -1940,11 +1941,15 @@ final class _SessionHeld implements HeldTasks {
     return [
       for (final task in closed)
         (
+          project: task.project,
           number: task.number,
-          type: task.type,
           done: task.done,
           title: task.title,
           open: () => onOpenItem(task.project, task.number),
+          epic: switch (task.epic) {
+            final epic? => (project: task.project, number: epic),
+            null => null,
+          },
         ),
     ];
   }
@@ -1961,6 +1966,10 @@ final class _SessionHeld implements HeldTasks {
           open: () => onOpen(path),
           turnType: held.turns ? () => _turn(path, held.type) : null,
           stages: held.stages,
+          epic: switch ((trackerTabOf(path), trackerTabItem(book, path))) {
+            (final tab?, final item?) when item.isEpic => tab,
+            _ => null,
+          },
         ),
   ];
 

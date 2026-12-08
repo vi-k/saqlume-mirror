@@ -67,7 +67,9 @@ later.
 The trial comes next, and whether to enter it is decided here. When there is
 nothing to look at, such as a change to documents only, skip it from here
 with the reason. Once entered, it is not skipped: in interactive mode it
-waits for the owner's word.
+waits for the owner's word. Only a trial the owner accepted on this path
+(the task went on from it and came back from further on) is skipped again
+with the reason when there is nothing new to look at.
 
 ### Bug {type: bug}
 Start with a case that fails on the old code: run it there before the fix
@@ -246,7 +248,9 @@ with set_release.
 Дальше идёт проба, и входить ли на неё, решается здесь. Если смотреть
 нечего, например изменились только документы, пропусти её отсюда и назови
 причину. Вошедшую пробу уже не пропустить: в интерактивном режиме она ждёт
-слова владельца.
+слова владельца. Исключение — проба, которую владелец уже принял на этом
+пути (задача ушла с неё и вернулась из-за неё): если нового в окне нет, её
+снова пропускают с причиной.
 
 ### Баг {type: bug}
 Начни со случая, который краснеет на старом коде: прогони его там до правки

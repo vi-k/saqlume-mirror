@@ -291,10 +291,10 @@ enum TrackerWorkflowNotes {
         }
         if let section = place.section {
             if let heading = place.notesHeading(in: section) {
-                place.lines.insert(line, at: last(in: place.notesBlock(from: heading, in: section)) + 1)
+                place.insert([line], at: last(in: place.notesBlock(from: heading, in: section)) + 1)
             } else {
                 let at = last(in: (section.lowerBound - 1)..<section.upperBound) + 1
-                place.lines.insert(contentsOf: under ? ["", notes, line] : [line], at: at)
+                place.insert(under ? ["", notes, line] : [line], at: at)
             }
             return place.text
         }
@@ -304,12 +304,11 @@ enum TrackerWorkflowNotes {
         var made = ["", "## \(stage.name) {id: \(stage.id)}"]
         made += under ? ["", notes, line] : [line]
         if let cycle = place.taskCycle {
-            place.lines.insert(contentsOf: made, at: place.lastText(in: cycle, visible: false) + 1)
+            place.insert(made, at: place.lastText(in: cycle, visible: false) + 1)
         } else {
             let name = language == .ru ? "Задача" : "Task"
-            place.lines.insert(
-                contentsOf: ["", "# \(name)"] + made,
-                at: place.lastText(in: 0..<place.lines.count, visible: false) + 1)
+            place.insert(
+                ["", "# \(name)"] + made, at: place.lastText(in: 0..<place.lines.count, visible: false) + 1)
         }
         return place.text
     }
@@ -328,6 +327,13 @@ enum TrackerWorkflowNotes {
         /// The task cycle's lines after its heading, up to the next cycle.
         let taskCycle: Range<Int>?
         let extends: Bool
+        /// The code block left open to the file's end
+        /// (`TrackerWorkflowScan.openFence`).
+        private let openFence: (line: Int, closing: String)?
+        /// The `<!--` left as text (`TrackerWorkflowScan.keptOpeners`).
+        private let keptOpeners: [(line: Int, at: Int)]
+        /// `TrackerWorkflowScan.commentOpen`.
+        private let commentOpen: [Bool]
         /// The file's line break, and whether it ended in one.
         private let lineBreak: String
         private let endsInBreak: Bool
@@ -345,6 +351,9 @@ enum TrackerWorkflowNotes {
             self.lines = lines
             let scan = TrackerWorkflowScan(text)
             outside = scan.outside
+            openFence = scan.openFence
+            keptOpeners = scan.keptOpeners
+            commentOpen = scan.commentOpen
             extends = scan.mark == .extends
             let quiet: TrackerWorkflowReading.Warn = { _, _ in }
             var sections: [Range<Int>] = []
@@ -378,6 +387,38 @@ enum TrackerWorkflowNotes {
         }
 
         var text: String { closed(lines) }
+
+        /// [new] put in at [index]. Past the start of a code block left open
+        /// to the file's end, the block is closed first, or a session would
+        /// read [new] as code (task 169). A `<!--` left as text above is
+        /// written `<!\--`, which Markdown shows the same: the `-->` of a mark
+        /// in [new] would end it as a comment and hide all between (task
+        /// 169's review). After a line a comment goes on past, [new] goes in
+        /// where the comment ends, not inside it; a heading after its end on
+        /// that line goes to a line of its own, so [new] stays in this
+        /// section.
+        mutating func insert(_ new: [String], at index: Int) {
+            var index = index
+            while index > 0, index < lines.count, index - 1 < commentOpen.count, commentOpen[index - 1] {
+                if index < outside.count, let seen = outside[index],
+                    seen.trimmingCharacters(in: .whitespaces).hasPrefix("#"),
+                    let end = lines[index].range(of: "-->")
+                {
+                    let line = lines[index]
+                    lines[index] = String(line[..<end.upperBound])
+                    lines.insert(String(line[end.upperBound...]), at: index + 1)
+                    index += 1
+                    break
+                }
+                index += 1
+            }
+            for line in Set(keptOpeners.map(\.line)) where line < index && line < lines.count {
+                let offsets = keptOpeners.filter { $0.line == line }.map(\.at)
+                lines[line] = TrackerWorkflowScan.escapingOpeners(lines[line], at: offsets)
+            }
+            let closing = openFence.flatMap { index > $0.line ? [$0.closing] : nil } ?? []
+            lines.insert(contentsOf: closing + new, at: index)
+        }
 
         /// [lines] as a file, ending as this one did.
         func closed(_ lines: [String]) -> String {

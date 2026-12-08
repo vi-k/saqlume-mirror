@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart' show HitTestResult;
+import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:flutter/services.dart' show HardwareKeyboard;
 import 'package:material_ui/material_ui.dart';
 
+import '../console/chosen_ways.dart' show agentAtWork;
 import '../console/console_font.dart';
 import '../console/console_keys.dart' show FindInHistoryIntent;
 import '../console/console_link.dart';
@@ -19,6 +21,7 @@ import '../console/history_slot.dart';
 import '../console/picker_card.dart' show PickerCard, PickerKeys;
 import '../console/picker_drafts.dart';
 import '../console/prompt_drafts.dart';
+import '../console/sent_prompts.dart' show SentPrompt, sentKeyOf, sentPrompts;
 import '../console/session_words.dart' show HeldTasks;
 import '../core/model/agent_session.dart';
 import '../core/model/conversation.dart';
@@ -194,10 +197,19 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
   /// The session's conversation as last read while History's tab is not
   /// shown, for the field under the console to offer the window's own ways
   /// under the error its last turn ended on ([HistorySlot.windowWays]):
-  /// with its tab not shown, no page reads it. Of the session [_entriesOf]
-  /// names.
+  /// with its tab not shown, no page reads it. Of the session and the
+  /// conversation [_entriesOf] names ([_conversationOf]).
   List<ConversationEntry> _entries = const [];
-  String? _entriesOf;
+  ({String? session, String? conversation})? _entriesOf;
+
+  /// Whose conversation [_entries] are to be of: the session's row and its
+  /// conversation's key. `/resume` takes the row to another conversation,
+  /// and the ways under the error of the one before stood on the strip,
+  /// sent to the other at a click (the review of task 208, round 4,
+  /// finding 1).
+  static ({String? session, String? conversation}) _conversationOf(
+    AgentSession? session,
+  ) => (session: session?.id, conversation: session?.conversation?.key);
 
   /// The latest read asked ([_readEntries]): an answer to an earlier one
   /// that comes after it is let go.
@@ -212,10 +224,11 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
     final mark = session?.conversation;
     final asked = ++_asked;
     // On its tab, nothing is kept: shown again, none of before stands
-    // till it is read.
-    if (session?.id != _entriesOf || mark == null || widget.place.full) {
+    // till it is read. Of another session or conversation, none either.
+    final of = _conversationOf(session);
+    if (of != _entriesOf || mark == null || widget.place.full) {
       _entries = const [];
-      _entriesOf = session?.id;
+      _entriesOf = of;
     }
     if (session == null || mark == null || widget.place.full) return;
     final read = await widget.read(mark.key);
@@ -226,29 +239,71 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
   }
 
   /// The window's ways [_entries] end with ([windowWaysLast]), in [goOn]'s
-  /// and [again]'s words, made again only when those change.
-  WindowWays? _windowWays(String goOn, String again) {
-    final by = (goOn: goOn, again: again);
-    if (!identical(_waysOf, _entries) || _waysBy != by) {
+  /// and [again]'s words, as [session] stands now: its latest list, the
+  /// prompts the window sent it ([sentPrompts]), its agent at work. Made
+  /// again only when those change.
+  WindowWays? _windowWays(AgentSession session, String goOn, String again) {
+    final by = (
+      goOn: goOn,
+      again: again,
+      latest: latestWaysOf(session),
+      sent: sentPrompts.of(sentKeyOf(session)),
+      working: agentAtWork(session),
+    );
+    final was = _waysBy;
+    if (!identical(_waysOf, _entries) ||
+        was == null ||
+        was.goOn != by.goOn ||
+        was.again != by.again ||
+        was.latest?.at != by.latest?.at ||
+        !listEquals(was.latest?.ways, by.latest?.ways) ||
+        !identical(was.sent, by.sent) ||
+        was.working != by.working) {
       _waysOf = _entries;
       _waysBy = by;
       _ways = windowWaysLast(
         _entries,
         ways: [goOn, again],
         recommended: [goOn],
+        latest: by.latest,
+        sent: [for (final each in by.sent) each.entry],
+        working: by.working,
       );
     }
     return _ways;
   }
 
   List<ConversationEntry>? _waysOf;
-  ({String goOn, String again})? _waysBy;
+  ({
+    String goOn,
+    String again,
+    LatestWays? latest,
+    List<SentPrompt> sent,
+    bool working,
+  })?
+  _waysBy;
   WindowWays? _ways;
+
+  /// The window's book of prompts sent changed: the strip may offer other
+  /// ways ([_windowWays]). After the frame when told while it is built: a
+  /// codex terminal under the drawer moves its prompts as it is updated.
+  void _sentChanged() {
+    if (!mounted || widget.place.full) return;
+    if (SchedulerBinding.instance.schedulerPhase !=
+        SchedulerPhase.persistentCallbacks) {
+      setState(() {});
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() {});
+    });
+  }
 
   @override
   void initState() {
     super.initState();
     unawaited(_readEntries());
+    sentPrompts.addListener(_sentChanged);
     widget.keys?._give = _give;
     // Built on its tab: the keys go to its own prompt, as when it is shown.
     if (widget.session != null && widget.place.full) {
@@ -360,6 +415,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
 
   @override
   void dispose() {
+    sentPrompts.removeListener(_sentChanged);
     if (widget.keys?._give == _give) widget.keys?._give = null;
     _prompt.dispose();
     _drawerArea.dispose();
@@ -387,6 +443,12 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
       },
       child: Focus(
         focusNode: _childArea,
+        // Escape come up from what holds the keys here, the prompt or the
+        // picker's card, closes a menu open over the page first: the page
+        // takes none (the fourth review of task 86, finding 1). With none
+        // open, the key goes on its way.
+        onKeyEvent: (_, event) =>
+            _chosen.dismissOn(event) ?? KeyEventResult.ignored,
         // The frame round the agent places the page, its filters and its
         // prompt ([HistorySlot]).
         child: HistorySlot(
@@ -428,9 +490,11 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
           page: full ? _page(context, session) : null,
           // In the window's language, as the page's under the error: sent
           // to the session as the owner's own words.
-          windowWays: full || _entriesOf != session?.id
+          windowWays:
+              session == null || full || _entriesOf != _conversationOf(session)
               ? null
               : _windowWays(
+                  session,
                   words.conversationFailureGoOn,
                   words.conversationFailureAgain,
                 ),
@@ -439,6 +503,10 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
       ),
     );
   }
+
+  /// Whether the page's find bar had the keys as the pointer went down on
+  /// the page.
+  var _barHadKeys = false;
 
   /// The page under the summary, all it is given ([HistorySlot.page]).
   Widget _page(BuildContext context, AgentSession session) {
@@ -453,9 +521,19 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
         child: Listener(
           key: _pageArea,
           behavior: HitTestBehavior.translucent,
+          // Read before the press lets the find bar's keys go.
+          onPointerDown: (_) => _barHadKeys = _drawerArea.hasFocus,
           // A Command-click opens a link: the keys go with what it opens.
+          // From the find bar, which a press on the page lets go, they went
+          // nowhere till it opened something, and Escape and Command-C did
+          // nothing over the menu of files it found (beside the fourth
+          // review of task 86): back to the prompt where none took them.
           onPointerUp: (_) {
-            if (!HardwareKeyboard.instance.isMetaPressed) _keysBack();
+            if (!HardwareKeyboard.instance.isMetaPressed) {
+              _keysBack();
+            } else if (_barHadKeys) {
+              _keysBack(lost: true);
+            }
           },
           child: ConversationView(
             // Another filter is another page, opened where its
@@ -524,10 +602,15 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
   /// then found the keys nowhere and copied nothing, the second one the
   /// keys it had brought back: «в Беседе почему-то не срабатывает первый
   /// Cmd-C, второй срабатывает» (the owner's task 124, 2026-12-05).
-  void _keysBack() {
+  ///
+  /// Only where they stand nowhere when [lost]: what a Command-click opened
+  /// keeps those it took.
+  void _keysBack({bool lost = false}) {
     WidgetsBinding.instance
       ..addPostFrameCallback((_) {
         if (!mounted || _drawerArea.hasFocus || !widget.place.full) return;
+        final keys = FocusManager.instance.primaryFocus;
+        if (lost && keys != null && keys is! FocusScopeNode) return;
         _keysToPrompt();
       })
       ..ensureVisualUpdate();

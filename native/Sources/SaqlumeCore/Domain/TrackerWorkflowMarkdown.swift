@@ -14,6 +14,11 @@ enum TrackerWorkflowMarkdown {
     /// beginning cuts a code block or the file comes out longer than a file
     /// may be, the types of one text still share a section, and only when
     /// that too would read back otherwise each type has its own.
+    ///
+    /// Each text is written as `TrackerWorkflowScan.literal` says (task 169),
+    /// so the file reads on after it as it was: a code block it leaves open
+    /// is closed, and a `<!--` in it is written `<!\--`, so no `-->` after
+    /// it makes a comment of what lies between. It reads back so written.
     static func render(
         _ workflow: TrackerWorkflow, language: AppLanguage.Resolved, note: String?
     ) -> String {
@@ -46,14 +51,20 @@ enum TrackerWorkflowMarkdown {
         a.utf8.elementsEqual(b.utf8)
     }
 
-    private static func sameTypeTexts(_ a: TrackerWorkflow, _ b: TrackerWorkflow) -> Bool {
-        func bytes(_ workflow: TrackerWorkflow, _ kind: TrackerCycleKind) -> [[String: [UInt8]]]? {
+    /// Whether the type texts [read] has are [workflow]'s, each as written
+    /// on its own.
+    private static func sameTypeTexts(_ read: TrackerWorkflow, _ workflow: TrackerWorkflow) -> Bool {
+        func bytes(_ workflow: TrackerWorkflow, _ kind: TrackerCycleKind, _ form: (String) -> String)
+            -> [[String: [UInt8]]]?
+        {
             workflow.cycles[kind]?.stages.map { stage in
                 Dictionary(
-                    uniqueKeysWithValues: stage.typeTexts.map { ($0.key.rawValue, Array($0.value.utf8)) })
+                    uniqueKeysWithValues: stage.typeTexts.map { ($0.key.rawValue, Array(form($0.value).utf8)) })
             }
         }
-        return [TrackerCycleKind.task, .epic, .release].allSatisfy { bytes(a, $0) == bytes(b, $0) }
+        return [TrackerCycleKind.task, .epic, .release].allSatisfy {
+            bytes(read, $0, { $0 }) == bytes(workflow, $0, TrackerWorkflowScan.literal)
+        }
     }
 
     private static func render(
@@ -68,7 +79,8 @@ enum TrackerWorkflowMarkdown {
         }
         var sections: [String] = []
         if !head.isEmpty { sections.append(head.joined(separator: "\n")) }
-        if !workflow.firstThing.isEmpty { sections.append(workflow.firstThing) }
+        let written = TrackerWorkflowScan.literal
+        if !workflow.firstThing.isEmpty { sections.append(written(workflow.firstThing)) }
 
         for kind in [TrackerCycleKind.task, .epic, .release] {
             guard let cycle = workflow.cycles[kind] else { continue }
@@ -87,20 +99,24 @@ enum TrackerWorkflowMarkdown {
                 if let seconds = stage.limits.seconds {
                     tags.append("limit: " + TrackerStageLimit.duration(seconds))
                 }
+                // A `<!--` in the name is kept as the texts' (task 169's review).
+                let name = TrackerWorkflowScan.escapingOpeners(stage.name)
                 sections.append(
-                    section("## \(stage.name) {\(tags.joined(separator: ", "))}", stage.text))
+                    section("## \(name) {\(tags.joined(separator: ", "))}", written(stage.text)))
                 // Type texts under `###`, so they read back as they are
                 // (task 104).
-                for part in typeSections(stage.typeTexts, sharing: sharing) {
+                // Grouped as written, so a file written again from what
+                // this one reads is this one.
+                for part in typeSections(stage.typeTexts.mapValues(written), sharing: sharing) {
                     let names = part.types.map { typeName($0, language) }.joined(separator: ", ")
                     let keys = part.types.map(\.rawValue).joined(separator: " ")
-                    sections.append(section("### \(names) {type: \(keys)}", part.text))
+                    sections.append(section("### \(names) {type: \(keys)}", written(part.text)))
                 }
             }
             for event in [TrackerEvent.returned, .done, .dropped] {
                 guard let text = cycle.events[event] else { continue }
                 sections.append(
-                    section("## \(eventName(event, language)) {on: \(event.rawValue)}", text))
+                    section("## \(eventName(event, language)) {on: \(event.rawValue)}", written(text)))
             }
         }
         return sections.joined(separator: "\n\n") + "\n"

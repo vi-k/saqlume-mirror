@@ -3,5 +3,5 @@
 # Task 170.
 in: StageOK
 property: RightCallsGoThrough
--                    /\ j \in Optional /\ (BugBackSkip \/ j \notin entered[i] \/ j \in named[i])
-+                    /\ j \in Optional /\ (BugBackSkip \/ j \notin entered[i])
+-                    /\ j \in Optional /\ (BugBackSkip \/ j \notin entered[i] \/ j \in named[i] \/ Cleared(i, j))
++                    /\ j \in Optional /\ (BugBackSkip \/ j \notin entered[i] \/ Cleared(i, j))

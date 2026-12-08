@@ -218,6 +218,18 @@ final class TrackerStageJourneyTests: XCTestCase {
         XCTAssertNotNil(read(["10:00 note stage build by s", "11:00 note closed with epic 5"]).done)
     }
 
+    // Task 188: a trial the owner accepted before, passed over again, is a
+    // skip with its reason, as a plain one.
+    func testATrialSkippedAsAcceptedBeforeIsASkip() {
+        let journey = read([
+            "10:00 note stage build by s",
+            "10:01 note stage trial skipped as accepted before by s: only tests: nothing new",
+            "10:02 note stage review by s",
+        ])
+        XCTAssertEqual(journey.skipped, ["trial": "only tests: nothing new"])
+        XCTAssertEqual(journey.visits.map(\.stage), ["build", "review"])
+    }
+
     // Notes that only look alike are not stage events: a skip's reason
     // ending "accepted by owner", a title, a file.
     func testOtherNotesAreNotStageEvents() {

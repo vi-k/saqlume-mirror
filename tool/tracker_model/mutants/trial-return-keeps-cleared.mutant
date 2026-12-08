@@ -1,0 +1,5 @@
+# The owner's Return from the trial keeps it in cleared. Task 188.
+in: ReturnTo
+property: ClearedOnlyAccepted
+-                   ELSE [cleared EXCEPT ![i] = @ \ {k}]
++                   ELSE cleared

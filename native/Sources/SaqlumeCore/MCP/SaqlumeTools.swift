@@ -487,7 +487,8 @@ enum SaqlumeTools {
             + "first, a release with take_release (tracker_not_held); an epic's lead also "
             + "moves a task of the epic no other live session holds. Forward, every stage passed over "
             + "must be optional and never entered, and skip says why in at most 500 characters "
-            + "(tracker_stage_skip). In interactive mode no gate is passed over, whatever the "
+            + "(tracker_stage_skip); a trial the owner accepted on this path (the task went on from "
+            + "it and came back from further on) is skipped again the same way. In interactive mode no gate is passed over, whatever the "
             + "reason: enter it and put there the proposal to skip it or the options for the "
             + "owner (tracker_gate_skip); only a gate marked gate_entered, such as the trial, is "
             + "skipped with a reason like an optional stage, and once entered it waits like any "
@@ -1025,7 +1026,8 @@ enum SaqlumeTools {
             "Hand over with set_task review on a gate or on the last stage, then wait for the "
                 + "owner; to work on it again, go back a stage with set_stage, where there is one."
         case "tracker_stage_skip":
-            "Go through that stage, or give a reason in skip when it is optional and never entered."
+            "Go through that stage, or give a reason in skip when it is optional and never entered, "
+                + "or a trial the owner accepted on this path."
         case "tracker_stage_limit":
             "The owner answers with Continue in the window, and with Stop as well when the stage's "
                 + "time ran out; once their last words in the task's feed end with \"continue\" or its word "

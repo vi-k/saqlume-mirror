@@ -4161,6 +4161,101 @@ void main() {
         );
         expect(last(failed.take(1).toList()), isNull, reason: 'no error');
       });
+
+      // The review of task 208, round 4. The session's latest list given
+      // after the error, and before the owner's next prompt, stands in the
+      // window's place: the helper writes a list into the conversation with
+      // an answer alone (finding 4); to the millisecond, a list of the
+      // error's own moment being of the turn it ended (finding 3). A prompt
+      // the window sent after the error takes them, the agent at work
+      // spends them (finding 2).
+      test("the session's latest list given after the error stands in the "
+          "window's place, a prompt sent after it takes them, the agent at "
+          'work spends them', () {
+        const ways = ['продолжи', 'повтори'];
+        const recommended = ['продолжи'];
+        WindowWays? last(
+          List<ConversationEntry> said, {
+          LatestWays? latest,
+          List<ConversationEntry> sent = const [],
+          bool working = false,
+        }) => windowWaysLast(
+          said,
+          ways: ways,
+          recommended: recommended,
+          latest: latest,
+          sent: sent,
+          working: working,
+        );
+        List<String> given(List<ConversationEntry> said, LatestWays latest) => [
+          for (final each in failureWaysIn(
+            said,
+            ways: ways,
+            recommended: recommended,
+            latest: latest,
+          ).entries)
+            if (each.kind == ConversationEntryKind.suggestions) each.text,
+        ];
+        LatestWays latestAt(DateTime at) => (at: at, ways: ['проверь']);
+        const milli = Duration(milliseconds: 1);
+        final failed = [
+          entry(ConversationEntryKind.prompt, 'собери', 0),
+          entry(ConversationEntryKind.failure, 'API Error: Overloaded.', 1),
+        ];
+        final error = failed[1].at;
+
+        expect(last(failed, latest: latestAt(error.add(milli))), isNull);
+        expect(given(failed, latestAt(error.add(milli))), ['проверь']);
+        expect(
+          last(failed, latest: latestAt(error))?.at,
+          error,
+          reason: "of the error's moment: the turn it ended",
+        );
+        expect(
+          last(failed, latest: latestAt(error.subtract(milli)))?.at,
+          error,
+        );
+
+        // An error the owner's prompt came after has the session's list
+        // given between them; the window's when it came after the prompt.
+        final prompted = [
+          ...failed,
+          entry(ConversationEntryKind.prompt, 'собери ещё', 3),
+          entry(ConversationEntryKind.failure, 'API Error', 4),
+        ];
+        expect(given(prompted, latestAt(DateTime.utc(2026, 11, 16, 10, 2))), [
+          'проверь',
+          'продолжи\nповтори',
+        ]);
+        expect(given(prompted, latestAt(prompted[2].at)), [
+          'продолжи\nповтори',
+          'продолжи\nповтори',
+        ], reason: "of the prompt's moment: its turn's");
+        expect(given(prompted, latestAt(prompted[3].at.add(milli))), [
+          'продолжи\nповтори',
+          'проверь',
+        ]);
+
+        ConversationEntry sentAt(DateTime at) => ConversationEntry(
+          kind: ConversationEntryKind.prompt,
+          text: 'продолжи',
+          at: at,
+        );
+        expect(
+          last(failed, sent: [sentAt(error.add(const Duration(seconds: 5)))]),
+          isNull,
+        );
+        expect(
+          last(
+            failed,
+            sent: [sentAt(error.subtract(const Duration(seconds: 5)))],
+          )?.spent,
+          isFalse,
+          reason: 'sent before the error: the helper brings it after',
+        );
+        expect(last(failed)?.spent, isFalse);
+        expect(last(failed, working: true)?.spent, isTrue);
+      });
     });
 
     testWidgets('prompts with no answer between them are one block', (

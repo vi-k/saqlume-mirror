@@ -8463,6 +8463,15 @@
       "quote": {"type": "String"}
     }
   },
+  "trackerNoteStageSkippedAccepted": "session {name} skipped stage “{stage}”, which the owner accepted before: {reason}",
+  "@trackerNoteStageSkippedAccepted": {
+    "description": "A service entry of a tracker task's feed (note stage <key> skipped as accepted before by <session>: <reason> in the file): the task came back from further on, and the session named {name} passed over again the trial {stage} the owner had accepted on this path, for the reason {reason} in its own words, such as that only tests changed (task 188).",
+    "placeholders": {
+      "name": {"type": "String"},
+      "stage": {"type": "String"},
+      "reason": {"type": "String"}
+    }
+  },
   "trackerNoteStageAccepted": "the owner accepted stage “{stage}”",
   "@trackerNoteStageAccepted": {
     "description": "A service entry of a tracker feed (note stage <key> accepted by owner in the file): the owner accepted the stage {stage} the item waited at.",

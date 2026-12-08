@@ -85,6 +85,12 @@ extension LiveHelperDaemon {
                 // addition and say its paragraphs twice.
                 let owners = source.choose(project: nil, language: language)
                 text = TrackerWorkflowMarkdown.render(owners.workflow, language: language, note: nil)
+                // A composed order may not fit in one file (task 169's
+                // review): a copy that does not read is not written.
+                if case .failure(let issue) = TrackerWorkflow.parse(text) {
+                    throw TrackerRefusal.workflowWriteFailed(
+                        "the composed workflow does not read as one file: \(issue.message)")
+                }
             case .user:
                 guard let read = try? String(contentsOfFile: user, encoding: .utf8) else {
                     throw TrackerRefusal.workflowWriteFailed("could not read workflow.md")

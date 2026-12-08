@@ -31,6 +31,7 @@ import 'conversation_view.dart'
         historyStepGround,
         historyStepWords,
         historyTaskWords,
+        latestWaysSpent,
         windowWaysList;
 import 'drawer_colour.dart';
 import 'drawer_line.dart';
@@ -39,6 +40,7 @@ import 'history_list.dart';
 import 'history_slot.dart';
 import 'other_copy.dart';
 import 'project_history.dart';
+import 'sent_prompts.dart' show sentKeyOf, sentPrompts;
 import 'session_words.dart';
 import 'shell_place.dart' show ShellKind;
 
@@ -594,15 +596,26 @@ final class _AgentFrameState extends State<AgentFrame> {
     final suggest = widget.onSuggestion;
     final suggestions = switch (ways) {
       // Quiet as History's once chosen, in either place: the list is the
-      // one History keys them by ([chosenWays]).
+      // one History keys them by ([chosenWays]). The session's spent as
+      // History's by a prompt the window sent after them ([sentPrompts]).
       final ways? => ListenableBuilder(
-        listenable: chosenWays,
+        listenable: Listenable.merge([chosenWays, sentPrompts]),
         builder: (context, _) => SessionSuggestions(
           ways.ways,
           key: const ValueKey('strip-suggestions'),
           recommended: ways.recommended,
           drafts: ways.drafts,
           quiet: chosenWays.of(session!.id, list: ways.list),
+          spent:
+              ways.spent ??
+              latestWaysSpent(
+                session.summary?.suggestionsAt,
+                sent: [
+                  for (final each in sentPrompts.of(sentKeyOf(session)))
+                    each.entry,
+                ],
+                working: agentAtWork(session),
+              ),
           // Not the handle's bold: «подсказки на полосе сделай не
           // жирными» (the owner, 2026-11-13).
           style: DrawerLine.wordStyle.copyWith(
@@ -789,38 +802,42 @@ final class _AgentFrameState extends State<AgentFrame> {
       widget.bottoms.of(other),
   ];
 
-  /// The ways to go on the terminal's strip offers for [session], and the
-  /// list they are chosen of ([ChosenWays.of]): the window's own under the
-  /// error its last turn ended on, [window] ([HistorySlot.windowWays]), as
-  /// History's page has them, else the session's, of its latest list
-  /// (`SessionSummary.suggestionsAt`). The session's given after that
-  /// error stand all the same while its conversation, which says so, is
-  /// read: the summary comes with the row, the conversation after it.
+  /// The ways to go on the terminal's strip offers for [session], the list
+  /// they are chosen of ([ChosenWays.of]), and whether they are spent: the
+  /// window's own under the error its last turn ended on, [window]
+  /// ([HistorySlot.windowWays]), as History's page has them, by its rule
+  /// (`windowWaysLast`): none once the session gave its own after the
+  /// error, the window sent a prompt after it, and spent while the agent
+  /// is at work. Else the session's, of its latest list
+  /// (`SessionSummary.suggestionsAt`), their `spent` none: spent by
+  /// [latestWaysSpent] as the strip is built, the prompts sent as they are
+  /// then.
   static ({
     List<String> ways,
     List<String> recommended,
     List<String> drafts,
     Object? list,
+    bool? spent,
   })?
   _stripWays(AgentSession? session, WindowWays? window) {
     final summary = session?.summary;
     if (session == null) return null;
-    final given = summary != null && summary.suggestions.isNotEmpty;
-    if (window != null &&
-        !(given && (summary.suggestionsAt?.isAfter(window.at) ?? false))) {
+    if (window != null) {
       return (
         ways: window.ways,
         recommended: window.recommended,
         drafts: const [],
         list: windowWaysList(window.at),
+        spent: window.spent,
       );
     }
-    if (!given) return null;
+    if (summary == null || summary.suggestions.isEmpty) return null;
     return (
       ways: summary.suggestions,
       recommended: summary.recommended,
       drafts: summary.drafts,
       list: summary.suggestionsAt,
+      spent: null,
     );
   }
 

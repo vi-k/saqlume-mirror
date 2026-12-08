@@ -185,6 +185,10 @@ struct TrackerDocument: Equatable, Sendable {
     /// The keys of the stages skipped; the reason is in the feed.
     var skipped: [String] { keys("skipped") }
 
+    /// The keys of the trial-like gates the owner accepted on the task's
+    /// path, which a session may pass over again (task 188).
+    var cleared: [String] { keys("cleared") }
+
     /// The gate the owner accepted since the task last came to it.
     var accepted: String? { nonEmpty("accepted") }
 

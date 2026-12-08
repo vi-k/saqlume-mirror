@@ -370,13 +370,14 @@ int? trackerEpicOf(TrackerBook? book, String path) {
 }
 
 /// A task a session held when it closed (task 182): its [project] and
-/// [number], its [type], whether it is [done] or dropped, its [title] and
-/// when it [closed]; [row], its row of the archive, or null for a task
-/// closed and not archived yet, whose live [folder] (absolute) it has.
+/// [number], the number of the [epic] it is in, whether it is [done] or
+/// dropped, its [title] and when it [closed]; [row], its row of the
+/// archive, or null for a task closed and not archived yet, whose live
+/// [folder] (absolute) it has.
 typedef TrackerClosedTask = ({
   String project,
   int number,
-  TrackerTaskType? type,
+  int? epic,
   bool done,
   String title,
   String? closed,
@@ -423,7 +424,7 @@ trackerTasksHeldBefore({
           closed.add((
             project: project,
             number: item.number,
-            type: item.type,
+            epic: item.epic,
             done: status == TrackerStatus.done,
             title: item.title,
             closed: item.closed,
@@ -443,7 +444,7 @@ trackerTasksHeldBefore({
       closed.add((
         project: project,
         number: row.number,
-        type: row.type,
+        epic: row.epic,
         done: status == TrackerStatus.done,
         title: row.title,
         closed: row.closed,

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -897,6 +898,70 @@ void main() {
       await tester.pump();
       expect(finds(), isFalse);
       expect(keyed(tester), isTrue);
+    });
+
+    // A press on the page lets the find bar's keys go, and a Command-click
+    // gave them back nowhere: Escape and Command-C did nothing over the
+    // menu of files it found (beside the fourth review of task 86).
+    testWidgets('a Command-click on its page from its find bar gives the '
+        'keys back to it', (tester) async {
+      final bar = find.byKey(const ValueKey('markdown-find-field'));
+      bool finds() => tester
+          .widget<EditableText>(
+            find.descendant(of: bar, matching: find.byType(EditableText)),
+          )
+          .focusNode
+          .hasFocus;
+      await show(tester, place: over, consoleKeys: keys);
+      await tester.pump();
+      Actions.invoke(
+        tester.element(find.byKey(console)),
+        const FindInHistoryIntent(),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(finds(), isTrue);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.tapAt(
+        tester.getCenter(find.byType(MdGridView)),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump();
+      expect(finds(), isFalse);
+      expect(keyed(tester), isTrue);
+    });
+
+    // The page takes no keys, its prompt holds them: Escape went to the
+    // prompt, and the right button's menu stood over the page (the fourth
+    // review of task 86, finding 1).
+    testWidgets("Escape in it closes the page's menu first, the keys staying "
+        'with it', (tester) async {
+      final copy = find.text(words.markdownCopyText);
+      await show(tester, place: over, consoleKeys: keys);
+      await tester.pump();
+      await tester.enterText(field, 'почини');
+      await tester.pump();
+      final mouse = await choose(tester);
+      await mouse.up();
+      await mouse.removePointer();
+      await tester.pump();
+      await tester.tapAt(
+        tester.getCenter(find.byType(MdGridView)),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pumpAndSettle();
+      expect(copy, findsOneWidget);
+      expect(keyed(tester), isTrue);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(copy, findsNothing);
+      expect(keyed(tester), isTrue);
+      expect(written(tester), 'почини');
+      final slot = tester.widget<HistorySlot>(find.byType(HistorySlot));
+      expect(slot.chosen!.isChosen, isTrue, reason: 'the choice stays');
     });
 
     // The review of task 124: the page in a group of the prompt's own left
@@ -2639,6 +2704,69 @@ void _filters() {
     ];
     await pump(row(3));
     expect(given, isNull);
+  });
+
+  // The review of task 208, round 4, finding 1: `/resume` takes the row to
+  // another conversation, its id the same, and the ways under the error of
+  // the one before stood while the other was read, sent to it at a click.
+  testWidgets("the window's ways of a conversation go as the row goes to "
+      'another, while it is read and when its read comes back with nothing', (
+    tester,
+  ) async {
+    final failed = [
+      ConversationEntry(
+        kind: ConversationEntryKind.prompt,
+        text: 'собери',
+        at: DateTime.utc(2026, 11, 12, 10),
+      ),
+      ConversationEntry(
+        kind: ConversationEntryKind.failure,
+        text: 'API Error: Overloaded.',
+        at: DateTime.utc(2026, 11, 12, 10, 1),
+      ),
+    ];
+    final reads = <String, Completer<List<ConversationEntry>?>>{};
+    WindowWays? given;
+    AgentSession row(String key) => AgentSession.fromJson({
+      ...agentSessionJson(id: 'drawer-resume', state: 'idleInferred'),
+      'conversation': {'key': key, 'length': 2},
+    });
+    Future<void> pump(AgentSession session) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('ru'),
+          localizationsDelegates: localizationDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Material(
+            child: HistoryDrawer(
+              session: session,
+              place: const HistoryDrawerPlace(askNoMore: true),
+              onPlace: (_) {},
+              read: (key) => (reads[key] = Completer()).future,
+              links: links,
+              child: Builder(
+                builder: (context) {
+                  given = HistorySlot.maybeOf(context)?.windowWays;
+                  return const SizedBox.expand();
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    await pump(row('claude:failed'));
+    reads['claude:failed']!.complete(failed);
+    await tester.pumpAndSettle();
+    expect(given?.at, failed[1].at);
+
+    await pump(row('claude:resumed'));
+    expect(given, isNull, reason: 'the other conversation is being read');
+    reads['claude:resumed']!.complete(null);
+    await tester.pumpAndSettle();
+    expect(given, isNull, reason: 'its read came back with nothing');
   });
 
   test('the filter is kept with History, «Всё» by default', () {

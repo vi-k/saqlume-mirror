@@ -486,4 +486,84 @@ final class TrackerWorkflowNotesTests: XCTestCase {
         XCTAssertEqual(marks.rules, [TrackerWorkflowNotes.Rule(text: "правило", key: own, added: stamp, seen: [own])])
         XCTAssertTrue(marks.knows(gone), file)
     }
+
+    /// Task 169: a rule written after a code block that runs to the file's
+    /// end closes the block first, so it is read as a rule.
+    func testARuleAfterAnOpenCodeBlockIsARule() throws {
+        let file = TrackerWorkflowDocument.extendsMark
+            + "\n# Задача\n## Реализация {id: build}\nСобери:\n```sh\nmake\n"
+        let after = try TrackerWorkflowNotes.adding(
+            "правило", key: key, added: added, stage: stage("build"), to: file, language: .ru)
+        let build = cycle(after).stage("build")!
+        XCTAssertTrue(build.text.contains("Собери:\n```sh\nmake\n```\n"), build.text)
+        XCTAssertTrue(build.text.hasSuffix("### Замечания владельца\n- правило"), build.text)
+        XCTAssertEqual(TrackerWorkflowNotes.marks(in: after, stage: stage("build")).rules.count, 1)
+    }
+
+    /// Task 169's review, finding 3: a rule written after a `<!--` left as
+    /// text does not end it as a comment: the rule and the stage's code stay.
+    func testARuleAfterAnOpenCommentMarkKeepsTheTextBefore() throws {
+        let file = "# Task\n## Build {id: build, gate}\nKeep <!-- this\n```sh\nmake\n"
+        let workflow = try TrackerWorkflow.parse(file).get()
+        let build = try XCTUnwrap(workflow.cycles[.task]?.stage("build"))
+        let after = try TrackerWorkflowNotes.adding(
+            "rule", key: key, added: added, stage: build, to: file, language: .en)
+        XCTAssertEqual(TrackerWorkflowNotes.marks(in: after, stage: build).rules.count, 1)
+        let read = try TrackerWorkflow.parse(after).get().cycles[.task]?.stage("build")?.text
+        XCTAssertEqual(read, "Keep <!\\-- this\n```sh\nmake\n```\n\n### Owner's notes\n- rule")
+    }
+
+    /// Task 169's review, round 2: every `<!--` left as text on a line is
+    /// written escaped, not only the first: the second would hide the rule.
+    func testTwoOpenCommentMarksOnALineKeepTheRule() throws {
+        let file = "# Task\n## Build {id: build}\nCheck <!-- one and <!-- two\n## Verify {id: verify, gate}\n"
+        let workflow = try TrackerWorkflow.parse(file).get()
+        let build = try XCTUnwrap(workflow.cycles[.task]?.stage("build"))
+        let after = try TrackerWorkflowNotes.adding(
+            "rule", key: key, added: added, stage: build, to: file, language: .en)
+        XCTAssertEqual(TrackerWorkflowNotes.marks(in: after, stage: build).rules.count, 1, after)
+        XCTAssertTrue(after.contains("Check <!\\-- one and <!\\-- two\n"), after)
+    }
+
+    /// Task 169's review, round 2: a stage whose last text a comment
+    /// follows over several lines gets its rule after the comment, not
+    /// inside it.
+    func testARuleGoesPastACommentOverSeveralLines() throws {
+        let file = "# Task\n## Build {id: build}\nDescribe <!-- note\nfor the editor\n-->\n## Verify {id: verify, gate}\n"
+        let workflow = try TrackerWorkflow.parse(file).get()
+        let build = try XCTUnwrap(workflow.cycles[.task]?.stage("build"))
+        let after = try TrackerWorkflowNotes.adding(
+            "rule", key: key, added: added, stage: build, to: file, language: .en)
+        XCTAssertEqual(TrackerWorkflowNotes.marks(in: after, stage: build).rules.count, 1, after)
+        let read = try TrackerWorkflow.parse(after).get().cycles[.task]?.stage("build")?.text
+        XCTAssertEqual(read, "Describe\n\n\n\n### Owner's notes\n- rule")
+    }
+
+    /// Task 169's review, round 3: a comment that ends on the next stage's
+    /// heading line keeps the rule in its own stage: the heading goes to a
+    /// line of its own, and the file reads the same.
+    func testARuleStaysInItsStageWhenACommentEndsOnTheNextHeading() throws {
+        let file = "# Task\n## Build {id: build}\nDescribe <!-- note\n-->## Verify {id: verify, gate}\n"
+        let workflow = try TrackerWorkflow.parse(file).get()
+        let build = try XCTUnwrap(workflow.cycles[.task]?.stage("build"))
+        let verify = try XCTUnwrap(workflow.cycles[.task]?.stage("verify"))
+        let after = try TrackerWorkflowNotes.adding(
+            "rule", key: key, added: added, stage: build, to: file, language: .en)
+        XCTAssertEqual(TrackerWorkflowNotes.marks(in: after, stage: build).rules.count, 1, after)
+        XCTAssertEqual(TrackerWorkflowNotes.marks(in: after, stage: verify).rules.count, 0, after)
+        let read = try TrackerWorkflow.parse(after).get()
+        XCTAssertEqual(read.cycles[.task]?.stages.map(\.id), ["build", "verify"])
+        XCTAssertEqual(read.cycles[.task]?.stage("verify")?.text, "")
+    }
+
+    /// Task 169: a stage's new section made at the cycle's end, after a
+    /// code block that runs to the file's end, is a section.
+    func testANewSectionAfterAnOpenCodeBlockIsASection() throws {
+        let file = TrackerWorkflowDocument.extendsMark
+            + "\n# Задача\n## Реализация {id: build}\nСобери:\n```sh\nmake\n"
+        let after = try TrackerWorkflowNotes.adding(
+            "правило", key: key, added: added, stage: stage("design"), to: file, language: .ru)
+        XCTAssertTrue(cycle(after).stage("design")!.text.hasSuffix("- правило"), after)
+        XCTAssertTrue(cycle(after).stage("build")!.text.hasSuffix("```sh\nmake\n```"), after)
+    }
 }

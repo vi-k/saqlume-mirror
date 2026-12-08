@@ -1783,6 +1783,7 @@
   "trackerNoteStageSkipped": "сессия {name} пропустила этап «{stage}»: {reason}",
   "trackerNoteRequestEdited": "сессия {name} изменила запрос: {reason}",
   "trackerNoteStageSkippedQuoting": "сессия {name} пропустила этап «{stage}» по словам владельца: «{quote}»",
+  "trackerNoteStageSkippedAccepted": "сессия {name} пропустила этап «{stage}», уже принятый владельцем: {reason}",
   "trackerNoteStageAccepted": "владелец принял этап «{stage}»",
   "trackerNoteStageAcceptedQuoting": "сессия {name} приняла этап «{stage}» по словам владельца: «{quote}»",
   "trackerNoteReturnedToStage": "владелец вернул на этап «{stage}»",

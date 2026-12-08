@@ -48,7 +48,10 @@
 (*    since its last handing over), closedAs (how the task was closed),    *)
 (*    released (the owner released the epic since a session took it), word *)
 (*    and wordEpic (the owner spoke since the handing over), chosen (the   *)
-(*    mode the owner chose last), seenOver (the wait the window holds has  *)
+(*    mode the owner chose last), approved (the gates that hold once       *)
+(*    entered, the trial, the owner accepted as the item left them forward *)
+(*    and the item has not entered or gone back from since: task 188),     *)
+(*    seenOver (the wait the window holds has                              *)
 (*    ended: set by the actions that end a wait, each by its own copy of   *)
 (*    the design's rule, not by what it writes to status or at_gate). The  *)
 (*    desk's own record of the past (entered, accepted, spoke, spokeEpic,  *)
@@ -60,7 +63,8 @@
 (*    and RightCallsGoThrough (below):                                     *)
 (*      GateHeld                   visited, sinceEntry, handedAt, word,    *)
 (*                                 wordEpic (OnOwnersWord)                 *)
-(*      SkipOnlyOptionalUnentered  visited                                 *)
+(*      SkipOnlyOptionalUnentered  visited, approved                       *)
+(*      ClearedOnlyAccepted        approved                                *)
 (*      GateNotSkippedInInteractive wordNamed, and OnOwnersWord's ghosts   *)
 (*      AgentDoneOnlyAtLast        visited (HasSign)                       *)
 (*      AgentDoneOnlyOnOwnersWord  word, wordEpic                          *)
@@ -171,6 +175,8 @@ VARIABLES
     stage,     \* header stage: a key or "none"
     entered,   \* header entered: keys the item entered in this cycle
     skipped,   \* header skipped: keys skipped
+    cleared,   \* header cleared: the trial-like gates the owner accepted on
+               \* the item's path (task 188)
     accepted,  \* header accepted: the gate the owner accepted, or "none"
     holder,    \* header session: the holder of a task, the lead of the epic
     status,    \* header status of a task
@@ -187,6 +193,9 @@ VARIABLES
     clicked,   \* the wait the window showed and the owner may press on
     \* Ghosts: what happened, by the design's words.
     visited,    \* stages the item entered (set_stage or Return onto them)
+    approved,   \* gates that hold once entered the owner accepted as the
+                \* item left them forward, not entered or gone back from
+                \* since (task 188)
     handedAt,   \* the stage a session handed the item over on (set_task
                 \* review) since it last entered a stage, or "none"
     sinceEntry, \* accepted since the last entry and handing over on the stage
@@ -232,9 +241,9 @@ Before(k) == {Cycle[n] : n \in 1..((CHOOSE m \in 1..Len(Cycle) : Cycle[m] = k) -
 NoClick == [key |-> "none", since |-> 0]
 StaleClick == [key |-> "stale", since |-> 0]
 
-deskVars == <<stage, entered, skipped, accepted, holder, status, mode, atGate,
+deskVars == <<stage, entered, skipped, cleared, accepted, holder, status, mode, atGate,
               waitSince, spoke, spokeEpic, closedBy, cut>>
-openGhosts == <<visited, handedAt, sinceEntry, passedGate, word, wordEpic>>
+openGhosts == <<visited, approved, handedAt, sinceEntry, passedGate, word, wordEpic>>
 ghosts == <<openGhosts, closedAs, released, chosen>>
 \* The names in the owner's words change only with the words and the
 \* handing over (Words, WordsEpic, HandOver); every other action keeps them
@@ -248,6 +257,7 @@ TypeOK ==
     /\ stage \in [Items -> Keys \cup {"none"}]
     /\ entered \in [Items -> SUBSET Keys]
     /\ skipped \in [Items -> SUBSET Keys]
+    /\ cleared \in [Items -> SUBSET Keys]
     /\ accepted \in [Items -> Keys \cup {"none"}]
     /\ holder \in [Items -> Sessions \cup {None}]
     /\ status \in [Tasks -> Statuses]
@@ -264,6 +274,7 @@ TypeOK ==
                                /\ pending[s].item \in Items)
     /\ clicked \in [Items -> Waits \cup {NoClick, StaleClick}]
     /\ visited \in [Items -> SUBSET Keys]
+    /\ approved \in [Items -> SUBSET Keys]
     /\ handedAt \in [Items -> Keys \cup {"none"}]
     /\ sinceEntry \in [Items -> BOOLEAN]
     /\ passedGate \in [Items -> BOOLEAN]
@@ -280,6 +291,7 @@ Init ==
     /\ stage = [i \in Items |-> "none"]
     /\ entered = [i \in Items |-> {}]
     /\ skipped = [i \in Items |-> {}]
+    /\ cleared = [i \in Items |-> {}]
     /\ accepted = [i \in Items |-> "none"]
     /\ holder = [i \in Items |-> None]
     /\ status = [t \in Tasks |-> "open"]
@@ -294,6 +306,7 @@ Init ==
     /\ pending = [s \in Sessions |-> None]
     /\ clicked = [i \in Items |-> NoClick]
     /\ visited = [i \in Items |-> {}]
+    /\ approved = [i \in Items |-> {}]
     /\ handedAt = [i \in Items |-> "none"]
     /\ sinceEntry = [i \in Items |-> FALSE]
     /\ passedGate = [i \in Items |-> FALSE]
@@ -329,6 +342,16 @@ GateOpen(i) ==
     (stage[i] \in GatesOf(i) /\ stage[i] \in entered[i] /\ ModeOf(i) = "interactive")
         => accepted[i] = stage[i]
 
+(* A gate that holds once entered the owner accepted on the item's path,   *)
+(* as the header's cleared says (task 188): a session passes over it again *)
+(* with a reason though the item entered it.                               *)
+Cleared(i, j) == j \in OnEntry /\ j \in cleared[i]
+
+(* The desk's acceptance of the stage a step forward leaves: the owner's    *)
+(* Accept stage, or their word the step goes on (PassesOnWord: a task goes *)
+(* forward from review only so).                                           *)
+DeskAccepted(i) == accepted[i] = stage[i] \/ (i \in Tasks /\ status[i] = "review")
+
 (* Forward: every stage passed over is optional and never entered, and in *)
 (* interactive no gate but one that holds only once entered: a gate is    *)
 (* the owner's to pass (task 116), the trial is passed over when there is  *)
@@ -336,7 +359,7 @@ GateOpen(i) ==
 ForwardOK(i, k) ==
     /\ GateOpen(i)
     /\ \A j \in Between(i, stage[i], k) :
-         /\ j \in Optional /\ (BugBackSkip \/ j \notin entered[i])
+         /\ j \in Optional /\ (BugBackSkip \/ j \notin entered[i] \/ Cleared(i, j))
          /\ j \in Gates \ OnEntry => ModeOf(i) # "interactive"
 
 (* A task waiting at a gate before its last stage goes on on the owner's   *)
@@ -360,7 +383,7 @@ StageOK(s, i, k) ==
     /\ IF ~Off(i) /\ Idx(i, k) > Idx(i, stage[i])
        THEN IF PassesOnWord(s, i)
             THEN \A j \in Between(i, stage[i], k) :
-                   /\ j \in Optional /\ (BugBackSkip \/ j \notin entered[i] \/ j \in named[i])
+                   /\ j \in Optional /\ (BugBackSkip \/ j \notin entered[i] \/ j \in named[i] \/ Cleared(i, j))
                    /\ j \in Gates \ OnEntry => ModeOf(i) # "interactive" \/ j \in named[i]
             ELSE /\ ForwardOK(i, k)
                  /\ IF i \in Tasks THEN status[i] = "working" ELSE atGate = "none"
@@ -401,6 +424,14 @@ EpicLead(s, t) == t = T /\ holder[E] = s
 (* stage (the first set_stage writes the sign), as the ghost visited       *)
 (* knows.                                                                  *)
 HasSign(t) == t \notin Old \/ visited[t] # {}
+(* The owner let the item go on from the stage it leaves: their Accept      *)
+(* stage since its entry and handing over, or their word since the handing *)
+(* over while it waits.                                                    *)
+OwnerLetGo(i) ==
+    sinceEntry[i] \/ (i \in Tasks /\ status[i] = "review" /\ (word[i] \/ (i = T /\ wordEpic)))
+(* A trial the owner accepted on the item's path (task 188): a session     *)
+(* passes over it again with a reason.                                     *)
+Approved(i, j) == j \in OnEntry /\ j \in approved[i]
 (* The stages a step of item i from a to b passes over, in its cycle.      *)
 PassedOver(i, a, b) == {CycleOf(i)[n] : n \in (Idx(i, a) + 1)..(Idx(i, b) - 1)}
 (* The owner waits: a task on review on a stage, the epic with at_gate.    *)
@@ -477,13 +508,13 @@ StepRight(s, i, k) ==
                   /\ (stage[i] \in GatesOf(i) /\ stage[i] \in visited[i]
                       /\ DesignMode(i) = "interactive") => sinceEntry[i]
                   /\ \A j \in PassedOver(i, stage[i], k) :
-                       /\ j \notin visited[i]
+                       /\ j \notin visited[i] \/ Approved(i, j)
                        /\ j \in Gates \ OnEntry => DesignMode(i) # "interactive"
                \/ /\ i \in Tasks /\ status[i] = "review"
                   /\ stage[i] \in GatesOf(i) \ {Last}
                   /\ word[i] \/ (i = T /\ wordEpic)
                   /\ \A j \in PassedOver(i, stage[i], k) :
-                       /\ j \notin visited[i] \/ j \in wordNamed[i]
+                       /\ j \notin visited[i] \/ j \in wordNamed[i] \/ Approved(i, j)
                        /\ j \in Gates \ OnEntry =>
                             DesignMode(i) # "interactive" \/ j \in wordNamed[i]
        ELSE i \in Tasks => status[i] \in {"working", "review"}
@@ -501,8 +532,16 @@ MoveTo(i, k) ==
     /\ skipped' = [skipped EXCEPT ![i] =
                      IF back THEN @ \cap Before(k)
                      ELSE @ \cup Between(i, stage[i], k)]
+    \* cleared (task 188): a gate that holds once entered comes in as the
+    \* item leaves it forward on the owner's acceptance; the stage entered
+    \* goes out. The one left going back went out on its entry.
+    /\ cleared' = [cleared EXCEPT ![i] =
+                     (@ \cup (IF ~back /\ stage[i] \in OnEntry /\ DeskAccepted(i) THEN {stage[i]} ELSE {})) \ {k}]
     /\ accepted' = [accepted EXCEPT ![i] = "none"]
     /\ visited' = [visited EXCEPT ![i] = @ \cup {k}]
+    /\ approved' = [approved EXCEPT ![i] =
+                      IF back THEN @ \ {stage[i], k}
+                      ELSE (@ \cup (IF stage[i] \in OnEntry /\ OwnerLetGo(i) THEN {stage[i]} ELSE {})) \ {k}]
     /\ handedAt' = [handedAt EXCEPT ![i] = "none"]
     /\ sinceEntry' = [sinceEntry EXCEPT ![i] = FALSE]
     /\ passedGate' = [passedGate EXCEPT ![i] = FALSE]
@@ -534,7 +573,7 @@ TakeTask(s, i) ==
             /\ UNCHANGED status
     \* Taking the epic starts its lead anew: a release is behind.
     /\ released' = IF i = E THEN FALSE ELSE released
-    /\ UNCHANGED <<stage, entered, skipped, cut, accepted, mode, atGate, waitSince,
+    /\ UNCHANGED <<stage, entered, skipped, cleared, cut, accepted, mode, atGate, waitSince,
                    spoke, spokeEpic, closedBy, pending, clicked, openGhosts,
                    closedAs, chosen, seenOver>>
 
@@ -579,8 +618,8 @@ Review(s, i) ==
     \* A handing over begins a new wait with a new entry: the one the window
     \* holds, if any, is over.
     /\ EndWait({i})
-    /\ UNCHANGED <<stage, entered, skipped, cut, holder, mode, closedBy, pending,
-                   clicked, visited, closedAs, released, chosen>>
+    /\ UNCHANGED <<stage, entered, skipped, cleared, cut, holder, mode, closedBy, pending,
+                   clicked, visited, approved, closedAs, released, chosen>>
 
 DoneBegin(s, t) ==
     /\ pending[s] = None
@@ -599,7 +638,7 @@ DoneEnd(s) ==
          THEN /\ status' = [status EXCEPT ![t] = "done"]
               /\ closedBy' = [closedBy EXCEPT ![t] = "session"]  \* done by ...
               /\ closedAs' = [closedAs EXCEPT ![t] = "done"]
-              /\ UNCHANGED <<stage, entered, skipped, cut, accepted, holder, mode,
+              /\ UNCHANGED <<stage, entered, skipped, cleared, cut, accepted, holder, mode,
                              atGate, waitSince, spoke, spokeEpic>>
               /\ EndWait({t})
          ELSE UNCHANGED <<deskVars, closedAs, seenOver>>
@@ -615,8 +654,8 @@ GiveUp(s, t) ==
     \* The design's word for the ghost, apart from what the desk writes: an
     \* acceptance goes with the task let go, and the gate holds again.
     /\ sinceEntry' = [sinceEntry EXCEPT ![t] = FALSE]
-    /\ UNCHANGED <<stage, entered, skipped, cut, mode, atGate, waitSince, spoke,
-                   spokeEpic, closedBy, pending, clicked, visited, handedAt,
+    /\ UNCHANGED <<stage, entered, skipped, cleared, cut, mode, atGate, waitSince, spoke,
+                   spokeEpic, closedBy, pending, clicked, visited, approved, handedAt,
                    passedGate, word, wordEpic, closedAs, released, chosen>>
     /\ EndWait({t})
 
@@ -630,7 +669,7 @@ LetGoEpic(s) ==
     /\ holder' = [holder EXCEPT ![E] = None]
     /\ atGate' = "none"
     /\ EndWait({E})
-    /\ UNCHANGED <<stage, entered, skipped, cut, accepted, status, mode, waitSince,
+    /\ UNCHANGED <<stage, entered, skipped, cleared, cut, accepted, status, mode, waitSince,
                    spoke, spokeEpic, closedBy, pending, clicked, openGhosts,
                    closedAs, released, chosen>>
 
@@ -682,11 +721,11 @@ Accept(i) ==
                     /\ closedBy' = [closedBy EXCEPT ![i] = "owner"]
                     /\ closedAs' = [closedAs EXCEPT ![i] = "done"]
                     /\ UNCHANGED <<atGate, spoke>>
-            /\ UNCHANGED <<stage, entered, skipped, cut, holder, mode, waitSince,
+            /\ UNCHANGED <<stage, entered, skipped, cleared, cut, holder, mode, waitSince,
                            spokeEpic>>
        ELSE /\ clicked' = [clicked EXCEPT ![i] = StaleClick]
             /\ UNCHANGED <<deskVars, closedAs>>
-    /\ UNCHANGED <<pending, visited, handedAt, wordEpic, released, chosen>>
+    /\ UNCHANGED <<pending, visited, approved, handedAt, wordEpic, released, chosen>>
     /\ seenOver' = [seenOver EXCEPT ![i] = FALSE]
 
 (* A comment of the owner's or words typed into the holder's console, at   *)
@@ -700,9 +739,9 @@ Say(t, acc) ==
     /\ word' = [word EXCEPT ![t] = acc]
     /\ spokeEpic' = IF t = T THEN FALSE ELSE spokeEpic
     /\ wordEpic' = IF t = T THEN FALSE ELSE wordEpic
-    /\ UNCHANGED <<stage, entered, skipped, cut, accepted, holder, status, mode,
+    /\ UNCHANGED <<stage, entered, skipped, cleared, cut, accepted, holder, status, mode,
                    atGate, waitSince, closedBy, pending, clicked,
-                   visited, handedAt, sinceEntry, passedGate, closedAs,
+                   visited, approved, handedAt, sinceEntry, passedGate, closedAs,
                    released, chosen, seenOver>>
 
 (* Words in the epic's feed said to its task T: the lead's console. *)
@@ -712,9 +751,9 @@ SayEpic(acc) ==
     /\ wordEpic' = acc
     /\ spoke' = [spoke EXCEPT ![T] = FALSE]
     /\ word' = [word EXCEPT ![T] = FALSE]
-    /\ UNCHANGED <<stage, entered, skipped, cut, accepted, holder, status, mode,
+    /\ UNCHANGED <<stage, entered, skipped, cleared, cut, accepted, holder, status, mode,
                    atGate, waitSince, closedBy, pending, clicked,
-                   visited, handedAt, sinceEntry, passedGate, closedAs,
+                   visited, approved, handedAt, sinceEntry, passedGate, closedAs,
                    released, chosen, seenOver>>
 
 (* "Return" to the current stage or one before it, skipped ones too; an    *)
@@ -729,9 +768,13 @@ ReturnTo(i, k) ==
                   ELSE [entered EXCEPT ![i] = @ \cup {k}]
     /\ skipped' = IF k = "none" THEN skipped
                   ELSE [skipped EXCEPT ![i] = @ \cap Before(k)]
+    /\ cleared' = IF k = "none" THEN cleared
+                  ELSE [cleared EXCEPT ![i] = @ \ {k}]
     /\ accepted' = [accepted EXCEPT ![i] = "none"]
     /\ visited' = IF k = "none" THEN visited
                   ELSE [visited EXCEPT ![i] = @ \cup {k}]
+    /\ approved' = IF k = "none" THEN approved
+                   ELSE [approved EXCEPT ![i] = @ \ {stage[i], k}]
     /\ handedAt' = [handedAt EXCEPT ![i] = "none"]
     /\ sinceEntry' = [sinceEntry EXCEPT ![i] = FALSE]
     /\ passedGate' = [passedGate EXCEPT ![i] = FALSE]
@@ -751,7 +794,7 @@ Close(t) ==
     /\ status' = [status EXCEPT ![t] = "done"]
     /\ closedBy' = [closedBy EXCEPT ![t] = "owner"]
     /\ closedAs' = [closedAs EXCEPT ![t] = "done"]
-    /\ UNCHANGED <<stage, entered, skipped, cut, accepted, holder, mode, atGate,
+    /\ UNCHANGED <<stage, entered, skipped, cleared, cut, accepted, holder, mode, atGate,
                    waitSince, spoke, spokeEpic, pending, clicked, openGhosts,
                    released, chosen>>
     /\ EndWait({t})
@@ -761,7 +804,7 @@ Drop(t) ==
     /\ status' = [status EXCEPT ![t] = "dropped"]
     /\ closedBy' = [closedBy EXCEPT ![t] = "owner"]
     /\ closedAs' = [closedAs EXCEPT ![t] = "dropped"]
-    /\ UNCHANGED <<stage, entered, skipped, cut, accepted, holder, mode, atGate,
+    /\ UNCHANGED <<stage, entered, skipped, cleared, cut, accepted, holder, mode, atGate,
                    waitSince, spoke, spokeEpic, pending, clicked, openGhosts,
                    released, chosen>>
     /\ EndWait({t})
@@ -775,8 +818,8 @@ Defer(t) ==
     /\ holder' = [holder EXCEPT ![t] = None]
     /\ accepted' = [accepted EXCEPT ![t] = "none"]
     /\ sinceEntry' = [sinceEntry EXCEPT ![t] = FALSE]
-    /\ UNCHANGED <<stage, entered, skipped, cut, mode, atGate, waitSince, spoke,
-                   spokeEpic, closedBy, pending, clicked, visited, handedAt,
+    /\ UNCHANGED <<stage, entered, skipped, cleared, cut, mode, atGate, waitSince, spoke,
+                   spokeEpic, closedBy, pending, clicked, visited, approved, handedAt,
                    passedGate, word, wordEpic, closedAs, released, chosen>>
     /\ EndWait({t})
 
@@ -784,7 +827,7 @@ Defer(t) ==
 Undefer(t) ==
     /\ status[t] = "deferred"
     /\ status' = [status EXCEPT ![t] = "open"]
-    /\ UNCHANGED <<stage, entered, skipped, cut, accepted, holder, mode, atGate,
+    /\ UNCHANGED <<stage, entered, skipped, cleared, cut, accepted, holder, mode, atGate,
                    waitSince, spoke, spokeEpic, closedBy, pending, clicked,
                    openGhosts, closedAs, released, chosen, seenOver>>
 
@@ -801,7 +844,7 @@ Mode(x) ==
        /\ status' = IF passes THEN [status EXCEPT ![t] = "working"] ELSE status
        /\ atGate' = IF x = E /\ m = "auto" /\ atGate \in Gates \ {Last}
                     THEN "none" ELSE atGate
-       /\ UNCHANGED <<stage, entered, skipped, cut, accepted, holder, waitSince,
+       /\ UNCHANGED <<stage, entered, skipped, cleared, cut, accepted, holder, waitSince,
                       spoke, spokeEpic, closedBy, pending, clicked, openGhosts,
                       closedAs, released>>
        \* The owner's switch, by the ghost's own memory of the mode chosen.
@@ -835,7 +878,7 @@ Release ==
                             IF holder[T] = h /\ @ = "working" THEN "open" ELSE @]
             /\ atGate' = "none"
        ELSE UNCHANGED <<holder, status, atGate>>
-    /\ UNCHANGED <<stage, entered, skipped, cut, accepted, mode, waitSince, spoke,
+    /\ UNCHANGED <<stage, entered, skipped, cleared, cut, accepted, mode, waitSince, spoke,
                    spokeEpic, closedBy, pending, clicked, openGhosts, closedAs,
                    chosen>>
 
@@ -847,7 +890,7 @@ Release ==
 Retype(t) ==
     /\ status[t] \notin {"done", "dropped"}
     /\ cut' = [cut EXCEPT ![t] = ~@]
-    /\ UNCHANGED <<stage, entered, skipped, accepted, holder, status, mode,
+    /\ UNCHANGED <<stage, entered, skipped, cleared, accepted, holder, status, mode,
                    atGate, waitSince, spoke, spokeEpic, closedBy, pending,
                    clicked, ghosts, seenOver, names>>
 
@@ -952,18 +995,24 @@ GateHeld ==
            /\ (stage[i] \in GatesOf(i) /\ stage[i] \in visited[i]
                /\ DesignMode(i) = "interactive") => sinceEntry[i] \/ OnOwnersWord(i)
            /\ \A j \in PassedOver(i, stage[i], stage'[i]) :
-                j \notin visited[i] \/ NamedOnWord(i, j)]_vars
+                j \notin visited[i] \/ NamedOnWord(i, j) \/ Approved(i, j)]_vars
 
 (* A step forward passes over optional stages the item never entered only, *)
-(* or one the owner's word names (NamedOnWord), and only such stages come  *)
-(* into skipped.                                                           *)
+(* or one the owner's word names (NamedOnWord), or a trial the owner       *)
+(* accepted on the item's path (Approved, task 188), and only such stages  *)
+(* come into skipped.                                                      *)
 SkipOnlyOptionalUnentered ==
     [][\A i \in Items :
          /\ Forward(i) =>
               \A j \in PassedOver(i, stage[i], stage'[i]) :
-                j \in Optional /\ (j \notin visited[i] \/ NamedOnWord(i, j))
+                j \in Optional /\ (j \notin visited[i] \/ NamedOnWord(i, j) \/ Approved(i, j))
          /\ \A k \in skipped'[i] \ skipped[i] :
-              k \in Optional /\ (k \notin visited[i] \/ NamedOnWord(i, k))]_vars
+              k \in Optional /\ (k \notin visited[i] \/ NamedOnWord(i, k) \/ Approved(i, k))]_vars
+
+(* cleared holds only a trial the owner accepted as the item left it and   *)
+(* the item has not entered or gone back from since (task 188).            *)
+ClearedOnlyAccepted ==
+    \A i \in Items : cleared[i] \subseteq approved[i] \cap OnEntry
 
 (* In interactive a step forward passes over no gate: the session enters   *)
 (* it, puts there what the owner is to decide and hands over (task 116).   *)

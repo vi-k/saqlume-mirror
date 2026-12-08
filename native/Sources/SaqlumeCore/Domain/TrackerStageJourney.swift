@@ -162,7 +162,9 @@ struct TrackerStageJourney: Equatable, Sendable {
             {
                 let key = String(rest[..<space])
                 let tail = String(rest[space...])
-                if let reason = Self.after(tail, " skipped by ") {
+                if let reason = Self.after(tail, " skipped by ")
+                    ?? Self.after(tail, " skipped as accepted before by ")
+                {
                     let why = reason.split(separator: ":", maxSplits: 1).dropFirst().first
                     journey.skipped[key] = why.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
                     journey.lastEvent = at

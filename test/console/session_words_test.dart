@@ -38,8 +38,7 @@ import 'package:saqlume/shared/sign_beside.dart';
 import 'package:saqlume/tracker/tracker_grid.dart' show trackerHeadingSignSize;
 import 'package:saqlume/tracker/tracker_model.dart' show TrackerTaskType;
 import 'package:saqlume/tracker/tracker_pill.dart';
-import 'package:saqlume/tracker/tracker_row_parts.dart'
-    show TrackerTypeSign, trackerTypeColour;
+import 'package:saqlume/tracker/tracker_row_parts.dart' show TrackerTypeSign;
 
 /// The field under a session's console, with what the agent said, and the
 /// session's line of state at the bottom of the centre: its name, then what
@@ -1184,6 +1183,7 @@ void main() {
         open: () {},
         turnType: () {},
         stages: null,
+        epic: null,
       );
       final tasks = _Held([task('the header')]);
       addTearDown(tasks.dispose);
@@ -2352,6 +2352,7 @@ void main() {
       open: () => opened.add('#$number'),
       turnType: epic ? null : () => turned.add('#$number'),
       stages: stages,
+      epic: epic ? (project: project, number: number) : null,
     );
 
     TrackerPill pillOf(WidgetTester tester, int index) =>
@@ -2796,44 +2797,42 @@ void main() {
     ClosedTask closed(
       int number, {
       bool done = true,
-      TrackerTaskType? type = TrackerTaskType.feature,
       String? title,
+      int? epic,
+      String? of,
+      VoidCallback? open,
     }) => (
+      project: of ?? project,
       number: number,
-      type: type,
       done: done,
       title: title ?? 'the task $number',
-      open: () => opened.add(number),
+      open: open ?? () => opened.add(number),
+      epic: epic == null ? null : (project: project, number: epic),
     );
 
-    Finder task(int number) =>
-        find.byKey(ValueKey('session-words-closed-$number'));
+    /// A line held: a task's, or an epic's ([epic]).
+    HeldTask held(int number, {bool epic = false}) => (
+      type: epic ? null : TrackerTaskType.feature,
+      label: '#$number the ${epic ? 'epic' : 'task'} $number',
+      state: 'in progress',
+      pill: const SizedBox(width: 10, height: 10),
+      open: () {},
+      turnType: null,
+      stages: null,
+      epic: epic ? (project: project, number: number) : null,
+    );
 
-    TextSpan spanOf(WidgetTester tester, int number) =>
-        tester.widget<Text>(task(number)).textSpan! as TextSpan;
+    Finder task(int number, {String? of}) =>
+        find.byKey(ValueKey('session-words-closed-${of ?? project}#$number'));
 
-    testWidgets('stand under the tasks held, each its number in its kind\'s '
-        'colour and how it ended in the stages\' sign and colour', (
-      tester,
-    ) async {
-      final held =
-          _Held([
-              (
-                type: TrackerTaskType.feature,
-                label: '#80 the header',
-                state: 'in progress',
-                pill: const SizedBox(width: 10, height: 10),
-                open: () {},
-                turnType: null,
-                stages: null,
-              ),
-            ])
-            ..closed = [
-              closed(89),
-              closed(196, type: TrackerTaskType.bug),
-              closed(118, done: false, type: TrackerTaskType.debt),
-              closed(7, type: null),
-            ];
+    Finder line(int index) => find.byKey(ValueKey('session-words-held-$index'));
+
+    String said(WidgetTester tester, int number, {String? of}) {
+      final text = tester.widget<Text>(task(number, of: of));
+      return text.data ?? text.textSpan!.toPlainText();
+    }
+
+    Future<void> show(WidgetTester tester, _Held held) async {
       addTearDown(held.dispose);
       await pump(
         tester,
@@ -2843,35 +2842,136 @@ void main() {
         ),
         held: held,
       );
+    }
+
+    /// «цвет - серый. галочка перед задачей, а не после» (the owner's task
+    /// 182, 2026-12-08): the number was in its kind's colour, the sign after
+    /// it in green or red.
+    testWidgets('each the sign of how it ended before its number, both in '
+        "the grey of what is quiet, in the order they closed", (tester) async {
+      await show(
+        tester,
+        _Held([held(80)])
+          ..closed = [closed(89), closed(118, done: false), closed(7)],
+      );
 
       expect(
         [
-          for (final number in [89, 196, 118, 7])
-            spanOf(tester, number).toPlainText(),
+          for (final number in [89, 118, 7]) said(tester, number),
         ],
-        ['#89 ✓', '#196 ✓', '#118 ✗', '#7 ✓'],
+        ['✓ #89', '✗ #118', '✓ #7'],
       );
-      Color? colour(int number, int part) =>
-          (spanOf(tester, number).children![part] as TextSpan).style?.color;
-      const dark = Brightness.dark;
-      expect(colour(89, 0), trackerTypeColour(TrackerTaskType.feature, dark));
-      expect(colour(196, 0), trackerTypeColour(TrackerTaskType.bug, dark));
-      expect(colour(118, 0), trackerTypeColour(TrackerTaskType.debt, dark));
-      expect(colour(7, 0), trackerTypeColour(TrackerTaskType.feature, dark));
-      expect(colour(89, 1), sectionHueColour(SectionHue.green, dark));
-      expect(colour(118, 1), sectionHueColour(SectionHue.red, dark));
-      // In the order given, on one line under the task held, where the
-      // other lines' words start, over the session's task.
-      final line = find.byKey(const ValueKey('session-words-held-0'));
-      final overall = find.byKey(const ValueKey('session-words-overall'));
-      expect(tester.getTopLeft(task(89)).dx, tester.getTopLeft(line).dx);
-      expect(tester.getTopLeft(task(89)).dy, tester.getBottomLeft(line).dy);
-      expect(tester.getTopLeft(task(196)).dy, tester.getTopLeft(task(89)).dy);
+      final grey = claudeTheme(Brightness.dark).inactive;
+      for (final number in [89, 118, 7]) {
+        expect(
+          tester.widget<Text>(task(number)).style?.color,
+          grey,
+          reason: '#$number',
+        );
+      }
+      // On one line, where the other lines' words start, in the order given.
+      expect(tester.getTopLeft(task(89)).dx, tester.getTopLeft(line(0)).dx);
+      expect(tester.getTopLeft(task(118)).dy, tester.getTopLeft(task(89)).dy);
       expect(
-        tester.getTopLeft(task(196)).dx,
+        tester.getTopLeft(task(118)).dx,
         greaterThan(tester.getTopRight(task(89)).dx),
       );
-      expect(tester.getTopLeft(overall).dy, tester.getBottomLeft(task(89)).dy);
+    });
+
+    /// «выполненные задачи должны становиться или НАД работающими
+    /// задачами, или сразу под строкой своего эпика» (the owner's task 182,
+    /// 2026-12-08): they stood under the tasks held.
+    testWidgets('with no epic named, over the tasks at work', (tester) async {
+      await show(
+        tester,
+        _Held([held(80), held(81)])..closed = [closed(89), closed(90, epic: 7)],
+      );
+
+      final overall = find.byKey(const ValueKey('session-words-overall'));
+      expect(tester.getBottomLeft(task(89)).dy, tester.getTopLeft(line(0)).dy);
+      // The one of an epic the field does not name with them.
+      expect(tester.getTopLeft(task(90)).dy, tester.getTopLeft(task(89)).dy);
+      expect(
+        tester.getTopLeft(line(1)).dy,
+        greaterThan(tester.getTopLeft(line(0)).dy),
+      );
+      expect(tester.getTopLeft(overall).dy, tester.getBottomLeft(line(1)).dy);
+      expect(
+        find.byKey(const ValueKey('session-words-held-0-closed')),
+        findsNothing,
+      );
+    });
+
+    /// «(если они в эпике). если есть эпик, но задачи не в эпике, то они
+    /// становятся НАД эпиком» (the owner's task 182, 2026-12-08).
+    testWidgets('with an epic named, its own right under its line, before '
+        'its tasks at work; the others over the epic', (tester) async {
+      await show(
+        tester,
+        _Held([held(207, epic: true), held(208), held(209)])
+          ..closed = [
+            closed(182, epic: 207),
+            closed(100),
+            closed(118, done: false, epic: 207),
+            closed(150, epic: 99),
+          ],
+      );
+
+      // The others, over the epic, in the order they closed.
+      for (final number in [100, 150]) {
+        expect(
+          tester.getBottomLeft(task(number)).dy,
+          tester.getTopLeft(line(0)).dy,
+          reason: '#$number',
+        );
+      }
+      expect(
+        tester.getTopLeft(task(150)).dx,
+        greaterThan(tester.getTopRight(task(100)).dx),
+      );
+      // The epic's own, on a line right under its line, over its tasks.
+      for (final number in [182, 118]) {
+        expect(
+          tester.getTopLeft(task(number)).dy,
+          tester.getBottomLeft(line(0)).dy,
+          reason: '#$number',
+        );
+        expect(
+          tester.getBottomLeft(task(number)).dy,
+          tester.getTopLeft(line(1)).dy,
+          reason: '#$number',
+        );
+      }
+      expect(
+        tester.getTopLeft(task(118)).dx,
+        greaterThan(tester.getTopRight(task(182)).dx),
+      );
+      expect(tester.getTopLeft(task(182)).dx, tester.getTopLeft(line(0)).dx);
+      expect(said(tester, 118), '✗ #118');
+    });
+
+    /// Two projects' tasks may have one number: each is its own.
+    testWidgets('two of one number from two projects, each shown and '
+        'pressed on its own', (tester) async {
+      final pressed = <String>[];
+      await show(
+        tester,
+        _Held([held(80)])
+          ..closed = [
+            closed(89, of: '/a', open: () => pressed.add('/a')),
+            closed(89, of: '/b', done: false, open: () => pressed.add('/b')),
+          ],
+      );
+
+      final a = task(89, of: '/a');
+      final b = task(89, of: '/b');
+      expect(a, findsOne);
+      expect(b, findsOne);
+      expect(said(tester, 89, of: '/a'), '✓ #89');
+      expect(said(tester, 89, of: '/b'), '✗ #89');
+      await tester.tapAt(tester.getCenter(b), kind: PointerDeviceKind.mouse);
+      await tester.tapAt(tester.getCenter(a), kind: PointerDeviceKind.mouse);
+      expect(pressed, ['/b', '/a']);
     });
 
     testWidgets('a click opens the task, the pointer over it shows its '

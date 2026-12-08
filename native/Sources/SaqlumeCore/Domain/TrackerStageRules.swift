@@ -11,6 +11,10 @@ struct TrackerStageState: Equatable, Sendable {
     var atGate: String?
     /// The header's `workflow` mark: the item lives by the stage rules.
     var marked: Bool
+    /// The header's `cleared`: the gates that hold once entered (the trial)
+    /// the item left forward on the owner's acceptance, and has not entered
+    /// or been returned from since (task 188).
+    var cleared: [String] = []
 }
 
 /// Why the stage rules refuse a step. The desk names the item and turns it
@@ -65,7 +69,25 @@ enum TrackerStageRules {
         return TrackerStageState(
             stage: key(doc.stage), entered: doc.entered.filter(isKey),
             skipped: doc.skipped.filter(isKey), accepted: key(doc.accepted),
-            atGate: key(doc.atGate), marked: doc.workflowMark)
+            atGate: key(doc.atGate), marked: doc.workflowMark, cleared: doc.cleared.filter(isKey))
+    }
+
+    /// [next]'s `cleared` once the item leaves [from]'s stage for [to]
+    /// (task 188): a gate that holds once entered, left forward on the
+    /// owner's acceptance, comes in; the stage entered goes out, an old
+    /// acceptance no longer speaking for it. The stage left going back is
+    /// not in it: it went out on the entry, so the owner sending the item
+    /// back from the trial leaves it out.
+    private static func clearing(
+        _ next: inout TrackerStageState, from: TrackerStageState, to: String, forward: Bool,
+        cycle: TrackerCycle
+    ) {
+        if forward, let left = from.stage, from.accepted == left, cycle.stage(left)?.gateOnEntry == true,
+            !next.cleared.contains(left)
+        {
+            next.cleared.append(left)
+        }
+        next.cleared.removeAll { $0 == to }
     }
 
     /// Whether the item lives by the stage rules: it has the mark, or a
@@ -127,6 +149,7 @@ enum TrackerStageRules {
             return waits ? .failure(waiting(from, at: current, gate: next.atGate)) : .success(next)
         }
         if isBack(from: from, to: to, cycle: cycle) {
+            clearing(&next, from: from, to: to, forward: false, cycle: cycle)
             next.stage = to
             if !next.entered.contains(to) { next.entered.append(to) }
             next.skipped = skippedBefore(target, of: next, cycle: cycle)
@@ -157,8 +180,14 @@ enum TrackerStageRules {
         // A stage the item entered before is passed over only when the
         // owner's words name it: a session may have stepped onto it by
         // mistake and back (task 170, the owner's word of 2026-12-07).
+        // Nor does a session pass over one it entered, but the trial the
+        // owner accepted on this path (`cleared`): with a reason, as one
+        // never entered (task 188).
         for stage in passed
-        where !stage.optional || (from.entered.contains(stage.id) && !ownerSkips.contains(stage.id)) {
+        where !stage.optional
+            || (from.entered.contains(stage.id) && !ownerSkips.contains(stage.id)
+                && !acceptedBefore(stage, in: from))
+        {
             return .failure(.stageSkip(stage.id))
         }
         // In interactive a gate is the owner's to pass, whatever the reason
@@ -178,6 +207,7 @@ enum TrackerStageRules {
                 return .failure(.stageSkip(first.id))
             }
         }
+        clearing(&next, from: from, to: to, forward: true, cycle: cycle)
         next.stage = to
         if !next.entered.contains(to) { next.entered.append(to) }
         for stage in passed where !next.skipped.contains(stage.id) { next.skipped.append(stage.id) }
@@ -319,12 +349,20 @@ enum TrackerStageRules {
         if let current, target > current { return .failure(.stageStale) }
         var next = from
         next.marked = true
+        clearing(&next, from: from, to: to, forward: false, cycle: cycle)
         next.stage = to
         if !next.entered.contains(to) { next.entered.append(to) }
         next.skipped = skippedBefore(target, of: next, cycle: cycle)
         next.accepted = nil
         next.atGate = nil
         return .success(next)
+    }
+
+    /// Whether [stage] is a gate that holds once entered which the owner
+    /// accepted on [state]'s path (`cleared`): a session passes over it
+    /// with a reason though the item entered it (task 188).
+    static func acceptedBefore(_ stage: TrackerStage, in state: TrackerStageState) -> Bool {
+        stage.gateOnEntry && state.cleared.contains(stage.id)
     }
 
     /// What stays skipped on a step back or a Return onto stage [target] of

@@ -897,7 +897,8 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                 + "too, when they accept by their form."
         case let .stageSkip(number, key):
             "Stage \(key) of item \(number) cannot be passed over: only an optional stage the item "
-                + "never entered can be skipped, and only with a reason of at most 500 characters."
+                + "never entered, or a trial the owner accepted on this path, can be skipped, and only "
+                + "with a reason of at most 500 characters."
         case let .gateSkip(number, key):
             "Stage \(key) of item \(number) is a gate, and in interactive mode a gate is the "
                 + "owner's to pass, whatever the reason: enter it with set_stage, put there what the "
@@ -4101,6 +4102,11 @@ actor TrackerDesk {
         for skipped in after.skipped where !before.skipped.contains(skipped) {
             if let words = ownerSkips[skipped] {
                 notes.append("stage \(skipped) skipped by \(by.name) on the owner's word: \(words)")
+            } else if before.entered.contains(skipped), before.cleared.contains(skipped) {
+                // The trial the owner accepted before (task 188).
+                // The mark stands before the name: a name of the session's
+                // own cannot make a plain skip read as this one.
+                notes.append("stage \(skipped) skipped as accepted before by \(by.name): \(reason)")
             } else {
                 notes.append("stage \(skipped) skipped by \(by.name): \(reason)")
             }
@@ -4792,6 +4798,7 @@ actor TrackerDesk {
         if state.stage != old.stage { put("stage", state.stage) }
         if state.entered != old.entered { doc.setKeys("entered", state.entered) }
         if state.skipped != old.skipped { doc.setKeys("skipped", state.skipped) }
+        if state.cleared != old.cleared { doc.setKeys("cleared", state.cleared) }
         if state.accepted != old.accepted {
             // Who heard an acceptance goes with it.
             doc.dropAcceptance()
