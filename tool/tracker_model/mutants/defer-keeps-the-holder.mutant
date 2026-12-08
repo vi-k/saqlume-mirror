@@ -1,0 +1,5 @@
+# The owner's deferral leaves the holder on the task. Task 76.
+in: Defer
+property: DeferredHeldByNobody
+-     /\ holder' = [holder EXCEPT ![t] = None]
++     /\ UNCHANGED holder

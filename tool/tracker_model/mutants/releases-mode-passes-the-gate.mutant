@@ -1,0 +1,6 @@
+# A change to auto passes the gate before publishing, as it passes intermediate gates of a task ("gate passed: mode auto"); without PublishOnlyAsAccepted, which catches it on the same step, and UnfinishedHoldsTheRelease, which catches the acceptance it writes on a release with a task not done.
+in: Mode
+property: PublishGateHeldInAuto
+without: PublishOnlyAsAccepted UnfinishedHoldsTheRelease
+-     /\ UNCHANGED accepted
++     /\ accepted' = IF mode[r] = "interactive" /\ stage[r] = Gate THEN [accepted EXCEPT ![r] = Gate] ELSE accepted

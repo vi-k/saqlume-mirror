@@ -1,0 +1,454 @@
+import Foundation
+
+/// What Saqlume tells an agent session through its hooks, in the language the
+/// owner reads the window in (`AppLanguage`). A notice in English beside an
+/// owner who writes in Russian pulls the session's own next line into
+/// English: the owner's word of 2026-11-20, after eight lines of a session
+/// in English, «все три», the second of them «напоминания хука Saqlume —
+/// на языке окна».
+///
+/// The bridge runs apart from the helper and has no settings: the helper
+/// writes the language it resolves beside its socket ([write]) at each of
+/// the owner's messages, and the bridge reads it there ([read]). Nothing
+/// written yet is English.
+enum AgentNotices {
+    /// The file of the language, in the helper's `run` folder.
+    static func languageURL(socketURL: URL) -> URL {
+        socketURL.deletingLastPathComponent().appendingPathComponent("agent-language", isDirectory: false)
+    }
+
+    static func read(socketURL: URL) -> AppLanguage.Resolved {
+        guard let data = try? Data(contentsOf: languageURL(socketURL: socketURL)),
+              let word = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        else { return .en }
+        return AppLanguage.Resolved(rawValue: word) ?? .en
+    }
+
+    /// Writes [language] when the file says another.
+    static func write(_ language: AppLanguage.Resolved, socketURL: URL) {
+        guard read(socketURL: socketURL) != language
+                || !FileManager.default.fileExists(atPath: languageURL(socketURL: socketURL).path)
+        else { return }
+        try? Data(language.rawValue.utf8).write(to: languageURL(socketURL: socketURL), options: .atomic)
+    }
+
+    /// Beside the owner's message (`HookBridgeRunner.summaryReminder`).
+    static func summaryReminder(in language: AppLanguage.Resolved) -> String {
+        switch language {
+        case .en:
+            "Saqlume: answer the owner's message with text in the chat: the set_summary line "
+                + "under the console and your thinking are not an answer. If it came while your turn "
+                + "went on, answer it with text in your turn's last message at the latest: a line "
+                + "between tool calls does not always reach the owner. "
+                + "If this message changes what you work on or what you are doing now, "
+                + "call set_summary before going on, and again whenever your step changes. "
+                + "Before you end the turn, pass suggestions in set_summary: what the owner might "
+                + "send you next, if there are obvious ways to go on, in the order you think best, "
+                + "and by their numbers the ones you recommend in recommended "
+                + "and the ones the owner has to correct before sending in drafts. "
+                + "If set_summary is deferred, load it through tool search first."
+        case .ru:
+            "Saqlume: на сообщение владельца отвечай текстом в чат: строка set_summary под "
+                + "консолью и твои размышления — не ответ. Если оно пришло посреди хода, ответь "
+                + "на него текстом не позже последнего сообщения хода: строка между вызовами "
+                + "доходит до владельца не всегда. "
+                + "Если это сообщение меняет то, над чем ты работаешь, или то, что ты делаешь "
+                + "сейчас, вызови set_summary, прежде чем продолжать, и снова при каждой смене шага. "
+                + "Перед концом хода передай в set_summary suggestions: что владелец может прислать "
+                + "тебе дальше, если есть очевидные пути, в лучшем на твой взгляд порядке; их номера — "
+                + "в recommended для тех, что советуешь, и в drafts для тех, что владельцу надо "
+                + "поправить перед отправкой. Если set_summary отложен, сперва загрузи его через "
+                + "поиск инструментов."
+        }
+    }
+
+    /// At the end of a turn whose suggestions are still due
+    /// (`SummaryStopGuard`).
+    static func summaryDue(in language: AppLanguage.Resolved) -> String {
+        switch language {
+        case .en:
+            "Saqlume: you have not passed suggestions in set_summary since the owner's last message. "
+                + "If a set_summary call failed, call it again on its own. Pass suggestions: what the "
+                + "owner might send you next, or an empty list if there is nothing to suggest. "
+                + "If set_summary is deferred, load it through tool search first. "
+                + "Then end the turn again without a word more to the owner: what you said "
+                + "before stands, and no line about the suggestions is needed."
+        case .ru:
+            "Saqlume: с последнего сообщения владельца ты не передал suggestions в set_summary. "
+                + "Если вызов set_summary упал, повтори его отдельно. Передай suggestions: что "
+                + "владелец может прислать тебе дальше, или пустой список, если предложить нечего. "
+                + "Если set_summary отложен, сперва загрузи его через поиск инструментов. "
+                + "Затем снова закончи ход, не добавляя владельцу ни слова: сказанное остаётся "
+                + "в силе, строка о предложениях не нужна."
+        }
+    }
+
+    /// [summaryDue] of a turn sent back for the owner's message unanswered
+    /// too (`MidTurnAnswerGuard`): the answer is the turn's last message, after
+    /// the call, and not «without a word more» (the review of 2026-12-07).
+    static func summaryDueWithAnswer(in language: AppLanguage.Resolved) -> String {
+        switch language {
+        case .en:
+            "Saqlume: you have not passed suggestions in set_summary since the owner's last message. "
+                + "If a set_summary call failed, call it again on its own. Pass suggestions: what the "
+                + "owner might send you next, or an empty list if there is nothing to suggest. "
+                + "If set_summary is deferred, load it through tool search first. "
+                + "Write the answer to the owner after that call, as the turn's last message."
+        case .ru:
+            "Saqlume: с последнего сообщения владельца ты не передал suggestions в set_summary. "
+                + "Если вызов set_summary упал, повтори его отдельно. Передай suggestions: что "
+                + "владелец может прислать тебе дальше, или пустой список, если предложить нечего. "
+                + "Если set_summary отложен, сперва загрузи его через поиск инструментов. "
+                + "Ответ владельцу напиши после этого вызова, последним сообщением хода."
+        }
+    }
+
+    /// At the end of a turn the owner did not start, a background task's
+    /// notice or a line of the window, in which the session told the owner
+    /// something and has no suggestions (`SummaryStopGuard`).
+    static func summaryDueAfterNotice(in language: AppLanguage.Resolved) -> String {
+        switch language {
+        case .en:
+            "Saqlume: you told the owner something in a turn they did not start (a background "
+                + "task's notice or a line of the window), and you have no suggestions in set_summary. "
+                + "Pass suggestions: what the owner might send you next, or an empty list if there is "
+                + "nothing to suggest. If set_summary is deferred, load it through tool search first. "
+                + "Then end the turn again without a word more to the owner: what you said "
+                + "before stands, and no line about the suggestions is needed."
+        case .ru:
+            "Saqlume: ты сказал владельцу что-то в ходе, который начал не он (уведомление фоновой "
+                + "задачи или строка окна), а suggestions в set_summary у тебя нет. Передай "
+                + "suggestions: что владелец может прислать тебе дальше, или пустой список, если "
+                + "предложить нечего. Если set_summary отложен, сперва загрузи его через поиск "
+                + "инструментов. Затем снова закончи ход, не добавляя владельцу ни слова: сказанное "
+                + "остаётся в силе, строка о предложениях не нужна."
+        }
+    }
+
+    /// The owner's message that came while the session's turn went on and
+    /// that the session has written no text to since (task 131): the reason
+    /// its turn is sent back (`MidTurnAnswerGuard`). [at] is the message's
+    /// time as the owner reads it, [said] its first words.
+    static func unansweredOwner(at: String?, said: String, in language: AppLanguage.Resolved) -> String {
+        let quote = said.count > 60 ? String(said.prefix(60)) + "…" : said
+        switch language {
+        case .en:
+            let when = at.map { " at \($0)" } ?? ""
+            return "Saqlume: there is still no answer of yours in the chat to the owner's message\(when) "
+                + "(\"\(quote)\"). If you did answer, it went into your thinking: the owner sees that "
+                + "only retold. Answer with plain text now: the set_summary line and your thinking are "
+                + "not an answer."
+        case .ru:
+            let when = at.map { " в \($0)" } ?? ""
+            return "Saqlume: на сообщение владельца\(when) («\(quote)») в чате так и нет твоего ответа. "
+                + "Если ты уже ответил, ответ ушёл в размышления: владелец видит их только пересказом. "
+                + "Ответь ему обычным текстом сейчас: строка set_summary и размышления — не ответ."
+        }
+    }
+
+    /// At the end of a turn whose last message is in another writing system
+    /// than the owner's last message (`SummaryStopGuard`).
+    static func languageDrift(in language: AppLanguage.Resolved) -> String {
+        switch language {
+        case .en:
+            "Saqlume: your last message to the owner is not in the language of the owner's own "
+                + "last message. Unless the owner asked you for that language, write the message to "
+                + "the owner again, whole, in the owner's language, and write your next lines in it "
+                + "too; then end the turn. If the owner did ask for it, end the turn as it is."
+        case .ru:
+            "Saqlume: твоё последнее сообщение владельцу написано не на языке его последнего "
+                + "сообщения. Если владелец сам не просил этот язык, напиши сообщение владельцу "
+                + "заново, целиком, на языке владельца, и следующие строки пиши на нём же; затем "
+                + "закончи ход. Если владелец просил этот язык, закончи ход как есть."
+        }
+    }
+
+    /// A working session whose line «Сейчас» stands still
+    /// (`SessionSummaryBook.staleStep`).
+    static func staleStep(_ stale: StaleStep, at moment: Date, in language: AppLanguage.Resolved) -> String {
+        switch language {
+        case .en:
+            let why = switch stale {
+            case .stepTaken:
+                "you took up a step of your task list, and your set_summary line \"now\" "
+                    + "still says what you did before. Call set_summary with what you are doing now"
+            case let .unchanged(since):
+                "your set_summary line \"now\" was last said "
+                    + "\(minutes(moment, since)) minutes ago, and you have been "
+                    + "working since. If your step has changed, call set_summary with what you are doing now; "
+                    + "if not, go on"
+            }
+            return "Saqlume: \(why). Call it whenever your step changes, with the call that takes the step up. "
+                + "If set_summary is deferred, load it through tool search first."
+        case .ru:
+            let why = switch stale {
+            case .stepTaken:
+                "ты взялся за шаг своего списка задач, а строка \"now\" в set_summary всё ещё "
+                    + "говорит о прежнем. Вызови set_summary с тем, что делаешь сейчас"
+            case let .unchanged(since):
+                "строку \"now\" в set_summary ты говорил \(minutes(moment, since)) мин назад и с тех пор "
+                    + "работаешь. Если шаг сменился, вызови set_summary с тем, что делаешь сейчас; "
+                    + "если нет, продолжай"
+            }
+            return "Saqlume: \(why). Вызывай его при каждой смене шага, тем же вызовом, что берёт шаг. "
+                + "Если set_summary отложен, сперва загрузи его через поиск инструментов."
+        }
+    }
+
+    private static func minutes(_ moment: Date, _ since: Date) -> Int {
+        max(1, Int(moment.timeIntervalSince(since) / 60))
+    }
+
+    /// The owner asks for a leased phone back (`LeaseHandover`).
+    static func handover(
+        device: String, toOwner: Bool, until: String, in language: AppLanguage.Resolved
+    ) -> String {
+        switch language {
+        case .en:
+            let (ask, after) = toOwner
+                ? ("the owner needs the phone \(device) back", "it passes to the owner by itself")
+                : (
+                    "the owner asks you to let the phone \(device) go",
+                    "it passes by itself to the next in line, or is free if nobody waits"
+                )
+            return "Saqlume: \(ask). Finish calmly: stop what you "
+                + "started on it, start nothing new, then call drop_device for it. Your lease now ends at "
+                + "\(until); then \(after)."
+        case .ru:
+            let (ask, after) = toOwner
+                ? ("владельцу нужен телефон \(device)", "он сам перейдёт к владельцу")
+                : (
+                    "владелец просит отпустить телефон \(device)",
+                    "он сам перейдёт следующему в очереди или освободится, если никто не ждёт"
+                )
+            return "Saqlume: \(ask). Заканчивай спокойно: останови начатое на нём, нового не начинай, "
+                + "затем вызови для него drop_device. Твоя аренда теперь кончается в \(until); "
+                + "потом \(after)."
+        }
+    }
+
+    /// The owner took a leased phone.
+    static func seize(device: String, at clock: String, in language: AppLanguage.Resolved) -> String {
+        switch language {
+        case .en:
+            "Saqlume: the owner took the phone \(device) at \(clock). Your lease "
+                + "on it has ended and commands to it will be refused; call take_device to queue for it again."
+        case .ru:
+            "Saqlume: владелец забрал телефон \(device) в \(clock). Твоя аренда на него кончилась, "
+                + "команды к нему будут отклонены; чтобы снова встать в очередь, вызови take_device."
+        }
+    }
+
+    /// A phone waited for is the session's.
+    static func grant(device: String, until: String, in language: AppLanguage.Resolved) -> String {
+        switch language {
+        case .en:
+            "Saqlume: the phone \(device) you waited for is yours until \(until). "
+                + "Call take_device for it to keep it; otherwise it goes to the next in line."
+        case .ru:
+            "Saqlume: телефон \(device), которого ты ждал, твой до \(until). "
+                + "Чтобы оставить его за собой, вызови для него take_device; иначе он перейдёт "
+                + "следующему в очереди."
+        }
+    }
+
+    // MARK: - The guard's refusals
+
+    /// Who holds a phone, as a refusal names it to another agent.
+    enum Holder: Equatable, Sendable {
+        case owner
+        /// A session by the name the window shows for it.
+        case session(String)
+        /// A session with no name to say, by its agent when known.
+        case unnamed(vendor: String?)
+    }
+
+    /// Why the guard denies a command that touches a phone
+    /// (`LiveHelperDaemon.checkDeviceCommand`). `tools` false: the session has
+    /// no take_device to call, and is sent to the owner alone.
+    enum Refusal: Equatable, Sendable {
+        /// A phone someone else holds is closed to the caller.
+        case held(device: String, holder: Holder, until: String, tools: Bool)
+        /// An install or uninstall on a phone whose holder declared no apps.
+        case heldWithNoApps(device: String, holder: Holder, until: String, tools: Bool)
+        /// An install or uninstall whose app id the bridge could not read, on
+        /// a phone whose holder declared `apps`.
+        case heldWithAppUnread(device: String, holder: Holder, apps: [String], until: String)
+        /// An install or uninstall of the app the holder works with.
+        case heldWithSameApp(device: String, holder: Holder, until: String, app: String, tools: Bool)
+        /// The bridge's placeholder phone: no phone is named in the command,
+        /// so the advice is to name one, never to take the placeholder.
+        case unreadablePhone(tools: Bool)
+        /// An install or uninstall on a name the helper does not know: it may
+        /// be a held phone in another spelling, so the advice is to name it
+        /// as the helper lists it.
+        case unknownPhone(name: String, tools: Bool)
+        /// A name that fits several phones, `device` among them someone
+        /// else's: which of them the tool goes to is the tool's choice.
+        case severalPhones(name: String, fits: [String], device: String, holder: Holder, until: String)
+        /// A name the guard cannot place while the helper, just started, has
+        /// listed no phone: it may be a held one. `nil` for a command that
+        /// names no phone, which may go to a held one.
+        case unlistedPhones(name: String?)
+        /// No phone named, several connected that the tool reaches, and
+        /// `device` among them someone else's: which one the tool goes to is
+        /// the tool's.
+        case severalConnected(device: String, holder: Holder, until: String)
+        /// A phone, `target` when known, that the session holds no lease on.
+        case noLease(target: String?)
+    }
+
+    /// The reason the guard gives for `refusal` of a command that does
+    /// `what`, quoted as it is.
+    static func refusal(_ refusal: Refusal, of what: String, in language: AppLanguage.Resolved) -> String {
+        let reason = switch language {
+        case .en: english(refusal)
+        case .ru: russian(refusal)
+        }
+        return "`\(what)`: \(reason)"
+    }
+
+    private static func english(_ refusal: Refusal) -> String {
+        // The queue first, and the owner told as well: offered as one of two,
+        // telling the owner read as enough, and a session that queued
+        // nowhere waited for the owner to wake it (tracker task 46).
+        func advice(_ tools: Bool) -> String {
+            tools
+                ? "queue for it with take_device and `wait` (your place outlasts their lease), "
+                    + "and tell the owner."
+                : "tell the owner."
+        }
+        switch refusal {
+        case let .held(device, holder, until, tools):
+            return "phone \(device) is held by \(english(holder)) until \(until). Do not touch it: "
+                + advice(tools)
+        case let .heldWithNoApps(device, holder, until, tools):
+            guard tools else {
+                return "phone \(device) is held by \(english(holder)) until \(until), "
+                    + "who declared no apps, so installing or removing one needs the lease. "
+                    + "Tell the owner."
+            }
+            return "phone \(device) is held by \(english(holder)) until \(until), who "
+                + "declared no apps (take_device with `apps`), so installing or removing one "
+                + "needs the lease: " + advice(tools)
+        case let .heldWithAppUnread(device, holder, apps, until):
+            return "phone \(device) is held by \(english(holder)) "
+                + "(\(apps.joined(separator: ", "))) until \(until), and the app id of "
+                + "this command cannot be read. Without the lease, install a built file "
+                + "(adb install <path>.apk, devicectl device install app <path>.app) or "
+                + "uninstall by id."
+        case let .heldWithSameApp(device, holder, until, app, tools):
+            return "phone \(device) is held by \(english(holder)) until \(until), "
+                + "who works with \(app), the same app. Do not touch it: " + advice(tools)
+        case let .unreadablePhone(tools):
+            return "the command names its phone in a way Saqlume cannot read (a variable, a path, "
+                + "adb's `-t`, `-d` or `-e`, or too many phone commands in one line); "
+                + "name the phone by its serial or UDID, "
+                + (tools ? "take it with take_device, and run the command again." : "and run the command again.")
+        case let .unknownPhone(name, tools):
+            guard tools else {
+                return "Saqlume does not know phone \"\(name)\"; name it by its serial or "
+                    + "UDID as `adb devices` or `xcrun devicectl list devices` lists it, and run the "
+                    + "command again."
+            }
+            return "Saqlume does not know phone \"\(name)\"; name it by its serial or UDID as "
+                + "describe_devices lists it, take it with take_device, and run the command again."
+        case let .severalPhones(name, fits, device, holder, until):
+            return "\"\(name)\" fits several phones (\(fits.sorted().joined(separator: ", "))), and "
+                + "\(device) is held by \(english(holder)) until \(until). "
+                + "Do not touch it: name the phone you mean by its serial or UDID and run the command again."
+        case let .unlistedPhones(name?):
+            return "Saqlume has not listed the phones since it started, and \"\(name)\" may be "
+                + "one someone else holds; run the command again in a few seconds."
+        case .unlistedPhones(nil):
+            return "Saqlume has not listed the phones since it started, and a command naming no phone "
+                + "may go to one someone else holds; run the command again in a few seconds."
+        case let .severalConnected(device, holder, until):
+            return "several phones are connected and \(device) is held by "
+                + "\(english(holder)) until \(until); "
+                + "name the phone by its serial or UDID and run the command again."
+        case let .noLease(target):
+            let named = target.map { " with device \"\($0)\"" } ?? ""
+            return "this session holds no lease on \(target ?? "a phone"). "
+                + "First call take_device\(named) on its own and read the answer; "
+                + "\"held\" means someone else has the phone."
+        }
+    }
+
+    private static func english(_ holder: Holder) -> String {
+        switch holder {
+        case .owner: "the owner"
+        case let .session(name): "the session \"\(name)\""
+        case let .unnamed(vendor): "another \(vendor ?? "agent") session"
+        }
+    }
+
+    private static func russian(_ refusal: Refusal) -> String {
+        // Очередь первой, и владельцу сказать тоже, как в английском.
+        func advice(_ tools: Bool) -> String {
+            tools
+                ? "встань за ним в очередь через take_device с `wait` (место не кончится "
+                    + "раньше его аренды) и скажи владельцу."
+                : "скажи владельцу."
+        }
+        switch refusal {
+        case let .held(device, holder, until, tools):
+            return "телефон \(device) до \(until) держит \(russian(holder)). Не трогай его: "
+                + advice(tools)
+        case let .heldWithNoApps(device, holder, until, tools):
+            return "телефон \(device) до \(until) держит \(russian(holder)), не назвав приложений"
+                + (tools ? " (take_device с `apps`)" : "")
+                + ", поэтому ставить или удалять приложение можно только с арендой: "
+                + advice(tools)
+        case let .heldWithAppUnread(device, holder, apps, until):
+            return "телефон \(device) до \(until) держит \(russian(holder)) "
+                + "(\(apps.joined(separator: ", "))), а id приложения этой команды не прочесть. "
+                + "Без аренды ставь собранный файл (adb install <path>.apk, "
+                + "devicectl device install app <path>.app) или удаляй по id."
+        case let .heldWithSameApp(device, holder, until, app, tools):
+            return "телефон \(device) до \(until) держит \(russian(holder)) и работает с тем же "
+                + "приложением \(app). Не трогай его: " + advice(tools)
+        case let .unreadablePhone(tools):
+            return "Saqlume не может прочесть, какой телефон называет команда (он задан переменной, "
+                + "путём, ключом `-t`, `-d` или `-e` у adb, или в строке слишком много команд "
+                + "к телефонам); назови телефон серийным номером или UDID"
+                + (tools ? ", возьми его через take_device и запусти команду снова." : " и запусти команду снова.")
+        case let .unknownPhone(name, tools):
+            guard tools else {
+                return "Saqlume не знает телефона \"\(name)\"; назови его серийным номером или UDID, "
+                    + "как его показывает `adb devices` или `xcrun devicectl list devices`, "
+                    + "и запусти команду снова."
+            }
+            return "Saqlume не знает телефона \"\(name)\"; назови его серийным номером или UDID, "
+                + "как его показывает describe_devices, возьми через take_device и запусти команду снова."
+        case let .severalPhones(name, fits, device, holder, until):
+            return "под \"\(name)\" подходит несколько телефонов (\(fits.sorted().joined(separator: ", "))), "
+                + "а \(device) до \(until) держит \(russian(holder)). Не трогай его: назови нужный "
+                + "телефон серийным номером или UDID и запусти команду снова."
+        case let .unlistedPhones(name?):
+            return "список телефонов после запуска Saqlume ещё не готов, а \"\(name)\" может "
+                + "оказаться телефоном, который держит кто-то другой; запусти команду снова "
+                + "через несколько секунд."
+        case .unlistedPhones(nil):
+            return "список телефонов после запуска Saqlume ещё не готов, а команда, которая "
+                + "не называет телефон, может попасть на тот, который держит кто-то другой; "
+                + "запусти команду снова через несколько секунд."
+        case let .severalConnected(device, holder, until):
+            return "подключено несколько телефонов, и \(device) до \(until) держит "
+                + "\(russian(holder)); назови телефон серийным номером или UDID и запусти команду снова."
+        case let .noLease(target):
+            let named = target.map { " с device \"\($0)\"" } ?? ""
+            return "у этой сессии нет аренды на \(target ?? "телефон"). "
+                + "Сначала отдельно вызови take_device\(named) и прочитай ответ; "
+                + "\"held\" значит, что телефон у кого-то другого."
+        }
+    }
+
+    private static func russian(_ holder: Holder) -> String {
+        switch holder {
+        case .owner: "владелец"
+        case let .session(name): "сессия \"\(name)\""
+        case let .unnamed(vendor): vendor.map { "другая сессия \($0)" } ?? "другая сессия агента"
+        }
+    }
+}

@@ -1,0 +1,45 @@
+Saqlume
+
+Copyright (c) 2026 nashol (GitHub account vi-k, https://github.com/vi-k).
+All rights reserved except as stated below.
+
+Source. This notice grants no permission to use the source code, scripts or
+build files that nashol owns in this repository, in whole or in part. This
+includes copying, modifying, translating, adapting or distributing them,
+building a program from them, running or distributing such a program, or
+incorporating any part into another work. It also includes using them in a
+dataset or to train, fine-tune or evaluate a machine-learning model. To the
+extent applicable law allows, nashol expressly reserves text-and-data-mining
+rights in this material.
+
+GitHub. GitHub's Terms of Service govern the rights that GitHub, its
+affiliates and its users receive through publication on GitHub, including
+viewing and forking. This notice grants no additional source rights,
+including in a fork.
+
+Official releases. Anyone may download, install, keep and run a prebuilt
+Saqlume app that nashol designates as an official release, and make the
+copies needed to do so. This permission continues for that release if
+nashol later withdraws it. It does not include modifying or redistributing
+the app as a whole.
+
+Separately licensed components. Components in the repository or app that
+have their own licences remain subject to those licences. They are excluded
+from the restrictions above. The entire packages/xterm2 fork, including
+nashol's changes, is under the MIT License in packages/xterm2/LICENSE. The
+adapted Open Motion Project data credited under "Motion credits" in
+README.md is under Creative Commons Attribution 3.0 Unported. See the app's
+notices for bundled dependencies.
+
+This notice grants no trade mark rights in the name Saqlume. Nothing here
+limits uses that applicable law permits without nashol's permission.
+
+This CI mirror does not accept code contributions. To request other
+permissions, open an issue addressed to @vi-k in vi-k/saqlume-mirror.
+Permission must come from nashol in writing.
+
+To the extent permitted by applicable law, nashol provides the proprietary
+source and official releases "as is", without express or implied
+warranties, including warranties of merchantability, fitness for a
+particular purpose and non-infringement. To the same extent, nashol
+disclaims liability for loss or damage arising from their use.

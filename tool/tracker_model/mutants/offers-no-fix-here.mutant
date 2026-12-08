@@ -1,0 +1,5 @@
+# The owner cannot answer an offer with fix it here. Task 167.
+in: Decide
+property: OfferHasAWayOut
+-     /\ offers[t][o] = "open"
++     /\ offers[t][o] = "open" /\ d # "fix"

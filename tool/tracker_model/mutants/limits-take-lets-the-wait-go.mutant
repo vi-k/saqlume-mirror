@@ -1,0 +1,6 @@
+# A task let go while it waited for the owner, taken again, goes to work.
+# Task 72, the codex review, round 2.
+in: Take
+property: TakeKeepsTheWait
+-     /\ status' = IF over # "none" /\ (over # "time" \/ halted) THEN "review" ELSE "working"
++     /\ status' = "working"

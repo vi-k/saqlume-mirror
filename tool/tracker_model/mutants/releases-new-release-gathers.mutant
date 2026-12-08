@@ -1,0 +1,5 @@
+# "New release..." creates a release that gathers, beside the next one.
+in: NewRelease
+property: AtMostOneNext
+-     /\ Create(r, FALSE)
++     /\ Create(r, TRUE)

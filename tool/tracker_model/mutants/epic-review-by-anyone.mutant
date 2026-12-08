@@ -1,0 +1,5 @@
+# Any session hands over an epic without a lead. Backlog, the stages model's seven rules.
+in: ReviewOK
+property: HandOverHeld
+-     ELSE /\ holder[E] = s /\ atGate = "none"
++     ELSE /\ atGate = "none"

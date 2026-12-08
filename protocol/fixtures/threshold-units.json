@@ -1,0 +1,14 @@
+{
+  "comment": "Every unit a threshold may be measured in, as both sides name it on the wire. The Swift side holds RuleThresholdUnit to this list; the panel side holds its own, which carries one case more — `unknown`, for what a later helper may say and this build cannot name. A unit added on one side and forgotten on the other fails here rather than reaching the owner as the word for `unknown` where a number should be.",
+  "units": [
+    "percentOfMachine",
+    "percentOfDisk",
+    "percentOfCharge",
+    "percentOfPtyPool",
+    "bytes",
+    "count",
+    "cores",
+    "seconds",
+    "state"
+  ]
+}

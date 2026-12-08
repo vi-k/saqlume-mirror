@@ -1,0 +1,10 @@
+{
+  "session_id": "codex-post-compact",
+  "turn_id": "01a0edee-931c-7501-b8b6-63676f19f580",
+  "transcript_path": "/private/tmp/SYNTHETIC_TRANSCRIPT_CANARY.jsonl",
+  "cwd": "/Users/example/work/saqlume",
+  "hook_event_name": "PostCompact",
+  "model": "SYNTHETIC_SECRET_CANARY",
+  "trigger": "manual",
+  "synthetic_test_canaries": ["SYNTHETIC_TRANSCRIPT_CANARY", "SYNTHETIC_SECRET_CANARY"]
+}

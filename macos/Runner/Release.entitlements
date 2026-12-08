@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Hardened runtime turns on library validation, and library validation
+	     asks that the frameworks a process loads be signed by the same team as
+	     the process. An ad-hoc signature has no team at all, so every binary in
+	     this bundle is its own identity and none of them match: the release
+	     build died at launch with «mapping process and mapped file
+	     (non-platform) have different Team IDs» before it had drawn anything.
+	     Measured 2026-09-08 on the owner's own Mac, from the archive meant for
+	     a colleague.
+
+	     This comes back out the day there is a Developer ID: signed with one
+	     identity, the frameworks match the process and validation passes on its
+	     own. Until then it is the price of handing over an unsigned build, and
+	     it protects nothing that an ad-hoc signature was protecting anyway. -->
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+</dict>
+</plist>

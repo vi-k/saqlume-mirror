@@ -1,0 +1,5 @@
+# The time out holds every step, the next stage too. Task 72.
+in: Step
+property: TimeOverKeepsForward
+-                    /\ (status = "review" \/ halted \/ (over = "time" /\ k = overStage))
++                    /\ (status = "review" \/ halted \/ over = "time")

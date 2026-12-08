@@ -1,0 +1,668 @@
+import Foundation
+import XCTest
+@testable import SaqlumeCore
+
+final class TrackerWorkflowTests: XCTestCase {
+    private let example = """
+        <!-- saqlume-workflow: 1 -->
+        Первым делом: прочти правила проекта (AGENTS.md, CLAUDE.md) — проверки,
+        ревью и уборку проект описывает там.
+
+        # Задача
+
+        ## Требования {id: requirements, gate, optional}
+        Выясни у владельца, чего он хочет и зачем. …
+
+        ## Дизайн {id: design, gate, optional}
+        …
+
+        ## План {id: plan, optional}
+        …
+
+        ## Реализация {id: build}
+        …
+
+        ## Проверка {id: verify}
+        Прогони проверки проекта. …
+
+        ## Проба {id: trial, optional}
+        Попробуй работу сам на стенде или устройстве, как её встретит
+        пользователь. …
+
+        ## Ревью {id: review}
+        Проверь свою работу ревью до сдачи. …
+
+        ## Приёмка {id: acceptance, gate}
+        Сдай работу владельцу и жди вердикта.
+
+        ## Вернули {on: returned}
+        …
+
+        ## Закрыли {on: done}
+        Убери за собой: worktree, ветку, временные файлы.
+
+        ## Сняли {on: dropped}
+        …
+
+        # Эпик
+
+        ## План {id: plan, gate}
+        ## Работа {id: work}
+        ## Итог {id: summary, gate}
+        ## Закрыли {on: done}
+
+        # Выпуск {releases: accumulate}
+
+        ## Изменения {id: changes}
+        ## Версия {id: version}
+        ## Проверка {id: verify}
+        ## Сборка {id: build}
+        ## Проба {id: trial, optional}
+        ## Приёмка {id: acceptance, gate}
+        ## Публикация {id: publish}
+        """
+
+    private func parsed(_ text: String, file: StaticString = #filePath, line: UInt = #line)
+        -> TrackerWorkflow
+    {
+        switch TrackerWorkflow.parse(text) {
+        case .success(let workflow): return workflow
+        case .failure(let issue):
+            XCTFail("broken: \(issue)", file: file, line: line)
+            return TrackerWorkflow(
+                version: nil, firstThing: "", cycles: [:], releases: .none, warnings: [])
+        }
+    }
+
+    private func broken(_ text: String, file: StaticString = #filePath, line: UInt = #line)
+        -> TrackerWorkflowIssue?
+    {
+        switch TrackerWorkflow.parse(text) {
+        case .success:
+            XCTFail("expected a broken file", file: file, line: line)
+            return nil
+        case .failure(let issue): return issue
+        }
+    }
+
+    func testTheExampleOfTheDesignParses() {
+        let workflow = parsed(example)
+        XCTAssertEqual(workflow.version, 1)
+        XCTAssertEqual(
+            workflow.firstThing,
+            "Первым делом: прочти правила проекта (AGENTS.md, CLAUDE.md) — проверки,\nревью и уборку проект описывает там.")
+        XCTAssertEqual(workflow.releases, .accumulate)
+        XCTAssertEqual(workflow.warnings, [])
+        let task = workflow.cycles[.task]!
+        XCTAssertEqual(
+            task.stages.map(\.id),
+            ["requirements", "design", "plan", "build", "verify", "trial", "review", "acceptance"])
+        XCTAssertEqual(task.stage("requirements")?.gate, true)
+        XCTAssertEqual(task.stage("requirements")?.optional, true)
+        XCTAssertEqual(task.stage("plan")?.gate, false)
+        XCTAssertEqual(task.stage("plan")?.optional, true)
+        XCTAssertEqual(task.stage("acceptance")?.gate, true)
+        XCTAssertEqual(task.stage("acceptance")?.optional, false)
+        XCTAssertEqual(task.stage("acceptance")?.name, "Приёмка")
+        XCTAssertEqual(task.stage("acceptance")?.text, "Сдай работу владельцу и жди вердикта.")
+        XCTAssertEqual(task.stage("requirements")?.line, 7)
+        XCTAssertEqual(task.index(of: "build"), 3)
+        XCTAssertEqual(task.last.id, "acceptance")
+        XCTAssertEqual(Set(task.events.keys), [.returned, .done, .dropped])
+        XCTAssertEqual(
+            task.events[.done], "Убери за собой: worktree, ветку, временные файлы.")
+        let epic = workflow.cycles[.epic]!
+        XCTAssertEqual(epic.stages.map(\.id), ["plan", "work", "summary"])
+        XCTAssertEqual(Set(epic.events.keys), [.done])
+        XCTAssertEqual(
+            workflow.cycles[.release]!.stages.map(\.id),
+            ["changes", "version", "verify", "build", "trial", "acceptance", "publish"])
+    }
+
+    func testHeadingsAreFoundByTagOrByNameInEitherLanguage() {
+        for heading in ["# Задача", "# Task", "# Работа {task}", "#  task  "] {
+            let workflow = parsed("\(heading)\n## A {gate}\n")
+            XCTAssertNotNil(workflow.cycles[.task], heading)
+        }
+        for heading in ["# Эпик", "# Epic", "# Дело {epic}"] {
+            let workflow = parsed("# Task\n## A {gate}\n\(heading)\n## B\n")
+            XCTAssertNotNil(workflow.cycles[.epic], heading)
+        }
+        for heading in ["# Выпуск", "# Release", "# Релиз {release}"] {
+            let workflow = parsed(
+                "# Task\n## A {gate}\n\(heading)\n## B {gate}\n## C\n")
+            XCTAssertNotNil(workflow.cycles[.release], heading)
+        }
+        let workflow = parsed("# Task\n## A {gate}\n# Работа\n## B\n")
+        XCTAssertEqual(workflow.cycles.count, 1)
+        XCTAssertTrue(workflow.warnings.contains { $0.line == 3 })
+    }
+
+    func testAStageWithoutAnIdTakesTheSlugOfItsName() {
+        let workflow = parsed("# Task\n## Code Review\n## Приёмка {gate}\n")
+        let stages = workflow.cycles[.task]!.stages
+        XCTAssertEqual(stages[0].id, "code-review")
+        XCTAssertEqual(stages[1].id, TrackerSlug.make("Приёмка"))
+        XCTAssertEqual(stages[1].name, "Приёмка")
+    }
+
+    func testTheSameIdInTwoCyclesIsFine() {
+        let workflow = parsed(
+            "# Task\n## Verify {id: verify}\n## Done {gate}\n"
+                + "# Release\n## Verify {id: verify}\n## Ok {gate}\n## Go\n")
+        XCTAssertNotNil(workflow.cycles[.task]?.stage("verify"))
+        XCTAssertNotNil(workflow.cycles[.release]?.stage("verify"))
+    }
+
+    func testFencedHeadingsAndDeeperHeadingsStayInTheText() {
+        let text = """
+            # Task
+            ## Work
+            Before.
+            ```
+            ## Not a stage
+            # Not a cycle
+            ```
+            ~~~
+            ## Nor this
+            ~~~
+            ### Step
+            After.
+            ## Accept {gate}
+            """
+        let task = parsed(text).cycles[.task]!
+        XCTAssertEqual(task.stages.map(\.id), ["work", "accept"])
+        let body = task.stages[0].text
+        XCTAssertTrue(body.contains("## Not a stage"))
+        XCTAssertTrue(body.contains("## Nor this"))
+        XCTAssertTrue(body.contains("### Step"))
+        XCTAssertTrue(body.hasSuffix("After."))
+        XCTAssertTrue(body.hasPrefix("Before."))
+    }
+
+    func testNoEpicCycleMeansEpicsWithoutStages() {
+        let workflow = parsed("# Task\n## A {gate}\n")
+        XCTAssertNil(workflow.cycles[.epic])
+        XCTAssertFalse(workflow.warnings.isEmpty)
+    }
+
+    func testUnknownTagsWarnAndDoNotBreak() {
+        let text = """
+            # Task {releases: none, shiny}
+            ## A {color: red, gate}
+            ## Back {on: returned, gate}
+            ## Strange {on: sideways}
+            ## B {gate}
+            """
+        let workflow = parsed(text)
+        XCTAssertEqual(workflow.cycles[.task]?.stages.map(\.id), ["a", "b"])
+        let lines = Set(workflow.warnings.map(\.line))
+        XCTAssertTrue(lines.isSuperset(of: [1, 2, 3, 4]), "\(lines)")
+        XCTAssertNil(workflow.cycles[.task]?.stage("back"))
+    }
+
+    // `gate: entered` (task 121): a gate that holds only once entered. A gate
+    // with another value warns and reads as a full gate: stricter, not
+    // looser. `entered` alone is no tag.
+    func testGateEnteredIsAGateThatHoldsOnEntry() {
+        let text = """
+            # Task
+            ## A {id: a, gate: entered, optional}
+            ## B {id: b, gate: sometimes, optional}
+            ## C {id: c, entered}
+            ## D {id: d, gate}
+            ## E {id: e, gate: entered, gate: typo, optional}
+            ## F {id: f, gate: typo, gate: entered, optional}
+            ## G {id: g, gate, gate: entered, optional}
+            """
+        let workflow = parsed(text)
+        let stages = workflow.cycles[.task]?.stages ?? []
+        XCTAssertEqual(stages.map(\.gate), [true, true, false, true, true, true, true])
+        // Any other gate tag on the heading makes the gate a full one, in
+        // either order: the warning promises a gate (task 121's review).
+        XCTAssertEqual(
+            stages.map(\.gateOnEntry), [true, false, false, false, false, false, false])
+        // Line 1: the file has no epic cycle.
+        XCTAssertEqual(workflow.warnings.map(\.line), [3, 4, 6, 7, 1])
+        XCTAssertEqual(
+            workflow.warnings.first?.message,
+            "The gate tag takes no value or entered; \"sometimes\" is read as a gate.")
+        // Without gate there is nothing to hold on entry.
+        XCTAssertFalse(
+            TrackerStage(
+                id: "x", name: "X", gate: false, optional: true, gateOnEntry: true, text: "",
+                line: 1
+            ).gateOnEntry)
+    }
+
+    func testNoReleaseSectionMeansNone() {
+        XCTAssertEqual(parsed("# Task\n## A {gate}\n").releases, .none)
+        let text = "# Task\n## A {gate}\n# Release {releases: none}\n## B {gate}\n## C\n"
+        XCTAssertEqual(parsed(text).releases, .none)
+    }
+
+    func testNoTaskCycleIsBroken() {
+        XCTAssertEqual(broken("# Epic\n## A\n")?.line, 1)
+        XCTAssertEqual(broken("just text")?.line, 1)
+    }
+
+    func testACycleWithoutStagesIsBroken() {
+        XCTAssertEqual(broken("# Task\n## A {gate}\n\n# Epic\ntext only\n")?.line, 4)
+    }
+
+    func testTwoSectionsOfOneCycleAreBroken() {
+        XCTAssertEqual(broken("# Task\n## A {gate}\n# Задача\n## B {gate}\n")?.line, 3)
+    }
+
+    func testTheTaskCyclesLastStageMustBeAGate() {
+        XCTAssertEqual(broken("# Task\n## A {gate}\n## B\n")?.line, 3)
+    }
+
+    func testTwoStagesWithOneIdInACycleAreBroken() {
+        XCTAssertEqual(broken("# Task\n## A {id: x}\n## B {id: x, gate}\n")?.line, 3)
+        XCTAssertEqual(broken("# Task\n## Same\n## Same {gate}\n")?.line, 3)
+    }
+
+    func testTwoSectionsOfOneEventInACycleAreBroken() {
+        let text = "# Task\n## A {gate}\n## X {on: done}\n## Y {on: done}\n"
+        XCTAssertEqual(broken(text)?.line, 4)
+    }
+
+    func testAReleaseNeedsAMandatoryGateBeforeItsLastStage() {
+        let head = "# Task\n## A {gate}\n# Release\n"
+        XCTAssertEqual(broken(head + "## B\n## C\n")?.line, 4)
+        XCTAssertEqual(broken(head + "## B {gate, optional}\n## C\n")?.line, 4)
+        XCTAssertEqual(broken(head + "## C\n")?.line, 3)
+        _ = parsed(head + "## B {gate}\n## C\n")
+    }
+
+    func testAnEmptyIdIsBroken() {
+        XCTAssertEqual(broken("# Task\n## A {id}\n## B {gate}\n")?.line, 2)
+        XCTAssertEqual(broken("# Task\n## A {id: }\n## B {gate}\n")?.line, 2)
+        XCTAssertEqual(broken("# Task\n## !!! {gate}\n")?.line, 2)
+        XCTAssertEqual(broken("# Task\n## A {id: Not Valid}\n## B {gate}\n")?.line, 2)
+    }
+
+    func testLimitsAreEnforced() {
+        let big = "# Task\n## A {gate}\n" + String(repeating: "x", count: 65_536)
+        XCTAssertEqual(broken(big)?.line, 1)
+        let edge = "# Task\n## A {gate}\n"
+        _ = parsed(edge + String(repeating: "x", count: 65_536 - edge.utf8.count))
+
+        func stages(_ count: Int) -> String {
+            "# Task\n"
+                + (1...count).map { "## S\($0)\(($0 == count) ? " {gate}" : "")\n" }.joined()
+        }
+        _ = parsed(stages(20))
+        XCTAssertEqual(broken(stages(21))?.line, 22)
+
+        let name60 = String(repeating: "n", count: 60)
+        _ = parsed("# Task\n## \(name60) {id: a, gate}\n")
+        let name61 = String(repeating: "n", count: 61)
+        XCTAssertEqual(broken("# Task\n## \(name61) {id: a, gate}\n")?.line, 2)
+    }
+
+    func testTheVersionLineIsOptionalAndOnlyTheFirstLineCounts() {
+        let plain = parsed("Hello.\n\n# Task\n## A {gate}\n")
+        XCTAssertNil(plain.version)
+        XCTAssertEqual(plain.firstThing, "Hello.")
+        let late = parsed("Hello.\n<!-- saqlume-workflow: 3 -->\n# Task\n## A {gate}\n")
+        XCTAssertNil(late.version)
+        let lead = parsed("\n<!-- saqlume-workflow: 3 -->\n\n# Task\n## A {gate}\n")
+        XCTAssertEqual(lead.version, 3)
+        XCTAssertEqual(lead.firstThing, "")
+    }
+
+    func testCommentsDropOutOfTextsAndHideHeadings() {
+        let text = """
+            # Task
+
+            ## Build {id: build}
+            Do it. <!-- note -->
+            <!--
+            ## Fake {id: fake}
+            still a comment
+            -->
+            ```
+            <!-- kept -->
+            ```
+
+            ## Done {id: done, gate}
+            Hand over.
+            """
+        let task = parsed(text).cycles[.task]!
+        XCTAssertNil(task.stage("fake"))
+        let build = task.stage("build")!
+        XCTAssertFalse(build.text.contains("note"))
+        XCTAssertTrue(build.text.contains("<!-- kept -->"))
+        XCTAssertFalse(build.text.contains("still a comment"))
+        XCTAssertEqual(task.stage("done")?.line, 13)
+    }
+
+    func testACommentInsideInlineCodeStaysText() {
+        func body(_ line: String) -> String {
+            parsed("# Task\n## Build {id: build, gate}\n\(line)\n").cycles[.task]!
+                .stage("build")!.text
+        }
+        XCTAssertEqual(
+            body("Do not leave `<!-- TODO -->` in the code."),
+            "Do not leave `<!-- TODO -->` in the code.")
+        XCTAssertEqual(body("`a` <!-- c --> `b`"), "`a`  `b`")
+        XCTAssertEqual(body("an `open <!-- c --> tick"), "an `open  tick")
+        XCTAssertEqual(body("``a ` <!-- c -->`` x <!-- d -->"), "``a ` <!-- c -->`` x")
+    }
+
+    func testManyUnclosedCommentsParse() {
+        let text = "# Task\n## Build {id: build, gate}\n"
+            + String(repeating: "<!-- x\n", count: 5_000)
+        let workflow = parsed(text)
+        XCTAssertEqual(workflow.cycles[.task]?.stage("build")?.text.isEmpty, false)
+        XCTAssertEqual(workflow.warnings.filter { $0.message.hasPrefix("A comment") }.count, 5_000)
+    }
+
+    func testAnUnclosedCommentStaysText() {
+        let workflow = parsed("Intro.\n<!-- forgot\n# Task\n## Build {id: build, gate}\nDo it.\n")
+        XCTAssertTrue(workflow.firstThing.contains("<!-- forgot"))
+        XCTAssertNotNil(workflow.cycles[.task]?.stage("build"))
+        XCTAssertEqual(
+            workflow.warnings.first,
+            TrackerWorkflowIssue(
+                line: 2, message: "A comment is not closed; it stays in the text."))
+        XCTAssertEqual(workflow.warnings.count, 2)  // plus the missing epic cycle
+    }
+
+    func testTheVersionMarkIsReadBeforeCommentsGo() {
+        XCTAssertEqual(parsed("<!-- saqlume-workflow: 3 -->\n# Task\n## A {gate}\n").version, 3)
+        XCTAssertEqual(
+            TrackerWorkflowScan("\n  <!-- saqlume-workflow: extends -->  \n# Task\n").mark,
+            .extends)
+        XCTAssertEqual(
+            TrackerWorkflowScan("<!-- saqlume-workflow: 3 -->\nHi\n# Task\n").mark, .version(3))
+        XCTAssertEqual(
+            TrackerWorkflowScan("<!-- saqlume-workflow: 3 -->\nHi\n# Task\n").preamble, ["Hi"])
+    }
+
+    func testAnExtendsFileIsNotAFullWorkflow() {
+        let issue = broken("<!-- saqlume-workflow: extends -->\n# Task\n## A {gate}\n")
+        XCTAssertEqual(issue?.line, 1)
+        XCTAssertEqual(
+            issue?.message, "The file extends another workflow; it is read over its base.")
+    }
+
+    func testCycleProblemsComeInOrder() {
+        func stage(_ id: String, gate: Bool = false, optional: Bool = false, line: Int)
+            -> TrackerStage
+        {
+            TrackerStage(
+                id: id, name: id, gate: gate, optional: optional, text: "", line: line)
+        }
+        XCTAssertEqual(
+            TrackerCycle.problem(.task, stages: [], line: 5),
+            TrackerWorkflowIssue(line: 5, message: "This cycle has no stages."))
+        let many = (1...21).map { stage("s\($0)", gate: true, line: $0 + 10) }
+        XCTAssertEqual(
+            TrackerCycle.problem(.task, stages: many, line: 1),
+            TrackerWorkflowIssue(line: 31, message: "A cycle has more than 20 stages."))
+        let twice = [
+            stage("build", line: 3), stage("build", line: 4), stage("end", gate: true, line: 5),
+        ]
+        XCTAssertEqual(
+            TrackerCycle.problem(.task, stages: twice, line: 1),
+            TrackerWorkflowIssue(line: 4, message: "Two stages of a cycle have the id build."))
+        let open = [stage("a", gate: true, line: 3), stage("b", line: 4)]
+        XCTAssertEqual(
+            TrackerCycle.problem(.task, stages: open, line: 1),
+            TrackerWorkflowIssue(
+                line: 4, message: "The last stage of the task cycle must be a gate."))
+        XCTAssertNil(TrackerCycle.problem(.epic, stages: open, line: 1))
+        let release = [stage("a", line: 3), stage("b", line: 4)]
+        XCTAssertEqual(
+            TrackerCycle.problem(.release, stages: release, line: 1),
+            TrackerWorkflowIssue(
+                line: 3,
+                message:
+                    "The stage before the last of a release must be a gate and not optional."))
+        XCTAssertEqual(
+            TrackerCycle.problem(.release, stages: [stage("a", line: 3)], line: 2),
+            TrackerWorkflowIssue(
+                line: 2, message: "A release needs a gate before its last stage."))
+        XCTAssertNil(
+            TrackerCycle.problem(
+                .release, stages: [stage("a", gate: true, line: 3), stage("b", line: 4)],
+                line: 1))
+    }
+
+    // Task 104: `except` names the task types a stage is not for, by space;
+    // an unknown type warns and is left out, and the case does not matter.
+    func testAStageLeavesOutTheTypesItsExceptNames() {
+        let text = """
+            # Task
+            ## Design {id: design, gate, optional, except: bug DEBT}
+            ## Build {id: build, except: bug chore}
+            ## Look {id: look, except}
+            ## Accept {id: accept, gate}
+            # Epic
+            ## Plan {id: plan, except: bug}
+            ## Done {on: done, except: bug}
+            """
+        let workflow = parsed(text)
+        let task = workflow.cycles[.task]!
+        XCTAssertEqual(task.stage("design")?.except, [.bug, .debt])
+        XCTAssertEqual(task.stage("build")?.except, [.bug])
+        XCTAssertEqual(task.stage("look")?.except, [])
+        XCTAssertEqual(task.stage("accept")?.except, [])
+        // An epic and its events have no type: the mark warns and does nothing.
+        XCTAssertEqual(workflow.cycles[.epic]?.stage("plan")?.except, [])
+        XCTAssertEqual(workflow.warnings.map(\.line), [3, 4, 7, 8])
+        XCTAssertEqual(workflow.warnings.first?.message, "Unknown task type \"chore\" is ignored.")
+    }
+
+    // Task 72: `rounds` and `limit` are a stage's limits; `none` is no limit,
+    // a value out of range warns and does nothing, and outside the task cycle
+    // the tags warn and do nothing.
+    func testAStageCarriesItsLimits() {
+        let text = """
+            # Task
+            ## Build {id: build, limit: 1h30m}
+            ## Review {id: review, rounds: 3, limit: 2h}
+            ## Look {id: look, rounds: none, limit: 45M}
+            ## Odd {id: odd, rounds: 0, limit: 30s}
+            ## Wide {id: wide, rounds: 100, limit: 25h}
+            ## Accept {id: accept, gate}
+            ## Done {on: done, rounds: 2}
+            # Epic
+            ## Plan {id: plan, rounds: 2, limit: 1h}
+            """
+        let workflow = parsed(text)
+        let task = workflow.cycles[.task]!
+        XCTAssertEqual(task.stage("build")?.limits, TrackerStageLimit(rounds: nil, seconds: 5400))
+        XCTAssertEqual(task.stage("review")?.limits, TrackerStageLimit(rounds: 3, seconds: 7200))
+        XCTAssertEqual(task.stage("look")?.limits, TrackerStageLimit(rounds: nil, seconds: 2700))
+        XCTAssertEqual(task.stage("odd")?.limits, TrackerStageLimit.none)
+        XCTAssertEqual(task.stage("wide")?.limits, TrackerStageLimit.none)
+        XCTAssertEqual(task.stage("accept")?.limits, TrackerStageLimit.none)
+        XCTAssertEqual(workflow.cycles[.epic]?.stage("plan")?.limits, TrackerStageLimit.none)
+        XCTAssertEqual(
+            workflow.warnings.map { "\($0.line): \($0.message)" },
+            [
+                "5: The rounds tag takes a number from 1 to 99 or none; ignored.",
+                "5: The limit tag takes a time from 1m to 24h, such as 2h or 1h30m, or none; ignored.",
+                "6: The rounds tag takes a number from 1 to 99 or none; ignored.",
+                "6: The limit tag takes a time from 1m to 24h, such as 2h or 1h30m, or none; ignored.",
+                "8: Stage tags on an event section are ignored.",
+                "10: rounds and limit are read in the task cycle alone; ignored.",
+            ])
+    }
+
+    func testALimitReadsHoursThenMinutes() {
+        XCTAssertEqual(TrackerWorkflowReading.seconds("2h"), 7200)
+        XCTAssertEqual(TrackerWorkflowReading.seconds("90m"), 5400)
+        XCTAssertEqual(TrackerWorkflowReading.seconds("1h30m"), 5400)
+        for bad in ["", "h", "m", "30m1h", "1h30", "1.5h", "-1h", "+1h", "1d", "\u{FF11}h", "12345h"] {
+            XCTAssertNil(TrackerWorkflowReading.seconds(bad), bad)
+        }
+        XCTAssertEqual(TrackerStageLimit.duration(7200), "2h")
+        XCTAssertEqual(TrackerStageLimit.duration(2700), "45m")
+        XCTAssertEqual(TrackerStageLimit.duration(5400), "1h30m")
+    }
+
+    // The standard review stops at three rounds and two hours (the owner's
+    // word 2026-12-07); no other stage of the standard has a limit.
+    func testTheStandardReviewHasItsLimits() throws {
+        for language in AppLanguage.Resolved.allCases {
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            for (kind, cycle) in workflow.cycles {
+                for stage in cycle.stages {
+                    let expected =
+                        kind == .task && stage.id == "review"
+                        ? TrackerStageLimit(rounds: 3, seconds: 7200) : .none
+                    XCTAssertEqual(stage.limits, expected, "\(language) \(kind) \(stage.id)")
+                }
+            }
+        }
+    }
+
+    // The last stage is every type's: a task closes there, so a type without
+    // it would have nowhere to close.
+    func testExceptOnTheLastStageIsBroken() {
+        let issue = broken("# Task\n## A {gate}\n## B {gate, except: bug}\n")
+        XCTAssertEqual(issue?.line, 3)
+        XCTAssertEqual(
+            issue?.message,
+            "The last stage of the task cycle is every type's; except cannot leave it out.")
+        // An unknown type alone leaves out nothing.
+        XCTAssertNotNil(try? TrackerWorkflow.parse("# Task\n## A {gate, except: chore}\n").get())
+    }
+
+    // A `### … {type: …}` section under a stage of the task cycle is the
+    // text a task of the types it names gets after the stage's own; any other
+    // `###` stays in the text, as it did, and so does one in a code block.
+    func testATypeSectionGoesToItsTypesAlone() {
+        let text = """
+            # Task
+            ## Build {id: build}
+            Do the work.
+            ### Step
+            One step.
+            ### Bug {type: bug}
+            Red first.
+            ### Both {type: bug debt}
+            Keep it small.
+            ```
+            ### Not one {type: feature}
+            ```
+            ### Bug again {type: Bug}
+            And name it.
+            ## Accept {id: accept, gate}
+            Hand it over.
+            """
+        let workflow = parsed(text)
+        let build = workflow.cycles[.task]!.stage("build")!
+        XCTAssertEqual(build.text, "Do the work.\n### Step\nOne step.")
+        XCTAssertEqual(
+            build.typeTexts[.bug],
+            "Red first.\n\nKeep it small.\n```\n### Not one {type: feature}\n```\n\nAnd name it.")
+        XCTAssertEqual(build.typeTexts[.debt], "Keep it small.\n```\n### Not one {type: feature}\n```")
+        XCTAssertNil(build.typeTexts[.feature])
+        XCTAssertEqual(workflow.cycles[.task]!.stage("accept")?.typeTexts, [:])
+        XCTAssertEqual(workflow.warnings.map(\.line), [1], "only: no epic cycle")
+    }
+
+    // Outside a stage of the task cycle, or with no type it knows, a type
+    // section warns and its lines stay in the text they stand in.
+    func testATypeSectionOutsideATaskStageStaysInTheText() {
+        let text = """
+            First.
+            ### Early {type: bug}
+            Before any cycle.
+            # Task
+            ### Loose {type: bug}
+            ## Build {id: build}
+            Work.
+            ### Chore {type: chore}
+            Sweep.
+            ### Nothing {type}
+            Empty.
+            ### Shiny {type: bug, shiny}
+            Shine.
+            ## Accept {gate}
+            ## Back {on: returned}
+            Again.
+            ### Bug {type: bug}
+            Red.
+            # Epic
+            ## Plan {id: plan}
+            Plan it.
+            ### Bug {type: bug}
+            No type here.
+            """
+        let workflow = parsed(text)
+        XCTAssertEqual(workflow.firstThing, "First.\n### Early {type: bug}\nBefore any cycle.")
+        let build = workflow.cycles[.task]!.stage("build")!
+        XCTAssertEqual(
+            build.text,
+            "Work.\n### Chore {type: chore}\nSweep.\n### Nothing {type}\nEmpty.")
+        // A known type with an unknown tag beside it still counts.
+        XCTAssertEqual(build.typeTexts, [.bug: "Shine."])
+        XCTAssertEqual(
+            workflow.cycles[.task]!.events[.returned], "Again.\n### Bug {type: bug}\nRed.")
+        let plan = workflow.cycles[.epic]!.stage("plan")!
+        XCTAssertEqual(plan.text, "Plan it.\n### Bug {type: bug}\nNo type here.")
+        XCTAssertEqual(plan.typeTexts, [:])
+        XCTAssertEqual(workflow.warnings.map(\.line), [2, 5, 8, 10, 12, 17, 22])
+        XCTAssertEqual(
+            workflow.warnings.first?.message,
+            "A type section belongs under a stage of the task cycle; it stays in the text.")
+        // A cycle's own lines go to no stage, and the warning says so.
+        XCTAssertEqual(
+            workflow.warnings[1].message,
+            "A type section belongs under a stage of the task cycle; ignored.")
+    }
+
+    // A plain `###` closes the type section before it: what follows is the
+    // stage's own text again, for every type (review of task 104, finding 8).
+    func testAPlainSubheadingEndsATypeSection() {
+        let text = """
+            # Task
+            ## Build {id: build}
+            Do the work.
+            ### Bug {type: bug}
+            Red.
+            #### Note
+            Still the bug's.
+            ### Checklist
+            All users.
+            ## Accept {id: accept, gate}
+            """
+        let build = parsed(text).cycles[.task]!.stage("build")!
+        XCTAssertEqual(build.text, "Do the work.\n### Checklist\nAll users.")
+        XCTAssertEqual(build.typeTexts, [.bug: "Red.\n#### Note\nStill the bug's."])
+    }
+
+    // A stage with no text of its own gives a task of the type its type
+    // section alone (review of task 104, finding 12).
+    func testATypeTextStandsAloneWhenTheStageHasNone() {
+        let text = """
+            # Task
+            ## Verify {id: verify}
+            ### Debt {type: debt}
+            Debt only.
+            ## Accept {id: accept, gate}
+            """
+        let cycle = parsed(text).cycles[.task]!
+        XCTAssertEqual(cycle.stage("verify")?.text, "")
+        XCTAssertEqual(cycle.variant(for: .debt).stage("verify")?.text, "Debt only.")
+        XCTAssertEqual(cycle.variant(for: .bug).stage("verify")?.text, "")
+        XCTAssertEqual(cycle.variant(for: nil).stage("verify")?.text, "")
+    }
+
+    // A workflow file decoded with its byte order mark kept, as macOS 15's
+    // Foundation keeps it: the mark on the first line is still read.
+    func testAnAdditionWhoseTextKeepsAByteOrderMarkIsAnAddition() {
+        let text = "\u{FEFF}" + TrackerWorkflowDocument.extendsMark + "\n"
+        XCTAssertEqual(TrackerWorkflowScan(text).mark, .extends)
+        guard case .success(.overlay) = TrackerWorkflowDocument.parse(text) else {
+            return XCTFail("not an addition: \(TrackerWorkflowDocument.parse(text))")
+        }
+    }
+}

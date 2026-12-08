@@ -1,0 +1,1705 @@
+import Foundation
+import XCTest
+@testable import SaqlumeCore
+
+/// The MCP server an own session reaches Saqlume through: what it says on
+/// `initialize`, which tools it lists to whom, and how a route's answer or
+/// refusal comes back as a tool's result.
+///
+/// The helper is a double here. What it decides — who stands where, what the
+/// owner allowed — is measured by the helper's own cases; these measure only
+/// what the server makes of its answers and of its silence.
+final class MCPServerTests: XCTestCase {
+    func testInitializeOfAnOwnSessionCarriesInstructions() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+
+        let answer = try await single(server.handle(initialize()))
+
+        XCTAssertEqual(answer["id"] as? Int, 1)
+        let result = try XCTUnwrap(answer["result"] as? [String: Any])
+        XCTAssertEqual(result["protocolVersion"] as? String, "2025-06-18")
+        let instructions = try XCTUnwrap(result["instructions"] as? String)
+        XCTAssertTrue(instructions.contains("capture_screen"))
+        XCTAssertTrue(instructions.contains("run_in_app"))
+        let capabilities = try XCTUnwrap(result["capabilities"] as? [String: Any])
+        let tools = try XCTUnwrap(capabilities["tools"] as? [String: Any])
+        XCTAssertEqual(tools["listChanged"] as? Bool, true)
+        XCTAssertEqual((result["serverInfo"] as? [String: Any])?["name"] as? String, "saqlume")
+        XCTAssertEqual(helper.asked.map(\.route), ["describe_caller"])
+        XCTAssertEqual(helper.asked.first?.patience, .seconds(2))
+    }
+
+    /// A foreign session is told about the lease and its summary and nothing
+    /// else: nothing in its context invites it to try the owner's tools.
+    func testForeignSessionGetsLeaseAndSummaryInstructions() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", foreignCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+
+        let result = try await resultOf(server.handle(initialize()))
+
+        let instructions = try XCTUnwrap(result["instructions"] as? String)
+        XCTAssertEqual(instructions, SaqlumeTools.foreignInstructions)
+        XCTAssertTrue(instructions.contains("take_device"))
+        XCTAssertTrue(instructions.contains("set_summary"))
+        XCTAssertFalse(instructions.contains("capture_screen"))
+        XCTAssertFalse(instructions.contains("run_in_app"))
+    }
+
+    func testOwnInstructionsEndWithTheLeaseAndSummaryParagraphs() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+
+        let result = try await resultOf(server.handle(initialize()))
+
+        let instructions = try XCTUnwrap(result["instructions"] as? String)
+        XCTAssertTrue(instructions.contains("run_in_app"))
+        XCTAssertTrue(instructions.hasSuffix(SaqlumeTools.foreignInstructions))
+    }
+
+    /// A client of an older revision is answered in its own; one of a
+    /// revision this server never heard of is offered the newest it knows.
+    func testInitializeAnswersInTheClientsRevisionWhenKnown() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+
+        let older = try await resultOf(server.handle(initialize(version: "2024-11-05")))
+        let unknown = try await resultOf(server.handle(initialize(version: "2099-01-01")))
+
+        XCTAssertEqual(older["protocolVersion"] as? String, "2024-11-05")
+        XCTAssertEqual(unknown["protocolVersion"] as? String, "2025-06-18")
+    }
+
+    func testForeignSessionListsOnlyTheLeaseAndItsSummary() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", foreignCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        let result = try await resultOf(server.handle(request(2, "tools/list")))
+
+        let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+        XCTAssertEqual(
+            tools.map { $0["name"] as? String },
+            ["take_device", "drop_device", "describe_devices", "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task", "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release", "set_summary", "ready_to_end"]
+        )
+        // The tracker and the summary are loaded with the session, not
+        // deferred behind Claude Code's tool search: «почему ты не
+        // использовал set_summary?» (the owner, 2026-11-09), and a session
+        // asked «прочитай задачу 1» read the task's files instead (2026-11-21).
+        XCTAssertEqual(
+            tools.map { ($0["_meta"] as? [String: Any])?["anthropic/alwaysLoad"] as? Bool },
+            [nil, nil, nil, true, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, true, true]
+        )
+        // The tool names no folder for the agent to open instead.
+        let tracker = try XCTUnwrap(tools.first { $0["name"] as? String == "describe_tracker" })
+        XCTAssertFalse(try XCTUnwrap(tracker["description"] as? String).contains(".tracker"))
+    }
+
+    /// Claude Code cuts what it is told past 4096 characters, and the
+    /// paragraph on the summary was cut away from every session (task 56).
+    func testEverySessionIsToldItsInstructionsWhole() {
+        for told in [
+            SaqlumeTools.instructions, SaqlumeTools.threadInstructions, SaqlumeTools.foreignInstructions,
+        ] {
+            XCTAssertLessThanOrEqual(told.count, SaqlumeTools.maximumLength)
+            // A cut, should one come, takes the tracker's end, not the summary.
+            let summary = try? XCTUnwrap(told.range(of: SaqlumeTools.summaryInstructions))
+            let tracker = try? XCTUnwrap(told.range(of: SaqlumeTools.trackerInstructions))
+            XCTAssertLessThan(summary?.lowerBound ?? told.endIndex, tracker?.lowerBound ?? told.startIndex)
+            // What the cut lost and the paragraph is for: the turn's last call.
+            XCTAssertTrue(told.contains("set_summary"))
+            XCTAssertTrue(told.contains("pass them as suggestions"))
+        }
+        // The owner's word of 2026-12-01: «да, сокращай до 1,5 тыс.».
+        XCTAssertLessThanOrEqual(SaqlumeTools.maximumLength, 1800)
+    }
+
+    /// The lead's rules come with an open epic from the server that promises
+    /// them, so a helper not yet restarted after an update leaves no lead
+    /// without them (task 56).
+    func testAnOpenEpicComesWithHowItsLeadWorks() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        func told(_ arguments: [String: JSONValue], _ answer: JSONValue) async throws -> [String: Any] {
+            helper.answer("describe_tracker", answer)
+            let result = try await resultOf(server.handle(call(3, "describe_tracker", arguments)))
+            XCTAssertNotEqual(result["isError"] as? Bool, true)
+            let said = Data(text(of: result).utf8)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: said) as? [String: Any])
+        }
+
+        let open = try await told(["epic": .number(1)], .object(["number": .number(1), "tasks": .array([])]))
+        XCTAssertEqual(open["lead"] as? String, SaqlumeTools.leadInstructions)
+        XCTAssertTrue(SaqlumeTools.leadInstructions.contains("take_task {epic}"))
+        let archived = try await told(
+            ["epic": .number(1)],
+            .object(["number": .number(1), "tasks": .array([]), "archived": .bool(true)]))
+        XCTAssertNil(archived["lead"])
+        let task = try await told(["task": .number(2)], .object(["number": .number(2)]))
+        XCTAssertNil(task["lead"])
+        let listed = try await told([:], .object(["exists": .bool(false)]))
+        XCTAssertNil(listed["lead"])
+    }
+
+    /// An open release's answer carries the rules of a release's lead, not
+    /// the epic's: take_task {epic}, the epic's tasks and «the owner closes
+    /// the epic» would send it wrong. A closed release is led by nobody, and
+    /// one frozen while releases are off neither: take_release refuses it.
+    func testAnOpenReleaseComesWithHowItsLeadWorks() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        func told(_ answer: JSONValue) async throws -> [String: Any] {
+            helper.answer("describe_tracker", answer)
+            let result = try await resultOf(server.handle(call(3, "describe_tracker", ["release": .number(5)])))
+            XCTAssertNotEqual(result["isError"] as? Bool, true)
+            let said = Data(text(of: result).utf8)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: said) as? [String: Any])
+        }
+
+        let open = try await told(.object(["number": .number(5), "tasks": .array([])]))
+        XCTAssertEqual(open["lead"] as? String, SaqlumeTools.releaseLeadInstructions)
+        let rules = SaqlumeTools.releaseLeadInstructions
+        for phrase in [
+            "take_release {release}", "set_stage", "set_task {release, status: review}", "auto",
+            "composition", "set_release {release, title}", "set_release {release, closed: true}",
+        ] {
+            XCTAssertTrue(rules.contains(phrase), phrase)
+        }
+        for phrase in ["take_task", "epic", "set_task done", "the owner closes"] {
+            XCTAssertFalse(rules.contains(phrase), phrase)
+        }
+        let closed = try await told(.object(["number": .number(5), "tasks": .array([]), "archived": .bool(true)]))
+        XCTAssertNil(closed["lead"])
+        let frozen = try await told(.object([
+            "number": .number(5), "tasks": .array([]), "releases_off": .bool(true),
+        ]))
+        XCTAssertNil(frozen["lead"])
+        XCTAssertLessThanOrEqual(rules.count, SaqlumeTools.maximumLength)
+    }
+
+    /// An epic's answer keeps the epic's rules, which say nothing of
+    /// releases: those are in the release's own.
+    func testAnOpenEpicStillComesWithTheEpicsRules() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        helper.answer("describe_tracker", .object(["number": .number(4), "tasks": .array([])]))
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        let result = try await resultOf(server.handle(call(3, "describe_tracker", ["epic": .number(4)])))
+
+        let said = Data(text(of: result).utf8)
+        let open = try XCTUnwrap(JSONSerialization.jsonObject(with: said) as? [String: Any])
+        XCTAssertEqual(open["lead"] as? String, SaqlumeTools.leadInstructions)
+        XCTAssertFalse(SaqlumeTools.leadInstructions.contains("_release"), SaqlumeTools.leadInstructions)
+    }
+
+    /// Every session is told that a release started on is read first, as
+    /// an epic is, within the length every session is told whole; how it is
+    /// taken and led its answer's lead says, and take_release's description.
+    func testEverySessionIsToldHowAReleaseIsLed() {
+        XCTAssertTrue(
+            SaqlumeTools.trackerInstructions.contains("call describe_tracker {epic} first; a release, {release}."),
+            SaqlumeTools.trackerInstructions)
+        let take = SaqlumeTools.list.first { tool in
+            guard case let .object(fields) = tool else { return false }
+            return fields["name"] == .string("take_release")
+        }
+        guard case let .object(fields)? = take, case let .string(described)? = fields["description"] else {
+            return XCTFail("take_release is not listed")
+        }
+        XCTAssertTrue(described.contains("describe_tracker {release} first"), described)
+        for told in [
+            SaqlumeTools.instructions, SaqlumeTools.threadInstructions, SaqlumeTools.foreignInstructions,
+        ] {
+            XCTAssertLessThanOrEqual(told.count, SaqlumeTools.maximumLength)
+        }
+    }
+
+    /// take_release names a release; set_release a release and exactly one
+    /// of a title of at most 60 characters and closed: true. The tools that
+    /// name a task or an epic name a release too, take_task and add_task
+    /// aside.
+    func testTheReleaseToolsSchemas() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        let result = try await resultOf(server.handle(request(2, "tools/list")))
+
+        let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+        func properties(_ name: String) throws -> [String: Any] {
+            let tool = try XCTUnwrap(tools.first { $0["name"] as? String == name }, name)
+            return try XCTUnwrap((tool["inputSchema"] as? [String: Any])?["properties"] as? [String: Any], name)
+        }
+        XCTAssertEqual(Set(try properties("take_release").keys), ["release"])
+        let set = try properties("set_release")
+        XCTAssertEqual(Set(set.keys), ["release", "title", "closed"])
+        XCTAssertEqual((set["title"] as? [String: Any])?["maxLength"] as? Int, 60)
+        XCTAssertEqual((set["closed"] as? [String: Any])?["type"] as? String, "boolean")
+        for name in ["describe_tracker", "post_task", "set_task", "set_stage", "put_file"] {
+            XCTAssertNotNil(try properties(name)["release"], name)
+        }
+        for name in ["take_task", "add_task"] {
+            XCTAssertNil(try properties(name)["release"], name)
+        }
+        let setTask = try XCTUnwrap(tools.first { $0["name"] as? String == "set_task" })
+        XCTAssertTrue(try XCTUnwrap(setTask["description"] as? String).contains("a release takes only review"))
+        XCTAssertTrue(SaqlumeTools.advice(for: "tracker_not_held")?.contains("take_release") == true)
+    }
+
+    /// add_task takes a type of three, tags and deferred (task 76).
+    func testAddTaskOffersTypeTagsAndDeferred() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        let result = try await resultOf(server.handle(request(2, "tools/list")))
+
+        let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+        let tool = try XCTUnwrap(tools.first { $0["name"] as? String == "add_task" })
+        let properties = try XCTUnwrap((tool["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])
+        XCTAssertEqual((properties["type"] as? [String: Any])?["enum"] as? [String], ["feature", "bug", "debt"])
+        XCTAssertEqual((properties["tags"] as? [String: Any])?["type"] as? String, "array")
+        XCTAssertEqual((properties["deferred"] as? [String: Any])?["type"] as? String, "boolean")
+        XCTAssertTrue(SaqlumeTools.advice(for: "tracker_deferred")?.contains("owner") == true)
+    }
+
+    /// A stage's limit (task 72): the owner has Stop only when the stage's
+    /// time ran out, so the advice does not promise it for the rounds.
+    func testTheStageLimitsAdviceOffersStopOnlyForTheTime() throws {
+        let advice = try XCTUnwrap(SaqlumeTools.advice(for: "tracker_stage_limit"))
+        XCTAssertFalse(advice.contains("Stop or Continue"), advice)
+        XCTAssertTrue(advice.contains("Stop as well when the stage's time ran out"), advice)
+        XCTAssertTrue(advice.contains("quote of set_stage"), advice)
+    }
+
+    /// A finding beyond the task is offered to the owner with offer_task,
+    /// not added on the way; add_task's deferred and project ask for the
+    /// owner's words, which quote carries (task 167).
+    func testAFindingIsOfferedNotAddedOnTheWay() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        let result = try await resultOf(server.handle(request(2, "tools/list")))
+
+        let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+        for tool in tools {
+            let description = try XCTUnwrap(tool["description"] as? String)
+            XCTAssertFalse(description.contains("found on the way"), tool["name"] as? String ?? "")
+        }
+        XCTAssertTrue(SaqlumeTools.trackerInstructions.contains("offer_task"))
+        XCTAssertLessThanOrEqual(SaqlumeTools.instructions.count, SaqlumeTools.maximumLength)
+        let offer = try XCTUnwrap(tools.first { $0["name"] as? String == "offer_task" })
+        let offerSchema = try XCTUnwrap(offer["inputSchema"] as? [String: Any])
+        let offerProperties = try XCTUnwrap(offerSchema["properties"] as? [String: Any])
+        XCTAssertEqual(Set(offerProperties.keys), ["task", "epic", "title", "text", "project"])
+        let offerText = try XCTUnwrap(offer["description"] as? String)
+        XCTAssertTrue(offerText.contains("a task for later, fix it here, or drop it"), offerText)
+        let add = try XCTUnwrap(tools.first { $0["name"] as? String == "add_task" })
+        let addProperties = try XCTUnwrap((add["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])
+        XCTAssertEqual((addProperties["quote"] as? [String: Any])?["type"] as? String, "string")
+        XCTAssertTrue(try XCTUnwrap(add["description"] as? String).contains("offer_task"))
+        let describe = try XCTUnwrap(tools.first { $0["name"] as? String == "describe_tracker" })
+        XCTAssertTrue(try XCTUnwrap(describe["description"] as? String).contains("offer_task"))
+        for code in ["tracker_offers_open", "tracker_owner_word", "tracker_offer_decided"] {
+            XCTAssertNotNil(SaqlumeTools.advice(for: code), code)
+        }
+    }
+
+    /// add_task and put_file take another project's path (task 93).
+    func testAddTaskAndPutFileOfferAnotherProject() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        let result = try await resultOf(server.handle(request(2, "tools/list")))
+
+        let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+        for name in ["add_task", "put_file"] {
+            let tool = try XCTUnwrap(tools.first { $0["name"] as? String == name })
+            let schema = try XCTUnwrap(tool["inputSchema"] as? [String: Any])
+            let properties = try XCTUnwrap(schema["properties"] as? [String: Any])
+            XCTAssertEqual((properties["project"] as? [String: Any])?["type"] as? String, "string", name)
+            XCTAssertFalse((schema["required"] as? [String] ?? []).contains("project"), name)
+            XCTAssertTrue(try XCTUnwrap(tool["description"] as? String).contains("another project"), name)
+        }
+    }
+
+    /// describe_tracker searches the deferred tasks (task 76).
+    func testDescribeTrackerOffersTheDeferredSearch() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        let result = try await resultOf(server.handle(request(2, "tools/list")))
+
+        let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+        let tool = try XCTUnwrap(tools.first { $0["name"] as? String == "describe_tracker" })
+        let properties = try XCTUnwrap((tool["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])
+        XCTAssertEqual((properties["deferred"] as? [String: Any])?["type"] as? String, "string")
+        let description = try XCTUnwrap(tool["description"] as? String)
+        XCTAssertTrue(description.contains("task, epic, release, archive and deferred"), description)
+    }
+
+    func testEverySessionIsToldToReadTheTrackerThroughItsTool() {
+        for told in [
+            SaqlumeTools.instructions, SaqlumeTools.threadInstructions, SaqlumeTools.foreignInstructions,
+        ] {
+            XCTAssertTrue(told.contains(SaqlumeTools.trackerInstructions))
+        }
+        XCTAssertTrue(SaqlumeTools.trackerInstructions.contains("describe_tracker"))
+    }
+
+    func testEverySessionIsListedTheTrackerWrites() async throws {
+        for caller in [ownCaller, foreignCaller] {
+            let helper = FakeHelperLine()
+            helper.answer("describe_caller", caller)
+            let server = MCPServer(helper: helper, clock: StillClock())
+            _ = await server.handle(initialize())
+
+            let result = try await resultOf(server.handle(request(2, "tools/list")))
+
+            let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+            let names = tools.compactMap { $0["name"] as? String }
+            for name in ["post_task", "take_task", "set_task", "set_stage", "add_task", "put_file"] {
+                XCTAssertTrue(names.contains(name), name)
+            }
+            let tracker = try XCTUnwrap(tools.first { $0["name"] as? String == "describe_tracker" })
+            let description = try XCTUnwrap(tracker["description"] as? String)
+            XCTAssertFalse(description.contains("Read-only"))
+            // Closed items are searched and read with the same tool.
+            XCTAssertTrue(description.contains("closed tasks and epics are in the archive"), description)
+            let searched = (tracker["inputSchema"] as? [String: Any])?["properties"] as? [String: Any]
+            XCTAssertEqual((searched?["archive"] as? [String: Any])?["type"] as? String, "string")
+            for name in ["take_task", "set_task", "set_stage", "post_task", "add_task", "put_file"] {
+                XCTAssertTrue(description.contains(name), name)
+            }
+            let setTask = try XCTUnwrap(tools.first { $0["name"] as? String == "set_task" })
+            let properties = (setTask["inputSchema"] as? [String: Any])?["properties"] as? [String: Any]
+            let status = properties?["status"] as? [String: Any]
+            // done only on the owner's word: the helper refuses it elsewhere;
+            // waiting with waits (task 135).
+            XCTAssertEqual(status?["enum"] as? [String], ["working", "review", "open", "done", "waiting"])
+            let waits = properties?["waits"] as? [String: Any]
+            XCTAssertEqual(waits?["type"] as? String, "array")
+        }
+    }
+
+    func testEverySessionIsToldToWriteTheTrackerThroughItsTools() {
+        for told in [
+            SaqlumeTools.instructions, SaqlumeTools.threadInstructions, SaqlumeTools.foreignInstructions,
+        ] {
+            for phrase in [
+                "take_task", "post_task", "set_task review", "add_task", "put_file",
+                "never by opening or editing its files",
+            ] {
+                XCTAssertTrue(told.contains(phrase), phrase)
+            }
+        }
+    }
+
+    /// The feed is the owner's to read: «мне там не нужно знать про
+    /// коммиты», and the epic's session writes there what it does (the
+    /// owner's words of 2026-11-28).
+    func testEverySessionIsToldToWriteTheFeedForTheOwner() async throws {
+        XCTAssertTrue(SaqlumeTools.leadInstructions.contains("after a turn that answered the owner"))
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        let result = try await resultOf(server.handle(request(2, "tools/list")))
+
+        let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+        let post = try XCTUnwrap(tools.first { $0["name"] as? String == "post_task" })
+        XCTAssertTrue(try XCTUnwrap(post["description"] as? String).contains("no commits"))
+    }
+
+    func testOutsideCallerListsNothing() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", .object(["standing": .string("outside")]))
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        let result = try await resultOf(server.handle(request(2, "tools/list")))
+
+        XCTAssertEqual((result["tools"] as? [Any])?.count, 0)
+    }
+
+    /// Lines are handled side by side, so a client that sends `tools/list`
+    /// without waiting for `initialize` must still get the list of where the
+    /// session stands, not of a question still on its way.
+    func testToolsAskedDuringInitializeWaitForTheHelpersWord() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        helper.hold("describe_caller")
+        let server = MCPServer(helper: helper, clock: StillClock())
+
+        let opening = initialize()
+        let list = request(2, "tools/list")
+        let initializing = Task { await server.handle(opening) }
+        while helper.asked.isEmpty { await Task.yield() }
+        let listing = Task { await server.handle(list) }
+        for _ in 0..<100 { await Task.yield() }
+        helper.release("describe_caller")
+
+        _ = await initializing.value
+        let tools = try resultOf(await listing.value)["tools"]
+        XCTAssertEqual((tools as? [Any])?.count, 24)
+    }
+
+    func testOwnSessionListsAllTwentyTwo() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        let result = try await resultOf(server.handle(request(2, "tools/list")))
+
+        let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+        let required = Dictionary(uniqueKeysWithValues: tools.map { tool in
+            let schema = tool["inputSchema"] as? [String: Any]
+            XCTAssertEqual(schema?["type"] as? String, "object")
+            XCTAssertFalse((tool["description"] as? String ?? "").isEmpty)
+            return (tool["name"] as? String ?? "", Set(schema?["required"] as? [String] ?? []))
+        })
+        XCTAssertEqual(required, [
+            "capture_screen": [],
+            "describe_app": [],
+            "run_in_app": ["argv", "cwd", "reason"],
+            "describe_run": ["run_id"],
+            "stop_run": ["run_id"],
+            "take_device": [],
+            "drop_device": [],
+            "describe_devices": [],
+            "describe_tracker": [],
+            "post_task": ["text"],
+            "take_task": [],
+            "set_task": ["status"],
+            "set_stage": ["stage"],
+            "add_task": ["title"],
+            "offer_task": ["title", "text"],
+            "add_epic": ["title"],
+            "move_task": ["task", "epic"],
+            "set_type": ["task", "type"],
+            "set_request": ["text", "reason"],
+            "put_file": ["name"],
+            "take_release": ["release"],
+            "set_release": ["release"],
+            "set_summary": [],
+            "ready_to_end": [],
+        ])
+        let summary = tools.first { $0["name"] as? String == "set_summary" }
+        // Task 131: the line under the console is not the owner's answer.
+        XCTAssertTrue((summary?["description"] as? String)?.contains("These lines are not an answer to the owner") == true)
+        let summaryProperties = (summary?["inputSchema"] as? [String: Any])?["properties"] as? [String: Any]
+        XCTAssertEqual(
+            Set(summaryProperties?.keys.map { $0 } ?? []), ["overall", "now", "suggestions", "recommended", "drafts"]
+        )
+        let drafts = summaryProperties?["drafts"] as? [String: Any]
+        XCTAssertEqual(drafts?["type"] as? String, "array")
+        XCTAssertEqual((drafts?["items"] as? [String: Any])?["type"] as? String, "integer")
+        let recommended = summaryProperties?["recommended"] as? [String: Any]
+        XCTAssertEqual(recommended?["type"] as? String, "array")
+        XCTAssertEqual((recommended?["items"] as? [String: Any])?["type"] as? String, "integer")
+        XCTAssertEqual((recommended?["items"] as? [String: Any])?["minimum"] as? Double, 1)
+        let suggestions = summaryProperties?["suggestions"] as? [String: Any]
+        XCTAssertEqual(suggestions?["type"] as? String, "array")
+        XCTAssertEqual(suggestions?["maxItems"] as? Double, Double(SessionSummary.mostSuggestions))
+        XCTAssertEqual((suggestions?["items"] as? [String: Any])?["type"] as? String, "string")
+        let capture = tools.first { $0["name"] as? String == "capture_screen" }
+        let properties = (capture?["inputSchema"] as? [String: Any])?["properties"] as? [String: Any]
+        XCTAssertEqual(Set(properties?.keys.map { $0 } ?? []), ["app", "title", "scale"])
+        let take = tools.first { $0["name"] as? String == "take_device" }
+        let takeProperties = (take?["inputSchema"] as? [String: Any])?["properties"] as? [String: Any]
+        XCTAssertEqual(Set(takeProperties?.keys.map { $0 } ?? []), ["device", "for", "apps", "wait"])
+    }
+
+    /// A helper that is not there must not hold the agent's start: the client
+    /// waits for this answer before the session goes on.
+    func testInitializeWithoutAHelperAnswersWithinASecond() async throws {
+        let helper = FakeHelperLine()
+        let clock = InstantClock()
+        let server = MCPServer(helper: helper, clock: clock)
+        let started = ContinuousClock.now
+
+        let result = try await resultOf(server.handle(initialize()))
+
+        XCTAssertLessThan(ContinuousClock.now - started, .seconds(1))
+        XCTAssertEqual(result["instructions"] as? String, SaqlumeTools.foreignInstructions)
+        XCTAssertLessThanOrEqual(clock.slept.max() ?? .zero, .seconds(2))
+        XCTAssertFalse(clock.slept.isEmpty)
+    }
+
+    /// A helper silent on `initialize` says nothing about the session, and
+    /// nothing is not «outside»: the server lists what every session it can
+    /// place is listed, the lease and the summary, and asks again each
+    /// second. On 2026-11-18 the helper stood for two minutes while a
+    /// session of the owner's started, and the session went its whole turn
+    /// without `set_summary`.
+    func testASilentHelperLeavesTheLeaseAndTheSummaryListed() async throws {
+        let helper = FakeHelperLine()
+        let server = MCPServer(helper: helper, clock: InstantClock())
+
+        let result = try await resultOf(server.handle(initialize()))
+        let tools = try await resultOf(server.handle(request(2, "tools/list")))["tools"]
+        let next = await server.nextPoll()
+
+        XCTAssertEqual(result["instructions"] as? String, SaqlumeTools.foreignInstructions)
+        XCTAssertEqual(
+            (tools as? [[String: Any]])?.map { $0["name"] as? String },
+            ["take_device", "drop_device", "describe_devices", "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task", "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release", "set_summary", "ready_to_end"]
+        )
+        XCTAssertEqual(next, .seconds(1))
+    }
+
+    /// The helper's first word after its silence sets the list, whichever
+    /// it is, and the polls slow down to their usual pace.
+    func testTheHelpersFirstWordAfterSilenceSetsTheList() async throws {
+        let outside = JSONValue.object(["standing": .string("outside")])
+        for (caller, count) in [(ownCaller, 24), (outside, 0)] {
+            let helper = FakeHelperLine()
+            let clock = InstantClock()
+            let server = MCPServer(helper: helper, clock: clock)
+            _ = await server.handle(initialize())
+            _ = await server.handle(notification("notifications/initialized"))
+
+            clock.immediate = false
+            helper.answer("describe_caller", caller)
+            let changed = await server.poll()
+            let next = await server.nextPoll()
+
+            XCTAssertEqual(try changed.map(object).map { $0["method"] as? String }, [
+                "notifications/tools/list_changed",
+            ])
+            let tools = try await resultOf(server.handle(request(2, "tools/list")))["tools"]
+            XCTAssertEqual((tools as? [Any])?.count, count)
+            XCTAssertEqual(next, .seconds(30))
+        }
+    }
+
+    /// Still silent at a poll, the server keeps what it listed and keeps
+    /// asking each second.
+    func testAHelperStillSilentAtAPollKeepsTheLeaseAndTheSummary() async throws {
+        let helper = FakeHelperLine()
+        let server = MCPServer(helper: helper, clock: InstantClock())
+        _ = await server.handle(initialize())
+        _ = await server.handle(notification("notifications/initialized"))
+
+        let polled = await server.poll()
+        let next = await server.nextPoll()
+
+        XCTAssertTrue(polled.isEmpty)
+        let tools = try await resultOf(server.handle(request(2, "tools/list")))["tools"]
+        XCTAssertEqual((tools as? [Any])?.count, 19)
+        XCTAssertEqual(next, .seconds(1))
+    }
+
+    func testBecomingOwnSendsListChanged() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", foreignCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+        _ = await server.handle(notification("notifications/initialized"))
+
+        let quiet = await server.poll()
+        helper.answer("describe_caller", ownCaller)
+        let changed = await server.poll()
+        let again = await server.poll()
+
+        XCTAssertTrue(quiet.isEmpty)
+        XCTAssertEqual(try changed.map(object).map { $0["method"] as? String }, [
+            "notifications/tools/list_changed",
+        ])
+        XCTAssertNil(try changed.map(object).first?["id"])
+        XCTAssertTrue(again.isEmpty)
+        let tools = try await resultOf(server.handle(request(2, "tools/list")))["tools"]
+        XCTAssertEqual((tools as? [Any])?.count, 24)
+    }
+
+    /// The owner flipping the session back is a change too.
+    func testBecomingForeignSendsListChanged() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+        _ = await server.handle(notification("notifications/initialized"))
+
+        helper.answer("describe_caller", foreignCaller)
+        let changed = await server.poll()
+
+        XCTAssertEqual(changed.count, 1)
+        let tools = try await resultOf(server.handle(request(2, "tools/list")))["tools"]
+        XCTAssertEqual((tools as? [Any])?.count, 19)
+    }
+
+    /// A helper restarting between two polls is not the owner changing their
+    /// mind: the tools stay as they were rather than vanishing and coming
+    /// back.
+    func testAHelperThatDoesNotAnswerAPollChangesNothing() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        let clock = InstantClock(immediate: false)
+        let server = MCPServer(helper: helper, clock: clock)
+        _ = await server.handle(initialize())
+        _ = await server.handle(notification("notifications/initialized"))
+
+        helper.silence("describe_caller")
+        clock.immediate = true
+        let polled = await server.poll()
+
+        XCTAssertTrue(polled.isEmpty)
+        let tools = try await resultOf(server.handle(request(2, "tools/list")))["tools"]
+        XCTAssertEqual((tools as? [Any])?.count, 24)
+    }
+
+    /// A session the window launched is foreign for a moment after its server
+    /// starts: the helper says it is settling, and the server asks again
+    /// before it answers, so the instructions reach the session.
+    func testInitializeOfASettlingSessionWaitsForItsMark() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", settlingCaller, then: ownCaller)
+        let clock = PauseClock()
+        let server = MCPServer(helper: helper, clock: clock)
+
+        let result = try await resultOf(server.handle(initialize()))
+
+        XCTAssertNotNil(result["instructions"])
+        XCTAssertEqual(helper.asked.map(\.route), ["describe_caller", "describe_caller"])
+        XCTAssertEqual(clock.pauses, [.milliseconds(250)])
+        let next = await server.nextPoll()
+        XCTAssertEqual(next, .seconds(30))
+    }
+
+    /// One that stays foreign is answered as foreign after two seconds, and
+    /// asked every second while the helper says it settles.
+    func testASessionThatStaysSettlingIsAnsweredAfterTwoSecondsAndPolledEverySecond() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", settlingCaller)
+        let clock = PauseClock()
+        let server = MCPServer(helper: helper, clock: clock)
+
+        let result = try await resultOf(server.handle(initialize()))
+        _ = await server.handle(notification("notifications/initialized"))
+        let quick = await server.nextPoll()
+        helper.answer("describe_caller", foreignCaller)
+        _ = await server.poll()
+        let settled = await server.nextPoll()
+
+        XCTAssertEqual(result["instructions"] as? String, SaqlumeTools.foreignInstructions)
+        XCTAssertEqual(clock.pauses, Array(repeating: .milliseconds(250), count: 8))
+        XCTAssertEqual(helper.asked.count, 10)
+        XCTAssertEqual(quick, .seconds(1))
+        XCTAssertEqual(settled, .seconds(30))
+    }
+
+    /// A foreign session the helper does not call settling is answered at
+    /// once: the wait is for the window's own launches only.
+    func testAForeignSessionThatIsNotSettlingIsAnsweredAtOnce() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", foreignCaller)
+        let clock = PauseClock()
+        let server = MCPServer(helper: helper, clock: clock)
+
+        _ = try await resultOf(server.handle(initialize()))
+
+        XCTAssertEqual(helper.asked.count, 1)
+        XCTAssertTrue(clock.pauses.isEmpty)
+        let next = await server.nextPoll()
+        XCTAssertEqual(next, .seconds(30))
+    }
+
+    func testNoPollBeforeInitialized() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", foreignCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+        helper.answer("describe_caller", ownCaller)
+
+        let polled = await server.poll()
+
+        XCTAssertTrue(polled.isEmpty)
+        XCTAssertEqual(helper.asked.map(\.route), ["describe_caller"])
+    }
+
+    func testACaptureComesBackAsAnImage() async throws {
+        let picture = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mcp-capture-\(UUID().uuidString).png")
+        let bytes = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3])
+        try bytes.write(to: picture)
+        defer { try? FileManager.default.removeItem(at: picture) }
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        helper.answer("capture_screen", .object([
+            "path": .string(picture.path),
+            "width": .number(640),
+            "height": .number(480),
+        ]))
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        let result = try await resultOf(server.handle(call(3, "capture_screen", [:])))
+
+        XCTAssertNotEqual(result["isError"] as? Bool, true)
+        let content = try XCTUnwrap(result["content"] as? [[String: Any]])
+        XCTAssertEqual(content.count, 2)
+        XCTAssertEqual(content[0]["type"] as? String, "image")
+        XCTAssertEqual(content[0]["mimeType"] as? String, "image/png")
+        XCTAssertEqual(content[0]["data"] as? String, bytes.base64EncodedString())
+        XCTAssertEqual(content[1]["type"] as? String, "text")
+        XCTAssertEqual(content[1]["text"] as? String, "saved: \(picture.path)")
+        // The owner may be asked first, and the window waits two minutes for
+        // their word.
+        XCTAssertEqual(helper.asked.last?.patience, .seconds(130))
+    }
+
+    /// An image over 5 MB the model's API refuses, and with it the agent's
+    /// whole turn. A picture past 3.5 MB — 5 MB in base64 — goes as its path
+    /// and how to take a smaller one. The owner's choice of 2026-10-21.
+    func testATooLargeCaptureComesBackAsItsPath() async throws {
+        let picture = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mcp-capture-\(UUID().uuidString).png")
+        try Data(count: MCPServer.largestPictureShown + 1).write(to: picture)
+        defer { try? FileManager.default.removeItem(at: picture) }
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        helper.answer("capture_screen", .object([
+            "path": .string(picture.path),
+            "width": .number(3_024),
+            "height": .number(1_964),
+        ]))
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        let result = try await resultOf(server.handle(call(3, "capture_screen", ["scale": .number(2)])))
+
+        XCTAssertNotEqual(result["isError"] as? Bool, true)
+        let content = try XCTUnwrap(result["content"] as? [[String: Any]])
+        XCTAssertEqual(content.map { $0["type"] as? String }, ["text"])
+        XCTAssertEqual(text(of: result),
+                       "saved: \(picture.path) — 3.5 MB, too large to show here: the model refuses "
+                           + "an image over 5 MB. Take it again with scale 1, or of one window (app).")
+    }
+
+    func testThePictureLimitKeepsBase64UnderFiveMegabytes() {
+        XCTAssertLessThan((MCPServer.largestPictureShown + 2) / 3 * 4, 5_000_000)
+    }
+
+    /// Half the pixels of a Retina picture, and still every word on the
+    /// window readable: what an agent's context can afford by default.
+    func testCaptureDefaultsToScaleOne() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        helper.refuse("capture_screen", code: "capture_failed", message: "no picture")
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        _ = await server.handle(call(3, "capture_screen", ["app": .string("Simulator")]))
+        _ = await server.handle(call(4, "capture_screen", ["scale": .number(2)]))
+
+        let captures = helper.asked.filter { $0.route == "capture_screen" }.map(\.arguments)
+        XCTAssertEqual(captures, [
+            ["app": .string("Simulator"), "scale": .number(1)],
+            ["scale": .number(2)],
+        ])
+    }
+
+    /// An epic is taken and let go like a task: the route carries `epic`, and
+    /// the helper alone says when none or both of task and epic are given.
+    func testTakeTaskAndSetTaskForwardAnEpic() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        helper.refuse("take_task", code: "bad_arguments", message: "one of task and epic")
+        helper.refuse("set_task", code: "bad_arguments", message: "one of task and epic")
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        _ = await server.handle(call(3, "take_task", ["epic": .number(3)]))
+        _ = await server.handle(call(4, "set_task", ["epic": .number(3), "status": .string("open")]))
+        let neither = try await resultOf(server.handle(call(5, "take_task", [:])))
+        let both = try await resultOf(
+            server.handle(call(6, "take_task", ["task": .number(1), "epic": .number(3)]))
+        )
+
+        let sent = helper.asked.filter { ["take_task", "set_task"].contains($0.route) }
+        XCTAssertEqual(sent.map(\.arguments), [
+            ["epic": .number(3)],
+            ["epic": .number(3), "status": .string("open")],
+            [:],
+            ["task": .number(1), "epic": .number(3)],
+        ])
+        for refused in [neither, both] {
+            XCTAssertEqual(refused["isError"] as? Bool, true)
+            XCTAssertTrue(text(of: refused).contains("bad_arguments: one of task and epic"))
+        }
+    }
+
+    func testTakeAndSetTaskSchemasOfferTaskOrEpic() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        let result = try await resultOf(server.handle(request(2, "tools/list")))
+
+        let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+        for name in ["take_task", "set_task"] {
+            let tool = try XCTUnwrap(tools.first { $0["name"] as? String == name })
+            let properties = (tool["inputSchema"] as? [String: Any])?["properties"] as? [String: Any]
+            XCTAssertNotNil(properties?["task"], name)
+            XCTAssertNotNil(properties?["epic"], name)
+            let description = try XCTUnwrap(tool["description"] as? String)
+            XCTAssertTrue(description.contains("exactly one of task and epic"), name)
+        }
+    }
+
+    /// The tools of a session's own server and of a foreign one alike list
+    /// `set_stage`, deferred like the tracker's other writes.
+    func testSetStageIsListedInEveryToolsList() async throws {
+        for caller in [ownCaller, foreignCaller, threadsCaller] {
+            let helper = FakeHelperLine()
+            helper.answer("describe_caller", caller)
+            let server = MCPServer(helper: helper, clock: StillClock())
+            _ = await server.handle(initialize())
+
+            let result = try await resultOf(server.handle(request(2, "tools/list")))
+
+            let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+            let stage = try XCTUnwrap(tools.first { $0["name"] as? String == "set_stage" })
+            XCTAssertNil((stage["_meta"] as? [String: Any])?["anthropic/alwaysLoad"])
+        }
+        XCTAssertTrue(SaqlumeTools.allNames.contains("set_stage"))
+        XCTAssertTrue(SaqlumeTools.trackerNames.contains("set_stage"))
+    }
+
+    func testSetStageSchemaOffersTaskOrEpicAndASkip() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        let result = try await resultOf(server.handle(request(2, "tools/list")))
+
+        let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+        let tool = try XCTUnwrap(tools.first { $0["name"] as? String == "set_stage" })
+        let schema = try XCTUnwrap(tool["inputSchema"] as? [String: Any])
+        let properties = try XCTUnwrap(schema["properties"] as? [String: Any])
+        XCTAssertEqual(Set(properties.keys), ["task", "epic", "release", "stage", "skip", "quote"])
+        XCTAssertEqual(schema["required"] as? [String], ["stage"])
+        XCTAssertEqual((properties["stage"] as? [String: Any])?["type"] as? String, "string")
+        XCTAssertEqual((properties["skip"] as? [String: Any])?["type"] as? String, "string")
+        XCTAssertEqual((properties["quote"] as? [String: Any])?["type"] as? String, "string")
+        let description = try XCTUnwrap(tool["description"] as? String)
+        XCTAssertTrue(description.contains("exactly one of task and epic"), description)
+        XCTAssertTrue(description.contains("take_task"), description)
+    }
+
+    /// An epic hands over at a gate with set_task review: its description no
+    /// longer says an epic is only let go.
+    func testSetTaskAllowsReviewOnAnEpicAtAGate() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        let result = try await resultOf(server.handle(request(2, "tools/list")))
+
+        let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+        let tool = try XCTUnwrap(tools.first { $0["name"] as? String == "set_task" })
+        let description = try XCTUnwrap(tool["description"] as? String)
+        XCTAssertFalse(description.contains("on an epic only open"), description)
+        XCTAssertTrue(description.contains("review on an epic"), description)
+        XCTAssertTrue(description.contains("gate"), description)
+    }
+
+    /// The order of work is the workflow's, told by the tools' answers: the
+    /// instructions say to follow it, and how gates and modes hold, and no
+    /// longer carry the lead's own waiting points.
+    func testInstructionsSendTheAgentToTheStagesText() {
+        let tracker = SaqlumeTools.trackerInstructions
+        XCTAssertTrue(tracker.contains("follow the text take_task and set_stage return"), tracker)
+        XCTAssertTrue(tracker.contains("gate"), tracker)
+        XCTAssertTrue(tracker.contains("interactive"), tracker)
+        XCTAssertTrue(tracker.contains("auto"), tracker)
+        // On review the way back is a step back, not set_task working.
+        XCTAssertFalse(tracker.contains("when they ask for changes, set_task working"), tracker)
+        // The last stage waits in either mode; a gate before it in interactive.
+        XCTAssertTrue(tracker.contains("At a gate in interactive mode (not auto) or on the last stage"), tracker)
+        // A task with no stage still goes back by set_task working.
+        XCTAssertTrue(
+            SaqlumeTools.leadInstructions.contains("set_stage the task back (one with no stage: set_task working)"))
+        for told in [SaqlumeTools.leadInstructions, tracker] {
+            XCTAssertFalse(told.contains("the plan marks the points where you wait"), told)
+            XCTAssertFalse(told.contains("without stopping at such points"), told)
+        }
+        for told in [
+            SaqlumeTools.instructions, SaqlumeTools.threadInstructions, SaqlumeTools.foreignInstructions,
+        ] {
+            XCTAssertLessThanOrEqual(told.count, SaqlumeTools.maximumLength)
+            XCTAssertTrue(told.contains(tracker))
+        }
+    }
+
+    /// A Codex thread moves the stages of its own task: the call names it.
+    func testSetStageTakesAThread() async throws {
+        XCTAssertTrue(HelperRouteKind.setStage.namesAThread)
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", threadsCaller)
+        helper.answer("set_stage", .object(["number": .number(1)]))
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        _ = try await resultOf(server.handle(call(
+            3, "set_stage", ["task": .number(1), "stage": .string("build")],
+            meta: ["threadId": "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b"]
+        )))
+
+        XCTAssertEqual(helper.asked.last?.route, "set_stage")
+        XCTAssertEqual(helper.asked.last?.arguments, [
+            "task": .number(1), "stage": .string("build"),
+            "thread": .string("019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b"),
+        ])
+        let request = try HelperRouteRequest.decode(
+            kind: .setStage, payload: ["task": .number(1), "stage": .string("build")])
+        XCTAssertEqual(request, .setStage(.task(1), stage: "build", skip: nil))
+    }
+
+    func testInstructionsTellALeadHowToWorkInEachMode() {
+        // Every session is told where a lead reads how to work.
+        XCTAssertTrue(SaqlumeTools.trackerInstructions.contains("call describe_tracker {epic} first"))
+        // What a session needs only at a tool is in that tool's description.
+        let described = SaqlumeTools.list.compactMap { tool -> String? in
+            guard case let .object(fields) = tool, case let .string(name)? = fields["name"],
+                  ["take_task", "describe_tracker", "ready_to_end"].contains(name),
+                  case let .string(description)? = fields["description"] else { return nil }
+            return description
+        }
+        let told = ([SaqlumeTools.leadInstructions, SaqlumeTools.trackerInstructions] + described)
+            .joined(separator: "\n\n")
+        for phrase in [
+            "describe_tracker", "take_task {epic}", "interactive", "auto", "released",
+            "Saqlume: the owner", "subagents", "summary",
+            // A second session started on an epic another already leads.
+            "If take_task {epic} answers tracker_taken, another session leads the epic: tell the "
+                + "owner so and stop; do not work on it.",
+            // The owner's words written before the take.
+            "owner_unread",
+            // A comment is told, not typed: the reading marks what is new.
+            "new: true",
+            // A lead the owner ends cleans up first, and says so: the tool,
+            // listed to every session at its start, tells it.
+            "once you have cleaned up after yourself as the project's rules say",
+            "Call it only when the window told you the owner is ending this session",
+            // A lead on its own closes its epic's tasks.
+            "set_task done",
+        ] {
+            XCTAssertTrue(told.contains(phrase), phrase)
+        }
+    }
+
+    /// The window makes a task's number a link to it: a session writes the
+    /// number alone. «надо, чтобы агенты печатали только номер без названия»
+    /// (the owner, 2026-11-28).
+    func testASessionNamesATaskByItsNumberAlone() async throws {
+        let phrase = "Name a task or an epic by its number alone, as #12: the window makes it a link to it."
+
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+        let result = try await resultOf(server.handle(request(2, "tools/list")))
+        let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+        let post = try XCTUnwrap(tools.first { $0["name"] as? String == "post_task" })
+        let description = try XCTUnwrap(post["description"] as? String)
+        XCTAssertTrue(description.contains(phrase))
+    }
+
+    /// Without the right to record the screen nothing can be pictured, and
+    /// only the owner can give it; a window that is not there may be one the
+    /// agent named wrong.
+    func testACaptureRefusalSaysWhatToDo() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        helper.refuse("capture_screen", code: "screen_recording_needed", message: "no right")
+        let unrecorded = try await resultOf(server.handle(call(3, "capture_screen", [:])))
+        helper.refuse("capture_screen", code: "no_such_window", message: "no window")
+        let missing = try await resultOf(server.handle(call(4, "capture_screen", ["app": .string("Xcode")])))
+
+        XCTAssertEqual(text(of: unrecorded),
+                       "screen_recording_needed: no right "
+                           + "The owner has a plaque that opens System Settings › Privacy & Security › "
+                           + "Screen & System Audio Recording: ask them to turn saqlume on there, "
+                           + "then to quit and reopen saqlume.")
+        XCTAssertEqual(text(of: missing),
+                       "no_such_window: no window "
+                           + "Name the app as its menu shows it or by its bundle id; the window must "
+                           + "be on the screen, not minimised.")
+    }
+
+    func testARefusalIsAToolErrorWithItsCode() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        helper.refuse("run_in_app", code: "awaiting_owner", message: "the owner has not answered yet")
+        helper.refuse("describe_app", code: "foreign_session", message: "this session is not saqlume's")
+        helper.refuse("stop_run", code: "unknown_run", message: "no such run")
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        let waiting = try await resultOf(server.handle(call(3, "run_in_app", [
+            "argv": .array([.string("ls")]),
+            "cwd": .string("/tmp"),
+            "reason": .string("look"),
+        ])))
+        let foreign = try await resultOf(server.handle(call(4, "describe_app", [:])))
+        let plain = try await resultOf(server.handle(call(5, "stop_run", ["run_id": .string("r1")])))
+
+        XCTAssertEqual(waiting["isError"] as? Bool, true)
+        XCTAssertEqual(text(of: waiting),
+                       "awaiting_owner: the owner has not answered yet "
+                           + "Tell the owner you are waiting and ask again later.")
+        XCTAssertEqual(text(of: foreign),
+                       "foreign_session: this session is not saqlume's "
+                           + "Ask the owner to make this session saqlume's.")
+        XCTAssertEqual(text(of: plain), "unknown_run: no such run")
+        XCTAssertEqual(helper.asked.last?.patience, .seconds(10))
+    }
+
+    /// The arguments go to the helper as the agent wrote them: the helper
+    /// checks them, and its refusal says what was wrong.
+    func testAToolsArgumentsReachTheHelperAsGiven() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        helper.answer("describe_run", .object(["state": .string("running")]))
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        let result = try await resultOf(server.handle(call(3, "describe_run", ["run_id": .string("r1")])))
+
+        XCTAssertEqual(helper.asked.last?.route, "describe_run")
+        XCTAssertEqual(helper.asked.last?.arguments, ["run_id": .string("r1")])
+        XCTAssertNil(result["isError"])
+        XCTAssertTrue(text(of: result).contains("\"state\" : \"running\""))
+    }
+
+    /// Codex starts a thread's MCP servers under its shared server and reads
+    /// their tools once: they are listed whatever the thread, with what to do
+    /// when a call is refused, and each call says the thread Codex names.
+    func testAServerForCodexsThreadsListsTheToolsAndNamesTheThread() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", threadsCaller)
+        helper.answer("describe_app", .object(["pid": .number(1)]))
+        let server = MCPServer(helper: helper, clock: StillClock())
+
+        let initialized = try await resultOf(server.handle(initialize()))
+        let tools = try await resultOf(server.handle(request(2, "tools/list")))["tools"]
+        _ = try await resultOf(server.handle(call(
+            3, "describe_app", [:], meta: ["threadId": "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b"]
+        )))
+
+        let instructions = try XCTUnwrap(initialized["instructions"] as? String)
+        XCTAssertEqual(instructions, SaqlumeTools.threadInstructions)
+        XCTAssertTrue(instructions.contains("foreign_session"))
+        XCTAssertTrue(instructions.hasSuffix(SaqlumeTools.foreignInstructions))
+        XCTAssertEqual((tools as? [Any])?.count, 24)
+        XCTAssertEqual(helper.asked.last?.route, "describe_app")
+        XCTAssertEqual(helper.asked.last?.arguments, [
+            "thread": .string("019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b"),
+        ])
+    }
+
+    /// Only a server the helper says speaks for threads passes a thread on:
+    /// Claude Code's `_meta` is no word of the helper's to take.
+    func testAServerOfAnOwnSessionPassesNoThread() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        helper.answer("describe_app", .object(["pid": .number(1)]))
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        _ = try await resultOf(server.handle(call(3, "describe_app", [:], meta: ["threadId": "x"])))
+
+        XCTAssertEqual(helper.asked.last?.arguments, [:])
+    }
+
+    /// The server decides nothing about the lease: a take goes to the helper
+    /// with the agent's own words, and what the helper answers comes back as
+    /// text, a refusal as the tool's error, both in the helper's words.
+    func testTakeDevicePassesArguments() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", foreignCaller)
+        helper.answer("take_device", .object(["result": .string("held"), "holder": .string("someone")]))
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+        let given: [String: JSONValue] = [
+            "device": .string("192.168.1.5:5555"),
+            "for": .string("90m"),
+            "apps": .array([.string("com.example.app")]),
+            "wait": .string("10m"),
+        ]
+
+        let result = try await resultOf(server.handle(call(3, "take_device", given)))
+
+        XCTAssertEqual(helper.asked.last?.route, "take_device")
+        XCTAssertEqual(helper.asked.last?.patience, .seconds(10))
+        XCTAssertEqual(helper.asked.last?.arguments, given)
+        XCTAssertNil(result["isError"])
+        XCTAssertTrue(text(of: result).contains("\"result\" : \"held\""))
+    }
+
+    /// The schema refuses zero and keeps to the route's limits on app ids.
+    func testTakeDeviceSchemaPinsDurationsAndApps() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        let result = try await resultOf(server.handle(request(2, "tools/list")))
+
+        let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+        let take = try XCTUnwrap(tools.first { $0["name"] as? String == "take_device" })
+        let properties = try XCTUnwrap((take["inputSchema"] as? [String: Any])?["properties"] as? [String: [String: Any]])
+        XCTAssertEqual(properties["for"]?["pattern"] as? String, "^0*[1-9]\\d*[smh]$")
+        XCTAssertEqual(properties["wait"]?["pattern"] as? String, "^0*[1-9]\\d*[smh]$")
+        XCTAssertEqual(properties["apps"]?["maxItems"] as? Int, 20)
+        let items = properties["apps"]?["items"] as? [String: Any]
+        XCTAssertEqual(items?["minLength"] as? Int, 1)
+        XCTAssertEqual(items?["maxLength"] as? Int, 200)
+    }
+
+    /// A caller outside every session who becomes a foreign one is shown the
+    /// lease tools, and told once.
+    func testOutsideBecomingForeignSendsOneListChanged() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", .object(["standing": .string("outside")]))
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+        _ = await server.handle(notification("notifications/initialized"))
+        let before = try await resultOf(server.handle(request(2, "tools/list")))["tools"]
+
+        helper.answer("describe_caller", foreignCaller)
+        let changed = await server.poll()
+        let again = await server.poll()
+
+        XCTAssertEqual((before as? [Any])?.count, 0)
+        XCTAssertEqual(try changed.map(object).map { $0["method"] as? String }, [
+            "notifications/tools/list_changed",
+        ])
+        XCTAssertTrue(again.isEmpty)
+        let tools = try await resultOf(server.handle(request(3, "tools/list")))["tools"]
+        XCTAssertEqual((tools as? [Any])?.count, 19)
+    }
+
+    /// A caller the helper has not placed yet is told outside, settling: it
+    /// is listed what a foreign session is, `set_summary` among it, until the
+    /// helper places it. On 2026-11-25 such a session was listed nothing for
+    /// 29 seconds, and its first `set_summary` failed.
+    func testASettlingCallerOutsideIsListedWhatAForeignOneIs() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", outsideSettlingCaller)
+        let server = MCPServer(helper: helper, clock: PauseClock())
+        let result = try await resultOf(server.handle(initialize()))
+        _ = await server.handle(notification("notifications/initialized"))
+        let before = try await resultOf(server.handle(request(2, "tools/list")))["tools"]
+        let names = (before as? [[String: Any]])?.compactMap { $0["name"] as? String }
+        let quick = await server.nextPoll()
+
+        helper.answer("describe_caller", ownCaller)
+        let changed = await server.poll()
+        let placed = try await resultOf(server.handle(request(3, "tools/list")))["tools"]
+
+        XCTAssertEqual(result["instructions"] as? String, SaqlumeTools.foreignInstructions)
+        XCTAssertEqual(names?.count, 19)
+        XCTAssertTrue(names?.contains("set_summary") ?? false)
+        XCTAssertEqual(quick, .seconds(1))
+        XCTAssertEqual(changed.count, 1)
+        XCTAssertEqual((placed as? [Any])?.count, 24)
+    }
+
+    /// The loop's first sleep is taken as the process starts, before
+    /// `initialize`: it is a second, so that a session settling meanwhile is
+    /// asked about again then, not half a minute later.
+    func testTheFirstSleepBeforeInitializeIsASecond() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", foreignCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+
+        let first = await server.nextPoll()
+        _ = await server.handle(initialize())
+        let after = await server.nextPoll()
+
+        XCTAssertEqual(first, .seconds(1))
+        XCTAssertEqual(after, .seconds(30))
+        XCTAssertTrue(helper.asked.count == 1, "the first sleep asks the helper nothing")
+    }
+
+    /// One that settles outside every session loses them, and is told.
+    func testASettlingCallerThatStaysOutsideLosesTheList() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", outsideSettlingCaller)
+        let server = MCPServer(helper: helper, clock: PauseClock())
+        _ = await server.handle(initialize())
+        _ = await server.handle(notification("notifications/initialized"))
+
+        helper.answer("describe_caller", .object(["standing": .string("outside")]))
+        let changed = await server.poll()
+        let tools = try await resultOf(server.handle(request(2, "tools/list")))["tools"]
+
+        XCTAssertEqual(changed.count, 1)
+        XCTAssertEqual((tools as? [Any])?.count, 0)
+    }
+
+    func testTakeDeviceNamesTheThreadOfACodexServer() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", threadsCaller)
+        helper.answer("take_device", .object(["status": .string("taken")]))
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        _ = try await resultOf(server.handle(call(
+            3, "take_device", ["device": .string("R5CX61HDS1H")],
+            meta: ["threadId": "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b"]
+        )))
+
+        XCTAssertEqual(helper.asked.last?.arguments, [
+            "device": .string("R5CX61HDS1H"),
+            "thread": .string("019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b"),
+        ])
+    }
+
+    func testALeaseRefusalIsAToolErrorInTheHelpersWords() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", foreignCaller)
+        helper.refuse("drop_device", code: "no_such_device", message: "no such phone")
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        let result = try await resultOf(server.handle(call(3, "drop_device", [:])))
+
+        XCTAssertEqual(result["isError"] as? Bool, true)
+        XCTAssertEqual(text(of: result), "no_such_device: no such phone")
+    }
+
+    func testAnUnknownToolIsAnInvalidParameter() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        let answer = try await single(server.handle(call(3, "describe_rules", [:])))
+
+        XCTAssertEqual((answer["error"] as? [String: Any])?["code"] as? Int, -32602)
+        XCTAssertFalse(helper.asked.contains { $0.route == "describe_rules" })
+    }
+
+    func testAnUnknownMethodIsMethodNotFound() async throws {
+        let server = MCPServer(helper: FakeHelperLine(), clock: StillClock())
+
+        let answer = try await single(server.handle(request(7, "resources/list")))
+
+        XCTAssertEqual(answer["id"] as? Int, 7)
+        XCTAssertEqual((answer["error"] as? [String: Any])?["code"] as? Int, -32601)
+    }
+
+    func testAPingIsAnsweredEmpty() async throws {
+        let server = MCPServer(helper: FakeHelperLine(), clock: StillClock())
+
+        let answer = try await single(server.handle(request("p", "ping")))
+
+        XCTAssertEqual(answer["id"] as? String, "p")
+        XCTAssertEqual((answer["result"] as? [String: Any])?.count, 0)
+    }
+
+    func testANotificationGetsNoAnswer() async throws {
+        let server = MCPServer(helper: FakeHelperLine(), clock: StillClock())
+
+        let initialized = await server.handle(notification("notifications/initialized"))
+        let cancelled = await server.handle(notification("notifications/cancelled"))
+
+        XCTAssertTrue(initialized.isEmpty)
+        XCTAssertTrue(cancelled.isEmpty)
+    }
+
+    func testABrokenLineIsAParseError() async throws {
+        let server = MCPServer(helper: FakeHelperLine(), clock: StillClock())
+
+        let answer = try await single(server.handle(Data("{\"jsonrpc\": \"2.0\", \"id\":".utf8)))
+
+        XCTAssertTrue(answer["id"] is NSNull)
+        XCTAssertEqual((answer["error"] as? [String: Any])?["code"] as? Int, -32700)
+    }
+
+    func testALineThatIsNoRequestIsAnInvalidRequest() async throws {
+        let server = MCPServer(helper: FakeHelperLine(), clock: StillClock())
+
+        let answer = try await single(server.handle(Data("[1, 2]".utf8)))
+
+        XCTAssertEqual((answer["error"] as? [String: Any])?["code"] as? Int, -32600)
+    }
+
+    // MARK: - Lines
+
+    private let ownCaller: JSONValue = .object([
+        "standing": .string("own"),
+        "session": .object(["id": .string("session-1"), "vendor": .string("claude")]),
+    ])
+    private let foreignCaller: JSONValue = .object([
+        "standing": .string("foreign"),
+        "session": .object(["id": .string("session-1"), "vendor": .string("codex")]),
+    ])
+    private let threadsCaller: JSONValue = .object([
+        "standing": .string("outside"),
+        "for_threads": .bool(true),
+    ])
+    private let outsideSettlingCaller: JSONValue = .object([
+        "standing": .string("outside"),
+        "settling": .bool(true),
+    ])
+    private let settlingCaller: JSONValue = .object([
+        "standing": .string("foreign"),
+        "settling": .bool(true),
+        "session": .object(["id": .string("session-1"), "vendor": .string("claude")]),
+    ])
+
+    private func initialize(version: String = "2025-06-18") -> Data {
+        line([
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": [
+                "protocolVersion": version,
+                "capabilities": [:] as [String: Any],
+                "clientInfo": ["name": "test", "version": "1"],
+            ],
+        ])
+    }
+
+    private func request(_ id: Any, _ method: String) -> Data {
+        line(["jsonrpc": "2.0", "id": id, "method": method])
+    }
+
+    private func notification(_ method: String) -> Data {
+        line(["jsonrpc": "2.0", "method": method])
+    }
+
+    private func call(
+        _ id: Int,
+        _ name: String,
+        _ arguments: [String: JSONValue],
+        meta: [String: Any]? = nil
+    ) -> Data {
+        let encoded = try! JSONEncoder().encode(arguments)
+        var params: [String: Any] = [
+            "name": name,
+            "arguments": try! JSONSerialization.jsonObject(with: encoded),
+        ]
+        params["_meta"] = meta
+        return line([
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "tools/call",
+            "params": params,
+        ])
+    }
+
+    private func line(_ object: [String: Any]) -> Data {
+        try! JSONSerialization.data(withJSONObject: object)
+    }
+
+    private func object(_ data: Data) throws -> [String: Any] {
+        XCTAssertFalse(data.contains(UInt8(ascii: "\n")), "one message is one line")
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    private func single(_ answers: [Data]) throws -> [String: Any] {
+        XCTAssertEqual(answers.count, 1)
+        let answer = try object(XCTUnwrap(answers.first))
+        XCTAssertEqual(answer["jsonrpc"] as? String, "2.0")
+        return answer
+    }
+
+    private func resultOf(_ answers: [Data]) throws -> [String: Any] {
+        try XCTUnwrap(single(answers)["result"] as? [String: Any])
+    }
+
+    private func text(of result: [String: Any]) -> String {
+        let content = result["content"] as? [[String: Any]] ?? []
+        return content.compactMap { $0["text"] as? String }.joined(separator: "\n")
+    }
+}
+
+/// The helper as the server sees it: an answer, a refusal, or nothing at all
+/// for each route, and every question asked of it kept in order.
+private final class FakeHelperLine: HelperLine, @unchecked Sendable {
+    struct Asked {
+        let route: String
+        let arguments: [String: JSONValue]
+        let patience: Duration
+    }
+
+    private let lock = NSLock()
+    private var answers: [String: Result<JSONValue, HelperRefusal>] = [:]
+    private var later: [String: JSONValue] = [:]
+    private var questions: [Asked] = []
+    private var held: [String: [CheckedContinuation<Void, Never>]] = [:]
+
+    var asked: [Asked] { lock.withLock { questions } }
+
+    func answer(_ route: String, _ value: JSONValue) {
+        lock.withLock {
+            answers[route] = .success(value)
+            later[route] = nil
+        }
+    }
+
+    /// `first` to the next question on this route, `then` to every one after.
+    func answer(_ route: String, _ first: JSONValue, then: JSONValue) {
+        lock.withLock {
+            answers[route] = .success(first)
+            later[route] = then
+        }
+    }
+
+    func refuse(_ route: String, code: String, message: String) {
+        lock.withLock { answers[route] = .failure(HelperRefusal(code: code, message: message)) }
+    }
+
+    func silence(_ route: String) {
+        lock.withLock { answers[route] = nil }
+    }
+
+    /// Keeps this route's answers back until `release`.
+    func hold(_ route: String) {
+        lock.withLock { held[route] = [] }
+    }
+
+    func release(_ route: String) {
+        let waiting = lock.withLock { held.removeValue(forKey: route) ?? [] }
+        for continuation in waiting { continuation.resume() }
+    }
+
+    func ask(
+        _ route: String,
+        _ arguments: [String: JSONValue],
+        patience: Duration
+    ) async throws -> JSONValue {
+        lock.withLock { questions.append(Asked(route: route, arguments: arguments, patience: patience)) }
+        await withCheckedContinuation { continuation in
+            let kept = lock.withLock {
+                guard held[route] != nil else { return false }
+                held[route]?.append(continuation)
+                return true
+            }
+            if !kept { continuation.resume() }
+        }
+        let answer = lock.withLock {
+            defer {
+                if let next = later.removeValue(forKey: route) { answers[route] = .success(next) }
+            }
+            return answers[route]
+        }
+        guard let answer else {
+            // Silent until the server stops waiting.
+            try await Task.sleep(for: .seconds(3600))
+            throw CancellationError()
+        }
+        return try answer.get()
+    }
+}
+
+/// A clock whose every wait is over at once while `immediate`: the server's
+/// patience runs out the moment it starts waiting. Until then it waits as
+/// `StillClock` does, so an answer the helper has is not raced.
+private final class InstantClock: MCPClock, @unchecked Sendable {
+    private let lock = NSLock()
+    private var waits: [Duration] = []
+    private var expires: Bool
+
+    init(immediate: Bool = true) {
+        expires = immediate
+    }
+
+    var slept: [Duration] { lock.withLock { waits } }
+
+    var immediate: Bool {
+        get { lock.withLock { expires } }
+        set { lock.withLock { expires = newValue } }
+    }
+
+    func sleep(for duration: Duration) async throws {
+        let now = lock.withLock {
+            waits.append(duration)
+            return expires
+        }
+        if !now { try await Task.sleep(for: .seconds(3600)) }
+    }
+}
+
+/// A clock whose short pauses end at once and are kept, while its waits for
+/// the helper never end: the server's own pacing, counted, against an answer
+/// that is never raced.
+private final class PauseClock: MCPClock, @unchecked Sendable {
+    private let lock = NSLock()
+    private var kept: [Duration] = []
+
+    var pauses: [Duration] { lock.withLock { kept } }
+
+    func sleep(for duration: Duration) async throws {
+        guard duration < .seconds(1) else {
+            try await Task.sleep(for: .seconds(3600))
+            return
+        }
+        lock.withLock { kept.append(duration) }
+    }
+}
+
+/// A clock whose waits never end on their own: the helper's answer always
+/// comes first.
+private struct StillClock: MCPClock {
+    func sleep(for duration: Duration) async throws {
+        try await Task.sleep(for: .seconds(3600))
+    }
+}
+
+/// The line the server ships with: one request over a real Unix socket, and
+/// the answer told from the other lines the helper may write.
+final class UnixSocketHelperLineTests: XCTestCase {
+    func testTheAnswerIsTheLineWithTheRequestsID() async throws {
+        let helper = try OneShotSocket { request in
+            let id = request["request_id"] as? String ?? ""
+            return [
+                #"{"protocol_version":1,"request_id":null,"type":"snapshot","payload":{}}"#,
+                #"{"protocol_version":1,"request_id":"someone-else","type":"caller","payload":{"standing":"foreign"}}"#,
+                #"{"protocol_version":1,"request_id":"\#(id)","type":"caller","payload":{"standing":"own"}}"#,
+            ]
+        }
+        let line = UnixSocketHelperLine(socketURL: helper.url)
+
+        let answer = try await line.ask("describe_caller", [:], patience: .seconds(2))
+
+        XCTAssertEqual(answer, .object(["standing": .string("own")]))
+        XCTAssertEqual(helper.received?["type"] as? String, "describe_caller")
+        XCTAssertEqual(helper.received?["protocol_version"] as? Int, 1)
+    }
+
+    func testARefusalIsThrownWithItsCode() async throws {
+        let helper = try OneShotSocket { request in
+            let id = request["request_id"] as? String ?? ""
+            return [
+                #"{"protocol_version":1,"request_id":"\#(id)","type":"run_in_app","error":{"code":"foreign_session","message":"not Saqlume's"}}"#,
+            ]
+        }
+        let line = UnixSocketHelperLine(socketURL: helper.url)
+
+        do {
+            _ = try await line.ask("run_in_app", ["argv": .array([.string("ls")])], patience: .seconds(2))
+            XCTFail("a refusal must be thrown")
+        } catch let refusal as HelperRefusal {
+            XCTAssertEqual(refusal, HelperRefusal(code: "foreign_session", message: "not Saqlume's"))
+        }
+        let payload = helper.received?["payload"] as? [String: Any]
+        XCTAssertEqual(payload?["argv"] as? [String], ["ls"])
+    }
+
+    func testNoSocketIsNoHelper() async throws {
+        let path = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mcp-\(UUID().uuidString.prefix(8)).sock")
+        let line = UnixSocketHelperLine(socketURL: path)
+
+        do {
+            _ = try await line.ask("describe_caller", [:], patience: .seconds(2))
+            XCTFail("nothing listens there")
+        } catch let trouble as HelperLineError {
+            XCTAssertEqual(trouble, .noHelper(path: path.path))
+        }
+    }
+
+    func testAHelperThatSaysNothingTimesOut() async throws {
+        let helper = try OneShotSocket { _ in [] }
+        let line = UnixSocketHelperLine(socketURL: helper.url)
+
+        do {
+            _ = try await line.ask("describe_caller", [:], patience: .seconds(1))
+            XCTFail("nothing was said")
+        } catch let trouble as HelperLineError {
+            XCTAssertEqual(trouble, .timedOut(.seconds(1)))
+        }
+    }
+}
+
+/// A listening Unix socket that takes one connection, reads its one line and
+/// writes the lines `reply` makes of it — then holds the connection open, the
+/// way a helper that has no more to say does.
+private final class OneShotSocket: @unchecked Sendable {
+    let url: URL
+    private let lock = NSLock()
+    private var request: [String: Any]?
+    private let listener: Int32
+    private var connection: Int32 = -1
+
+    var received: [String: Any]? { lock.withLock { request } }
+
+    init(reply: @escaping @Sendable ([String: Any]) -> [String]) throws {
+        url = URL(fileURLWithPath: "/tmp/mcp-\(UUID().uuidString.prefix(8)).sock")
+        listener = socket(AF_UNIX, SOCK_STREAM, 0)
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let path = url.path
+        withUnsafeMutableBytes(of: &address.sun_path) { buffer in
+            buffer.copyBytes(from: path.utf8)
+            buffer[path.utf8.count] = 0
+        }
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(listener, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard bound == 0, listen(listener, 1) == 0 else {
+            throw POSIXError(.EADDRINUSE)
+        }
+        let waiting = listener
+        Thread.detachNewThread { [self] in
+            let accepted = accept(waiting, nil, nil)
+            guard accepted >= 0 else { return }
+            lock.withLock { connection = accepted }
+            var pending = Data()
+            var byte: UInt8 = 0
+            while read(accepted, &byte, 1) == 1, byte != UInt8(ascii: "\n") {
+                pending.append(byte)
+            }
+            let request = (try? JSONSerialization.jsonObject(with: pending)) as? [String: Any] ?? [:]
+            lock.withLock { self.request = request }
+            for line in reply(request) {
+                let frame = Data((line + "\n").utf8)
+                _ = frame.withUnsafeBytes { write(accepted, $0.baseAddress!, frame.count) }
+            }
+        }
+    }
+
+    deinit {
+        close(listener)
+        let open = lock.withLock { connection }
+        if open >= 0 { close(open) }
+        unlink(url.path)
+    }
+}

@@ -1,0 +1,5 @@
+# The owner's Done or Dropped closes a task with an offer waiting. Task 167.
+in: Close
+property: ClosedHoldsNoOpenOffer
+-     /\ NoOpenOffers(t)
++     /\ TRUE

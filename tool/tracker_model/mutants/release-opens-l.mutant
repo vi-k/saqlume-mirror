@@ -1,0 +1,5 @@
+# The release of the epic turns L, not its task, from working to open. Review: N-3.
+in: Release
+property: ReleaseLetsGoOfTheTask
+-             /\ status' = [status EXCEPT ![T] =
++             /\ status' = [status EXCEPT ![L] =

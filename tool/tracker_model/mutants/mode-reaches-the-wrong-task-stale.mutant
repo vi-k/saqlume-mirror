@@ -1,0 +1,6 @@
+# A mode change works on the other item's task; without AutoNoMiddleWait Mode's own reach in seenOver catches it. Review: o5.
+in: Mode
+property: StaleClickWritesNothing
+without: AutoNoMiddleWait SessionKeepsTheWait
+-         t == IF x = E THEN T ELSE L
++         t == IF x = E THEN L ELSE T

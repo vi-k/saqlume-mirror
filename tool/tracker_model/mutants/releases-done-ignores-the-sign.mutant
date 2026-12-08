@@ -1,0 +1,5 @@
+# A task without the workflow sign goes to the next release on done (review of the design, finding 23).
+in: Done
+property: DoneGoesToARelease
+-     /\ IF on /\ marked[t] /\ Unassigned(t)
++     /\ IF on /\ Unassigned(t)

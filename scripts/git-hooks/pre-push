@@ -1,0 +1,20 @@
+#!/bin/bash
+# Publishes main to the public mirror whenever main goes to origin, so that
+# the mirror's CI checks what origin holds (scripts/publish-mirror.sh).
+#
+# Installed once per clone: git config core.hooksPath scripts/git-hooks
+#
+# The push to origin is never stopped: a mirror that could not be published is
+# said, and the next push publishes it.
+remote=$1
+
+[ "${remote}" = origin ] || exit 0
+
+zero=0000000000000000000000000000000000000000
+while read -r _local_ref local_sha remote_ref _remote_sha; do
+  if [ "${remote_ref}" = refs/heads/main ] && [ "${local_sha}" != "${zero}" ]; then
+    scripts/publish-mirror.sh "${local_sha}" </dev/null ||
+      echo "pre-push: the mirror is not published; run scripts/publish-mirror.sh" >&2
+  fi
+done
+exit 0

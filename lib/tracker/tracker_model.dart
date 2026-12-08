@@ -1,0 +1,2313 @@
+/// The window's view of a project's task tracker, as the helper's
+/// `tracker_list`, `tracker_task`, `tracker_archive` and
+/// `tracker_archived_task` routes answer it, and the changes the
+/// window sends back through `tracker_change`.
+library;
+
+/// The path a tab of the window's centre opens task [number] of [project]
+/// under, among the files beside a console.
+String trackerTabPath(String project, int number) => 'tracker:$project#$number';
+
+/// The task a tab's [path] names ([trackerTabPath]), or null for a file.
+({String project, int number})? trackerTabOf(String path) {
+  if (!path.startsWith('tracker:')) return null;
+  final hash = path.lastIndexOf('#');
+  if (hash < 0) return null;
+  final number = int.tryParse(path.substring(hash + 1));
+  final project = path.substring('tracker:'.length, hash);
+  if (number == null || number < 0 || project.isEmpty) return null;
+  return (project: project, number: number);
+}
+
+const _page = 'tracker-page:';
+
+/// The key of the tabs over the page of the item whose tab is [path]
+/// ([trackerTabPath]) in the centre: `tracker-page:<project>#<N>` (task 125).
+/// The item's own tab stands first there, as a session's console stands
+/// first beside its files.
+String trackerPageKey(String path) {
+  assert(trackerTabOf(path) != null, path);
+  return '$_page${path.substring('tracker:'.length)}';
+}
+
+/// The path of the item's tab whose page [key] keys ([trackerPageKey]), or
+/// null for a key of another kind.
+String? trackerPageOf(String key) {
+  if (!key.startsWith(_page)) return null;
+  final path = 'tracker:${key.substring(_page.length)}';
+  return trackerTabOf(path) == null ? null : path;
+}
+
+const _newTab = 'tracker-new:';
+
+/// The path of the tab where a new item of [project] is written before it
+/// is made: draft [id], a task among those out of any epic, a task of
+/// [epic], or, [isEpic], an epic.
+String trackerNewTabPath(
+  String project,
+  String id, {
+  int? epic,
+  bool isEpic = false,
+}) {
+  assert(id.isNotEmpty && !id.contains('#') && !id.contains('@'), id);
+  assert(epic == null || !isEpic, 'an epic belongs to no epic');
+  final under = isEpic ? '@epic' : (epic == null ? '' : '@$epic');
+  return '$_newTab$project#$id$under';
+}
+
+/// The new item a tab's [path] is written in ([trackerNewTabPath]), or
+/// null for any other tab.
+({String project, String id, int? epic, bool isEpic})? trackerNewTabOf(
+  String path,
+) {
+  if (!path.startsWith(_newTab)) return null;
+  final hash = path.lastIndexOf('#');
+  if (hash < _newTab.length) return null;
+  final project = path.substring(_newTab.length, hash);
+  final rest = path.substring(hash + 1);
+  final at = rest.indexOf('@');
+  final id = at < 0 ? rest : rest.substring(0, at);
+  if (project.isEmpty || id.isEmpty) return null;
+  if (at < 0) return (project: project, id: id, epic: null, isEpic: false);
+  final under = rest.substring(at + 1);
+  if (under == 'epic') {
+    return (project: project, id: id, epic: null, isEpic: true);
+  }
+  final epic = int.tryParse(under);
+  if (epic == null || epic < 0 || '$epic' != under) return null;
+  return (project: project, id: id, epic: epic, isEpic: false);
+}
+
+/// Whether a tab's [path] is the tracker's own — a task's or a new item's —
+/// rather than a file's. The archive's and the deferred tasks' tabs gave
+/// way to the tracker block (task 82).
+bool isTrackerTab(String path) =>
+    trackerTabOf(path) != null || trackerNewTabOf(path) != null;
+
+/// `![](img-1.png)`: a picture of a feed entry, by its name in the item's
+/// folder.
+final trackerPictureLink = RegExp(r'!\[[^\]]*\]\(([^)\s/]+)\)');
+
+/// The kinds of file a feed shows as a picture, by their extension. A comment
+/// sends them as pictures, so the helper's `TrackerScan.imageExtensions`
+/// holds each of them; another file goes as a file.
+const trackerPictureKinds = {'png', 'jpg', 'jpeg', 'gif', 'webp'};
+
+/// Whether the file at [path] is of a kind a feed shows as a picture
+/// ([trackerPictureKinds]), by its extension in any case.
+bool trackerIsPicture(String path) {
+  final dot = path.lastIndexOf('.');
+  return dot >= 0 &&
+      trackerPictureKinds.contains(path.substring(dot + 1).toLowerCase());
+}
+
+/// The state of a task. Only the window (the owner) sets it. A [deferred]
+/// task is an open one put off: no session takes it, and no count but its
+/// own counts it (task 76).
+enum TrackerStatus {
+  open,
+  working,
+  review,
+  returned,
+  done,
+  dropped,
+  deferred,
+
+  /// Waits on other tasks of the tracker ([TrackerItem.waits]): nobody
+  /// holds it, it opens again by itself once they close (task 135).
+  waiting;
+
+  /// The status the helper named, or null for one this build does not know.
+  static TrackerStatus? fromWire(String name) {
+    for (final status in values) {
+      if (status.name == name) return status;
+    }
+    return null;
+  }
+}
+
+/// The kind of a task: a feature, a bug or tech debt (task 76). A task may
+/// have none.
+enum TrackerTaskType {
+  feature,
+  bug,
+  debt;
+
+  /// The type the helper named; null for none, or for one this build does
+  /// not know (`idea` written by hand).
+  static TrackerTaskType? fromWire(Object? name) {
+    for (final type in values) {
+      if (type.name == name) return type;
+    }
+    return null;
+  }
+}
+
+/// How a session works on an epic: [interactive] waits for the owner's word
+/// on its plan, [auto] works on its own. Absent or unknown on the wire reads
+/// as [interactive].
+enum TrackerMode {
+  interactive,
+  auto;
+
+  static TrackerMode fromWire(Object? name) {
+    for (final mode in values) {
+      if (mode.name == name) return mode;
+    }
+    return interactive;
+  }
+}
+
+/// Whether the tracker can keep its history: every change is a commit in a
+/// git of the tracker's own, which needs git on the Mac ([missing] when
+/// there is none) and a `.tracker` folder the project's git does not track
+/// ([inProjectGit]). Absent or unknown on the wire reads as [ok].
+enum TrackerGitState {
+  ok,
+  missing,
+  inProjectGit;
+
+  static TrackerGitState fromWire(Object? name) => switch (name) {
+    'missing' => missing,
+    'in_project_git' => inProjectGit,
+    _ => ok,
+  };
+}
+
+/// The cycles a workflow has: the stages a task, an epic and a release go
+/// by.
+enum TrackerCycleKind { task, epic, release }
+
+/// Where an offer to the owner stands (task 167): [open] waits for the
+/// owner's press; the rest say how they decided it, a task made of it
+/// ([task]), fixed in the task it was found in ([fix]) or dropped ([drop]).
+enum TrackerOfferState {
+  open,
+  task,
+  fix,
+  drop;
+
+  /// The state the helper named; one this build does not know reads as
+  /// [open], as the helper's file reads it: an offer is not lost.
+  static TrackerOfferState fromWire(Object? name) {
+    for (final state in values) {
+      if (state.name == name) return state;
+    }
+    return open;
+  }
+}
+
+/// One offer of an item, by its number among the item's offers, counted
+/// from 1, and where it stands (task 167).
+typedef TrackerOfferMark = ({int number, TrackerOfferState state});
+
+/// The owner's decision on an offer (task 167), as `decide_offer` names
+/// it: a deferred task made of it, fixed in the task it was found in, or
+/// dropped.
+enum TrackerOfferDecision { task, fix, drop }
+
+/// Why a task stopped at a stage's limit (task 72): its rounds ran out
+/// (a round was refused), its time ran out (the session goes on with what
+/// runs), or the session called the owner itself.
+enum TrackerOverReason {
+  rounds,
+  time,
+  stuck;
+
+  /// Null for a word the helper does not send.
+  static TrackerOverReason? fromWire(Object? value) =>
+      values.where((reason) => reason.name == value).firstOrNull;
+}
+
+/// A task's counts on the stage with limits it stands on or stopped at
+/// (task 72), as the helper's row carries them: the round it is in, the
+/// seconds of work its header holds (up to ten minutes behind the clock),
+/// what the owner added, and why it stopped, when it did. The stage's own
+/// limits are its workflow's ([TrackerStageMark.rounds],
+/// [TrackerStageMark.limit]).
+final class TrackerItemLimits {
+  const TrackerItemLimits({
+    required this.stage,
+    this.round = 0,
+    this.worked = Duration.zero,
+    this.extraRounds = 0,
+    this.extraTime = Duration.zero,
+    this.over,
+  });
+
+  /// None for no counts, and from a helper from before them.
+  static TrackerItemLimits? fromJson(Object? json) {
+    if (json case {'stage': final String stage} when stage.isNotEmpty) {
+      int number(String key) => switch (json[key]) {
+        final num value => value.toInt(),
+        _ => 0,
+      };
+      return TrackerItemLimits(
+        stage: stage,
+        round: number('round'),
+        worked: Duration(seconds: number('worked')),
+        extraRounds: number('extra_rounds'),
+        extraTime: Duration(seconds: number('extra_seconds')),
+        over: TrackerOverReason.fromWire(json['over']),
+      );
+    }
+    return null;
+  }
+
+  final String stage;
+  final int round;
+  final Duration worked;
+  final int extraRounds;
+  final Duration extraTime;
+  final TrackerOverReason? over;
+}
+
+/// One task, epic or release of a tracker.
+final class TrackerItem {
+  const TrackerItem({
+    required this.number,
+    required this.folder,
+    required this.isEpic,
+    required this.epic,
+    required this.title,
+    required this.status,
+    required this.order,
+    required this.created,
+    required this.closed,
+    required this.entries,
+    required this.images,
+    required this.headerBroken,
+    required this.duplicate,
+    this.session,
+    this.mode = TrackerMode.interactive,
+    this.tags = const [],
+    this.type,
+    this.stage,
+    this.entered = const [],
+    this.skipped = const [],
+    this.accepted,
+    this.heard,
+    this.atGate,
+    this.marked = false,
+    this.waitSince,
+    this.isRelease = false,
+    this.release,
+    this.next = false,
+    this.foundIn,
+    this.waits = const [],
+    this.woke,
+    this.offers = const [],
+    this.stamp = '',
+    this.limits,
+  });
+
+  factory TrackerItem.fromJson(Map<String, Object?> json) => TrackerItem(
+    number: json['number']! as int,
+    folder: json['folder']! as String,
+    isEpic: json['is_epic'] as bool? ?? false,
+    epic: json['epic'] as int?,
+    title: json['title'] as String? ?? '',
+    status: switch (json['status']) {
+      final String name => TrackerStatus.fromWire(name),
+      _ => null,
+    },
+    order: json['order'] as int? ?? 0,
+    created: json['created'] as String?,
+    closed: json['closed'] as String?,
+    entries: json['entries'] as int? ?? 0,
+    images: json['images'] as int? ?? 0,
+    headerBroken: json['header_broken'] as bool? ?? false,
+    duplicate: json['duplicate'] as bool? ?? false,
+    session: json['session'] as String?,
+    mode: TrackerMode.fromWire(json['mode']),
+    tags: List.unmodifiable([
+      for (final tag in (json['tags'] as List<Object?>? ?? const []))
+        if (tag is String) tag,
+    ]),
+    type: TrackerTaskType.fromWire(json['type']),
+    stage: json['stage'] as String?,
+    entered: _keys(json['entered']),
+    skipped: _keys(json['skipped']),
+    // None from a helper from before it sends one: no acceptance.
+    accepted: json['accepted'] as String?,
+    // None from a helper from before it: the holder is taken to have heard.
+    heard: json['heard'] as String?,
+    atGate: json['at_gate'] as String?,
+    marked: json['marked'] == true,
+    waitSince: (json['wait_since'] as num?)?.toInt(),
+    isRelease: json['is_release'] as bool? ?? false,
+    release: (json['release'] as num?)?.toInt(),
+    next: json['next'] as bool? ?? false,
+    foundIn: (json['found_in'] as num?)?.toInt(),
+    waits: [
+      for (final number in (json['waits'] as List<Object?>? ?? const []))
+        if (number case final num value) value.toInt(),
+    ],
+    woke: json['woke'] as String?,
+    // None when it has none, and from a helper from before them (task 167).
+    offers: List.unmodifiable(<TrackerOfferMark>[
+      for (final offer in (json['offers'] as List<Object?>? ?? const []))
+        if (offer case {'number': final num number, 'state': final state})
+          (number: number.toInt(), state: TrackerOfferState.fromWire(state))
+        else if (offer case {'number': final num number})
+          (number: number.toInt(), state: TrackerOfferState.open),
+    ]),
+    // None from a helper from before it: the tab reads its task again on
+    // every revision, as it did then.
+    stamp: json['stamp'] as String? ?? '',
+    limits: TrackerItemLimits.fromJson(json['limits']),
+  );
+
+  /// The stage keys of a list the helper wrote, none when it wrote none.
+  static List<String> _keys(Object? value) => List.unmodifiable([
+    for (final key in (value as List<Object?>? ?? const []))
+      if (key is String) key,
+  ]);
+
+  final int number;
+
+  /// Relative to `.tracker/`: `14-name` or `3-epic/14-name`.
+  final String folder;
+  final bool isEpic;
+
+  /// The number of the epic a task belongs to.
+  final int? epic;
+  final String title;
+
+  /// Null for an epic, or for a status this build does not know.
+  final TrackerStatus? status;
+  final int order;
+  final String? created;
+  final String? closed;
+
+  /// How many entries the feed has.
+  final int entries;
+
+  /// How many pictures the folder holds.
+  final int images;
+
+  /// The header of the file cannot be read: the title comes from the folder.
+  final bool headerBroken;
+
+  /// Another live folder has the same number.
+  final bool duplicate;
+
+  /// The session that holds the item, `<vendor> <id>`, or null.
+  final String? session;
+
+  /// How the holder works. The list says the mode the item works in: a
+  /// task of an epic works in the epic's, whatever its own header says.
+  final TrackerMode mode;
+
+  /// The owner's tags of a task, in the order written; none for an epic.
+  /// «добавить задачам теги. при нажатии на тег, показывать все задачи по
+  /// этому тегу» (task 30 of the tracker, 2026-11-30).
+  final List<String> tags;
+
+  /// The owner's kind of a task; none for an epic, a release or a task
+  /// with no type.
+  final TrackerTaskType? type;
+
+  /// The key of the stage of its cycle the item is on, or null before its
+  /// first ([TrackerList.workflow] says the cycles).
+  final String? stage;
+
+  /// The stages it entered, and those it passed over, by key.
+  final List<String> entered;
+  final List<String> skipped;
+
+  /// The gate the owner accepted since the item last entered it, by key:
+  /// on a task's last stage, the owner's word is said, and the task waits
+  /// for its session to close it.
+  final String? accepted;
+
+  /// The session the helper told of the owner's acceptance of a task's last
+  /// stage: its holder, or the epic's lead with the holder gone. While it
+  /// lives the word is with it, and a second «Accept» is stale.
+  final String? heard;
+
+  /// The gate an epic waits for the owner at, by key.
+  final String? atGate;
+
+  /// Whether the item lives by the stages: one from before them does not.
+  final bool marked;
+
+  /// Whether the item is a release: no status, no tasks inside its folder.
+  final bool isRelease;
+
+  /// The number of the release a task is in; null for the rest.
+  final int? release;
+
+  /// Whether a release is the next one.
+  final bool next;
+
+  /// The number of the release a task was found in.
+  final int? foundIn;
+
+  /// The tasks a waiting task waits on, by number; empty for the rest
+  /// (task 135).
+  final List<int> waits;
+
+  /// When its wait ended with no epic's lead alive to hear it: the panel
+  /// shows the task as one the owner may go on with, until it is taken,
+  /// its status changes or the owner opens its tab (task 135).
+  final String? woke;
+
+  /// The offers sessions made the owner on the item, in their order, and
+  /// where each stands; none for an item with no offer (task 167).
+  final List<TrackerOfferMark> offers;
+
+  /// The numbers of [offers] that wait for the owner's press: while any
+  /// does, the item does not close.
+  List<int> get openOffers => [
+    for (final offer in offers)
+      if (offer.state == TrackerOfferState.open) offer.number,
+  ];
+
+  /// Where offer [number] of the item stands; none for one [offers] does
+  /// not name.
+  TrackerOfferState? offerState(int number) =>
+      offers.where((offer) => offer.number == number).firstOrNull?.state;
+
+  /// The item's file and the names in its folder as the helper's scan
+  /// found them: another stamp is another text, header or file of this
+  /// item, an edit made in an editor too. Empty for an archived item and
+  /// from a helper from before it (task 159).
+  final String stamp;
+
+  /// A task's counts on the stage with limits it stands on or stopped at
+  /// (task 72); none without them.
+  final TrackerItemLimits? limits;
+
+  /// Whether the task waits for the owner's answer to a stop at a stage's
+  /// limit (task 72): on review, or at work with its time run out.
+  bool get stoppedAtLimit => limits?.over != null && waitSince != null;
+
+  /// Whether the task is at work with its stage's time run out (task 72):
+  /// its session finishes what runs, and the owner decides whether to stop
+  /// it or go on.
+  bool get timeRanOut =>
+      status == TrackerStatus.working &&
+      limits?.over == TrackerOverReason.time &&
+      waitSince != null;
+
+  /// The status its pill shows: review for one whose time ran out, which
+  /// calls the owner as one handed over does («плашка «ЖДЁТ ТЕБЯ» … как
+  /// у сданной задачи», the design of task 72).
+  TrackerStatus? get shownStatus => timeRanOut ? TrackerStatus.review : status;
+
+  /// The number of the owner's wait it is in, while it waits for the owner
+  /// (on review, a task at work stopped for time, or an epic at a gate): an
+  /// "Accept stage" names it, and one pressed in a wait gone by is refused.
+  final int? waitSince;
+
+  /// Whether the task carries [tag], whatever its case, as the helper keeps
+  /// each tag once, composed (`TrackerFormat.tags`).
+  bool tagged(String tag) {
+    final lower = tag.toLowerCase();
+    return tags.any((own) => own.toLowerCase() == lower);
+  }
+}
+
+/// Task numbers as the tracker writes them: `#10, #12`.
+String trackerTaskNumbers(List<int> numbers) =>
+    numbers.map((number) => '#$number').join(', ');
+
+/// The most parts of typed tags the window sends, as the helper's route
+/// takes them.
+const trackerTagParts = 64;
+
+/// The most code points of one part the window sends: four bytes each at
+/// most, under the 2048 the helper's route takes, and far past the forty
+/// characters it keeps of a tag.
+const trackerTagPartRunes = 400;
+
+/// What the window sends of [text] typed for a task's tags: the parts
+/// between commas, trimmed, empty ones dropped, no more than
+/// [trackerTagParts], each of [trackerTagPartRunes] code points at most.
+/// The helper alone makes them tags (`TrackerFormat.tags`: a leading `#`
+/// dropped, composed, cut to forty characters, each once whatever its
+/// case, twenty at most): two norms, the window's and the helper's, once
+/// cut an emoji in half and dropped a twin of a tag the other kept
+/// (codex's review of task 30, 2026-11-30).
+List<String> trackerTagsOf(String text) => [
+  for (final part in text.split(','))
+    if (part.trim() case final tag when tag.isNotEmpty)
+      tag.runes.length <= trackerTagPartRunes
+          ? tag
+          : String.fromCharCodes(tag.runes.take(trackerTagPartRunes)),
+].take(trackerTagParts).toList();
+
+/// The tracker of one project as the helper listed it.
+final class TrackerList {
+  const TrackerList({
+    required this.project,
+    required this.exists,
+    required this.revision,
+    required this.items,
+    required this.aliases,
+    required this.notes,
+    this.git = TrackerGitState.ok,
+    this.archiveVersion,
+    this.archiveWritable = false,
+    this.archivedCounts = const {},
+    this.archivedReleaseCounts = const {},
+    this.workflow,
+  });
+
+  factory TrackerList.fromJson(Map<String, Object?> json) => TrackerList(
+    project: json['project']! as String,
+    exists: json['exists'] as bool? ?? false,
+    revision: json['revision'] as int? ?? 0,
+    items: List.unmodifiable([
+      for (final item in (json['items'] as List<Object?>? ?? const []))
+        if (item is Map<String, Object?>) TrackerItem.fromJson(item),
+    ]),
+    aliases: Map.unmodifiable({
+      for (final entry
+          in (json['aliases'] as Map<String, Object?>? ?? const {}).entries)
+        if (entry.value case final String path) entry.key: path,
+    }),
+    notes: json['notes'] as String?,
+    git: TrackerGitState.fromWire(json['git']),
+    archiveVersion: _archiveOf(json)['version'] as String?,
+    archiveWritable: _archiveOf(json)['writable'] as bool? ?? false,
+    archivedCounts: Map.unmodifiable({
+      for (final MapEntry(key: epic, value: count)
+          in (_archiveOf(json)['epics'] as Map<String, Object?>? ?? const {})
+              .entries)
+        if ((int.tryParse(epic), count) case (
+          final int number,
+          final Map<String, Object?> count,
+        ))
+          number: (
+            done: (count['done'] as num?)?.toInt() ?? 0,
+            dropped: (count['dropped'] as num?)?.toInt() ?? 0,
+          ),
+    }),
+    archivedReleaseCounts: Map.unmodifiable({
+      for (final MapEntry(key: release, value: count)
+          in (_archiveOf(json)['releases'] as Map<String, Object?>? ?? const {})
+              .entries)
+        if ((int.tryParse(release), count) case (
+          final int number,
+          final num count,
+        ))
+          number: count.toInt(),
+    }),
+    workflow: switch (json['workflow']) {
+      final Map<String, Object?> workflow => TrackerWorkflowRef.fromJson(
+        workflow,
+      ),
+      _ => null,
+    },
+  );
+
+  static Map<String, Object?> _archiveOf(Map<String, Object?> json) =>
+      json['archive'] as Map<String, Object?>? ?? const {};
+
+  final String project;
+
+  /// Whether the project has a `.tracker/` folder.
+  final bool exists;
+
+  /// Restarts at zero with the helper, so it is compared for difference.
+  final int revision;
+  final List<TrackerItem> items;
+
+  /// Old folder path to new one, both relative to `.tracker/`.
+  final Map<String, String> aliases;
+  final String? notes;
+
+  /// Whether git lets the tracker be changed.
+  final TrackerGitState git;
+
+  /// The version of the archive's index (the git hash of its blob), which
+  /// the window reads by pages (`tracker_archive`); null while the helper
+  /// has no index read.
+  final String? archiveVersion;
+
+  /// Whether a change that writes the archive's index can be made now.
+  final bool archiveWritable;
+
+  /// How many archived tasks of each epic are done and dropped, by the
+  /// epic's number.
+  final Map<int, ({int done, int dropped})> archivedCounts;
+
+  /// How many archived tasks each release has, by the release's number: a
+  /// task done is archived in the same change. None from a helper from
+  /// before the releases.
+  final Map<int, int> archivedReleaseCounts;
+
+  /// The workflow that applies to the project, once for every row; null
+  /// from a helper from before the stages.
+  final TrackerWorkflowRef? workflow;
+
+  List<TrackerItem> epics() => [
+    for (final item in items)
+      if (item.isEpic) item,
+  ];
+
+  /// The open releases: the next one first, then by number. A closed one is
+  /// in the archive, not here.
+  List<TrackerItem> releases() =>
+      [
+        for (final item in items)
+          if (item.isRelease && item.closed == null) item,
+      ]..sort((a, b) {
+        if (a.next != b.next) return a.next ? -1 : 1;
+        return a.number.compareTo(b.number);
+      });
+
+  /// The tasks of epic [epic], or the loose ones when it is null.
+  List<TrackerItem> tasksOf(int? epic) => [
+    for (final item in items)
+      if (!item.isEpic && !item.isRelease && item.epic == epic) item,
+  ];
+
+  /// The tasks in release [release], in the list's order.
+  List<TrackerItem> tasksOfRelease(int release) => [
+    for (final item in items)
+      if (!item.isEpic && !item.isRelease && item.release == release) item,
+  ];
+
+  /// The count release [release]'s row shows, as [epicCount] does: done are
+  /// its tasks done, archived ([archivedReleaseCounts]) and any still live;
+  /// the total adds those open, deferred, waiting, at work, on review and
+  /// returned: a
+  /// deferred task holds its release as an open one does (task 76). Dropped
+  /// ones and those of a status this build does not know count in neither.
+  ({int done, int total}) releaseCount(int release) {
+    var done = archivedReleaseCounts[release] ?? 0;
+    var total = done;
+    for (final task in tasksOfRelease(release)) {
+      switch (task.status) {
+        case TrackerStatus.done:
+          done += 1;
+          total += 1;
+        case TrackerStatus.open ||
+            TrackerStatus.deferred ||
+            TrackerStatus.waiting ||
+            TrackerStatus.working ||
+            TrackerStatus.review ||
+            TrackerStatus.returned:
+          total += 1;
+        case TrackerStatus.dropped || null:
+          break;
+      }
+    }
+    return (done: done, total: total);
+  }
+
+  /// The count epic [epic]'s row, bar and card show: done are its tasks
+  /// done, live and archived; the total adds those open, waiting (task
+  /// 135), at work, on review and returned. Dropped and deferred ones and those of a status
+  /// this build does not know count in neither (a deferred one still keeps
+  /// the epic open, task 76). A total of zero shows no count («Панель» of
+  /// `docs/records/2026-11-30-tracker-archive-design.md`).
+  ({int done, int total}) epicCount(int epic) {
+    var done = archivedCounts[epic]?.done ?? 0;
+    var going = 0;
+    for (final task in tasksOf(epic)) {
+      switch (task.status) {
+        case TrackerStatus.done:
+          done += 1;
+        case TrackerStatus.open ||
+            TrackerStatus.waiting ||
+            TrackerStatus.working ||
+            TrackerStatus.review ||
+            TrackerStatus.returned:
+          going += 1;
+        case TrackerStatus.dropped || TrackerStatus.deferred || null:
+          break;
+      }
+    }
+    return (done: done, total: done + going);
+  }
+
+  /// How many tasks are neither done, dropped nor deferred.
+  int openCount() => items
+      .where(
+        (item) =>
+            !item.isEpic &&
+            !item.isRelease &&
+            item.status != TrackerStatus.done &&
+            item.status != TrackerStatus.dropped &&
+            item.status != TrackerStatus.deferred,
+      )
+      .length;
+
+  /// How many tasks are deferred.
+  int deferredCount() => deferredTasks().length;
+
+  /// The deferred tasks, the larger number first, as the helper's search
+  /// of them answers a session.
+  List<TrackerItem> deferredTasks() => [
+    for (final item in items)
+      if (!item.isEpic &&
+          !item.isRelease &&
+          item.status == TrackerStatus.deferred)
+        item,
+  ]..sort((a, b) => b.number.compareTo(a.number));
+}
+
+/// One stage of a cycle as the list says it: its key, its name, and
+/// whether it waits for the owner ([gate]) and may be passed over
+/// ([optional]).
+final class TrackerStageMark {
+  const TrackerStageMark({
+    required this.id,
+    required this.name,
+    this.gate = false,
+    this.optional = false,
+    this.except = const {},
+    this.rounds,
+    this.limit,
+  });
+
+  /// Null for a stage with no key.
+  static TrackerStageMark? fromJson(Map<String, Object?> json) {
+    final id = json['id'];
+    if (id is! String || id.isEmpty) return null;
+    return TrackerStageMark(
+      id: id,
+      name: json['name'] as String? ?? id,
+      gate: json['gate'] == true,
+      optional: json['optional'] == true,
+      except: Set.unmodifiable({
+        for (final type in (json['except'] as List<Object?>? ?? const []))
+          ?TrackerTaskType.fromWire(type),
+      }),
+      rounds: (json['rounds'] as num?)?.toInt(),
+      limit: switch (json['limit']) {
+        final num seconds => Duration(seconds: seconds.toInt()),
+        _ => null,
+      },
+    );
+  }
+
+  final String id;
+  final String name;
+  final bool gate;
+  final bool optional;
+
+  /// The stage's limit of rounds and of time (task 72); none without one.
+  final int? rounds;
+  final Duration? limit;
+
+  /// The types of task this stage is not for (task 104): a task of one of
+  /// them goes without it. Only a task cycle's stage has any.
+  final Set<TrackerTaskType> except;
+}
+
+/// Why a workflow file was passed over: the file, by where it comes from
+/// (`project` or `user`) and its path, and the line the problem is on.
+final class TrackerWorkflowProblem {
+  const TrackerWorkflowProblem({
+    required this.origin,
+    required this.path,
+    required this.line,
+    required this.message,
+  });
+
+  factory TrackerWorkflowProblem.fromJson(Map<String, Object?> json) =>
+      TrackerWorkflowProblem(
+        origin: json['origin'] as String? ?? '',
+        path: json['path'] as String? ?? '',
+        line: (json['line'] as num?)?.toInt() ?? 0,
+        message: json['message'] as String? ?? '',
+      );
+
+  final String origin;
+  final String path;
+  final int line;
+  final String message;
+}
+
+/// One workflow file as `tracker_workflow` describes it: whose it is
+/// ([origin]: `project`, `user` or `standard`), where it is, whether it is
+/// there, its version, why
+/// it is passed over ([problem]) and what it is read with despite
+/// ([warnings]).
+final class TrackerWorkflowFile {
+  const TrackerWorkflowFile({
+    required this.origin,
+    required this.path,
+    required this.exists,
+    this.version,
+    this.problem,
+    this.warnings = const [],
+  });
+
+  factory TrackerWorkflowFile.fromJson(Map<String, Object?> json) {
+    final origin = json['origin'] as String? ?? '';
+    final path = json['path'] as String? ?? '';
+    TrackerWorkflowProblem issue(Map<String, Object?> issue) =>
+        TrackerWorkflowProblem.fromJson({
+          ...issue,
+          'origin': origin,
+          'path': path,
+        });
+    return TrackerWorkflowFile(
+      origin: origin,
+      path: path,
+      exists: json['exists'] == true,
+      version: (json['version'] as num?)?.toInt(),
+      problem: switch (json['problem']) {
+        final Map<String, Object?> problem => issue(problem),
+        _ => null,
+      },
+      warnings: List.unmodifiable([
+        for (final warning in (json['warnings'] as List<Object?>? ?? const []))
+          if (warning is Map<String, Object?>) issue(warning),
+      ]),
+    );
+  }
+
+  final String origin;
+  final String path;
+  final bool exists;
+
+  final int? version;
+  final TrackerWorkflowProblem? problem;
+  final List<TrackerWorkflowProblem> warnings;
+}
+
+/// The workflow files as `tracker_workflow` answers after its action: the
+/// one that applies ([origin]), every file looked at in search order, whether
+/// the standard is newer than the copy that applies, what the applying file
+/// is laid over ([base]: `user`, `project` or `standard`; null for a full
+/// file), whose copy is the old one a newer standard is offered over
+/// ([outdated], same values; null when none is), and the file the action
+/// left to open ([path]), if it left one.
+final class TrackerWorkflowState {
+  const TrackerWorkflowState({
+    required this.origin,
+    this.files = const [],
+    this.standardIsNewer = false,
+    this.base,
+    this.outdated,
+    this.path,
+  });
+
+  factory TrackerWorkflowState.fromJson(Map<String, Object?> json) =>
+      TrackerWorkflowState(
+        origin: json['origin'] as String? ?? 'standard',
+        files: List.unmodifiable([
+          for (final file in (json['files'] as List<Object?>? ?? const []))
+            if (file is Map<String, Object?>)
+              TrackerWorkflowFile.fromJson(file),
+        ]),
+        standardIsNewer: json['standard_is_newer'] == true,
+        base: json['base'] as String?,
+        outdated: json['outdated'] as String?,
+        path: json['path'] as String?,
+      );
+
+  final String origin;
+  final List<TrackerWorkflowFile> files;
+  final bool standardIsNewer;
+  final String? base;
+  final String? outdated;
+  final String? path;
+
+  /// The file of [origin] among [files]; null when it was not looked at.
+  TrackerWorkflowFile? fileOf(String origin) {
+    for (final file in files) {
+      if (file.origin == origin) return file;
+    }
+    return null;
+  }
+
+  /// Whether the file of [origin] is on the disk.
+  bool has(String origin) => fileOf(origin)?.exists ?? false;
+
+  /// Why each file there is passed over, in search order.
+  List<TrackerWorkflowProblem> get problems => [
+    for (final file in files)
+      if (file.exists) ?file.problem,
+  ];
+
+  /// What each file there is read with despite, in search order.
+  List<TrackerWorkflowProblem> get warnings => [
+    for (final file in files)
+      if (file.exists) ...file.warnings,
+  ];
+}
+
+/// A spread of times over tasks: the [median] and the [longest], with the
+/// task it was ([longestTask]).
+final class TrackerTimeSpread {
+  const TrackerTimeSpread({
+    required this.median,
+    required this.longest,
+    required this.longestTask,
+  });
+
+  /// None for a value that is not a spread.
+  static TrackerTimeSpread? fromJson(Object? json) {
+    if (json is! Map<String, Object?>) return null;
+    final median = json['median'], longest = json['longest'];
+    final task = json['longest_task'];
+    if (median is! num || longest is! num || task is! num) return null;
+    return TrackerTimeSpread(
+      median: Duration(seconds: median.round()),
+      longest: Duration(seconds: longest.round()),
+      longestTask: task.toInt(),
+    );
+  }
+
+  final Duration median;
+  final Duration longest;
+  final int longestTask;
+}
+
+/// How one stage of the task cycle went over the tasks taken: see
+/// `TrackerStageFigures` of the helper and «Что считается» of
+/// `docs/records/2026-12-05-stage-stats-design.md`.
+final class TrackerStageFigures {
+  const TrackerStageFigures({
+    required this.stage,
+    required this.name,
+    this.gate = false,
+    this.passed = 0,
+    this.skipped = 0,
+    this.skips = const [],
+    this.skipsMore = 0,
+    this.decided = 0,
+    this.firstTime = 0,
+    this.returns = 0,
+    this.returnsFrom = const {},
+    this.returnedTasks = 0,
+    this.work,
+    this.waited,
+    this.hint,
+    this.comments = const [],
+    this.commentsMore = 0,
+    this.rules = const [],
+  });
+
+  factory TrackerStageFigures.fromJson(Map<String, Object?> json) {
+    int count(String key) => switch (json[key]) {
+      final num value => value.toInt(),
+      _ => 0,
+    };
+    final stage = json['stage'] as String? ?? '';
+    return TrackerStageFigures(
+      stage: stage,
+      name: json['name'] as String? ?? stage,
+      gate: json['gate'] == true,
+      passed: count('passed'),
+      skipped: count('skipped'),
+      skips: List.unmodifiable([
+        if (json['skips'] case final List<Object?> skips)
+          for (final skip in skips)
+            if (skip case {
+              'task': final num task,
+              'reason': final String reason,
+            })
+              (task: task.toInt(), reason: reason),
+      ]),
+      skipsMore: count('skips_more'),
+      decided: count('decided'),
+      firstTime: count('first_time'),
+      returns: count('returns'),
+      returnsFrom: Map.unmodifiable({
+        if (json['returns_from'] case final Map<String, Object?> from)
+          for (final MapEntry(:key, :value) in from.entries)
+            if (value is num) key: value.toInt(),
+      }),
+      returnedTasks: count('returned_tasks'),
+      work: TrackerTimeSpread.fromJson(json['work']),
+      waited: TrackerTimeSpread.fromJson(json['waited']),
+      hint: TrackerStageHint.fromWire(json['hint']),
+      comments: List.unmodifiable([
+        if (json['comments'] case final List<Object?> comments)
+          for (final comment in comments)
+            if (comment case {
+              'task': final num task,
+              'at': final String at,
+              'words': final String words,
+            })
+              TrackerStageComment(
+                task: task.toInt(),
+                at: at,
+                nth: _nth(comment['nth']),
+                from: comment['from'] as String?,
+                words: words,
+              ),
+      ]),
+      commentsMore: count('comments_more'),
+      rules: List.unmodifiable([
+        if (json['rules'] case final List<Object?> rules)
+          for (final rule in rules)
+            if (rule case {
+              'text': final String text,
+              'task': final num task,
+              'at': final String at,
+              'added': final String added,
+            })
+              TrackerStageRule(
+                text: text,
+                task: task.toInt(),
+                at: at,
+                nth: _nth(rule['nth']),
+                added: added,
+                returnsAfter: switch (rule['returns_after']) {
+                  final num value => value.toInt(),
+                  _ => 0,
+                },
+              ),
+      ]),
+    );
+  }
+
+  /// A return's number in its minute (task 163): the first when the
+  /// helper says none, as one from before the numbers does.
+  static int _nth(Object? value) => switch (value) {
+    final num n when n >= 1 && n == n.truncate() => n.toInt(),
+    _ => 1,
+  };
+
+  final String stage;
+  final String name;
+  final bool gate;
+
+  /// Tasks that entered it at least once, and those that passed it over.
+  final int passed;
+  final int skipped;
+
+  /// Why, by task: the reason each skipping task gave, the newest first.
+  final List<({int task, String reason})> skips;
+
+  /// The older skips the answer left out to stay within its size (task
+  /// 165).
+  final int skipsMore;
+
+  /// Tasks whose first time on it is decided, and those of them that
+  /// passed it the first time.
+  final int decided;
+  final int firstTime;
+
+  /// Returns to it, by the stage they came from (`''` for none), and the
+  /// tasks returned to it.
+  final int returns;
+  final Map<String, int> returnsFrom;
+  final int returnedTasks;
+
+  /// The time worked on it and the time it waited for the owner, per task.
+  final TrackerTimeSpread? work;
+  final TrackerTimeSpread? waited;
+  final TrackerStageHint? hint;
+
+  /// Returns to it with the owner's words, neither made a rule nor let go,
+  /// the newest first (task 103).
+  final List<TrackerStageComment> comments;
+
+  /// The older returns with words the answer left out to stay within its
+  /// size (task 165).
+  final int commentsMore;
+
+  /// Its rules in the project's workflow file, in order (task 103).
+  final List<TrackerStageRule> rules;
+}
+
+/// A return to a stage with the owner's words before it (task 103): the
+/// task, when ([at], as a feed writes it, which names the return), the
+/// stage it came back from, and the words.
+final class TrackerStageComment {
+  const TrackerStageComment({
+    required this.task,
+    required this.at,
+    required this.words,
+    this.nth = 1,
+    this.from,
+  });
+
+  final int task;
+  final String at;
+
+  /// Its number among the task's returns to the stage in minute [at], from
+  /// 1: with [task] and [at] it names the return (task 163).
+  final int nth;
+  final String? from;
+  final String words;
+}
+
+/// A rule of a stage (task 103): its [text], the return it came of ([task],
+/// [at] and [nth]), when it was [added], and the returns to the stage after.
+final class TrackerStageRule {
+  const TrackerStageRule({
+    required this.text,
+    required this.task,
+    required this.at,
+    required this.added,
+    this.nth = 1,
+    this.returnsAfter = 0,
+  });
+
+  final String text;
+  final int task;
+  final String at;
+  final int nth;
+  final String added;
+  final int returnsAfter;
+}
+
+/// What the figures suggest of a stage: its gate may be let go, or tasks
+/// come back to it often. Words only: nothing changes by them.
+enum TrackerStageHint {
+  letGo,
+  hold;
+
+  static TrackerStageHint? fromWire(Object? name) => switch (name) {
+    'let_go' => letGo,
+    'hold' => hold,
+    _ => null,
+  };
+}
+
+/// The stage figures of a project (`tracker_stage_stats`, task 102): its
+/// task cycle's stages in order, and how many tasks were [taken] of the
+/// [total] that went by a stage.
+final class TrackerStageStats {
+  const TrackerStageStats({
+    this.stages = const [],
+    this.taken = 0,
+    this.total = 0,
+    this.unread = 0,
+  });
+
+  factory TrackerStageStats.fromJson(Map<String, Object?> json) =>
+      TrackerStageStats(
+        stages: List.unmodifiable([
+          for (final stage in (json['stages'] as List<Object?>? ?? const []))
+            if (stage is Map<String, Object?>)
+              TrackerStageFigures.fromJson(stage),
+        ]),
+        taken: (json['taken'] as num?)?.toInt() ?? 0,
+        total: (json['total'] as num?)?.toInt() ?? 0,
+        unread: (json['unread'] as num?)?.toInt() ?? 0,
+      );
+
+  final List<TrackerStageFigures> stages;
+  final int taken;
+  final int total;
+
+  /// Closed tasks of the choice whose snapshot, or whose epic's, could not
+  /// be read from the tracker's history, lost from it or not given by git
+  /// this time: in neither [taken] nor [total] (task 165).
+  final int unread;
+}
+
+/// The workflow that applies to a project, as the list says it once for
+/// every row: where it comes from ([origin]: `project`, `user` or
+/// `standard`), why each file passed over was, and the stages of the
+/// cycles of a task and of an epic. Not the texts: those are the sessions'.
+final class TrackerWorkflowRef {
+  const TrackerWorkflowRef({
+    required this.origin,
+    this.problems = const [],
+    this.cycles = (task: const [], epic: const []),
+    this.releaseCycle = const [],
+    this.releasesOn = false,
+  });
+
+  factory TrackerWorkflowRef.fromJson(Map<String, Object?> json) {
+    final cycles = json['cycles'] as Map<String, Object?>? ?? const {};
+    List<TrackerStageMark> stages(Object? value) => List.unmodifiable([
+      for (final stage in (value as List<Object?>? ?? const []))
+        if (stage is Map<String, Object?>) ?TrackerStageMark.fromJson(stage),
+    ]);
+    return TrackerWorkflowRef(
+      origin: json['origin'] as String? ?? 'standard',
+      problems: List.unmodifiable([
+        for (final problem in (json['problems'] as List<Object?>? ?? const []))
+          if (problem is Map<String, Object?>)
+            TrackerWorkflowProblem.fromJson(problem),
+      ]),
+      cycles: (task: stages(cycles['task']), epic: stages(cycles['epic'])),
+      releaseCycle: stages(cycles['release']),
+      releasesOn: json['releases'] == true,
+    );
+  }
+
+  final String origin;
+  final List<TrackerWorkflowProblem> problems;
+
+  /// The stages of the cycle of a task and of an epic, in order.
+  final ({List<TrackerStageMark> task, List<TrackerStageMark> epic}) cycles;
+
+  /// The stages of a release, in order: none when the workflow has no
+  /// release cycle.
+  final List<TrackerStageMark> releaseCycle;
+
+  /// Whether releases accumulate the tasks done (`releases: accumulate`); a
+  /// helper from before the releases says nothing, which reads as off.
+  final bool releasesOn;
+
+  /// The kind of cycle [item] goes by.
+  static TrackerCycleKind kindOf(TrackerItem item) => item.isRelease
+      ? TrackerCycleKind.release
+      : (item.isEpic ? TrackerCycleKind.epic : TrackerCycleKind.task);
+
+  /// The stages of the cycle of [kind].
+  List<TrackerStageMark> cycle(TrackerCycleKind kind) => switch (kind) {
+    TrackerCycleKind.task => cycles.task,
+    TrackerCycleKind.epic => cycles.epic,
+    TrackerCycleKind.release => releaseCycle,
+  };
+
+  /// The stages [item] goes by: the cycle of its kind (a release's, an
+  /// epic's or a task's), a task's without the stages its type goes
+  /// without (task 104), as the helper's desk goes by them; null for an
+  /// item from before the stages, with neither the mark
+  /// ([TrackerItem.marked]) nor a stage, as the helper's desk tells them
+  /// (`TrackerStageRules.signed`). A task of [type], when given, in place
+  /// of its own: the kind the owner pressed, before the helper answers.
+  List<TrackerStageMark>? cycleOf(TrackerItem item, {TrackerTaskType? type}) {
+    if (!item.marked && trackerStageKey(item.stage) == null) return null;
+    final kind = kindOf(item);
+    type ??= item.type;
+    if (kind != TrackerCycleKind.task || type == null) return cycle(kind);
+    return List.unmodifiable([
+      for (final stage in cycles.task)
+        if (!stage.except.contains(type)) stage,
+    ]);
+  }
+}
+
+/// What a stage's key looks like, as the helper's `isKey` reads it.
+final _stageKeyShape = RegExp(r'^[a-z0-9][a-z0-9-]{0,39}$');
+
+/// [key] when it is a stage's key; none otherwise: the helper and the desk
+/// take a key of another shape for no stage at all.
+String? trackerStageKey(String? key) =>
+    key != null && _stageKeyShape.hasMatch(key) ? key : null;
+
+/// What a session is to hear of the owner's change, as the helper answers
+/// it: the window prints [text] into the console of [session], the item's
+/// holder, as it is, and tells the helper it did
+/// (`tracker_events_seen`); one it does not print the helper leaves as a
+/// note. See «Доставка» of `docs/records/2026-11-30-tracker-stages-design.md`.
+final class TrackerStageEvent {
+  const TrackerStageEvent({
+    required this.id,
+    required this.number,
+    required this.session,
+    required this.text,
+  });
+
+  /// The events of a change's [answer] the window can print: each with
+  /// its id, its holder and its text.
+  static List<TrackerStageEvent> listOf(Map<String, Object?> answer) => [
+    for (final event in (answer['events'] as List<Object?>? ?? const []))
+      if (event case {
+        'id': final String id,
+        'number': final num number,
+        'session': final String session,
+        'text': final String text,
+      })
+        TrackerStageEvent(
+          id: id,
+          number: number.toInt(),
+          session: session,
+          text: text,
+        ),
+  ];
+
+  /// `<number>-<count>`, as the text starts with it: `[event 3-1]`.
+  final String id;
+  final int number;
+  final String session;
+  final String text;
+}
+
+/// One row of the archive's index: a task or an epic gone into the archive,
+/// as the helper reads `.tracker/archive.jsonl`.
+final class TrackerArchiveRow {
+  const TrackerArchiveRow({
+    required this.number,
+    required this.isEpic,
+    required this.status,
+    required this.title,
+    required this.epic,
+    required this.path,
+    required this.created,
+    required this.closed,
+    required this.commit,
+    this.isRelease = false,
+    this.release,
+    this.type,
+    this.tags = const [],
+    this.cycle,
+    this.stage,
+    this.entered = const [],
+    this.skipped = const [],
+  });
+
+  factory TrackerArchiveRow.fromJson(Map<String, Object?> json) {
+    final isEpic = json['kind'] == 'epic';
+    final isRelease = json['kind'] == 'release';
+    return TrackerArchiveRow(
+      number: json['number']! as int,
+      isEpic: isEpic,
+      isRelease: isRelease,
+      release: (json['release'] as num?)?.toInt(),
+      status: switch (json['status']) {
+        _ when isEpic || isRelease => null,
+        'done' => TrackerStatus.done,
+        'dropped' => TrackerStatus.dropped,
+        _ => null,
+      },
+      title: json['title'] as String? ?? '',
+      epic: json['epic'] as int?,
+      path: json['path'] as String? ?? '',
+      created: json['created'] as String?,
+      closed: json['closed'] as String?,
+      commit: json['commit'] as String? ?? '',
+      type: TrackerTaskType.fromWire(json['type']),
+      tags: TrackerItem._keys(json['tags']),
+      cycle: switch (json['cycle']) {
+        final List<Object?> stages => List.unmodifiable([
+          for (final stage in stages)
+            if (stage is Map<String, Object?>)
+              ?TrackerStageMark.fromJson(stage),
+        ]),
+        _ => null,
+      },
+      stage: json['stage'] as String?,
+      entered: TrackerItem._keys(json['entered']),
+      skipped: TrackerItem._keys(json['skipped']),
+    );
+  }
+
+  final int number;
+  final bool isEpic;
+
+  /// Whether the row is a release, closed and archived: no status, and its
+  /// tasks are not in its folder.
+  final bool isRelease;
+
+  /// The number of the release a task was in; null for the rest.
+  final int? release;
+
+  /// [TrackerStatus.done] or [TrackerStatus.dropped] for a task; null for
+  /// an epic or a release, which are closed, and for a status this build
+  /// does not know.
+  final TrackerStatus? status;
+  final String title;
+
+  /// The number of the epic a task belonged to.
+  final int? epic;
+
+  /// Where its folder was, relative to `.tracker/`.
+  final String path;
+
+  /// The stamps of its header as written, null where it had none.
+  final String? created;
+  final String? closed;
+
+  /// The commit whose tree holds its folder as it was last.
+  final String commit;
+
+  /// A task's kind and tags as it closed with them (task 82).
+  final TrackerTaskType? type;
+  final List<String> tags;
+
+  /// The stages of the cycle it went by, as the helper wrote them when it
+  /// archived the row, or filled them in from its snapshot later; null
+  /// from a helper from before task 82, which the helper fills in soon,
+  /// and empty when its snapshot could not be read.
+  final List<TrackerStageMark>? cycle;
+
+  /// The stage it stood on, and the stages it entered and passed over.
+  final String? stage;
+  final List<String> entered;
+  final List<String> skipped;
+
+  /// The row as an item of a list, for a view that shows an item: its
+  /// folder is [path]; no feed was read, and it has no holder.
+  TrackerItem toItem() => TrackerItem(
+    number: number,
+    folder: path,
+    isEpic: isEpic,
+    isRelease: isRelease,
+    release: release,
+    epic: epic,
+    title: title,
+    status: status,
+    order: 0,
+    created: created,
+    closed: closed,
+    entries: 0,
+    images: 0,
+    headerBroken: false,
+    duplicate: false,
+    type: type,
+    tags: tags,
+    stage: stage,
+    entered: entered,
+    skipped: skipped,
+  );
+}
+
+/// The rows of the archive's index the window has read (`TrackerBook`).
+/// [version] is the index's they are read at; until every page of it is
+/// read, [complete] is false, and the rows of the version read before stay
+/// among them.
+final class TrackerArchiveRows {
+  TrackerArchiveRows({
+    required this.version,
+    required List<TrackerArchiveRow> rows,
+    required this.complete,
+  }) : rows = List.unmodifiable(rows);
+
+  final String version;
+  final List<TrackerArchiveRow> rows;
+  final bool complete;
+
+  late final Map<int, TrackerArchiveRow> _byNumber = {
+    for (final row in rows) row.number: row,
+  };
+
+  /// The row of [number], or null.
+  TrackerArchiveRow? row(int number) => _byNumber[number];
+}
+
+/// One entry of a task's feed. [at] is the time of its heading
+/// (`trackerWhen`), kept as written.
+final class TrackerEntry {
+  const TrackerEntry({
+    required this.at,
+    required this.author,
+    required this.text,
+    this.edited = false,
+  });
+
+  factory TrackerEntry.fromJson(Map<String, Object?> json) => TrackerEntry(
+    at: json['at']! as String,
+    author: json['author']! as String,
+    text: json['text']! as String,
+    edited: json['edited'] == true,
+  );
+
+  final String at;
+  final String author;
+  final String text;
+
+  /// Changed by the owner after a session read it, and not read again since.
+  final bool edited;
+}
+
+/// One task or epic as its folder holds it now.
+final class TrackerTask {
+  const TrackerTask({
+    required this.item,
+    required this.folder,
+    required this.body,
+    required this.entries,
+    required this.files,
+    this.read = 0,
+    this.archived = false,
+    this.row,
+    this.lost = false,
+    this.tasks = const [],
+    this.skipReasons = const {},
+  });
+
+  factory TrackerTask.fromJson(Map<String, Object?> json) {
+    final row = switch (json['row']) {
+      final Map<String, Object?> row => TrackerArchiveRow.fromJson(row),
+      _ => null,
+    };
+    return TrackerTask(
+      item: switch ((json['item'], row)) {
+        (final Map<String, Object?> item, _) => TrackerItem.fromJson(item),
+        // A lost snapshot comes with its row alone.
+        (_, final row?) => row.toItem(),
+        _ => throw const FormatException('A task with neither item nor row.'),
+      },
+      folder: json['folder'] as String? ?? '',
+      body: json['body'] as String? ?? '',
+      entries: List.unmodifiable([
+        for (final entry in (json['entries'] as List<Object?>? ?? const []))
+          if (entry is Map<String, Object?>) TrackerEntry.fromJson(entry),
+      ]),
+      files: List.unmodifiable([
+        for (final file in (json['files'] as List<Object?>? ?? const []))
+          if (file is String) file,
+      ]),
+      read: (json['read'] as num?)?.toInt() ?? 0,
+      archived: json['archived'] == true,
+      row: row,
+      lost: json['lost'] == true,
+      tasks: List.unmodifiable([
+        for (final task in (json['tasks'] as List<Object?>? ?? const []))
+          if (task is Map<String, Object?>) TrackerArchiveRow.fromJson(task),
+      ]),
+      skipReasons: Map.unmodifiable({
+        for (final MapEntry(:key, :value)
+            in (json['skip_reasons'] as Map<String, Object?>? ?? const {})
+                .entries)
+          if (value is String) key: value,
+      }),
+    );
+  }
+
+  final TrackerItem item;
+
+  /// The whole path of its folder: for an archived item, of its snapshot in
+  /// the helper's cache, to be read only; empty when the snapshot is
+  /// [lost].
+  final String folder;
+  final String body;
+  final List<TrackerEntry> entries;
+
+  /// What else is in the folder, by name: pictures and documents.
+  final List<String> files;
+
+  /// How many of [entries], from the first, a session has read: the
+  /// owner's among them are marked read.
+  final int read;
+
+  /// Read from the archive (`tracker_archived_task`): its [row] says how
+  /// it was closed.
+  final bool archived;
+  final TrackerArchiveRow? row;
+
+  /// The commit of an archived item is not in the tracker's history: there
+  /// is no snapshot to read, only its [row].
+  final bool lost;
+
+  /// The archive's rows of an archived epic's tasks.
+  final List<TrackerArchiveRow> tasks;
+
+  /// Why each stage the item passes over now was passed over, by key: the
+  /// reason of the latest skip.
+  final Map<String, String> skipReasons;
+}
+
+/// A change the window asks of the tracker. Absent values are left out of the
+/// wire form, except where [TrackerPlace] says otherwise.
+sealed class TrackerChange {
+  const TrackerChange();
+
+  Map<String, Object?> toJson();
+}
+
+/// Makes the `.tracker/` folder.
+final class TrackerCreate extends TrackerChange {
+  const TrackerCreate();
+
+  @override
+  Map<String, Object?> toJson() => {'kind': 'create'};
+}
+
+/// Deletes entry [entry] of item [number]'s feed, counted from 0, with the
+/// pictures only it showed. [at] and [author] are its heading as the window
+/// read it: the helper refuses when the feed has changed since (the owner's
+/// word of 2026-11-20 in TODO.md: «добавь удаление комментариев»).
+final class TrackerDeleteEntry extends TrackerChange {
+  const TrackerDeleteEntry({
+    required this.number,
+    required this.entry,
+    required this.at,
+    required this.author,
+  });
+
+  final int number;
+  final int entry;
+  final String at;
+  final String author;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'delete_entry',
+    'number': number,
+    'entry': entry,
+    'at': at,
+    'author': author,
+  };
+}
+
+/// Deletes file [name] of item [number]'s folder, with its name from the
+/// header's `agent_files` and every note of the feed that says a session
+/// put it: «а как удалить файл из задачи?» (the owner, 2026-11-30). The
+/// helper refuses a picture the request or a comment shows.
+final class TrackerDeleteFile extends TrackerChange {
+  const TrackerDeleteFile({required this.number, required this.name});
+
+  final int number;
+  final String name;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'delete_file',
+    'number': number,
+    'name': name,
+  };
+}
+
+/// A task, last in its list when [after] is null.
+final class TrackerAddTask extends TrackerChange {
+  const TrackerAddTask({
+    required this.title,
+    this.epic,
+    this.body,
+    this.after,
+    this.slug,
+    this.tags = const [],
+    this.type,
+    this.deferred = false,
+    this.delivered = true,
+  });
+
+  final int? epic;
+  final String title;
+  final String? body;
+  final int? after;
+
+  /// The new task's kind; none when null.
+  final TrackerTaskType? type;
+
+  /// Whether the task is put off from the start.
+  final bool deferred;
+
+  /// The folder's name after the number, as [TrackerRenameFolder] gives it;
+  /// null takes the title's.
+  final String? slug;
+
+  /// Written into the new task's header as [TrackerSetTags] writes them.
+  final List<String> tags;
+
+  /// False when the window has not typed the note into the holder's console:
+  /// the helper then leaves the holder a note itself.
+  final bool delivered;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'add_task',
+    'epic': ?epic,
+    'title': title,
+    'body': ?body,
+    'after': ?after,
+    'slug': ?slug,
+    if (tags.isNotEmpty) 'tags': tags,
+    'type': ?type?.name,
+    if (deferred) 'deferred': true,
+    if (!delivered) 'delivered': false,
+  };
+}
+
+/// An epic, last when [after] is null.
+final class TrackerAddEpic extends TrackerChange {
+  const TrackerAddEpic({required this.title, this.body, this.after, this.slug});
+
+  final String title;
+  final String? body;
+  final int? after;
+
+  /// As [TrackerAddTask.slug].
+  final String? slug;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'add_epic',
+    'title': title,
+    'body': ?body,
+    'after': ?after,
+    'slug': ?slug,
+  };
+}
+
+/// A new title or body; one left null stays as it is.
+final class TrackerEdit extends TrackerChange {
+  const TrackerEdit({required this.number, this.title, this.body});
+
+  final int number;
+  final String? title;
+  final String? body;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'edit',
+    'number': number,
+    'title': ?title,
+    'body': ?body,
+  };
+}
+
+final class TrackerSetStatus extends TrackerChange {
+  const TrackerSetStatus({
+    required this.number,
+    required this.status,
+    this.seen,
+    this.delivered = true,
+  });
+
+  final int number;
+  final TrackerStatus status;
+
+  /// The epic's tasks on review the window asked the owner about before
+  /// closing it, by number; null when it asked about none.
+  final List<int>? seen;
+
+  /// See [TrackerAddTask.delivered].
+  final bool delivered;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'set_status',
+    'number': number,
+    'status': status.name,
+    'seen': ?seen,
+    if (!delivered) 'delivered': false,
+  };
+}
+
+/// The owner's "Accept stage" of item [number], pressed while it waited in
+/// wait [since] ([TrackerItem.waitSince]): the helper refuses one from a
+/// wait gone by. The holder hears of it by an event
+/// ([TrackerStageEvent]), not by words of the window's.
+final class TrackerAcceptStage extends TrackerChange {
+  const TrackerAcceptStage({
+    required this.number,
+    required this.stage,
+    required this.since,
+    this.composition,
+  });
+
+  final int number;
+  final String stage;
+  final int since;
+
+  /// The tasks of a release the owner accepted the composition of, by
+  /// number, when [stage] is one a release's composition is accepted at;
+  /// null for any other acceptance.
+  final List<int>? composition;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'accept_stage',
+    'number': number,
+    'stage': stage,
+    'since': since,
+    'composition': ?composition,
+  };
+}
+
+/// The owner's answer to a stop at a stage's limit (task 72), as
+/// `stage_limit` names it.
+enum TrackerLimitAction {
+  stop('stop'),
+  oneMore('one_more'),
+  anew('anew');
+
+  const TrackerLimitAction(this.wire);
+
+  final String wire;
+}
+
+/// The owner's answer [action] to the stop of task [number] at stage
+/// [stage], pressed while it waited in wait [since]: the helper refuses one
+/// from a wait gone by. The holder hears of it by an event.
+final class TrackerStageLimitPress extends TrackerChange {
+  const TrackerStageLimitPress({
+    required this.number,
+    required this.stage,
+    required this.since,
+    required this.action,
+  });
+
+  final int number;
+  final String stage;
+  final int since;
+  final TrackerLimitAction action;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'stage_limit',
+    'number': number,
+    'stage': stage,
+    'since': since,
+    'action': action.wire,
+  };
+}
+
+/// A release the owner names: "New release…". The helper numbers it.
+final class TrackerNewRelease extends TrackerChange {
+  const TrackerNewRelease({required this.title});
+
+  final String title;
+
+  @override
+  Map<String, Object?> toJson() => {'kind': 'new_release', 'title': title};
+}
+
+/// Puts task [number] into release [release]: its number, `'next'` for the
+/// next one, or null to take it out of its release.
+final class TrackerMoveToRelease extends TrackerChange {
+  const TrackerMoveToRelease({required this.number, required this.release})
+    : assert(release == null || release == 'next' || release is int);
+
+  final int number;
+  final Object? release;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'move_to_release',
+    'number': number,
+    // Always sent: null says "out of its release".
+    'release': release,
+  };
+}
+
+/// Sets the release task [number] was found in, or null for none.
+final class TrackerSetFoundIn extends TrackerChange {
+  const TrackerSetFoundIn({required this.number, required this.release});
+
+  final int number;
+  final int? release;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'set_found_in',
+    'number': number,
+    'release': release,
+  };
+}
+
+/// The owner's [title] of open release [number], typed on its tab: the
+/// helper writes it as its lead's `set_release {title}` does, the note
+/// saying the owner did. Refused for a closed release and with releases
+/// off.
+final class TrackerRetitleRelease extends TrackerChange {
+  const TrackerRetitleRelease({required this.number, required this.title});
+
+  final int number;
+  final String title;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'retitle_release',
+    'number': number,
+    'title': title,
+  };
+}
+
+/// The owner's "Return" of item [number] to [stage], the current one or
+/// one before it, with [text], the owner's words, first in the feed. The
+/// holder hears of it by an event ([TrackerStageEvent]).
+final class TrackerReturnToStage extends TrackerChange {
+  const TrackerReturnToStage({
+    required this.number,
+    required this.stage,
+    this.text,
+  });
+
+  final int number;
+  final String stage;
+  final String? text;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'return_to_stage',
+    'number': number,
+    'stage': stage,
+    'text': ?text,
+  };
+}
+
+/// The owner's choice of how the session of an epic works.
+final class TrackerSetMode extends TrackerChange {
+  const TrackerSetMode({
+    required this.number,
+    required this.mode,
+    this.delivered = true,
+  });
+
+  final int number;
+  final TrackerMode mode;
+
+  /// See [TrackerAddTask.delivered].
+  final bool delivered;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'set_mode',
+    'number': number,
+    'mode': mode.name,
+    if (!delivered) 'delivered': false,
+  };
+}
+
+/// The owner's "Waits on…" of task [number]: it waits on the tasks
+/// [waits], by number, whoever held it (task 135). The helper refuses a
+/// list it does not take with the reason (`tracker_bad_wait`,
+/// `tracker_wait_cycle`). "Lift the wait" is [TrackerSetStatus] open.
+final class TrackerSetWaits extends TrackerChange {
+  const TrackerSetWaits({
+    required this.number,
+    required this.waits,
+    this.delivered = true,
+  });
+
+  final int number;
+  final List<int> waits;
+
+  /// See [TrackerAddTask.delivered].
+  final bool delivered;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'set_waits',
+    'number': number,
+    'waits': waits,
+    if (!delivered) 'delivered': false,
+  };
+}
+
+/// The owner opened the tab of task [number], whose wait ended with nobody
+/// to hear it ([TrackerItem.woke]): the panel stops calling them to it
+/// (task 135).
+final class TrackerLookedAt extends TrackerChange {
+  const TrackerLookedAt({required this.number});
+
+  final int number;
+
+  @override
+  Map<String, Object?> toJson() => {'kind': 'looked_at', 'number': number};
+}
+
+/// The owner's decision on offer [offer] of item [number] (task 167). The
+/// helper answers a [TrackerOfferDecision.task] with the number of the task
+/// it made (`task`) and, made in another project, that project's path
+/// (`task_project`; `project` is the list's own); an offer decided already
+/// is refused (`tracker_offer_decided`). The holder hears of every decision
+/// as of the owner's other words (task 181): typed into its console, which
+/// wakes a session waiting, or, when the window types nothing, as the
+/// helper's note ([delivered]); the answer's `noted` says whether the
+/// helper left one, and `note_for` names the holder whose note the box
+/// would not take.
+final class TrackerDecideOffer extends TrackerChange {
+  const TrackerDecideOffer({
+    required this.number,
+    required this.offer,
+    required this.decision,
+    this.delivered = true,
+  });
+
+  final int number;
+  final int offer;
+  final TrackerOfferDecision decision;
+
+  /// See [TrackerAddTask.delivered].
+  final bool delivered;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'decide_offer',
+    'number': number,
+    'offer': offer,
+    'decision': decision.name,
+    if (!delivered) 'delivered': false,
+  };
+}
+
+/// The owner's kind of task [number]: changed, never taken away (task 82).
+/// No session hears of it (task 76).
+final class TrackerSetType extends TrackerChange {
+  const TrackerSetType({required this.number, required this.type});
+
+  final int number;
+  final TrackerTaskType type;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'set_type',
+    'number': number,
+    'type': type.name,
+  };
+}
+
+/// The owner's tags of task [number], as a whole: none takes them all away.
+/// No session hears of them.
+final class TrackerSetTags extends TrackerChange {
+  const TrackerSetTags({required this.number, required this.tags});
+
+  final int number;
+  final List<String> tags;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'set_tags',
+    'number': number,
+    'tags': tags,
+  };
+}
+
+/// The owner removes item [number] with its folder. An epic goes with its
+/// tasks when [withTasks]; without, they come out of it to where it stood.
+/// The helper does not give the number out again.
+final class TrackerRemove extends TrackerChange {
+  const TrackerRemove({
+    required this.number,
+    this.withTasks = false,
+    this.delivered = true,
+  });
+
+  final int number;
+  final bool withTasks;
+
+  /// See [TrackerAddTask.delivered].
+  final bool delivered;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'remove',
+    'number': number,
+    if (withTasks) 'with_tasks': true,
+    if (!delivered) 'delivered': false,
+  };
+}
+
+/// The owner brings archived item [number] back among the open ones: a
+/// task last in its epic when that is open, else last among the loose
+/// ones; an epic alone, its tasks staying in the archive. The number stays.
+final class TrackerReopen extends TrackerChange {
+  const TrackerReopen({required this.number, this.delivered = true});
+
+  final int number;
+
+  /// See [TrackerAddTask.delivered].
+  final bool delivered;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'reopen',
+    'number': number,
+    if (!delivered) 'delivered': false,
+  };
+}
+
+/// The owner deletes archived item [number] from the archive: its row
+/// goes, the git history keeps it, and the number is not given out again.
+/// An archived epic's tasks' rows go with it when [withTasks]; without,
+/// they stay, in no epic.
+final class TrackerForget extends TrackerChange {
+  const TrackerForget({required this.number, this.withTasks = false});
+
+  final int number;
+  final bool withTasks;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'forget',
+    'number': number,
+    if (withTasks) 'with_tasks': true,
+  };
+}
+
+/// The owner takes an epic and its tasks off their session.
+final class TrackerLetGo extends TrackerChange {
+  const TrackerLetGo({required this.epic, this.delivered = true});
+
+  final int epic;
+
+  /// See [TrackerAddTask.delivered].
+  final bool delivered;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'release',
+    'epic': epic,
+    if (!delivered) 'delivered': false,
+  };
+}
+
+/// The owner removed the session [holder] names (`claude <id>` |
+/// `codex <thread>`): everything it held is let go, each with the note
+/// `session removed by owner` (task 193). Nobody is told: the holder is
+/// gone for good.
+final class TrackerReleaseHolder extends TrackerChange {
+  const TrackerReleaseHolder({required this.holder});
+
+  final String holder;
+
+  @override
+  Map<String, Object?> toJson() => {'kind': 'release_holder', 'holder': holder};
+}
+
+/// An entry for the owner's feed; [images] are absolute paths of files the
+/// helper copies into the folder.
+final class TrackerComment extends TrackerChange {
+  const TrackerComment({
+    required this.number,
+    required this.text,
+    this.images = const [],
+    this.files = const [],
+    this.reply,
+    this.delivered = true,
+  });
+
+  final int number;
+  final String text;
+
+  /// See [TrackerAddTask.delivered].
+  final bool delivered;
+  final List<String> images;
+
+  /// Absolute paths of other files, which the helper copies into the folder
+  /// under their own names and links after the pictures: «файлы
+  /// в комментарии» (the owner, 2026-11-30, task 44). The files themselves
+  /// stay where they are.
+  final List<String> files;
+
+  /// The entry the comment answers: the helper starts it with a quote of
+  /// it (the owner's word of 2026-11-20 in TODO.md: «ответить на
+  /// комментарий. в том числе на свой»).
+  final TrackerEntryName? reply;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'comment',
+    'number': number,
+    'text': text,
+    if (images.isNotEmpty) 'images': images,
+    if (files.isNotEmpty) 'files': files,
+    if (reply case final reply?) 'reply': reply.toJson(),
+    if (!delivered) 'delivered': false,
+  };
+}
+
+/// An entry of a feed as the window read it: its place, counted from 0, and
+/// its heading. The helper refuses a change of an entry that is no longer
+/// there.
+final class TrackerEntryName {
+  const TrackerEntryName({
+    required this.entry,
+    required this.at,
+    required this.author,
+  });
+
+  final int entry;
+  final String at;
+  final String author;
+
+  Map<String, Object?> toJson() => {'entry': entry, 'at': at, 'author': author};
+}
+
+/// Changes entry [entry] of item [number]'s feed. With [text], its words
+/// become [text], followed by the pictures of [keep] it showed and copies
+/// of [images]; without, only the pictures not in [keep] leave it. An entry
+/// left with nothing goes (the owner's words of 2026-11-20 in TODO.md:
+/// «редактировать комментарий», «удалять картинки из сообщения»).
+final class TrackerEditEntry extends TrackerChange {
+  const TrackerEditEntry({
+    required this.number,
+    required this.entry,
+    required this.at,
+    required this.author,
+    this.text,
+    this.keep = const [],
+    this.images = const [],
+    this.files = const [],
+  });
+
+  final int number;
+  final int entry;
+  final String at;
+  final String author;
+  final String? text;
+  final List<String> keep;
+  final List<String> images;
+
+  /// Files that go as a comment's do ([TrackerComment.files]); only with
+  /// [text].
+  final List<String> files;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'edit_entry',
+    'number': number,
+    'entry': entry,
+    'at': at,
+    'author': author,
+    'text': ?text,
+    'keep': keep,
+    if (images.isNotEmpty) 'images': images,
+    if (files.isNotEmpty && text != null) 'files': files,
+  };
+}
+
+/// Moves an item: into [epic] (null for top level), after the item [after]
+/// (null for first).
+final class TrackerPlace extends TrackerChange {
+  const TrackerPlace({required this.number, this.epic, this.after});
+
+  final int number;
+  final int? epic;
+  final int? after;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'place',
+    'number': number,
+    // Always sent: absent and null mean the same to the helper, but an
+    // explicit null says "top level" without a reader's guess.
+    'epic': epic,
+    'after': ?after,
+  };
+}
+
+final class TrackerRenameFolder extends TrackerChange {
+  const TrackerRenameFolder({required this.number, required this.slug});
+
+  final int number;
+  final String slug;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'rename_folder',
+    'number': number,
+    'slug': slug,
+  };
+}
+
+/// A task to import from a to-do list.
+final class TrackerImportTask {
+  const TrackerImportTask({required this.title, this.body});
+
+  final String title;
+  final String? body;
+
+  Map<String, Object?> toJson() => {'title': title, 'body': ?body};
+}
+
+final class TrackerImportEpic {
+  const TrackerImportEpic({required this.title, this.tasks = const []});
+
+  final String title;
+  final List<TrackerImportTask> tasks;
+
+  Map<String, Object?> toJson() => {
+    'title': title,
+    'tasks': [for (final task in tasks) task.toJson()],
+  };
+}
+
+/// Loose tasks first, then each epic with its tasks, in the given order.
+final class TrackerImportTodo extends TrackerChange {
+  const TrackerImportTodo({this.epics = const [], this.tasks = const []});
+
+  final List<TrackerImportEpic> epics;
+  final List<TrackerImportTask> tasks;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'import_todo',
+    'epics': [for (final epic in epics) epic.toJson()],
+    'tasks': [for (final task in tasks) task.toJson()],
+  };
+}

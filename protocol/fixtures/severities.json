@@ -1,0 +1,4 @@
+{
+  "comment": "How loud an incident is, as both sides name it on the wire. The Swift side holds RuleSeverity to this list; the panel side holds IncidentSeverity, which carries one case more — `unknown`, for a word a later helper may send and this build cannot name. A severity added on one side and forgotten on the other fails here rather than reaching the owner as a light of the wrong colour.",
+  "severities": ["warning", "critical"]
+}

@@ -1,0 +1,160 @@
+import Foundation
+
+/// What the helper found when it looked at a vendor's hook configuration.
+///
+/// The panel used to offer «Install» and «Repair» side by side because nothing
+/// on the wire said which of the two words was true. Both call the same
+/// idempotent operation, so what was missing was never the action — it was the
+/// knowledge.
+enum HookInstallationState: String, CaseIterable, Codable, Equatable, Sendable {
+    /// No handler of ours stands in the vendor's configuration.
+    case absent
+
+    /// A handler stands on every event of this build, points at the published
+    /// bridge, and the bridge is the one this helper ships.
+    case ready
+
+    /// A handler stands, but something about it is wrong. `reasons` says what.
+    case needsRepair
+
+    /// The configuration does not parse, or is not a plain file. Installing and
+    /// removing would fail on it too, so the owner is told rather than offered a
+    /// button that always refuses.
+    case unreadable
+}
+
+/// Why a standing hook still needs a hand.
+///
+/// Several can hold at once — a bridge that lags and a handler that misses an
+/// event are one press apart but two facts — so this travels as a list.
+enum HookRepairReason: String, CaseIterable, Codable, Equatable, Sendable {
+    /// The configuration names a bridge that is not there.
+    case bridgeMissing
+
+    /// The published bridge is not the one inside this helper's bundle. The
+    /// helper republishes it when it starts and when the bundle changes under
+    /// it, so this is what stays when that republishing failed, and what a
+    /// copy not allowed to publish goes on saying.
+    case bridgeStale
+
+    /// Our handler points somewhere other than the bridge this helper publishes.
+    case commandElsewhere
+
+    /// Our handler stands on some of this build's events but not all: it was
+    /// written by an older build that knew fewer.
+    case eventsMissing
+
+    /// The event handlers stand, and the device guard beside them does not:
+    /// it is missing, stands on another event or behind another matcher, or
+    /// is asynchronous — which a guard cannot be, since the command it
+    /// answers for has already run by the time it speaks. The hooks report
+    /// everything, and nothing stops a command aimed at a phone someone else
+    /// holds.
+    case guardMissing
+
+    /// The event handlers stand, and the summary's stop guard
+    /// (`SummaryStopGuard`) does not, or stands in a shape that stops
+    /// nothing: a session whose call to `set_summary` failed ends its turn
+    /// without saying so, and the owner is left with no ways to go on.
+    case stopGuardMissing
+
+    /// Codex hooks are switched off in `config.toml` by an explicit `false`.
+    /// A missing key is not this: Codex needs no key to run hooks, and the
+    /// installer never writes one that was not already there.
+    case hooksDisabledInConfig
+
+    /// Codex has not been shown this hook, so it will not run it. Trust is
+    /// recorded per handler under `[hooks.state]` in `config.toml`, and Codex
+    /// says of a handler without one: «1 hook needs review before it can run».
+    /// Saqlume writes the handler and never the trust — that review is Codex's
+    /// own, and it is where the owner sees the command before it runs inside
+    /// his loop.
+    case hooksNotTrusted
+
+    /// The event handlers stand, and the picker guard (`PickerGuard`) does
+    /// not, or stands in a shape that answers nothing: Claude Code's picker
+    /// is not shown in the window's conversation and is answered only in
+    /// the terminal.
+    case pickerGuardMissing
+
+    /// The event handlers stand, and Claude Code's status line does not run
+    /// the bridge: the user's own line stands there unwrapped — `/statusline`
+    /// writes it anew — or ours names another bridge, or there is none. The
+    /// rate limits Claude Code hands only to its status line never reach
+    /// the helper. A press wraps the line standing there and keeps it inside.
+    case statusLineMissing
+}
+
+/// Whether Saqlume's MCP server, `saqlume-mcp`, stands in a vendor's own list
+/// of servers. Beside the hook rather than inside its state: the two are
+/// installed by one press and stand in different files, and either may be
+/// there without the other.
+enum MCPServerState: String, CaseIterable, Codable, Equatable, Sendable {
+    /// A server named `saqlume` runs the published `saqlume-mcp`.
+    case installed
+
+    /// No server named `saqlume`.
+    case missing
+
+    /// A server named `saqlume` that is not ours: another command, or a shape
+    /// Saqlume does not write. It is left as it stands, and the press does not
+    /// touch it.
+    case conflict
+
+    /// Saqlume does not install its server into this vendor.
+    case unsupported
+}
+
+/// Every vendor's answer, as `describe_hooks` gives it.
+struct HookStates: Codable, Equatable, Sendable {
+    let hooks: [HookState]
+
+    init(hooks: [HookState]) {
+        self.hooks = hooks
+    }
+}
+
+/// One vendor's answer.
+struct HookState: Codable, Equatable, Sendable {
+    let vendor: AgentVendor
+    let state: HookInstallationState
+    let reasons: [HookRepairReason]
+
+    /// The file the owner would open to see this for himself.
+    let configPath: String
+
+    let mcp: MCPServerState
+
+    init(
+        vendor: AgentVendor,
+        state: HookInstallationState,
+        reasons: [HookRepairReason] = [],
+        configPath: String,
+        mcp: MCPServerState = .unsupported
+    ) {
+        self.vendor = vendor
+        self.state = state
+        self.reasons = reasons
+        self.configPath = configPath
+        self.mcp = mcp
+    }
+}
+
+/// What one configuration file says, before anything is known about the bridge
+/// underneath it. The editor reads files; the bridge belongs to the manager that
+/// publishes it, and neither reaches into the other's half.
+struct HookConfigurationReading: Equatable, Sendable {
+    let state: HookInstallationState
+    let reasons: [HookRepairReason]
+    let configPath: String
+
+    init(
+        state: HookInstallationState,
+        reasons: [HookRepairReason] = [],
+        configPath: String
+    ) {
+        self.state = state
+        self.reasons = reasons
+        self.configPath = configPath
+    }
+}

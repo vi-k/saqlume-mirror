@@ -1,0 +1,5 @@
+# The release of the epic lets go of nobody, yet turns working to open and clears at_gate. Review: round 3.
+in: Release
+property: ReleaseLetsGoOfTheTask
+-                             IF i = E \/ (i = T /\ holder[T] = h) THEN None ELSE holder[i]]
++                             IF FALSE THEN None ELSE holder[i]]

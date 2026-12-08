@@ -1,0 +1,11 @@
+{
+  "session_id": "codex-prompt",
+  "transcript_path": "/private/tmp/SYNTHETIC_TRANSCRIPT_CANARY.jsonl",
+  "cwd": "/Users/example/work/saqlume",
+  "hook_event_name": "UserPromptSubmit",
+  "permission_mode": "default",
+  "turn_id": "SYNTHETIC_TURN_CANARY",
+  "prompt": "SYNTHETIC_PROMPT_CANARY",
+  "unknown_nested": {"secret": "SYNTHETIC_SECRET_CANARY"},
+  "synthetic_test_canaries": ["SYNTHETIC_TRANSCRIPT_CANARY", "SYNTHETIC_TURN_CANARY", "SYNTHETIC_SECRET_CANARY"]
+}

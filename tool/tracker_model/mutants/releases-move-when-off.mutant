@@ -1,0 +1,5 @@
+# With releases off, a move still goes through (tracker_releases_off missing).
+in: Move
+property: OffFreezes
+-     /\ on /\ ~dropped[t]
++     /\ ~dropped[t]

@@ -1,0 +1,3331 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/gestures.dart'
+    show
+        Drag,
+        DragStartBehavior,
+        GestureBinding,
+        PointerDeviceKind,
+        PointerScrollEvent,
+        PointerSignalEvent,
+        TapGestureRecognizer,
+        VerticalDragGestureRecognizer,
+        computeHitSlop,
+        kPrimaryMouseButton;
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart'
+    show HardwareKeyboard, KeyEvent, LogicalKeyboardKey;
+import 'package:material_ui/material_ui.dart';
+
+import '../app/formatting.dart';
+import '../app/localized_app.dart' show saqlumeDarkTheme, saqlumeTheme;
+import '../core/model/agent_session.dart';
+import '../core/model/conversation.dart';
+import '../core/model/pending_picker.dart';
+import '../core/model/picker_questions.dart';
+import '../core/native/native_control.dart';
+import '../l10n/app_localizations.dart';
+import '../markdown/md_ansi.dart' show MdAnsiColour, mdAnsiInk;
+import '../markdown/md_doc.dart';
+import '../markdown/md_find_bar.dart' show MdFindBar;
+import '../markdown/md_glyphs.dart';
+import '../markdown/md_grid_view.dart';
+import '../markdown/md_inline.dart' show MdInk, MdRange;
+import '../panel/blocks/agents_block.dart'
+    show agentStateColour, isCalling, sessionMark;
+import '../panel/blocks/session_sections.dart' show SessionSectionsScope;
+import '../tracker/tracker_numbers.dart';
+import 'chosen_ways.dart';
+import 'console_font.dart';
+import 'console_link.dart';
+import 'console_palette.dart';
+import 'drawer_colour.dart' show questionPaint, tasksPaint;
+import 'drawer_line.dart' show DrawerLineColours, drawerLineColours;
+import 'picker_card.dart';
+import 'picker_drafts.dart';
+import 'sent_prompts.dart';
+import 'session_words.dart' show HeldTasks;
+
+/// A session's own conversation, the page of the «История» tab beside its
+/// console: the owner's prompts and the agent's answers one after another,
+/// in the console's type on its ground, as one markdown text on the grid
+/// ([MdGridView]) — chosen, copied and opened as an answer is. The owner's
+/// word of 2026-11-12: «сделать свою собственную историю переписки.
+/// отдельная живая страница шрифтом консоли. ответы и промпты друг за
+/// другом». See `docs/records/2026-11-12-conversation-history-design.md`.
+///
+/// Live: read again whenever the row's conversation grows
+/// ([AgentSession.conversation]), and kept at its end while it is there.
+///
+/// A page shorter than its place rests on the bottom, the latest entry
+/// where a long page keeps it, the room above empty: «пока история
+/// небольшая, пусть она прижимается к низу, а не к верху» (the owner's
+/// TODO.md, 2026-11-13).
+class ConversationView extends StatefulWidget {
+  const ConversationView({
+    super.key,
+    required this.session,
+    required this.read,
+    required this.links,
+    this.place,
+    this.onPlace,
+    this.ground,
+    this.edge,
+    this.colours,
+    this.tasks,
+    this.filter = HistoryFilter.all,
+    this.onWhole,
+    this.lit,
+    this.findAsked,
+    this.shownAsked,
+    this.chosen,
+    this.trackerTasks,
+    this.heldTasks,
+    this.onAnswerPicker,
+    this.pickerDrafts,
+    this.pickerKeys,
+    this.sent,
+  });
+
+  final AgentSession session;
+
+  /// Where the prompts the window sent the session wait for the helper to
+  /// bring them; [sentPrompts] when not told.
+  final SentPrompts? sent;
+
+  /// Sends the owner's answers to the picker the session waits on
+  /// ([AgentSession.picker]), shown at the foot of the page
+  /// ([PickerCard]); whether the picker took them, null when they did not
+  /// reach it. None, and the picker is not shown.
+  final Future<bool?> Function(PendingPicker picker, List<String> answers)?
+  onAnswerPicker;
+
+  /// Where the picker's card keeps what the owner marked and typed over a
+  /// restart of the window ([PickerCard.drafts]).
+  final PickerDrafts? pickerDrafts;
+
+  /// Asks the picker's card to take the keys ([PickerCard.keys]).
+  final PickerKeys? pickerKeys;
+
+  /// The tasks of the tracker of the session's project: a task's number
+  /// the agent wrote, `#12`, stands as a link to its tab, ⌘-clicked, the
+  /// number alone, read by the page's own Markdown ([MdNumberLinks]).
+  /// None, and `#12` stays as it is.
+  final ConversationTasks? trackerTasks;
+
+  /// The tracker's tasks the session holds: a file's name the agent wrote
+  /// alone, as `requirements.md` after `put_file`, is read from their
+  /// folders ([MdGridView.taskFolders]) before the session's folder. The
+  /// owner's task 86: «сессия может в своём ответе сослаться на файл из
+  /// своей задачи. но этот файл не открывается по нажатию».
+  final HeldTasks? heldTasks;
+
+  /// Which entries the page shows: «добавить в Историю фильтрацию» (the
+  /// owner's TODO.md, 2026-11-16).
+  final HistoryFilter filter;
+
+  /// A click on an entry of a page that shows only some: told the source
+  /// offset the entry starts at in the whole conversation's page, for its
+  /// holder to show it there. «при нажатии открывать это место в Истории»
+  /// (the owner, 2026-11-16). A double click chooses a word, as anywhere:
+  /// the click waits out the Mac's own wait of one
+  /// ([NativeControl.doubleClickInterval]), none when it is not told.
+  final ValueChanged<int>? onWhole;
+
+  /// Where the entry to light up as the page opens starts, a source offset
+  /// of the page: the one [onWhole] of a filtered page opened it at, lit
+  /// as an entry the map takes the page to. «из minimap загорается, а если
+  /// нажать из Промптов, то не загорается» (the owner, 2026-11-18). Taken
+  /// as the page is made; a later one lights nothing.
+  final int? lit;
+
+  /// Set when the page is to open its find bar: Command-F in the console
+  /// under it, through the History drawer. The page lets it go as it opens
+  /// the bar, as soon as it has entries to find in: a page just opened
+  /// reads them first.
+  final ValueNotifier<bool>? findAsked;
+
+  /// Set when the page is to show an entry the summary over it names
+  /// ([ConversationShow]): its «ответов: 3», its task or its prompt pressed,
+  /// through the History drawer. «при нажатии на ответы переместить на
+  /// первый ответ» (the owner, 2026-11-28), «в сводке беседы Задачу
+  /// и Промпты сделай ссылками» (2026-11-29). The page lets it go as it
+  /// brings the entry to its first line and lights it, as an entry the map
+  /// takes it to, once it has read its entries: a page just opened reads
+  /// them first.
+  final ValueNotifier<ConversationShow?>? shownAsked;
+
+  /// Where what the page chooses goes ([MdGridView.chosen]): set, the page
+  /// takes no keys, and the console under it copies what it has chosen.
+  final MdGridChosen? chosen;
+
+  /// The colour of the map's stroke under the pointer, when its holder
+  /// says: the History drawer's line. Otherwise the console's text. It
+  /// framed the part in sight too, until the map took the window of the
+  /// History 2 of then, «окно в карте сделай как в истории 2» (the owner,
+  /// 2026-11-26).
+  final Color? edge;
+
+  /// History's colours, from its menu: a prompt's band and words.
+  /// Otherwise the summary field's ground and the console's words.
+  final DrawerLineColours? colours;
+
+  /// The colours of the tasks and their steps, from History's menu:
+  /// their words on the page, duller ([historyTaskWords]), and their
+  /// strokes on the map: «в
+  /// обычной истории цвета Задач и Сейчас и разделительной линии сделай как
+  /// в Истории 2 из настройки», then «убери жирный. добавь цвета фона.
+  /// сделай цвета как в Истории 2. это касается задачи, сейчас и промптов.
+  /// ответы не трогай» (the owner, 2026-11-23). The palette's green with
+  /// none ([tasksPaint]), since task 115.
+  final DrawerLineColours? tasks;
+
+  /// What the page is drawn on, when its holder says: the History drawer's
+  /// own, the window status bar's. Otherwise the console's ground.
+  final Color? ground;
+
+  /// The conversation the helper keeps under a key; null when it could not
+  /// say.
+  final Future<List<ConversationEntry>?> Function(String key) read;
+
+  final ConsoleLinks links;
+
+  /// Where the owner left the page scrolled up: the source offset at its
+  /// top, from [onPlace]; null for a page at its end, which follows it.
+  final int? place;
+
+  /// Told the source offset at the top while the page is scrolled up, and
+  /// null when it is at its end again. The owner's word of 2026-11-12:
+  /// «если история сдвинута наверх, то сохранять позицию в истории».
+  final ValueChanged<int?>? onPlace;
+
+  @override
+  State<ConversationView> createState() => _ConversationViewState();
+}
+
+/// The tasks of a tracker, for a conversation's page to link by number
+/// ([ConversationView.trackerTasks]); told when the numbers it knows may
+/// have changed.
+abstract interface class ConversationTasks implements Listenable {
+  /// Which numbers the tracker knows now: another value when one comes or
+  /// goes, the archive's read too, not when a title changes; null before
+  /// the tracker is read.
+  Object? get revision;
+
+  /// The title of task [number], live or archived, or null for a number
+  /// the tracker does not have.
+  String? titleOf(int number);
+
+  /// Opens task [number]'s tab.
+  void open(int number);
+}
+
+class _ConversationViewState extends State<ConversationView> {
+  /// The conversations read last, by their keys, the newest last: a page
+  /// opened again shows what it showed at once, while it reads again.
+  static final _readLast = <String, List<ConversationEntry>>{};
+
+  /// How many conversations [_readLast] keeps.
+  static const _kept = 6;
+
+  late var _entries =
+      _readLast[widget.session.conversation?.key] ??
+      const <ConversationEntry>[];
+
+  /// Where [sentPrompts] keeps the prompts sent to the session.
+  String get _sentKey => sentKeyOf(widget.session);
+
+  SentPrompts get _book => widget.sent ?? sentPrompts;
+
+  /// [_entries] and after them the prompts the window sent the session that
+  /// the helper has not brought yet ([sentPrompts]): «ставь сразу, а потом
+  /// уже проверяй» (the owner's task 99). [_entries] itself with none.
+  List<ConversationEntry> get _all {
+    final sent = _book.of(_sentKey);
+    if (sent.isEmpty) return _entries;
+    if (!identical(_allOf, _entries) || !identical(_allSent, sent)) {
+      _allOf = _entries;
+      _allSent = sent;
+      _allEntries = List.unmodifiable([
+        ..._entries,
+        for (final each in sent) each.entry,
+      ]);
+    }
+    return _allEntries;
+  }
+
+  List<ConversationEntry>? _allOf;
+  List<SentPrompt>? _allSent;
+  List<ConversationEntry> _allEntries = const [];
+
+  /// Wakes the page when a prompt sent is due to be said lost
+  /// ([SentPrompts.lost]).
+  Timer? _lostTimer;
+
+  /// When the last read the page took up began ([_read]), and of which
+  /// place in [sentPrompts]: the helper's word of that moment of that
+  /// conversation. A prompt sent is said lost only by a read of its own
+  /// conversation begun once it was due ([_freshFor]): one process of codex
+  /// goes from thread to thread under one page.
+  DateTime? _readAt;
+  String? _readKey;
+
+  /// How many reads [_read] has asked and not had answered: while one is
+  /// out, the page waits for it before it asks again for the prompts sent
+  /// ([_wakeForLost]).
+  var _reading = 0;
+
+  /// After a read that failed, no read for the prompts sent before this
+  /// ([_lostRetry]).
+  DateTime? _retryAt;
+
+  /// How soon the page reads again for the prompts sent after a read that
+  /// failed.
+  static const _lostRetry = Duration(seconds: 5);
+
+  /// [ConversationView.lit] as the page was made.
+  late final _litOnOpen = widget.lit;
+
+  /// [_litOnOpen] until its entry is brought to the top ([_placeLit]), a
+  /// few frames: the page lays out what is near sight first.
+  late int? _litToPlace = widget.lit;
+  var _litPlaces = 3;
+
+  /// Whether the conversation has been read since the view was made: till
+  /// then the page is of the entries last read of it, which may be others.
+  var _readDone = false;
+
+  /// Whether the last read came back with nothing to say: the helper went
+  /// away under it. The next snapshot reads it again ([didUpdateWidget]).
+  var _readFailed = false;
+
+  /// The entries [ConversationView.filter] shows, of [_shownOf].
+  List<ConversationEntry> _shown = const [];
+  List<ConversationEntry>? _shownOf;
+  HistoryFilter? _shownBy;
+
+  /// The prompts of [entries] the agent answered the prompt before them, or
+  /// asked a picker's question after it: a page that leaves the agent's
+  /// words out keeps them apart.
+  static Set<ConversationEntry> _answeredIn(List<ConversationEntry> entries) {
+    final answered = Set<ConversationEntry>.identity();
+    var since = false;
+    for (final entry in entries) {
+      switch (entry.kind) {
+        case ConversationEntryKind.answer ||
+            ConversationEntryKind.question ||
+            ConversationEntryKind.failure:
+          since = true;
+        case ConversationEntryKind.prompt:
+          if (since) answered.add(entry);
+          since = false;
+        case ConversationEntryKind.task ||
+            ConversationEntryKind.now ||
+            ConversationEntryKind.suggestions:
+          break;
+      }
+    }
+    return answered;
+  }
+
+  List<ConversationEntry> _filtered() {
+    final filter = widget.filter;
+    final all = _all;
+    if (!identical(_shownOf, all) || _shownBy != filter) {
+      _shownOf = all;
+      _shownBy = filter;
+      _shown = filter == HistoryFilter.all
+          ? all
+          : [
+              for (final entry in all)
+                if (filter.shows(entry.kind)) entry,
+            ];
+    }
+    return _shown;
+  }
+
+  /// The page of [_entries], made again only when they change or the day
+  /// does: a long conversation's took a good part of a frame, and the page
+  /// is built again with each snapshot of the session.
+  ({String text, List<MdFrame> frames})? _made;
+  List<ConversationEntry>? _pageOf;
+  DateTime? _pageDay;
+  Locale? _pageLocale;
+
+  /// The ways to go on the page was made with: chosen, and whether the
+  /// agent was at work ([conversationPage]).
+  Set<String>? _pageChosen;
+  bool? _pageWorking;
+  List<String>? _pageRecommended;
+  List<String>? _pageDrafts;
+
+  /// The tasks' [ConversationTasks.revision] the grid was last given.
+  Object? _gridTasks;
+
+  /// The prompts sent the page was made saying lost.
+  List<ConversationEntry>? _pageLost;
+
+  /// Where a place in the page before [_made] stands in it, for the grid
+  /// to keep what is at its top ([MdGridView.moved]).
+  int Function(int source)? _carry;
+
+  /// The place told [ConversationView.onPlace] last; null at the end, or
+  /// before any was told.
+  int? _told;
+
+  /// Where each conversation's page was left scrolled up, by its key and
+  /// filter, as [_told] and the place it was in that page: opened again at
+  /// that place, the page finds the same words in what it is now, its
+  /// signs changed meanwhile ([_placeOpened]).
+  static final _placesLeft =
+      <(String, HistoryFilter), ({int told, ConversationPlace place})>{};
+
+  /// How many pages [_placesLeft] keeps, the last left: the window keeps a
+  /// place for each conversation, and one past these opens at the offset
+  /// alone.
+  static const _placesKept = 32;
+
+  /// [ConversationView.place] in the page the grid is made with
+  /// ([_placeOpened]), once found.
+  int? _openedAt;
+  var _openFound = false;
+
+  /// Whether the grid has told a place, or the end, since the page opened:
+  /// [ConversationView.place] is then in the page as it is now.
+  var _placeTold = false;
+
+  /// [ConversationView.place] in [page], the page of [shown]: where the
+  /// page left there ([_placesLeft]) has the same words now.
+  int? _placeOpened(
+    ({String text, List<MdFrame> frames}) page,
+    List<ConversationEntry> shown,
+  ) {
+    if (_placeTold) return widget.place;
+    if (_openFound) return _openedAt;
+    _openFound = true;
+    final place = widget.place;
+    final key = widget.session.conversation?.key;
+    final left = key == null ? null : _placesLeft[(key, widget.filter)];
+    return _openedAt = place != null && left != null && left.told == place
+        ? conversationPlaceIn(_cameIn(left.place), page, shown) ?? place
+        : place;
+  }
+
+  /// [place] at the helper's prompt that brought the sent one it stood on,
+  /// or stood under ([SentPrompts.cameAs]).
+  ConversationPlace _cameIn(ConversationPlace place) => (
+    entry: _book.cameAs(place.entry) ?? place.entry,
+    above: switch (place.above) {
+      final above? => _book.cameAs(above) ?? above,
+      null => null,
+    },
+    index: place.index,
+    words: place.words,
+    at: place.at,
+  );
+
+  /// Which `#N` of [page] its Markdown makes a link, while the tracker is
+  /// read: a number the tracker knows, to its task's tab, in the agent's
+  /// words, its tasks and its steps ([conversationPage]'s `numbered`), not
+  /// in the owner's prompts: `[Image #1]`, `!echo '#12'` (codex's review of
+  /// task 159, finding 1). Its key is the tracker's, its numbers' and the
+  /// page's: the same answer for the same key.
+  MdNumberLinks? _numbersOf(String page) => switch (widget.trackerTasks) {
+    final tasks? => switch (tasks.revision) {
+      final known? => MdNumberLinks(
+        (number) =>
+            tasks.titleOf(number) == null ? null : trackerTaskAddress(number),
+        at: _numberedAt(_madeNumbered),
+        key: (tasks, known, page),
+      ),
+      null => null,
+    },
+    null => null,
+  };
+
+  /// The ranges [conversationPage] said the numbers link in, the made
+  /// page's.
+  List<(int, int)> _madeNumbered = const [];
+
+  static bool Function(int source) _numberedAt(List<(int, int)> ranges) =>
+      (source) {
+        var low = 0;
+        var high = ranges.length;
+        while (low < high) {
+          final middle = (low + high) >> 1;
+          if (ranges[middle].$2 <= source) {
+            low = middle + 1;
+          } else {
+            high = middle;
+          }
+        }
+        return low < ranges.length && ranges[low].$1 <= source;
+      };
+
+  void _tasksChanged() {
+    if (mounted && widget.trackerTasks?.revision != _gridTasks) {
+      setState(() {});
+    }
+  }
+
+  void _chose() {
+    if (!mounted) return;
+    final chosen = chosenWays.of(
+      widget.session.id,
+      list: widget.session.summary?.suggestionsAt,
+    );
+    if (chosen != _pageChosen) setState(() {});
+  }
+
+  /// The latest question asked: an answer to an earlier one that comes
+  /// after it is let go.
+  var _asked = 0;
+
+  /// Whether the page is at its end: no button to take it there.
+  late var _atEnd = widget.place == null;
+
+  final _grid = GlobalKey<MdGridViewState>();
+
+  /// Counts the page's scrolls, for its map to follow them.
+  final _moved = ValueNotifier(0);
+
+  /// Whether the grid's find bar is open: an entry brought to the top
+  /// stands under it.
+  final _finding = ValueNotifier(false);
+
+  /// The colours of the tasks and their steps ([ConversationView.tasks]).
+  DrawerLineColours _tasks(Brightness brightness) =>
+      widget.tasks ?? drawerLineColours(brightness, tasksPaint);
+
+  /// The page's frames' colours.
+  MdFrameInks _inks(Brightness brightness) => conversationInks(
+    brightness,
+    history: widget.colours,
+    tasks: _tasks(brightness),
+  );
+
+  /// A [_placeLit] is asked for the end of this frame.
+  var _litAsked = false;
+
+  /// Asks [_placeLit] for the end of this frame, once, while there is an
+  /// entry to bring to the top: where the entries stand is known once the
+  /// page is laid out.
+  void _askLit() {
+    if (_litAsked || _litToPlace == null) return;
+    _litAsked = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _litAsked = false;
+      if (mounted) _placeLit();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  /// Brings the entry a filtered page opened «Всё» at to the page's first
+  /// line, under the find bar when it is open, a few frames running.
+  void _placeLit() {
+    final grid = _grid.currentState;
+    final page = _made;
+    final lit = _litToPlace;
+    if (grid == null || page == null || lit == null || !_readDone) return;
+    final entry = page.frames.indexWhere((frame) => frame.start == lit);
+    if (entry < 0 || --_litPlaces <= 0) _litToPlace = null;
+    if (entry < 0) return;
+    final at = grid.map([lit])?.at.single;
+    if (at != null) {
+      grid.scrollTo(at - (_finding.value ? MdFindBar.height : 0));
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _askLit();
+    });
+  }
+
+  /// Where a click on a filtered page went down, until it moves or lets
+  /// go; null for any other press.
+  Offset? _pressFrom;
+
+  /// The wait for a second click after a click on an entry.
+  Timer? _pressWait;
+
+  /// The wait of a double click the host told last; null before it has.
+  Duration? _doubleClick;
+
+  /// Asks the host the wait again: its owner may change it any time.
+  void _askWait() => unawaited(
+    const NativeControl().doubleClickInterval().then((wait) {
+      if (mounted) _doubleClick = wait;
+    }),
+  );
+
+  void _pressDown(PointerDownEvent event) {
+    final second = _pressWait?.isActive ?? false;
+    _pressWait?.cancel();
+    _pressWait = null;
+    final keys = HardwareKeyboard.instance;
+    final plain =
+        event.kind == PointerDeviceKind.mouse &&
+        event.buttons == kPrimaryMouseButton &&
+        !keys.isMetaPressed &&
+        !keys.isShiftPressed &&
+        !keys.isControlPressed &&
+        !keys.isAltPressed;
+    _pressFrom = plain && !second ? event.position : null;
+    if (_pressFrom != null) _askWait();
+  }
+
+  bool _farFrom(Offset from, Offset to) =>
+      (to - from).distance >
+      computeHitSlop(
+        PointerDeviceKind.mouse,
+        MediaQuery.maybeGestureSettingsOf(context),
+      );
+
+  void _pressMove(PointerMoveEvent event) {
+    final from = _pressFrom;
+    if (from != null && _farFrom(from, event.position)) _pressFrom = null;
+  }
+
+  void _pressUp(PointerUpEvent event) {
+    final from = _pressFrom;
+    _pressFrom = null;
+    if (from == null || _farFrom(from, event.position)) return;
+    final source = _grid.currentState?.sourceAt(from);
+    if (source == null) return;
+    final wait = _doubleClick;
+    if (wait == null || wait <= Duration.zero) {
+      _openWhole(source);
+    } else {
+      _pressWait = Timer(wait, () => _openWhole(source));
+    }
+  }
+
+  /// The index of the entry of the page at [source]; null outside them.
+  int? _entryAt(int source) {
+    final page = _made;
+    final shown = _pageOf;
+    if (page == null || shown == null) return null;
+    var index = -1;
+    for (final (at, frame) in page.frames.indexed) {
+      if (frame.start > source) break;
+      index = at;
+    }
+    return index < 0 || index >= shown.length ? null : index;
+  }
+
+  /// Where the pointer is over a filtered page, a point on the screen; null
+  /// off it.
+  final _hover = ValueNotifier<Offset?>(null);
+
+  /// Where the entry under [_hover] stands in the grid, in points from its
+  /// top; null with none.
+  ({double top, double bottom})? _lit() {
+    final at = _hover.value;
+    final grid = _grid.currentState;
+    final page = _made;
+    if (at == null || grid == null || page == null) return null;
+    final source = grid.sourceAt(at);
+    final index = source == null ? null : _entryAt(source);
+    if (index == null) return null;
+    final next = index + 1 < page.frames.length
+        ? page.frames[index + 1].start
+        : null;
+    return grid.linesBetween(page.frames[index].start, next);
+  }
+
+  /// The way to go on under the pointer, where it is on the screen and in
+  /// the page's box; null off them, or with no console to take them.
+  final _overWay = ValueNotifier<({Offset global, Offset local})?>(null);
+
+  /// Where the pointer last hovered over the page, on the screen and in
+  /// its box; null off it. Command pressed or let go there lights a spent
+  /// way under it or puts it out ([_metaChanged]).
+  ({Offset global, Offset local})? _hovered;
+
+  /// Where a press on the page went down, until it moves or lets go.
+  Offset? _wayFrom;
+
+  /// The way to go on at [global], a point on the screen, trimmed, its
+  /// entry's index on the page and where its words stand across the line
+  /// under [global], on the screen; null off them. Only over its words, not
+  /// the rest of the line: «сделай подсказки кнопками не на всю ширину. я
+  /// часто нажимаю на пустое пространство, чтобы вернуть консоли фокус, и
+  /// случайно нажимаю на них» (the owner, 2026-11-29). And only the latest,
+  /// not spent ([waysSpent]): «прошлые варианты подсказок пусть остаются,
+  /// но не будут кнопками» (the same day), unless [spent] lets them: with
+  /// Command held they go into the prompt, «нажимать старые подсказки
+  /// через Cmd-click» (the owner, 2026-12-01).
+  ({String way, int entry, double left, double right})? _wayAt(
+    Offset global, {
+    bool spent = false,
+  }) {
+    final view = _grid.currentState;
+    final source = view?.sourceAt(global);
+    final index = source == null ? null : _entryAt(source);
+    final page = _made;
+    final shown = _pageOf;
+    if (view == null ||
+        source == null ||
+        index == null ||
+        page == null ||
+        shown == null) {
+      return null;
+    }
+    final entry = shown[index];
+    if (entry.kind != ConversationEntryKind.suggestions) return null;
+    if (!spent &&
+        waysSpent(shown, index, working: agentAtWork(widget.session))) {
+      return null;
+    }
+    var at = page.frames[index].start;
+    final summary = widget.session.summary;
+    final recommended = summary?.recommended ?? const <String>[];
+    final drafts = summary?.drafts ?? const <String>[];
+    final ways = entry.text.split('\n');
+    final signed = waysSigned(ways, recommended: recommended, drafts: drafts);
+    for (final way in ways) {
+      final written = wayWritten(
+        way,
+        recommended: recommended,
+        drafts: drafts,
+        signed: signed,
+      );
+      if (source <= at + written.length) {
+        if (source < at || way.trim().isEmpty) return null;
+        final words = view.wordsAcross(global, at, at + written.length);
+        if (words == null ||
+            global.dx < words.left ||
+            global.dx >= words.right) {
+          return null;
+        }
+        return (
+          way: way.trim(),
+          entry: index,
+          left: words.left,
+          right: words.right,
+        );
+      }
+      // Broken with two spaces ([conversationPage]).
+      at += written.length + 3;
+    }
+    return null;
+  }
+
+  /// The words of the way to go on under the pointer, on the line under
+  /// it, in points from the grid's top left; null off them.
+  ({double top, double bottom, double? left, double? right})? _wayLit() {
+    final over = _overWay.value;
+    final grid = _grid.currentState;
+    final page = _made;
+    final pitch = grid?.linePitch;
+    if (over == null || grid == null || page == null || pitch == null) {
+      return null;
+    }
+    final way = _wayUnder(over.global);
+    if (way == null || pitch <= 0) return null;
+    final index = way.entry;
+    final span = grid.linesBetween(
+      page.frames[index].start,
+      index + 1 < page.frames.length ? page.frames[index + 1].start : null,
+    );
+    if (span == null) return null;
+    final top = span.top + ((over.local.dy - span.top) / pitch).floor() * pitch;
+    if (top < span.top || top + pitch > span.bottom + 0.5) return null;
+    // The box's left on the screen, which the pointer's two places tell.
+    final origin = over.global.dx - over.local.dx;
+    return (
+      top: top,
+      bottom: top + pitch,
+      left: way.left - origin,
+      right: way.right - origin,
+    );
+  }
+
+  static bool get _metaHeld => HardwareKeyboard.instance.isMetaPressed;
+
+  /// The way a press at [global] takes, as the keys held now say: a spent
+  /// one too with Command held. Over a link or a path in its words too:
+  /// they are no links there ([MdFrame.links]).
+  ({String way, int entry, double left, double right})? _wayUnder(
+    Offset global,
+  ) => _wayAt(global, spent: _metaHeld);
+
+  void _overWayAt(Offset global, Offset local) {
+    _hovered = (global: global, local: local);
+    _overWay.value =
+        chosenWays.takes(widget.session.id) && _wayUnder(global) != null
+        ? (global: global, local: local)
+        : null;
+  }
+
+  void _leftWays() {
+    _hovered = null;
+    _overWay.value = null;
+  }
+
+  /// Command pressed or let go with the pointer still: a spent way under
+  /// it lights up or goes out, as one under a pointer moved there would.
+  bool _metaChanged(KeyEvent event) {
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.metaLeft ||
+        key == LogicalKeyboardKey.metaRight ||
+        key == LogicalKeyboardKey.meta) {
+      if (_hovered case final over?) _overWayAt(over.global, over.local);
+    }
+    return false;
+  }
+
+  void _wayDown(PointerDownEvent event) {
+    // A press says where the pointer is as a hover does: one that came
+    // with no move before it is lit or put out here.
+    _overWayAt(event.position, event.localPosition);
+    final keys = HardwareKeyboard.instance;
+    final plain =
+        event.kind == PointerDeviceKind.mouse &&
+        event.buttons == kPrimaryMouseButton &&
+        !keys.isShiftPressed &&
+        !keys.isControlPressed &&
+        !keys.isAltPressed;
+    _wayFrom = plain ? event.position : null;
+  }
+
+  void _wayMove(PointerMoveEvent event) {
+    // A drag is no hover, but leaves the pointer elsewhere all the same:
+    // Command pressed after it lights what is under it now.
+    _hovered = (global: event.position, local: event.localPosition);
+    final from = _wayFrom;
+    if (from != null && _farFrom(from, event.position)) _wayFrom = null;
+  }
+
+  /// A click on a way to go on hands it to the session's console, as the
+  /// field under it does: sent, or put into its prompt with Command held
+  /// or when the session marked it one to finish. A spent way takes only
+  /// the click with Command, into the prompt.
+  void _wayUp(PointerUpEvent event) {
+    final from = _wayFrom;
+    _wayFrom = null;
+    if (from == null || _farFrom(from, event.position)) return;
+    final way = _wayUnder(from)?.way;
+    if (way == null) return;
+    final draft = widget.session.summary?.drafts.contains(way) ?? false;
+    final send = !draft && !HardwareKeyboard.instance.isMetaPressed;
+    chosenWays.press(widget.session.id, send ? way : '$way\n', send: send);
+  }
+
+  /// [grid], whose ways to go on are pressed as the field under the
+  /// console's are, lit up under the pointer.
+  Widget _waysPressed(Widget grid) => MouseRegion(
+    // Entered too when the page comes under a pointer standing still, a
+    // session's page taking another's place.
+    onEnter: (event) => _overWayAt(event.position, event.localPosition),
+    onHover: (event) => _overWayAt(event.position, event.localPosition),
+    onExit: (_) => _leftWays(),
+    child: Listener(
+      onPointerDown: _wayDown,
+      onPointerMove: _wayMove,
+      onPointerUp: _wayUp,
+      onPointerCancel: (_) => _wayFrom = null,
+      child: Stack(
+        children: [
+          grid,
+          Positioned.fill(
+            child: ValueListenableBuilder(
+              valueListenable: _overWay,
+              builder: (context, over, _) => MouseRegion(
+                opaque: false,
+                hitTestBehavior: HitTestBehavior.translucent,
+                cursor: over == null
+                    ? MouseCursor.defer
+                    : SystemMouseCursors.click,
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    key: const ValueKey('conversation-way-lit'),
+                    painter: _LitPainter(
+                      lit: _wayLit,
+                      colour: consoleTheme(Theme.of(context).brightness)
+                          .foreground
+                          .withValues(alpha: _LitPainter.alpha),
+                      repaint: Listenable.merge([_overWay, _moved]),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  /// Tells the holder where the entry at [source] of the page starts in the
+  /// whole conversation's.
+  void _openWhole(int source) {
+    final onWhole = widget.onWhole;
+    final shown = _pageOf;
+    final index = _entryAt(source);
+    if (!mounted || onWhole == null || shown == null || index == null) return;
+    final entry = shown[index];
+    final all = _all;
+    final whole = all.indexWhere((each) => identical(each, entry));
+    if (whole < 0) return;
+    // Where an entry starts does not hang on its time.
+    final frames = conversationPage(all, time: (_) => '').frames;
+    onWhole(frames[whole].start);
+  }
+
+  @override
+  void dispose() {
+    widget.findAsked?.removeListener(_takeFind);
+    widget.shownAsked?.removeListener(_askShown);
+    chosenWays.removeListener(_chose);
+    _book.removeListener(_sentChanged);
+    _lostTimer?.cancel();
+    HardwareKeyboard.instance.removeHandler(_metaChanged);
+    widget.trackerTasks?.removeListener(_tasksChanged);
+    _pressWait?.cancel();
+    _hover.dispose();
+    _overWay.dispose();
+    _moved.dispose();
+    _finding.dispose();
+    _leavePlace();
+    super.dispose();
+  }
+
+  /// Keeps the place told last with what is there ([_placesLeft]), for the
+  /// page opened again at it. One never told leaves what was kept: the page
+  /// was opened at it and not moved.
+  void _leavePlace() {
+    final key = widget.session.conversation?.key;
+    final told = _told;
+    final page = _made;
+    final shown = _pageOf;
+    if (key == null || told == null || page == null || shown == null) return;
+    final place = conversationPlaceOf(page, shown, told);
+    if (place == null) return;
+    _placesLeft
+      ..remove((key, widget.filter))
+      ..[(key, widget.filter)] = (told: told, place: place);
+    if (_placesLeft.length > _placesKept) {
+      _placesLeft.remove(_placesLeft.keys.first);
+    }
+  }
+
+  void _ended(bool end) {
+    if (end) {
+      _told = null;
+      _placeTold = true;
+      if (widget.session.conversation?.key case final key?) {
+        _placesLeft.remove((key, widget.filter));
+      }
+      widget.onPlace?.call(null);
+    }
+    if (end == _atEnd) return;
+    // A scroll the layout makes is said while the frame is drawn.
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() => _atEnd = end);
+      });
+    } else {
+      setState(() => _atEnd = end);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.findAsked?.addListener(_takeFind);
+    widget.shownAsked?.addListener(_askShown);
+    chosenWays.addListener(_chose);
+    _book.addListener(_sentChanged);
+    // A row's prompts sent before it had a thread or a conversation, while
+    // no page of it was open, go to their place now.
+    if (widget.session.jobId == null &&
+        _sentKey != sentKeyOfRow(widget.session)) {
+      _book.move(sentKeyOfRow(widget.session), _sentKey);
+    }
+    _seen();
+    HardwareKeyboard.instance.addHandler(_metaChanged);
+    widget.trackerTasks?.addListener(_tasksChanged);
+    _moved.addListener(_askLit);
+    _read();
+  }
+
+  void _sentChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// Tells [sentPrompts] whether the agent is in its turn: a prompt sent
+  /// waits for its hook while it is, asking leave to go on or a question
+  /// too ([AgentSession.askingSince]).
+  void _seen() => _book.seen(_sentKey, atWork: _inTurn(widget.session));
+
+  static bool _inTurn(AgentSession session) =>
+      agentAtWork(session) ||
+      session.state == AgentSessionState.waitingPermission ||
+      session.askingSince != null;
+
+  @override
+  void didUpdateWidget(ConversationView old) {
+    super.didUpdateWidget(old);
+    if (old.findAsked != widget.findAsked) {
+      old.findAsked?.removeListener(_takeFind);
+      widget.findAsked?.addListener(_takeFind);
+    }
+    if (old.shownAsked != widget.shownAsked) {
+      old.shownAsked?.removeListener(_askShown);
+      widget.shownAsked?.addListener(_askShown);
+    }
+    if (old.trackerTasks != widget.trackerTasks) {
+      old.trackerTasks?.removeListener(_tasksChanged);
+      widget.trackerTasks?.addListener(_tasksChanged);
+    }
+    final book = old.sent ?? sentPrompts;
+    if (book != _book) {
+      book.removeListener(_sentChanged);
+      _book.addListener(_sentChanged);
+    }
+    // A row's prompts sent before it had a conversation go with it to the
+    // conversation's place.
+    if (old.session.id == widget.session.id &&
+        sentKeyOf(old.session) == sentKeyOfRow(old.session)) {
+      _book.move(sentKeyOfRow(old.session), _sentKey);
+    }
+    _seen();
+    // Read again when the conversation moves on, and with the next
+    // snapshot after a read that failed: the helper's place was taken by
+    // another under the first read of a window just started, the new one
+    // said the same conversation, and History over the whole agent stood
+    // empty until it was taken down and made anew: «при полностью
+    // раскрытой беседе после рестарта saqlume история не загрузилась.
+    // после уменьшения беседы - текст появился» (the owner, 2026-11-27).
+    if (old.session.conversation != widget.session.conversation ||
+        (_readFailed && !identical(old.session, widget.session))) {
+      _read();
+    }
+  }
+
+  /// Shows the entry [ConversationView.shownAsked] names once the page has
+  /// read its entries; a page without it lets the ask go all the same.
+  void _takeShown() {
+    final asked = widget.shownAsked;
+    final grid = _grid.currentState;
+    final page = _made;
+    final shown = _pageOf;
+    if (!mounted ||
+        asked == null ||
+        asked.value == null ||
+        grid == null ||
+        page == null ||
+        shown == null ||
+        !_readDone) {
+      return;
+    }
+    final show = asked.value!;
+    asked.value = null;
+    final index = show.indexIn(shown);
+    if (index == null || index >= page.frames.length) return;
+    final start = page.frames[index].start;
+    final end = show.endIn(shown, index);
+    _litToPlace = start;
+    _litPlaces = 3;
+    _askLit();
+    grid.light((
+      start: start,
+      end: end < page.frames.length ? page.frames[end].start : page.text.length,
+    ));
+  }
+
+  /// [_takeShown] at the end of the next frame, once the page is made of
+  /// what was read.
+  void _askShown() {
+    if (widget.shownAsked?.value == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _takeShown());
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  /// Opens the grid's find bar when [ConversationView.findAsked] says so
+  /// and the grid is there; a page with no entries yet keeps the ask.
+  void _takeFind() {
+    final asked = widget.findAsked;
+    final grid = _grid.currentState;
+    if (!mounted || asked == null || !asked.value || grid == null) return;
+    asked.value = false;
+    grid.openFind();
+  }
+
+  /// Reads the conversation; whether this read is the page's now, the
+  /// latest asked and answered.
+  Future<bool> _read() async {
+    final asked = ++_asked;
+    final key = _sentKey;
+    final at = _book.clock();
+    final mark = widget.session.conversation;
+    if (mark == null) {
+      _readFailed = false;
+      _readAs(key, at);
+      // Rebuilt for the prompts sent too: none of them is brought here.
+      if (_entries.isNotEmpty || _book.of(key).isNotEmpty) {
+        setState(() => _entries = const []);
+      }
+      return true;
+    }
+    _reading++;
+    final List<ConversationEntry>? read;
+    try {
+      read = await widget.read(mark.key);
+    } finally {
+      _reading--;
+    }
+    if (!mounted) return false;
+    if (asked != _asked) {
+      // Overtaken, and the last read out: the newer one's page found this
+      // one still out and set no wake for what is due ([_wakeForLost]); it
+      // is set now (codex review of task 190). For what waits on the page
+      // now: a codex page goes from thread to thread (the second round).
+      if (_reading == 0 && _book.of(_sentKey).isNotEmpty) setState(() {});
+      return false;
+    }
+    _readFailed = read == null;
+    if (read == null) {
+      // The commands due go all the same: the helper says nothing of them,
+      // and one it did bring comes with the next read that answers (codex
+      // review of task 190).
+      _book.expire(key, by: at);
+      // Asked again for the prompts sent a little later, not at once.
+      if (_book.of(key).isNotEmpty) {
+        setState(() => _retryAt = _book.clock().add(_lostRetry));
+      }
+      return false;
+    }
+    // What it brought of the prompts sent goes from them, in the same frame
+    // as it comes ([sentPrompts]).
+    _book.confirm(key, read);
+    _readAs(key, at);
+    // Each picker's answer under its question, on every page alike: the
+    // whole one a filtered page opens ([_openWhole]) as well.
+    final entries = pickerAnswersInPlace(read);
+    if (!_readDone) {
+      _readDone = true;
+      _askLit();
+      _askShown();
+    }
+    _readLast
+      ..remove(mark.key)
+      ..[mark.key] = entries;
+    if (_readLast.length > _kept) _readLast.remove(_readLast.keys.first);
+    // The same as shown: the page stays as it is, but for what it says of
+    // the prompts sent.
+    if (listEquals(entries, _entries)) {
+      if (_book.of(key).isNotEmpty) setState(() {});
+      return true;
+    }
+    setState(() => _entries = entries);
+    return true;
+  }
+
+  /// Takes a read of [key]'s conversation begun [at]: the helper's word of
+  /// then, by which the commands due go ([SentPrompts.expire]).
+  void _readAs(String key, DateTime at) {
+    _readAt = at;
+    _readKey = key;
+    _retryAt = null;
+    _book.expire(key, by: at);
+  }
+
+  /// Whether the page has read its conversation since [at]: what it shows
+  /// of a prompt due then is the helper's word, not a read of before the
+  /// hook came. A row with no conversation has nothing to read.
+  bool _freshFor(DateTime at) =>
+      _readKey == _sentKey && _readAt != null && !_readAt!.isBefore(at);
+
+  /// Wakes the page when the first of [sent] not said lost yet is due to be
+  /// ([SentPrompts.lostAt]), a command to go ([SentPrompts.expire]), to read
+  /// the conversation first ([_checkLost]); not before [_retryAt]. No
+  /// prompt while the agent is [working], which keeps them waiting, and
+  /// nothing while a read is out: its answer builds the page again. A
+  /// command goes in its time all the same ([SentPrompt.command]).
+  void _wakeForLost(
+    String key,
+    List<SentPrompt> sent, {
+    required bool working,
+  }) {
+    _lostTimer?.cancel();
+    _lostTimer = null;
+    if (_reading > 0) return;
+    final now = _book.clock();
+    final retry = _retryAt;
+    DateTime? next;
+    for (final each in sent) {
+      if (_book.held(each) || working && !each.command) continue;
+      final due = _book.lostAt(key, each);
+      if (!due.isAfter(now) && _freshFor(due)) continue;
+      var at = due.isBefore(now) ? now : due;
+      if (retry != null && retry.isAfter(at)) at = retry;
+      if (next == null || at.isBefore(next)) next = at;
+    }
+    if (next != null) _lostTimer = Timer(next.difference(now), _checkLost);
+  }
+
+  /// Reads the conversation: its answer says lost what is due and nothing
+  /// brought, and lets due commands go ([_readAs]).
+  Future<void> _checkLost() async {
+    if (mounted) await _read();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Asked before the grid was there: it is, after this frame, if the page
+    // has entries.
+    if (widget.findAsked?.value ?? false) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _takeFind());
+    }
+    final words = AppLocalizations.of(context)!;
+    final brightness = Theme.of(context).brightness;
+    final console = consoleTheme(brightness);
+    final now = DateTime.now();
+    // Yesterday's «вчера» ([formatTimeNear]): the page is made again at
+    // midnight ([_pageDay]).
+    String time(DateTime at) => formatTimeNear(words, at, now: now);
+
+    final day = DateTime(now.year, now.month, now.day);
+    final locale = Localizations.localeOf(context);
+    final shown = _filtered();
+    final chosen = chosenWays.of(
+      widget.session.id,
+      list: widget.session.summary?.suggestionsAt,
+    );
+    final working = agentAtWork(widget.session);
+    final inTurn = _inTurn(widget.session);
+    final recommended = widget.session.summary?.recommended ?? const [];
+    final drafts = widget.session.summary?.drafts ?? const [];
+    final sentKey = _sentKey;
+    final sent = _book.of(sentKey);
+    // Lost only once the page has read what the helper keeps now: one opened
+    // again shows what it read before, a prompt sent since missing in it.
+    // Said lost by a fresh read on a page that shows prompts, it stays so
+    // ([SentPrompts.hold]).
+    final showsPrompts = widget.filter.shows(ConversationEntryKind.prompt);
+    final lost = <ConversationEntry>[];
+    for (final each in sent) {
+      if (_book.held(each) ||
+          _book.lost(sentKey, each) && _freshFor(_book.lostAt(sentKey, each))) {
+        if (showsPrompts) _book.hold(each);
+        lost.add(each.entry);
+      }
+    }
+    _wakeForLost(sentKey, sent, working: inTurn);
+    final before = _made;
+    final was = _pageOf;
+    final page =
+        _made != null &&
+            identical(_pageOf, shown) &&
+            _pageDay == day &&
+            _pageLocale == locale &&
+            identical(_pageChosen, chosen) &&
+            _pageWorking == working &&
+            identical(_pageRecommended, recommended) &&
+            identical(_pageDrafts, drafts) &&
+            listEquals(_pageLost, lost)
+        ? _made!
+        : _made = conversationPage(
+            shown,
+            numbered: _madeNumbered = [],
+            time: time,
+            answered: _answeredIn(_all),
+            sent: Set.identity()..addAll(sent.map((each) => each.entry)),
+            lost: Set.identity()..addAll(lost),
+            lostAside: words.conversationPromptLost,
+            ways: widget.filter == HistoryFilter.all,
+            chosen: chosen,
+            working: working,
+            recommended: recommended,
+            drafts: drafts,
+          );
+    if (before != null && was != null && !identical(page, before)) {
+      // A sent prompt its hook brought is where it stood: the reader on it
+      // stays on it, not on what the agent answered meanwhile.
+      final came = [for (final entry in was) _book.cameAs(entry) ?? entry];
+      _carry = (source) =>
+          conversationPlaceCarried(before, came, page, shown, source);
+    }
+    _pageOf = shown;
+    _gridTasks = widget.trackerTasks?.revision;
+    _pageLost = lost;
+    _pageDay = day;
+    _pageLocale = locale;
+    _pageChosen = chosen;
+    _pageWorking = working;
+    _pageRecommended = recommended;
+    _pageDrafts = drafts;
+    // The marks of the map: the session's task and steps, the prompts, and
+    // the errors that ended a turn, as `marked` below picks them. A step
+    // said beside its task is marked so: the map leaves it out where their
+    // strokes would run together.
+    bool isTask(int index) =>
+        index >= 0 &&
+        index < shown.length &&
+        shown[index].kind == ConversationEntryKind.task;
+    List<_Mark> marksOf(bool Function(ConversationEntryKind kind) marked) {
+      final marks = <_Mark>[];
+      for (final (index, frame) in page.frames.indexed) {
+        final kind = shown[index].kind;
+        if (!marked(kind)) continue;
+        marks.add((
+          start: frame.start,
+          next: index + 1 < page.frames.length
+              ? page.frames[index + 1].start
+              : null,
+          kind: kind,
+          beside:
+              kind == ConversationEntryKind.now &&
+              (isTask(index - 1) || isTask(index + 1)),
+        ));
+      }
+      return marks;
+    }
+
+    // The prompts with the tasks and the steps: «добавим туда линии
+    // промптов» (the owner, 2026-11-26). Before, a conversation's prompts
+    // were drawn only while it said neither: «если по каким-то причинам нет
+    // ни Задач, ни Сейчас, показывай Промпты» (the owner, 2026-11-15).
+    // No answers: «убери с карты ответы» (the owner, 2026-11-26), where
+    // each was a faint band under the steps; nor any other words of the
+    // agent's, a picker's question or the ways to go on. The error that
+    // ended a turn is: «добавь заодно красную линию в карту Беседы размером
+    // как Шаг» (the owner's task 196, 2026-12-08).
+    final marks = marksOf(
+      (kind) => switch (kind) {
+        ConversationEntryKind.task ||
+        ConversationEntryKind.now ||
+        ConversationEntryKind.prompt ||
+        ConversationEntryKind.failure => true,
+        ConversationEntryKind.answer ||
+        ConversationEntryKind.question ||
+        ConversationEntryKind.suggestions => false,
+      },
+    );
+    _askLit();
+    return ColoredBox(
+      color: widget.ground ?? console.background,
+      child: _withPicker(_body(shown, page, marks, words)),
+    );
+  }
+
+  /// [page] with the picker the session waits on under it, in sight
+  /// whatever the page's scroll: History over the whole agent no longer
+  /// goes down for it. At most most of the place, its own scroll past it.
+  Widget _withPicker(Widget page) {
+    final picker = widget.session.picker;
+    final answer = widget.onAnswerPicker;
+    if (picker == null || answer == null) return page;
+    return LayoutBuilder(
+      builder: (context, place) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(child: page),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: place.maxHeight * 0.7),
+            // No spring: the card would bounce whole under the page, «при
+            // скролле пружинит всё окно ответов, а не текст. и это
+            // некрасиво» (the owner, 2026-12-02).
+            child: SingleChildScrollView(
+              physics: const ClampingScrollPhysics(),
+              child: PickerCard(
+                key: ValueKey(picker.id),
+                picker: picker,
+                drafts: widget.pickerDrafts,
+                keys: widget.pickerKeys,
+                onAnswer: (answers) => answer(picker, answers),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _body(
+    List<ConversationEntry> shown,
+    ({String text, List<MdFrame> frames}) page,
+    List<_Mark> marks,
+    AppLocalizations words,
+  ) {
+    final console = consoleTheme(Theme.of(context).brightness);
+    return shown.isEmpty
+        ? Center(
+            child: Text(
+              _entries.isEmpty
+                  ? words.conversationEmpty
+                  : words.historyFilterEmpty,
+              style: ConsoleFont.of(
+                context,
+              ).toTextStyle(color: console.foreground.withValues(alpha: 0.6)),
+            ),
+          )
+        : Stack(
+            children: [
+              LayoutBuilder(
+                builder: (context, box) => Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      // Laid out again at another width, the page moves
+                      // under its map with no scroll.
+                      child: NotificationListener<ScrollMetricsNotification>(
+                        onNotification: (_) {
+                          _moved.value++;
+                          return false;
+                        },
+                        child: _page(page),
+                      ),
+                    ),
+                    _HistoryMap(
+                      grid: _grid,
+                      marks: marks,
+                      moved: _moved,
+                      inks: _inks(Theme.of(context).brightness),
+                      taskLine: _tasks(Theme.of(context).brightness).line,
+                    ),
+                  ],
+                ),
+              ),
+              if (!_atEnd)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 8,
+                  child: Center(
+                    child: ConversationToEnd(
+                      label: words.conversationToEnd,
+                      onPressed: () => _grid.currentState?.toEnd(),
+                    ),
+                  ),
+                ),
+            ],
+          );
+  }
+
+  /// The entry of [page] starting at [_litOnOpen], whole; null with none.
+  MdRange? _flashOf(({String text, List<MdFrame> frames}) page) {
+    final start = _litOnOpen;
+    if (start == null) return null;
+    final index = page.frames.indexWhere((frame) => frame.start == start);
+    if (index < 0) return null;
+    return (
+      start: start,
+      end: index + 1 < page.frames.length
+          ? page.frames[index + 1].start
+          : page.text.length,
+    );
+  }
+
+  Widget _page(({String text, List<MdFrame> frames}) page) => LayoutBuilder(
+    builder: (context, place) => Align(
+      alignment: Alignment.bottomCenter,
+      child: _pressed(
+        Stack(
+          children: [
+            _gridOf(page, place),
+            // The agent's state in the page, a blank line under its last
+            // entry, as its row on the panel says it: «верни состояние
+            // агента в беседу» (the owner, 2026-11-27). It stood there from
+            // «состояние пусть будет прям в истории. но добавь пустую
+            // строку перед ним» till «убери состояние и истории» (both
+            // 2026-11-26).
+            Positioned.fill(
+              child: IgnorePointer(
+                child: ListenableBuilder(
+                  listenable: _moved,
+                  builder: (context, _) {
+                    final end = _grid.currentState?.textBottom;
+                    if (end == null) return const SizedBox.shrink();
+                    return Stack(
+                      children: [
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          top: end.bottom + end.cell.height,
+                          height: end.cell.height,
+                          child: _AgentState(
+                            session: widget.session,
+                            cell: end.cell,
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Widget _gridOf(
+    ({String text, List<MdFrame> frames}) page,
+    BoxConstraints place,
+  ) => MdGridView(
+    key: _grid,
+    text: page.text,
+    frames: page.frames,
+    numbers: _numbersOf(page.text),
+    look: MdLook.text,
+    claudeLinks: true,
+    frameInks: conversationPageInks(
+      _inks(Theme.of(context).brightness),
+      Theme.of(context).brightness,
+    ),
+    links: widget.links,
+    folder: widget.session.cwd,
+    taskFolders: () => widget.heldTasks?.folders ?? const [],
+    // A way to go on under a Command-click goes into the prompt, and the
+    // grid lets it be.
+    commandTaken: (global) =>
+        chosenWays.takes(widget.session.id) && _wayUnder(global) != null,
+    maxHeight: place.maxHeight,
+    followEnd: true,
+    endHolds: true,
+    // A blank line under the text, the agent's state's ([_AgentState]),
+    // and room under it, always: «внизу истории всегда должна быть пустая
+    // строка», and no scroll past it, «скролл истории сделай до границ
+    // содержимого - т.е. не поднимай историю выше нижней границы» (the
+    // owner, 2026-11-26). Before, the page scrolled on until its last line
+    // stood at the top, as a file's tab does. A short page gives up the
+    // room before the state goes over its top.
+    // A blank line over the first entry: «наверху сделай оступ в одну
+    // строку - и в беседе, и в задаче» (the owner, 2026-11-29).
+    startLines: 1,
+    endLines: _AgentState.lines,
+    endRoom: _AgentState.room,
+    // The map's window shows where the page stands.
+    scrollbar: false,
+    findable: true,
+    // Read back from the last words: «поиска в беседе и задачах веди снизу
+    // вверх. т.е. 1-я найденная в самом низу» (the owner, 2026-11-30).
+    findsUp: true,
+    ownsAddress: widget.trackerTasks == null
+        ? null
+        : (address) => trackerTaskOfAddress(address) != null,
+    onAddress: (address) {
+      if (trackerTaskOfAddress(address) case final number?) {
+        widget.trackerTasks?.open(number);
+      }
+    },
+    chosen: widget.chosen,
+    onFinding: (finding) => _finding.value = finding,
+    place: _placeOpened(page, _pageOf ?? const []),
+    flash: _flashOf(page),
+    onEnd: _ended,
+    onPlace: (place) {
+      _moved.value++;
+      if (!(_grid.currentState?.atEnd ?? true)) {
+        _told = place;
+        _placeTold = true;
+        widget.onPlace?.call(place);
+      }
+    },
+    moved: _carry,
+  );
+
+  /// [grid], whose clicks open their entries in the whole conversation
+  /// when the page shows only some of them.
+  Widget _pressed(Widget grid) => widget.filter == HistoryFilter.all
+      ? _waysPressed(grid)
+      : widget.onWhole == null
+      ? grid
+      : MouseRegion(
+          // The entry under the pointer lit up, to say a press opens it:
+          // «в фильтрах выделяй строку при ведении мышью. чтобы было видно,
+          // что на неё можно нажать» (the owner, 2026-11-16).
+          onHover: (event) => _hover.value = event.position,
+          onExit: (_) => _hover.value = null,
+          child: Listener(
+            onPointerDown: _pressDown,
+            onPointerMove: _pressMove,
+            onPointerUp: _pressUp,
+            onPointerCancel: (_) => _pressFrom = null,
+            child: Stack(
+              children: [
+                grid,
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: CustomPaint(
+                      key: const ValueKey('conversation-lit'),
+                      painter: _LitPainter(
+                        lit: () => switch (_lit()) {
+                          final span? => (
+                            top: span.top,
+                            bottom: span.bottom,
+                            left: null,
+                            right: null,
+                          ),
+                          null => null,
+                        },
+                        colour: consoleTheme(Theme.of(context).brightness)
+                            .foreground
+                            .withValues(alpha: _LitPainter.alpha),
+                        repaint: Listenable.merge([_hover, _moved]),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+}
+
+/// A stroke of the map: where its entry starts, where the next starts, its
+/// kind, and, for a step, whether it was said beside its task and the mark of
+/// the task History stands it right under, to which a press on it goes.
+typedef _Mark = ({
+  int start,
+  int? next,
+  ConversationEntryKind kind,
+  bool beside,
+});
+
+/// The map's strokes where the map draws them, whether each is drawn, the
+/// part of the page in sight, and where the page stands on the map.
+typedef _Scaled = ({
+  List<double> marks,
+  List<double> heights,
+  List<bool> shown,
+  double top,
+  double view,
+  HistoryMapFrame frame,
+});
+
+/// The map of History on its right: the session's task and step
+/// (`set_summary`), each prompt and each error that ended a turn a stroke
+/// where they stand in the page, and the part of the page in sight. A press
+/// takes the part in sight's middle there, a drag takes the part in sight
+/// along; under the pointer, an outline of the window where a press there
+/// takes the part in sight.
+/// TODO.md, the owner's, 2026-11-15: «у истории сделать mini-map справа.
+/// задача: быстро переходить по промптам и сводкам из set_summary». Nothing
+/// on it while the page fits.
+///
+/// The map draws the page at one scale, two lines of the page a point, as
+/// History 2's map drew its page ([HistoryMapFrame]): «в истории 2 видимая
+/// часть карты ограничена. давай сделаем также в истории» (the owner,
+/// 2026-11-26). A page drawn shorter than the map stands at its bottom,
+/// a longer one slides under it as the page scrolls.
+class _HistoryMap extends StatefulWidget {
+  const _HistoryMap({
+    required this.grid,
+    required this.marks,
+    required this.moved,
+    required this.inks,
+    required this.taskLine,
+  });
+
+  final GlobalKey<MdGridViewState> grid;
+  final List<_Mark> marks;
+  final Listenable moved;
+
+  /// The page's colours: each stroke in its entry's band on the page,
+  /// a prompt's, a task's and a step's: «цвета линий приведи
+  /// в соответствие с цветами в истории» (the owner, 2026-11-26).
+  final MdFrameInks inks;
+
+  /// A task's stroke: the line down its band on the page, brighter than its
+  /// ground: «сделай линию Задачи на карте ярче» (the owner, 2026-11-26),
+  /// where it was the band's ground.
+  final Color taskLine;
+
+  /// How wide the map is: a character of the page, «ширину minimap
+  /// выровняй по ширине символов истории» (the owner, 2026-11-15), «сделай
+  /// карту шириной в 1 символ» (2026-11-26), where it was two.
+  static double widthOf(BuildContext context) => MdGlyphs.cellFor(
+    MdPaint.of(context, claudeLinks: true),
+    MediaQuery.textScalerOf(context),
+  ).width;
+
+  /// Whether a stroke of [kind] is as high as all its entry's lines: a
+  /// prompt, «сделай все строки промпта» (the owner, 2026-11-26), and since
+  /// the owner's task 196 every mark of the map, «если ошибка занимает
+  /// несколько строк, то пусть это будет видно в карте. проверь и цели
+  /// с шагами - это общий принцип» (2026-12-08).
+  static bool banded(ConversationEntryKind kind) => switch (kind) {
+    ConversationEntryKind.prompt ||
+    ConversationEntryKind.task ||
+    ConversationEntryKind.now ||
+    ConversationEntryKind.failure => true,
+    ConversationEntryKind.answer ||
+    ConversationEntryKind.question ||
+    ConversationEntryKind.suggestions => false,
+  };
+
+  /// A step's stroke on the map: the answers' grey with half its task's
+  /// band in it, «"Сейчас" сделай чуть поярче» (the owner, 2026-11-26).
+  static Color stepOf(Brightness brightness, Color task) =>
+      historyStepGround(brightness, task);
+
+  /// How many times as far the page goes under the wheel or the trackpad
+  /// over the map as over the page itself: «сделай скролл по карте
+  /// быстрее, чем в истории» (the owner, 2026-11-26).
+  static const pace = 4.0;
+
+  @override
+  State<_HistoryMap> createState() => _HistoryMapState();
+}
+
+class _HistoryMapState extends State<_HistoryMap> {
+  /// Where the pointer is on the map, off it null: an outline of the window
+  /// stands there as a press would take it, «на карте на указателе
+  /// не выделяй строку истории, а показывай всё окно ... тултип убери» (the
+  /// owner, 2026-11-26), where the stroke under it was lit and said its
+  /// entry's words beside the map; its middle on the pointer wherever it
+  /// is, «не выравнивай окно на карте» (2026-11-26), where on a stroke it
+  /// took its entry to the top.
+  final _aim = ValueNotifier<Offset?>(null);
+
+  @override
+  void dispose() {
+    // The page the trackpad drags or holds from the map is let go once
+    // the frame is over: a page gone with the map has let go of it itself
+    // by then, and the end of the scroll is told up a tree that stays.
+    if (_pad != null || _hold != null) {
+      SchedulerBinding.instance.addPostFrameCallback((_) => _padCancel());
+    }
+    _aim.dispose();
+    super.dispose();
+  }
+
+  /// Where the pointer holds the window over the part in sight, from the
+  /// window's top, while a drag takes it along: from where it was grabbed,
+  /// as on the map of History 2, gone. A drag that took the part in sight's middle to
+  /// the pointer at every move shook it, the map sliding under the pointer.
+  double? _grab;
+
+  /// The page held by two fingers down on the trackpad over the map, as
+  /// over the page: its fling stops.
+  ScrollHoldController? _hold;
+
+  /// The page dragged by the trackpad over the map, [_HistoryMap.pace]
+  /// times as far, and flung on when the fingers leave it as over the page:
+  /// «сейчас скролл на карте работает рывками, а в истории он плавный,
+  /// не прерывается, когда я перестаю скроллить, а плавно доезжает» (the
+  /// owner, 2026-11-27). Each move jumped the page until then, and it
+  /// stopped dead when the fingers left.
+  Drag? _pad;
+
+  /// How high a line of the page is.
+  var _line = 1.0;
+
+  /// How many lines of the page a point of the map takes: «сожми карту
+  /// вдвое» (the owner, 2026-11-26), where it took one.
+  static const _linesAPoint = 2;
+
+  /// The page as the map draws it, [height] high: where each stroke is,
+  /// where the part in sight starts and how high it is; null while the page
+  /// fits its place or is not laid out.
+  _Scaled? _scaled(double height) {
+    final marks = widget.marks;
+    final map = widget.grid.currentState?.map(
+      [for (final mark in marks) mark.start],
+      ends: [
+        for (final mark in marks)
+          if (_HistoryMap.banded(mark.kind)) mark.next,
+      ],
+    );
+    if (map == null || map.whole <= map.view + 1 || height <= 0) return null;
+    final frame = HistoryMapFrame(
+      whole: map.whole,
+      view: map.view,
+      top: map.top,
+      height: height,
+      scale: 1 / (_line * _linesAPoint),
+    );
+    // A mark whose line is not counted yet is left off the map, not put
+    // at its top: the layout counts up from the end a bit at a time.
+    final counted = [for (final at in map.at) at != null];
+    final at = [for (final at in map.at) frame.mapY(at ?? 0)];
+    // A mark as high as all its lines, a point at the least: «полоса
+    // промпта показывает сейчас только первую строку. сделай все строки
+    // промпта» (the owner, 2026-11-26), the task, the steps and the errors
+    // too since task 196 ([_HistoryMap.banded]).
+    final heights = <double>[];
+    var banded = 0;
+    for (final (index, mark) in marks.indexed) {
+      heights.add(
+        _HistoryMap.banded(mark.kind)
+            ? math.max(
+                1.0,
+                (map.till[banded++] - (map.at[index] ?? 0)) * frame.scale,
+              )
+            : 1.0,
+      );
+    }
+    // A step beside its task is left out only where their lines, a point
+    // each, would run together: «линию Сейчас под Задача убирай только
+    // в том случае, если она в miniMap сливается с Задачей. если между
+    // ними есть хотя бы 1 pt, то оставляй» (the owner, 2026-11-15).
+    // Between two strokes as high as their lines, the room from the one
+    // above's bottom to the other's top: under a point, they run together.
+    bool apart(int upper, int lower) =>
+        at[lower] - (at[upper] + heights[upper]) >= 1;
+    bool runsInto(int index, int other) =>
+        other >= 0 &&
+        other < marks.length &&
+        counted[other] &&
+        marks[other].kind == ConversationEntryKind.task &&
+        !(other < index ? apart(other, index) : apart(index, other));
+    final shown = [
+      for (final (index, mark) in marks.indexed)
+        counted[index] &&
+            (!mark.beside ||
+                !(runsInto(index, index - 1) || runsInto(index, index + 1))),
+    ];
+    // Of steps one after another on the map, one is left out the same way,
+    // the later kept: «двойные Сейчас показывай также как Задачу и Сейчас
+    // - только если между ними есть 1 pt» (the owner, 2026-11-15). Walked
+    // up from the end, a step is set against the step drawn below it. An
+    // error between them is passed by and never left out: drawn over the
+    // steps, it is seen whatever stands by it.
+    int? below;
+    for (var index = marks.length - 1; index >= 0; index--) {
+      final kind = marks[index].kind;
+      if (kind == ConversationEntryKind.task) {
+        below = null;
+      } else if (kind != ConversationEntryKind.now || !shown[index]) {
+        continue;
+      } else if (below != null && !apart(index, below)) {
+        shown[index] = false;
+      } else {
+        below = index;
+      }
+    }
+    // The strokes of the page slid off the map are not drawn; one partly
+    // on it is, cut at its edge.
+    for (final (index, y) in at.indexed) {
+      if (y + heights[index] <= 0 || y >= height) shown[index] = false;
+    }
+    // The part in sight stays on the map when the page goes past its end
+    // and springs back: «при скролле вниз за нижнюю границы окно сейчас
+    // выходит за пределы окна истории» (the owner, 2026-11-16).
+    return (
+      marks: at,
+      heights: heights,
+      shown: shown,
+      top: frame.windowTop,
+      view: frame.windowHeight,
+      frame: frame,
+    );
+  }
+
+  void _hover(Offset at) => _aim.value = at;
+
+  /// Where down the page a press at [y] on the map takes the part in sight
+  /// to start: the place pressed to its middle, «при нажатии на minimap
+  /// точка пусть становится центром окна, а не верхом» (the owner,
+  /// 2026-11-15), wherever it is: «не выравнивай окно на карте» (the
+  /// owner, 2026-11-26), where a press on a stroke took its entry to the
+  /// top. The part in sight not past the page's last line on the bottom,
+  /// as the window on the map goes.
+  ///
+  /// Its top on a line's: «выравнивай окно так, чтобы при открытии не было
+  /// половинок строк, чтобы все строки помещались целиком» (the owner,
+  /// 2026-11-26). At the page's end it rests as the page does, its last
+  /// line on the bottom.
+  double _goal(double y, _Scaled scaled) {
+    final frame = scaled.frame;
+    final middle = frame.inPage(y) - frame.view / 2;
+    return math.min(
+      math.max(0.0, (middle / _line).round() * _line),
+      math.max(0.0, frame.whole - frame.view),
+    );
+  }
+
+  /// Where on the map the window stands as a press at the pointer would
+  /// take it, while the pointer is on the map and drags nothing.
+  double? _aimed(_Scaled scaled) {
+    final at = _aim.value;
+    return at == null ? null : scaled.frame.mapY(_goal(at.dy, scaled));
+  }
+
+  /// The place pressed to the part in sight's middle; nothing lit on the
+  /// page: «при нажатии ничего не подчеркивай цветом в истории» (the
+  /// owner, 2026-11-26), where the entry of a stroke pressed lit and faded.
+  void _press(Offset at, double height) {
+    final scaled = _scaled(height);
+    if (scaled == null) return;
+    widget.grid.currentState?.scrollTo(_goal(at.dy, scaled));
+  }
+
+  /// The window over the part in sight grabbed at [y]: where the pointer
+  /// is on it, or, off it, brought under the pointer first.
+  void _take(double y, _Scaled scaled) {
+    final frame = scaled.frame;
+    final from = frame.windowTop;
+    if (y >= from && y <= from + frame.windowHeight) {
+      _grab = y - from;
+      return;
+    }
+    final grab = _grab = frame.windowHeight / 2;
+    widget.grid.currentState?.scrollTo(frame.topFor(y - grab));
+  }
+
+  void _dragStart(DragStartDetails details, double height) {
+    // The window goes with the drag: the one a press would take is put
+    // away till the pointer moves again.
+    _aim.value = null;
+    _grab = null;
+    final scaled = _scaled(height);
+    if (scaled == null) return;
+    _take(details.localPosition.dy, scaled);
+  }
+
+  void _dragUpdate(DragUpdateDetails details, double height) {
+    final grid = widget.grid.currentState;
+    final scaled = _scaled(height);
+    if (grid == null || scaled == null) return;
+    final y = details.localPosition.dy;
+    final grab = _grab;
+    if (grab == null) return;
+    grid.scrollTo(scaled.frame.topFor(y - grab));
+  }
+
+  void _padDown(DragDownDetails _) {
+    _hold = widget.grid.currentState?.hold(() => _hold = null);
+  }
+
+  void _padStart(DragStartDetails details) {
+    _aim.value = null;
+    _pad = widget.grid.currentState?.drag(details, () => _pad = null);
+    _hold = null;
+  }
+
+  void _padUpdate(DragUpdateDetails details) => _pad?.update(
+    DragUpdateDetails(
+      sourceTimeStamp: details.sourceTimeStamp,
+      delta: details.delta * _HistoryMap.pace,
+      primaryDelta: details.primaryDelta == null
+          ? null
+          : details.primaryDelta! * _HistoryMap.pace,
+      globalPosition: details.globalPosition,
+      localPosition: details.localPosition,
+    ),
+  );
+
+  void _padEnd(DragEndDetails details) => _pad?.end(
+    DragEndDetails(
+      velocity: Velocity(
+        pixelsPerSecond: details.velocity.pixelsPerSecond * _HistoryMap.pace,
+      ),
+      primaryVelocity: details.primaryVelocity == null
+          ? null
+          : details.primaryVelocity! * _HistoryMap.pace,
+      globalPosition: details.globalPosition,
+      localPosition: details.localPosition,
+    ),
+  );
+
+  void _padCancel() {
+    _hold?.cancel();
+    _pad?.cancel();
+  }
+
+  /// The gestures over the map: a press, a drag of the window by the
+  /// mouse from where it went down, and the trackpad's, set as the page's
+  /// own [Scrollable] sets its drag, so that it flings the same.
+  Map<Type, GestureRecognizerFactory> _gestures(
+    BuildContext context,
+    double height,
+  ) {
+    final scrolling = ScrollConfiguration.of(context);
+    final physics = scrolling.getScrollPhysics(context);
+    final settings = MediaQuery.maybeGestureSettingsOf(context);
+    return {
+      TapGestureRecognizer:
+          GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+            TapGestureRecognizer.new,
+            (tap) => tap.onTapUp = (details) {
+              _press(details.localPosition, height);
+            },
+          ),
+      VerticalDragGestureRecognizer:
+          GestureRecognizerFactoryWithHandlers<VerticalDragGestureRecognizer>(
+            () => VerticalDragGestureRecognizer(supportedDevices: _grabbing),
+            (drag) => drag
+              // Where the drag went down, to take the window there.
+              ..dragStartBehavior = DragStartBehavior.down
+              ..onStart = (details) {
+                _dragStart(details, height);
+              }
+              ..onUpdate = (details) {
+                _dragUpdate(details, height);
+              }
+              ..onEnd = (_) {
+                _grab = null;
+              }
+              ..onCancel = () => _grab = null,
+          ),
+      _PadDrag: GestureRecognizerFactoryWithHandlers<_PadDrag>(
+        _PadDrag.new,
+        (drag) => drag
+          ..onDown = _padDown
+          ..onStart = _padStart
+          ..onUpdate = _padUpdate
+          ..onEnd = _padEnd
+          ..onCancel = _padCancel
+          ..minFlingDistance = physics.minFlingDistance
+          ..minFlingVelocity = physics.minFlingVelocity
+          ..maxFlingVelocity = physics.maxFlingVelocity
+          ..velocityTrackerBuilder = scrolling.velocityTrackerBuilder(context)
+          ..gestureSettings = settings,
+      ),
+    };
+  }
+
+  /// What drags the window over the map: every pointer but the trackpad,
+  /// whose drag scrolls the page.
+  static const _grabbing = {
+    PointerDeviceKind.mouse,
+    PointerDeviceKind.touch,
+    PointerDeviceKind.stylus,
+    PointerDeviceKind.invertedStylus,
+    PointerDeviceKind.unknown,
+  };
+
+  /// The wheel over the map: the page goes as under it over the page,
+  /// [_HistoryMap.pace] times as far.
+  void _wheel(PointerSignalEvent event, double height) {
+    if (event is! PointerScrollEvent) return;
+    final by = event.scrollDelta.dy;
+    if (by == 0) return;
+    GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+      final scaled = _scaled(height);
+      if (scaled == null) return;
+      widget.grid.currentState?.scrollTo(
+        scaled.frame.top + by * _HistoryMap.pace,
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final paint = MdPaint.of(context, claudeLinks: true);
+    final glyph = MdGlyphs.cellFor(paint, MediaQuery.textScalerOf(context));
+    _line = glyph.height;
+    final width = _HistoryMap.widthOf(context);
+    // The line down the map's left, a line of its own beside the map, not
+    // over it: «левая сторона окна в minimap перекрашивается серой
+    // границей. и линии "Сейчас", кажется, смещены влево. ... сделай её
+    // самостоятельной, вне поля minimap» (the owner's TODO.md,
+    // 2026-11-16).
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        LayoutBuilder(
+          builder: (context, box) => CustomPaint(
+            key: const ValueKey('conversation-map-rule'),
+            size: const Size(1, double.infinity),
+            painter: _RulePainter(
+              shown: () => _scaled(box.maxHeight) != null,
+              // The panels' dividers' own, as a [VerticalDivider] draws it
+              // in the window's theme.
+              colour:
+                  DividerTheme.of(context).color ??
+                  Theme.of(context).colorScheme.outlineVariant,
+              repaint: widget.moved,
+            ),
+          ),
+        ),
+        SizedBox(
+          key: const ValueKey('conversation-map'),
+          width: width,
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final height = box.maxHeight;
+              return Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Positioned.fill(
+                    child: MouseRegion(
+                      onHover: (event) => _hover(event.localPosition),
+                      onExit: (_) => _aim.value = null,
+                      child: Listener(
+                        onPointerSignal: (event) => _wheel(event, height),
+                        child: RawGestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          gestures: _gestures(context, height),
+                          child: CustomPaint(
+                            painter: _MapPainter(
+                              scaled: () => _scaled(height),
+                              kinds: [
+                                for (final mark in widget.marks) mark.kind,
+                              ],
+                              aimed: _aimed,
+                              prompt: widget.inks.saidGround,
+                              task: widget.taskLine,
+                              step: widget.inks.stepGround,
+                              failure: paint.failure,
+                              ground: Theme.of(context).colorScheme.surfaceDim,
+                              repaint: Listenable.merge([widget.moved, _aim]),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// The trackpad's drag over History's map, apart from the mouse's: it
+/// starts where the slop is passed, as the page's own drag does, not where
+/// the fingers went down.
+final class _PadDrag extends VerticalDragGestureRecognizer {
+  _PadDrag() : super(supportedDevices: const {PointerDeviceKind.trackpad});
+}
+
+/// A step's stroke on History's map, under its task's [task] one: the
+/// answers' grey with half the task's in it, «"Сейчас" сделай чуть поярче»
+/// (the owner, 2026-11-26).
+Color historyStepGround(Brightness brightness, Color task) =>
+    Color.lerp(answerGround(brightness), task, 0.5)!;
+
+/// The words of History's tasks and steps, and of the summary's: the
+/// tasks' [words] a third of the way to the console's ground, «у Задач
+/// цвет должен быть тусклее» (the owner, 2026-11-27).
+Color historyTaskWords(Brightness brightness, Color words) =>
+    Color.lerp(words, consoleTheme(brightness).background, 0.2)!;
+
+/// The words of History's steps («Сейчас»), and of the summary's: as the
+/// steps' times were, the tasks' words of before (0.35 of the way to the
+/// ground) at 0.7 over it. «сделай "Сейчас" как сейчас время у Сейчас»
+/// (the owner, 2026-11-27).
+Color historyStepWords(Brightness brightness, Color words) =>
+    Color.lerp(words, consoleTheme(brightness).background, 0.545)!;
+
+/// The agent's state at the end of History's page, as its row on the panel
+/// says it: the row's sign in the column of the entries' marks, and the
+/// state's words in its colour where an entry's words start, as the
+/// session's status line has them.
+class _AgentState extends StatelessWidget {
+  const _AgentState({required this.session, required this.cell});
+
+  final AgentSession session;
+
+  /// The page's cell: the line's height, and a mark's column.
+  final Size cell;
+
+  /// The lines it takes under the page's text: a blank one, its own, and
+  /// the [room] the page ends in.
+  static const lines = 2 + room;
+
+  /// The blank lines under it the page ends in: «вместо 7 строк сделай 5
+  /// строк» (the owner, 2026-11-27), after «после состояния агента
+  /// в беседе пространство в 10 строк» and «сделай 7 строк вместо 10»
+  /// that day; one till then.
+  static const room = 5;
+
+  /// The side of the sign at the most, the status line's.
+  static const _markSize = 12.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final words = AppLocalizations.of(context)!;
+    final brightness = Theme.of(context).brightness;
+    final console = consoleTheme(brightness);
+    // Each letter in its cell of the page, as the grid draws them: no
+    // spacing but the type's own, where the text took Material's 0.25
+    // from the theme: «в состоянии буквы должны быть в своих ячейках.
+    // сейчас строка шире, чем должна быть» (the owner, 2026-11-27).
+    final quiet = ConsoleFont.of(context)
+        .toTextStyle(color: console.foreground.withValues(alpha: 0.6))
+        .copyWith(letterSpacing: 0);
+    final muted = SessionSectionsScope.mutedOf(context);
+    final mark = sessionMark(
+      session,
+      brightness == Brightness.dark ? saqlumeDarkTheme : saqlumeTheme,
+      isMuted: muted.contains(session.id),
+      unseen: isCalling(session, muted: muted),
+      still: quiet.color,
+      mutedAccent: quiet.color,
+    );
+    final side = math.min(_markSize, cell.height);
+    return Row(
+      key: const ValueKey('conversation-agent-state'),
+      children: [
+        // Two characters in: «сделай у состояние отступ в два символа» (the
+        // owner, 2026-11-26).
+        SizedBox(width: 2 * cell.width),
+        SizedBox(
+          width: 2 * cell.width,
+          child: mark == null
+              ? null
+              : Align(
+                  alignment: Alignment.centerLeft,
+                  child: SizedBox.square(
+                    dimension: side,
+                    child: FittedBox(child: mark),
+                  ),
+                ),
+        ),
+        Flexible(
+          child: Text(
+            agentSessionStateLabel(words, session),
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            style: quiet.copyWith(
+              color: agentStateColour(session.state, brightness),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// The entry of a filtered page under the pointer, lit up across the page.
+/// How much of the console's text colour lights up what the pointer is
+/// on: an entry, a way to go on, a word under an entry of a task's feed.
+const conversationLitAlpha = 0.08;
+
+class _LitPainter extends CustomPainter {
+  _LitPainter({required this.lit, required this.colour, super.repaint});
+
+  /// How much of the console's text colour lights an entry up.
+  static const alpha = conversationLitAlpha;
+
+  /// Its lines, all of the width unless [left] and [right] say.
+  final ({double top, double bottom, double? left, double? right})? Function()
+  lit;
+  final Color colour;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final span = lit();
+    if (span == null) return;
+    final top = span.top.clamp(0.0, size.height);
+    final bottom = span.bottom.clamp(0.0, size.height);
+    final left = (span.left ?? 0).clamp(0.0, size.width);
+    final right = (span.right ?? size.width).clamp(0.0, size.width);
+    if (bottom <= top || right <= left) return;
+    canvas.drawRect(
+      Rect.fromLTRB(left, top, right, bottom),
+      Paint()..color = colour,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_LitPainter old) => old.colour != colour;
+}
+
+/// The line down the map's left, while the map draws.
+class _RulePainter extends CustomPainter {
+  _RulePainter({required this.shown, required this.colour, super.repaint});
+
+  final bool Function() shown;
+  final Color colour;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (shown()) canvas.drawRect(Offset.zero & size, Paint()..color = colour);
+  }
+
+  @override
+  bool shouldRepaint(_RulePainter old) => true;
+}
+
+/// The map's strokes and the part of the page in sight, read when it paints:
+/// the page is laid out by then.
+class _MapPainter extends CustomPainter {
+  _MapPainter({
+    required this.scaled,
+    required this.kinds,
+    required this.aimed,
+    required this.prompt,
+    required this.task,
+    required this.step,
+    required this.failure,
+    required this.ground,
+    super.repaint,
+  });
+
+  final _Scaled? Function() scaled;
+  final List<ConversationEntryKind> kinds;
+
+  /// Where on the map the window stands under the pointer, as a press there
+  /// would take it ([_HistoryMapState._aim]); null off the map.
+  final double? Function(_Scaled map) aimed;
+
+  /// A prompt's, a task's and a step's colour: a prompt's and a step's
+  /// band's on the page ([_HistoryMap.inks]), a task's the line down its
+  /// band ([_HistoryMap.taskLine]).
+  final Color prompt;
+  final Color task;
+
+  final Color step;
+
+  /// The stroke of an error that ended a turn: the red of its ∷ on the page
+  /// ([MdPaint.failure]), as long as a step's and where a step's stands,
+  /// «добавь заодно красную линию в карту Беседы размером как Шаг» (the
+  /// owner's task 196, 2026-12-08), and as high as all its lines, as every
+  /// mark ([_HistoryMap.banded]).
+  final Color failure;
+
+  /// The window status bar's ground (`colorScheme.surfaceDim`): «сделай фон
+  /// minimap таким же как фон статус бара» (the owner, 2026-11-15).
+  final Color ground;
+
+  /// How far a step's stroke stands off a prompt's at the least.
+  static const gap = 1.0;
+
+  /// How long a step's and a prompt's stroke are, on a map [width] wide:
+  /// all one length, «размер у всех линий одинаковый» (the owner,
+  /// 2026-11-26).
+  static double strokeOf(double width) => math.max(1.0, (width - gap) / 2);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final map = scaled();
+    if (map == null) return;
+    canvas
+      ..clipRect(Offset.zero & size)
+      ..drawRect(Offset.zero & size, Paint()..color = ground);
+    final stroke = strokeOf(size.width);
+    // «в minimap текущее окно очено плохо видно. сейчас в minimap Задача
+    // и Сейчас не отличить», then «окно выделяй цветом блока истории без
+    // заливки. пункты тонкой линией» (the owner, 2026-11-15): the part in
+    // sight framed in the History's colour, the session's task a thin line
+    // across the map; its step a line on the left, a prompt one on the
+    // right: «добавим туда линии промптов (прижаты вправо, размер у всех
+    // линий одинаковый)», «сейчас прижми к левому краю без отступа» (the
+    // owner, 2026-11-26), where a step was a dot in the middle; each in its
+    // entry's band on the page, «цвета линий приведи в соответствие
+    // с цветами в истории» (2026-11-26), where a task and a step were the
+    // tasks' line's green and a prompt the page's words'.
+    for (final (index, y) in map.marks.indexed) {
+      if (!map.shown[index]) continue;
+      final kind = kinds[index];
+      if (kind == ConversationEntryKind.failure) continue;
+      canvas.drawRect(
+        switch (kind) {
+          ConversationEntryKind.now => Rect.fromLTWH(
+            0,
+            y,
+            stroke,
+            map.heights[index],
+          ),
+          ConversationEntryKind.prompt => Rect.fromLTWH(
+            size.width - stroke,
+            y,
+            stroke,
+            map.heights[index],
+          ),
+          _ => Rect.fromLTWH(0, y, size.width, map.heights[index]),
+        },
+        Paint()
+          ..color = switch (kind) {
+            ConversationEntryKind.prompt => prompt,
+            ConversationEntryKind.now => step,
+            _ => task,
+          },
+      );
+    }
+    // The errors last, over a step or a task a point by them: a step's
+    // stroke run into one hid its red.
+    final red = Paint()..color = failure;
+    for (final (index, y) in map.marks.indexed) {
+      if (map.shown[index] && kinds[index] == ConversationEntryKind.failure) {
+        canvas.drawRect(Rect.fromLTWH(0, y, stroke, map.heights[index]), red);
+      }
+    }
+    // The window over the part in sight, History 2's: a light grey on
+    // a ground it lets through, over the strokes: «окно в карте сделай как
+    // в истории 2» (the owner, 2026-11-26), where it was a frame of
+    // History's colour.
+    // Its ground alone, the map's width: «убери рамку окна, оставь только
+    // фон» (the owner, 2026-11-26).
+    final window = historyMapWindow.withValues(alpha: 0.3);
+    canvas.drawRect(
+      Rect.fromLTWH(0, map.top, size.width, map.view),
+      Paint()..color = window,
+    );
+    // Under the pointer, where a press there takes the part in sight
+    // ([aimed]): an outline of the window's ground, the window kept:
+    // «текущее окно с карты не убирай. окно под указателем показывай
+    // в виде контура без фона. цвета контура - как цвет фона текущего
+    // окна» (the owner, 2026-11-26).
+    final aim = aimed(map);
+    if (aim != null) {
+      canvas.drawRect(
+        Rect.fromLTWH(0, aim, size.width, map.view).deflate(0.5),
+        Paint()
+          ..color = window
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_MapPainter old) => true;
+}
+
+/// The way down of a page scrolled up, as Claude Code offers it under its
+/// conversation: «Jump to bottom», in the window's words. It casts
+/// Material's shadow of a raised tooltip, to stand off the page under it:
+/// «кнопке "Перейти вниз" добавь тень» (the owner, 2026-11-13).
+class ConversationToEnd extends StatelessWidget {
+  const ConversationToEnd({
+    super.key,
+    required this.label,
+    required this.onPressed,
+  });
+
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final brightness = Theme.of(context).brightness;
+    final console = consoleTheme(brightness);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: onPressed,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: promptGround(brightness),
+            borderRadius: BorderRadius.circular(4),
+            boxShadow: kElevationToShadow[4],
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            child: Text(
+              label,
+              style: ConsoleFont.of(context)
+                  .toTextStyle(color: console.foreground),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// [entries] as one markdown page, each in a frame of its own ([MdFrame]),
+/// as Claude Code draws its messages: the owner's words behind its pointer
+/// `❯` on the prompt's ground, the agent's answer behind its dot `⏺`, a
+/// fence it left open closed so that it does not take what comes after, and
+/// a picker's question, with its ways, as an answer behind `?`: «сейчас
+/// в беседе мы показываем только ответы. нужен вопрос» (the owner's task
+/// 75, 2026-12-03); the session's task behind `◆` on its band in its words
+/// ([MdInk.accent]), and
+/// what it does now behind `◇` on a quieter one ([MdGround]), as «История
+/// 2» draws them. Each one's [time]
+/// on the right of its first line, and lines broken where they were
+/// written, as the summary field breaks them. The owner's word of
+/// 2026-11-12: «ответы начинаются с большой круглой точки как в claude»,
+/// «промпты с какой-то специальной стрелки вправо как в claude. фон как
+/// сейчас у промпта в сводке», «ещё нужно добавить Сейчас и Задача», and
+/// after it «давай добавим задаче и сейчас значки», «цвет сделаем зеленым
+/// цветом приложения», «без слова "Задача". у задачи вся строка жирным»,
+/// «давай сделаем у "Сейчас" контурный ромбик».
+///
+/// No line of the session's state after them: «убери из истории текущее
+/// состояние» (the owner, 2026-11-13); the console's line of state says it.
+///
+/// A prompt right after a prompt stands under it, one ground, unless it is
+/// one of [answered]: the agent answered between them, or asked a picker's
+/// question, on a page that leaves its words out. A picker's answer and
+/// the prompts beside it stand apart all the same ([_pickedAt]).
+///
+/// A picker's question stands behind `?`, as the agent's words, with its
+/// ways a list, or, not [ways], only its name and itself: «но тут без
+/// вариантов ответов. только название, вопрос и мой ответ» (the owner's
+/// task 75, 2026-12-03, of the Prompts). The owner's answer to it, a prompt
+/// of the same moment ([pickerAnswersInPlace]), stands right under it with
+/// no time, and a question after it, of the same picker, without one too:
+/// the picker's time once, by its first question.
+///
+/// The ways to go on the session gave stand behind `›`, a line each, with
+/// no time, as the field under the console has them: «добавь подсказки в
+/// историю. после выбора подсказки помечай тусклым. когда агент уйдёт
+/// работать, все помечай тусклым, но не удаляй из истории» (the owner,
+/// 2026-11-26). A way [chosen] is quiet; all of them once the agent is
+/// [working], or the owner's prompt or the session's next ways came after
+/// them: the ways stand under each answer they go with, and only the
+/// latest are to be chosen. One the session
+/// [recommended] wears a star before it, one of its [drafts] a pencil, as
+/// the field had them: «как будто у подсказок пропали звездочки
+/// у рекомендуемых» (the owner, 2026-11-27). The entry keeps the ways
+/// alone: the session's latest say which.
+({String text, List<MdFrame> frames}) conversationPage(
+  List<ConversationEntry> entries, {
+  required String Function(DateTime at) time,
+  Set<ConversationEntry> answered = const {},
+  Set<ConversationEntry> sent = const {},
+  Set<ConversationEntry> lost = const {},
+  String lostAside = '',
+  Set<String> chosen = const {},
+  bool working = false,
+  List<String> recommended = const [],
+  List<String> drafts = const [],
+  bool ways = true,
+  List<(int, int)>? numbered,
+}) {
+  bool answers(int index) => _answersAt(entries, index);
+  final text = StringBuffer();
+  final frames = <MdFrame>[];
+  for (final (index, entry) in entries.indexed) {
+    if (index > 0) text.write('\n\n');
+    final start = text.length;
+    final aside = time(entry.at);
+    switch (entry.kind) {
+      case ConversationEntryKind.prompt:
+        final answer = answers(index);
+        // A picker answer's questions bold: «в истории и сводке в строке
+        // после пикера сделай вопрос со стрелкой другим цветом», at last
+        // «верни обычный цвет промпта, но сделай жирным» (the owner,
+        // 2026-11-13); a line a question, broken as markdown breaks one.
+        // A command the owner ran with `!` as he typed it, no picker's, its
+        // `!` the mark: «команды пиши не как "> !ls", а как "! ls"» (the
+        // owner, 2026-11-28).
+        final command = !answer && entry.text.startsWith('!');
+        final said = command
+            ? (
+                text: _typed(
+                  entry.text.substring(1).replaceFirst(_leadingSpaces, ''),
+                ),
+                questions: const <({int start, int end})>[],
+              )
+            : pickerLines(
+                unmarkQuestions(conversationLinesBroken(entry.text)),
+                lineBreak: '  \n',
+              );
+        text.write(said.text);
+        // On the summary's ground ([conversationPageInks]): «промптам
+        // добавь фон как у сводки» (the owner, 2026-11-29), where the ways
+        // to go on, in the same colour, were taken for prompts. On no
+        // ground from 2026-11-27, «сделай в беседе вид промптов как
+        // в сводке», on History's band before.
+        // A prompt sent that the hook has not brought yet quiet, as a way
+        // to go on spent; one that did not get there, it seems, with its
+        // mark red and that said where its time stands (the owner's task
+        // 99: «приглушённым, с пометкой "не дошло"»).
+        final missed = lost.contains(entry);
+        frames.add(
+          MdFrame(
+            start: start,
+            mark: command ? '!' : '❯',
+            ink: sent.contains(entry) ? MdInk.said | MdInk.quiet : MdInk.said,
+            markInk: missed ? _lostInk : 0,
+            ground: MdGround.said,
+            aside: answer
+                ? null
+                : missed
+                ? lostAside
+                : aside,
+            // Right under the prompt before it, one block, when the agent
+            // did not answer between them: «в фильтре промптов соединяй
+            // промпты, идущие друг за другом», «я имел в виду промпты,
+            // между которыми нет ответов агента» (the owner, 2026-11-16).
+            // Neither under a picker's answer nor it under a prompt
+            // ([_pickedAt]): «обычные промпты к ответам не приклеивай» (the
+            // owner, 2026-12-03).
+            close:
+                answer ||
+                index > 0 &&
+                    entries[index - 1].kind == ConversationEntryKind.prompt &&
+                    !_pickedAt(entries, index - 1) &&
+                    !_pickedAt(entries, index) &&
+                    !answered.contains(entry),
+            spans: [
+              for (final question in said.questions)
+                (
+                  start: start + question.start,
+                  end: start + question.end,
+                  ink: MdInk.question,
+                ),
+            ],
+          ),
+        );
+      case ConversationEntryKind.answer || ConversationEntryKind.question:
+        final asked = entry.kind == ConversationEntryKind.question;
+        final said = asked
+            ? _questionNamesMarked(ways ? entry.text : _withoutWays(entry.text))
+            : entry.text;
+        final open = _fence.allMatches(said).length.isOdd;
+        // A question's short name in the questions' colour, not bold
+        // ([MdInk.question]): «сами названия вопросов, которые сейчас
+        // жирным. жирный можно будет тогда убрать» (the owner's task 100,
+        // 2026-12-04).
+        final broken = conversationLinesBroken(open ? '$said\n```' : said);
+        final named = asked
+            ? unmarkQuestions(broken)
+            : (text: broken, questions: const <({int start, int end})>[]);
+        text.write(named.text);
+        frames.add(
+          MdFrame(
+            start: start,
+            mark: asked ? '?' : '⏺',
+            // The `?` in the questions' colour too, and bold: «знак вопроса
+            // от пикера в Беседе сделать тоже бирюзовым», «и сделай знак
+            // вопроса жирным» (the owner's task 120, 2026-12-05).
+            markInk: asked ? MdInk.question | MdInk.bold : 0,
+            spans: [
+              for (final name in named.questions)
+                (
+                  start: start + name.start,
+                  end: start + name.end,
+                  ink: MdInk.question,
+                ),
+              // Its ways grey, as the ways to go on once spent: «в
+              // вопросах Пикера в Беседе ответы показывай серым, как
+              // подсказки» (the owner's task 123, 2026-12-05).
+              if (asked)
+                for (final way in _waysOf(named.text, named.questions))
+                  (
+                    start: start + way.start,
+                    end: start + way.end,
+                    ink: MdInk.quiet,
+                  ),
+            ],
+            aside:
+                asked &&
+                    index > 0 &&
+                    _pickerOf(entries, index - 1) &&
+                    entries[index - 1].at == entry.at
+                ? null
+                : aside,
+          ),
+        );
+      // The error that ended the turn, as Claude Code wrote it, all in the
+      // console's red: its words, not the session's answer. A fence it
+      // left open, cut short too, closed as an answer's is. Behind Claude
+      // Code's own sign for it, not the answer's: «вот этот знак ∷ claude
+      // ставит перед ошибкой вместо нашей большой средней точки ⏺️» (the
+      // owner's task 196, 2026-12-08). The console's family may lack it, as
+      // Menlo does; the fallback's monospace one (Monaco's) fills its cell.
+      case ConversationEntryKind.failure:
+        final said = entry.text;
+        final open = _fence.allMatches(said).length.isOdd;
+        text.write(conversationLinesBroken(open ? '$said\n```' : said));
+        frames.add(
+          MdFrame(
+            start: start,
+            mark: '∷',
+            ink: MdInk.failure,
+            markInk: MdInk.failure,
+            aside: aside,
+          ),
+        );
+      // The tasks and their steps on no ground, in the tasks' colour:
+      // «Задачи и Сейчас без фона - цвет букв из палитры для задач» (the
+      // owner, 2026-11-27).
+      case ConversationEntryKind.task:
+        text.write(conversationLinesBroken(entry.text));
+        frames.add(
+          MdFrame(start: start, mark: '◆', ink: MdInk.accent, aside: aside),
+        );
+      case ConversationEntryKind.now:
+        text.write(conversationLinesBroken(entry.text));
+        // Right under its task and the steps before it: «строки "Сейчас"
+        // прижми друг к другу и своей Задаче» (the owner, 2026-11-16).
+        final under = index > 0 ? entries[index - 1].kind : null;
+        frames.add(
+          MdFrame(
+            start: start,
+            mark: '◇',
+            ink: MdInk.accent | MdInk.step,
+            aside: aside,
+            close:
+                under == ConversationEntryKind.task ||
+                under == ConversationEntryKind.now,
+          ),
+        );
+      case ConversationEntryKind.suggestions:
+        // In History's colour quieted, as a time is, grey once chosen or
+        // spent: «подсказки - цвет из палитры для истории. при нажатии
+        // и после запуска - обычные серые» (the owner, 2026-11-27), «и
+        // сделай их все приглушёнными. сейчас они всё ещё слабо
+        // отличаются от промптов» (2026-11-29).
+        final ways = entry.text.split('\n');
+        final spent = waysSpent(entries, index, working: working);
+        final quiet = <MdRange>[];
+        final lit = <MdRange>[];
+        var at = start;
+        // With one of them signed, the rest two cells further in, under
+        // its words: «у подсказок - если есть хоть один со значком,
+        // сдвигай все без значком на два символа вправо» (the owner,
+        // 2026-11-27).
+        final signed = waysSigned(
+          ways,
+          recommended: recommended,
+          drafts: drafts,
+        );
+        for (final (line, way) in ways.indexed) {
+          if (line > 0) {
+            // Broken where it ends, as markdown breaks a line.
+            text.write('  \n');
+            at += 3;
+          }
+          final written = wayWritten(
+            way,
+            recommended: recommended,
+            drafts: drafts,
+            signed: signed,
+          );
+          text.write(written);
+          if (!spent) {
+            (chosen.contains(way.trim()) ? quiet : lit).add((
+              start: at,
+              end: at + written.length,
+            ));
+          }
+          at += written.length;
+        }
+        frames.add(
+          MdFrame(
+            start: start,
+            mark: '›',
+            ink: spent ? MdInk.quiet : 0,
+            // A press on a way is the way's, a link in its words or not:
+            // «в подсказках не открывать ссылки и файлы» (the owner's task
+            // 66, 2026-12-02). Before, a Command-click on a link opened it.
+            links: false,
+            spans: [
+              for (final range in quiet)
+                (start: range.start, end: range.end, ink: MdInk.quiet),
+              for (final range in lit)
+                (
+                  start: range.start,
+                  end: range.end,
+                  ink: MdInk.said | MdInk.quiet,
+                ),
+            ],
+          ),
+        );
+    }
+    // A task's number links in the agent's words, its tasks and steps:
+    // the owner's are as written.
+    if (entry.kind
+        case ConversationEntryKind.answer ||
+            ConversationEntryKind.question ||
+            ConversationEntryKind.task ||
+            ConversationEntryKind.now) {
+      numbered?.add((start, text.length));
+    }
+  }
+  return (text: '$text', frames: frames);
+}
+
+/// A place in a conversation's page ([conversationPage]) that the page
+/// made again finds ([conversationPlaceIn]): [at] code units into [words],
+/// the text of [entry], the page's entry [index], up to the next entry's;
+/// [above] is the entry before it, none for the first.
+typedef ConversationPlace = ({
+  ConversationEntry entry,
+  ConversationEntry? above,
+  int index,
+  String words,
+  int at,
+});
+
+/// The place at [source] of [page], the page of [shown]; null on a page of
+/// no entries.
+ConversationPlace? conversationPlaceOf(
+  ({String text, List<MdFrame> frames}) page,
+  List<ConversationEntry> shown,
+  int source,
+) {
+  final frames = page.frames;
+  if (frames.isEmpty || frames.length != shown.length) return null;
+  // The last entry starting at or before it.
+  var low = 0;
+  var high = frames.length - 1;
+  while (low < high) {
+    final middle = (low + high + 1) >> 1;
+    if (frames[middle].start <= source) {
+      low = middle;
+    } else {
+      high = middle - 1;
+    }
+  }
+  final start = frames[low].start;
+  final end = low + 1 < frames.length
+      ? frames[low + 1].start
+      : page.text.length;
+  return (
+    entry: shown[low],
+    above: low > 0 ? shown[low - 1] : null,
+    index: low,
+    words: page.text.substring(start, end),
+    at: (source - start).clamp(0, end - start),
+  );
+}
+
+/// Where [place] stands in [page], the page of [shown]: at the same words
+/// of its entry ([_carriedIn]); when it is gone, a picker's question
+/// parted under its answers ([pickerAnswersInPlace]), where it stood: under
+/// the entry above it; null when [page] has no entries.
+int? conversationPlaceIn(
+  ConversationPlace place,
+  ({String text, List<MdFrame> frames}) page,
+  List<ConversationEntry> shown,
+) {
+  final frames = page.frames;
+  if (frames.isEmpty || frames.length != shown.length) return null;
+  final index = _indexNear(shown, place.entry, place.index, place.above);
+  if (index == null) {
+    final above = place.above;
+    final under = above == null
+        ? 0
+        : switch (_indexNear(shown, above, place.index - 1)) {
+            final index? => index + 1,
+            null => place.index,
+          };
+    return under < frames.length ? frames[under].start : page.text.length;
+  }
+  final start = frames[index].start;
+  final end = index + 1 < frames.length
+      ? frames[index + 1].start
+      : page.text.length;
+  return start +
+      _carriedIn(place.words, page.text.substring(start, end), place.at);
+}
+
+/// Where [source], an offset in [before], the page of [was], stands in
+/// [after], the page of [now] ([MdGridView.moved]): at the same words of
+/// the same entry ([conversationPlaceIn]). The page writes a sign by each
+/// way to go on as they are now ([conversationPage]), and a picker's
+/// answer goes under its question:
+/// the text above the reader's place grows and shrinks, and the place kept
+/// at the same offset went off by as much: «возьми из бэклога сдвиг места
+/// при смене названий задач и звёзд» (the owner's task 97, 2026-12-04).
+int conversationPlaceCarried(
+  ({String text, List<MdFrame> frames}) before,
+  List<ConversationEntry> was,
+  ({String text, List<MdFrame> frames}) after,
+  List<ConversationEntry> now,
+  int source,
+) => switch (conversationPlaceOf(before, was, source)) {
+  final place? => conversationPlaceIn(place, after, now) ?? source,
+  null => source,
+};
+
+/// The index of [entry] in [entries] nearest [index]: entries came in
+/// above it, or went; null when it is not there. [entry] itself first: two
+/// prompts of the helper's alike, each bringing its own sent one
+/// ([SentPrompts.cameAs]). Of entries equal to it, two answers of a picker
+/// alike, the nearest under [above], the entry that was above it, first.
+int? _indexNear(
+  List<ConversationEntry> entries,
+  ConversationEntry entry,
+  int index, [
+  ConversationEntry? above,
+]) {
+  bool same(int at) => entries[at] == entry;
+  return _nearest(
+        entries.length,
+        index,
+        (at) => identical(entries[at], entry),
+      ) ??
+      _nearest(
+        entries.length,
+        index,
+        (at) => same(at) && (at > 0 ? entries[at - 1] == above : above == null),
+      ) ??
+      _nearest(entries.length, index, same);
+}
+
+/// The index below [length] nearest [index] that [test] takes, the earlier
+/// of two as near; null when it takes none.
+int? _nearest(int length, int index, bool Function(int at) test) {
+  for (var step = 0; ; step++) {
+    final earlier = index - step;
+    final later = index + step;
+    if (later >= length && earlier < 0) return null;
+    if (earlier >= 0 && earlier < length && test(earlier)) return earlier;
+    if (later >= 0 && later < length && test(later)) return later;
+  }
+}
+
+/// Where [at], an offset in [before], stands in [after], the same words
+/// with some changed: in the line of the same number when the change kept
+/// the lines, at the same words before or after it in that line
+/// ([_sameWords]). The line breaks they end with are the page's before the
+/// next entry, which the last has none of: they are not the words.
+int _carriedIn(String before, String after, int at) {
+  if (before == after) return at;
+  final words = _wordsEnd(before);
+  final now = _wordsEnd(after);
+  if (at >= words) return math.min(now + (at - words), after.length);
+  final lines = _newlines(before, 0, words);
+  if (lines != _newlines(after, 0, now)) {
+    return _sameWords(before, 0, words, after, 0, now, at);
+  }
+  var start = at;
+  while (start > 0 && before.codeUnitAt(start - 1) != _newline) {
+    start--;
+  }
+  var end = at;
+  while (end < words && before.codeUnitAt(end) != _newline) {
+    end++;
+  }
+  var from = 0;
+  for (var line = _newlines(before, 0, start); line > 0; line--) {
+    from = after.indexOf('\n', from) + 1;
+  }
+  var to = after.indexOf('\n', from);
+  if (to < 0 || to > now) to = now;
+  return _sameWords(before, start, end, after, from, to, at);
+}
+
+/// Where [text]'s words end: before the line breaks it ends with.
+int _wordsEnd(String text) {
+  var end = text.length;
+  while (end > 0 && text.codeUnitAt(end - 1) == _newline) {
+    end--;
+  }
+  return end;
+}
+
+/// Where [at], in [before] from [from] to [to], stands in [after] from
+/// [afterFrom] to [afterTo]: as far from the start as before when the
+/// words up to it are the same, from the end when the words after it are;
+/// where the changed words start when it is in them.
+int _sameWords(
+  String before,
+  int from,
+  int to,
+  String after,
+  int afterFrom,
+  int afterTo,
+  int at,
+) {
+  final most = math.min(to - from, afterTo - afterFrom);
+  var same = 0;
+  while (same < most &&
+      before.codeUnitAt(from + same) == after.codeUnitAt(afterFrom + same)) {
+    same++;
+  }
+  if (at - from <= same) return afterFrom + (at - from);
+  var tail = 0;
+  while (tail < most - same &&
+      before.codeUnitAt(to - 1 - tail) ==
+          after.codeUnitAt(afterTo - 1 - tail)) {
+    tail++;
+  }
+  if (to - at <= tail) return afterTo - (to - at);
+  return afterFrom + same;
+}
+
+/// How many line breaks [text] has from [from] to [to].
+int _newlines(String text, int from, int to) {
+  var count = 0;
+  for (var index = from; index < to; index++) {
+    if (text.codeUnitAt(index) == _newline) count++;
+  }
+  return count;
+}
+
+const _newline = 0x0A;
+
+/// Whether the entry of [entries] at [index] is the owner's answer to the
+/// picker's question right before it ([pickerAnswersInPlace]): a prompt of
+/// the same moment.
+bool _answersAt(List<ConversationEntry> entries, int index) =>
+    index > 0 &&
+    index < entries.length &&
+    entries[index].kind == ConversationEntryKind.prompt &&
+    entries[index - 1].kind == ConversationEntryKind.question &&
+    entries[index - 1].at == entries[index].at;
+
+/// Whether the entry at [index], one of [entries], is a picker's answer:
+/// under its question ([_answersAt]), or marked as the helper marks the
+/// answers with no question before it — a record from before the questions
+/// were kept, a question the helper could not read or one cut off the
+/// conversation's head. The owner's own prompts stand apart from it:
+/// «обычные промпты к ответам не приклеивай» (the owner, 2026-12-03).
+bool _pickedAt(List<ConversationEntry> entries, int index) =>
+    _answersAt(entries, index) ||
+    entries[index].kind == ConversationEntryKind.prompt &&
+        entries[index].text.startsWith(pickerQuestionStart);
+
+/// Whether the entry of [entries] at [index] is a picker's: a question,
+/// or the answer to one.
+bool _pickerOf(List<ConversationEntry> entries, int index) =>
+    entries[index].kind == ConversationEntryKind.question ||
+    _answersAt(entries, index);
+
+/// A picker's [questions], a paragraph each, without their ways: each its
+/// short name in bold, when it has one, and itself.
+String _withoutWays(String questions) => [
+  for (final question in questions.split('\n\n'))
+    question
+        .split('\n')
+        .take(_questionName.hasMatch(question) ? 2 : 1)
+        .join('\n'),
+].join('\n\n');
+
+/// A picker question's short name in bold, its first line.
+final _questionName = RegExp(r'^\*\*.+\*\*(?:\n|$)');
+
+/// Where the ways of a picker's [questions] stand, as the page writes them
+/// with its [names] unmarked ([unmarkQuestions]): in each paragraph, the
+/// lines of a list after the question, its short name, when a name starts
+/// the paragraph, and itself (`HookSanitizer.pickerQuestions` of the
+/// helper writes them so).
+List<MdRange> _waysOf(String questions, List<({int start, int end})> names) {
+  final named = {for (final name in names) name.start};
+  final ways = <MdRange>[];
+  var at = 0;
+  // The lines of the paragraph so far, and how many of them come before its
+  // ways.
+  var line = 0, before = 1;
+  for (final text in questions.split('\n')) {
+    if (text.trim().isEmpty) {
+      line = 0;
+    } else {
+      if (line == 0) before = named.contains(at) ? 2 : 1;
+      if (line >= before && text.startsWith('- ')) {
+        ways.add((start: at, end: at + text.trimRight().length));
+      }
+      line++;
+    }
+    at += text.length + 1;
+  }
+  return ways;
+}
+
+/// [questions], a picker's as the helper writes them, with each question's
+/// short name, the bold first line, between the marks of a picker answer's
+/// question ([pickerQuestionStart], [pickerQuestionEnd]) rather than in
+/// bold, its marks escaped: for the page to draw it in [MdInk.question].
+/// A task's number, `#` before a digit, stays as it is, for the page to
+/// link it ([MdNumberLinks]): no `#` before a digit opens a
+/// heading. The helper folds each line of a question, so no line of theirs
+/// holds a mark of its own.
+String _questionNamesMarked(String questions) => [
+  for (final question in questions.split('\n\n'))
+    question.replaceFirstMapped(
+      _questionNameLine,
+      (name) =>
+          '$pickerQuestionStart'
+          '${name[1]!.replaceAllMapped(_nameMark, (mark) => '\\${mark[0]}')}'
+          '$pickerQuestionEnd',
+    ),
+].join('\n\n');
+
+/// A picker question's short name in bold, its first line, the name alone.
+final _questionNameLine = RegExp(r'^\*\*(.+)\*\*(?=\n|$)');
+
+/// What [_questionNamesMarked] escapes in a question's name: every mark of
+/// [_markdownMark] but the `#` of a task's number.
+final _nameMark = RegExp(
+  r'''[!"$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~]|#(?![1-9])''',
+);
+
+/// An entry of the conversation the summary over History names, for its
+/// page to show ([ConversationView.shownAsked]): the first of the agent's
+/// answers since the owner's last prompt, the latest task, or a prompt.
+@immutable
+final class ConversationShow {
+  const ConversationShow.prompt([this.back = 0])
+    : kind = ConversationEntryKind.prompt;
+  const ConversationShow._(this.kind) : back = 0;
+
+  static const answers = ConversationShow._(ConversationEntryKind.answer);
+  static const task = ConversationShow._(ConversationEntryKind.task);
+
+  /// The kind of the entry: a page whose filter leaves it out gives way to
+  /// one that shows it.
+  final ConversationEntryKind kind;
+
+  /// Of a prompt, how many prompts after it: none, the last.
+  final int back;
+
+  /// Its index in [shown]; null when [shown] has none.
+  int? indexIn(List<ConversationEntry> shown) {
+    switch (kind) {
+      case ConversationEntryKind.answer:
+        final prompt = shown.lastIndexWhere(
+          (entry) => entry.kind == ConversationEntryKind.prompt,
+        );
+        for (var index = prompt + 1; index < shown.length; index++) {
+          if (shown[index].kind == ConversationEntryKind.answer) return index;
+        }
+        return null;
+      default:
+        var left = back;
+        for (var index = shown.length - 1; index >= 0; index--) {
+          if (shown[index].kind != kind) continue;
+          // A picker's answers, each under its question, are one message
+          // of the summary's, from the picker's first question on.
+          var first = index;
+          if (_answersAt(shown, index)) {
+            while (first > 0 &&
+                shown[first - 1].at == shown[index].at &&
+                _pickerOf(shown, first - 1)) {
+              first--;
+            }
+          }
+          if (left-- == 0) return first;
+          index = first;
+        }
+        return null;
+    }
+  }
+
+  /// Where the entry [indexIn] found at [index] of [shown] ends: after it,
+  /// or, a picker's first question, after the picker's last answer.
+  int endIn(List<ConversationEntry> shown, int index) {
+    var end = index + 1;
+    if (shown[index].kind != ConversationEntryKind.question) return end;
+    while (end < shown.length &&
+        shown[end].at == shown[index].at &&
+        _pickerOf(shown, end)) {
+      end++;
+    }
+    return end;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is ConversationShow && other.kind == kind && other.back == back;
+
+  @override
+  int get hashCode => Object.hash(kind, back);
+}
+
+/// Whether the ways to go on of [entries] at [index] are spent: the agent
+/// [working], or the owner's prompt or the session's next ways come after
+/// them. Spent, they are quiet and take only a press with Command, which
+/// puts one into the prompt.
+bool waysSpent(
+  List<ConversationEntry> entries,
+  int index, {
+  required bool working,
+}) {
+  if (working) return true;
+  for (var after = index + 1; after < entries.length; after++) {
+    switch (entries[after].kind) {
+      case ConversationEntryKind.prompt || ConversationEntryKind.suggestions:
+        return true;
+      default:
+    }
+  }
+  return false;
+}
+
+/// A way to go on as History writes it: a star before it when the session
+/// recommended it, a pencil when it is a draft, as the field wrote them.
+///
+/// With [signed], when another of its list wears a sign, one wearing none
+/// stands two cells further in, under the others' words: two no-break
+/// spaces, which markdown keeps at a line's start.
+String wayWritten(
+  String way, {
+  required List<String> recommended,
+  required List<String> drafts,
+  bool signed = false,
+}) {
+  final trimmed = way.trim();
+  final signs = [
+    if (recommended.contains(trimmed)) '★',
+    if (drafts.contains(trimmed)) '✎',
+  ];
+  if (signs.isEmpty) return signed ? '$_wayIndent$way' : way;
+  return [...signs, way].join(' ');
+}
+
+/// Two no-break spaces: a sign and the space after it.
+const _wayIndent = '\u00A0\u00A0';
+
+/// Whether any of [ways] wears a sign in [wayWritten].
+bool waysSigned(
+  Iterable<String> ways, {
+  required List<String> recommended,
+  required List<String> drafts,
+}) => ways.any(
+  (way) => recommended.contains(way.trim()) || drafts.contains(way.trim()),
+);
+
+/// The colours of the frames of a page drawn as the Conversation's: the
+/// owner's words in [history]'s line, the console's words with none, a task
+/// and a step in [tasks]', a picker's question in [questionPaint]'s line.
+MdFrameInks conversationInks(
+  Brightness brightness, {
+  DrawerLineColours? history,
+  required DrawerLineColours tasks,
+}) => (
+  // The prompt on no band, in History's line's colour, as the summary
+  // draws it: «сделай в беседе вид промптов как в сводке» (the owner,
+  // 2026-11-27). The band stays the map's.
+  said: history?.line ?? consoleTheme(brightness).foreground,
+  saidGround: history?.fill ?? promptGround(brightness),
+  task: historyTaskWords(brightness, tasks.words),
+  taskGround: tasks.fill,
+  step: historyStepWords(brightness, tasks.words),
+  // Brighter than the map's of before: «"Сейчас" сделай чуть поярче», «ты
+  // сделал цвет "Сейчас" в истории чуть ярче? я не вижу» (the owner,
+  // 2026-11-26), where it was the map's alone.
+  stepGround: _HistoryMap.stepOf(brightness, tasks.fill),
+  question: drawerLineColours(brightness, questionPaint).line,
+);
+
+/// The ink of the mark of a prompt sent that did not get there, it seems:
+/// the console's red ([conversationPage]).
+final _lostInk = mdAnsiInk((
+  foreground: 1,
+  background: MdAnsiColour.none,
+  flags: 0,
+));
+
+/// [inks] as the page draws its frames: the owner's words on the summary
+/// field's ground ([SessionWordsField]), the side panels', «промптам добавь
+/// фон как у сводки» (the owner, 2026-11-29). The map keeps [inks]' own,
+/// History's band.
+MdFrameInks conversationPageInks(MdFrameInks inks, Brightness brightness) => (
+  said: inks.said,
+  saidGround: panelGround(brightness),
+  task: inks.task,
+  taskGround: inks.taskGround,
+  step: inks.step,
+  stepGround: inks.stepGround,
+  question: inks.question,
+);
+
+/// [text] with each line that a line of words follows broken there, as it
+/// was written, rather than run on into it; code in a fence and a table's
+/// rows as they are.
+String conversationLinesBroken(String text) {
+  final lines = text.split('\n');
+  var fenced = false;
+  for (var i = 0; i < lines.length; i++) {
+    if (_fence.hasMatch(lines[i])) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced || i + 1 >= lines.length) continue;
+    final line = lines[i].trimRight(), next = lines[i + 1].trim();
+    if (line.trim().isEmpty || next.isEmpty) continue;
+    if (line.trimLeft().startsWith('|') || next.startsWith('|')) continue;
+    lines[i] = '$line  ';
+  }
+  return lines.join('\n');
+}
+
+/// A line that opens or closes a fence.
+final _fence = RegExp(r'^ {0,3}(```|~~~)', multiLine: true);
+
+/// [command], one the owner ran in the session's console with `!`, as
+/// markdown that shows it as typed: its marks escaped, each line a line, the
+/// spaces a line starts with kept. The helper reads it from the agent's file
+/// of its conversation, no hook tells of it: «делай, только команду» (the
+/// owner, 2026-11-27). Claude Code and codex run any prompt that starts with
+/// `!` as a command, so a prompt of words never starts so.
+String _typed(String command) => command
+    .split('\n')
+    .map(
+      (line) => line
+          .replaceAllMapped(_markdownMark, (mark) => '\\${mark[0]}')
+          .replaceAllMapped(
+            _leadingSpaces,
+            (spaces) => '\u00A0' * spaces[0]!.length,
+          ),
+    )
+    .join('  \n');
+
+/// What markdown may read as a mark: every punctuation of ASCII, which
+/// CommonMark lets a backslash escape.
+final _markdownMark = RegExp(r'''[!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~]''');
+
+/// The spaces a line starts with, which markdown takes away.
+final _leadingSpaces = RegExp('^ +');
+
+/// The window over the part in sight on a page's map, History's, as
+/// History 2's was: «сделай окно светло серым с полупрозрачным фоном» (the owner,
+/// 2026-11-20), «окно в карте сделай как в истории 2» (2026-11-26).
+const historyMapWindow = Color(0xFFC8C8C8);
+
+/// The ground of the agent's messages: a grey over the console's own.
+Color answerGround(Brightness brightness) {
+  final console = consoleTheme(brightness);
+  return Color.alphaBlend(
+    console.foreground.withValues(alpha: 0.08),
+    console.background,
+  );
+}
+
+/// Where the page and its part in sight stand on the map, which draws the
+/// page at one scale ([scale]) whatever its length: «mini map
+/// не растягивай на всю область - пусть он будет всегда в одном масштабе.
+/// когда маленький - прижат к низу. а при превышении - показывать только
+/// часть. показывать так, чтобы при скролле чата окно в minimap плавно
+/// поднималось снизу вверх» (the owner, 2026-11-20). A page drawn shorter
+/// than the map stands at its bottom. A longer one slides under it: its end
+/// at the map's bottom while the page shows its end, its start at the map's
+/// top while the page shows its start, so that the window over the part in
+/// sight goes up the map at an even pace as the page scrolls up.
+@immutable
+final class HistoryMapFrame {
+  const HistoryMapFrame({
+    required this.whole,
+    required this.view,
+    required this.top,
+    required this.height,
+    required this.scale,
+  });
+
+  /// How long the page is, how much of it is in sight, and how far down it
+  /// the part in sight starts.
+  final double whole;
+  final double view;
+  final double top;
+
+  /// How high the map is.
+  final double height;
+  final double scale;
+
+  double get _run => math.max(0.0, whole - view);
+
+  /// How far the page's drawing runs past the map; none while it fits.
+  double get _over => math.max(0.0, whole * scale - height);
+
+  /// How far below the map's top the drawing starts: a short page stands at
+  /// the bottom.
+  double get _base => math.max(0.0, height - whole * scale);
+
+  /// How far the drawing is slid up: none at the page's start, all of what
+  /// runs past the map at its end.
+  double get _slid => _run <= 0 ? 0 : _over * (top.clamp(0.0, _run) / _run);
+
+  /// Where on the map a place [inPage] points down the page stands.
+  double mapY(double inPage) => _base + inPage * scale - _slid;
+
+  /// Where on the map the window over the part in sight starts.
+  double get windowTop => mapY(top.clamp(0.0, _run));
+
+  /// How high the window is.
+  double get windowHeight => view * scale;
+
+  /// How far the window goes on the map for a point the page scrolls.
+  double get pace => _over <= 0 || _run <= 0
+      ? scale
+      : math.max((height - view * scale) / _run, 1e-6);
+
+  /// How far down the page the part in sight starts with the window's top
+  /// at [y] on the map.
+  double topFor(double y) => ((y - _base) / pace).clamp(0.0, _run);
+
+  /// The place down the page that stands at [y] on the map.
+  double inPage(double y) => (y - _base + _slid) / scale;
+}

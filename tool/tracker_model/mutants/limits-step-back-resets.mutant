@@ -1,0 +1,6 @@
+# A session's step off the stage begins its count anew, as only the owner's Return may. Task 72.
+in: Step
+property: SessionKeepsTheCount
+without: NoRoundPastTheLimitWithoutOwner
+-                  /\ rounds' = IF k = Limited THEN r0 + 1 ELSE r0
++                  /\ rounds' = IF k = Limited THEN r0 + 1 ELSE 0

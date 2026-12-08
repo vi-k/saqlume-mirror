@@ -1,0 +1,5 @@
+# With releases off, a task returned from the archive stays in its open release: off freezes what goes into a release, not what leaves it.
+in: Reopen
+property: ReopenLeavesAnOpenRelease
+-     /\ release' = IF InOpen(t)
++     /\ release' = IF on /\ InOpen(t)

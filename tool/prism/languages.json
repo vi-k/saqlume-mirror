@@ -1,0 +1,8 @@
+[
+  "dart", "swift", "kotlin", "java", "groovy", "objectivec", "c", "cpp",
+  "csharp", "go", "rust", "python", "ruby", "php", "javascript",
+  "typescript", "jsx", "tsx", "json", "json5", "yaml", "toml", "ini",
+  "bash", "shell-session", "powershell", "batch", "sql", "markup", "css",
+  "scss", "markdown", "diff", "docker", "makefile", "nginx", "lua",
+  "graphql", "protobuf", "regex", "git"
+]

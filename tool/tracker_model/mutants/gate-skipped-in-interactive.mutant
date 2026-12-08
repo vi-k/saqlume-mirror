@@ -1,0 +1,6 @@
+# The desk lets a session pass over a gate in interactive, given a reason: task 100 skipped
+# requirements and design so. Task 116.
+in: ForwardOK
+property: GateNotSkippedInInteractive
+-          /\ j \in Gates \ OnEntry => ModeOf(i) # "interactive"
++          /\ TRUE

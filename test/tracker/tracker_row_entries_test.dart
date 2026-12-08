@@ -1,0 +1,618 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:saqlume/tracker/tracker_filter.dart';
+import 'package:saqlume/tracker/tracker_model.dart';
+import 'package:saqlume/tracker/tracker_row_entries.dart';
+
+TrackerItem _item(
+  int number, {
+  String? status = 'open',
+  int? epic,
+  bool isEpic = false,
+  bool isRelease = false,
+  String? type = 'feature',
+  String title = 'Task',
+  Map<String, Object?> more = const {},
+}) => TrackerItem.fromJson({
+  'number': number,
+  'folder': '$number',
+  'is_epic': isEpic,
+  'is_release': isRelease,
+  'epic': epic,
+  'title': title,
+  'status': isEpic || isRelease ? null : status,
+  'order': 1024 * (100 - number),
+  'created': '2026-11-19 10:00',
+  'closed': null,
+  'entries': 0,
+  'images': 0,
+  'header_broken': false,
+  'duplicate': false,
+  'type': isEpic || isRelease ? null : type,
+  ...more,
+});
+
+TrackerArchiveRow _row(
+  int number, {
+  int? epic,
+  bool isEpic = false,
+  String closed = '2026-11-30T14:02:11+05:00',
+  String? type = 'feature',
+}) => TrackerArchiveRow(
+  number: number,
+  isEpic: isEpic,
+  status: isEpic ? null : TrackerStatus.done,
+  title: 'Old $number',
+  epic: epic,
+  path: 'archive/$number',
+  created: '2026-11-01T10:00:00+05:00',
+  closed: closed,
+  commit: 'abc',
+  type: isEpic ? null : TrackerTaskType.fromWire(type),
+);
+
+TrackerList _list(List<TrackerItem> items) => TrackerList(
+  project: '/dev/a',
+  exists: true,
+  revision: 1,
+  items: items,
+  aliases: const {},
+  notes: null,
+);
+
+/// [entries] as words a failure reads.
+List<String> _said(List<TrackerRowEntry> entries) => [
+  for (final entry in entries)
+    switch (entry) {
+      TrackerLooseTaskEntry(:final item) => 'task ${item.number}',
+      TrackerEpicEntry(:final epic, :final folded) =>
+        'epic ${epic.number}${folded ? ' folded' : ''}',
+      TrackerEpicTaskEntry(:final item, :final epic) =>
+        'task ${item.number} of ${epic.number}',
+      TrackerArchivedEpicEntry(:final row) => 'archived epic ${row.number}',
+      TrackerArchivedTaskEntry(:final row) =>
+        'archived ${row.number}${row.epic == null ? '' : ' of ${row.epic}'}',
+      TrackerClosedFoldEntry(:final epic, :final count, :final open) =>
+        'closed $count of ${epic.number}${open ? ' shown' : ''}',
+    },
+];
+
+List<String> _entries(
+  List<TrackerItem> items, {
+  TrackerShelf shelf = TrackerShelf.backlog,
+  List<TrackerArchiveRow> archive = const [],
+  TrackerFilter filter = const TrackerFilter(),
+  Set<int> folded = const {},
+  Set<int> closedOpen = const {},
+}) => _said(
+  trackerRowEntries(
+    list: _list(items),
+    archive: archive,
+    shelf: shelf,
+    filter: filter,
+    folded: folded,
+    closedOpen: closedOpen,
+  ),
+);
+
+const _led = {'session': 'claude abc'};
+
+void main() {
+  test('each block holds the tasks of its status by number, the archive the '
+      'greater first', () {
+    final items = [
+      _item(9, status: 'deferred'),
+      _item(5),
+      _item(3, status: 'working'),
+      _item(2, status: 'deferred'),
+      _item(7, status: 'review'),
+      _item(4, status: 'done'),
+      _item(6, status: 'dropped'),
+      _item(12),
+      _item(11, isRelease: true),
+    ];
+    final archive = [
+      _row(1, closed: '2026-11-01T10:00:00+05:00'),
+      _row(8, closed: '2026-11-29T10:00:00+05:00'),
+      _row(10, closed: '2026-11-15T10:00:00Z'),
+      _row(4),
+    ];
+    expect(_entries(items, archive: archive), [
+      'task 5',
+      'task 12',
+    ], reason: 'only the open ones: those at work are no backlog');
+    expect(_entries(items, archive: archive, shelf: TrackerShelf.deferred), [
+      'task 2',
+      'task 9',
+    ]);
+    expect(_entries(items, archive: archive, shelf: TrackerShelf.archive), [
+      'archived 10',
+      'archived 8',
+      'task 6',
+      'task 4',
+      'archived 1',
+    ], reason: 'closed live tasks among archived ones, each number once');
+  });
+
+  test('epics stand among the tasks by number', () {
+    final items = [
+      _item(40, isEpic: true),
+      _item(41, epic: 40),
+      _item(20, isEpic: true),
+      _item(21, epic: 20),
+      _item(30, isEpic: true),
+      _item(25),
+      _item(50),
+      _item(42, epic: 40, status: 'deferred'),
+    ];
+    expect(
+      _entries(items),
+      [
+        'epic 20',
+        'task 21 of 20',
+        'task 25',
+        'epic 30',
+        'epic 40',
+        'task 41 of 40',
+        'task 42 of 40',
+        'task 50',
+      ],
+      reason:
+          'a live epic stands in the backlog without tasks, its '
+          'deferred task with it',
+    );
+    expect(
+      _entries(items, shelf: TrackerShelf.deferred),
+      isEmpty,
+      reason: 'the deferred task of an epic stands with its epic',
+    );
+  });
+
+  test('an epic stands by its own state, every task of its with it', () {
+    // «эпик располагается в блоках только по своему статусу, а не по
+    // статусу задач. все задачи эпика, вне зависимости от состояния, идут
+    // за эпиком» (the owner, task 168).
+    final items = [
+      _item(10, isEpic: true),
+      _item(11, epic: 10, status: 'working'),
+      _item(12, epic: 10),
+      _item(13, epic: 10, status: 'deferred'),
+      _item(14, epic: 10, status: 'waiting'),
+      _item(20, isEpic: true, more: _led),
+      _item(21, epic: 20, status: 'review'),
+      _item(22, epic: 20, status: 'deferred'),
+      _item(23, epic: 20),
+      _item(30, isEpic: true, more: {'at_gate': 'plan'}),
+      _item(31, epic: 30, status: 'deferred'),
+      _item(40, isEpic: true, more: {'closed': '2026-12-07 10:00'}),
+      _item(41, epic: 40, status: 'deferred'),
+      _item(42, epic: 40, status: 'done'),
+      _item(50, status: 'deferred'),
+    ];
+    expect(_entries(items), [
+      'epic 10',
+      'task 11 of 10',
+      'task 12 of 10',
+      'task 13 of 10',
+      'task 14 of 10',
+    ], reason: 'one of the Backlog keeps its task at work too');
+    expect(_entries(items, shelf: TrackerShelf.deferred), ['task 50']);
+    expect(_entries(items, shelf: TrackerShelf.archive), [
+      'epic 40',
+      'task 42 of 40',
+      'task 41 of 40',
+    ], reason: 'a closed one with its deferred task, nothing folded');
+  });
+
+  test('the closed tasks of an epic fold under one row, folded at first', () {
+    // «архивные можно сделать дополнительной свёрткой внутри эпика. так,
+    // чтобы видеть работающие задачи. по умолчанию архивные свёрнуты» (the
+    // owner, task 168).
+    final items = [
+      _item(10, isEpic: true),
+      _item(11, epic: 10, status: 'dropped'),
+      _item(13, epic: 10),
+      _item(20, isEpic: true),
+      _item(21, epic: 20),
+    ];
+    final archive = [_row(12, epic: 10), _row(14, epic: 10, type: 'bug')];
+    expect(_entries(items, archive: archive), [
+      'epic 10',
+      'task 13 of 10',
+      'closed 3 of 10',
+      'epic 20',
+      'task 21 of 20',
+    ], reason: 'no row with nothing closed');
+    expect(_entries(items, archive: archive, closedOpen: {10}), [
+      'epic 10',
+      'task 13 of 10',
+      'closed 3 of 10 shown',
+      'task 11 of 10',
+      'archived 12 of 10',
+      'archived 14 of 10',
+      'epic 20',
+      'task 21 of 20',
+    ]);
+    expect(_entries(items, archive: archive, closedOpen: {10}, folded: {10}), [
+      'epic 10 folded',
+      'epic 20',
+      'task 21 of 20',
+    ], reason: 'a folded epic hides the row too');
+    expect(
+      _entries(
+        items,
+        archive: archive,
+        closedOpen: {10},
+        filter: const TrackerFilter(hiddenTypes: {TrackerTaskType.bug}),
+      ),
+      [
+        'epic 10',
+        'task 13 of 10',
+        'closed 2 of 10 shown',
+        'task 11 of 10',
+        'archived 12 of 10',
+        'epic 20',
+        'task 21 of 20',
+      ],
+      reason: 'the row counts those the filter shows',
+    );
+    expect(
+      _entries(
+        items,
+        archive: archive,
+        filter: const TrackerFilter(search: '12'),
+      ),
+      ['epic 10', 'closed 1 of 10'],
+    );
+    expect(
+      _entries(items, archive: archive, shelf: TrackerShelf.archive),
+      isEmpty,
+      reason: 'the archived tasks of an epic not closed stand under it',
+    );
+  });
+
+  test('the archive holds closed epics, archived ones with their tasks', () {
+    final items = [
+      _item(20, isEpic: true),
+      _item(21, epic: 20),
+      _item(22, epic: 20, status: 'done'),
+      _item(24, isEpic: true, more: {'closed': '2026-11-30 10:00'}),
+    ];
+    final archive = [
+      _row(30, isEpic: true),
+      _row(31, epic: 30),
+      _row(23, epic: 20),
+      _row(12, isEpic: true),
+      _row(13, epic: 12),
+      _row(14, epic: 12),
+      _row(40, epic: 99),
+    ];
+    expect(_entries(items, archive: archive, shelf: TrackerShelf.archive), [
+      'archived 40 of 99',
+      'archived epic 30',
+      'archived 31 of 30',
+      'epic 24',
+      'archived epic 12',
+      'archived 14 of 12',
+      'archived 13 of 12',
+    ]);
+    expect(
+      _entries(items, archive: archive, closedOpen: {20}),
+      [
+        'epic 20',
+        'task 21 of 20',
+        'closed 2 of 20 shown',
+        'task 22 of 20',
+        'archived 23 of 20',
+      ],
+      reason:
+          'archived and closed epics are the archive\'s, the closed '
+          'tasks of an open one its own',
+    );
+  });
+
+  test('a section the filter empties goes only while it narrows', () {
+    final items = [
+      _item(20, isEpic: true),
+      _item(21, epic: 20, type: 'bug'),
+      _item(25, isEpic: true),
+      _item(26),
+    ];
+    final archive = [_row(30, isEpic: true)];
+    expect(_entries(items, archive: archive), [
+      'epic 20',
+      'task 21 of 20',
+      'epic 25',
+      'task 26',
+    ], reason: 'no narrowing: empty sections stand');
+    const noBugs = TrackerFilter(hiddenTypes: {TrackerTaskType.bug});
+    expect(noBugs.narrows, isTrue);
+    expect(_entries(items, archive: archive, filter: noBugs), ['task 26']);
+    expect(_entries(items, archive: archive, shelf: TrackerShelf.archive), [
+      'archived epic 30',
+    ]);
+    expect(
+      _entries(
+        items,
+        archive: archive,
+        shelf: TrackerShelf.archive,
+        filter: noBugs,
+      ),
+      isEmpty,
+    );
+    expect(const TrackerFilter().narrows, isFalse);
+    for (final narrowing in [
+      const TrackerFilter(search: '26'),
+      const TrackerFilter(tags: {'ui'}),
+      const TrackerFilter(hiddenTypes: {null}),
+    ]) {
+      expect(narrowing.narrows, isTrue);
+    }
+  });
+
+  test('a folded epic is one entry', () {
+    final items = [
+      _item(20, isEpic: true),
+      _item(21, epic: 20),
+      _item(22, epic: 20, status: 'deferred'),
+    ];
+    expect(_entries(items, folded: {20}), ['epic 20 folded']);
+    expect(
+      _entries(
+        items,
+        folded: {20},
+        filter: const TrackerFilter(hiddenTypes: {TrackerTaskType.bug}),
+      ),
+      ['epic 20 folded'],
+      reason: 'it keeps a task the filter shows',
+    );
+  });
+
+  // «Блок „В работе“» of
+  // `docs/records/2026-12-04-tracker-blocks-and-filters-design.md`.
+  group('in progress', () {
+    final workflow = TrackerWorkflowRef.fromJson(const {
+      'origin': 'standard',
+      'problems': <Object?>[],
+      'cycles': {
+        'task': [
+          {'id': 'build', 'name': 'Build', 'gate': false},
+          {'id': 'acceptance', 'name': 'Acceptance', 'gate': true},
+        ],
+        'epic': [
+          {'id': 'plan', 'name': 'Plan', 'gate': true},
+        ],
+      },
+    });
+
+    List<int> numbers(List<TrackerItem> items) => [
+      for (final item in items) item.number,
+    ];
+
+    final items = [
+      _item(1),
+      _item(2, status: 'working'),
+      _item(3, status: 'review'),
+      _item(4, status: 'returned'),
+      _item(5, status: 'deferred'),
+      _item(6, status: 'done'),
+      _item(7, isEpic: true),
+      _item(8, isEpic: true, more: {'at_gate': 'plan'}),
+      _item(9, isRelease: true, more: {'at_gate': 'acceptance'}),
+      _item(10, isRelease: true),
+      _item(11, status: 'working', epic: 8),
+      _item(12, status: 'review', epic: 7),
+    ];
+
+    test('in progress holds working, waiting and returned tasks and the '
+        'epics and releases at a gate', () {
+      expect(numbers(trackerWorkingItems(_list(items), waitingOnly: false)), [
+        3,
+        8,
+        9,
+        12,
+        2,
+        4,
+        11,
+      ], reason: 'those waiting first, then the rest, each by number');
+    });
+
+    // A place as words a failure reads: a section its epic, its tasks and
+    // its closed ones.
+    List<String> places(List<TrackerWorkingPlace> places) => [
+      for (final (:item, :tasks, :closed) in places)
+        item.isEpic
+            ? 'epic ${item.number}'
+                  '${tasks.isEmpty ? '' : ': ${numbers(tasks).join(', ')}'}'
+                  '${closed.isEmpty ? '' : ' | ${_said(closed).join(', ')}'}'
+            : '${item.isRelease ? 'release' : 'task'} ${item.number}',
+    ];
+
+    test('an epic of the block stands with every task of its; one under way '
+        'of an epic of the Backlog stands alone', () {
+      // «задача работает вне эпика, она отделяется от эпика и уходит в
+      // блок "В работе" отдельно без эпика» (the owner, task 168).
+      final more = [
+        ...items,
+        _item(13, status: 'working', epic: 7),
+        _item(14, status: 'open', epic: 7),
+        _item(15, status: 'working', epic: 99),
+        _item(16, isEpic: true, more: _led),
+        _item(17, status: 'deferred', epic: 16),
+        _item(18, status: 'open', epic: 16),
+        _item(19, status: 'done', epic: 16),
+        _item(21, status: 'waiting', epic: 16),
+      ];
+      final archive = [_row(20, epic: 16), _row(22, epic: 7)];
+      expect(
+        places(
+          trackerWorkingPlaces(
+            _list(more),
+            waitingOnly: false,
+            archive: archive,
+          ),
+        ),
+        [
+          'task 3',
+          'epic 8: 11',
+          'release 9',
+          'task 12',
+          'task 2',
+          'task 4',
+          'task 13',
+          'task 15',
+          'epic 16: 17, 18, 21 | task 19 of 16, archived 20 of 16',
+        ],
+        reason:
+            'a task of an epic the list lacks stands alone, a led epic '
+            'with all its tasks',
+      );
+      expect(
+        places(
+          trackerWorkingPlaces(
+            _list(more),
+            waitingOnly: true,
+            archive: archive,
+          ),
+        ),
+        ['task 3', 'epic 8', 'release 9', 'task 12'],
+        reason: 'an epic at a gate stands alone with none of its waiting',
+      );
+      expect(
+        numbers(trackerWorkingItems(_list(more), waitingOnly: false)),
+        [3, 8, 9, 12, 2, 4, 11, 13, 15, 17, 18, 19, 21],
+        reason:
+            'the heading counts the live tasks, each once, and those at '
+            'a gate',
+      );
+    });
+
+    test('an epic number two folders carry stands in each with the tasks '
+        'inside it, by folder', () {
+      final two = [
+        _item(
+          50,
+          isEpic: true,
+          more: {'folder': '50b', 'duplicate': true, ..._led},
+        ),
+        _item(
+          50,
+          isEpic: true,
+          more: {'folder': '50a', 'duplicate': true, ..._led},
+        ),
+        _item(52, status: 'working', epic: 50, more: {'folder': '50b/52'}),
+        _item(51, status: 'working', epic: 50, more: {'folder': '50a/51'}),
+      ];
+      expect(
+        [
+          for (final (:item, :tasks, closed: _) in trackerWorkingPlaces(
+            _list(two),
+            waitingOnly: false,
+          ))
+            '${item.folder}: ${numbers(tasks).join(', ')}',
+        ],
+        ['50a: 51', '50b: 52'],
+      );
+    });
+
+    test('waiting for me keeps a section its waiting tasks, none closed', () {
+      // «Ждут меня» shows only those waiting (task 168's review): the closed
+      // and archived tasks of the section stay out.
+      final led = [
+        _item(30, isEpic: true, more: _led),
+        _item(31, status: 'review', epic: 30),
+        _item(32, status: 'done', epic: 30),
+        _item(34, status: 'working', epic: 30),
+      ];
+      final archive = [_row(33, epic: 30)];
+      expect(
+        places(
+          trackerWorkingPlaces(
+            _list(led),
+            waitingOnly: false,
+            archive: archive,
+          ),
+        ),
+        ['epic 30: 31, 34 | task 32 of 30, archived 33 of 30'],
+      );
+      expect(
+        places(
+          trackerWorkingPlaces(_list(led), waitingOnly: true, archive: archive),
+        ),
+        ['epic 30: 31'],
+      );
+    });
+
+    test('waiting for me keeps only those waiting', () {
+      expect(numbers(trackerWorkingItems(_list(items), waitingOnly: true)), [
+        3,
+        8,
+        9,
+        12,
+      ]);
+    });
+
+    test('an accepted task on review does not wait', () {
+      final accepted = _item(
+        20,
+        status: 'review',
+        more: {
+          'stage': 'acceptance',
+          'entered': ['build', 'acceptance'],
+          'accepted': 'acceptance',
+          'marked': true,
+          'wait_since': 3,
+          'session': 'claude abc',
+        },
+      );
+      final list = TrackerList(
+        project: '/dev/a',
+        exists: true,
+        revision: 1,
+        items: [
+          accepted,
+          _item(21, status: 'review'),
+        ],
+        aliases: const {},
+        notes: null,
+        workflow: workflow,
+      );
+      expect(numbers(trackerWorkingItems(list, waitingOnly: false)), [21, 20]);
+      expect(numbers(trackerWorkingItems(list, waitingOnly: true)), [21]);
+      // Its holder gone, the word waits for the owner again.
+      expect(
+        numbers(
+          trackerWorkingItems(list, waitingOnly: true, heardLive: (_) => false),
+        ),
+        [20, 21],
+      );
+      // The block's places hear it the same.
+      expect(places(trackerWorkingPlaces(list, waitingOnly: true)), [
+        'task 21',
+      ]);
+      expect(
+        places(
+          trackerWorkingPlaces(
+            list,
+            waitingOnly: true,
+            heardLive: (_) => false,
+          ),
+        ),
+        ['task 20', 'task 21'],
+      );
+    });
+
+    test('a waiting task of a hidden kind stands here', () {
+      // The tracker block's filter is not this block's: a bug hidden there
+      // still waits for the owner here (Review Focus 3).
+      expect(
+        numbers(
+          trackerWorkingItems(
+            _list([_item(30, status: 'review', type: 'bug')]),
+            waitingOnly: true,
+          ),
+        ),
+        [30],
+      );
+    });
+  });
+}

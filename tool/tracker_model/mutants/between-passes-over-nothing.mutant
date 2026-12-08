@@ -1,0 +1,7 @@
+# The desk sees no stage between two: a step forward passes over any. Review: round 4.
+# GateNotSkippedInInteractive (task 116) catches it first: a gate passed over.
+in: Between
+property: SkipOnlyOptionalUnentered
+without: GateNotSkippedInInteractive
+- Between(i, a, b) == {CycleOf(i)[n] : n \in (Idx(i, a) + 1)..(Idx(i, b) - 1)}
++ Between(i, a, b) == {}

@@ -1,0 +1,53 @@
+# This file configures the analyzer, which statically analyzes Dart code to
+# check for errors, warnings, and lints.
+#
+# The issues identified by the analyzer are surfaced in the UI of Dart-enabled
+# IDEs (https://dart.dev/tools#ides-and-editors). The analyzer can also be
+# invoked from the command line by running `flutter analyze`.
+
+# The following line activates a set of recommended lints for Flutter apps,
+# packages, and plugins designed to encourage good coding practices.
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  exclude:
+    - build/**
+    - android/**
+    - ios/**
+    - web/**
+    - windows/**
+    - macos/**
+    - linux/**
+    # The xterm2 fork is a package of its own, analyzed by its own rules in
+    # scripts/check.sh.
+    - packages/**
+    # Written by `flutter gen-l10n`, which still names the delegates of
+    # flutter_localizations that Flutter 3.50 deprecates. The window takes its
+    # delegates from lib/app/localization_delegates.dart instead.
+    - lib/l10n/app_localizations*.dart
+
+linter:
+  # The lint rules applied to this project can be customized in the
+  # section below to disable rules from the `package:flutter_lints/flutter.yaml`
+  # included above or to enable additional rules. A list of all available lints
+  # and their documentation is published at https://dart.dev/lints.
+  #
+  # Instead of disabling a lint rule for the entire project in the
+  # section below, it can also be suppressed for a single line of code
+  # or a specific dart file by using the `// ignore: name_of_lint` and
+  # `// ignore_for_file: name_of_lint` syntax on the line or in the file
+  # producing the lint.
+  rules:
+    # A convention the project already keeps by hand — twenty explicit
+    # `unawaited(...)` — and therefore one worth having checked. A future
+    # dropped on the floor takes its error with it.
+    - unawaited_futures
+    # The two broadcast controllers of the helper client outlive every window
+    # that reads them; in the tests one is built per case.
+    - close_sinks
+    # The imports drifted where they were edited one line at a time, which is
+    # how a `package:` import ends up between two relative ones.
+    - directives_ordering
+
+# Additional information about this file can be found at
+# https://dart.dev/guides/language/analysis-options

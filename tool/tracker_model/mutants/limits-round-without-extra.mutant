@@ -1,0 +1,5 @@
+# The desk counts the limit without the rounds the owner added: the round they allowed is refused. Task 72.
+in: Step
+property: AllowedRoundTaken
+-            pastLimit == k = Limited /\ r0 + 1 > Rounds + x0
++            pastLimit == k = Limited /\ r0 + 1 > Rounds

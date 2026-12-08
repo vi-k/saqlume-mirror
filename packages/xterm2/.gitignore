@@ -1,0 +1,5 @@
+# What `flutter pub get` and `flutter test` write here. .dart_tool/ is ignored
+# at any depth by the repository's own .gitignore, build/ only at its root.
+/build/
+# A golden case that fails leaves its pictures here.
+test/**/failures/

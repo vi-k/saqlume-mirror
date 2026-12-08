@@ -1,0 +1,7 @@
+# A step back keeps a skipped stage the task's type took out even ahead of the target,
+# as the code did before task 104: once the type gives it back, it shows skipped ahead
+# of the task.
+in: MoveTo
+property: SkippedOnlyBehind
+-                      IF back THEN @ \cap Before(k)
++                      IF back THEN @ \ FromOn(i, k)

@@ -1,0 +1,3299 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../console/console_file_menu.dart';
+import '../console/console_link.dart';
+import '../highlight/tla_symbols.dart';
+import '../l10n/app_localizations.dart';
+import '../panel/block_menu.dart';
+import 'md_copy.dart';
+import 'md_doc.dart';
+import 'md_find.dart';
+import 'md_find_bar.dart';
+import 'md_glyphs.dart';
+import 'md_grid_selection.dart';
+import 'md_inline.dart';
+import 'md_layout.dart';
+import 'md_text.dart' show MdTable, mdCellRanges, mdSlug;
+
+/// The texts read last, the newest first: a view made again for a text it
+/// drew before — History's page when the window comes back to a session, a
+/// file's tab when it is shown again — reads it at once. A long
+/// conversation took half a second to read and lay out in the window's
+/// build: «последнее время стало очень долго происходить переключение на
+/// другую сессию» (the owner's TODO.md, 2026-11-15).
+final _parsed = <MdDoc>[];
+
+/// The layouts made last, the newest first, as [_parsed].
+final _laidOut = <MdLayout>[];
+
+/// How many texts and layouts are kept: a few sessions' pages.
+const _kept = 4;
+
+/// Keeps [doc], read away from the window, for [mdParsed] to find: a view
+/// made for its text, plain, its looks and none of the rest, reads it at
+/// once.
+void mdKeepParsed(MdDoc doc) {
+  _parsed
+    ..remove(doc)
+    ..insert(0, doc);
+  if (_parsed.length > _kept) _parsed.removeLast();
+}
+
+/// The ink bits of a TLA+ operator drawn as its symbol: its glyph is
+/// styled without them.
+const _symbolInks = MdInk.symbol | MdInk.symbolStart;
+
+/// [text] read with [frames], its HTML comments hidden when
+/// [hideComments], as [MdDoc.parse] reads it, or as plain lines
+/// ([MdDoc.plain]) when [plain], a code file's in [language] and [tones],
+/// a text file's in its ANSI [looks]; or as it was read last.
+MdDoc mdParsed(
+  String text, {
+  List<MdFrame> frames = const [],
+  bool hideComments = false,
+  bool plain = false,
+  String? language,
+  Uint8List? tones,
+  bool symbols = false,
+  Uint16List? looks,
+  MdNumberLinks? numbers,
+}) {
+  for (final (index, doc) in _parsed.indexed) {
+    if (doc.text == text &&
+        doc.numbers == numbers &&
+        (plain || doc.hidesComments == hideComments) &&
+        doc.plain == plain &&
+        doc.language == language &&
+        identical(doc.tones, tones) &&
+        doc.symbols == symbols &&
+        identical(doc.looks, looks) &&
+        listEquals(doc.frames, frames)) {
+      if (index > 0) _parsed.insert(0, _parsed.removeAt(index));
+      return doc;
+    }
+  }
+  final doc = plain
+      ? MdDoc.plain(
+          text,
+          language: language,
+          tones: tones,
+          symbols: symbols,
+          looks: looks,
+        )
+      : MdDoc.parse(
+          text,
+          frames: frames,
+          hideComments: hideComments,
+          numbers: numbers,
+        );
+  _parsed.insert(0, doc);
+  if (_parsed.length > _kept) _parsed.removeLast();
+  return doc;
+}
+
+/// [doc] laid out [columns] wide, as [MdLayout] lays it, counting
+/// [atLeast] lines from the end first, or as it was laid out last.
+MdLayout mdLaidOut(
+  MdDoc doc, {
+  required MdLook look,
+  required int columns,
+  int? atLeast,
+  int startLines = 0,
+}) {
+  for (final (index, layout) in _laidOut.indexed) {
+    if (identical(layout.doc, doc) &&
+        layout.look == look &&
+        layout.columns == columns &&
+        layout.startLines == startLines) {
+      if (index > 0) _laidOut.insert(0, _laidOut.removeAt(index));
+      return layout;
+    }
+  }
+  final layout = MdLayout(
+    doc,
+    look: look,
+    columns: columns,
+    atLeast: atLeast,
+    startLines: startLines,
+  );
+  _laidOut.insert(0, layout);
+  if (_laidOut.length > _kept) _laidOut.removeLast();
+  return layout;
+}
+
+/// A markdown text drawn on the console's grid, read only, as
+/// `docs/records/2026-11-10-md-grid-design.md` lays it: every character in
+/// its column, only the lines in view drawn. A table wider than the view
+/// scrolls sideways on its own, under a sideways wheel, Shift and the
+/// wheel, or a trackpad.
+///
+/// A table's cells are chosen: a press on a row's left frame takes the row;
+/// on the top frame, or left of the header, the whole table; on a header cell its column; beside a cell's text the cell; a
+/// drag from a cell into another the rectangle between them; with Command
+/// held each adds or takes. A press on a cell's text selects text as
+/// anywhere else. Cmd-C copies the cells as a table of their own: in frames
+/// in the text look ([mdCopyFramed]), as Markdown in the source one;
+/// Cmd-Shift-C their words alone ([mdCopyContent]); Cmd-Option-C as
+/// Markdown ([mdCopyTable]).
+///
+/// A Command-click opens what is under it: a link by the address it hides,
+/// a `#section` by scrolling to the heading of that anchor, a path the line
+/// names ([lineLinkAt]). A relative link is read from [fileFolder]; with
+/// none, as a bare path is, from [folder] as the console reads it. In a
+/// cell, a click beside a link takes the cell.
+///
+/// A mouse selects: a press puts a caret, a drag takes the text to where it
+/// goes, scrolling when it goes past the top or the bottom; a double click
+/// takes a word, a triple one a whole node; Shift and a press take the
+/// selection there. Cmd-C copies it as shown ([mdCopyShown]),
+/// Cmd-Option-C as its Markdown ([mdCopyMarkdown]), and so does the menu
+/// of the right button.
+///
+/// The view takes the keys when it is shown ([autofocus]) and on a press,
+/// unless it hands what it chooses to whoever has them ([chosen]):
+/// ↑ and ↓ scroll a step, Page Up, Page Down and Space (Shift-Space back)
+/// a page, Home, End, Cmd-↑ and Cmd-↓ to either end; Esc lets the cells
+/// or the selection go, or with neither calls [onDismiss].
+///
+/// A [findable] view finds: ⌘F opens a bar over it ([MdFindBar]) with the
+/// words of a selection on one line in it, every match is drawn on a ground
+/// of its own ([mdFind]), and the one shown on a stronger one, brought into
+/// sight. Return and ⌘G go to the next, Shift-Return and ⇧⌘G to the one
+/// before, round past the end; Esc closes the bar, and the match shown stays
+/// selected, for ⌘C. The owner's word of 2026-11-19: «нужно добавить поиск
+/// по Cmd-F в открытых файлах и в истории». A view that [findsUp] goes the
+/// other way: from the bottom up.
+class MdGridView extends StatefulWidget {
+  const MdGridView({
+    super.key,
+    required this.text,
+    required this.look,
+    required this.links,
+    this.folder,
+    this.fileFolder,
+    this.taskFolders,
+    this.ownsAddress,
+    this.numbers,
+    this.commandTaken,
+    this.onAddress,
+    this.maxHeight,
+    this.onBusy,
+    this.onDismiss,
+    this.autofocus = true,
+    this.tapGroup,
+    this.place,
+    this.placeLines = 0,
+    this.flash,
+    this.onPlace,
+    this.moved,
+    this.onEnd,
+    this.accentHeadings = false,
+    this.claudeLinks = false,
+    this.frameInks,
+    this.followEnd = false,
+    this.frames = const [],
+    this.startLines = 0,
+    this.endLines = 0,
+    this.endRoom = 0,
+    this.pastEnd = false,
+    this.pastEndCover = 0,
+    this.endHolds = false,
+    this.scrollbar = true,
+    this.findable = false,
+    this.findsUp = false,
+    this.onFinding,
+    this.chosen,
+    this.hideComments = false,
+    this.plain = false,
+    this.language,
+    this.tones,
+    this.symbols = false,
+    this.looks,
+  });
+
+  final String text;
+  final MdLook look;
+  final ConsoleLinks links;
+
+  /// Whether the view opens at its end, and goes on to the new end when
+  /// the text grows while it is there: a conversation, its latest message
+  /// at the bottom ([ConversationView]).
+  final bool followEnd;
+
+  /// The frames the text's parts are drawn in ([MdFrame]): a conversation's
+  /// entries; none for a file or an answer.
+  final List<MdFrame> frames;
+
+  /// Blank lines over the text, at the top of the scroll, in the text look
+  /// ([MdLayout.startLines]): a conversation's page and a task's feed have
+  /// one, «наверху сделай оступ в одну строку - и в беседе, и в задаче»
+  /// (the owner, 2026-11-29).
+  final int startLines;
+
+  /// Blank lines under the text, at the end of the scroll. History had one
+  /// so that neither a prompt nor an answer rested on the bottom edge (the
+  /// owner's word of 2026-11-12), and none since it scrolls past its end:
+  /// «давай не будем вставлять пустую строку в конце» (2026-11-26).
+  final int endLines;
+
+  /// How many of [endLines], the last ones, are room the end of the scroll
+  /// goes into only as far as the first line under the text stays in
+  /// sight: a view too short for all of them stops with that line at its
+  /// top. History's page, ten lines under the agent's state: «кнопка
+  /// "перейти вниз" переходит в самый низ. но надо сделать так, чтобы при
+  /// узком окне состояние и строка над ним не уходили за верхнюю границу»
+  /// (the owner, 2026-11-27).
+  final int endRoom;
+
+  /// Whether the text scrolls on past its end until its last line stands
+  /// at the top, as VS Code's editor does (`editor.scrollBeyondLastLine`):
+  /// a file's tab and History's page. «в vscode можно проскроллить так,
+  /// что наверху остаётся только одна строка» (the owner, 2026-11-26).
+  /// The end key and the view's end ([MdGridViewState.atEnd]) are still
+  /// the text's. A view that [maxHeight] made as short as its text does
+  /// not scroll past it.
+  final bool pastEnd;
+
+  /// How much of the view's top something stands over, in points, when
+  /// the text is scrolled past its end ([pastEnd]): there its last line
+  /// stops under it rather than going under it. History's header: «из-за
+  /// этого весь текст уходит» (the owner, 2026-11-26).
+  final double pastEndCover;
+
+  /// Whether the view's bottom, not its top, holds the text where it is
+  /// when the view's height changes: the History drawer's page goes with
+  /// the strip under it, grown or shrunk, and stays at its end. The
+  /// owner's word of 2026-11-12: «не верх, а низ является началом для
+  /// текста. т.е. и при увеличении, и при уменьшении текст резко идёт за
+  /// плашкой».
+  final bool endHolds;
+
+  /// Whether the view stands a scrollbar at its side, as Material puts one
+  /// on a desktop [Scrollable]. History's page has none: «полосу прокрутки
+  /// из беседы можно убрать. её заменяет окно на карте» (the owner,
+  /// 2026-11-27).
+  final bool scrollbar;
+
+  /// Whether ⌘F finds in the text: a file's tab and History's page do.
+  final bool findable;
+
+  /// Whether the search goes from the bottom up, as a conversation is read
+  /// back from its last words: the first match is the one nearest the
+  /// bottom of what is in sight, the next one above it, and the count goes
+  /// from the bottom. The owner on 2026-11-30: «поиска в беседе и задачах
+  /// веди снизу вверх. т.е. 1-я найденная в самом низу».
+  final bool findsUp;
+
+  /// Told after the frame whenever the find bar opens or closes: for its
+  /// holder to stand what it holds over the text under the bar, as
+  /// History's pins ([MdFindBar.height]).
+  final ValueChanged<bool>? onFinding;
+
+  /// Where what is chosen goes, set: the view takes no keys of its own —
+  /// neither as it is shown nor on a press — but its find bar's, and the
+  /// keys stay where they are, to copy what it has chosen through [chosen]
+  /// ([MdGridChosen.copyOn]). History's page under the agent's console:
+  /// «сейчас беседа забирает на себя фокус. но в реальности он нужен
+  /// только для того, чтобы скопировать текст» (the owner, 2026-11-27).
+  /// Its find bar closed, the keys go back where they came from.
+  final MdGridChosen? chosen;
+
+  /// Whether an HTML comment on lines of its own is left out of the text
+  /// look ([MdDoc.hidesComments]): a file's view.
+  final bool hideComments;
+
+  /// Whether [text] is plain lines, no mark read in them ([MdDoc.plain]):
+  /// a text file's tab, drawn in the [MdLook.source] look.
+  final bool plain;
+
+  /// A code file's language and tones, when [plain] ([MdDoc.plain]).
+  final String? language;
+  final Uint8List? tones;
+
+  /// Whether a code file's TLA+ operators are drawn as their symbols
+  /// ([MdDoc.symbols]).
+  final bool symbols;
+
+  /// A text file's looks of its ANSI escape codes, when [plain]
+  /// ([MdDoc.looks]): the codes are gone from [text].
+  final Uint16List? looks;
+
+  /// Whether headings are in the window theme's green: a file's are, a
+  /// session's answer's are not ([MdPaint.accentHeadings]).
+  final bool accentHeadings;
+
+  /// Whether links are as Claude Code draws them, blue with no line under
+  /// them: a session's are, a file's are not ([MdPaint.claudeLinks]).
+  final bool claudeLinks;
+
+  /// The colours of History's frames, when its holder chose them
+  /// ([MdPaint.frameInks]).
+  final MdFrameInks? frameInks;
+
+  /// The session's folder: bare paths and `.md` questions are read from
+  /// it, as the console reads them.
+  final String? folder;
+
+  /// A file's own folder, which its relative links are read from; [folder]
+  /// when null.
+  final String? fileFolder;
+
+  /// More folders a path the line names is read from, in turn: the folders
+  /// of the tasks the words are of — those a session holds, a feed's own —
+  /// whose files a session names by their names alone. A name alone is
+  /// read from them before [folder], a path with folders when it names
+  /// nothing from [folder]; either only when it names something inside
+  /// the task's folder. Asked at a press.
+  final List<String> Function()? taskFolders;
+
+  /// Whether a link's address is its owner's to open: a Command-click on
+  /// such a link calls [onAddress] with it, and nothing else opens it. As
+  /// a tracker's `#12`, whose address names a task's tab.
+  final bool Function(String address)? ownsAddress;
+
+  /// Which `#N` in the prose is a link, and to where ([MdNumberLinks]): a
+  /// tracker's task by its number. Another value redraws the same text.
+  final MdNumberLinks? numbers;
+
+  /// Opens an address [ownsAddress] took.
+  final ValueChanged<String>? onAddress;
+
+  /// Whether the view's holder takes a Command-click at a point on the
+  /// screen: the view then opens nothing there, takes no table's cell, and
+  /// says nothing of it. As History's way to go on, which a Command-click
+  /// puts into the prompt.
+  final bool Function(Offset global)? commandTaken;
+
+  /// When set, the view is as tall as its lines, up to this; when null, it
+  /// fills its place.
+  final double? maxHeight;
+
+  /// Told true while a selection, a drag or a menu holds the view, false
+  /// when it lets go.
+  final ValueChanged<bool>? onBusy;
+
+  /// Esc with nothing to let go.
+  final VoidCallback? onDismiss;
+
+  final bool autofocus;
+
+  /// The [TapRegion] group the view is shown in, when it is: its menu's
+  /// items join it, so that a press on them is no press outside.
+  final Object? tapGroup;
+
+  /// The source offset to show at the top when the view opens: where its
+  /// reader left it, from [onPlace].
+  final int? place;
+
+  /// Lines from [place]'s own line up to the one to show at the top, when
+  /// the reader left a line that draws no source, as a frame's room: from
+  /// [MdGridViewState.topLines] as [onPlace] was told.
+  final int placeLines;
+
+  /// The source range of a line to light up and let fade: the line a link
+  /// named (`file.md:12`), which the view opens at. A new range lights up
+  /// again. The owner's question of 2026-11-17: «можем подсвечивать нужную
+  /// строку, чтобы подсветка постепенно гасла?».
+  final MdRange? flash;
+
+  /// Told the source offset at the top whenever the view is scrolled: a
+  /// place in the text, which another width or look shows again at the top.
+  final ValueChanged<int>? onPlace;
+
+  /// Where a source offset of the text before [text] stands in [text], when
+  /// [text] changes: what is at the top stays there, though the text above
+  /// it grew or shrank. [ConversationView] writes a sign by a way to go on
+  /// as they are now, and the place kept at the same offset went off by
+  /// what they changed above it. Left
+  /// null, the offset is kept. [onPlace] is told the place in the new text
+  /// once it is laid out.
+  final int Function(int source)? moved;
+
+  /// Told whether the view is at its end whenever a scroll changes it,
+  /// before [onPlace]: a conversation scrolled up keeps its place and
+  /// offers the way down ([ConversationView]).
+  final ValueChanged<bool>? onEnd;
+
+  @override
+  State<MdGridView> createState() => MdGridViewState();
+}
+
+/// Where in a table a press fell: its [node], the [row] (0 the header and
+/// its rule, -1 the top frame), and the [column], null on the left frame or
+/// the top one; [text] when on a character of the cell's text.
+/// Where a press falls in a table: its row (-1 on the top and bottom
+/// frames), its column (null on an upright of the frame), whether on
+/// words, and whether on a line across (the top, a rule, the bottom).
+typedef _Place = ({int node, int row, int? column, bool text, bool across});
+
+/// A press in a table being followed.
+final class _Press {
+  _Press(this.at, this.place, {required this.command, required this.before});
+
+  final Offset at;
+  final _Place place;
+  final bool command;
+
+  /// The cells of its table chosen when it went down.
+  final Set<MdCell> before;
+
+  /// Whether it went past the slop.
+  bool moved = false;
+
+  /// Whether it went into another cell and chooses cells.
+  bool cells = false;
+
+  /// The cell it chose cells up to last: moves inside it choose nothing new.
+  MdCell? to;
+
+  /// What a press on the frame chooses as it goes: the rows from an
+  /// upright, the columns from a line across; null in a cell, or on a
+  /// corner, which takes the whole table.
+  Axis? lines;
+
+  /// The row or column it chose up to last.
+  int? line;
+}
+
+/// What a view that takes no keys of its own has chosen, for whoever has
+/// them to copy ([MdGridView.chosen]): History's page under the console,
+/// which keeps them. Its listeners are told when something is chosen where
+/// nothing was: what is chosen elsewhere then lets go, as the console's and
+/// the summary's do of one another.
+final class MdGridChosen extends ChangeNotifier {
+  MdGridViewState? _view;
+
+  /// Whether the view has text or cells chosen.
+  bool get isChosen => _view?._chosen ?? false;
+
+  /// Lets what the view has chosen go: something chosen elsewhere.
+  void letGo() => _view?._letChosenGo();
+
+  /// Command-C while something is chosen, as in the view itself: what is
+  /// shown, with Option its Markdown, with Shift the words of the cells
+  /// chosen. The key goes no further. Null for any other key, or with
+  /// nothing chosen: the keys go their own way then — «если нет выделения
+  /// в беседе, то передавать Cmd+C в консоль» (the owner, 2026-11-27).
+  KeyEventResult? copyOn(KeyEvent event) => _view?._copyOn(event);
+
+  void _told() => notifyListeners();
+}
+
+class MdGridViewState extends State<MdGridView>
+    with SingleTickerProviderStateMixin {
+  late MdDoc _doc = _parse();
+
+  MdDoc _parse() => mdParsed(
+    widget.text,
+    frames: widget.frames,
+    hideComments: widget.hideComments,
+    plain: widget.plain,
+    language: widget.language,
+    tones: widget.tones,
+    symbols: widget.symbols,
+    looks: widget.looks,
+    numbers: widget.numbers,
+  );
+  MdGlyphs? _glyphs;
+  final _focus = FocusNode(debugLabel: 'markdown grid');
+  final _scroll = ScrollController();
+
+  final _gridKey = GlobalKey();
+  final _menu = MenuController();
+
+  /// Looks for a file's name written without its folders in its project,
+  /// for a Command-click and the right button ([ConsoleFileMenu]).
+  final _seeker = ConsoleFileMenuController();
+
+  /// How far each sideways node is scrolled, by its index.
+  var _sideways = <int, double>{};
+
+  MdSelection? _selection;
+
+  /// The cells chosen, of the table that is node [_cellsNode].
+  Set<MdCell> _cells = const {};
+  int? _cellsNode;
+  _Press? _press;
+
+  /// Where a Command-press outside a table went down: let go there, it
+  /// opens what is under it.
+  Offset? _commandAt;
+
+  /// The mouse's place over the grid, global; null away from it.
+  Offset? _hoverAt;
+
+  /// The source range of the link under the mouse, drawn underlined, as
+  /// Claude Code underlines its links in the console (2.1.323); with
+  /// Command held a hand stands over it, as over the console's. The owner's
+  /// words of 2026-11-13: «подчёркивай ссылку под Cmd, как в консоли»,
+  /// then, the console underlining with no Command, «как консоль».
+  MdRange? _pointed;
+
+  /// Whether Command is held, by [_point]: the hand over [_pointed].
+  var _command = false;
+
+  /// The mouse's last place while it drags a selection, global.
+  Offset? _dragAt;
+
+  /// Where the press that selects went down, in the source: a selection
+  /// widened to whole tables ([mdWholeTables]) is drawn back from here.
+  int? _anchor;
+
+  /// Presses in a row: two take a word, three a node.
+  var _clicks = 0;
+  Offset? _clickAt;
+  Timer? _clickTimer;
+
+  /// Scrolls while a drag is past the top or the bottom.
+  Timer? _edge;
+
+  var _menuOpen = false;
+
+  /// The file or folder of the link the right button went down on, which
+  /// its menu offers.
+  ConsoleFile? _file;
+  var _busy = false;
+
+  /// Closes the menu when the window goes to the back.
+  late final AppLifecycleListener _away;
+
+  /// What is lit and let fade: [MdGridView.flash], or what [light] was
+  /// given since.
+  MdRange? _lit;
+
+  /// How lit [_lit] is, 1 to 0, made at the first flash.
+  AnimationController? _flashing;
+  Animation<double>? _glow;
+
+  /// How long a flash lasts: lit through its first part, then fading.
+  static const flashTime = Duration(milliseconds: 2400);
+
+  /// Whether the find bar is open.
+  var _finding = false;
+
+  /// What [MdGridView.onFinding] was told last.
+  var _findingTold = false;
+
+  /// The words looked for, kept when the bar closes: ⌘G looks for them
+  /// again.
+  final _query = TextEditingController();
+  final _queryFocus = FocusNode(debugLabel: 'markdown find');
+
+  /// The matches of [_query], in the source and in order.
+  List<MdRange> _found = const [];
+
+  /// The match shown, in [_found]; null with none.
+  int? _current;
+
+  /// The words [_found] was found for: a caret moved in the field finds
+  /// nothing new.
+  var _searched = '';
+
+  @override
+  void initState() {
+    super.initState();
+    widget.chosen?._view = this;
+    _scroll.addListener(_scrolled);
+    _query.addListener(_queried);
+    HardwareKeyboard.instance.addHandler(_keyChanged);
+    _away = AppLifecycleListener(onInactive: _menu.close);
+    if (widget.followEnd && widget.place == null) _toEnd();
+    if (widget.flash case final flash?) {
+      _lit = flash;
+      _flash();
+    }
+  }
+
+  /// Lights [range] of the source up and lets it fade, as
+  /// [MdGridView.flash] does: an entry History's map took to the top. The
+  /// owner, 2026-11-17: «сделай такое же выделение цветом в истории, после
+  /// перехода из minimap».
+  void light(MdRange range) {
+    setState(() => _lit = range);
+    _flash();
+  }
+
+  /// Brings [range] into sight, as a match found is, and lights it up: an
+  /// entry of a tracker task's feed that a quote names.
+  void bring(MdRange range) {
+    _reveal(range);
+    light(range);
+  }
+
+  /// Lights [MdGridView.flash] up and lets it fade. A fade is no motion:
+  /// it runs its time when the system asks for less motion too.
+  void _flash() {
+    final flashing = _flashing ??= AnimationController(
+      vsync: this,
+      duration: flashTime,
+      animationBehavior: AnimationBehavior.preserve,
+    );
+    _glow ??= CurvedAnimation(
+      parent: flashing,
+      curve: const Interval(0, 0.7, curve: Curves.easeInOut),
+    );
+    unawaited(flashing.reverse(from: 1));
+  }
+
+  /// ⌘F: opens the find bar with the keys in it, the words of a selection
+  /// on one line in it; in the bar open, takes its words again.
+  /// Opens the find bar, as ⌘F in the grid does: what Command-F in the
+  /// console asks of History's page. Nothing where the view does not find.
+  void openFind() {
+    if (widget.findable) _openFind();
+  }
+
+  void _openFind() {
+    final selection = _selection;
+    final layout = _grid?.mdLayout;
+    if (selection != null && !selection.isEmpty && layout != null) {
+      final words = mdCopyShown(layout, selection);
+      if (words.trim().isNotEmpty &&
+          !words.contains('\n') &&
+          words.length <= 200) {
+        _query.text = words;
+      }
+    }
+    _query.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: _query.text.length,
+    );
+    if (!_finding) setState(() => _finding = true);
+    if (widget.chosen != null && !_queryFocus.hasFocus) {
+      _keysFrom = FocusManager.instance.primaryFocus;
+    }
+    _queryFocus.requestFocus();
+    _search(from: _from);
+  }
+
+  /// Where the keys were when the find bar took them, in a view that takes
+  /// none of its own ([MdGridView.chosen]): they go back there as it
+  /// closes.
+  FocusNode? _keysFrom;
+
+  /// The keys back to the text as the find bar closes, or where they came
+  /// from in a view that takes none of its own.
+  void _keysBack() {
+    if (widget.chosen == null) {
+      _focus.requestFocus();
+      return;
+    }
+    final from = _keysFrom;
+    _keysFrom = null;
+    if (from != null && from.context != null && from.canRequestFocus) {
+      from.requestFocus();
+    }
+  }
+
+  /// Where a search starts: at the match shown, else at the selection, else
+  /// at the text in view: its top, or its bottom in a view that [findsUp].
+  int get _from {
+    final current = _current;
+    if (current != null && current < _found.length) {
+      return _found[current].start;
+    }
+    final selection = _selection;
+    if (selection != null && !selection.isEmpty) return selection.start;
+    return _inSight;
+  }
+
+  /// Where the text in view starts a search when nothing else does: the
+  /// line at its top, or in a view that [MdGridView.findsUp] the last place
+  /// in sight.
+  int get _inSight {
+    final grid = _grid;
+    if (!widget.findsUp) return grid?.topSource ?? 0;
+    final bottom = grid?.bottomSource;
+    return bottom == null ? _doc.text.length : bottom - 1;
+  }
+
+  /// The match [from] starts at: the first at it or after it, or in a view
+  /// that [MdGridView.findsUp] the last at it or before it.
+  int? _foundFrom(List<MdRange> found, int from) =>
+      widget.findsUp ? mdFoundUpFrom(found, from) : mdFoundFrom(found, from);
+
+  /// Finds [_query] again, the match shown the one [from] starts at,
+  /// brought into sight when [reveal].
+  void _search({required int from, bool reveal = true}) {
+    _searched = _query.text;
+    final found = mdFind(_doc, widget.look, _searched);
+    final current = _foundFrom(found, from);
+    setState(() {
+      _found = found;
+      _current = current;
+    });
+    if (reveal && current != null) _reveal(found[current]);
+  }
+
+  /// The words in the bar changed.
+  void _queried() {
+    if (_finding && _query.text != _searched) _search(from: _from);
+  }
+
+  /// ⌘G and ⇧⌘G, Return and Shift-Return in the bar: the next match or the
+  /// one before, round past either end; the next is the one above in a
+  /// view that [MdGridView.findsUp]. With the bar closed, ⌘G opens it on
+  /// the words it had.
+  void _findStep({required bool forward}) {
+    if (!_finding) {
+      if (_query.text.isEmpty) return;
+      setState(() => _finding = true);
+      final selection = _selection;
+      _search(
+        from: selection == null
+            ? _from
+            : widget.findsUp
+            ? selection.start - 1
+            : selection.end,
+      );
+      return;
+    }
+    final count = _found.length;
+    final current = _current;
+    if (count == 0 || current == null) return;
+    final down = forward != widget.findsUp;
+    final next = (current + (down ? 1 : count - 1)) % count;
+    setState(() => _current = next);
+    _reveal(_found[next]);
+  }
+
+  /// Esc in the bar or over the text with the bar open: the bar closes, its
+  /// matches go, the one shown stays selected and the keys come back to the
+  /// text.
+  void _closeFind() {
+    final current = _current;
+    final shown = current == null || current >= _found.length
+        ? null
+        : _found[current];
+    setState(() {
+      _finding = false;
+      _found = const [];
+      _current = null;
+    });
+    if (shown != null) {
+      if (_cells.isNotEmpty) _letCellsGo();
+      _anchor = null;
+      _select(MdSelection(shown.start, shown.end));
+    }
+    _keysBack();
+  }
+
+  /// Brings [range] into sight: its line, a third down the view when it was
+  /// out of it; a sideways node slid to it.
+  void _reveal(MdRange range) {
+    final grid = _grid;
+    if (grid == null) return;
+    grid.reveal(range.start);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _scrolled();
+      final grid = _grid;
+      final layout = grid?.mdLayout;
+      if (grid == null || layout == null) return;
+      final place = layout.placeOf(range.start);
+      if (place == null) return;
+      final line = layout.line(place.line);
+      if (!layout.sideways(line.node)) return;
+      final cell = grid.cellSize.width;
+      final from = line.columns[place.unit] * cell;
+      final last = layout.placeOf(math.max(range.start, range.end - 1));
+      final to = last == null || last.line != place.line
+          ? from + cell
+          : (line.columns[last.unit] + 1) * cell;
+      final shown = grid.sidewaysOf(line.node);
+      final room = grid.textWidth;
+      if (from < shown) {
+        _slide(line.node, from - shown);
+      } else if (to > shown + room) {
+        _slide(line.node, math.min(from - shown, to - shown - room));
+      }
+    });
+  }
+
+  /// Scrolls to the end of the text: now, when it is laid out, as a press
+  /// asks, which draws no frame of its own to wait for.
+  void toEnd() => _scroll.hasClients ? _scroll.jumpTo(_textEnd) : _toEnd();
+
+  /// Where the scroll stands with the text's last line on the bottom
+  /// ([RenderMdGrid.textEnd]), short of the end of a view that scrolls
+  /// past it ([MdGridView.pastEnd]).
+  double get _textEnd => math.min(
+    _grid?.textEnd ?? _scroll.position.maxScrollExtent,
+    _scroll.position.maxScrollExtent,
+  );
+
+  /// Whether the view is at its end, or not laid out yet.
+  bool get atEnd => _atEnd;
+
+  /// How tall a line of the text stands, in points; null before it is laid
+  /// out.
+  double? get linePitch => _grid?.cellSize.height;
+
+  /// The source offset under [global], a point on the screen, as a press
+  /// there puts the caret; null before the text is laid out.
+  int? sourceAt(Offset global) => _caretAt(global);
+
+  /// Where the words of source offsets [from] up to [to] stand across the
+  /// line under [global], a point on the screen: from the left of the first
+  /// to the right of the last, in points on the screen, the spaces at their
+  /// ends left out. Null off the text, or when that line draws none of them.
+  ({double left, double right})? wordsAcross(Offset global, int from, int to) {
+    final grid = _grid;
+    final layout = grid?.mdLayout;
+    if (grid == null || layout == null) return null;
+    final index = grid.lineAt(grid.globalToLocal(global));
+    if (index == null) return null;
+    final line = layout.line(index);
+    int? first, last;
+    for (var unit = 0; unit < line.text.length; unit++) {
+      final source = line.sources[unit];
+      if (source < from || source >= to) continue;
+      if (line.text[unit].trim().isEmpty) continue;
+      first ??= unit;
+      last = unit;
+    }
+    if (first == null || last == null) return null;
+    // The right of the last: where the next character starts, a wide one
+    // taking two cells.
+    var end = line.columns[last] + 1;
+    for (var unit = last + 1; unit < line.columns.length; unit++) {
+      if (line.columns[unit] > line.columns[last]) {
+        end = line.columns[unit];
+        break;
+      }
+    }
+    final cell = grid.cellSize.width;
+    final shift = grid.left - grid.sidewaysOf(line.node);
+    return (
+      left: grid
+          .localToGlobal(Offset(shift + line.columns[first] * cell, 0))
+          .dx,
+      right: grid.localToGlobal(Offset(shift + end * cell, 0)).dx,
+    );
+  }
+
+  /// Where the lines from the node at source offset [start] up to the one
+  /// at [next] stand in the view, in points from its top, the blank line
+  /// before [next] left out; to the end of the text with no [next]. Null
+  /// before the text is laid out. For History to light an entry up.
+  ({double top, double bottom})? linesBetween(int start, int? next) {
+    final grid = _grid;
+    final layout = grid?.mdLayout;
+    if (grid == null || layout == null || !_scroll.hasClients) return null;
+    final line = grid.cellSize.height;
+    // The find bar stands over the text, in the view.
+    final top = grid.viewTop - (_finding ? MdFindBar.height : 0);
+    final to = next == null ? layout.lineCount : layout.topLineOfNodeAt(next);
+    return (
+      top: layout.lineOfNodeAt(start) * line - top,
+      bottom: to * line - top,
+    );
+  }
+
+  /// How the view stands over its text, in points: where the line of each
+  /// of [sources] is from the text's top, null for one the layout has not
+  /// counted yet, where the view's top is, how high the view is and the text
+  /// under it. Null before it is laid out. For a map of the text beside it,
+  /// as History's.
+  ///
+  /// With [ends], where the lines of each part of the text that ends at
+  /// the node of the source given there end, the blank line before that
+  /// node left out, as [linesBetween] says; the text's end for null.
+  ({
+    List<double?> at,
+    List<double> till,
+    double top,
+    double view,
+    double whole,
+  })?
+  map(List<int> sources, {List<int?> ends = const []}) {
+    final grid = _grid;
+    final layout = grid?.mdLayout;
+    if (grid == null || layout == null || !_scroll.hasClients) return null;
+    final position = _scroll.position;
+    if (!position.hasContentDimensions || !position.hasViewportDimension) {
+      return null;
+    }
+    final line = grid.cellSize.height;
+    return (
+      at: [
+        for (final source in sources)
+          layout.countedAt(source) ? layout.lineOfNodeAt(source) * line : null,
+      ],
+      till: [
+        for (final end in ends)
+          (end == null ? layout.lineCount : layout.topLineOfNodeAt(end)) * line,
+      ],
+      top: grid.viewTop,
+      view: position.viewportDimension,
+      whole: _textEnd + grid.risenBy + position.viewportDimension,
+    );
+  }
+
+  /// Where the text's last line ends in the view, in points down from the
+  /// view's top, and the view's cell; null before it is laid out. For what
+  /// stands under the text in the lines [MdGridView.endLines] keeps there,
+  /// as History's agent state.
+  ///
+  /// The find bar stands over the text, in the view, as in [linesBetween]:
+  /// without it the state stood the bar's height up, over the last lines
+  /// of the text, «состояние наложилось на подсказки» (the owner,
+  /// 2026-11-30).
+  ({double bottom, Size cell})? get textBottom {
+    final grid = _grid;
+    final layout = grid?.mdLayout;
+    if (grid == null || layout == null || !_scroll.hasClients) return null;
+    final position = _scroll.position;
+    if (!position.hasPixels) return null;
+    final cell = grid.cellSize;
+    final bar = _finding ? MdFindBar.height : 0.0;
+    return (
+      bottom: layout.lineCount * cell.height - grid.viewTop + bar,
+      cell: cell,
+    );
+  }
+
+  /// Scrolls the view's top to [offset] points from the text's top, or as
+  /// near as the text's ends let it. [offset] is in the lines the layout has
+  /// now ([RenderMdGrid.viewTop]), as [map] and [linesBetween] say them.
+  void scrollTo(double offset) {
+    if (!_scroll.hasClients) return;
+    final position = _scroll.position;
+    final grid = _grid;
+    final risen = grid?.risenBy ?? 0;
+    final to = offset.clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent + risen,
+    );
+    // Lines counted above since the last layout: the scroll goes the rest
+    // of the way at the next one, and the view's top stands there till
+    // then, for the listeners the jump tells.
+    if (grid != null && risen > 0) grid.goTo(to);
+    _scroll.jumpTo(
+      (to - risen).clamp(position.minScrollExtent, position.maxScrollExtent),
+    );
+    // The layout tells no listener, and a jump that stood still told none.
+    if (grid != null && risen > 0) _tellAfterFrame();
+  }
+
+  /// Tells [_scrolled] after this frame's layout, which moves the view's
+  /// top with no scroll to tell it: once, however many asks the frame has.
+  void _tellAfterFrame() {
+    if (_toldAfterFrame) return;
+    _toldAfterFrame = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _toldAfterFrame = false;
+      if (mounted) _scrolled();
+    });
+  }
+
+  /// Whether [_scrolled] is to be told after this frame ([_tellAfterFrame]).
+  bool _toldAfterFrame = false;
+
+  /// The view held still by a pointer down beside it, as the view's own
+  /// drag holds it: a fling in flight stops. Null while the view is not
+  /// laid out; [onGone] once the hold is let go or overtaken.
+  ScrollHoldController? hold(VoidCallback onGone) =>
+      _scroll.hasClients ? _scroll.position.hold(onGone) : null;
+
+  /// The view dragged from beside it, as its own drag takes it: one scroll
+  /// from start to end, flung on at its end by the view's physics. Null
+  /// while the view is not laid out; [onGone] once the drag is over.
+  Drag? drag(DragStartDetails details, VoidCallback onGone) =>
+      _scroll.hasClients ? _scroll.position.drag(details, onGone) : null;
+
+  /// Whether the view was at its end at the last scroll, for
+  /// [MdGridView.onEnd]: one opened with no place is taken to be there, as
+  /// [MdGridView.followEnd] takes it.
+  late bool _wasAtEnd = widget.place == null;
+
+  /// Whether the view is at its end, or not laid out yet.
+  bool get _atEnd =>
+      !_scroll.hasClients || _scroll.position.pixels >= _textEnd - 1;
+
+  /// To the end once the frame has laid the text out.
+  void _toEnd() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!mounted || !_scroll.hasClients) return;
+    _scroll.jumpTo(_textEnd);
+  });
+
+  /// Lines from the source offset at the top up to the line there: below
+  /// zero on a line that draws no source, as a frame's room
+  /// ([MdGridView.placeLines]).
+  int get topLines => _grid?.topLines ?? 0;
+
+  /// Tells [MdGridView.onPlace] what is at the top now.
+  void _scrolled() {
+    final end = _atEnd;
+    if (end != _wasAtEnd) {
+      _wasAtEnd = end;
+      widget.onEnd?.call(end);
+    }
+    final place = _grid?.topSource;
+    if (place != null) widget.onPlace?.call(place);
+  }
+
+  @override
+  void didUpdateWidget(MdGridView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final old = oldWidget;
+    if (!identical(old.chosen, widget.chosen)) {
+      if (old.chosen?._view == this) old.chosen!._view = null;
+      widget.chosen?._view = this;
+    }
+    if (_finding && !widget.findable) {
+      _finding = false;
+      _found = const [];
+      _current = null;
+    }
+    if (widget.flash case final flash? when flash != old.flash) {
+      _lit = flash;
+      _flash();
+    }
+    if (old.text == widget.text &&
+        old.hideComments == widget.hideComments &&
+        old.plain == widget.plain &&
+        old.language == widget.language &&
+        (!identical(old.tones, widget.tones) ||
+            old.symbols != widget.symbols ||
+            !identical(old.looks, widget.looks) ||
+            old.numbers != widget.numbers) &&
+        listEquals(old.frames, widget.frames)) {
+      // A code file's tones are cut, or its symbols switched, or a text
+      // file's escape codes alone changed, or the numbers that are links:
+      // the same lines drawn anew, where they were.
+      _doc = _parse();
+      // A link come or gone under the pointer that has not moved.
+      if (old.numbers != widget.numbers) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _point());
+      }
+    } else if (old.text != widget.text ||
+        old.hideComments != widget.hideComments ||
+        old.plain != widget.plain ||
+        old.language != widget.language ||
+        !listEquals(old.frames, widget.frames)) {
+      if (widget.followEnd && _atEnd) _toEnd();
+      _doc = _parse();
+      // The place carried into the new text ([MdGridView.moved]) is another
+      // offset: told, it is where the view opens again.
+      if (widget.moved != null && old.text != widget.text) _tellAfterFrame();
+      _sideways = {};
+      // A press over the old table would choose cells it no longer has.
+      _press = null;
+      if (_cells.isNotEmpty) {
+        _cells = const {};
+        _cellsNode = null;
+        _tellBusy();
+      }
+      final selection = _selection;
+      if (selection != null && selection.end > widget.text.length) {
+        _selection = null;
+        _tellBusy();
+      }
+    }
+    if (_finding &&
+        (old.text != widget.text ||
+            old.look != widget.look ||
+            !listEquals(old.frames, widget.frames))) {
+      // A file written again, a conversation grown: the matches follow, and
+      // the text stays where the reader has it.
+      final current = _current;
+      final from = current != null && current < _found.length
+          ? _found[current].start
+          : _inSight;
+      _searched = _query.text;
+      _found = mdFind(_doc, widget.look, _searched);
+      _current = _foundFrom(_found, from);
+    }
+  }
+
+  @override
+  void dispose() {
+    if (widget.chosen case final chosen? when chosen._view == this) {
+      chosen._view = null;
+    }
+    HardwareKeyboard.instance.removeHandler(_keyChanged);
+    _away.dispose();
+    _clickTimer?.cancel();
+    _edge?.cancel();
+    _flashing?.dispose();
+    _focus.dispose();
+    _query.dispose();
+    _queryFocus.dispose();
+    _scroll.dispose();
+    _glyphs?.dispose();
+    super.dispose();
+  }
+
+  MdGlyphs _glyphsFor(BuildContext context) {
+    final fresh = MdGlyphs(
+      MdPaint.of(
+        context,
+        accentHeadings: widget.accentHeadings,
+        claudeLinks: widget.claudeLinks,
+        frameInks: widget.frameInks,
+      ),
+      MediaQuery.textScalerOf(context),
+    );
+    final kept = _glyphs;
+    if (kept != null && kept.same(fresh)) return kept;
+    kept?.dispose();
+    return _glyphs = fresh;
+  }
+
+  RenderMdGrid? get _grid =>
+      _gridKey.currentContext?.findRenderObject() as RenderMdGrid?;
+
+  /// Tells [MdGridView.onBusy] when a selection, a drag or the menu starts
+  /// or stops holding the view.
+  void _tellBusy() {
+    final chosen = _chosen;
+    if (chosen != _wasChosen) {
+      _wasChosen = chosen;
+      if (chosen) widget.chosen?._told();
+    }
+    final busy =
+        !(_selection?.isEmpty ?? true) ||
+        _cells.isNotEmpty ||
+        _dragAt != null ||
+        _menuOpen;
+    if (busy == _busy) return;
+    _busy = busy;
+    widget.onBusy?.call(busy);
+  }
+
+  /// Whether text or cells were chosen when [_tellBusy] looked last.
+  var _wasChosen = false;
+
+  /// Lets the text and the cells chosen go: something chosen elsewhere
+  /// ([MdGridChosen.letGo]).
+  void _letChosenGo() {
+    if (!mounted) return;
+    _letCellsGo();
+    _anchor = null;
+    _select(null);
+  }
+
+  /// [MdGridChosen.copyOn].
+  KeyEventResult? _copyOn(KeyEvent event) {
+    final down = HardwareKeyboard.instance;
+    if (!mounted ||
+        !_chosen ||
+        event.logicalKey != LogicalKeyboardKey.keyC ||
+        !down.isMetaPressed ||
+        down.isControlPressed) {
+      return null;
+    }
+    if (event is KeyDownEvent) {
+      if (down.isShiftPressed && _cells.isNotEmpty) {
+        _copyContent();
+      } else {
+        _copy(markdown: down.isAltPressed);
+      }
+    }
+    return KeyEventResult.handled;
+  }
+
+  /// Selects [selection], as a mouse would.
+  @visibleForTesting
+  void debugSelect(MdSelection? selection) => _select(selection);
+
+  void _select(MdSelection? selection) {
+    if (selection == _selection) return;
+    setState(() => _selection = selection);
+    _tellBusy();
+  }
+
+  /// The caret under [global], a point on the screen, the view's edges
+  /// holding it in.
+  int? _caretAt(Offset global) {
+    final grid = _grid;
+    final layout = grid?.mdLayout;
+    if (grid == null || layout == null || layout.lineCount == 0) return null;
+    final local = grid.globalToLocal(global);
+    final cell = grid.cellSize;
+    final y = local.dy.clamp(0.0, math.max(0.0, grid.size.height - 1));
+    final line = ((y + grid.viewTop) / cell.height).floor().clamp(
+      0,
+      layout.lineCount - 1,
+    );
+    final node = layout.line(line).node;
+    // A press on a code file's numbers is at the start of what is shown.
+    final column =
+        (math.max(local.dx, grid.left) - grid.left + grid.sidewaysOf(node)) /
+        cell.width;
+    return mdCaretAt(layout, line, math.max(0, column));
+  }
+
+  /// Where [global] falls in a table; null off the tables.
+  _Place? _placeAt(Offset global) {
+    final grid = _grid;
+    final layout = grid?.mdLayout;
+    if (grid == null || layout == null) return null;
+    final local = grid.globalToLocal(global);
+    final index = grid.lineAt(local);
+    if (index == null) return null;
+    final line = layout.line(index);
+    final table = line.table;
+    final spans = table?.columns ?? const <MdTableColumn>[];
+    if (table == null || spans.isEmpty) return null;
+    final x =
+        ((local.dx - grid.left + grid.sidewaysOf(line.node)) /
+                grid.cellSize.width)
+            .floor();
+    if (x < spans.first.start || x > spans.last.end || x >= line.width) {
+      return null;
+    }
+    final across = switch (table.edge) {
+      MdTableEdge.top || MdTableEdge.rule || MdTableEdge.bottom => true,
+      MdTableEdge.header || MdTableEdge.body => false,
+    };
+    int? column;
+    for (var c = 0; c < spans.length; c++) {
+      if (x > spans[c].start && x < spans[c].end) column = c;
+    }
+    var unit = -1;
+    for (var u = 0; u < line.text.length; u++) {
+      if (line.columns[u] > x) break;
+      unit = u;
+    }
+    return (
+      node: line.node,
+      row: table.row,
+      column: column,
+      text: column != null && !across && unit >= 0 && line.sources[unit] >= 0,
+      across: across,
+    );
+  }
+
+  /// The cells chosen of the table that is [node].
+  Set<MdCell> _cellsOf(int node) => _cellsNode == node ? _cells : const {};
+
+  /// [some] added to the cells of [node] chosen, or taken from them when
+  /// all of it is there.
+  Set<MdCell> _toggled(int node, Set<MdCell> some) {
+    final cells = _cellsOf(node);
+    return cells.containsAll(some) ? cells.difference(some) : cells.union(some);
+  }
+
+  /// Chooses [cells] of the table that is [node], and lets the text go.
+  void _choose(int node, Set<MdCell> cells) {
+    _dragAt = null;
+    _edge?.cancel();
+    _edge = null;
+    setState(() {
+      _cells = cells;
+      _cellsNode = cells.isEmpty ? null : node;
+      _selection = null;
+    });
+    _tellBusy();
+  }
+
+  void _letCellsGo() {
+    if (_cells.isEmpty) return;
+    setState(() {
+      _cells = const {};
+      _cellsNode = null;
+    });
+    _tellBusy();
+  }
+
+  /// A press of the primary button in a table: true when it chose cells or
+  /// waits to, and starts no text selection.
+  bool _pressTable(PointerDownEvent event) {
+    final place = _placeAt(event.position);
+    if (place == null) {
+      _letCellsGo();
+      return false;
+    }
+    final command = HardwareKeyboard.instance.isMetaPressed;
+    final table = _doc.nodes[place.node].table!;
+    final column = place.column;
+    // The owner's words of 2026-11-11: a corner or a crossing takes the
+    // whole table, an upright its row, a line across its column.
+    if (column == null || place.across) {
+      final some = switch (column) {
+        null when place.across => mdAllCells(table),
+        null => mdRowCells(table, place.row),
+        _ => mdColumnCells(table, column),
+      };
+      final before = _cellsOf(place.node);
+      _choose(place.node, command ? _toggled(place.node, some) : some);
+      // A drag from an upright takes the rows it goes over, one from a line
+      // across the columns: the owner's word of 2026-11-11, «хочется иметь
+      // возможность выделить сразу несколько строк без Cmd - нажать
+      // и провести указатель вниз, как сейчас ячейки».
+      final lines = place.across
+          ? (column == null ? null : Axis.horizontal)
+          : Axis.vertical;
+      if (lines != null) {
+        _press = _Press(event.position, place, command: command, before: before)
+          ..cells = true
+          ..lines = lines
+          ..line = lines == Axis.vertical ? place.row : column;
+      }
+      return true;
+    }
+    _press = _Press(
+      event.position,
+      place,
+      command: command,
+      before: _cellsOf(place.node),
+    );
+    if (command) return true;
+    // A header cell is a cell as a row's is: its words select as text
+    // (TODO.md, the owner's, «сейчас нельзя выделить текст внутри
+    // заголовка»), its blank takes it (their words of 2026-11-11, «сделай
+    // выделение в ячейке заголовка точно таким же, как в обычной ячейке»);
+    // a line across takes the column.
+    if (place.text) {
+      _letCellsGo();
+      return false;
+    }
+    _choose(place.node, {(row: place.row, column: column)});
+    return true;
+  }
+
+  void _down(PointerDownEvent event) {
+    if (widget.chosen == null && !_focus.hasFocus) _focus.requestFocus();
+    if (event.kind != PointerDeviceKind.mouse) return;
+    // The menu goes at a press anywhere else, as the owner said on
+    // 2026-11-11, «при нажатии в любом другом месте закрывай меню»: the
+    // grid is its anchor, whose presses the menu counts as its own.
+    if (_menu.isOpen) _menu.close();
+    if (event.buttons & kSecondaryButton != 0) {
+      final link = _linkAt(event.position);
+      final file = link == null || link.anchor || link.own
+          ? null
+          : widget.links.fileAt(link.text, folder: _folderOf(link.text));
+      // A file's name without its folders is looked for in its project.
+      if (file == null &&
+          link != null &&
+          !link.anchor &&
+          !link.own &&
+          _seeker.offer(
+            link.text,
+            event.position,
+            folder: _folderOf(link.text),
+            above: _textAbove(event.position),
+          )) {
+        return;
+      }
+      // With nothing chosen there is nothing to copy: «если ничего
+      // не выделено, не показывай меню и пункты копирования».
+      if (file == null && !_chosen) return;
+      setState(() => _file = file);
+      _menu.open(position: event.localPosition);
+      return;
+    }
+    if (event.buttons & kPrimaryButton == 0) return;
+    _press = null;
+    _commandAt = null;
+    if (_pressTable(event)) return;
+    if (HardwareKeyboard.instance.isMetaPressed) _commandAt = event.position;
+    final caret = _caretAt(event.position);
+    if (caret == null) return;
+    final near = _clickAt != null && (_clickAt! - event.position).distance < 4;
+    _clicks = _clickTimer?.isActive == true && near ? _clicks + 1 : 1;
+    _clickAt = event.position;
+    _clickTimer?.cancel();
+    _clickTimer = Timer(const Duration(milliseconds: 400), () => _clicks = 0);
+    // A third click on the words of a cell takes the cell: TODO.md, the
+    // owner's, «думаю, оно должно выделять ячейку».
+    final press = _press;
+    if (_clicks >= 3 && press != null && !press.command) {
+      _press = null;
+      final place = press.place;
+      _choose(place.node, {(row: place.row, column: place.column!)});
+      return;
+    }
+    final layout = _grid!.mdLayout!;
+    final kept = _selection;
+    _dragAt = event.position;
+    final shift = HardwareKeyboard.instance.isShiftPressed && kept != null;
+    final anchor = shift ? _anchor ?? kept.base : caret;
+    _anchor = _clicks == 1 ? anchor : null;
+    _select(switch (_clicks) {
+      1 when shift => mdWholeTables(layout.doc, MdSelection(anchor, caret)),
+      1 => MdSelection(caret, caret),
+      2 => mdWordAt(layout, caret),
+      _ => mdNodeAround(layout, caret),
+    });
+    _tellBusy();
+  }
+
+  /// A press in a table moved: into another cell it chooses the rectangle
+  /// between them; true when it did, or chose before, or when a selection
+  /// of words went onto its table's frame, which selects no more of them.
+  bool _moveInTable(PointerMoveEvent event) {
+    final press = _press;
+    if (press == null) return false;
+    if ((event.position - press.at).distance > kTouchSlop) press.moved = true;
+    if (press.lines case final lines?) {
+      _moveLines(press, lines, event.position);
+      return true;
+    }
+    final place = _placeAt(event.position);
+    if (place == null || place.node != press.place.node) return press.cells;
+    final column = place.column;
+    if (column == null || place.across) return press.cells || press.place.text;
+    final from = (row: press.place.row, column: press.place.column!);
+    final to = (row: place.row, column: column);
+    if (!press.cells && to == from) return false;
+    if (press.to == to) return true;
+    press
+      ..cells = true
+      ..to = to;
+    final rectangle = mdRectangle(from, to);
+    _choose(
+      place.node,
+      press.command ? press.before.union(rectangle) : rectangle,
+    );
+    return true;
+  }
+
+  /// A press on the frame moved: the rows, or the columns, from where it
+  /// went down to the one under [global].
+  void _moveLines(_Press press, Axis lines, Offset global) {
+    final node = press.place.node;
+    final to = _lineOfTable(global, node, lines);
+    if (to == null || to == press.line) return;
+    press.line = to;
+    final from = lines == Axis.vertical ? press.place.row : press.place.column!;
+    final table = _doc.nodes[node].table!;
+    final some = {
+      for (var i = math.min(from, to); i <= math.max(from, to); i++)
+        ...(lines == Axis.vertical
+            ? mdRowCells(table, i)
+            : mdColumnCells(table, i)),
+    };
+    _choose(node, press.command ? press.before.union(some) : some);
+  }
+
+  /// The row of the table that is [node] under [global], whatever the
+  /// column, or its column whatever the row ([lines]); null off it, and on
+  /// a line across or an upright, which part rows or columns.
+  int? _lineOfTable(Offset global, int node, Axis lines) {
+    final grid = _grid;
+    final layout = grid?.mdLayout;
+    if (grid == null || layout == null) return null;
+    final local = grid.globalToLocal(global);
+    final index = grid.lineAt(local);
+    if (index == null) return null;
+    final line = layout.line(index);
+    final table = line.table;
+    if (line.node != node || table == null) return null;
+    if (lines == Axis.vertical) {
+      return switch (table.edge) {
+        MdTableEdge.header || MdTableEdge.body => table.row,
+        _ => null,
+      };
+    }
+    final x =
+        ((local.dx - grid.left + grid.sidewaysOf(node)) / grid.cellSize.width)
+            .floor();
+    for (var c = 0; c < table.columns.length; c++) {
+      final span = table.columns[c];
+      if (x > span.start && x < span.end) return c;
+    }
+    return null;
+  }
+
+  void _move(PointerMoveEvent event) {
+    if (_moveInTable(event)) return;
+    if (_dragAt == null || _clicks > 1) return;
+    _dragAt = event.position;
+    _extend();
+    final grid = _grid;
+    if (grid == null) return;
+    final y = grid.globalToLocal(event.position).dy;
+    final past = y < 0 || y > grid.size.height;
+    if (past && _edge == null) {
+      _edge = Timer.periodic(
+        const Duration(milliseconds: 16),
+        (_) => _scrollAtEdge(),
+      );
+    } else if (!past) {
+      _edge?.cancel();
+      _edge = null;
+    }
+  }
+
+  /// A Command-press in a table let go where it went down: on a link it
+  /// opens it, elsewhere in a cell adds or takes the cell. Where
+  /// [MdGridView.commandTaken] takes it, neither.
+  void _upInTable() {
+    final press = _press;
+    _press = null;
+    if (press == null || press.cells || press.moved || !press.command) return;
+    if (widget.commandTaken?.call(press.at) ?? false) return;
+    final place = press.place;
+    final cell = (row: place.row, column: place.column!);
+    if (place.text && _openAt(press.at, inCell: true)) return;
+    _choose(place.node, _toggled(place.node, {cell}));
+  }
+
+  void _cancel(PointerCancelEvent event) {
+    _press = null;
+    _commandAt = null;
+    _up(event);
+  }
+
+  /// The session's folder, which bare paths are read from.
+  String? get _session => widget.folder ?? widget.fileFolder;
+
+  /// The folder [text], a path a line names, is read from: the first of
+  /// [MdGridView.taskFolders] it names something inside
+  /// ([ConsoleLinks.targetIn]), or the session's ([_session]). A session in
+  /// a worktree names a file `put_file` laid in its task by the name alone,
+  /// and its project's search found another task's file of that name.
+  ///
+  /// A name alone, without a `/`, is the tasks' before the session's: the
+  /// project's `requirements.md` opened in the place of the task's (codex's
+  /// review of task 86, finding 1). A path with folders in it is the
+  /// session's when it names something there, as `lib/main.dart`.
+  String? _folderOf(String text) {
+    final session = _session;
+    final tasks = widget.taskFolders?.call() ?? const <String>[];
+    if (tasks.isEmpty) return session;
+    if (text.contains('/') &&
+        widget.links.target(text, folder: session) != null) {
+      return session;
+    }
+    for (final folder in tasks) {
+      if (widget.links.targetIn(text, folder: folder) != null) return folder;
+    }
+    return session;
+  }
+
+  /// The words of the code span that covers [index] of [line] when they
+  /// name something inside one of [MdGridView.taskFolders]: a file
+  /// `put_file` laid in a task may have a name with no extension, as
+  /// `REVIEWREADME`, which no pattern takes for a path (codex's review of
+  /// task 86, finding 2).
+  String? _taskCodeAt(String line, int index) {
+    final tasks = widget.taskFolders?.call() ?? const <String>[];
+    if (tasks.isEmpty) return null;
+    final code = codeSpanAt(line, index);
+    if (code == null) return null;
+    for (final folder in tasks) {
+      if (widget.links.targetIn(code, folder: folder) != null) return code;
+    }
+    return null;
+  }
+
+  /// Opens what is under [global]: a link, or a path its source line names.
+  /// [inCell], only a path that names something: else the press takes the
+  /// cell. True when it opened something, or beeped for it.
+  bool _openAt(Offset global, {bool inCell = false}) {
+    final link = _linkAt(global, inCell: inCell);
+    if (link == null) return false;
+    if (link.own) {
+      widget.onAddress?.call(link.text);
+    } else if (link.anchor) {
+      _scrollToAnchor(link.text.toLowerCase());
+    } else if (!_seeker.follow(
+      link.text,
+      global,
+      folder: _folderOf(link.text),
+      above: _textAbove(global),
+    )) {
+      widget.links.journal('cmd-click: a link, no menu to follow it');
+    }
+    return true;
+  }
+
+  /// The page's text before what is under [global], a stretch of it back:
+  /// where a conversation named the folder of a file it names after by its
+  /// name alone ([consoleFilesNamedAbove]).
+  String _textAbove(Offset global) {
+    final (line, unit) = _unitAt(global) ?? (null, -1);
+    if (line == null) return '';
+    final source = line.sources[unit];
+    if (source < 0) return '';
+    final text = _doc.text;
+    final end = source.clamp(0, text.length);
+    return text.substring(math.max(0, end - _aboveReach), end);
+  }
+
+  /// How far back [_textAbove] reads: a long answer and the prompts before
+  /// it, not the whole of a day's conversation.
+  static const _aboveReach = 16 * 1024;
+
+  /// The drawn line under [global] and its unit there; null off the text.
+  (MdScreenLine, int)? _unitAt(Offset global) {
+    final grid = _grid;
+    final layout = grid?.mdLayout;
+    if (grid == null || layout == null) return null;
+    final local = grid.globalToLocal(global);
+    final index = grid.lineAt(local);
+    if (index == null) return null;
+    final line = layout.line(index);
+    final x =
+        ((local.dx - grid.left + grid.sidewaysOf(line.node)) /
+                grid.cellSize.width)
+            .floor();
+    if (x < 0 || x >= line.width) return null;
+    var unit = -1;
+    for (var u = 0; u < line.text.length; u++) {
+      if (line.columns[u] > x) break;
+      unit = u;
+    }
+    return unit < 0 ? null : (line, unit);
+  }
+
+  /// Command went down or up: the link under the mouse is pointed or not.
+  bool _keyChanged(KeyEvent event) {
+    _point();
+    return false;
+  }
+
+  void _hover(PointerEvent event) {
+    _hoverAt = event.position;
+    _point();
+  }
+
+  void _leave(PointerExitEvent event) {
+    _hoverAt = null;
+    _point();
+  }
+
+  /// Takes [_pointed] anew, the link under [_hoverAt], and [_command].
+  void _point() {
+    final at = _hoverAt;
+    final pointed = at == null ? null : _linkRangeAt(at);
+    final command = HardwareKeyboard.instance.isMetaPressed;
+    if ((pointed == _pointed && command == _command) || !mounted) return;
+    setState(() {
+      _pointed = pointed;
+      _command = command;
+    });
+  }
+
+  /// The source range of the link whose words are under [global]: its own
+  /// wrap, `[`…`)`, `<`…`>`, or the address written bare; null off a link.
+  MdRange? _linkRangeAt(Offset global) {
+    final (line, unit) = _unitAt(global) ?? (null, -1);
+    if (line == null || line.inks[unit] & MdInk.link == 0) return null;
+    final source = line.sources[unit];
+    if (source < 0) return null;
+    final text = _doc.text;
+    for (final run in _runsAt(line.node, source)) {
+      if (run.target == null || !run.sources.contains(source)) continue;
+      for (final wrap in run.wraps) {
+        if (const {'[', '!', '<'}.contains(text[wrap.start])) return wrap;
+      }
+      return (start: run.sources.first, end: run.sources.last + 1);
+    }
+    return null;
+  }
+
+  /// What is under [global] for [_openAt]: the slug of a `#section` link
+  /// ([anchor]), or what [ConsoleLinks.open] is given, a link's relative
+  /// path made whole from the file's folder, or as written on a page of no
+  /// file. [inCell], only a path that
+  /// names something. Nothing in a frame without links ([MdFrame.links]).
+  ({String text, bool anchor, bool own})? _linkAt(
+    Offset global, {
+    bool inCell = false,
+  }) {
+    final (line, unit) = _unitAt(global) ?? (null, -1);
+    if (line == null || line.sources[unit] < 0) return null;
+    final source = line.sources[unit];
+    if (!_doc.linksAt(source)) return null;
+    // The source look draws a link's marks too, `[`, `](`, the address and
+    // `)`, without the link's ink: every one of them opens it.
+    if (_targetAt(line.node, source) case final target?) {
+      if (target.startsWith('#')) {
+        return (text: target.substring(1), anchor: true, own: false);
+      }
+      if (widget.ownsAddress?.call(target) ?? false) {
+        return (text: target, anchor: false, own: true);
+      }
+      // A file's link is its own folder's. A session's page has no file:
+      // its link's address is a bare path, read as the console reads one,
+      // from the main checkout of a worktree and from the folders of its
+      // tasks too ([_folderOf]).
+      final base = widget.fileFolder;
+      return (
+        text: base == null ? target : mdLinkPath(target, folder: base),
+        anchor: false,
+        own: false,
+      );
+    }
+    final row = _sourceLineOf(source);
+    final words = _doc.sourceLines[row];
+    final index = source - _doc.lineStarts[row];
+    final text =
+        _taskCodeAt(words, index) ??
+        lineLinkAt(widget.links, words, index, folder: _session);
+    if (text == null) return null;
+    if (inCell) {
+      final folder = _folderOf(text);
+      if (widget.links.target(text, folder: folder) == null &&
+          !widget.links.searchable(text, folder: folder)) {
+        return null;
+      }
+    }
+    return (text: text, anchor: false, own: false);
+  }
+
+  /// The source line [source] is in.
+  int _sourceLineOf(int source) {
+    final starts = _doc.lineStarts;
+    var low = 0, high = starts.length - 1;
+    while (low < high) {
+      final middle = (low + high + 1) >> 1;
+      if (starts[middle] <= source) {
+        low = middle;
+      } else {
+        high = middle - 1;
+      }
+    }
+    return low;
+  }
+
+  /// The runs of [node] around [source]: a table's, of the cell holding
+  /// it; none outside every cell.
+  List<MdRun> _runsAt(int node, int source) {
+    if (_doc.nodes[node].kind != MdNodeKind.table) return mdRuns(_doc, node);
+    final row = _sourceLineOf(source);
+    final text = _doc.sourceLines[row];
+    final start = _doc.lineStarts[row];
+    final at = source - start;
+    final range = mdCellRanges(text)
+        .where((range) => range.start <= at && at < range.end)
+        .firstOrNull;
+    if (range == null) return const [];
+    return mdInlineRuns(
+      text.substring(range.start, range.end),
+      [for (var i = range.start; i < range.end; i++) start + i],
+      references: _doc.references,
+      numbers: _doc.numbers,
+    );
+  }
+
+  /// The address of the link whose text or marks hold [source], in [node].
+  String? _targetAt(int node, int source) {
+    final runs = _runsAt(node, source);
+    for (final run in runs) {
+      if (run.target == null) continue;
+      if (run.sources.contains(source)) return run.target;
+    }
+    // A mark of a link: inside the link's own wrap, the one that opens with
+    // `[`, `![` or `<`; an emphasis around the link does not open it.
+    final text = _doc.text;
+    for (final run in runs) {
+      if (run.target == null) continue;
+      for (final wrap in run.wraps) {
+        if (source < wrap.start || source >= wrap.end) continue;
+        if (const {'[', '!', '<'}.contains(text[wrap.start])) {
+          return run.target;
+        }
+      }
+    }
+    return null;
+  }
+
+  /// Scrolls the heading whose anchor is [slug] to the top, or as near as
+  /// the end lets it.
+  void _scrollToAnchor(String slug) {
+    final layout = _grid?.mdLayout;
+    if (layout == null || !_scroll.hasClients) return;
+    for (var n = 0; n < _doc.nodes.length; n++) {
+      final node = _doc.nodes[n];
+      if (node.kind != MdNodeKind.heading) continue;
+      if (mdSlug(_doc.sourceLines[node.firstLine]) != slug) continue;
+      // Counted up to the heading first, the lines in sight moved down.
+      scrollTo(layout.firstLineOf(n) * _grid!.cellSize.height);
+      return;
+    }
+  }
+
+  void _up(PointerEvent event) {
+    if (event is PointerUpEvent) {
+      _upInTable();
+      final at = _commandAt;
+      _commandAt = null;
+      if (at != null &&
+          (event.position - at).distance <= kTouchSlop &&
+          !(widget.commandTaken?.call(at) ?? false) &&
+          !_openAt(at)) {
+        widget.links.journal('cmd-click: no link');
+      }
+    }
+    if (_dragAt == null) return;
+    _dragAt = null;
+    _edge?.cancel();
+    _edge = null;
+    final selection = _selection;
+    if (selection != null && selection.isEmpty) {
+      setState(() => _selection = null);
+    }
+    _tellBusy();
+  }
+
+  /// The selection taken to where the drag is.
+  void _extend() {
+    final at = _dragAt;
+    final kept = _selection;
+    if (at == null || kept == null) return;
+    final caret = _caretAt(at);
+    final layout = _grid?.mdLayout;
+    if (caret == null || layout == null) return;
+    _select(
+      mdWholeTables(layout.doc, MdSelection(_anchor ?? kept.base, caret)),
+    );
+  }
+
+  /// A drag past the view's top or bottom scrolls it, the faster the
+  /// farther past it is, and takes the selection along. After the idea of
+  /// `selection_autoscroll.dart` of the flutter_md package (MIT).
+  void _scrollAtEdge() {
+    final grid = _grid;
+    final at = _dragAt;
+    if (grid == null || at == null || !_scroll.hasClients) return;
+    final y = grid.globalToLocal(at).dy;
+    final depth = y < 0 ? y : y - grid.size.height;
+    if (depth == 0) return;
+    final speed = (depth.abs() / 2).clamp(2.0, 40.0) * depth.sign;
+    scrollTo(grid.viewTop + speed);
+    _extend();
+  }
+
+  /// The table whose cells are chosen; null with none.
+  MdTable? get _cellsTable {
+    final node = _cellsNode;
+    return _cells.isEmpty || node == null ? null : _doc.nodes[node].table;
+  }
+
+  void _copy({required bool markdown}) {
+    if (_cellsTable case final table?) {
+      final text = markdown || widget.look == MdLook.source
+          ? mdCopyTable(table, _cells)
+          : mdCopyFramed(table, _cells);
+      unawaited(Clipboard.setData(ClipboardData(text: text)));
+      return;
+    }
+    final selection = _selection;
+    final layout = _grid?.mdLayout;
+    if (selection == null || selection.isEmpty || layout == null) return;
+    final text = markdown
+        ? mdCopyMarkdown(layout, selection)
+        : mdCopyShown(layout, selection);
+    unawaited(Clipboard.setData(ClipboardData(text: text)));
+  }
+
+  /// Cmd-Shift-C: the words of the cells chosen alone.
+  void _copyContent() {
+    final table = _cellsTable;
+    if (table == null) return;
+    final text = mdCopyContent(table, _cells);
+    unawaited(Clipboard.setData(ClipboardData(text: text)));
+  }
+
+  /// Cmd-A: the whole text, as the file's view took it before the grid.
+  void _selectAll() {
+    if (_cells.isNotEmpty) _letCellsGo();
+    _anchor = null;
+    _select(MdSelection(0, widget.text.length));
+  }
+
+  void _escape() {
+    if (_finding) {
+      _closeFind();
+      return;
+    }
+    if (_cells.isNotEmpty) {
+      _letCellsGo();
+      return;
+    }
+    if (_selection != null) {
+      _select(null);
+      return;
+    }
+    widget.onDismiss?.call();
+  }
+
+  /// Scrolls by [by] — a step of [_step], or a page when null — or to
+  /// either end with [end], down when [down].
+  void _scrollBy({required bool down, double? by, bool end = false}) {
+    if (!_scroll.hasClients) return;
+    final position = _scroll.position;
+    final step = by ?? position.viewportDimension - _step;
+    // In the lines the layout has now, the lines counted above since the
+    // last layout too: Home goes to the top there is, not the first line
+    // counted before.
+    final risen = _grid?.risenBy ?? 0;
+    final top = _grid?.viewTop ?? position.pixels;
+    scrollTo(
+      end
+          ? (down ? _textEnd + risen : position.minScrollExtent)
+          : top + (down ? step : -step),
+    );
+  }
+
+  /// A step of ↑ and ↓: a few lines, as a browser's.
+  static const _step = 40.0;
+
+  /// A wheel turned sideways, or with Shift, over a sideways node scrolls
+  /// that node alone.
+  void _signal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent) return;
+    var by = event.scrollDelta.dx;
+    if (by == 0 && HardwareKeyboard.instance.isShiftPressed) {
+      by = event.scrollDelta.dy;
+    }
+    if (by == 0) return;
+    final node = _sidewaysAt(event.position);
+    if (node == null) return;
+    GestureBinding.instance.pointerSignalResolver.register(
+      event,
+      (_) => _slide(node, by),
+    );
+  }
+
+  /// A trackpad moved more sideways than down over a sideways node.
+  void _pan(PointerPanZoomUpdateEvent event) {
+    final delta = event.panDelta;
+    if (delta.dx.abs() <= delta.dy.abs()) return;
+    final node = _sidewaysAt(event.position);
+    if (node != null) _slide(node, -delta.dx);
+  }
+
+  int? _sidewaysAt(Offset global) {
+    final grid = _grid;
+    if (grid == null) return null;
+    final node = grid.nodeAt(grid.globalToLocal(global));
+    final layout = grid.mdLayout;
+    if (node == null || layout == null || !layout.sideways(node)) return null;
+    return layout.sidewaysKey(node);
+  }
+
+  void _slide(int node, double by) {
+    final grid = _grid;
+    if (grid == null) return;
+    final most = math.max(0.0, grid.widthOf(node) - grid.textWidth);
+    final from = grid.sidewaysOf(node);
+    final to = (from + by).clamp(0.0, most);
+    if (to == from) return;
+    final key = grid.mdLayout?.sidewaysKey(node) ?? node;
+    setState(() => _sideways = {..._sideways, key: to});
+  }
+
+  /// The keys of the view. Under the menu's anchor: it takes Esc for
+  /// itself, open or not.
+  Widget _keysOver(Widget child) => CallbackShortcuts(
+    bindings: {
+      const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
+          _scrollBy(down: true, by: _step),
+      const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
+          _scrollBy(down: false, by: _step),
+      const SingleActivator(LogicalKeyboardKey.pageDown): () =>
+          _scrollBy(down: true),
+      const SingleActivator(LogicalKeyboardKey.pageUp): () =>
+          _scrollBy(down: false),
+      const SingleActivator(LogicalKeyboardKey.space): () =>
+          _scrollBy(down: true),
+      const SingleActivator(LogicalKeyboardKey.space, shift: true): () =>
+          _scrollBy(down: false),
+      const SingleActivator(LogicalKeyboardKey.end): () =>
+          _scrollBy(down: true, end: true),
+      const SingleActivator(LogicalKeyboardKey.home): () =>
+          _scrollBy(down: false, end: true),
+      const SingleActivator(LogicalKeyboardKey.arrowDown, meta: true): () =>
+          _scrollBy(down: true, end: true),
+      const SingleActivator(LogicalKeyboardKey.arrowUp, meta: true): () =>
+          _scrollBy(down: false, end: true),
+      const SingleActivator(LogicalKeyboardKey.keyC, meta: true): () =>
+          _copy(markdown: false),
+      const SingleActivator(
+        LogicalKeyboardKey.keyC,
+        meta: true,
+        alt: true,
+      ): () =>
+          _copy(markdown: true),
+      const SingleActivator(LogicalKeyboardKey.keyC, meta: true, shift: true):
+          _copyContent,
+      const SingleActivator(LogicalKeyboardKey.keyA, meta: true): _selectAll,
+      const SingleActivator(LogicalKeyboardKey.escape): _escape,
+      if (widget.findable) ...{
+        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): _openFind,
+        const SingleActivator(LogicalKeyboardKey.keyG, meta: true): () =>
+            _findStep(forward: true),
+        const SingleActivator(
+          LogicalKeyboardKey.keyG,
+          meta: true,
+          shift: true,
+        ): () =>
+            _findStep(forward: false),
+      },
+    },
+    child: Actions(
+      // «Edit → Find» in the menu bar: what ⌘F, ⌘G and ⇧⌘G do here.
+      actions: {
+        if (widget.findable) ...{
+          MenuFindIntent: CallbackAction<MenuFindIntent>(
+            onInvoke: (_) => _openFind(),
+          ),
+          MenuFindStepIntent: CallbackAction<MenuFindStepIntent>(
+            onInvoke: (step) => _findStep(forward: step.forward),
+          ),
+        },
+      },
+      child: Focus(
+        focusNode: _focus,
+        autofocus: widget.autofocus && widget.chosen == null,
+        canRequestFocus: widget.chosen == null,
+        child: child,
+      ),
+    ),
+  );
+
+  /// Whether cells or text are chosen, which the menu copies.
+  bool get _chosen => _cells.isNotEmpty || !(_selection?.isEmpty ?? true);
+
+  /// The right button's menu: the file or folder a link names, as in a
+  /// console ([consoleFileMenuItems]), then the selection copied either
+  /// way, chosen cells three ways.
+  Widget _menuOver(BuildContext context, Widget child) {
+    final words = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final item = panelMenuItemStyle(theme);
+    final cells = _cells.isNotEmpty;
+    final some = _chosen;
+    final file = _file;
+    return MenuAnchor(
+      controller: _menu,
+      style: panelMenuStyle(theme),
+      onOpen: () {
+        _menuOpen = true;
+        _tellBusy();
+      },
+      onClose: () {
+        _menuOpen = false;
+        _tellBusy();
+      },
+      menuChildren: [
+        for (final item in [
+          if (file != null) ...[
+            ...consoleFileMenuItems(context, widget.links, file),
+            if (some) panelMenuDivider(theme),
+          ],
+          if (some)
+            MenuItemButton(
+              style: item,
+              shortcut: const SingleActivator(
+                LogicalKeyboardKey.keyC,
+                meta: true,
+              ),
+              onPressed: () => _copy(markdown: false),
+              child: Text(
+                cells ? words.markdownCopyTable : words.markdownCopyText,
+              ),
+            ),
+          if (cells)
+            MenuItemButton(
+              style: item,
+              shortcut: const SingleActivator(
+                LogicalKeyboardKey.keyC,
+                meta: true,
+                shift: true,
+              ),
+              onPressed: _copyContent,
+              child: Text(words.markdownCopyContent),
+            ),
+          if (some)
+            MenuItemButton(
+              style: item,
+              shortcut: const SingleActivator(
+                LogicalKeyboardKey.keyC,
+                meta: true,
+                alt: true,
+              ),
+              onPressed: () => _copy(markdown: true),
+              child: Text(words.markdownCopyMarkdown),
+            ),
+        ])
+          TapRegion(groupId: widget.tapGroup, child: item),
+      ],
+      child: MouseRegion(
+        cursor: _pointed == null || !_command
+            ? MouseCursor.defer
+            : SystemMouseCursors.click,
+        onEnter: _hover,
+        onHover: _hover,
+        onExit: _leave,
+        child: Listener(
+          onPointerDown: _down,
+          onPointerMove: _move,
+          onPointerUp: _up,
+          onPointerCancel: _cancel,
+          child: child,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final glyphs = _glyphsFor(context);
+    final grid = _menuOver(
+      context,
+      _keysOver(
+        Scrollable(
+          controller: _scroll,
+          scrollBehavior: widget.scrollbar
+              ? null
+              : ScrollConfiguration.of(context).copyWith(scrollbars: false),
+          viewportBuilder: (context, offset) => Listener(
+            onPointerSignal: _signal,
+            onPointerPanZoomUpdate: _pan,
+            child: _Grid(
+              key: _gridKey,
+              doc: _doc,
+              look: widget.look,
+              offset: offset,
+              glyphs: glyphs,
+              maxHeight: widget.maxHeight,
+              startLines: widget.startLines,
+              endLines: widget.endLines,
+              endRoom: widget.endRoom,
+              pastEnd: widget.pastEnd,
+              pastEndCover: widget.pastEndCover,
+              endHolds: widget.endHolds,
+              startsAtEnd: widget.followEnd && widget.place == null,
+              sideways: _sideways,
+              selection: _selection,
+              cells: _cells,
+              cellsNode: _cellsNode,
+              pointed: _pointed,
+              flash: _lit,
+              glow: _glow,
+              place: widget.place,
+              placeLines: widget.placeLines,
+              moved: widget.moved,
+              found: _found,
+              foundShown: _current == null || _current! >= _found.length
+                  ? null
+                  : _found[_current!],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (_findingTold != _finding && widget.onFinding != null) {
+      final finding = _findingTold = _finding;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onFinding?.call(finding);
+      });
+    }
+    return ConsoleFileMenu(
+      links: widget.links,
+      controller: _seeker,
+      child: !widget.findable
+          ? grid
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_finding)
+                  MdFindBar(
+                    key: const ValueKey('markdown-find'),
+                    query: _query,
+                    focus: _queryFocus,
+                    count: _found.length,
+                    // Counted from the bottom in a view that finds up.
+                    current: switch (_current) {
+                      final current? when widget.findsUp =>
+                        _found.length - 1 - current,
+                      final current => current,
+                    },
+                    upward: widget.findsUp,
+                    onNext: () => _findStep(forward: true),
+                    onPrevious: () => _findStep(forward: false),
+                    onClose: _closeFind,
+                  ),
+                Flexible(key: const ValueKey('markdown-grid'), child: grid),
+              ],
+            ),
+    );
+  }
+}
+
+class _Grid extends LeafRenderObjectWidget {
+  const _Grid({
+    super.key,
+    required this.doc,
+    required this.look,
+    required this.offset,
+    required this.glyphs,
+    required this.maxHeight,
+    required this.startLines,
+    required this.endLines,
+    required this.endRoom,
+    required this.pastEnd,
+    required this.pastEndCover,
+    required this.endHolds,
+    required this.startsAtEnd,
+    required this.sideways,
+    required this.selection,
+    required this.cells,
+    required this.cellsNode,
+    this.pointed,
+    this.flash,
+    this.glow,
+    this.place,
+    this.placeLines = 0,
+    this.moved,
+    this.found = const [],
+    this.foundShown,
+  });
+
+  final MdDoc doc;
+  final MdLook look;
+  final ViewportOffset offset;
+  final MdGlyphs glyphs;
+  final double? maxHeight;
+  final int startLines;
+  final int endLines;
+  final int endRoom;
+  final bool pastEnd;
+  final double pastEndCover;
+  final bool endHolds;
+  final Map<int, double> sideways;
+  final MdSelection? selection;
+  final Set<MdCell> cells;
+  final int? cellsNode;
+  final MdRange? pointed;
+  final MdRange? flash;
+  final Animation<double>? glow;
+
+  /// Shown at the top when the grid is made; the grid keeps its place after.
+  final int? place;
+
+  /// Lines from [place]'s own line to the top ([MdGridView.placeLines]).
+  final int placeLines;
+
+  /// Where the place at the top goes in a new text ([MdGridView.moved]).
+  final int Function(int source)? moved;
+
+  final List<MdRange> found;
+  final MdRange? foundShown;
+
+  /// Whether the first layout stands the text's end in the view
+  /// ([RenderMdGrid.startsAtEnd]).
+  final bool startsAtEnd;
+
+  @override
+  RenderMdGrid createRenderObject(BuildContext context) => RenderMdGrid(
+    doc: doc,
+    look: look,
+    offset: offset,
+    glyphs: glyphs,
+    maxHeight: maxHeight,
+    startLines: startLines,
+    endLines: endLines,
+    endRoom: endRoom,
+    pastEnd: pastEnd,
+    pastEndCover: pastEndCover,
+    endHolds: endHolds,
+    startsAtEnd: startsAtEnd,
+    sideways: sideways,
+    selection: selection,
+    cells: cells,
+    cellsNode: cellsNode,
+    pointed: pointed,
+    flash: flash,
+    glow: glow,
+    place: place,
+    placeLines: placeLines,
+    moved: moved,
+    found: found,
+    foundShown: foundShown,
+  );
+
+  @override
+  void updateRenderObject(BuildContext context, RenderMdGrid grid) => grid
+    // Before the doc: a new text carries the place at the top by it.
+    ..moved = moved
+    ..doc = doc
+    ..look = look
+    ..offset = offset
+    ..glyphs = glyphs
+    ..maxHeight = maxHeight
+    ..startLines = startLines
+    ..endLines = endLines
+    ..endRoom = endRoom
+    ..pastEnd = pastEnd
+    ..pastEndCover = pastEndCover
+    ..endHolds = endHolds
+    ..sideways = sideways
+    ..selection = selection
+    ..cells = cells
+    ..cellsNode = cellsNode
+    ..pointed = pointed
+    ..flash = flash
+    ..glow = glow
+    ..found = found
+    ..foundShown = foundShown;
+}
+
+/// The grid of [MdGridView]: lays its doc out at its width and draws the
+/// lines in view, as `RenderTerminal` draws a console.
+class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
+  RenderMdGrid({
+    required this._doc,
+    required this._look,
+    required this._offset,
+    required this._glyphs,
+    this._maxHeight,
+    this._startLines = 0,
+    this._endLines = 0,
+    this._endRoom = 0,
+    this._pastEnd = false,
+    this._pastEndCover = 0,
+    this.endHolds = false,
+    this.startsAtEnd = false,
+    this._sideways = const {},
+    this._selection,
+    this._cells = const {},
+    this._cellsNode,
+    this._pointed,
+    this._flash,
+    this._glow,
+    int? place,
+    int placeLines = 0,
+    this.moved,
+    this._found = const [],
+    this._foundShown,
+  }) : _hold = place,
+       _holdLines = place == null ? 0 : placeLines,
+       _holdPlaced = place != null && placeLines == 0;
+
+  /// The space left and right of the text.
+  static const inset = 8.0;
+
+  /// The space left and right of this grid's text: [inset], and none on a
+  /// page of frames, whose marks stand at the edge as Claude Code's ⏺
+  /// does in the console, its text two cells in (the owner's word of
+  /// 2026-11-12: «лишний отступ слева. текст теперь в 3-х, а не 2-х
+  /// символах от края»).
+  double get side => _doc.frames.isEmpty ? inset : 0;
+
+  /// The column of a code file's line numbers, on the left of its text:
+  /// as wide as the last number and two cells after it, none for other
+  /// text. The owner on 2026-11-22: «добавь номера строк в файлах с
+  /// кодом». It does not scroll sideways, and no selection takes it.
+  double get gutter => _doc.language == null
+      ? 0
+      : ('${_doc.sourceLines.length}'.length + 2) * cellSize.width;
+
+  /// Where the text starts from the left edge: [side] and [gutter].
+  double get left => side + gutter;
+
+  /// The source offset the next layout puts at the top: the one there
+  /// before a new text, look, width or cell, so the reader stays in the
+  /// text, not at a height.
+  int? _hold;
+
+  /// Lines from [_hold]'s own line to the one at the top, when that one
+  /// draws no source of its own: a frame's room, the pictures of a task's
+  /// entry over it, comes back at the top rather than the words under it.
+  int _holdLines;
+
+  /// Whether [_hold] is the place the grid was made with, given without
+  /// [_holdLines]: a place at the text's start then is the top, its
+  /// [startLines] in sight. A conversation keeps its place so, and one
+  /// left at the top came back with its blank line over the top.
+  bool _holdPlaced;
+
+  /// Keeps what is at the top for the next layout, unless something is
+  /// kept already.
+  void _keepTop() {
+    if (_hold != null) return;
+    _holdPlaced = false;
+    _holdLines = topLines;
+    _hold = topSource;
+  }
+
+  /// Lines from [topSource]'s own line up to the line at the top: below
+  /// zero when the top draws no source, as a frame's room; 0 otherwise.
+  int get topLines {
+    final layout = _layout;
+    final source = topSource;
+    if (layout == null || source == null) return 0;
+    final top = (viewTop / cellSize.height).floor().clamp(
+      0,
+      layout.lineCount - 1,
+    );
+    return math.min(0, top - layout.lineNear(source));
+  }
+
+  /// Lines the layout counted above since it was laid out last: by a count
+  /// between frames ([_countLater]) or for a node asked for ([_grew]). The
+  /// lines in sight moved down by them, and the scroll has them only at the
+  /// next layout ([performLayout]). Read without them, the top was a line
+  /// they moved to, and a new text kept that line at the top: a long
+  /// conversation scrolled up went off towards its start, «который раз
+  /// вижу, что беседа оказалась где-то далеко от того места, где я был»
+  /// (the owner's task 55, 2026-12-01).
+  int get _risen {
+    final layout = _layout;
+    return layout != null && identical(layout, _seen)
+        ? layout.linesAbove - _seenAbove
+        : 0;
+  }
+
+  /// How far the scroll stands short of the lines the layout has now, in
+  /// points: the lines counted above since the last layout ([_risen]).
+  double get risenBy => _risen * cellSize.height;
+
+  /// The view's top in the lines the layout has now, in points down from
+  /// its first line: the scroll's, with the lines counted above since the
+  /// last layout ([risenBy]). Whatever reads a line at a height reads it
+  /// so, and a scroll to a height of these lines goes [risenBy] short. A
+  /// scroll waiting for the layout ([goTo]) stands where it goes: a new
+  /// text in the same frame keeps that place at the top.
+  double get viewTop {
+    final goTo = _goTo;
+    if (goTo != null && identical(goTo.$1, _layout)) return goTo.$2 + risenBy;
+    return _offset.pixels + risenBy;
+  }
+
+  /// Takes the view's top to [top], in the lines the layout has now
+  /// ([viewTop]), at the next layout. A place in the lines counted above
+  /// since the last one ([risenBy]) stands short of the scroll's start: the
+  /// scroll has it only then.
+  void goTo(double top) {
+    _goTo = (_layout, top - risenBy);
+    markNeedsLayout();
+  }
+
+  /// Where [goTo] takes the view's top at the next layout, for the layout
+  /// it was read in: in the scroll's lines, below zero in the lines counted
+  /// above since.
+  (MdLayout?, double)? _goTo;
+
+  /// The source offset where the line under the bottom of the view
+  /// begins, the text's end when its last line is in sight: everything
+  /// before it is in sight or above; null before a layout.
+  int? get bottomSource {
+    final layout = _layout;
+    if (layout == null ||
+        layout.lineCount == 0 ||
+        !_offset.hasPixels ||
+        !hasSize) {
+      return null;
+    }
+    final below = ((viewTop + size.height) / cellSize.height).ceil();
+    if (below >= layout.lineCount) return _doc.text.length;
+    return layout.sourceAtLine(below);
+  }
+
+  /// The source offset of the line at the top; null before a layout. The
+  /// text's start when nothing is scrolled and the text's first node is
+  /// counted: the top in either look, though the text look's first line
+  /// draws a later source, past an HTML comment or a reference it hides,
+  /// which the source look then shows. A text counted from its end has a
+  /// later part at the top until its start is counted.
+  int? get topSource {
+    final layout = _layout;
+    if (layout == null || layout.lineCount == 0 || !_offset.hasPixels) {
+      return null;
+    }
+    final top = viewTop;
+    if (top <= 0 && layout.countedAt(0)) return 0;
+    final line = (top / cellSize.height).floor();
+    return layout.sourceAtLine(line.clamp(0, layout.lineCount - 1));
+  }
+
+  /// Where the place at the top goes in a new text ([MdGridView.moved]).
+  int Function(int source)? moved;
+
+  MdDoc _doc;
+  set doc(MdDoc value) {
+    if (identical(value, _doc)) return;
+    _keepTop();
+    // Kept in the text before: the same words in this one.
+    final hold = _hold;
+    final moved = this.moved;
+    if (hold != null && moved != null && value.text != _doc.text) {
+      _hold = moved(hold);
+    }
+    _doc = value;
+    _layout = null;
+    markNeedsLayout();
+  }
+
+  MdLook _look;
+  set look(MdLook value) {
+    if (value == _look) return;
+    _keepTop();
+    _look = value;
+    _layout = null;
+    markNeedsLayout();
+  }
+
+  ViewportOffset _offset;
+  set offset(ViewportOffset value) {
+    if (value == _offset) return;
+    if (attached) _offset.removeListener(markNeedsPaint);
+    _offset = value;
+    if (attached) _offset.addListener(markNeedsPaint);
+    markNeedsLayout();
+  }
+
+  MdGlyphs _glyphs;
+  set glyphs(MdGlyphs value) {
+    if (identical(value, _glyphs)) return;
+    final resized = value.cell != _glyphs.cell;
+    if (resized) _keepTop();
+    _glyphs = value;
+    resized ? markNeedsLayout() : markNeedsPaint();
+  }
+
+  double? _maxHeight;
+  set maxHeight(double? value) {
+    if (value == _maxHeight) return;
+    _maxHeight = value;
+    markNeedsLayout();
+  }
+
+  /// Whether its bottom holds the text as its height changes
+  /// ([MdGridView.endHolds]).
+  bool endHolds;
+
+  /// Whether its first layout stands the text's end at its bottom, as a
+  /// view that follows its end opens ([MdGridView.followEnd]): taken to the
+  /// end after that frame, it drew its top first and jumped, «при открытии
+  /// страницы всегда есть дёргание» (the owner's word of 2026-11-20 about
+  /// the tracker's feed). Read once, at that layout.
+  final bool startsAtEnd;
+
+  /// Blank lines over the text ([MdGridView.startLines]).
+  int _startLines;
+  set startLines(int value) {
+    if (value == _startLines) return;
+    _keepTop();
+    _startLines = value;
+    _layout = null;
+    markNeedsLayout();
+  }
+
+  /// Blank lines under the text ([MdGridView.endLines]).
+  int _endLines;
+  set endLines(int value) {
+    if (value == _endLines) return;
+    _endLines = value;
+    markNeedsLayout();
+  }
+
+  /// The room at the end of [_endLines] ([MdGridView.endRoom]).
+  int _endRoom;
+  set endRoom(int value) {
+    if (value == _endRoom) return;
+    _endRoom = value;
+    markNeedsLayout();
+  }
+
+  /// Whether the text scrolls on until its last line is at the top
+  /// ([MdGridView.pastEnd]).
+  bool _pastEnd;
+  set pastEnd(bool value) {
+    if (value == _pastEnd) return;
+    _pastEnd = value;
+    markNeedsLayout();
+  }
+
+  /// What stands over the view's top past the text's end
+  /// ([MdGridView.pastEndCover]).
+  double _pastEndCover;
+  set pastEndCover(double value) {
+    if (value == _pastEndCover) return;
+    _pastEndCover = value;
+    markNeedsLayout();
+  }
+
+  /// The scroll at which the text's last line, with the lines under it,
+  /// rests on the bottom, or the first line under it at the top in a view
+  /// too short for them and their room ([MdGridView.endRoom]): the end of
+  /// the scroll, unless it goes on past it ([MdGridView.pastEnd]).
+  double get textEnd => _textEnd;
+  double _textEnd = 0;
+
+  Map<int, double> _sideways;
+  set sideways(Map<int, double> value) {
+    if (identical(value, _sideways)) return;
+    _sideways = value;
+    if (hasSize) _settleSideways();
+    markNeedsPaint();
+  }
+
+  /// [_sideways] as it is drawn at this layout: a node no longer sideways,
+  /// after a new width or look, from its start, and the others no further
+  /// than their ends. The view keeps what it was told, so a node sideways
+  /// again goes back to where it was.
+  Map<int, double> _shown = const {};
+
+  void _settleSideways() {
+    final layout = _layout;
+    if (layout == null || _sideways.isEmpty) {
+      _shown = const {};
+      return;
+    }
+    _shown = {
+      for (final MapEntry(key: node, value: by) in _sideways.entries)
+        if (node < layout.doc.nodes.length && layout.sideways(node))
+          node: math.min(by, math.max(0.0, widthOf(node) - textWidth)),
+    };
+  }
+
+  MdSelection? _selection;
+
+  /// What is selected, in the source.
+  MdSelection? get selection => _selection;
+  set selection(MdSelection? value) {
+    if (value == _selection) return;
+    _selection = value;
+    markNeedsPaint();
+  }
+
+  Set<MdCell> _cells;
+
+  /// The cells chosen, of the table that is node [cellsNode].
+  Set<MdCell> get cells => _cells;
+  set cells(Set<MdCell> value) {
+    if (identical(value, _cells)) return;
+    _cells = value;
+    markNeedsPaint();
+  }
+
+  int? _cellsNode;
+  set cellsNode(int? value) {
+    if (value == _cellsNode) return;
+    _cellsNode = value;
+    markNeedsPaint();
+  }
+
+  /// The source range of the link under the mouse with Command held: its
+  /// words drawn [MdInk.pointed].
+  MdRange? _pointed;
+  MdRange? get pointed => _pointed;
+  set pointed(MdRange? value) {
+    if (value == _pointed) return;
+    _pointed = value;
+    markNeedsPaint();
+  }
+
+  /// The source range whose lines are lit across the width, in
+  /// [MdPaint.flash] times [glow]: the line a link named.
+  MdRange? _flash;
+  MdRange? get flash => _flash;
+  set flash(MdRange? value) {
+    if (value == _flash) return;
+    _flash = value;
+    markNeedsPaint();
+  }
+
+  /// How lit [flash] is, 1 to 0; nothing is lit without it.
+  Animation<double>? _glow;
+  set glow(Animation<double>? value) {
+    if (value == _glow) return;
+    if (attached) _glow?.removeListener(markNeedsPaint);
+    _glow = value;
+    if (attached) _glow?.addListener(markNeedsPaint);
+    markNeedsPaint();
+  }
+
+  /// The matches of ⌘F, in the source and in order ([mdFind]): drawn on
+  /// [MdPaint.found], the one shown, [foundShown], on [MdPaint.foundShown].
+  List<MdRange> _found;
+  List<MdRange> get found => _found;
+  set found(List<MdRange> value) {
+    if (identical(value, _found)) return;
+    _found = value;
+    markNeedsPaint();
+  }
+
+  MdRange? _foundShown;
+  MdRange? get foundShown => _foundShown;
+  set foundShown(MdRange? value) {
+    if (value == _foundShown) return;
+    _foundShown = value;
+    markNeedsPaint();
+  }
+
+  /// The source offset the next layout brings into sight ([reveal]).
+  int? _reveal;
+
+  /// Brings the line of [source] into sight at the next layout: left where
+  /// it is when it is in sight, else a third down the view; the lines above
+  /// counted first ([MdLayout.reachSource]).
+  void reveal(int source) {
+    _reveal = source;
+    markNeedsLayout();
+  }
+
+  /// How lit the drawn [line] is: [glow] when a character of it stands in
+  /// [flash], else 0.
+  double flashOf(MdScreenLine line) {
+    final flash = _flash;
+    final glow = _glow?.value ?? 0;
+    if (flash == null || glow <= 0) return 0;
+    for (final source in line.sources) {
+      if (source >= flash.start && source < flash.end) return glow;
+    }
+    return 0;
+  }
+
+  /// Whether the drawn column [x] of [table]'s line is in a chosen cell or
+  /// on a frame of it: the bars beside it, and a line across only where
+  /// cells are chosen over and under it — the rule under the header with
+  /// the header's cell and the first row's, the top and the bottom with the
+  /// whole column of [rows] body rows. TODO.md, the owner's, 2026-11-11:
+  /// «сделай, чтобы при выделении таблиц линии тоже выделялись», then «при
+  /// выделении строки и ячейки не выделяй верхнюю и нижнюю рамки», «только
+  /// боковые».
+  bool _chosenAt(MdTableLine table, int x, {required int rows}) {
+    bool chosen(int row, int column) =>
+        _cells.contains((row: row, column: column));
+    for (var column = 0; column < table.columns.length; column++) {
+      final span = table.columns[column];
+      if (x < span.start) return false;
+      if (x > span.end) continue;
+      final lit = switch (table.edge) {
+        MdTableEdge.header || MdTableEdge.body => chosen(table.row, column),
+        MdTableEdge.rule => chosen(0, column) && chosen(1, column),
+        MdTableEdge.top || MdTableEdge.bottom => [
+          for (var row = 0; row <= rows; row++) row,
+        ].every((row) => chosen(row, column)),
+      };
+      if (lit) return true;
+    }
+    return false;
+  }
+
+  MdLayout? _layout;
+
+  /// The doc laid out at the view's width.
+  MdLayout? get mdLayout => _layout;
+
+  Size get cellSize => _glyphs.cell;
+
+  /// The styles it draws in.
+  MdPaint get mdPaint => _glyphs.paint;
+
+  /// How far [node] is drawn scrolled sideways.
+  double sidewaysOf(int node) =>
+      _shown[_layout?.sidewaysKey(node) ?? node] ?? 0;
+
+  /// The width text takes inside the insets.
+  double get textWidth => math.max(0, size.width - 2 * side - gutter);
+
+  /// The widest of [node]'s lines.
+  double widthOf(int node) {
+    final layout = _layout;
+    if (layout == null) return 0;
+    if (layout.doc.language != null) return layout.widest * cellSize.width;
+    var widest = 0;
+    final end = node + 1 < layout.doc.nodes.length
+        ? layout.firstLineOf(node + 1)
+        : layout.lineCount;
+    for (var i = layout.firstLineOf(node); i < end; i++) {
+      final line = layout.line(i);
+      if (line.node != node) break;
+      widest = math.max(widest, line.width);
+    }
+    return widest * cellSize.width;
+  }
+
+  /// The line under [local], a point in the view.
+  int? lineAt(Offset local) {
+    final layout = _layout;
+    if (layout == null) return null;
+    final line = ((local.dy + viewTop) / cellSize.height).floor();
+    return line < 0 || line >= layout.lineCount ? null : line;
+  }
+
+  /// The node under [local].
+  int? nodeAt(Offset local) {
+    final line = lineAt(local);
+    return line == null ? null : _layout!.line(line).node;
+  }
+
+  List<String> _drawn = const [];
+
+  /// The lines it drew last, as text.
+  @visibleForTesting
+  List<String> get drawn => _drawn;
+
+  List<String> _numbers = const [];
+
+  /// The line numbers it drew last in [gutter], each as wide as its column.
+  @visibleForTesting
+  List<String> get numbers => _numbers;
+
+  @override
+  final isRepaintBoundary = true;
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _offset.addListener(markNeedsPaint);
+    _glow?.addListener(markNeedsPaint);
+  }
+
+  @override
+  void detach() {
+    _offset.removeListener(markNeedsPaint);
+    _glow?.removeListener(markNeedsPaint);
+    super.detach();
+  }
+
+  /// The layout laid out last and its [MdLayout.linesAbove] then: what
+  /// that has more was counted above the lines in sight.
+  MdLayout? _seen;
+  var _seenAbove = 0;
+
+  /// Whether a count of the frames left is coming.
+  var _counting = false;
+
+  /// How long a count of the frames left may take, between frames.
+  static const _countFor = Duration(milliseconds: 6);
+
+  /// Counts the frames above the ones counted, a little at a time, so a
+  /// long text shows its end at once and fills in above it; a file in the
+  /// source look, its start, and fills in below.
+  void _countLater() {
+    if (_counting) return;
+    _counting = true;
+    Timer.run(() {
+      _counting = false;
+      final layout = _layout;
+      if (!attached || layout == null || layout.complete) return;
+      layout.countMore(_countFor);
+      markNeedsLayout();
+    });
+  }
+
+  /// A node asked for counted the frames above: laid out again, the lines
+  /// in sight stay where they are.
+  void _grew() => scheduleMicrotask(() {
+    if (attached) markNeedsLayout();
+  });
+
+  @override
+  bool hitTestSelf(Offset position) => true;
+
+  @override
+  void systemFontsDidChange() {
+    _glyphs.clear();
+    super.systemFontsDidChange();
+  }
+
+  @override
+  void performLayout() {
+    final width = constraints.maxWidth;
+    final columns = math.max(
+      1,
+      ((width - 2 * side - gutter) / cellSize.width).floor(),
+    );
+    final kept = _layout;
+    if (kept != null && kept.columns != columns) _keepTop();
+    final rows = constraints.maxHeight.isFinite
+        ? (constraints.maxHeight / cellSize.height).ceil()
+        : null;
+    final layout = _layout = kept != null && kept.columns == columns
+        ? kept
+        : mdLaidOut(
+            _doc,
+            look: _look,
+            columns: columns,
+            startLines: _startLines,
+            // Three screens, and a page of a small text whole.
+            atLeast: rows == null ? null : math.max(3 * rows, 300),
+          );
+    final hold = _hold;
+    if (hold != null && layout.doc.text.isNotEmpty && _offset.hasPixels) {
+      layout.reachSource(hold);
+    }
+    final reveal = _reveal;
+    _reveal = null;
+    if (reveal != null && _offset.hasPixels) layout.reachSource(reveal);
+    final grown = identical(layout, _seen) ? layout.linesAbove - _seenAbove : 0;
+    if (!identical(layout, _seen)) {
+      if (_seen?.onGrown == _grew) _seen?.onGrown = null;
+      layout.onGrown = _grew;
+    }
+    _seen = layout;
+    _seenAbove = layout.linesAbove;
+    final content = (layout.lineCount + _endLines) * cellSize.height;
+    final was = hasSize ? size.height : null;
+    final first = !hasSize;
+    var height = constraints.maxHeight;
+    if (_maxHeight case final most?) {
+      height = math.min(math.min(content, most), height);
+    } else if (!height.isFinite) {
+      height = content;
+    }
+    size = constraints.constrain(Size(width, height));
+    _textEnd = math.max(0.0, content - size.height);
+    if (_endRoom > 0) {
+      _textEnd = math.min(_textEnd, layout.lineCount * cellSize.height);
+    }
+    // A view as short as its text ([maxHeight]) keeps it in place: the
+    // text would only slide up inside it.
+    final most = _pastEnd && (_maxHeight == null || content > size.height)
+        ? math.max(
+            _textEnd,
+            (layout.lineCount - 1) * cellSize.height - _pastEndCover,
+          )
+        : _textEnd;
+    _offset.applyViewportDimension(size.height);
+    // Kept over a text not read yet: a file opens empty, then reads.
+    if (hold != null && layout.doc.text.isNotEmpty && _offset.hasPixels) {
+      _hold = null;
+      final nodes = layout.doc.nodes;
+      final atStart =
+          _holdPlaced && nodes.isNotEmpty && hold <= nodes.first.start;
+      final line = atStart
+          ? 0
+          : math.max(0, layout.lineNear(hold) + _holdLines);
+      _holdLines = 0;
+      _holdPlaced = false;
+      final target = math.min(line * cellSize.height, most);
+      _offset.correctBy(target - _offset.pixels);
+    } else if (first && startsAtEnd && _offset.hasPixels) {
+      _offset.correctBy(_textEnd.clamp(0.0, most) - _offset.pixels);
+    } else if (_offset.hasPixels) {
+      // Counted above: what was in sight, and the end, stay.
+      var target = _offset.pixels + grown * cellSize.height;
+      if (endHolds && was != null && was != size.height) {
+        // The line at the bottom stays there: the top moves by what the
+        // height did, at once, rather than the scroll running back in. A
+        // count above in the same frame no longer takes its place.
+        target = (target + was - size.height).clamp(0.0, most);
+      }
+      if (target != _offset.pixels) _offset.correctBy(target - _offset.pixels);
+    }
+    final goTo = _goTo;
+    _goTo = null;
+    if (goTo != null && identical(goTo.$1, layout) && _offset.hasPixels) {
+      // The lines counted above since moved the place down with them.
+      final target = (goTo.$2 + grown * cellSize.height).clamp(0.0, most);
+      _offset.correctBy(target - _offset.pixels);
+    }
+    if (reveal != null && _offset.hasPixels && layout.lineCount > 0) {
+      final top = layout.lineNear(reveal) * cellSize.height;
+      final seen = _offset.pixels;
+      if (top < seen || top + cellSize.height > seen + size.height) {
+        final target = (top - size.height / 3).clamp(0.0, most);
+        _offset.correctBy(target - _offset.pixels);
+      }
+    }
+    _offset.applyContentDimensions(0, most);
+    _settleSideways();
+    if (!layout.complete) _countLater();
+  }
+
+  /// [mdCommonIndents] of the last selection drawn, kept while it and the
+  /// layout stand: a long one reads all its lines.
+  (MdLayout, MdSelection, Map<int, int>)? _indents;
+
+  Map<int, int> _indentsOf(MdLayout layout, MdSelection selection) {
+    final kept = _indents;
+    if (kept != null && identical(kept.$1, layout) && kept.$2 == selection) {
+      return kept.$3;
+    }
+    final indents = mdCommonIndents(layout, selection);
+    _indents = (layout, selection, indents);
+    return indents;
+  }
+
+  /// A code file's line numbers in [gutter], for the lines [first] to
+  /// [last]: quiet, from 1, to the right of their column. A line of a
+  /// code file is a line of its source, never wrapped.
+  void _paintNumbers(
+    Canvas canvas,
+    Offset offset,
+    MdLayout layout,
+    int first,
+    int last,
+    double top,
+  ) {
+    final cell = cellSize;
+    final digits = '${_doc.sourceLines.length}'.length;
+    final numbers = <String>[];
+    for (var i = first; i < last; i++) {
+      final number = '${i + 1}';
+      numbers.add(number.padLeft(digits));
+      final y = offset.dy + i * cell.height - top;
+      final x = offset.dx + side + (digits - number.length) * cell.width;
+      for (var d = 0; d < number.length; d++) {
+        canvas.drawParagraph(
+          _glyphs.of(number[d], MdInk.quiet),
+          Offset(x + d * cell.width, y),
+        );
+      }
+    }
+    _numbers = numbers;
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final layout = _layout;
+    if (layout == null) return;
+    final canvas = context.canvas;
+    final cell = cellSize;
+    final top = viewTop;
+    final first = math.max(0, (top / cell.height).floor());
+    final last = math.min(
+      layout.lineCount,
+      ((top + size.height) / cell.height).ceil(),
+    );
+    final drawn = <String>[];
+    canvas
+      ..save()
+      ..clipRect(offset & size);
+    // A code file's text scrolled sideways goes under its numbers' column,
+    // not over it.
+    final gutter = this.gutter;
+    if (gutter > 0) {
+      canvas
+        ..save()
+        ..clipRect(
+          Rect.fromLTRB(
+            offset.dx + side + gutter,
+            offset.dy,
+            offset.dx + size.width,
+            offset.dy + size.height,
+          ),
+        );
+    }
+    // Not smoothed: a cell is a fraction of a pixel wide, and the smoothed
+    // edges of two cells' grounds left a seam of the ground between them
+    // (the owner's question of 2026-11-11, «почему появились полосы?»).
+    final background = Paint()..isAntiAlias = false;
+    final selection = _selection;
+    final chosen = _glyphs.paint.chosen.backgroundColor;
+    var before = selection == null || selection.isEmpty
+        ? null
+        : mdSourceBefore(layout, first);
+    final indents = selection == null || selection.isEmpty
+        ? const <int, int>{}
+        : _indentsOf(layout, selection);
+    // A page of frames lays its lines out in whole cells from the left
+    // edge, and what of the width is less than a cell is left on the
+    // right; a frame's time takes it, so that it ends at the edge, as the
+    // summary's times do: «почему у ответов отступ справа?» (the owner,
+    // 2026-11-16).
+    final slack = _doc.frames.isEmpty
+        ? 0.0
+        : math.max(0.0, size.width - 2 * side - layout.columns * cell.width);
+    for (var i = first; i < last; i++) {
+      final line = layout.line(i);
+      drawn.add(line.text);
+      final y = offset.dy + i * cell.height - top;
+      final x = offset.dx + left - sidewaysOf(line.node);
+      final text = line.text;
+      final table = _cells.isNotEmpty && line.node == _cellsNode
+          ? line.table
+          : null;
+      final rows = table == null
+          ? 0
+          : layout.doc.nodes[line.node].table?.rows.length ?? 0;
+      final after = selection == null || selection.isEmpty
+          ? null
+          : mdSourcesAfter(line);
+      // What the view draws around a line's characters takes no selection.
+      final own = mdOwnUnits(line);
+      // Code is selected without the indent its lines have in common, a
+      // deeper first line with the rest of its own.
+      final (:cut, :kept) = selection == null || after == null
+          ? (cut: own.from, kept: own.from)
+          : mdIndentSpan(layout, line, indents, selection);
+      // The grounds first, then the characters: a ground drawn after a
+      // character would cut what of it reaches into the next cell. A
+      // frame's ground across the whole width, under the inset too.
+      if (line.ground != MdGround.none) {
+        canvas.drawRect(
+          Rect.fromLTWH(offset.dx, y, size.width, cell.height),
+          background..color = _glyphs.paint.groundOf(line.ground),
+        );
+      }
+      final lit = flashOf(line);
+      if (lit > 0) {
+        canvas.drawRect(
+          Rect.fromLTWH(offset.dx, y, size.width, cell.height),
+          background
+            ..color = _glyphs.paint.flash.withValues(
+              alpha: _glyphs.paint.flash.a * lit,
+            ),
+        );
+      }
+      final glyphs = <(ui.Paragraph, Offset)>[];
+      // The end of the symbol drawn last: its operator's units after it
+      // draw nothing of their own.
+      var symbolTo = 0;
+      var u = 0;
+      while (u < text.length) {
+        final column = line.columns[u];
+        var v = u + 1;
+        while (v < text.length && line.columns[v] == column) {
+          v++;
+        }
+        final next = v < text.length ? line.columns[v] : line.width;
+        var ink = line.inks[u];
+        final pointed = _pointed;
+        if (pointed != null && ink & MdInk.link != 0) {
+          final source = line.sources[u];
+          if (source >= pointed.start && source < pointed.end) {
+            ink |= MdInk.pointed;
+          }
+        }
+        // What the view draws after a line's characters, past [own]: a
+        // frame's time, moved by [slack] to the edge.
+        final left =
+            x +
+            column * cell.width +
+            (u >= own.to && line.sources[u] < 0 ? slack : 0);
+        final place = Rect.fromLTWH(
+          left,
+          y,
+          (next - column) * cell.width,
+          cell.height,
+        );
+        // A log's ground of its ANSI escape codes.
+        if (ink & MdInk.ansi != 0) {
+          final ground = _glyphs.paint.ansiColours(MdInk.ansiOf(ink)).ground;
+          if (ground != null) {
+            canvas.drawRect(place, background..color = ground);
+          }
+        }
+        if (_found.isNotEmpty && line.sources[u] >= 0) {
+          final at = mdFoundAt(_found, line.sources[u]);
+          if (at != null) {
+            canvas.drawRect(
+              place,
+              background
+                ..color = _found[at] == _foundShown
+                    ? _glyphs.paint.foundShown
+                    : _glyphs.paint.found,
+            );
+          }
+        }
+        if (table != null &&
+            chosen != null &&
+            _chosenAt(table, column, rows: rows)) {
+          canvas.drawRect(place, background..color = chosen);
+        }
+        if (selection != null && after != null) {
+          final source = line.sources[u];
+          if (source >= 0) before = source;
+          final mark = mdBeforeIn(layout, line, before);
+          final holds =
+              u >= own.from &&
+              u < own.to &&
+              u >= cut &&
+              (u < kept || mdHolds(selection, mark, source, after[u]));
+          if (holds && chosen != null) {
+            canvas.drawRect(place, background..color = chosen);
+          }
+        }
+        // A TLA+ operator's symbol across its cells, in their middle; the
+        // operator's own units drawn as written where its symbol is not
+        // whole on the line.
+        if (ink & MdInk.symbol != 0) {
+          if (u < symbolTo) {
+            u = v;
+            continue;
+          }
+          if (ink & MdInk.symbolStart != 0) {
+            var w = v;
+            while (w < text.length &&
+                line.inks[w] & (MdInk.symbol | MdInk.symbolStart) ==
+                    MdInk.symbol) {
+              w++;
+            }
+            if (tlaSymbols[text.substring(u, w)] case final symbol?) {
+              final glyph = _glyphs.of(symbol, ink & ~_symbolInks);
+              final span =
+                  ((w < text.length ? line.columns[w] : line.width) - column) *
+                  cell.width;
+              glyphs.add((
+                glyph,
+                Offset(left + (span - glyph.longestLine) / 2, y),
+              ));
+              symbolTo = w;
+              u = v;
+              continue;
+            }
+          }
+          ink &= ~_symbolInks;
+        }
+        final glyph = text.substring(u, v);
+        if (glyph != ' ') {
+          glyphs.add((_glyphs.of(glyph, ink), Offset(left, y)));
+        } else if (_glyphs.paint.strikes(ink) ||
+            _glyphs.paint.underlines(ink)) {
+          // A line runs on under a space between its words, but Flutter
+          // draws none under a space alone: a no-break space takes it, as
+          // the console's cells do.
+          glyphs.add((_glyphs.of('\u00A0', ink), Offset(left, y)));
+        }
+        u = v;
+      }
+      for (final (paragraph, at) in glyphs) {
+        canvas.drawParagraph(paragraph, at);
+      }
+    }
+    if (gutter > 0) {
+      canvas.restore();
+      _paintNumbers(canvas, offset, layout, first, last, top);
+    } else {
+      _numbers = const [];
+    }
+    canvas.restore();
+    _drawn = drawn;
+  }
+
+  @override
+  void describeSemanticsConfiguration(SemanticsConfiguration config) {
+    super.describeSemanticsConfiguration(config);
+    config
+      ..isSemanticBoundary = true
+      ..label = _drawn.join('\n')
+      ..textDirection = TextDirection.ltr;
+  }
+}
+
+/// The target of a link written in a file of [folder]: a relative path made
+/// whole from the folder, `.` and `..` gone, as Markdown reads it; anything
+/// else — an address, a path from `/` or `~` — as written.
+String mdLinkPath(String target, {required String folder}) {
+  if (target.startsWith('/') ||
+      target.startsWith('~') ||
+      RegExp(r'^[A-Za-z][A-Za-z0-9+.-]*:').hasMatch(target)) {
+    return target;
+  }
+  final parts = <String>[];
+  for (final part in '$folder/$target'.split('/')) {
+    if (part.isEmpty || part == '.') continue;
+    if (part == '..') {
+      if (parts.isNotEmpty) parts.removeLast();
+    } else {
+      parts.add(part);
+    }
+  }
+  return '/${parts.join('/')}';
+}

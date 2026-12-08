@@ -1,0 +1,5 @@
+# Closing the epic closes its task on review with an offer waiting. Task 167.
+in: CloseEpic
+property: ClosedHoldsNoOpenOffer
+-     /\ \A t \in Tasks : status[t] = "review" => NoOpenOffers(t)
++     /\ TRUE

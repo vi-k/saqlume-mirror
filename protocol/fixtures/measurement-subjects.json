@@ -1,0 +1,29 @@
+{
+  "comment": "Every subject a measurement may be of, in the order the vocabulary declares them. The Swift side holds RuleMeasurementSubject to this list; the panel side holds its own. A subject added on one side and forgotten on the other fails here rather than reaching the owner as the word for `unknown` where a number should be — which is exactly how it reached him once.",
+  "subjects": [
+    "machineCPU",
+    "memoryPressure",
+    "memoryUsed",
+    "memoryTotal",
+    "memoryCompressed",
+    "swapGrowth",
+    "thermalState",
+    "newProcesses",
+    "identicalDescendants",
+    "agentCPU",
+    "descendantCPU",
+    "forgottenProcesses",
+    "forgottenProcessesCPU",
+    "processCPU",
+    "hookSilence",
+    "diskFree",
+    "ptysInUse",
+    "ptyLimit",
+    "ptysHeld",
+    "ptyHolderProcesses",
+    "batteryCharge",
+    "lidHoldRemaining",
+    "sleepLength",
+    "helperStall"
+  ]
+}

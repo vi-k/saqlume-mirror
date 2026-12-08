@@ -1,0 +1,1813 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+import '../app/app_controller.dart';
+import '../console/project_history.dart';
+import '../core/ipc/helper_client.dart';
+import '../core/native/native_control.dart';
+import '../l10n/app_localizations.dart';
+import 'tracker_filter.dart' show TrackerShelf;
+import 'tracker_model.dart';
+import 'tracker_sessions.dart';
+
+/// Where a tracker tab is read: the feed entry at its top, by its index in
+/// the file, and how far the tab is scrolled past that entry's top; with no
+/// entry at the top, [offset] is how far the tab is scrolled. [lines] go
+/// up from there when the top was on the entry's pictures, which draw no
+/// text, as the page's `placeLines` take them. A comment that comes meanwhile goes in
+/// above and does not move the place.
+typedef TrackerSpot = ({int? entry, double offset, int lines});
+
+/// What starts every line the window types into a session for the owner:
+/// the helper keeps such a line out of the epic's feed, where the owner's
+/// own words to the lead go (`ownersWordsForTheFeed` in
+/// `LiveHelperDaemon+TrackerPrompt.swift`), and the session's instructions
+/// name it as the owner's word told by Saqlume.
+const trackerToldMark = 'Saqlume: ';
+
+/// A comment left unsent in a tracker tab: its words, the pictures pasted
+/// for it (copies the window made, deleted with it) and the files (the
+/// owner's own, by their paths, never deleted).
+typedef TrackerDraft = ({
+  String text,
+  List<String> pictures,
+  List<String> files,
+});
+
+/// A new task or epic written in its tab and not yet made: its title, what
+/// needs doing, the name of its folder after the number as the owner wrote
+/// it, null while it follows the title, its tags as typed, comma between
+/// them, and for a task its kind, a feature until another is chosen
+/// (task 82), whether it is put off (task 76), the epic it goes into,
+/// none outside epics, its release, none for the next, and the release
+/// it was found in (task 160).
+typedef TrackerNewDraft = ({
+  String title,
+  String body,
+  String? folder,
+  String tags,
+  TrackerTaskType type,
+  bool deferred,
+  int? epic,
+  int? release,
+  int? foundIn,
+});
+
+/// The window's access to the task trackers of the projects it watches: what
+/// the helper last listed for each, kept current, and the questions and
+/// changes that go back to it.
+///
+/// A project is told by its main checkout, whichever worktree the caller
+/// stands in, as the helper tells it.
+final class TrackerBook extends ChangeNotifier {
+  TrackerBook(this._controller) : _wasConnected = _controller.isConnected {
+    _controller.addListener(_onController);
+  }
+
+  final AppController _controller;
+
+  final Map<String, TrackerList> _lists = {};
+  final Map<String, String> _problems = {};
+
+  /// The projects [watch] was called for.
+  final Set<String> _watched = {};
+
+  /// What the snapshot said of each project the last time it was looked at.
+  final Map<String, int> _seen = {};
+
+  /// The projects being read, and those that asked again meanwhile.
+  final Set<String> _reading = {};
+  final Set<String> _readAgain = {};
+
+  /// The revision the snapshot named while a read was under way, for the read
+  /// to be judged against when it ends.
+  final Map<String, int> _named = {};
+
+  /// What [projectOf] said of each path asked about, and whether each
+  /// project's tracker folder was there when last looked at.
+  final Map<String, String> _keys = {};
+  final Map<String, bool> _folders = {};
+
+  /// The refusals [noteRefusal] keeps, by project.
+  final Map<String, String> _refusals = {};
+
+  /// The comments left unsent, by tab: see [draft].
+  final Map<String, TrackerDraft> _drafts = {};
+
+  /// The new tasks and epics written and not yet made, by tab: see
+  /// [newDraft].
+  final Map<String, TrackerNewDraft> _newDrafts = {};
+
+  /// How many draft ids [newDraftId] gave in this run.
+  var _newIds = 0;
+
+  /// The tabs whose comment their view is sending: see [sendingDraft].
+  final Set<String> _sending = {};
+
+  /// Where each tab was read, by tab: see [spot].
+  final Map<String, TrackerSpot> _spots = {};
+
+  /// The tags each project's tracker block is narrowed to, by project: see
+  /// [tags].
+  final Map<String, Set<String>> _tags = {};
+
+  /// [justAdded] by the main checkout.
+  final Map<String, int> _justAdded = {};
+
+  /// The words each project's tracker block is searched by: see [search].
+  final Map<String, String> _searches = {};
+
+  /// The archive's rows read of each project: see [archive].
+  final Map<String, TrackerArchiveRows> _archives = {};
+
+  /// The archive's version each project's list last named, and the one
+  /// its rows are read at: a stale page moves the second on to the
+  /// helper's version before a list names it.
+  final Map<String, String?> _archiveListed = {};
+  final Map<String, String> _archiveWanted = {};
+
+  /// The projects whose archive is being read.
+  final Set<String> _archiveReading = {};
+
+  /// Why the last page of each project's archive failed: see
+  /// [archiveProblem].
+  final Map<String, String> _archiveProblems = {};
+
+  /// The items a session was launched for and has not taken yet, by
+  /// project and number: the holder each had then, and the timer that
+  /// forgets it. See [starting].
+  final Map<(String, int), ({String? holder, Timer forget})> _starting = {};
+
+  bool _wasConnected;
+
+  /// The snapshot's `trackerWorkflowMark` as last heard.
+  int _workflowMark = 0;
+
+  /// Moves when the workflow outside every project's folder changed (the
+  /// snapshot's mark): the workflow dialog reads the files again by it.
+  /// The book tells its listeners when it moves.
+  int get workflowMark => _controller.snapshot?.trackerWorkflowMark ?? 0;
+  bool _disposed = false;
+
+  /// The window's sessions: whose console is in the window, for [change] to
+  /// type the owner's words into, and how ▶ of a row starts one. None, and
+  /// the helper leaves every note itself.
+  TrackerSessions? sessions;
+
+  /// Whether the helper is there to ask; listeners are told when that changes.
+  bool get connected => _controller.isConnected;
+
+  /// What the helper last listed for [project], or null before it did.
+  TrackerList? list(String project) => _lists[_keyOf(project)];
+
+  /// Every list the helper last answered, one for each project.
+  Iterable<TrackerList> get lists => _lists.values;
+
+  /// The archive's rows of [project] read so far, or null before any were,
+  /// and while the helper has no index to read. They are read by pages
+  /// after every list whose [TrackerList.archiveVersion] differs from the
+  /// one read; listeners are told after each page. While a version is read
+  /// the rows of the one before stay, and [TrackerArchiveRows.complete] is
+  /// false.
+  TrackerArchiveRows? archive(String project) => _archives[_keyOf(project)];
+
+  /// The title of item [number] of [project]: live, as the list has it,
+  /// else as the archive's rows read have it; null when neither has it.
+  String? titleOf(String project, int number) {
+    final key = _keyOf(project);
+    return switch (_lists[key]) {
+          final list? => _numbered(list, number)?.title,
+          null => null,
+        } ??
+        _archives[key]?.row(number)?.title;
+  }
+
+  /// Why the last page of [project]'s archive could not be read, the
+  /// helper gone or refusing it; null once a page is read again, which the
+  /// next list asks for. Meanwhile [archive] keeps what was read, not
+  /// complete.
+  String? archiveProblem(String project) => _archiveProblems[_keyOf(project)];
+
+  /// Whether [project]'s archive is being read: a list named a version not
+  /// read whole yet, and no page of it has failed since ([archiveProblem]).
+  bool archiveReading(String project) {
+    final key = _keyOf(project);
+    final wanted = _archiveWanted[key];
+    if (wanted == null || _archiveProblems.containsKey(key)) return false;
+    final read = _archives[key];
+    return read == null || read.version != wanted || !read.complete;
+  }
+
+  /// The row of archived item [number] of [project] among the rows read,
+  /// or null.
+  TrackerArchiveRow? archived(String project, int number) =>
+      _archives[_keyOf(project)]?.row(number);
+
+  /// Why the last reading of [project] failed, or else why a change no
+  /// view was there to hear was refused ([noteRefusal]); null when neither.
+  String? problem(String project) {
+    final key = _keyOf(project);
+    return _problems[key] ?? _refusals[key];
+  }
+
+  /// Whether the project has a tracker folder. The first call reads the disk,
+  /// not the helper, so a block knows its mode before the helper answers; the
+  /// answer is then kept, because blocks ask from `build`. It is read again
+  /// by [watch], after a [change], with every list the helper answers and
+  /// when the snapshot's revision for the project changes.
+  bool hasFolder(String project) {
+    final key = _keyOf(project);
+    return _folders[key] ??= _folderExists(key);
+  }
+
+  /// Whether a tracker may be kept for [project]: in a git project, its
+  /// main checkout's, and outside git the folder itself (the owner's word of
+  /// 2026-11-20: «пусть будет»), but not the home folder or the root of the
+  /// disk, which the helper refuses: its watch would hear everything under
+  /// them.
+  bool canKeep(String project) {
+    final key = _keyOf(project);
+    if (key == '/' || key.isEmpty) return false;
+    final home = Platform.environment['HOME'];
+    return home == null || _trimmed(key) != _trimmed(home);
+  }
+
+  static String _trimmed(String path) => path.length > 1 && path.endsWith('/')
+      ? path.substring(0, path.length - 1)
+      : path;
+
+  /// The comment left unsent in the tracker tab [tab] (`trackerTabPath`),
+  /// the pasted pictures waiting for it, in the order pasted, and the files,
+  /// or null when there is none.
+  ///
+  /// A tab's view is let go whenever another tab is shown; the words, the
+  /// pictures and the files stay here, and come back with the tab.
+  TrackerDraft? draft(String tab) => _drafts[tab];
+
+  /// Keeps [text], [pictures] and [files] as [tab]'s draft; with none there
+  /// is none. The view keeps it current as it changes, and deletes a picture
+  /// it lets go of itself; the book deletes those whose tab is closed
+  /// ([keepDraftsOf]). A file is the owner's own and is never deleted.
+  void keepDraft(
+    String tab, {
+    required String text,
+    List<String> pictures = const [],
+    List<String> files = const [],
+  }) {
+    if (_disposed) return;
+    if (text.isEmpty && pictures.isEmpty && files.isEmpty) {
+      _drafts.remove(tab);
+    } else {
+      _drafts[tab] = (
+        text: text,
+        pictures: List.unmodifiable(pictures),
+        files: List.unmodifiable(files),
+      );
+    }
+  }
+
+  /// Whether [tab]'s view is sending its comment, or making its new task
+  /// or epic: [sendDrafts] leaves the tab's draft be meanwhile, or the
+  /// words would go twice, and a new item's view shown again meanwhile
+  /// does not make it twice ([sendingDraftOf]).
+  void sendingDraft(String tab, {required bool sending}) {
+    if (sending) {
+      _sending.add(tab);
+    } else {
+      _sending.remove(tab);
+    }
+  }
+
+  /// Whether [tab]'s view is sending: see [sendingDraft].
+  bool sendingDraftOf(String tab) => _sending.contains(tab);
+
+  /// A draft id new in this run, `d1`, `d2`, …, for the tab of a new task
+  /// or epic (`trackerNewTabPath`). Drafts live as long as the run: such a
+  /// tab is not kept over a restart.
+  String newDraftId() => 'd${++_newIds}';
+
+  /// What the new task or epic written in the tab [path]
+  /// (`trackerNewTabPath`) holds, or null when it holds nothing. The view is
+  /// let go whenever another tab is shown; the draft stays here, and comes
+  /// back with the tab.
+  TrackerNewDraft? newDraft(String path) => _newDrafts[path];
+
+  /// Keeps [title], [body], the [folder] the owner named, null while it
+  /// follows the title, the [tags] as typed, the kind, whether it is put
+  /// off, the [epic] it goes into, an `int` or null outside epics, the one
+  /// its tab's path names when not given, its [release] and the release
+  /// it was [foundIn], as the draft of the tab [path]; with all of them
+  /// as a new tab has them there is none.
+  void keepNewDraft(
+    String path, {
+    required String title,
+    required String body,
+    String? folder,
+    String tags = '',
+    TrackerTaskType type = TrackerTaskType.feature,
+    bool deferred = false,
+    Object? epic = _epicOfTab,
+    int? release,
+    int? foundIn,
+  }) {
+    if (_disposed) return;
+    final ofTab = trackerNewTabOf(path)?.epic;
+    final into = identical(epic, _epicOfTab) ? ofTab : epic as int?;
+    if (title.isEmpty &&
+        body.isEmpty &&
+        folder == null &&
+        tags.isEmpty &&
+        type == TrackerTaskType.feature &&
+        !deferred &&
+        into == ofTab &&
+        release == null &&
+        foundIn == null) {
+      _newDrafts.remove(path);
+    } else {
+      _newDrafts[path] = (
+        title: title,
+        body: body,
+        folder: folder,
+        tags: tags,
+        type: type,
+        deferred: deferred,
+        epic: into,
+        release: release,
+        foundIn: foundIn,
+      );
+    }
+  }
+
+  /// [keepNewDraft]'s epic when none is given: its tab's.
+  static const _epicOfTab = Object();
+
+  /// Forgets the draft of the tab [path]: made, or thrown away.
+  void dropNewDraft(String path) => _newDrafts.remove(path);
+
+  /// Whether the tab [path] holds words of a new task or epic, more than
+  /// spaces: the window asks before it closes such a tab.
+  bool hasNewDraftText(String path) => switch (_newDrafts[path]) {
+    final draft? =>
+      draft.title.trim().isNotEmpty ||
+          draft.body.trim().isNotEmpty ||
+          (draft.folder ?? '').trim().isNotEmpty ||
+          trackerTagsOf(draft.tags).isNotEmpty,
+    null => false,
+  };
+
+  /// The tabs of new tasks and epics that hold words ([hasNewDraftText]),
+  /// in the order they were first written: the quit names them.
+  List<String> get newDraftsWithText => [
+    for (final path in _newDrafts.keys)
+      if (hasNewDraftText(path)) path,
+  ];
+
+  /// Sends every comment left unsent as its task's comment, with the
+  /// pictures waiting for it, one after another: the app quits and keeps
+  /// no draft (the owner's word of 2026-11-20 on a comment typed and not
+  /// sent at Cmd-Q: «отправляй»). One sent leaves the drafts with its
+  /// pictures; one refused stays, for [dispose] to let go.
+  Future<void> sendDrafts() async {
+    for (final MapEntry(key: tab, value: draft) in [..._drafts.entries]) {
+      if (_disposed) return;
+      if (_sending.contains(tab)) continue;
+      final task = trackerTabOf(tab);
+      final text = draft.text.trim();
+      final pictures = <String>[
+        for (final picture in draft.pictures)
+          if (File(picture).existsSync()) picture,
+      ];
+      final files = <String>[
+        for (final file in draft.files)
+          if (FileSystemEntity.isFileSync(file)) file,
+      ];
+      if (task == null || (text.isEmpty && pictures.isEmpty && files.isEmpty)) {
+        continue;
+      }
+      try {
+        await change(
+          task.project,
+          TrackerComment(
+            number: task.number,
+            text: text,
+            images: pictures,
+            files: files,
+          ),
+        );
+      } on Object {
+        continue;
+      }
+      if (identical(_drafts[tab], draft)) _drafts.remove(tab);
+      pictures.forEach(_deletePicture);
+    }
+  }
+
+  /// The tags ticked in the filter of [shelf]'s block of [project]'s
+  /// tracker (tasks 82 and 125): it shows the tasks that carry any of them,
+  /// and every task when none is ticked. Not kept past the run: a narrowed
+  /// list the owner did not ask for this time would hide tasks.
+  Set<String> tags(
+    String project, {
+    TrackerShelf shelf = TrackerShelf.backlog,
+  }) => _tags[_filterKey(project, shelf)] ?? const {};
+
+  /// The task the window added last in [project] ([add] of a
+  /// [TrackerAddTask]) while the tracker block has not yet brought it into
+  /// view (task 82, «после заведения новой задачи скроллить на неё», the
+  /// owner 2026-12-04): the block's rows scroll to it, and the block says
+  /// that the filter hides it. A task a session adds is not one.
+  int? justAdded(String project) => _justAdded[_keyOf(project)];
+
+  /// Forgets [justAdded] of [project] while it is still [number]: its row
+  /// was brought into view, or the filter changed and still hides it.
+  void dropJustAdded(String project, int number) {
+    final key = _keyOf(project);
+    if (_justAdded[key] != number) return;
+    _justAdded.remove(key);
+    _notify();
+  }
+
+  /// Ticks [tags] in the filter of [shelf]'s block of [project] in place of
+  /// those it had.
+  void setTags(
+    String project,
+    Set<String> tags, {
+    TrackerShelf shelf = TrackerShelf.backlog,
+  }) {
+    final key = _filterKey(project, shelf);
+    if (setEquals(_tags[key] ?? const <String>{}, tags)) return;
+    if (tags.isEmpty) {
+      _tags.remove(key);
+    } else {
+      _tags[key] = Set.unmodifiable(tags);
+    }
+    _notify();
+  }
+
+  /// A press on [tag] of [project], in a row, a card or a task's tab: ticks
+  /// only it, or none when it is the only one ticked already, whatever its
+  /// case. «при нажатии на тег, показывать все задачи по этому тегу» (task
+  /// 30 of the tracker, 2026-11-30); «отмечает в меню только этот тег;
+  /// нажатие на него же снимает» (task 82).
+  /// The tag goes to the filter of [shelf]'s block, the one the row stands
+  /// in or the task's status holds (task 125).
+  void pressTag(
+    String project,
+    String tag, {
+    TrackerShelf shelf = TrackerShelf.backlog,
+  }) {
+    final ticked = tags(project, shelf: shelf);
+    final only =
+        ticked.length == 1 && ticked.single.toLowerCase() == tag.toLowerCase();
+    setTags(project, only ? const {} : {tag}, shelf: shelf);
+  }
+
+  /// The words [shelf]'s block of [project]'s tracker is searched by, empty
+  /// for none (tasks 82 and 125). Not kept past the run, as [tags].
+  String search(String project, {TrackerShelf shelf = TrackerShelf.backlog}) =>
+      _searches[_filterKey(project, shelf)] ?? '';
+
+  /// Searches [shelf]'s block of [project]'s tracker by [words]; empty ones
+  /// search no more.
+  void setSearch(
+    String project,
+    String words, {
+    TrackerShelf shelf = TrackerShelf.backlog,
+  }) {
+    final key = _filterKey(project, shelf);
+    if ((_searches[key] ?? '') == words) return;
+    if (words.isEmpty) {
+      _searches.remove(key);
+    } else {
+      _searches[key] = words;
+    }
+    _notify();
+  }
+
+  /// Where the tracker tab [tab] was read when it was last scrolled, or
+  /// null when it never was: it is shown there again when it comes back.
+  TrackerSpot? spot(String tab) => _spots[tab];
+
+  /// Keeps [spot] as where [tab] is read.
+  void keepSpot(String tab, TrackerSpot spot) {
+    if (!_disposed) _spots[tab] = spot;
+  }
+
+  /// The tabs to show their first open offer once their feed is up: an
+  /// offers pill pressed on a row or a card (task 167).
+  final Set<String> _offersAsked = {};
+
+  /// Asks the tracker tab [tab] to show its first open offer.
+  void askOffers(String tab) {
+    if (_disposed) return;
+    _offersAsked.add(tab);
+    _notify();
+  }
+
+  /// Whether [tab] is asked to show its first open offer ([askOffers]).
+  bool offersAsked(String tab) => _offersAsked.contains(tab);
+
+  /// [tab] showed its first open offer, as it was asked.
+  void offersShown(String tab) => _offersAsked.remove(tab);
+
+  /// Drops the draft of every tab [open] does not name, with its pictures,
+  /// and where it was read; a new task's or epic's too.
+  void keepDraftsOf(bool Function(String tab) open) {
+    _spots.removeWhere((tab, _) => !open(tab));
+    _newDrafts.removeWhere((tab, _) => !open(tab));
+    if (_drafts.isEmpty) return;
+    final closed = [
+      for (final tab in _drafts.keys)
+        if (!open(tab)) tab,
+    ];
+    for (final tab in closed) {
+      _drafts.remove(tab)?.pictures.forEach(_deletePicture);
+    }
+  }
+
+  static void _deletePicture(String path) {
+    try {
+      File(path).deleteSync();
+    } on FileSystemException {
+      // Gone already: nothing waits on it.
+    }
+  }
+
+  /// Keeps why a change was refused when no view was there to say it: a
+  /// title or a request sent as its tab was let go. Said as the project's
+  /// [problem] until a change of the project goes through.
+  void noteRefusal(String project, Object error) {
+    if (_disposed) return;
+    _refusals[_keyOf(project)] = _said(error);
+    _notify();
+  }
+
+  static String _said(Object error) => switch (error) {
+    HelperProtocolException(:final message) => message,
+    _ => error.toString(),
+  };
+
+  /// The main checkout of [project], found on the disk once per path.
+  String _keyOf(String project) => _keys[project] ??= projectOf(project);
+
+  /// The key of the tags and words of [shelf]'s block of [project].
+  String _filterKey(String project, TrackerShelf shelf) =>
+      shelf.keyOf(_keyOf(project));
+
+  static bool _folderExists(String key) =>
+      Directory('$key/.tracker').existsSync();
+
+  /// Starts keeping [project]'s list current: reads it now, and again when
+  /// the snapshot's revision for it differs from the one read.
+  Future<void> watch(String project) {
+    final key = _keyOf(project);
+    _watched.add(key);
+    _folders[key] = _folderExists(key);
+    return _read(key);
+  }
+
+  /// Whether [watch] was called for [project]: its list is kept current,
+  /// or being read.
+  bool watches(String project) => _watched.contains(_keyOf(project));
+
+  /// Deletes [project]'s tracker made by mistake: its `.tracker` folder goes
+  /// to the Trash by [trash], the host's by default, and the block shows
+  /// the project as it was before.
+  Future<void> remove(
+    String project, {
+    Future<void> Function(String folder)? trash,
+  }) async {
+    final key = _keyOf(project);
+    final folder = '$key/.tracker';
+    await (trash ?? const NativeControl().trashTracker)(folder);
+    _folders[key] = false;
+    _lists.remove(key);
+    _forgetArchive(key);
+    _problems.remove(key);
+    _refusals.remove(key);
+    // Not read again now: the helper hears the folder go a moment later,
+    // and a list asked before that would still say it is there. Its new
+    // revision comes with the snapshot.
+    _notify();
+  }
+
+  /// The workflow files of [project] — its copy, the owner's own, the
+  /// standard — after [action] of `tracker_workflow` ([scope] for
+  /// `replace_with_standard`). The project's list comes again with the
+  /// snapshot's new revision. Refusals are thrown as
+  /// [HelperProtocolException].
+  Future<TrackerWorkflowState> workflow(
+    String project,
+    String action, {
+    String? scope,
+  }) async => TrackerWorkflowState.fromJson(
+    await _controller.trackerWorkflow(
+      action,
+      project: _keyOf(project),
+      scope: scope,
+    ),
+  );
+
+  /// A press on the notes of [project]'s task stage [stage] (task 103):
+  /// [action] `add_stage_note` writes [text] as its rule from the return of
+  /// task [task] at [at], the [nth] of its returns to the stage in that
+  /// minute (task 163), `drop_stage_note` takes that rule out,
+  /// `dismiss_return` lets the return go. Refusals are thrown as
+  /// [HelperProtocolException].
+  Future<void> stageNote(
+    String project,
+    String action, {
+    required String stage,
+    required int task,
+    required String at,
+    int nth = 1,
+    String? text,
+  }) => _controller.trackerWorkflow(
+    action,
+    project: _keyOf(project),
+    // The first of a minute goes without its number, as before task 163.
+    note: {
+      'stage': stage,
+      'task': task,
+      'at': at,
+      'nth': ?(nth > 1 ? nth : null),
+      'text': ?text,
+    },
+  );
+
+  /// How each stage of [project]'s task cycle goes over its [last] newest
+  /// tasks (all when null), of [type] when one is given (task 102).
+  /// Refusals are thrown as [HelperProtocolException].
+  Future<TrackerStageStats> stageStats(
+    String project, {
+    int? last,
+    TrackerTaskType? type,
+  }) async => TrackerStageStats.fromJson(
+    await _controller.trackerStageStats(
+      _keyOf(project),
+      last: last,
+      type: type?.name,
+    ),
+  );
+
+  /// One task or epic as its folder holds it. Refusals are thrown as
+  /// [HelperProtocolException].
+  Future<TrackerTask> task(String project, int number) async =>
+      TrackerTask.fromJson(
+        await _controller.trackerTask(_keyOf(project), number),
+      );
+
+  /// One archived task or epic as its snapshot holds it, with its row
+  /// ([TrackerTask.archived]); a snapshot the history lost is its row
+  /// alone ([TrackerTask.lost]). Refusals are thrown as
+  /// [HelperProtocolException].
+  Future<TrackerTask> archivedTask(String project, int number) async =>
+      TrackerTask.fromJson(
+        await _controller.trackerArchivedTask(_keyOf(project), number),
+      );
+
+  /// Makes [change], a [TrackerAddTask], [TrackerAddEpic] or
+  /// [TrackerNewRelease], as [TrackerBook.change] does, and answers the
+  /// number the new task, epic or release got. A new task is the one
+  /// [justAdded] names then.
+  Future<int> add(
+    String project,
+    TrackerChange change, {
+    AppLocalizations? words,
+  }) async {
+    assert(
+      change is TrackerAddTask ||
+          change is TrackerAddEpic ||
+          change is TrackerNewRelease,
+      'only an added item has a number to answer',
+    );
+    final answer = await _change(project, change, words: words);
+    final made = switch (answer['made']) {
+      final num made => made.toInt(),
+      _ => throw const HelperProtocolException(
+        'invalid_response',
+        'The helper did not say the number it gave.',
+      ),
+    };
+    if (change is TrackerAddTask) {
+      _justAdded[_keyOf(project)] = made;
+      _notify();
+    }
+    return made;
+  }
+
+  /// Makes [change], the owner's decision on an offer, as
+  /// [TrackerBook.change] does, and answers the task the helper made of it:
+  /// its number (`task`), and the path of the project it went into when
+  /// that is another one (`task_project`); none of either for a fix or a
+  /// drop (task 167). The answer is the list too, whose `project` is its
+  /// own folder, so the other project has a key of its own; a path that is
+  /// this project's is no other project.
+  /// [words] are the owner's language the decision is typed into the
+  /// holder's console in (task 181); without them nothing is typed and the helper leaves its
+  /// note, which a session waiting reads only at its next tool call.
+  Future<({int? task, String? project})> decideOffer(
+    String project,
+    TrackerDecideOffer change, {
+    AppLocalizations? words,
+  }) async {
+    final key = _keyOf(project);
+    final own = {project, key, ?_lists[key]?.project};
+    final answer = await _change(project, change, words: words);
+    final other = answer['task_project'] as String?;
+    return (
+      task: (answer['task'] as num?)?.toInt(),
+      project: other == null || own.contains(other) ? null : other,
+    );
+  }
+
+  /// «New release…» of task [number]: makes release [title], then moves the
+  /// task into the number it got. A refused release moves nothing: the
+  /// refusal is thrown as [TrackerBook.change] throws it, as is the move's.
+  Future<void> moveToNewRelease(
+    String project,
+    int number,
+    String title, {
+    AppLocalizations? words,
+  }) async {
+    final made = await add(
+      project,
+      TrackerNewRelease(title: title),
+      words: words,
+    );
+    await change(
+      project,
+      TrackerMoveToRelease(number: number, release: made),
+      words: words,
+    );
+  }
+
+  /// Makes [change] and keeps the list the helper answers with. A refusal is
+  /// thrown as [HelperProtocolException] with its code. A [TrackerCreate]
+  /// makes the project's folder known at once, and the book watches it.
+  ///
+  /// A change a session is to hear of — the owner's comment, status, mode,
+  /// release or task added to an epic — reaches the session that holds the
+  /// item ([trackerRecipient]). With [words], and that session's console in
+  /// the window ready, not asking the owner and given no other words of the
+  /// book's still, the window types it there in [words]' language once the
+  /// helper took the change, and the helper leaves no note; otherwise the
+  /// helper is told the window typed nothing ([TrackerComment.delivered])
+  /// and leaves a note for the holder it knows live. The helper hears which
+  /// session the window is to type into, and one that knows the holder live
+  /// where the window has no row of it leaves the holder the note and names
+  /// it (`recipient`): the window types nothing then. A refused change types
+  /// nothing. See «Доставка» of
+  /// `docs/records/2026-11-21-tracker-sessions-design.md`.
+  ///
+  /// The console is asked again as the words go ([_type]): one gone busy
+  /// meanwhile is waited for; one now asking the owner, or never taking
+  /// them, is told to the window ([TrackerSessions.missed]).
+  Future<void> change(
+    String project,
+    TrackerChange change, {
+    AppLocalizations? words,
+  }) async {
+    await _change(project, change, words: words);
+  }
+
+  /// [change], answering what the helper answered.
+  Future<Map<String, Object?>> _change(
+    String project,
+    TrackerChange change, {
+    AppLocalizations? words,
+  }) async {
+    final key = _keyOf(project);
+    final before = _lists[key];
+    final about = _toldAbout(change);
+    // Decided before the change goes: the helper leaves its note, or not,
+    // as it takes it. Any change a session hears of the window does not
+    // type goes as not typed: the list may lag the helper's, which leaves
+    // a note only for a holder it knows live.
+    // An epic closed whose lead the window ends is typed nothing: the lead
+    // goes, and its conversation, opened again, gets the helper's note.
+    final ending = before == null ? null : _leadToEnd(before, change);
+    final typing =
+        about == null || words == null || before == null || ending != null
+        ? null
+        : _typing(before, about);
+    final sent = about != null && typing == null
+        ? _undelivered(change)
+        : change;
+    if (typing != null) _inFlight.add(typing.holder);
+    // The holder a decision went to instead of [typing]'s, held in flight
+    // as it is typed into.
+    String? moved;
+    try {
+      final answer = await _controller.trackerChange(
+        key,
+        sent.toJson(),
+        typing: typing?.holder,
+      );
+      _problems.remove(key);
+      _refusals.remove(key);
+      if (change is TrackerCreate) _watched.add(key);
+      final after = TrackerList.fromJson(answer);
+      _accept(key, after, created: change is TrackerCreate);
+      if (ending != null) {
+        // Named as it was before the close: a closed epic goes into the
+        // archive, out of the list the helper answers.
+        final epic = _numbered(before!, ending.number);
+        _ending[(key, ending.number)] = _Ending(
+          ending.holder,
+          words == null || epic == null
+              ? null
+              : words.trackerToldEnd('closed', ending.number, epic.title),
+          archived: switch (answer['archived']) {
+            final List<Object?> numbers => numbers.contains(ending.number),
+            _ => false,
+          },
+        );
+        _endIdleLeads();
+      }
+      // The events of the stages, as the helper wrote them, each into its
+      // holder's console; one the window does not print the helper tells.
+      final events = TrackerStageEvent.listOf(answer);
+      await _printEvents(key, events, own: typing?.holder);
+      // The note the helper holds of the words typed below, until the window
+      // says they went or did not (tasks 178 and 180); null from a helper
+      // that holds none, or when it left the note itself.
+      final word = switch (answer['word']) {
+        {'id': final String id} => id,
+        _ => null,
+      };
+      if (words == null || _disposed) return answer;
+      // A decision the helper left its note of is typed nowhere besides,
+      // whatever the window asked (codex review of task 181, round 4).
+      if (change is TrackerDecideOffer && answer['noted'] == true) {
+        return answer;
+      }
+      // A decision the window sent untyped, the helper having nobody it
+      // knew to leave the note for, goes to the holder the window sees in
+      // the answer, a press before the first list read among them (codex
+      // review of task 181, rounds 3 and 4).
+      final untold = change is TrackerDecideOffer && answer['noted'] == false;
+      if (typing == null && !untold) return answer;
+      final was = before ?? after;
+      // The helper knows another session to hear the words, one the window
+      // shows no row of, and left it the note.
+      if (answer['recipient'] != null) return answer;
+      String? into = typing?.holder;
+      // A decision is for whoever holds the item once decided, as the
+      // helper reads the same list: a holder the window still showed, which
+      // let go of it before the press, hears nothing, and one that took it
+      // meanwhile hears it here when the window has its console ready
+      // (codex review of task 181, rounds 1 to 3). The helper, told the
+      // window typed it or knowing nobody, left no note.
+      if (change is TrackerDecideOffer) {
+        // The holder the helper chose and could not leave the note for is
+        // the one to hear it, whoever else the window sees live (codex
+        // review of task 181, round 5).
+        final now = switch (answer['note_for']) {
+          final String meant => meant,
+          _ => trackerRecipient(
+            after,
+            about!,
+            (holder) => holder == typing?.holder || _live(holder),
+          ),
+        };
+        if (now != into) {
+          if (now == null) {
+            _wordMissed(key, word);
+            return answer;
+          }
+          if (_readyConsole(now) == null) {
+            _missed(key, about!, now, word: word);
+            return answer;
+          }
+          into = now;
+          moved = now;
+          _inFlight.add(now);
+        }
+      }
+      if (into == null) {
+        _wordMissed(key, word);
+        return answer;
+      }
+      // The holder hears the event of the item the change is about alone,
+      // not the window's own word of it besides (coupling after the
+      // archive, ruling 19). An event of another item, a task at a gate of
+      // the epic whose mode changed, leaves the word of the change itself.
+      if (events.any(
+        (event) => event.session == into && event.number == about,
+      )) {
+        unawaited(_eventsSeen(key, [?word]));
+        return answer;
+      }
+      final text = await _told(words, key, change, was, after, answer);
+      // A removed item's feed went with it: nothing keeps the words.
+      final kept = change is! TrackerRemove;
+      // Sent as typed: words that cannot be made are as words not typed.
+      if (text == null) {
+        _missed(key, about!, into, kept: kept, word: word);
+        return answer;
+      }
+      await _type(key, about!, into, text, kept: kept, word: word);
+      return answer;
+    } finally {
+      if (typing != null) _inFlight.remove(typing.holder);
+      if (moved != null) _inFlight.remove(moved);
+    }
+  }
+
+  /// The holders the book has decided to type words into and not typed
+  /// them yet: a console of Claude Code takes one text at a time, and a
+  /// second would take the place of the first.
+  final Set<String> _inFlight = {};
+
+  /// The leads the owner ends, by project and epic: of epics the owner
+  /// closed, and those ⋯ «End the session» ends. Each is told to wrap up
+  /// and removed once it says it has ([_endIdleLeads]). Kept for this run
+  /// of the window only.
+  final Map<(String, int), _Ending> _ending = {};
+
+  /// The epic [change] closes and its live lead, when the window can end
+  /// that lead; else null. The owner's word of 2026-11-23: «да, выгружай
+  /// ведущую при закрытии эпика».
+  ({int number, String holder})? _leadToEnd(
+    TrackerList list,
+    TrackerChange change,
+  ) {
+    if (change case TrackerSetStatus(
+      :final number,
+      status: TrackerStatus.done,
+    )) {
+      final epic = _numbered(list, number);
+      if (epic == null || !epic.isEpic) return null;
+      final holder = _endable(epic);
+      if (holder != null) return (number: number, holder: holder);
+    }
+    return null;
+  }
+
+  /// The lead of [epic] when it is live and the window can end it.
+  String? _endable(TrackerItem epic) {
+    final sessions = this.sessions;
+    final holder = epic.session;
+    if (sessions == null || holder == null || !sessions.live(holder)) {
+      return null;
+    }
+    return sessions.console(holder)?.canEnd == true ? holder : null;
+  }
+
+  /// Takes each lead of [_ending] on: once its turn is over it is told to
+  /// wrap up, cleaning up after itself as its project's rules say, and to
+  /// say so by `ready_to_end`; once it has said so since and its turn is
+  /// over, it is removed ([TrackerSessionInput.remove]). One that never
+  /// says so stays: ⋯ «End the session» pressed again ends it. Without
+  /// words to tell it is ended at its turn's end, its conversation kept.
+  /// Forgets those whose epic was opened again (when the close was what
+  /// ended them) or changed its lead, those the window can no longer end,
+  /// and one whose words its console gave up on: the session stays, and
+  /// the window hears of it. Asked after each change and at every
+  /// snapshot.
+  ///
+  /// The owner's word of 2026-11-27: «как сделать так, чтобы сессия чистила
+  /// за собой в конце? сейчас я вручную запускал /end», then «делай
+  /// завершение с уборкой», and asked whether the session could say itself
+  /// that it may be ended, «да, делай сигнал от сессии, и удаляй после
+  /// него».
+  void _endIdleLeads() {
+    if (_ending.isEmpty || _disposed) return;
+    final sessions = this.sessions;
+    for (final MapEntry(key: place, value: ending) in [..._ending.entries]) {
+      final holder = ending.holder;
+      final epic = switch (_lists[place.$1]) {
+        final list? => _numbered(list, place.$2),
+        null => null,
+      };
+      final input = sessions?.console(holder);
+      // An epic the close sent into the archive is out of the list: its
+      // lead is still ended. The close lets the holder go, so an epic
+      // closed and not yet archived has none, and is left only when it is
+      // opened again or another session took it.
+      final left = switch (epic) {
+        null => !ending.archived,
+        _ when ending.asked => epic.session != holder,
+        _ => epic.closed == null || (epic.session ?? holder) != holder,
+      };
+      if (left ||
+          sessions == null ||
+          !sessions.live(holder) ||
+          input == null ||
+          !input.canEnd) {
+        _ending.remove(place);
+        continue;
+      }
+      final text = ending.text;
+      if (text == null) {
+        if (input.atWork) continue;
+        _ending.remove(place);
+        input.end();
+        continue;
+      }
+      final toldAt = ending.toldAt;
+      if (toldAt == null) {
+        if (input.atWork ||
+            !input.ready ||
+            input.askingOwner ||
+            _inFlight.contains(holder)) {
+          continue;
+        }
+        final at = DateTime.now();
+        final took = input.send(
+          '$trackerToldMark$text',
+          onDropped: () {
+            if (_disposed || !identical(_ending[place], ending)) return;
+            _ending.remove(place);
+            _missed(place.$1, place.$2, holder);
+          },
+        );
+        if (took) ending.toldAt = at;
+        continue;
+      }
+      // Its word that it has wrapped up, said since it was told, and a row
+      // from after it: the snapshot the word went out in still shows the
+      // turn before the words, over (the tracker's probe of 2026-11-27).
+      final ready = input.readyToEndAt;
+      if (ready == null || ready.isBefore(toldAt) || input.atWork) continue;
+      if (input.heardAt?.isBefore(ready) ?? false) continue;
+      _ending.remove(place);
+      input.remove();
+    }
+  }
+
+  /// Whether ⋯ of epic [number] of [project] offers «End the session»: its
+  /// lead is live and the window can end it.
+  bool canEnd(String project, int number) {
+    final list = _lists[_keyOf(project)];
+    final epic = list == null ? null : _numbered(list, number);
+    return epic != null && epic.isEpic && _endable(epic) != null;
+  }
+
+  /// ⋯ «End the session» of epic [number] of [project]: its lead is told
+  /// in [words] to wrap up once its turn is over, and removed once it says
+  /// it has ([_endIdleLeads]). Pressed again while it wraps up ([wrappingUp])
+  /// or without [words], it is ended now, a turn going cut off, its
+  /// conversation kept: a session that never says it has wrapped up is not
+  /// left going. The epic keeps it as its lead.
+  void endSession(String project, int number, {AppLocalizations? words}) {
+    final key = _keyOf(project);
+    final list = _lists[key];
+    final epic = list == null ? null : _numbered(list, number);
+    final holder = epic == null ? null : _endable(epic);
+    if (holder == null) return;
+    if (words == null || _ending[(key, number)]?.holder == holder) {
+      _ending.remove((key, number));
+      sessions!.console(holder)!.end();
+      return;
+    }
+    _ending[(key, number)] = _Ending(
+      holder,
+      words.trackerToldEnd('asked', number, epic!.title),
+      asked: true,
+    );
+    _endIdleLeads();
+  }
+
+  /// Whether the lead of epic [number] of [project] is being ended: told to
+  /// wrap up, or to be told once its turn is over. ⋯ then offers to end it
+  /// at once ([endSession]).
+  bool wrappingUp(String project, int number) {
+    final key = _keyOf(project);
+    final ending = _ending[(key, number)];
+    final list = _lists[key];
+    final epic = list == null ? null : _numbered(list, number);
+    return ending != null && epic != null && epic.session == ending.holder;
+  }
+
+  /// Types [text], of item [number] of [key], after [trackerToldMark] into
+  /// [holder]'s session, its console asked again each
+  /// [TrackerSessions.typingPause]: as soon as it takes words, for as long
+  /// as [TrackerSessions.typingPatience]. Then put into its prompt where
+  /// that is safe. Never into a session asking the owner: words with Enter
+  /// would answer for them; nor to the owner's words in its prompt
+  /// ([TrackerSessionInput.drafting]), which they would be glued to. Words not typed, there and then or by a console
+  /// that took them and dropped them later, are told to the window, with
+  /// whether the item's feed keeps them ([kept]). The helper holding the
+  /// note of them ([word]) hears they went once they went with Enter, and
+  /// that they did not on each of those (tasks 178 and 180).
+  Future<void> _type(
+    String key,
+    int number,
+    String holder,
+    String text, {
+    bool kept = true,
+    String? word,
+  }) async {
+    final line = '$trackerToldMark$text';
+    var waited = Duration.zero;
+    while (!_disposed) {
+      final sessions = this.sessions;
+      if (sessions == null) return;
+      final input = sessions.console(holder);
+      if (input != null && (input.askingOwner || input.drafting)) break;
+      if (input != null && input.ready) {
+        var over = false;
+        final took = input.send(
+          line,
+          onDropped: () {
+            over = true;
+            _missed(key, number, holder, kept: kept, word: word);
+          },
+          onSent: () {
+            over = true;
+            unawaited(_eventsSeen(key, [?word]));
+          },
+        );
+        if (took) {
+          // Typed at once, as codex's composer takes words.
+          if (!over && !input.typing) unawaited(_eventsSeen(key, [?word]));
+          return;
+        }
+      }
+      if (waited >= sessions.typingPatience) {
+        if (input != null && input.put(line)) {
+          unawaited(_eventsSeen(key, [?word]));
+          return;
+        }
+        break;
+      }
+      await Future<void>.delayed(sessions.typingPause);
+      waited += sessions.typingPause;
+    }
+    // A window closed meanwhile says nothing: the helper's patience tells
+    // the holder.
+    if (!_disposed) _missed(key, number, holder, kept: kept, word: word);
+  }
+
+  /// Prints [events] of a change made in [key] into their holders' consoles,
+  /// each holder's in one text, in their order, as the helper wrote them,
+  /// and tells the helper which it printed (`tracker_events_seen`): it
+  /// leaves those no note. A holder whose console the window lacks, or one
+  /// not taking words, asking the owner or given other words of the book's
+  /// still, gets nothing here, and the helper hears so
+  /// (`tracker_events_missed`): it tells the holder its events at once.
+  /// Words a console sends later are said printed once they went with
+  /// Enter, and not printed if dropped (tasks 178 and 180). [own] is the
+  /// holder this change's own words were to go to, which the events take
+  /// the place of. See «Доставка» of
+  /// `docs/records/2026-11-30-tracker-stages-design.md`.
+  Future<void> _printEvents(
+    String key,
+    List<TrackerStageEvent> events, {
+    String? own,
+  }) async {
+    final sessions = this.sessions;
+    if (sessions == null || events.isEmpty) return;
+    final byHolder = <String, List<TrackerStageEvent>>{};
+    for (final event in events) {
+      (byHolder[event.session] ??= []).add(event);
+    }
+    for (final MapEntry(key: holder, value: told) in byHolder.entries) {
+      // A window closed while the helper was told of the last holder's
+      // prints nothing more: the helper tells the rest itself, and a text
+      // printed now would never be said printed, and be heard twice.
+      if (_disposed) return;
+      final ids = [for (final event in told) event.id];
+      final input = sessions.console(holder);
+      if (input == null ||
+          !input.ready ||
+          input.askingOwner ||
+          holder != own && _inFlight.contains(holder)) {
+        unawaited(_eventsMissed(key, ids));
+        continue;
+      }
+      var over = false;
+      final took = input.send(
+        [for (final event in told) event.text].join('\n\n'),
+        onDropped: () {
+          over = true;
+          _missedEvents(key, holder, ids);
+          unawaited(_eventsMissed(key, ids));
+        },
+        onSent: () {
+          over = true;
+          unawaited(_eventsSeen(key, ids));
+        },
+      );
+      if (!took) {
+        unawaited(_eventsMissed(key, ids));
+        continue;
+      }
+      // Said printed once they went with Enter, and not printed if dropped,
+      // by the console's word ([TrackerSessionInput.send]). A cycle event to
+      // a live holder is in no feed, so a word said too early would lose it.
+      if (over || _disposed || input.typing) continue;
+      // Typed at once, as codex's composer takes words.
+      await _eventsSeen(key, ids);
+    }
+  }
+
+  /// Tells the helper events or words [ids] of [key] were printed
+  /// (`tracker_events_seen`): it leaves them no note.
+  Future<void> _eventsSeen(String key, List<String> ids) async {
+    if (ids.isEmpty) return;
+    try {
+      await _controller.trackerEventsSeen(key, ids);
+    } on HelperProtocolException {
+      // Refused, the word is not taken: the helper tells the events too,
+      // and the holder reads them twice rather than never.
+    } on HelperDisconnectedException {
+      // The same: a helper that stops tells what it still holds.
+    }
+  }
+
+  /// Tells the helper events or words [ids] of [key] were not printed
+  /// (`tracker_events_missed`): it leaves them as notes now, not when its
+  /// patience is over (tasks 178 and 180). Nothing once the book is
+  /// closed.
+  Future<void> _eventsMissed(String key, List<String> ids) async {
+    if (ids.isEmpty || _disposed) return;
+    try {
+      await _controller.trackerEventsMissed(key, ids);
+    } on HelperProtocolException {
+      // A helper older than the route: its patience tells them.
+    } on HelperDisconnectedException {
+      // A helper that stops tells what it still holds.
+    }
+  }
+
+  /// [_eventsMissed] of the helper's note [word] of the owner's words, if
+  /// it holds one.
+  void _wordMissed(String key, String? word) =>
+      unawaited(_eventsMissed(key, [?word]));
+
+  /// Tells the window that [holder]'s console gave up on events [ids] of
+  /// [key] it had taken. The helper was told so, and leaves them to the
+  /// holder as a note.
+  void _missedEvents(String key, String holder, List<String> ids) {
+    if (_disposed) return;
+    sessions?.missed(
+      'tracker $key: events ${ids.join(', ')} were not typed into $holder; '
+      'the helper leaves them to it as a note',
+    );
+  }
+
+  /// Tells the window the owner's word on item [number] of [key] was not
+  /// typed into [holder]'s session: the item's feed keeps it, unless the
+  /// item was removed ([kept] false). The helper holding the note of it
+  /// ([word]) leaves it to the holder now.
+  void _missed(
+    String key,
+    int number,
+    String holder, {
+    bool kept = true,
+    String? word,
+  }) {
+    if (_disposed) return;
+    _wordMissed(key, word);
+    final where = kept
+        ? 'it stays in the feed'
+        : 'the item is deleted, and no feed keeps it';
+    sessions?.missed(
+      'tracker $key: the owner\'s word on item $number was not typed into '
+      '$holder; $where',
+    );
+  }
+
+  /// The item a session is to hear of [change] about: the epic for a task
+  /// added to one; none for a change no session hears of, the statuses the
+  /// helper says nothing of among them.
+  static int? _toldAbout(TrackerChange change) => switch (change) {
+    TrackerComment(:final number) => number,
+    TrackerSetStatus(
+      :final number,
+      status: TrackerStatus.done ||
+          TrackerStatus.dropped ||
+          TrackerStatus.open ||
+          TrackerStatus.deferred,
+    ) =>
+      number,
+    TrackerSetMode(:final number) => number,
+    TrackerSetWaits(:final number) => number,
+    // A fix is the holder's work to do, and any decision changes whether
+    // the item may close: it hears of each, as of a close, woken if it
+    // waits (tasks 167, 181).
+    TrackerDecideOffer(:final number) => number,
+    TrackerLetGo(:final epic) => epic,
+    TrackerRemove(:final number) => number,
+    TrackerAddTask(:final epic?) => epic,
+    // Never typed: an archived item is in no list the window reads its
+    // holder from, so the helper, which knows where it comes back, leaves
+    // the note.
+    TrackerReopen(:final number) => number,
+    _ => null,
+  };
+
+  /// The session to hear of item [number] of [list], when the window has
+  /// its console, taking words now, not asking the owner and given none of
+  /// the book's still to type.
+  ({String holder, TrackerSessionInput input})? _typing(
+    TrackerList list,
+    int number,
+  ) {
+    final sessions = this.sessions;
+    if (sessions == null) return null;
+    final holder = trackerRecipient(list, number, sessions.live);
+    if (holder == null) return null;
+    final input = _readyConsole(holder);
+    if (input == null) return null;
+    return (holder: holder, input: input);
+  }
+
+  /// Whether the window counts [holder] live.
+  bool _live(String holder) => sessions?.live(holder) ?? false;
+
+  /// [holder]'s console, when the window has it, it takes words now, does
+  /// not ask the owner, and none of the book's words are on their way
+  /// into it.
+  TrackerSessionInput? _readyConsole(String holder) {
+    if (_inFlight.contains(holder)) return null;
+    final input = sessions?.console(holder);
+    if (input == null || !input.ready || input.askingOwner) return null;
+    return input;
+  }
+
+  /// [change] with the helper told the window typed nothing of it.
+  static TrackerChange _undelivered(TrackerChange change) => switch (change) {
+    TrackerComment() => TrackerComment(
+      number: change.number,
+      text: change.text,
+      images: change.images,
+      files: change.files,
+      reply: change.reply,
+      delivered: false,
+    ),
+    TrackerSetStatus() => TrackerSetStatus(
+      number: change.number,
+      status: change.status,
+      seen: change.seen,
+      delivered: false,
+    ),
+    TrackerSetMode() => TrackerSetMode(
+      number: change.number,
+      mode: change.mode,
+      delivered: false,
+    ),
+    TrackerDecideOffer() => TrackerDecideOffer(
+      number: change.number,
+      offer: change.offer,
+      decision: change.decision,
+      delivered: false,
+    ),
+    TrackerSetWaits() => TrackerSetWaits(
+      number: change.number,
+      waits: change.waits,
+      delivered: false,
+    ),
+    TrackerLetGo() => TrackerLetGo(epic: change.epic, delivered: false),
+    TrackerReopen() => TrackerReopen(number: change.number, delivered: false),
+    TrackerRemove() => TrackerRemove(
+      number: change.number,
+      withTasks: change.withTasks,
+      delivered: false,
+    ),
+    TrackerAddTask() => TrackerAddTask(
+      title: change.title,
+      epic: change.epic,
+      body: change.body,
+      after: change.after,
+      slug: change.slug,
+      tags: change.tags,
+      type: change.type,
+      deferred: change.deferred,
+      delivered: false,
+    ),
+    _ => change,
+  };
+
+  /// The word the session is told [item] by: `epic`, `release` or `task`,
+  /// as `describe_tracker` names them.
+  static String _toldKind(TrackerItem item) => item.isRelease
+      ? 'release'
+      : item.isEpic
+      ? 'epic'
+      : 'task';
+
+  /// What the session is told of [change], made in [key] from [before] to
+  /// [after], in [words]: what the helper's note says, in the app's
+  /// language. [answer] is the helper's, which names the task an offer's
+  /// «A task for later» made.
+  Future<String?> _told(
+    AppLocalizations words,
+    String key,
+    TrackerChange change,
+    TrackerList before,
+    TrackerList after,
+    Map<String, Object?> answer,
+  ) async {
+    TrackerItem? item(int number) =>
+        _numbered(after, number) ?? _numbered(before, number);
+    switch (change) {
+      // The words are not typed: the session reads them with
+      // `describe_tracker`, which marks them read for the owner and says
+      // which are new (the owner's word of 2026-11-27 on a comment answered
+      // with no check by it).
+      case TrackerComment(:final number):
+        final told = item(number);
+        if (told == null) return null;
+        return words.trackerToldComment(_toldKind(told), number, told.title);
+      case TrackerSetStatus(:final number, :final status):
+        final told = item(number);
+        if (told == null) return null;
+        if (told.isEpic) {
+          return words.trackerToldEpicStatus(status.name, number, told.title);
+        }
+        // Open again from deferred is back in the plan, not taken back
+        // (task 76).
+        if (status == TrackerStatus.open &&
+            _numbered(before, number)?.status == TrackerStatus.deferred) {
+          return words.trackerToldTaskPlanned(number, told.title);
+        }
+        // Open again from waiting is a wait lifted, to go on (task 135).
+        if (status == TrackerStatus.open &&
+            _numbered(before, number)?.status == TrackerStatus.waiting) {
+          return words.trackerToldWaitLifted(number, told.title);
+        }
+        return words.trackerToldTaskStatus(status.name, number, told.title);
+      case TrackerSetMode(:final number, :final mode):
+        final told = item(number);
+        if (told == null) return null;
+        return words.trackerToldMode(
+          _toldKind(told),
+          number,
+          told.title,
+          mode.name,
+        );
+      case TrackerSetWaits(:final number, :final waits):
+        final told = item(number);
+        if (told == null) return null;
+        return words.trackerToldWaits(
+          number,
+          told.title,
+          trackerTaskNumbers(waits),
+        );
+      case TrackerDecideOffer(:final number, :final offer, :final decision):
+        final told = item(number);
+        if (told == null) return null;
+        final kind = _toldKind(told);
+        switch (decision) {
+          case TrackerOfferDecision.fix:
+            return words.trackerToldOfferFix(kind, offer, number, told.title);
+          case TrackerOfferDecision.drop:
+            return words.trackerToldOfferDrop(kind, offer, number, told.title);
+          case TrackerOfferDecision.task:
+            // The task the helper made of it, as [decideOffer] reads it;
+            // another project's named by its folder.
+            final made = (answer['task'] as num?)?.toInt();
+            if (made == null) return null;
+            final there = answer['task_project'] as String?;
+            final own = {key, before.project, after.project};
+            return there == null || own.contains(there)
+                ? words.trackerToldOfferTask(
+                    kind,
+                    offer,
+                    number,
+                    told.title,
+                    made,
+                  )
+                : words.trackerToldOfferTaskThere(
+                    kind,
+                    offer,
+                    number,
+                    told.title,
+                    made,
+                    there,
+                  );
+        }
+      case TrackerLetGo(:final epic):
+        final told = _numbered(before, epic);
+        if (told == null) return null;
+        return words.trackerToldRelease(epic, told.title);
+      // The item is gone with its feed: it is named as it was.
+      case TrackerRemove(:final number, :final withTasks):
+        final told = _numbered(before, number);
+        if (told == null) return null;
+        return words.trackerToldRemoved(
+          !told.isEpic
+              ? 'task'
+              : withTasks
+              ? 'epic'
+              : 'heading',
+          number,
+          told.title,
+        );
+      case TrackerAddTask(:final epic?, :final deferred):
+        final known = {for (final item in before.items) item.number};
+        final added = after.items
+            .where((item) => !known.contains(item.number))
+            .firstOrNull;
+        if (added == null) return null;
+        // A deferred one is the lead's to know of, not to take (task 76).
+        return deferred
+            ? words.trackerToldAddedDeferred(added.number, added.title, epic)
+            : words.trackerToldAdded(added.number, added.title, epic);
+      default:
+        return null;
+    }
+  }
+
+  static TrackerItem? _numbered(TrackerList list, int number) =>
+      list.items.where((item) => item.number == number).firstOrNull;
+
+  /// How long a session launched for an item is waited for to take it
+  /// ([starting]): long enough for an agent to start and make its first
+  /// call, short enough that one that never came does not keep ▶ grey.
+  static const startingFor = Duration(minutes: 2);
+
+  /// Keeps that a session was launched for item [number] of [project]: its
+  /// ▶ starts no second one while [starting] says so.
+  void noteStarting(String project, int number) {
+    if (_disposed) return;
+    final key = _keyOf(project);
+    final item = (key, number);
+    _starting.remove(item)?.forget.cancel();
+    _starting[item] = (
+      holder: _heldBy(key, number),
+      forget: Timer(startingFor, () {
+        if (_starting.remove(item) != null) _notify();
+      }),
+    );
+    _notify();
+  }
+
+  /// Whether a session launched for item [number] of [project]
+  /// ([noteStarting]) is still on its way: launched less than [startingFor]
+  /// ago, and the item still has the holder it had then. A ▶ pressed
+  /// before the new session took the item would start another.
+  bool starting(String project, int number) {
+    final key = _keyOf(project);
+    final started = _starting[(key, number)];
+    return started != null && _heldBy(key, number) == started.holder;
+  }
+
+  /// The holder of item [number] of [key]'s list, as last answered.
+  String? _heldBy(String key, int number) => switch (_lists[key]) {
+    final list? => _numbered(list, number)?.session,
+    null => null,
+  };
+
+  /// Forgets the starts of [key]'s items whose holder changed since.
+  void _forgetTaken(String key) {
+    final taken = [
+      for (final MapEntry(key: item, value: started) in _starting.entries)
+        if (item.$1 == key && _heldBy(key, item.$2) != started.holder) item,
+    ];
+    for (final item in taken) {
+      _starting.remove(item)?.forget.cancel();
+    }
+  }
+
+  Future<void> _read(String key) async {
+    if (!_reading.add(key)) {
+      _readAgain.add(key);
+      return;
+    }
+    try {
+      do {
+        _readAgain.remove(key);
+        try {
+          final answer = await _controller.trackerList(key);
+          _problems.remove(key);
+          _accept(key, TrackerList.fromJson(answer));
+        } on Object catch (error) {
+          _problems[key] = _said(error);
+          _notify();
+        }
+        // The snapshot named a revision while this read was out: if the
+        // answer is not that one, the answer may have been taken before it.
+        final named = _named.remove(key);
+        if (named != null && _lists[key]?.revision != named) {
+          _readAgain.add(key);
+        }
+      } while (_readAgain.contains(key) && !_disposed);
+    } finally {
+      _reading.remove(key);
+    }
+  }
+
+  void _accept(String key, TrackerList list, {bool created = false}) {
+    _lists[key] = list;
+    _forgetTaken(key);
+    // A folder just made is there, whatever the list says of it.
+    _folders[key] = list.exists || created;
+    _followArchive(key, list.archiveVersion);
+    _notify();
+  }
+
+  /// Reads [key]'s archive at [listed], the version a list named, unless
+  /// the last list named it too: a stale page may have moved the reading
+  /// on past it. A reading left unfinished, by a failure or by the book
+  /// going, is taken up again with the next list. No version, and no rows
+  /// are kept.
+  void _followArchive(String key, String? listed) {
+    if (!_archiveListed.containsKey(key) || _archiveListed[key] != listed) {
+      _archiveListed[key] = listed;
+      if (listed == null) {
+        _archiveWanted.remove(key);
+        _archives.remove(key);
+        _archiveProblems.remove(key);
+        return;
+      }
+      _archiveWanted[key] = listed;
+    }
+    if (_archiveWanted.containsKey(key)) unawaited(_readArchive(key));
+  }
+
+  void _forgetArchive(String key) {
+    _archiveListed.remove(key);
+    _archiveWanted.remove(key);
+    _archives.remove(key);
+    _archiveProblems.remove(key);
+  }
+
+  /// Reads [key]'s archive at [_archiveWanted] by pages, from the first,
+  /// until a version is read whole. Each page is asked with the version,
+  /// for the helper to tell a stale one; a stale page starts the reading
+  /// again at the version it names. A version wanted meanwhile starts it
+  /// again at that one. A failure leaves what was read, not complete.
+  Future<void> _readArchive(String key) async {
+    if (!_archiveReading.add(key)) return;
+    try {
+      while (!_disposed) {
+        final version = _archiveWanted[key];
+        final read = _archives[key];
+        if (version == null || (read?.version == version && read!.complete)) {
+          return;
+        }
+        await _readArchivePages(key, version);
+      }
+    } on HelperProtocolException catch (error) {
+      _archiveFailed(key, error);
+    } on HelperDisconnectedException catch (error) {
+      _archiveFailed(key, error);
+    } on FormatException {
+      // A page of a shape this window does not know fails its casts: it is
+      // the helper's answer that is wrong, said as a refused page is.
+      _archiveFailed(key, _unreadablePage);
+    } on TypeError {
+      _archiveFailed(key, _unreadablePage);
+    } finally {
+      _archiveReading.remove(key);
+    }
+  }
+
+  static const _unreadablePage =
+      'The helper sent a page of the archive this window cannot read.';
+
+  /// The helper gone or refusing a page: what was read stays, not
+  /// complete, [archiveProblem] says why, and the next list asks again.
+  void _archiveFailed(String key, Object error) {
+    if (_disposed) return;
+    _archiveProblems[key] = _said(error);
+    _notify();
+  }
+
+  /// One reading of [key]'s archive at [version], page after page, until
+  /// the last, a stale page, or another version wanted.
+  Future<void> _readArchivePages(String key, String version) async {
+    final before = _archives[key]?.rows ?? const <TrackerArchiveRow>[];
+    final read = <TrackerArchiveRow>[];
+    String? cursor;
+    do {
+      final answer = await _controller.trackerArchive(
+        key,
+        version: version,
+        cursor: cursor,
+      );
+      if (_disposed || _archiveWanted[key] != version) return;
+      if (answer['stale'] == true) {
+        switch (answer['version']) {
+          case final String now when now != version:
+            _archiveWanted[key] = now;
+          // The helper has no index now: no rows until a list names one.
+          // The version the last list named is forgotten too: the index
+          // put back as it was, the next list names the same, and it is
+          // read again from the first page.
+          case null:
+            _archiveListed.remove(key);
+            _archiveWanted.remove(key);
+            if (_archives.remove(key) != null) _notify();
+          // Stale at the version asked: asked again, it would answer the
+          // same. Left until a list names another.
+          default:
+            _archiveWanted.remove(key);
+        }
+        return;
+      }
+      read.addAll([
+        for (final row in (answer['rows'] as List<Object?>? ?? const []))
+          if (row is Map<String, Object?>) TrackerArchiveRow.fromJson(row),
+      ]);
+      cursor = answer['next'] as String?;
+      final complete = cursor == null;
+      final numbers = {for (final row in read) row.number};
+      _archives[key] = TrackerArchiveRows(
+        version: version,
+        rows: complete
+            ? read
+            : [
+                ...read,
+                for (final row in before)
+                  if (!numbers.contains(row.number)) row,
+              ],
+        complete: complete,
+      );
+      _archiveProblems.remove(key);
+      _notify();
+    } while (cursor != null);
+  }
+
+  void _onController() {
+    _endIdleLeads();
+    final connected = _controller.isConnected;
+    final returned = connected && !_wasConnected;
+    final changed = connected != _wasConnected;
+    _wasConnected = connected;
+    final mark = workflowMark;
+    final marked = mark != _workflowMark;
+    _workflowMark = mark;
+    if (changed || marked) _notify();
+    if (_watched.isEmpty) return;
+    final revisions = _controller.snapshot?.trackers;
+    for (final key in _watched) {
+      if (returned) {
+        // A helper that came back may have restarted: its revisions begin
+        // again, and one that equals the cached number says nothing.
+        unawaited(_read(key));
+        continue;
+      }
+      if (revisions == null) continue;
+      final now = revisions[key];
+      final before = _seen[key];
+      if (now == null) {
+        _seen.remove(key);
+        // A tracker the helper stopped reading is asked about again: it
+        // reads it afresh, and says what is there now.
+        if (before != null) unawaited(_read(key));
+        continue;
+      }
+      _seen[key] = now;
+      final cached = _lists[key];
+      if (before != now) _folders[key] = _folderExists(key);
+      if (_reading.contains(key)) {
+        _named[key] = now;
+      } else if (cached == null ||
+          _problems.containsKey(key) ||
+          cached.revision != now) {
+        // A first read that failed or a re-read that did not come through is
+        // tried again whenever the snapshot names the project.
+        unawaited(_read(key));
+      }
+    }
+  }
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    // The window is going: no tab comes back to its draft.
+    for (final draft in _drafts.values) {
+      draft.pictures.forEach(_deletePicture);
+    }
+    _drafts.clear();
+    for (final started in _starting.values) {
+      started.forget.cancel();
+    }
+    _starting.clear();
+    _controller.removeListener(_onController);
+    super.dispose();
+  }
+}
+
+/// A lead the owner ends ([TrackerBook._ending]): [text] to tell it, none
+/// when it is ended without a word, and when it was told.
+final class _Ending {
+  _Ending(this.holder, this.text, {this.asked = false, this.archived = false});
+
+  final String holder;
+  final String? text;
+
+  /// The close sent the epic into the archive, as the helper answered: its
+  /// absence from the list is no reason to forget it.
+  final bool archived;
+
+  /// Ended by ⋯ «End the session», not by the epic's close: the epic
+  /// opened again keeps it going.
+  final bool asked;
+
+  /// When [text] was typed into its console: its word that it has wrapped
+  /// up counts from then.
+  DateTime? toldAt;
+}

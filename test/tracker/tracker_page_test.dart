@@ -1,0 +1,839 @@
+import 'package:clock/clock.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
+import 'package:intl/intl.dart';
+import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/markdown/md_ansi.dart';
+import 'package:saqlume/markdown/md_doc.dart';
+import 'package:saqlume/markdown/md_inline.dart';
+import 'package:saqlume/markdown/md_layout.dart';
+import 'package:saqlume/tracker/tracker_model.dart';
+import 'package:saqlume/tracker/tracker_page.dart';
+
+void main() {
+  final words = lookupAppLocalizations(const Locale('en'));
+
+  TrackerTask task(
+    List<TrackerEntry> entries, {
+    int read = 0,
+    bool duplicate = false,
+    bool headerBroken = false,
+    List<String> files = const [],
+  }) => TrackerTask.fromJson({
+    'item': {
+      'number': 13,
+      'folder': '13-feed',
+      'is_epic': false,
+      'epic': null,
+      'title': 'The feed',
+      'status': 'open',
+      'order': 1024,
+      'created': '2026-11-19T15:40:00+05:00',
+      'closed': null,
+      'entries': entries.length,
+      'images': 0,
+      'header_broken': headerBroken,
+      'duplicate': duplicate,
+    },
+    'folder': '/p/.tracker/13-feed',
+    'body': '',
+    'entries': [
+      for (final entry in entries)
+        {
+          'at': entry.at,
+          'author': entry.author,
+          'text': entry.text,
+          'edited': entry.edited,
+        },
+    ],
+    'files': files,
+    'read': read,
+  });
+
+  TrackerEntry said(String author, String text, {String at = '15:10'}) =>
+      TrackerEntry(at: '2026-11-19 $at', author: author, text: text);
+
+  TrackerPage page(
+    TrackerTask of, {
+    int columns = 40,
+    int rows = 3,
+    Set<int> unfolded = const {},
+  }) => trackerPage(
+    of,
+    words: words,
+    columns: columns,
+    pictureRows: (_, _) => rows,
+    when: (at) => at.substring(11),
+    unfolded: unfolded,
+  );
+
+  List<String> drawn(TrackerPage page, {int columns = 40}) {
+    final layout = MdLayout(
+      MdDoc.parse(page.text, frames: page.frames),
+      look: MdLook.text,
+      columns: columns,
+    );
+    return [
+      for (var i = 0; i < layout.lineCount; i++)
+        layout.line(i).text.trimRight(),
+    ];
+  }
+
+  test('a file a session put is its picture or a link to it', () {
+    final shown = page(
+      task(
+        [
+          said('note', 'file shot.png by app\n'),
+          said('note', 'file design.md by app\n', at: '15:11'),
+          said('note', 'file my_notes.txt by app\n', at: '15:12'),
+          said('note', 'file Shot.JPG by app\n', at: '15:13'),
+        ],
+        files: ['Shot.JPG', 'design.md', 'my_notes.txt', 'shot.png'],
+      ),
+      columns: 80,
+    );
+    expect(shown.entries[0].pictures, ['shot.png']);
+    expect(shown.text, contains('session app put the file shot.png'));
+    expect(shown.text, isNot(contains('[shot.png]')));
+    expect(shown.entries[1].pictures, isEmpty);
+    expect(
+      shown.text,
+      contains('session app put the file [design.md](design.md)'),
+    );
+    // The name's own marks stay words; the link leads to the file itself.
+    expect(shown.text, contains(r'[my\_notes.txt](my_notes.txt)'));
+    expect(shown.entries[3].pictures, ['Shot.JPG']);
+    // Drawn, the link reads as the name.
+    expect(
+      drawn(shown, columns: 80),
+      contains(contains('session app put the file design.md')),
+    );
+  });
+
+  test('a file no longer in the folder is named plain, deleted', () {
+    final shown = page(
+      task([
+        said('note', 'file shot.png by app\n'),
+        said('note', 'file design.md by app\n', at: '15:11'),
+      ]),
+      columns: 80,
+    );
+    expect(shown.entries[0].pictures, isEmpty);
+    expect(shown.text, contains('session app put the file shot.png (deleted)'));
+    expect(
+      shown.text,
+      contains('session app put the file design.md (deleted)'),
+    );
+    expect(shown.text, isNot(contains('](design.md)')));
+  });
+
+  // «файлы в комментарии» (the owner, 2026-11-30, task 44): a comment's
+  // file is a link while it is in the folder; deleted by the heading's ×,
+  // its name stays, plain and marked.
+  test("a comment's file is a link, and plain once deleted", () {
+    final shown = page(
+      task(
+        [
+          said(
+            'owner',
+            'see\n\n[a\\_b.md](a_b.md)\n[gone.txt](gone.txt)\n'
+                '![](img-1.png)\n[site](https://example.com/x)\n[part](#top)',
+          ),
+        ],
+        files: ['a_b.md', 'img-1.png'],
+      ),
+      columns: 80,
+    );
+    expect(shown.text, contains(r'[a\_b.md](a_b.md)'));
+    expect(shown.text, contains('gone.txt (deleted)'));
+    expect(shown.text, isNot(contains('](gone.txt)')));
+    expect(shown.entries[0].pictures, ['img-1.png']);
+    expect(shown.text, contains('[site](https://example.com/x)'));
+    expect(shown.text, contains('[part](#top)'));
+
+    // A number in a deleted file's words stays words, as the link's were
+    // (codex's review of task 159, finding 2).
+    final gone = page(task([said('owner', '[план #12](plan.md)')]));
+    expect(gone.text, contains(r'план \#12 (deleted)'));
+    final doc = MdDoc.parse(
+      gone.text,
+      frames: gone.frames,
+      numbers: MdNumberLinks((_) => 'task', key: 1),
+    );
+    expect([
+      for (var node = 0; node < doc.nodes.length; node++)
+        for (final run in mdRuns(doc, node))
+          if (run.target != null) run.text,
+    ], isEmpty);
+  });
+
+  test('each writer has its sign and ink, its time aside', () {
+    final shown = page(
+      task([
+        said('owner', 'fix it'),
+        said('claude abc', 'Fixed.', at: '15:11'),
+        said('note', 'created', at: '15:12'),
+      ]),
+    );
+    expect([for (final f in shown.frames) f.mark], ['❯', '⏺', '◇']);
+    expect(
+      [for (final f in shown.frames) f.ink],
+      [MdInk.said, 0, MdInk.accent | MdInk.step],
+    );
+    // The owner's words on the summary's ground, as the Conversation's
+    // prompts: «промптам добавь фон как у сводки» (the owner, 2026-11-29).
+    expect(
+      [for (final f in shown.frames) f.ground],
+      [MdGround.said, MdGround.none, MdGround.none],
+    );
+    expect(shown.frames.first.aside, '15:10 ');
+    expect(drawn(shown), [
+      '${'❯ fix it'.padRight(34)}15:10',
+      '',
+      '${'⏺ Fixed.'.padRight(34)}15:11',
+      '',
+      '${'◇ ${words.todoTrackerNoteCreated}'.padRight(34)}15:12',
+    ]);
+  });
+
+  test("the owner's words are markdown, a note's are plain", () {
+    final shown = page(
+      task([said('owner', '**bold** _x_'), said('note', 'a_b by *c*')]),
+    );
+    expect(drawn(shown)[0], startsWith('❯ bold x'));
+    expect(drawn(shown)[2], startsWith('◇ a_b by *c*'));
+  });
+
+  test('pictures stand in room at the top, the words under it', () {
+    final shown = page(task([said('owner', '![](a.png)\n\nlook')]));
+    final entry = shown.entries.single;
+    expect(entry.pictures, ['a.png']);
+    expect(entry.pictureRows, 3);
+    expect(shown.frames.single.room, 3);
+    expect(drawn(shown), ['${'❯'.padRight(34)}15:10', '', '', '  look']);
+    expect(entry.caption, 'look');
+  });
+
+  test('an entry of pictures alone is as high as its pictures', () {
+    final shown = page(task([said('owner', '![](a.png)')]));
+    expect(shown.entries.single.pictureRows, 3);
+    expect(drawn(shown), hasLength(3));
+    expect(drawn(shown).last.trim(), trackerPictureFill);
+    expect(shown.frames.single.room, 2);
+  });
+
+  test('a verdict says itself in words', () {
+    final shown = page(task([said('verdict accepted', 'good')]));
+    expect(
+      drawn(shown).single,
+      startsWith(
+        '◇ ${words.todoTrackerVerdictSays(words.todoTrackerAuthorAccepted, 'good')}',
+      ),
+    );
+  });
+
+  test('a reply quotes two lines at most of what it answers', () {
+    final long = List.filled(30, 'word').join(' ');
+    final shown = page(
+      task([
+        said('claude abc', long),
+        said(
+          'owner',
+          '> 2026-11-19 15:10 · claude abc\n> $long\n\nyes',
+          at: '15:11',
+        ),
+      ]),
+    );
+    final reply = shown.entries[1];
+    expect(reply.quoted, 0);
+    expect(reply.quote, isNotNull);
+    final lines = drawn(shown);
+    final at = lines.lastIndexWhere((line) => line.contains('⏺ word'));
+    expect(lines[at], startsWith('❯'));
+    expect(lines[at + 1], endsWith('…'));
+    expect(lines[at + 2], '');
+    expect(lines[at + 3], '  yes');
+    expect(shown.frames[1].spans.first, (
+      start: reply.quote!.start,
+      end: reply.quote!.end,
+      ink: MdInk.quiet,
+    ));
+  });
+
+  test('an entry answered says how many, its replies listed unfolded', () {
+    final of = task([
+      said('claude abc', 'plan'),
+      said(
+        'owner',
+        '> 2026-11-19 15:10 · claude abc\n> plan\n\nok',
+        at: '15:11',
+      ),
+      said(
+        'owner',
+        '> 2026-11-19 15:10 · claude abc\n> plan\n\nno',
+        at: '15:12',
+      ),
+    ]);
+    final folded = page(of);
+    expect(folded.entries.first.replies, [1, 2]);
+    expect(drawn(folded)[2], '  ${words.trackerReplies(2)}');
+    expect(folded.entries.first.replyLines, isEmpty);
+    final open = page(of, unfolded: {0});
+    expect(drawn(open).sublist(2, 5), [
+      '  ${words.trackerReplies(2)}',
+      '  ↳ 15:11 ❯ ok',
+      '  ↳ 15:12 ❯ no',
+    ]);
+    expect(
+      [for (final line in open.entries.first.replyLines) line.reply],
+      [1, 2],
+    );
+    final mark = open.entries.first.repliesMark!;
+    expect(open.text.substring(mark.start, mark.end), words.trackerReplies(2));
+  });
+
+  // The view's Markdown makes it a link ([MdNumberLinks]): the page's
+  // words do not change as the tracker comes to know a number.
+  test("a task's number stays as written", () {
+    final shown = page(task([said('claude abc', 'see #12')]));
+    expect(shown.text, contains('see #12'));
+    expect(shown.text, isNot(contains('saqlume-task')));
+  });
+
+  test("only the owner's entries change, and a note takes no reply", () {
+    final shown = page(
+      task([
+        said('owner', 'a'),
+        said('claude x', 'b'),
+        said('note', 'created'),
+      ]),
+    );
+    expect([for (final e in shown.entries) e.canEdit], [true, false, false]);
+    expect([for (final e in shown.entries) e.canReply], [true, true, false]);
+    expect([for (final e in shown.entries) e.canDelete], [true, true, true]);
+    // The helper refuses every change of a duplicate and of a broken
+    // header: the feed offers none (codex review 2026-11-30, finding 12).
+    for (final refused in [
+      task([said('owner', 'a')], duplicate: true),
+      task([said('owner', 'a')], headerBroken: true),
+    ]) {
+      final entry = page(refused).entries.single;
+      expect(entry.canEdit, isFalse);
+      expect(entry.canReply, isFalse);
+      expect(entry.canDelete, isFalse);
+    }
+  });
+
+  test("the owner's entry a session read is read", () {
+    final shown = page(task([said('owner', 'a'), said('owner', 'b')], read: 1));
+    expect([for (final e in shown.entries) e.read], [true, false]);
+  });
+
+  group('the entries of the stages', () {
+    final ru = lookupAppLocalizations(const Locale('ru'));
+    String? name(String key) => const {
+      'design': 'Design',
+      'build': 'Build',
+      'acceptance': 'Acceptance',
+    }[key];
+
+    test('are said in the window\'s words, the stages by their names', () {
+      for (final (said, en, inRu) in [
+        (
+          'stage build by claude 1',
+          words.trackerNoteStage('claude 1', 'Build'),
+          ru.trackerNoteStage('claude 1', 'Build'),
+        ),
+        (
+          'stage design skipped by claude 1: nothing to draw: it is a fix',
+          words.trackerNoteStageSkipped(
+            'claude 1',
+            'Design',
+            'nothing to draw: it is a fix',
+          ),
+          ru.trackerNoteStageSkipped(
+            'claude 1',
+            'Design',
+            'nothing to draw: it is a fix',
+          ),
+        ),
+        // A gate ahead passed over on the owner's words that name it (task
+        // 127): the session's name stops before the words, colons and all.
+        (
+          'stage design skipped by claude 1 on the owner\'s word: '
+              'принимаю: проектирование пропускай',
+          words.trackerNoteStageSkippedQuoting(
+            'claude 1',
+            'Design',
+            'принимаю: проектирование пропускай',
+          ),
+          ru.trackerNoteStageSkippedQuoting(
+            'claude 1',
+            'Design',
+            'принимаю: проектирование пропускай',
+          ),
+        ),
+        // A plain skip whose reason says «on the owner's word: » stays
+        // a plain skip (the codex review of task 127, finding 5).
+        (
+          "stage design skipped by a: based on the owner's word: no plan",
+          words.trackerNoteStageSkipped(
+            'a',
+            'Design',
+            "based on the owner's word: no plan",
+          ),
+          ru.trackerNoteStageSkipped(
+            'a',
+            'Design',
+            "based on the owner's word: no plan",
+          ),
+        ),
+        (
+          'stage design accepted by owner',
+          words.trackerNoteStageAccepted('Design'),
+          ru.trackerNoteStageAccepted('Design'),
+        ),
+        (
+          'stage design accepted by claude 1 on the owner\'s word: '
+              'дизайн #65 принимаю: by owner',
+          words.trackerNoteStageAcceptedQuoting(
+            'claude 1',
+            'Design',
+            'дизайн #65 принимаю: by owner',
+          ),
+          ru.trackerNoteStageAcceptedQuoting(
+            'claude 1',
+            'Design',
+            'дизайн #65 принимаю: by owner',
+          ),
+        ),
+        (
+          'returned to stage build by owner',
+          words.trackerNoteReturnedToStage('Build'),
+          ru.trackerNoteReturnedToStage('Build'),
+        ),
+        (
+          'review withdrawn by claude 1',
+          words.trackerNoteReviewWithdrawn('claude 1'),
+          ru.trackerNoteReviewWithdrawn('claude 1'),
+        ),
+        (
+          'gate design passed: mode auto',
+          words.trackerNoteGatePassed('Design'),
+          ru.trackerNoteGatePassed('Design'),
+        ),
+        (
+          'closed at stage build',
+          words.trackerNoteClosedAtStage('Build'),
+          ru.trackerNoteClosedAtStage('Build'),
+        ),
+        (
+          'at gate design by claude 1',
+          words.trackerNoteAtGate('claude 1', 'Design'),
+          ru.trackerNoteAtGate('claude 1', 'Design'),
+        ),
+        // The owner's deferral and its undoing (task 76).
+        (
+          'deferred by the owner',
+          words.todoTrackerNoteDeferred,
+          ru.todoTrackerNoteDeferred,
+        ),
+        (
+          'put back in the plan by the owner',
+          words.todoTrackerNotePlanned,
+          ru.todoTrackerNotePlanned,
+        ),
+      ]) {
+        expect(
+          trackerNoted(words, '$said\n', epic: false, stageName: name),
+          en,
+        );
+        expect(trackerNoted(ru, said, epic: false, stageName: name), inRu);
+        expect(inRu, isNot(en), reason: said);
+      }
+      expect(
+        ru.trackerNoteStageAccepted('Design'),
+        'владелец принял этап «Design»',
+      );
+    });
+
+    test('a key the workflow no longer has is said as it is', () {
+      expect(
+        trackerNoted(words, 'closed at stage old', epic: false),
+        words.trackerNoteClosedAtStage('old'),
+      );
+      expect(
+        trackerNoted(
+          words,
+          'closed at stage old',
+          epic: false,
+          stageName: name,
+        ),
+        words.trackerNoteClosedAtStage('old'),
+      );
+    });
+
+    test('a known phrase inside another sentence stays as it is', () {
+      const text = 'the stage build by claude 1';
+      expect(trackerNoted(words, text, epic: false), text);
+    });
+
+    // A session of another project added the task (task 93): the window
+    // names the project by its folder, the file keeps the whole path.
+    test('a task added from another project names its folder', () {
+      const said = 'added from /Users/me/dev/other-app by claude 1';
+      expect(
+        trackerNoted(words, '$said\n', epic: false),
+        words.todoTrackerNoteAddedFrom('claude 1', 'other-app'),
+      );
+      expect(
+        trackerNoted(ru, said, epic: false),
+        ru.todoTrackerNoteAddedFrom('claude 1', 'other-app'),
+      );
+      expect(
+        ru.todoTrackerNoteAddedFrom('claude 1', 'other-app'),
+        'задачу завела сессия claude 1 из проекта other-app',
+      );
+      expect(
+        trackerNoted(words, 'added by claude 1', epic: false),
+        words.todoTrackerNoteAdded('claude 1'),
+      );
+    });
+
+    test('the page says them with the names it is given', () {
+      final shown = trackerPage(
+        task([said('note', 'stage build by claude 1')]),
+        words: words,
+        columns: 80,
+        pictureRows: (_, _) => 0,
+        when: (at) => at.substring(11),
+        stageName: name,
+      );
+      expect(shown.text, contains(words.trackerNoteStage('claude 1', 'Build')));
+    });
+  });
+
+  // A session's edit of a request (task 155): who and why, then only what
+  // changed, by words where one line took another's place.
+  group('a session edits the request', () {
+    final came =
+        MdInk.accent |
+        mdAnsiInk((foreground: 2, background: MdAnsiColour.none, flags: 0));
+    const note =
+        'request edited by claude 1: the owner: in the epic\n'
+        '  Refund a card.\n'
+        '\n'
+        '- Pay by card\n'
+        '+ Pay by card or cash\n'
+        '  Keep the receipts.\n'
+        '- Ask twice.\n'
+        '-\n'
+        '+ Ask once.\n'
+        '+ Log it.\n';
+
+    test('the note is read line by line', () {
+      final edit = trackerRequestEdit(note)!;
+      expect(edit.by, 'claude 1');
+      expect(edit.reason, 'the owner: in the epic');
+      expect(edit.lines.map((line) => line.fate), [
+        TrackerRequestLineFate.kept,
+        TrackerRequestLineFate.kept,
+        TrackerRequestLineFate.gone,
+        TrackerRequestLineFate.came,
+        TrackerRequestLineFate.kept,
+        TrackerRequestLineFate.gone,
+        TrackerRequestLineFate.gone,
+        TrackerRequestLineFate.came,
+        TrackerRequestLineFate.came,
+      ]);
+      expect(edit.lines[2].text, 'Pay by card');
+      expect(edit.lines[1].text, '');
+      expect(edit.lines[6].text, '');
+      expect(trackerRequestEdit('request edited by claude 1'), isNull);
+      expect(trackerRequestEdit('moved into epic 3 by claude 1'), isNull);
+    });
+
+    test('its first line is said in the window\'s words', () {
+      final ru = lookupAppLocalizations(const Locale('ru'));
+      expect(
+        trackerNoted(words, note, epic: false),
+        words.trackerNoteRequestEdited('claude 1', 'the owner: in the epic'),
+      );
+      expect(
+        trackerNoted(ru, note, epic: false),
+        'сессия claude 1 изменила запрос: the owner: in the epic',
+      );
+    });
+
+    test('words that went and came, the rest as it was', () {
+      // What went, a space, then what came in its place.
+      expect(trackerWordDiff('Only in the app.', 'In the app.', 1, 2), [
+        (text: 'Only in', ink: 1),
+        (text: ' ', ink: 0),
+        (text: 'In ', ink: 2),
+        (text: 'the app.', ink: 0),
+      ]);
+      expect(trackerWordDiff('a b', 'a b', 1, 2), [(text: 'a b', ink: 0)]);
+      expect(trackerWordDiff('', 'new', 1, 2), [(text: 'new', ink: 2)]);
+      expect(trackerWordDiff('old.', '', 1, 2), [(text: 'old.', ink: 1)]);
+      // A word kept at the end of a line, the space after it gone.
+      expect(trackerWordDiff('Pay by card', 'Pay by card or cash', 1, 2), [
+        (text: 'Pay by card ', ink: 0),
+        (text: 'or cash', ink: 2),
+      ]);
+      // A lone kept word between two changes goes with them: the trial on
+      // epic 139 drew words in turn, «толькоочередь длянужна».
+      expect(trackerWordDiff('x a y', 'p a q', 1, 2), [
+        (text: 'x a y', ink: 1),
+        (text: ' ', ink: 0),
+        (text: 'p a q', ink: 2),
+      ]);
+      expect(
+        trackerWordDiff(
+          'only for sessions inside, outside',
+          'needed for all',
+          1,
+          2,
+        ).where((part) => part.ink == 0).map((part) => part.text),
+        [' '],
+      );
+    });
+
+    test('words cut off the end keep a space from those kept', () {
+      // «Оплата картойонлайн» (codex review of task 155, finding 4).
+      expect(trackerWordDiff('Оплата картой онлайн', 'Оплата картой', 1, 2), [
+        (text: 'Оплата картой ', ink: 0),
+        (text: 'онлайн', ink: 1),
+      ]);
+    });
+
+    test('lists too long to weigh line by line are not paired', () {
+      // 2.9 s for two lists of 256 lines (codex review of task 155,
+      // finding 10).
+      final gone = [for (var i = 0; i < 200; i++) 'item $i of the list'];
+      final came = [for (var i = 0; i < 200; i++) 'item $i of a list'];
+      expect(trackerLinePairs(gone, came), isEmpty);
+      expect(
+        trackerLinePairs(gone.take(20).toList(), came.take(20).toList()),
+        hasLength(20),
+      );
+    });
+
+    test('a line that came is paired with the one alike that went', () {
+      expect(trackerLinePairs(['Ask twice.'], ['Ask once.', 'Log it.']), [
+        (gone: 0, came: 0),
+      ]);
+      expect(
+        trackerLinePairs(
+          ['Order: scripts, then the window.'],
+          ['Sessions learn of it.', 'Order: scripts first, then the window.'],
+        ),
+        [(gone: 0, came: 1)],
+      );
+      expect(
+        trackerLinePairs(['Something else'], ['Nothing alike here']),
+        isEmpty,
+      );
+    });
+
+    test('the page draws only what changed, struck or in the accent', () {
+      final shown = page(task([said('note', note)]), columns: 80);
+      final text = shown.text;
+      expect(
+        text,
+        contains(
+          words.trackerNoteRequestEdited('claude 1', 'the owner: in the epic'),
+        ),
+      );
+      expect(text, isNot(contains('Refund a card')));
+      expect(text, isNot(contains('Keep the receipts')));
+      String inked(int ink) => [
+        for (final span in shown.frames.single.spans)
+          if (span.ink == ink) text.substring(span.start, span.end),
+      ].join('|');
+      expect(inked(MdInk.strike | MdInk.quiet), 'twice.');
+      expect(inked(came), 'or cash|once.|Log it.');
+      expect(inked(MdInk.quiet), '…');
+      final lines = drawn(shown, columns: 80);
+      expect(lines.any((line) => line.contains('Pay by card or cash')), isTrue);
+    });
+
+    test('what came is in the console\'s green, not the frame\'s colour', () {
+      // The note's frame draws accent in its own colour, the words both
+      // keep too (codex review of task 155, finding 1).
+      expect(trackerInkOf('note') & MdInk.step, isNot(0));
+      final look = mdAnsiLook(MdInk.ansiOf(came));
+      expect(look.foreground, 2);
+      expect(came & MdInk.accent, isNot(0));
+    });
+
+    test('a line whose white space alone changed is drawn twice, whole', () {
+      const indent =
+          'request edited by s: r\n'
+          '-   - A\n'
+          '+     - A\n';
+      final shown = page(task([said('note', indent)]), columns: 80);
+      final text = shown.text;
+      String inked(int ink) => [
+        for (final span in shown.frames.single.spans)
+          if (span.ink == ink) text.substring(span.start, span.end),
+      ].join('|');
+      // A list's mark stays a mark (codex review of task 155, findings 8
+      // and 9).
+      expect(inked(MdInk.strike | MdInk.quiet), r'\- A');
+      expect(inked(came), r'\- A');
+      expect(
+        drawn(shown, columns: 80).where((l) => l.contains('- A')),
+        hasLength(2),
+      );
+    });
+
+    test('a span covers the words as the page writes them, escaped', () {
+      // Codex review of task 155, mutation 5.
+      const marked =
+          'request edited by s: r\n'
+          '- Pay *now* or [later]\n'
+          '+ Pay *soon* or [later]\n';
+      final shown = page(task([said('note', marked)]), columns: 80);
+      final text = shown.text;
+      String inked(int ink) => [
+        for (final span in shown.frames.single.spans)
+          if (span.ink == ink) text.substring(span.start, span.end),
+      ].join('|');
+      expect(inked(MdInk.strike | MdInk.quiet), r'\*now\*');
+      expect(inked(came), r'\*soon\* ');
+    });
+
+    test('a rule that came reads as its dashes', () {
+      const rule =
+          'request edited by s: r\n'
+          '- Alpha\n'
+          '+ ---\n';
+      final lines = drawn(
+        page(task([said('note', rule)]), columns: 80),
+        columns: 80,
+      );
+      expect(lines.any((line) => line.trim() == '---'), isTrue);
+    });
+  });
+
+  // Task 163: an entry's time with its offset is its moment; said in this
+  // Mac's hours when its offset is this Mac's then, and in its writer's
+  // hours with the offset after them when not. One without, from before,
+  // is local as it was.
+  test("an entry's time says its offset only when it is another zone's", () {
+    initializeDateFormatting();
+    final moment = DateTime.utc(2026, 11, 19, 10, 52);
+    final local = moment.toLocal();
+    String two(int value) => value.toString().padLeft(2, '0');
+    String offset(Duration of) {
+      final minutes = of.inMinutes.abs();
+      return '${of.isNegative ? '-' : '+'}${two(minutes ~/ 60)}:${two(minutes % 60)}';
+    }
+
+    String wall(DateTime at) =>
+        '${at.year}-${two(at.month)}-${two(at.day)} ${two(at.hour)}:${two(at.minute)}';
+    final here = '${wall(local)} ${offset(local.timeZoneOffset)}';
+    final away = local.timeZoneOffset + const Duration(hours: 3);
+    final there = '${wall(moment.add(away))} ${offset(away)}';
+    withClock(Clock.fixed(local.add(const Duration(hours: 1))), () {
+      expect(trackerMomentOf(here), local);
+      expect(trackerMomentOf(there), local);
+      expect(trackerMomentOf(wall(local)), local);
+      final plain = trackerWhen(words, wall(local));
+      expect(trackerWhen(words, here), plain);
+      expect(trackerWhen(words, there), endsWith(' ${offset(away)}'));
+      expect(trackerWhen(words, there), isNot(plain));
+      // In the hours its writer saw, not this Mac's (review of task 163).
+      expect(
+        trackerWhen(words, there),
+        contains(DateFormat.Hm(words.localeName).format(moment.add(away))),
+      );
+    });
+    // Eighteen hours at most either way (review of task 163, finding 9);
+    // `-00:00` is the zero offset, as the helper reads it (finding 8).
+    expect(trackerMomentOf('2026-11-19 10:52 +18:00'), isNotNull);
+    expect(trackerMomentOf('2026-11-19 10:52 -18:00'), isNotNull);
+    expect(trackerMomentOf('2026-11-19 10:52 +18:01'), isNull);
+    expect(trackerMomentOf('2026-11-19 10:52 -18:01'), isNull);
+    expect(trackerMomentOf('2026-11-19 10:52 +19:00'), isNull);
+    expect(trackerMomentOf('2026-11-19 10:52 -00:00'), local);
+    expect(trackerMomentOf('2026-02-30 10:52 +00:00'), isNull);
+  });
+
+  // Task 164: a time with its seconds names its second, and is said as
+  // the same minute without them is: the Conversation keeps the minute.
+  test("an entry's seconds name its moment and stay unsaid", () {
+    initializeDateFormatting();
+    final moment = DateTime.utc(2026, 11, 19, 10, 52, 7);
+    expect(trackerMomentOf('2026-11-19 10:52:07 +00:00'), moment.toLocal());
+    expect(trackerMomentOf('2026-11-19 13:52:07 +03:00'), moment.toLocal());
+    expect(trackerMomentOf('2026-11-19 10:52:60 +00:00'), isNull);
+    expect(trackerMomentOf('2026-11-19 10:52:07'), isNull);
+    withClock(Clock.fixed(moment.add(const Duration(hours: 1))), () {
+      expect(
+        trackerWhen(words, '2026-11-19 13:52:07 +03:00'),
+        trackerWhen(words, '2026-11-19 13:52 +03:00'),
+      );
+      expect(
+        trackerWhen(words, '2026-11-19 10:52:07 +00:00'),
+        trackerWhen(words, '2026-11-19 10:52 +00:00'),
+      );
+    });
+    final reply = trackerSplitQuote(
+      '> 2026-11-19 10:52:07 +00:00 · owner\n> да\n\nответ',
+    );
+    expect(reply.quote?.at, '2026-11-19 10:52:07 +00:00');
+    expect(reply.rest, 'ответ');
+  });
+
+  // Review of task 163, finding 6: an hour of the writer's this Mac's
+  // clocks skipped in spring is said as the writer wrote it. Seen red only
+  // where this Mac's zone skips it, America/New_York on March 8, 2026:
+  // `check.sh` runs in UTC.
+  test("the writer's hours are said as written in the hour this Mac skips", () {
+    initializeDateFormatting();
+    withClock(Clock.fixed(DateTime.utc(2026, 3, 8, 12)), () {
+      expect(trackerWhen(words, '2026-03-08 02:30 +09:00'), contains('02:30'));
+    });
+  });
+
+  test('a reply quotes an entry whose time has its offset', () {
+    final shown = page(
+      task([
+        TrackerEntry(
+          at: '2026-11-19 15:10 +05:00',
+          author: 'claude abc',
+          text: 'done',
+        ),
+        said('owner', '> 2026-11-19 15:10 +05:00 · claude abc\n> done\n\nyes'),
+      ]),
+    );
+    expect(shown.entries[1].quoted, 0);
+    expect(shown.entries[1].quote, isNotNull);
+  });
+
+  // Review of task 163, finding 11: of two entries of one author in a
+  // minute, a reply goes with the one whose words it quotes.
+  test('a reply goes with the entry of the minute it quotes', () {
+    final shown = page(
+      task([
+        TrackerEntry(
+          at: '2026-11-19 15:10 +05:00',
+          author: 'claude abc',
+          text: 'First',
+        ),
+        TrackerEntry(
+          at: '2026-11-19 15:10 +05:00',
+          author: 'claude abc',
+          text: 'Second',
+        ),
+        said('owner', '> 2026-11-19 15:10 +05:00 · claude abc\n> First\n\nyes'),
+        said('owner', '> 2026-11-19 15:10 +05:00 · claude abc\n> Second\n\nno'),
+      ]),
+    );
+    expect(shown.entries[2].quoted, 0);
+    expect(shown.entries[3].quoted, 1);
+  });
+}

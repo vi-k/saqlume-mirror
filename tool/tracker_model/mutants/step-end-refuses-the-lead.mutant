@@ -1,0 +1,6 @@
+# The desk's write of set_stage takes the holder only: the epic's lead, let through at the
+# read, is refused at the write. Backlog, the stages model's seven rules.
+in: SetStageEnd
+property: RightStepTaken
+-          IF holder[r.item] = r.expecting /\ MayMove(s, r.item) /\ StageOK(s, r.item, r.to)
++          IF holder[r.item] = r.expecting /\ holder[r.item] = s /\ StageOK(s, r.item, r.to)

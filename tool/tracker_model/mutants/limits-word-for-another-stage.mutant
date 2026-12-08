@@ -1,0 +1,6 @@
+# The owner's word for another stage lets a round of the stage whose time
+# ran out begin. Task 72, the codex review, round 2.
+in: Step
+property: SpentNeedsWordForLimited
+-            timeOut == o0 \in {"none", "stuck"} /\ k = Limited /\ s0
++            timeOut == ~resume /\ o0 \in {"none", "stuck"} /\ k = Limited /\ s0

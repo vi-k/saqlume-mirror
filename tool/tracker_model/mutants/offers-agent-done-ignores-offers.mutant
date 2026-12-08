@@ -1,0 +1,5 @@
+# A session's set_task done closes a task with an offer waiting for the owner. Task 167.
+in: AgentDone
+property: ClosedHoldsNoOpenOffer
+-     /\ NoOpenOffers(t)
++     /\ TRUE

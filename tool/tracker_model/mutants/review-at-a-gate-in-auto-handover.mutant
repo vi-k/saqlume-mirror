@@ -1,0 +1,6 @@
+# Set_task review is let through at an intermediate gate in auto; without AutoNoMiddleWait the hand-over property catches it. Review: o9.
+in: ReviewOK
+property: HandOverWhereGatesHold
+without: AutoNoMiddleWait
+-             \/ stage[i] \in GatesOf(i) /\ ModeOf(i) = "interactive"
++             \/ stage[i] \in GatesOf(i)

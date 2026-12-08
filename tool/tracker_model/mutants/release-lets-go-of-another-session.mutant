@@ -1,0 +1,5 @@
+# The release of the epic lets go of its task held by another session too. Review: round 3.
+in: Release
+property: ReleaseLetsGoOfTheTask
+-                             IF i = E \/ (i = T /\ holder[T] = h) THEN None ELSE holder[i]]
++                             IF i = E \/ i = T THEN None ELSE holder[i]]

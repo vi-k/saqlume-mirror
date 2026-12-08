@@ -1,0 +1,6 @@
+# A mode change decides by the mode before it; without AutoNoMiddleWait Mode's own rule in seenOver catches it. Review: m17.
+in: Mode
+property: StaleClickWritesNothing
+without: AutoNoMiddleWait
+-         passes == /\ m = "auto" /\ status[t] = "review"
++         passes == /\ mode[x] = "auto" /\ status[t] = "review"

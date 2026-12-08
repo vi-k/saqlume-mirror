@@ -1,0 +1,1 @@
+{"protocol_version":1,"request_id":"req-51","type":"check_device_command","payload":{"vendor":"claude","session_id":"0b6c1f0e-3a7d-4f5e-9a2b-8c1d2e3f4a5b","touches":[{"what":"adb install","device":"192.168.1.5:5555","package_only":true,"app":"com.example.app"},{"what":"adb shell","device":null,"package_only":false,"app":null}]}}

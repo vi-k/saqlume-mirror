@@ -1,0 +1,6 @@
+# Anew keeps the rounds counted: the round it allows is refused. Task 72.
+in: AnewPress
+property: AllowedRoundTaken
+without: RoundsWithinLimit
+-     /\ rounds' = IF overStage = Limited THEN Anew(over) ELSE rounds
++     /\ rounds' = rounds

@@ -1,0 +1,6 @@
+# The desk reads a step off a stage the task's type took out as a step forward from
+# before the first stage: from a wait the session cannot choose its next stage.
+in: StageOK
+property: RightCallsGoThrough
+-     /\ IF ~Off(i) /\ Idx(i, k) > Idx(i, stage[i])
++     /\ IF Idx(i, k) > Idx(i, stage[i])

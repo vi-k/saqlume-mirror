@@ -1,0 +1,609 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../app/formatting.dart' show formatDuration;
+import '../console/console_font.dart';
+import '../l10n/app_localizations.dart';
+import '../panel/block_menu.dart' show panelMenuItemStyle, panelMenuStyle;
+import '../panel/blocks/agents_block.dart' show markCalling;
+import 'tracker_feed.dart' show TrackerActionWord;
+import 'tracker_grid.dart';
+import 'tracker_model.dart';
+
+// The owner's word on a stage: which of «Accept», «Accept stage» and
+// «Return ▾» an item offers, one rule for its card on the panel and its
+// tab, and the buttons that say them. See «Окно» of
+// `docs/records/2026-11-30-tracker-stages-design.md`.
+
+/// What the owner can press on [TrackerStageActions.number] now: [accept]
+/// at the last stage of a task, [acceptStage] at any other, and a return
+/// to each stage of [returnTo]. A press carries [stage] and [since], read
+/// off the very row the buttons are drawn from: the helper refuses one
+/// the item has moved on from (`tracker_stage_stale`). A task the owner
+/// accepted on its last stage already ([acceptedLast]) offers no
+/// «Accept» again while its holder lives: it waits for it to close it.
+///
+/// A release at its gate before publishing ([publishes]) is accepted with
+/// its [composition], the tasks the owner sees; while the window does not
+/// know them, or a task of it is not done ([unfinished]), «Accept stage»
+/// is held back ([heldBack]), and the unfinished are offered to be moved
+/// to the next release instead ([moves]).
+final class TrackerStageActions {
+  const TrackerStageActions({
+    required this.number,
+    this.accept = false,
+    this.acceptStage = false,
+    this.acceptedLast = false,
+    this.returnTo = const [],
+    this.stage,
+    this.since,
+    this.names = const {},
+    this.publishes = false,
+    this.heldBack = false,
+    this.composition,
+    this.unfinished = const [],
+    this.over,
+    this.stop = false,
+    this.moreTimeOnly = false,
+    this.round = 0,
+    this.rounds,
+    this.worked = Duration.zero,
+    this.limit,
+  });
+
+  /// Nothing to press.
+  static const none = TrackerStageActions(number: 0);
+
+  final int number;
+  final bool accept;
+  final bool acceptStage;
+
+  /// The owner accepted the task on its last stage in this wait, and the
+  /// session that heard it lives: it closes the task now.
+  final bool acceptedLast;
+
+  /// The keys of the stages the owner can return the item to, in the
+  /// order of its cycle.
+  final List<String> returnTo;
+
+  /// The key of the stage the item waits at: a task's stage, an epic's
+  /// gate.
+  final String? stage;
+
+  /// The wait the item is in ([TrackerItem.waitSince]).
+  final int? since;
+
+  /// The names of the stages of the item's cycle, by their keys.
+  final Map<String, String> names;
+
+  /// Whether the item is a release at its gate before its last stage, where
+  /// the owner accepts its composition and lets it be published.
+  final bool publishes;
+
+  /// Whether «Accept stage» of a release that [publishes] is held back: its
+  /// composition is not known yet, or a task of it is not done.
+  final bool heldBack;
+
+  /// The numbers of the tasks of a release that [publishes], as the owner
+  /// sees them: «Accept stage» sends them. None while the window does not
+  /// know them, and for any other item.
+  final List<int>? composition;
+
+  /// The live tasks of a release that [publishes] that are not done, by
+  /// number: they hold it, and the owner may move them to the next.
+  final List<int> unfinished;
+
+  /// Why the task stopped at a limit of [stage] (task 72); none when it
+  /// did not. Then «Continue» is offered instead of «Accept stage»: «One
+  /// more round» and «Anew», or for a call of the session one «Continue».
+  final TrackerOverReason? over;
+
+  /// Whether «Stop» is offered: the time ran out and the session works on.
+  final bool stop;
+
+  /// Whether «One more round» only adds time: the stage has no limit of
+  /// rounds, or it stopped for time.
+  final bool moreTimeOnly;
+
+  /// The round of [stage] the task is in, the rounds allowed with what the
+  /// owner added, its work and its time allowed: what the line over the
+  /// buttons says.
+  final int round;
+  final int? rounds;
+  final Duration worked;
+  final Duration? limit;
+
+  bool get isEmpty =>
+      !accept &&
+      !acceptStage &&
+      returnTo.isEmpty &&
+      unfinished.isEmpty &&
+      over == null;
+
+  /// The owner's answer [action] to the stop; none when the task did not
+  /// stop.
+  TrackerChange? limitPress(TrackerLimitAction action) =>
+      switch ((over, stage, since)) {
+        (_?, final stage?, final since?) => TrackerStageLimitPress(
+          number: number,
+          stage: stage,
+          since: since,
+          action: action,
+        ),
+        _ => null,
+      };
+
+  /// The name of the stage [key] in the cycle, or the key itself.
+  String nameOf(String key) => names[key] ?? key;
+
+  /// The press of «Accept» or «Accept stage»; none when neither is offered.
+  TrackerChange? get accepted => switch ((stage, since)) {
+    (final stage?, final since?) when accept || acceptStage =>
+      TrackerAcceptStage(
+        number: number,
+        stage: stage,
+        since: since,
+        composition: composition,
+      ),
+    _ => null,
+  };
+
+  /// The press of «Move the unfinished to the next»: each of [unfinished]
+  /// to the next release, in number order, made one after another.
+  List<TrackerChange> get moves => [
+    for (final task in unfinished)
+      TrackerMoveToRelease(number: task, release: 'next'),
+  ];
+
+  /// The press of «Return ▾» to [key], with [text], the owner's words,
+  /// first in the feed when there are any.
+  TrackerChange returned(String key, {String? text}) => TrackerReturnToStage(
+    number: number,
+    stage: key,
+    text: switch (text?.trim()) {
+      final said? when said.isNotEmpty => said,
+      _ => null,
+    },
+  );
+}
+
+/// The key of the stage [item] stands at, as [trackerStageKey] reads it.
+String? trackerStageOf(TrackerItem item) => trackerStageKey(item.stage);
+
+/// What the owner can press on [item] as [ref] says its workflow. Nothing
+/// while it does not wait for the owner — a task not on review, an epic at
+/// no gate or closed — nor for an item the helper cannot write, one from
+/// before the stages, or a helper from before them ([ref] null). An item
+/// at a stage its cycle no longer has offers a return to any stage of the
+/// cycle; a task there is also accepted as at a gate before its last stage,
+/// as the helper takes it (its type may have left the stage out since it
+/// handed it over, task 104), an epic or a release is not. One with no wait
+/// number cannot be accepted, nor can a task
+/// accepted on its last stage already ([TrackerItem.accepted]) while the
+/// session that heard it lives ([heardLive], [trackerHeardLive]). With it
+/// gone, «Accept» is offered again: the helper tells the live holder or
+/// the epic's live lead, who then heard it, or closes the task.
+///
+/// A release waits at a gate as an epic does. At its gate before the last
+/// stage its «Accept stage» carries [composition], the tasks the owner sees
+/// ([trackerReleaseComposition]); with none known, or with [unfinished]
+/// tasks ([trackerReleaseUnfinished]), it is held back, and the unfinished
+/// are offered to be moved instead. With releases off a release offers
+/// nothing: the helper refuses every change of it.
+TrackerStageActions trackerStageActions(
+  TrackerItem item,
+  TrackerWorkflowRef? ref, {
+  bool heardLive = true,
+  List<int>? composition,
+  List<int> unfinished = const [],
+}) {
+  if (ref == null || item.duplicate || item.headerBroken) {
+    return TrackerStageActions.none;
+  }
+  if (item.isRelease && !ref.releasesOn) return TrackerStageActions.none;
+  final cycle = ref.cycleOf(item);
+  if (cycle == null || cycle.isEmpty) return TrackerStageActions.none;
+  if (!item.isEpic && !item.isRelease && item.stoppedAtLimit) {
+    return _limitActions(item, cycle);
+  }
+  final String? key;
+  if (item.isEpic || item.isRelease) {
+    key = item.closed == null ? trackerStageKey(item.atGate) : null;
+  } else {
+    key = item.status == TrackerStatus.review ? trackerStageOf(item) : null;
+  }
+  if (key == null) return TrackerStageActions.none;
+  final at = cycle.indexWhere((stage) => stage.id == key);
+  final inCycle = at >= 0;
+  final isTask = !item.isEpic && !item.isRelease;
+  final last = isTask && inCycle && at == cycle.length - 1;
+  // A release's gate before its last stage, as the helper's
+  // `TrackerStageRules.publishes` tells it.
+  final publishes =
+      item.isRelease && inCycle && at == cycle.length - 2 && cycle[at].gate;
+  final moving = publishes ? (List.of(unfinished)..sort()) : const <int>[];
+  // The owner's word on the last stage is said: the helper takes a second
+  // «Accept» for a stale one while the session that heard it lives.
+  final acceptedLast =
+      last && heardLive && trackerStageKey(item.accepted) == key;
+  final accepts =
+      (inCycle || isTask) && item.waitSince != null && !acceptedLast;
+  final heldBack =
+      publishes && accepts && (composition == null || moving.isNotEmpty);
+  return TrackerStageActions(
+    number: item.number,
+    accept: accepts && last,
+    acceptStage: accepts && !last && !heldBack,
+    acceptedLast: acceptedLast,
+    returnTo: [
+      for (final stage in inCycle ? cycle.take(at + 1) : cycle) stage.id,
+    ],
+    stage: key,
+    since: item.waitSince,
+    names: {for (final stage in cycle) stage.id: stage.name},
+    publishes: publishes,
+    heldBack: heldBack,
+    composition: publishes ? composition : null,
+    unfinished: moving,
+  );
+}
+
+/// What the owner can press on task [item] stopped at a stage's limit
+/// (task 72): «Stop» while its time ran out and it works on, «Continue»
+/// with «One more round» and «Anew», or one «Continue» for a call of its
+/// session; «Return ▾» to the stage it stands on or one before it.
+TrackerStageActions _limitActions(
+  TrackerItem item,
+  List<TrackerStageMark> cycle,
+) {
+  final limits = item.limits!;
+  final over = limits.over!;
+  final mark = cycle.where((stage) => stage.id == limits.stage).firstOrNull;
+  final current = trackerStageOf(item);
+  final at = current == null
+      ? -1
+      : cycle.indexWhere((stage) => stage.id == current);
+  final limit = mark?.limit;
+  return TrackerStageActions(
+    number: item.number,
+    returnTo: [
+      for (final stage in at >= 0 ? cycle.take(at + 1) : cycle) stage.id,
+    ],
+    stage: limits.stage,
+    since: item.waitSince,
+    names: {for (final stage in cycle) stage.id: stage.name},
+    over: over,
+    stop:
+        over == TrackerOverReason.time && item.status == TrackerStatus.working,
+    moreTimeOnly: over == TrackerOverReason.time || mark?.rounds == null,
+    round: limits.round,
+    rounds: switch (mark?.rounds) {
+      final rounds? => rounds + limits.extraRounds,
+      null => null,
+    },
+    worked: limits.worked,
+    limit: limit == null ? null : limit + limits.extraTime,
+  );
+}
+
+/// The line over the buttons of a task stopped at a stage's limit (task
+/// 72): its rounds used, its time run out, or its session calling; none
+/// when it did not stop.
+String? trackerLimitLine(AppLocalizations words, TrackerStageActions actions) {
+  final stage = actions.stage;
+  if (stage == null) return null;
+  final name = actions.nameOf(stage);
+  return switch (actions.over) {
+    TrackerOverReason.rounds => words.trackerLimitRoundsLine(
+      name,
+      actions.round,
+      actions.rounds ?? actions.round,
+    ),
+    TrackerOverReason.time => words.trackerLimitTimeLine(
+      name,
+      formatDuration(words, actions.worked),
+      formatDuration(words, actions.limit ?? actions.worked),
+    ),
+    TrackerOverReason.stuck => words.trackerLimitStuckLine(name),
+    null => null,
+  };
+}
+
+/// Whether [item] is a task the owner accepted on its last stage while the
+/// session that heard it lives ([TrackerStageActions.acceptedLast]): it
+/// waits for that session to close it, not for the owner, and its pill
+/// says «accepted».
+bool trackerAcceptedLast(
+  TrackerItem item,
+  TrackerWorkflowRef? ref, {
+  bool heardLive = true,
+}) =>
+    item.status == TrackerStatus.review &&
+    item.accepted != null &&
+    trackerStageActions(item, ref, heardLive: heardLive).acceptedLast;
+
+/// One task of a release's composition as the owner sees it on its card.
+typedef TrackerReleaseTask = ({int number, String title});
+
+/// The composition of release [release] of [list], by number: its live
+/// tasks and those the archive's rows ([archive]) put in it, a live one
+/// winning over its archived row, as the helper's desk counts them
+/// (`releaseTasks`). None while the archive is not read whole at the
+/// version [list] names: the window does not know every task of it then.
+/// A list that names no archive has none, and its live tasks are all.
+List<TrackerReleaseTask>? trackerReleaseComposition(
+  TrackerList list,
+  int release,
+  TrackerArchiveRows? archive,
+) {
+  final version = list.archiveVersion;
+  final List<TrackerArchiveRow> archived;
+  if (version == null) {
+    if ((list.archivedReleaseCounts[release] ?? 0) > 0) return null;
+    archived = const [];
+  } else {
+    if (archive == null || archive.version != version || !archive.complete) {
+      return null;
+    }
+    archived = archive.rows;
+  }
+  final tasks = <int, String>{
+    for (final row in archived)
+      if (!row.isEpic && !row.isRelease && row.release == release)
+        row.number: row.title,
+    for (final task in list.tasksOfRelease(release)) task.number: task.title,
+  };
+  return [
+    for (final number in tasks.keys.toList()..sort())
+      (number: number, title: tasks[number]!),
+  ];
+}
+
+/// The live tasks of release [release] of [list] that are not done, by
+/// number: the archived ones are all done.
+List<int> trackerReleaseUnfinished(TrackerList list, int release) => [
+  for (final task in list.tasksOfRelease(release))
+    if (task.status != TrackerStatus.done) task.number,
+]..sort();
+
+/// The name of the stage [item] stands at, as [ref] names it; its key when
+/// the cycle has no such stage or the helper says no workflow; none before
+/// the first.
+String? trackerStageName(TrackerItem item, TrackerWorkflowRef? ref) {
+  final key = trackerStageOf(item);
+  if (key == null) return null;
+  return trackerStageNameOf(key, ref?.cycleOf(item));
+}
+
+/// The name of the stage [key] in [cycle], or the key itself.
+String trackerStageNameOf(String key, List<TrackerStageMark>? cycle) =>
+    cycle?.where((stage) => stage.id == key).firstOrNull?.name ?? key;
+
+/// Whether [item] stands at a stage its cycle no longer has.
+bool trackerStageGone(TrackerItem item, TrackerWorkflowRef? ref) {
+  final key = trackerStageOf(item);
+  final cycle = ref?.cycleOf(item);
+  return key != null && cycle != null && !cycle.any((stage) => stage.id == key);
+}
+
+/// Whether closing [item] closes a task of the stages off its last stage,
+/// which the owner is asked about first: at any other, or at one the cycle
+/// no longer has. Not an epic or a release, not a task from before the
+/// stages, not one with no stage yet.
+bool trackerClosesOffLast(TrackerItem item, TrackerWorkflowRef? ref) {
+  if (item.isEpic || item.isRelease) return false;
+  final key = trackerStageOf(item);
+  final cycle = ref?.cycleOf(item);
+  if (key == null || cycle == null || cycle.isEmpty) return false;
+  return cycle.last.id != key;
+}
+
+/// The buttons of [actions]: «Accept» or «Accept stage», and «Return ▾»
+/// with a menu of the stages. [keyPrefix] starts their keys,
+/// `<keyPrefix>-stage-accept`, `-accept-stage`, `-return`. On a card they
+/// are the panel's small buttons; [onGrid], in a task's tab, the
+/// console's words ([TrackerActionWord]). [menu] is the return menu's
+/// controller, for one who must know whether it is open; none, its own.
+/// [onReturn] makes the return to a stage itself, with what it adds;
+/// none, [onChange] is given the bare return. A release with unfinished
+/// tasks ([TrackerStageActions.unfinished]) offers «Move the unfinished to
+/// the next» (`<keyPrefix>-release-move`), which hands [onMoves] every move
+/// at once, to be made one after another; without [onMoves], no such
+/// button.
+///
+/// A task stopped at a stage's limit (task 72) offers «Stop»
+/// (`<keyPrefix>-stage-stop`) and «Continue ▾» (`-stage-continue`, its
+/// items `-stage-continue-more` and `-stage-continue-anew`) instead of
+/// «Accept stage», or one «Continue» for a call of its session, under the
+/// line that says why it stopped (`-stage-limit-line`).
+class TrackerStageButtons extends StatefulWidget {
+  const TrackerStageButtons({
+    super.key,
+    required this.actions,
+    required this.onChange,
+    required this.keyPrefix,
+    this.menu,
+    this.onGrid = false,
+    this.onReturn,
+    this.onMoves,
+  });
+
+  final TrackerStageActions actions;
+  final void Function(TrackerChange change) onChange;
+  final void Function(String key)? onReturn;
+  final void Function(List<TrackerChange> changes)? onMoves;
+  final String keyPrefix;
+  final MenuController? menu;
+  final bool onGrid;
+
+  @override
+  State<TrackerStageButtons> createState() => _TrackerStageButtonsState();
+}
+
+class _TrackerStageButtonsState extends State<TrackerStageButtons> {
+  MenuController? _ownMenu;
+  final _continueMenu = MenuController();
+
+  MenuController get _menu => widget.menu ?? (_ownMenu ??= MenuController());
+
+  void _answer(TrackerLimitAction action) {
+    final press = widget.actions.limitPress(action);
+    if (press != null) widget.onChange(press);
+  }
+
+  Widget _button(String key, String label, VoidCallback onPressed) {
+    if (widget.onGrid) {
+      return TrackerActionWord(
+        key: ValueKey(key),
+        word: label,
+        onPressed: onPressed,
+      );
+    }
+    final theme = Theme.of(context);
+    return TextButton(
+      key: ValueKey(key),
+      style: TextButton.styleFrom(
+        minimumSize: Size.zero,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.compact,
+        side: BorderSide(color: theme.colorScheme.outlineVariant),
+      ),
+      onPressed: onPressed,
+      child: Text(label, style: theme.textTheme.bodySmall),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final actions = widget.actions;
+    if (actions.isEmpty) return const SizedBox.shrink();
+    final words = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final prefix = widget.keyPrefix;
+    final accepted = actions.accepted;
+    final onMoves = widget.onMoves;
+    final buttons = <Widget>[
+      if (actions.unfinished.isNotEmpty && onMoves != null)
+        _button(
+          '$prefix-release-move',
+          words.trackerReleaseMoveUnfinished,
+          () => onMoves(actions.moves),
+        ),
+      if (accepted != null)
+        _button(
+          actions.accept
+              ? '$prefix-stage-accept'
+              : '$prefix-stage-accept-stage',
+          actions.accept
+              ? words.trackerStageAccept
+              : words.trackerStageAcceptStage,
+          () => widget.onChange(accepted),
+        ),
+      if (actions.stop)
+        _button(
+          '$prefix-stage-stop',
+          words.trackerLimitStop,
+          () => _answer(TrackerLimitAction.stop),
+        ),
+      if (actions.over == TrackerOverReason.stuck)
+        _button(
+          '$prefix-stage-continue',
+          words.trackerLimitGoOn,
+          () => _answer(TrackerLimitAction.oneMore),
+        )
+      else if (actions.over != null)
+        MenuAnchor(
+          controller: _continueMenu,
+          style: panelMenuStyle(theme),
+          menuChildren: [
+            MenuItemButton(
+              key: ValueKey('$prefix-stage-continue-more'),
+              style: panelMenuItemStyle(theme),
+              onPressed: () => _answer(TrackerLimitAction.oneMore),
+              child: Text(
+                actions.moreTimeOnly
+                    ? words.trackerLimitMoreTime
+                    : words.trackerLimitOneMore,
+              ),
+            ),
+            MenuItemButton(
+              key: ValueKey('$prefix-stage-continue-anew'),
+              style: panelMenuItemStyle(theme),
+              onPressed: () => _answer(TrackerLimitAction.anew),
+              child: Text(words.trackerLimitAnew),
+            ),
+          ],
+          builder: (context, menu, _) => _button(
+            '$prefix-stage-continue',
+            words.trackerLimitContinue,
+            () => menu.isOpen ? menu.close() : menu.open(),
+          ),
+        ),
+      if (actions.returnTo.isNotEmpty)
+        MenuAnchor(
+          controller: _menu,
+          style: panelMenuStyle(theme),
+          menuChildren: [
+            for (final key in actions.returnTo)
+              MenuItemButton(
+                key: ValueKey('$prefix-stage-return-$key'),
+                style: panelMenuItemStyle(theme),
+                onPressed: () => switch (widget.onReturn) {
+                  final onReturn? => onReturn(key),
+                  null => widget.onChange(actions.returned(key)),
+                },
+                child: Text(actions.nameOf(key)),
+              ),
+          ],
+          builder: (context, menu, _) => _button(
+            '$prefix-stage-return',
+            words.trackerStageReturn,
+            () => menu.isOpen ? menu.close() : menu.open(),
+          ),
+        ),
+    ];
+    final line = trackerLimitLine(words, actions);
+    final Widget row;
+    final TextStyle? lineStyle;
+    if (widget.onGrid) {
+      // Words on the console's grid, a blank cell between them.
+      final grid = TrackerGrid.of(ConsoleFont.of(context));
+      lineStyle = grid.text;
+      row = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final (index, button) in buttons.indexed) ...[
+            if (index > 0) const _GridGap(),
+            button,
+          ],
+        ],
+      );
+    } else {
+      lineStyle = theme.textTheme.bodySmall;
+      row = Wrap(spacing: 4, runSpacing: 4, children: buttons);
+    }
+    if (line == null) return row;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          line,
+          key: ValueKey('$prefix-stage-limit-line'),
+          style: lineStyle?.copyWith(color: markCalling(theme.brightness)),
+        ),
+        SizedBox(height: widget.onGrid ? 0 : 4),
+        row,
+      ],
+    );
+  }
+}
+
+/// A blank cell of the console's grid between two words.
+class _GridGap extends StatelessWidget {
+  const _GridGap();
+
+  @override
+  Widget build(BuildContext context) =>
+      SizedBox(width: TrackerGrid.of(ConsoleFont.of(context)).across(1));
+}

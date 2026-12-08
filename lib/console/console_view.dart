@@ -1,0 +1,1013 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:xterm2/xterm.dart';
+
+import '../core/model/agent_session.dart';
+import '../core/native/native_control.dart';
+import '../l10n/app_localizations.dart';
+import '../launch/new_session_rules.dart' show absoluteFolder;
+import '../markdown/md_grid_view.dart' show MdGridChosen;
+import '../todo/todo_book.dart';
+import '../window/edit_menu.dart';
+import 'agent_frame.dart';
+import 'bottom_memory.dart';
+import 'chosen_ways.dart';
+import 'console_conductor.dart';
+import 'console_file_drop.dart';
+import 'console_file_menu.dart';
+import 'console_font.dart';
+import 'console_keys.dart';
+import 'console_link.dart';
+import 'console_metrics.dart';
+import 'console_palette.dart';
+import 'console_session.dart';
+import 'console_table_cells.dart';
+import 'conversation_prompt.dart' show ConversationPromptChose;
+import 'history_slot.dart';
+import 'pasted_paths.dart';
+import 'picker_card.dart' show PickerCard;
+import 'project_history.dart';
+import 'session_words.dart' show WordsLetGoOnDrag, WordsSelection;
+
+/// One console in the centre: xterm2's view of its terminal, or the line in
+/// its place when its viewer left by itself or never started. A launch that
+/// failed keeps its terminal, with a line under it.
+///
+/// The theme is the app's, one constant per brightness: TerminalView tells
+/// a program that asked (`?2031h`) of a change of theme by itself, and only
+/// when the theme is another object. A console hidden while the brightness
+/// changed hears of it when Claude Code asks again, which it does with every
+/// focus it is given.
+///
+/// Round a console with a job stands its [AgentFrame]: the project's
+/// terminal under it.
+final class ConsoleView extends StatefulWidget {
+  const ConsoleView({
+    super.key,
+    required this.console,
+    required this.conductor,
+    required this.links,
+    required this.bottoms,
+    this.beside = const [],
+    required this.todo,
+    this.onCloseLaunch,
+    this.session,
+    this.takesKeys = false,
+  });
+
+  final ConsoleSession console;
+
+  /// The agent's row, whose words about its work stand under it
+  /// ([AgentFrame.session]).
+  final AgentSession? session;
+  final ConsoleConductor conductor;
+  final ConsoleLinks links;
+  final BottomMemory bottoms;
+
+  /// The bottoms of the window's other sessions, by the ids [BottomMemory]
+  /// keeps them by: where a drag of this one's strip shows their lines.
+  /// Only those the owner watches and that are not unloaded: «выгруженные
+  /// и неотслеживаемые не учитывай» (the owner, 2026-12-02).
+  final Iterable<String> beside;
+
+  /// The window's task files, one document each: told the console's project,
+  /// and how a task is sent to it.
+  final TodoBook todo;
+
+  /// «Закрыть» under a failed launch: the centre's to say where it goes.
+  final VoidCallback? onCloseLaunch;
+
+  /// Whether the console takes the keys once it is up, whatever had them
+  /// in the window before: the centre's console in place of one that had
+  /// them. Its autofocus alone takes them only where nothing else in the
+  /// window ever had them.
+  final bool takesKeys;
+
+  @override
+  State<ConsoleView> createState() => _ConsoleViewState();
+}
+
+final class _ConsoleViewState extends State<ConsoleView> {
+  late var _keys = _keysOf(widget.console);
+  late var _cells = _cellsOf(widget.console);
+
+  /// The words chosen in the field under the console ([SessionWordsField]):
+  /// Command-C copies them, and a selection here lets them go, as one there
+  /// lets this one go.
+  late final _words = WordsSelection(onChosen: _wordsChosen);
+
+  /// What History's page over the console has chosen ([HistorySlot.chosen]):
+  /// it takes no keys, so Command-C here copies it, and else goes its own
+  /// way. «сейчас беседа забирает на себя фокус. но в реальности он нужен
+  /// только для того, чтобы скопировать текст. можем мы убрать фокус
+  /// с беседы, но при этом оставить возможность выделять и копировать
+  /// текст в беседе и сводке через Cmd+C? если нет выделения в беседе, то
+  /// передавать Cmd+C в консоль?» (the owner, 2026-11-27). Chosen there, the
+  /// console's and the field's let go, as either chosen lets it go.
+  MdGridChosen? _page;
+
+  /// Takes [page] as the page over the console, from the drawer's slot.
+  void _pageIs(MdGridChosen? page) {
+    if (identical(page, _page)) return;
+    _page?.removeListener(_pageChosen);
+    _page = page?..addListener(_pageChosen);
+  }
+
+  void _pageChosen() {
+    _letOwnGo();
+    _words.letGo();
+  }
+
+  void _wordsChosen() {
+    _letOwnGo();
+    _page?.letGo();
+  }
+
+  final _consoleFocus = FocusNode(debugLabel: 'console');
+
+  /// The selection's colour of the theme last drawn, which chosen cells are
+  /// painted in.
+  Color? _selection;
+
+  /// The menu of the right button on a link to a file.
+  final _fileMenu = ConsoleFileMenuController();
+
+  /// The console's folder and its project, read off the disk once per
+  /// folder.
+  (String, String)? _projectOf;
+
+  /// The terminal's own way out to the pty, the one xterm2's keys take.
+  /// Option-Command-R opens the conversation's folder, as in a terminal: the
+  /// owner's word of 2026-10-22, «надо добавить ⌥⌘R и консоли сессии, раз
+  /// кнопка всё равно есть в карточке».
+  ConsoleKeyRouter _keysOf(ConsoleSession console) => ConsoleKeyRouter(
+    kitty: () => console.terminal.kittyKeyboardMode != 0,
+    send: (bytes) => console.terminal.onOutput?.call(bytes),
+    paste: () => unawaited(_paste(console)),
+    reveal: () => unawaited(
+      widget.links.reveal(console.folder ?? console.launch?.folder),
+    ),
+    finds: true,
+    chosen: () => console.controller.selection != null,
+    commandC: (event) => tellCommandC(console.terminal, event),
+    readsCsiU: true,
+  );
+
+  /// Cells of the tables the agent drew, chosen as in the Markdown view
+  /// ([ConsoleTableCells]); a Command-press on a link is the link's.
+  ConsoleTableCells _cellsOf(ConsoleSession console) => ConsoleTableCells(
+    terminal: console.terminal,
+    controller: console.controller,
+    color: () => _selection ?? const Color(0x00000000),
+    isLink: (cell) =>
+        console.terminal.hyperlinkAt(cell) != null ||
+        plainLinkText(
+              widget.links,
+              console.terminal,
+              cell,
+              folder: console.folder,
+            ) !=
+            null,
+    onChoose: () {
+      _words.letGo();
+      _page?.letGo();
+    },
+  );
+
+  /// The field's words chosen: the console's cells and words let go.
+  void _letOwnGo() {
+    widget.console.controller.clearSelection();
+    _cells.letGo();
+  }
+
+  /// The console's words chosen: the field's let go.
+  void _ownChosen() {
+    if (widget.console.controller.selection == null) return;
+    _words.letGo();
+    _page?.letGo();
+  }
+
+  /// Cmd-C, Cmd-Shift-C and Cmd-Option-C on chosen cells copy them, as in
+  /// the Markdown view; with none chosen the keys go their way.
+  KeyEventResult _keyed(FocusNode node, KeyEvent event) {
+    if (_words.copyOn(event) case final copied?) return copied;
+    if (_page?.copyOn(event) case final copied?) return copied;
+    final down = HardwareKeyboard.instance;
+    final ConsoleCopy? how = switch (event.logicalKey) {
+      LogicalKeyboardKey.keyC
+          when event is! KeyUpEvent &&
+              down.isMetaPressed &&
+              !down.isControlPressed =>
+        down.isAltPressed
+            ? ConsoleCopy.markdown
+            : down.isShiftPressed
+            ? ConsoleCopy.words
+            : ConsoleCopy.table,
+      _ => null,
+    };
+    final text = how == null ? null : _cells.copy(how);
+    if (text == null) return _keys.onKeyEvent(node, event);
+    if (event is KeyDownEvent) {
+      unawaited(Clipboard.setData(ClipboardData(text: text)));
+    }
+    return KeyEventResult.handled;
+  }
+
+  /// Command-V: the clipboard's files as Terminal pastes them, their paths
+  /// ([pastedPaths]); else its text as xterm2 pastes it, and Control-V when
+  /// it holds none — a picture, which the agent reads from the clipboard
+  /// itself on that key.
+  Future<void> _paste(ConsoleSession console) async {
+    final files = await const NativeControl().clipboardFiles();
+    final String? text;
+    if (files != null && files.isNotEmpty) {
+      text = pastedPaths(files);
+    } else {
+      try {
+        text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+      } on PlatformException {
+        return;
+      }
+    }
+    if (!mounted || !identical(console, widget.console)) return;
+    if (text == null || text.isEmpty) {
+      // As the key itself would go: under kitty's protocol too.
+      console.terminal
+        ..keyInput(TerminalKey.keyV, ctrl: true)
+        ..keyInput(
+          TerminalKey.keyV,
+          ctrl: true,
+          type: TerminalKeyEventType.release,
+        );
+      return;
+    }
+    console.terminal.paste(text);
+    console.controller.clearSelection();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.console.addListener(_showProject);
+    widget.console.controller.addListener(_ownChosen);
+    // The book's listeners are told after the frame, not while it is built.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _showProject());
+    if (widget.takesKeys) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _consoleFocus.hasFocus) return;
+        if (PickerCard.holdsKeys()) return;
+        _consoleFocus.requestFocus();
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(ConsoleView old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.console, widget.console)) {
+      _keys = _keysOf(widget.console);
+      _cells.dispose();
+      _cells = _cellsOf(widget.console);
+      old.console.removeListener(_showProject);
+      widget.console.addListener(_showProject);
+      old.console.controller.removeListener(_ownChosen);
+      widget.console.controller.addListener(_ownChosen);
+      _projectOf = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _showProject());
+    } else if (old.session?.cwd != widget.session?.cwd) {
+      // The row came, or moved: its folder stands in for one not heard yet.
+      WidgetsBinding.instance.addPostFrameCallback((_) => _showProject());
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_offeredFor case final was?) {
+      chosenWays.withdrawPrompt(was, _prompt);
+    }
+    widget.console.removeListener(_showProject);
+    widget.console.controller.removeListener(_ownChosen);
+    _pageIs(null);
+    _cells.dispose();
+    _consoleFocus.dispose();
+    super.dispose();
+  }
+
+  /// The project of the console's folder; null while the folder is not
+  /// known yet. Until the console hears its folder, its session's row's:
+  /// a console opened the first time has none for seconds, and the tracker's
+  /// blocks stood empty meanwhile. «при первом нажатии на задачу в блоке "В
+  /// работе" блок пустеет… через несколько секунд появляются другие задачи»
+  /// (the owner, task 125).
+  String? _project() {
+    final folder =
+        widget.console.folder ??
+        widget.console.launch?.folder ??
+        absoluteFolder(widget.session?.cwd, home: widget.links.home);
+    if (folder == null) return null;
+    if (_projectOf case (final known, final project) when known == folder) {
+      return project;
+    }
+    final project = projectOf(folder);
+    _projectOf = (folder, project);
+    return project;
+  }
+
+  /// Tells the book which project's console is shown, and where its tasks
+  /// go: none until the console has a job and its project is known, as for
+  /// a launch.
+  void _showProject() {
+    if (!mounted) return;
+    final console = widget.console;
+    final project = console.job == null ? null : _project();
+    widget.todo.showProject(
+      project,
+      folder: console.folder ?? console.launch?.folder,
+      job: console.job,
+      send: _sendTask,
+    );
+  }
+
+  /// A task from the To Do tab, pasted into the console and
+  /// sent ([TodoRows.onSend]), or with [send] false only put into its prompt
+  /// after the ones put there before, as the session's suggestions gather.
+  /// Always taken: the console types it once its agent is quiet, or says
+  /// it never did ([onDropped]).
+  bool _sendTask(
+    String text, {
+    required bool send,
+    void Function()? onDropped,
+  }) {
+    widget.console.type(text, send: send, after: !send, onDropped: onDropped);
+    if (!send) _consoleFocus.requestFocus();
+    return true;
+  }
+
+  /// The session whose prompts History's own field hands this console
+  /// ([chosenWays]).
+  String? _offeredFor;
+
+  void _offer() {
+    final id = widget.session?.id;
+    if (id == _offeredFor) return;
+    if (_offeredFor case final was?) {
+      chosenWays.withdrawPrompt(was, _prompt);
+    }
+    _offeredFor = id;
+    if (id != null) chosenWays.offerPrompt(id, _prompt);
+  }
+
+  /// A prompt written in History's own field over the whole console, sent
+  /// as the owner's: typed once the agent is quiet, as a task from To Do
+  /// is ([ConsoleSession.type]), [onDropped] told if it never is. Not while
+  /// another text waits, whose place it would take. The keys stay in the
+  /// field.
+  bool _prompt(String text, {required void Function() onDropped}) {
+    final console = widget.console;
+    if (console.typingWaits) return false;
+    console.type(text, send: true, onDropped: onDropped);
+    return true;
+  }
+
+  /// One of the session's suggestions on the strip, sent as a task from To
+  /// Do is, or with [send] false put into its prompt for the owner to
+  /// finish, «чтобы дописал» (2026-11-12). The keys go to the console
+  /// either way. Ways pressed before the console took the one before join
+  /// it ([ConsoleSession.type]'s `after`): the owner gathers a few into one
+  /// message.
+  void _suggest(String text, {required bool send}) {
+    if (widget.session case final session?) {
+      chosenWays.choose(session.id, text, list: session.summary?.suggestionsAt);
+    }
+    widget.console.type(text, send: send, after: true);
+    _consoleFocus.requestFocus();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _offer();
+    // Read, not depended on: the drawer's slot is built anew with each of
+    // its frames, and its page's choice is the drawer's for good.
+    _pageIs(context.getInheritedWidgetOfExactType<HistorySlot>()?.chosen);
+    final theme = consoleTheme(Theme.of(context).brightness);
+    final words = AppLocalizations.of(context)!;
+    final console = widget.console;
+    return ListenableBuilder(
+      listenable: console,
+      builder: (context, _) => _copies(
+        AgentFrame(
+          owner: console,
+          job: console.job,
+          folder: console.folder ?? console.launch?.folder,
+          bottomOf: () => widget.conductor.bottomOf(console),
+          existingBottom: () => widget.conductor.existingBottomOf(console),
+          mainFocus: _consoleFocus,
+          conductor: widget.conductor,
+          links: widget.links,
+          bottoms: widget.bottoms,
+          beside: widget.beside,
+          session: widget.session,
+          words: _words,
+          onSuggestion: _suggest,
+          child: _console(context, theme, words),
+        ),
+      ),
+    );
+  }
+
+  /// Round [frame]: keys out of the console in it — History's own prompt
+  /// over the whole agent — copy with Command-C what the summary or the
+  /// page has chosen, as the console's do ([_keyed]); the prompt's own
+  /// choice lets theirs go ([ConversationPromptChose]).
+  Widget _copies(Widget frame) => NotificationListener<ConversationPromptChose>(
+    onNotification: (_) {
+      _letOwnGo();
+      _words.letGo();
+      _page?.letGo();
+      return true;
+    },
+    child: Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (_, event) =>
+          _words.copyOn(event) ??
+          _page?.copyOn(event) ??
+          KeyEventResult.ignored,
+      child: frame,
+    ),
+  );
+
+  Widget _console(
+    BuildContext context,
+    TerminalTheme theme,
+    AppLocalizations words,
+  ) => switch (widget.console.state) {
+    ConsoleClosed() => _Placeholder(
+      theme: theme,
+      says: words.consoleClosed,
+      action: words.consoleReconnect,
+      onPressed: _reconnect,
+    ),
+    ConsoleFailed(:final why) => _Placeholder(
+      theme: theme,
+      says: switch (why) {
+        ConsoleFailure.noClaude => words.consoleNoClaude,
+        ConsoleFailure.didNotStart => words.consoleDidNotStart,
+      },
+      action: words.consoleTryAgain,
+      onPressed: _reconnect,
+    ),
+    // The reason is `claude`'s own words, and they stay where it wrote
+    // them: the line under them says only how it ended.
+    final ConsoleLaunchFailed failed => Column(
+      children: [
+        Expanded(child: _terminal(context, theme)),
+        _LaunchBar(
+          theme: theme,
+          says: launchFailureLine(words, failed),
+          again: words.consoleTryAgain,
+          close: words.launchClose,
+          onAgain: _reconnect,
+          onClose: widget.onCloseLaunch,
+        ),
+      ],
+    ),
+    // As a failed launch: why it failed is `claude attach`'s own words,
+    // over the line. «Ещё раз» attaches again, «Закрыть» goes to «Overview»
+    // as an ended viewer does.
+    ConsoleAttachFailed(:final code) => Column(
+      children: [
+        Expanded(child: _terminal(context, theme)),
+        _LaunchBar(
+          theme: theme,
+          says: words.attachFailedCode(code),
+          again: words.consoleTryAgain,
+          close: words.launchClose,
+          onAgain: _reconnect,
+          onClose: () => widget.conductor.dismiss(widget.console),
+        ),
+      ],
+    ),
+    ConsoleStarting() || ConsoleLive() => _terminal(context, theme),
+  };
+
+  Widget _terminal(BuildContext context, TerminalTheme theme) {
+    final console = widget.console;
+    _selection = theme.selection;
+    // Claude Code draws on the alternate screen, which keeps no scrollback:
+    // a scroller would only take room from the columns. Material puts one on
+    // every desktop Scrollable, TerminalView's among them.
+    return ScrollConfiguration(
+      behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+      // «Edit → Paste» pastes as Command-V does: see [MenuPasteIntent].
+      child: Actions(
+        actions: {
+          MenuPasteIntent: CallbackAction<MenuPasteIntent>(
+            onInvoke: (_) => unawaited(_paste(console)),
+          ),
+        },
+        child: _WholeRows(
+          background: theme.background,
+          child: ConsoleFileDrop(
+            folder: () => console.folder,
+            onPaste: (text) {
+              console.terminal.paste(text);
+              _consoleFocus.requestFocus();
+            },
+            child: ConsoleFileMenu(
+              links: widget.links,
+              controller: _fileMenu,
+              child: WordsLetGoOnDrag(
+                selection: _words,
+                alsoLetGo: () => _page?.letGo(),
+                child: TerminalView(
+                  console.terminal,
+                  controller: console.controller,
+                  theme: theme,
+                  textStyle: ConsoleFont.of(context),
+                  focusNode: _consoleFocus,
+                  autofocus: true,
+                  // The text field of the system, as in the probe the owner typed
+                  // Russian into: keys the field does not take go to onKeyEvent.
+                  hardwareKeyboardOnly: false,
+                  onKeyEvent: _keyed,
+                  press: _cells,
+                  onHyperlinkTap: (uri) =>
+                      unawaited(widget.links.open(uri, folder: console.folder)),
+                  onTapUp: (details, cell) => _tapped(
+                    console.terminal,
+                    cell,
+                    folder: console.folder,
+                    position: details.globalPosition,
+                  ),
+                  onContextPress: (cell, position) => _fileMenu.offer(
+                    consoleLinkTextAt(
+                      widget.links,
+                      console.terminal,
+                      cell,
+                      folder: console.folder,
+                    ),
+                    position,
+                    folder: console.folder,
+                    above: consoleTextAbove(console.terminal, cell),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _tapped(
+    Terminal terminal,
+    CellOffset cell, {
+    required String? folder,
+    required Offset position,
+  }) => openPlainLink(
+    widget.links,
+    terminal,
+    cell,
+    folder: folder,
+    menu: _fileMenu,
+    position: position,
+  );
+
+  void _reconnect() => widget.conductor.reconnect(widget.console);
+}
+
+/// The console as high as its whole rows, at the bottom of its room: the
+/// part of a row left over goes over the first line, not between the last
+/// one and the field under the console. «мы можем вычислить высоту консоли
+/// с полным кол-вом строк, чтобы избежать лишнего пробела между последней
+/// строкой и сводкой?» (the owner, 2026-11-09).
+final class _WholeRows extends StatelessWidget {
+  const _WholeRows({required this.background, required this.child});
+
+  final Color background;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+    color: background,
+    child: LayoutBuilder(
+      builder: (context, constraints) {
+        if (!constraints.hasBoundedHeight) return child;
+        final room = constraints.maxHeight;
+        final row = consoleCell(style: ConsoleFont.of(context)).height;
+        final rows = math.max(1, room ~/ row);
+        // A hair over the rows, so that the view's own division does not
+        // come out a row short by rounding.
+        final height = math.min(room, rows * row + 0.01);
+        return Align(
+          alignment: Alignment.bottomCenter,
+          child: SizedBox(height: height, child: child),
+        );
+      },
+    ),
+  );
+}
+
+/// A Command-click on a path in plain text, which xterm2 does not take for
+/// a link: the terminal finds it in the line under the pointer. An OSC 8
+/// link under it went to onHyperlinkTap already. With [menu], a file's
+/// name without its folders is looked for in its project, and several
+/// found are offered at the global [position], those in a folder the lines
+/// above name first ([consoleTextAbove]). A press that opens nothing says
+/// so in the journal.
+void openPlainLink(
+  ConsoleLinks links,
+  Terminal terminal,
+  CellOffset cell, {
+  required String? folder,
+  ConsoleFileMenuController? menu,
+  Offset position = Offset.zero,
+}) {
+  if (!HardwareKeyboard.instance.isMetaPressed) return;
+  if (terminal.hyperlinkAt(cell) != null) return;
+  final text = plainLinkText(links, terminal, cell, folder: folder);
+  if (text == null) {
+    links.journal('cmd-click: no link');
+    return;
+  }
+  if (menu == null) {
+    unawaited(links.open(text, folder: folder));
+  } else if (!menu.follow(
+    text,
+    position,
+    folder: folder,
+    above: consoleTextAbove(terminal, cell),
+  )) {
+    links.journal('cmd-click: a link, no menu to follow it');
+  }
+}
+
+/// The lines over [cell], as their program wrote them, and its own line up
+/// to it: where a conversation named the folder of a file it names after
+/// by its name alone ([consoleFilesNamedAbove]). [reach] lines back at most.
+String consoleTextAbove(Terminal terminal, CellOffset cell, {int reach = 80}) {
+  final here = _lineAt(terminal, cell);
+  final lines = <String>[
+    here.text.substring(0, here.index.clamp(0, here.text.length)),
+  ];
+  var first = here.first;
+  while (lines.length <= reach && first > 0) {
+    final line = _rowsOf(terminal, first - 1);
+    lines.insert(0, line.text);
+    first = line.first;
+  }
+  return lines.join('\n');
+}
+
+/// The link at [cell] a Command-click would open: the address of an OSC 8
+/// link, or the text of one the terminal finds in the line.
+String? consoleLinkTextAt(
+  ConsoleLinks links,
+  Terminal terminal,
+  CellOffset cell, {
+  required String? folder,
+}) =>
+    terminal.hyperlinkAt(cell) ??
+    plainLinkText(links, terminal, cell, folder: folder);
+
+/// How many lines above and below the clicked one a name broken by its
+/// program is looked for in: three lines of a narrow console.
+const _hardWrapReach = 2;
+
+/// What a Command-click on [cell] opens, as text: the text in its look
+/// around it that names a file or folder ([_styledRunsAt]), a path in
+/// backticks as Claude Code colours it; else the link in its line, or the
+/// longest of it cut at a space ([spaceCutsAt]), when it names something;
+/// else the longest the program broke over its lines that names a file
+/// ([hardWrappedLinksAt]); else a word with a slash that names something
+/// ([slashWordAt]), a folder as `docs/`; else the link of the line, for the
+/// no; else a file's name without its folders ([bareNameWordAt]); nothing
+/// when there is no link at all.
+///
+/// The line's own link comes before a joined one: in a listing `docs/` over
+/// `handoff.md` is a folder and a file, not one path.
+String? plainLinkText(
+  ConsoleLinks links,
+  Terminal terminal,
+  CellOffset cell, {
+  required String? folder,
+}) {
+  final around = _linesAround(terminal, cell, _hardWrapReach);
+  final line = around.lines[around.row];
+  for (final run in _styledRunsAt(
+    around.lines,
+    around.styles,
+    around.row,
+    around.index,
+  )) {
+    if (links.target(run, folder: folder)?.isScheme('file') ?? false) {
+      return run;
+    }
+  }
+  final found = implicitLinkAt(line, around.index);
+  final link = found?.text;
+  if (found != null) {
+    for (final cut in spaceCutsAt(found.text, around.index - found.start)) {
+      if (links.target(cut, folder: folder) != null) return cut;
+    }
+  }
+  for (final joined in hardWrappedLinksAt(
+    around.lines,
+    around.row,
+    around.index,
+    reach: _hardWrapReach,
+  )) {
+    // An address is never asked of the disk, and a joined one is a guess.
+    if (links.target(joined, folder: folder)?.isScheme('file') ?? false) {
+      return joined;
+    }
+  }
+  final word = slashWordAt(line, around.index);
+  if (word != null && links.target(word, folder: folder) != null) return word;
+  return link ?? bareNameWordAt(links, line, around.index, folder: folder);
+}
+
+/// The line [cell] is in ([_lineAt]) and up to [reach] lines above and below
+/// it, as the program wrote them; [row] is the cell's among them and [index]
+/// the UTF-16 index of its character in it.
+({List<String> lines, List<List<_Look?>> styles, int row, int index})
+_linesAround(Terminal terminal, CellOffset cell, int reach) {
+  final rows = terminal.buffer.lines;
+  final here = _lineAt(terminal, cell);
+  final above = <String>[];
+  final aboveStyles = <List<_Look?>>[];
+  var first = here.first;
+  while (above.length < reach && first > 0) {
+    final line = _rowsOf(terminal, first - 1);
+    above.insert(0, line.text);
+    aboveStyles.insert(0, line.styles);
+    first = line.first;
+  }
+  final below = <String>[];
+  final belowStyles = <List<_Look?>>[];
+  var last = here.last;
+  while (below.length < reach && last + 1 < rows.length) {
+    final line = _rowsOf(terminal, last + 1);
+    below.add(line.text);
+    belowStyles.add(line.styles);
+    last = line.last;
+  }
+  return (
+    lines: [...above, here.text, ...below],
+    styles: [...aboveStyles, here.styles, ...belowStyles],
+    row: above.length,
+    index: here.index,
+  );
+}
+
+/// The line [cell] is in, as the program wrote it — the row under it joined
+/// with the rows wrapped from it and onto it — the UTF-16 index of the
+/// cell's character in it, and the first and last of its rows. A cell
+/// nothing was written to reads as a space, and the second cell of a wide
+/// character as the character itself.
+({String text, int index, int first, int last, List<_Look?> styles}) _lineAt(
+  Terminal terminal,
+  CellOffset cell,
+) => _rowsOf(terminal, cell.y, cell: cell);
+
+/// The line row [y] is in, as [_lineAt] reads it, and the index of [cell]
+/// in it when it is given and in the line; 0 otherwise. [styles] holds the
+/// look of the cell each UTF-16 unit of the text came from, null for a cell
+/// nothing was written to.
+({String text, int index, int first, int last, List<_Look?> styles}) _rowsOf(
+  Terminal terminal,
+  int y, {
+  CellOffset? cell,
+}) {
+  final lines = terminal.buffer.lines;
+  var first = y;
+  while (first > 0 && lines[first].isWrapped) {
+    first--;
+  }
+  var last = y;
+  while (last + 1 < lines.length && lines[last + 1].isWrapped) {
+    last++;
+  }
+  final text = StringBuffer();
+  final styles = <_Look?>[];
+  var index = 0;
+  var start = 0;
+  for (var row = first; row <= last; row++) {
+    final line = lines[row];
+    for (var column = 0; column < line.length; column++) {
+      final codePoint = line.getCodePoint(column);
+      final secondHalf =
+          codePoint == 0 && column > 0 && line.getWidth(column - 1) == 2;
+      if (!secondHalf) start = text.length;
+      if (row == cell?.y && column == cell?.x) index = start;
+      if (secondHalf) continue;
+      if (codePoint == 0) {
+        text.write(' ');
+        styles.add(null);
+        continue;
+      }
+      text.writeCharCode(codePoint);
+      final combining = line.getCombiningCharacters(column);
+      if (combining != null) text.write(combining);
+      final look = (
+        line.getForeground(column),
+        line.getBackground(column),
+        line.getAttributes(column) & CellAttr.visualMask,
+      );
+      while (styles.length < text.length) {
+        styles.add(look);
+      }
+    }
+  }
+  return (
+    text: text.toString(),
+    index: index,
+    first: first,
+    last: last,
+    styles: styles,
+  );
+}
+
+/// How a cell is drawn: its foreground, its background and its attributes,
+/// as the program set them.
+typedef _Look = (int foreground, int background, int attributes);
+
+/// The look of text a program wrote without setting one.
+const _Look _plainLook = (0, 0, 0);
+
+/// The text in the look of the clicked character around it, when its
+/// program set one: what a Command-click there may name, longest first.
+///
+/// Claude Code writes a path in backticks without them, in the colour of
+/// code, and the pattern does not take one with spaces in it:
+/// `deck/local/Нужны ли программисты, если есть ИИ.html` did not open,
+/// though the console showed it whole in its colour (the owner,
+/// 2026-11-24). The run goes on over a line the program broke itself when
+/// it reaches the line's end and the next line starts in the same look, and
+/// is tried joined at the break by a space, where such a program breaks,
+/// and without one. What is kept may name nothing: the caller asks the
+/// disk.
+List<String> _styledRunsAt(
+  List<String> lines,
+  List<List<_Look?>> styles,
+  int row,
+  int index,
+) {
+  final here = styles[row];
+  if (index < 0 || index >= here.length) return const [];
+  final look = here[index];
+  if (look == null || look == _plainLook || lines[row][index] == ' ') {
+    return const [];
+  }
+  // A space between two characters in the look is the run's, whatever its
+  // own: a program may let the colour go between words.
+  bool same(int y, int at) =>
+      styles[y][at] == look ||
+      (lines[y][at] == ' ' &&
+          at > 0 &&
+          at + 1 < styles[y].length &&
+          styles[y][at - 1] == look &&
+          styles[y][at + 1] == look);
+  bool blank(int y, int from, int to) =>
+      lines[y].substring(from, to).trim().isEmpty;
+  var start = index;
+  while (start > 0 && same(row, start - 1)) {
+    start--;
+  }
+  var end = index + 1;
+  while (end < here.length && same(row, end)) {
+    end++;
+  }
+  final pieces = [lines[row].substring(start, end).trim()];
+  // Up: the run starts its line, and the line above ends in the same look.
+  var top = row;
+  var topStart = start;
+  while (top > 0 && blank(top, 0, topStart)) {
+    final above = lines[top - 1].trimRight().length - 1;
+    if (above < 0 || !same(top - 1, above)) break;
+    top--;
+    topStart = above;
+    while (topStart > 0 && same(top, topStart - 1)) {
+      topStart--;
+    }
+    pieces.insert(0, lines[top].substring(topStart, above + 1).trim());
+  }
+  // Down: the run ends its line, and the line below starts in the same look.
+  var bottom = row;
+  var bottomEnd = end;
+  while (bottom + 1 < lines.length &&
+      blank(bottom, bottomEnd, lines[bottom].length)) {
+    final next = lines[bottom + 1];
+    final below = next.length - next.trimLeft().length;
+    if (below >= next.length || !same(bottom + 1, below)) break;
+    bottom++;
+    bottomEnd = below + 1;
+    while (bottomEnd < next.length && same(bottom, bottomEnd)) {
+      bottomEnd++;
+    }
+    pieces.add(next.substring(below, bottomEnd).trim());
+  }
+  if (pieces.length == 1) return pieces;
+  return [
+    pieces.join(' '),
+    pieces.join(),
+    lines[row].substring(start, end).trim(),
+  ];
+}
+
+/// The line under a failed launch: the code `claude --bg` exited with, the
+/// signal that ended it, or neither when the exit could not be read.
+String launchFailureLine(AppLocalizations words, ConsoleLaunchFailed failed) =>
+    switch (failed) {
+      ConsoleLaunchFailed(:final code?) => words.launchFailedCode(code),
+      ConsoleLaunchFailed(:final signal?) => words.launchFailedSignal(signal),
+      _ => words.launchFailed,
+    };
+
+/// Under the output of a failed launch: how it ended, a new launch in the
+/// same place, and the way back to the page it came from.
+final class _LaunchBar extends StatelessWidget {
+  const _LaunchBar({
+    required this.theme,
+    required this.says,
+    required this.again,
+    required this.close,
+    required this.onAgain,
+    required this.onClose,
+  });
+
+  final TerminalTheme theme;
+  final String says;
+  final String again;
+  final String close;
+  final VoidCallback onAgain;
+  final VoidCallback? onClose;
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+    color: theme.background,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(says, style: TextStyle(color: theme.foreground)),
+          ),
+          FilledButton(
+            key: const Key('console-launch-again'),
+            onPressed: onAgain,
+            child: Text(again),
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton(
+            key: const Key('console-launch-close'),
+            onPressed: onClose,
+            child: Text(close),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// What stands in a console's place when it has no viewer: why, and the
+/// button that starts a new one on the same conversation.
+final class _Placeholder extends StatelessWidget {
+  const _Placeholder({
+    required this.theme,
+    required this.says,
+    required this.action,
+    required this.onPressed,
+  });
+
+  final TerminalTheme theme;
+  final String says;
+  final String action;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+    color: theme.background,
+    child: Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              says,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: theme.foreground),
+            ),
+            const SizedBox(height: 12),
+            FilledButton(onPressed: onPressed, child: Text(action)),
+          ],
+        ),
+      ),
+    ),
+  );
+}

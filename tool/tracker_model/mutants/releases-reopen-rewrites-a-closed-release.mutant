@@ -1,0 +1,5 @@
+# The return from the archive takes the task out of the composition of its closed release, as a search of tasks by release would (review of the design, findings 2 and 22).
+in: Reopen
+property: ClosedReleaseIsFrozen
+-     /\ UNCHANGED snapshot
++     /\ snapshot' = IF release[t] = None THEN snapshot ELSE [snapshot EXCEPT ![release[t]] = @ \ {t}]

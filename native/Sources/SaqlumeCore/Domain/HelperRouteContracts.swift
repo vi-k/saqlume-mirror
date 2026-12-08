@@ -1,0 +1,787 @@
+import Foundation
+
+enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
+    case hookEvent = "hook_event"
+    case rateLimits = "rate_limits"
+    case updateSettings = "update_settings"
+    case queryHistory = "query_history"
+    case queryHostSeries = "query_host_series"
+    case queryIncidents = "query_incidents"
+    case describeHooks = "describe_hooks"
+    case installHook = "install_hook"
+    case removeHook = "remove_hook"
+    case setTelegramToken = "set_telegram_token"
+    case beginBinding = "begin_binding"
+    case prepareStop = "prepare_stop"
+    case confirmStop = "confirm_stop"
+    case checkStop = "check_stop"
+    case prepareForceStop = "prepare_force_stop"
+    case previewDiagnostics = "preview_diagnostics"
+    case exportDiagnostics = "export_diagnostics"
+    case checkForUpdates = "check_for_updates"
+    case describeRules = "describe_rules"
+    case prepareUninstall = "prepare_uninstall"
+    case removeIntegrations = "remove_integrations"
+    case shutdownHelper = "shutdown"
+    case acknowledgeSession = "acknowledge_session"
+    case setSessionTracking = "set_session_tracking"
+    case setSessionOwn = "set_session_own"
+    case setProcessPin = "set_process_pin"
+    case setSleepChoices = "set_sleep_choices"
+    case setPanelFold = "set_panel_fold"
+    case setDevicePin = "set_device_pin"
+    case setFolderPin = "set_folder_pin"
+    case setAgentSection = "set_agent_section"
+    case setSessionSection = "set_session_section"
+    case setSectionOrder = "set_section_order"
+    case setSectionColour = "set_section_colour"
+    case setProcessRows = "set_process_rows"
+    case prepareProcessStop = "prepare_process_stop"
+    case prepareProcessesStop = "prepare_processes_stop"
+    case setOwnerTerminal = "set_owner_terminal"
+    case describeAdb = "describe_adb"
+    case describeIos = "describe_ios"
+    case connectDeviceOverWifi = "connect_device_over_wifi"
+    case connectDeviceAtAddress = "connect_device_at_address"
+    case forgetAdbAddress = "forget_adb_address"
+    case forgetIosDevice = "forget_ios_device"
+    case prepareIosDevice = "prepare_ios_device"
+    case pairIosDevice = "pair_ios_device"
+    case disconnectDevice = "disconnect_device"
+    case startAdbServer = "start_adb_server"
+    case appCallDone = "app_call_done"
+    case captureScreen = "capture_screen"
+    case describeApp = "describe_app"
+    case describeCaller = "describe_caller"
+    case runInApp = "run_in_app"
+    case describeRun = "describe_run"
+    case stopRun = "stop_run"
+    case takeDevice = "take_device"
+    case dropDevice = "drop_device"
+    case describeDevices = "describe_devices"
+    case setDeviceLease = "set_device_lease"
+    case dropDeviceLease = "drop_device_lease"
+    case seizeDeviceLease = "seize_device_lease"
+    case handOverDeviceLease = "hand_over_device_lease"
+    case takeLeaseNotice = "take_lease_notice"
+    case checkDeviceCommand = "check_device_command"
+    case askPicker = "ask_picker"
+    case answerPicker = "answer_picker"
+    case setSummary = "set_summary"
+    case readyToEnd = "ready_to_end"
+    case describeConversation = "describe_conversation"
+    case trackerList = "tracker_list"
+    case trackerTask = "tracker_task"
+    case trackerChange = "tracker_change"
+    case trackerArchive = "tracker_archive"
+    case trackerArchivedTask = "tracker_archived_task"
+    case trackerStageStats = "tracker_stage_stats"
+    case trackerEventsSeen = "tracker_events_seen"
+    case trackerEventsMissed = "tracker_events_missed"
+    case trackerWorkflow = "tracker_workflow"
+    case describeTracker = "describe_tracker"
+    case postTask = "post_task"
+    case takeTask = "take_task"
+    case setTask = "set_task"
+    case setStage = "set_stage"
+    case addTask = "add_task"
+    case putFile = "put_file"
+    case takeRelease = "take_release"
+    case setRelease = "set_release"
+    case setType = "set_type"
+    case addEpic = "add_epic"
+    case moveTask = "move_task"
+    case setRequest = "set_request"
+    case offerTask = "offer_task"
+
+    /// Whether the answer waits on a daemon that is not Saqlume's — the adb
+    /// server or `usbmuxd` — and so is given outside the connection's line.
+    ///
+    /// The line is kept for everything else, because a change and the question
+    /// after it have to be answered in the order they were asked. The
+    /// tracker's routes keep it for that reason: the window adds a task and
+    /// asks for the list, and a list answered first would not have the task.
+    /// These do not:
+    /// they read or act on a phone, nothing else on the socket depends on them,
+    /// and `host:connect` alone can sit for twelve seconds. On 2026-09-24 one
+    /// press held five of the panel's questions behind it for that long.
+    /// Preparing an iPhone waits on Xcode, up to thirty seconds, and pairing
+    /// one up to sixty.
+    /// Forgetting a phone is not here, on either side: it touches the database
+    /// only.
+    ///
+    /// An agent's routes are here too, for the same reason: each waits on the
+    /// window, up to `AppCallBroker`'s five seconds and a capture the owner is
+    /// asked about for two minutes, or reads the process table, and the
+    /// panel's own questions on the same socket must not stand behind them.
+    ///
+    /// The lease routes are here because each reads the process table to find
+    /// its caller, or the phones the helper knows, and the hook bridge's
+    /// question about a command stands in front of a command the agent is
+    /// waiting to run: a panel question queued ahead of it would be a pause in
+    /// every `adb` the agent types.
+    var leavesTheLine: Bool {
+        switch self {
+        case .describeAdb, .describeIos, .connectDeviceOverWifi,
+             .connectDeviceAtAddress, .disconnectDevice, .startAdbServer,
+             .prepareIosDevice, .pairIosDevice,
+             .captureScreen, .describeApp, .describeCaller, .runInApp, .describeRun, .stopRun,
+             .takeDevice, .dropDevice, .describeDevices, .setDeviceLease, .dropDeviceLease,
+             .seizeDeviceLease, .handOverDeviceLease, .takeLeaseNotice, .checkDeviceCommand,
+             // The picker guard's question waits for the owner, for hours
+             // if he is away (`PickerDesk`).
+             .askPicker,
+             // Reads the process table to find its caller, as the lease does.
+             .setSummary, .readyToEnd,
+             // Reads the process table to find its caller, and files.
+             .describeTracker,
+             // Reads every task's feed and, the first time, an archived
+             // task's from the history; nothing on the socket waits on its
+             // answer (codex review of task 102, finding 5).
+             .trackerStageStats,
+             // A session's writes: each finds its caller in the process
+             // table, and a file put may copy twenty megabytes.
+             .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile,
+             .takeRelease, .setRelease, .setType, .addEpic, .moveTask, .setRequest, .offerTask:
+            true
+        default:
+            false
+        }
+    }
+}
+
+/// A request for host history thinned to a density the caller can draw.
+///
+/// The caller names how many buckets it wants rather than how wide they are: it
+/// knows the width of its chart, not the shape of the helper's window.
+struct HostSeriesQuery: Equatable, Sendable {
+    let from: Date
+    let to: Date
+    let buckets: Int
+
+    init(from: Date, to: Date, buckets: Int) {
+        self.from = from
+        self.to = to
+        self.buckets = buckets
+    }
+}
+
+/// A window of incidents, newest first.
+struct IncidentQuery: Equatable, Sendable {
+    let from: Date
+    let to: Date
+    let limit: Int
+
+    init(from: Date, to: Date, limit: Int) {
+        self.from = from
+        self.to = to
+        self.limit = limit
+    }
+}
+
+/// What an agent asks a picture of: the main display, or the topmost window
+/// of an app on the screen. See
+/// `docs/records/2026-10-20-screen-capture-design.md`.
+enum CaptureTarget: Equatable, Sendable {
+    /// The display with the menu bar: the owner's word was one monitor.
+    case screen
+    /// [app] is the app's name as its menu shows it, or its bundle id, case
+    /// aside; [title] a part of the window's title, case aside, when given.
+    case window(app: String, title: String?)
+}
+
+/// A command an agent asks the window to start for it, as the owner's
+/// application rather than as the agent: the window has the macOS permissions
+/// the agent's terminal was never given.
+///
+/// Only what the agent sent. Which session asked is not here, because the
+/// payload cannot be trusted to say: the helper finds it from the caller's
+/// process and adds it to the call it makes to the window.
+struct AgentRunRequest: Equatable, Sendable {
+    /// The program and its arguments, as `exec` takes them — no shell between.
+    let argv: [String]
+    /// Where it runs. Whole, because the window is not the agent and has no
+    /// folder of its own for a relative one to mean anything in.
+    let cwd: String
+    /// The agent's word to the owner about why, shown on the plaque that asks
+    /// him.
+    let reason: String
+}
+
+/// What an agent sends to take a phone, as it sent it. The durations stay
+/// words here — `90m`, `2h` — because whether a word is a duration the lease
+/// allows is the route's answer to give, under its own code (`bad_duration`),
+/// and not a payload that failed to parse.
+struct DeviceTakeRequest: Equatable, Sendable {
+    /// Any name adb or Xcode gives the phone; none for the one connected.
+    let device: String?
+    /// How long, under the key `for`.
+    let term: String?
+    /// The application ids the holder works with. Absent keeps those of a
+    /// lease being extended; empty declares none.
+    let apps: [String]?
+    /// How long to stand in the queue when someone else holds the phone.
+    let wait: String?
+}
+
+/// One thing a command would do to a phone, as the hook bridge parsed it.
+///
+/// Only the outcome of the parse travels: what the command does, in a word
+/// or two for the reason the agent reads, which phone it names, and whether
+/// it only installs or removes an application — never the command line, its
+/// paths or its arguments.
+struct DeviceCommandTouch: Equatable, Sendable {
+    /// `adb shell`, `flutter run`: what the reason quotes back.
+    let what: String
+    /// The phone the command names, in whichever spelling it used.
+    let device: String?
+    /// Installs or uninstalls and does nothing else to the phone, so it may
+    /// go beside a holder working with another application.
+    let packageOnly: Bool
+    /// The application such a command installs or removes, when the bridge
+    /// could read it.
+    let app: String?
+}
+
+/// The hook bridge asks whether a command may go, for the session the hook
+/// was fired in. The session is the hook's word, not the caller's process:
+/// the bridge runs outside the session's tree as often as inside it.
+struct DeviceCommandCheck: Equatable, Sendable {
+    /// The most touches one check carries. The bridge sends no more: a line
+    /// with more distinct touches sends the first `maxTouches - 1` and one
+    /// that no lease covers (`DeviceCommandParser.overflowPhrase`).
+    static let maxTouches = 64
+
+    let vendor: AgentVendor
+    let sessionID: String
+    let touches: [DeviceCommandTouch]
+}
+
+/// The picker guard asks the owner a session's picker (`PickerGuard`):
+/// the session is the hook's word, [pid] the bridge's own process, watched
+/// so that the picker is let go when Claude Code takes the hook away.
+struct PickerAsk: Equatable, Sendable {
+    let vendor: AgentVendor
+    let sessionID: String
+    let pid: Int32
+    let questions: [PickerQuestion]
+
+    /// When the guard first asked, asking again over a helper's restart.
+    var since: Date?
+}
+
+/// The window answers the picker [id] a session waits on: one answer each
+/// question, in their order.
+struct PickerAnswer: Equatable, Sendable {
+    let vendor: AgentVendor
+    let sessionID: String
+    let id: String
+    let answers: [String]
+}
+
+/// A process as the window names it: the pid and the moment it started,
+/// which together say which process it means after the pid is reused.
+struct NamedProcess: Equatable, Hashable, Sendable {
+    let pid: Int32
+    let startedAt: Date
+}
+
+struct HistoryQuery: Equatable, Sendable {
+    let from: Date
+    let to: Date
+    let limit: Int
+
+    init(from: Date, to: Date, limit: Int) {
+        self.from = from
+        self.to = to
+        self.limit = limit
+    }
+}
+
+enum HelperRouteRequest: Equatable, Sendable {
+    case hookEvent(HookEvent)
+    /// The hook bridge, running as a session's status line, reports the limits
+    /// of its subscription.
+    case rateLimits(RateLimitReport)
+    case updateSettings(Settings)
+    case queryHistory(HistoryQuery)
+    case queryHostSeries(HostSeriesQuery)
+    case queryIncidents(IncidentQuery)
+    /// What stands in each vendor's hook configuration, and what is wrong with
+    /// it. Asked when the settings page opens and after every install or
+    /// removal, never in the snapshot: it reads files and hashes the bridge.
+    case describeHooks
+    case installHook(AgentVendor)
+    case removeHook(AgentVendor)
+    case setTelegramToken(String)
+    case beginBinding
+    case prepareStop(String)
+    case confirmStop(String)
+    /// Which processes of a question the owner is still reading run: the
+    /// question names them, the helper looks at each.
+    case checkStop(String)
+    case prepareForceStop(String)
+    case previewDiagnostics
+    case exportDiagnostics(manifestHash: String, destination: URL)
+    case checkForUpdates
+    case describeRules
+    /// The window reads a session's own conversation by the key its row
+    /// carries (`AgentSession.conversation`): from the entry `since` on when
+    /// it is still the `run` the window read before, else the whole of it.
+    case describeConversation(key: String, since: Int? = nil, run: String? = nil)
+    case prepareUninstall
+    case removeIntegrations
+    case shutdownHelper
+    /// The owner has seen that this session waits for him.
+    case acknowledgeSession(String)
+    /// The owner stops watching this session, or watches it again.
+    case setSessionTracking(sessionID: String, muted: Bool)
+    /// The owner makes a session Saqlume's, or foreign again; the window marks
+    /// a job it launched. Refused to any caller inside a session.
+    case setSessionOwn(OwnSessionKey, own: Bool)
+    /// The owner pins this program to the top of the list of processes, or lets
+    /// it go back to competing for a place there on load.
+    case setProcessPin(programName: String, pinned: Bool)
+    /// The owner switches the sleep mode, the closed-lid hold, or both, from the
+    /// compact panel. Each is absent when he did not touch it: a route that
+    /// wrote both every time would be the whole settings object again in
+    /// miniature, racing the window that owns it.
+    case setSleepChoices(mode: SleepMode?, lidHoldEnabled: Bool?)
+    /// The owner folds a run of panel rows away, or opens it again, by the name
+    /// the panel calls that part. What the name means is the panel's business:
+    /// the helper stores the fold and never draws anything.
+    case setPanelFold(name: String, folded: Bool)
+    /// The owner pins an emulator, by its AVD's name, to the Devices block of
+    /// the panel, so that its row stays there once it is closed; or lets it go.
+    /// The helper stores the pin and never draws anything, like a fold.
+    case setDevicePin(device: String, pinned: Bool)
+    /// The owner pins a folder of his sessions as a section of the agents
+    /// block, so that its heading stays with one session in it or none; or
+    /// lets it go. The helper stores the pin and never draws anything.
+    case setFolderPin(folder: String, pinned: Bool)
+    /// The owner makes a section of his own inside a folder of his sessions,
+    /// or renames one. The folder is the one the section was made in for as
+    /// long as it lives: a section is never carried to another folder.
+    case setAgentSection(AgentSectionChoice)
+    /// The same route with no name: the section goes, and its sessions stand
+    /// in their folder again.
+    case deleteAgentSection(id: String)
+    /// The owner puts a session into one of the sections of its folder, or
+    /// takes it out of the one it is in.
+    case setSessionSection(sessionID: String, sectionID: String?)
+    /// The owner reorders a run of neighbouring sections. The names are the
+    /// panel's names for its sections, the ones a fold is stored by; the
+    /// helper keeps their order and never draws anything.
+    case setSectionOrder(names: [String])
+    /// The owner gives a section a colour of the panel's set; `nil` takes
+    /// his pick away. The helper never draws anything.
+    case setSectionColour(name: String, colour: String?)
+    /// How many programs the owner wants the panel's list of processes to
+    /// show. Which numbers he is offered is the panel's business; the helper
+    /// only stores the one he chose and bounds it against the machine.
+    case setProcessRows(rows: Int)
+    /// The owner asks to stop one process of his own — the pair names it, and
+    /// the helper decides whether that pair is still a process it may signal.
+    case prepareProcessStop(pid: Int32, startedAt: Date)
+    /// The owner asks to stop every process of a gathered row — `node ×3`,
+    /// one program of one session — each named by its pair, in one stop: one
+    /// interrupt to all, one wait, one report.
+    case prepareProcessesStop([NamedProcess])
+    /// The terminal the owner is looking at, by the name the kernel gives it —
+    /// or none: a terminal that is not in front, or not a terminal at all. A
+    /// waiting session shown there has been seen, and one that stops there is
+    /// born seen. The helper learns nothing about which program shows it.
+    case setOwnerTerminal(String?)
+    /// What the adb server sees, asked while the devices block is on screen and
+    /// never on a sampling tick: adb is not a measurement of the machine, and a
+    /// shut panel has no business touching a foreign daemon. No server running
+    /// is an answer, not a failure — it happened three times in the afternoon
+    /// this was measured.
+    case describeAdb
+    /// What is plugged into this Mac on the iOS side, asked beside `describeAdb`
+    /// and on the same terms. A question only: `usbmuxd` belongs to macOS and is
+    /// always running, and iOS has no counterpart to `adb tcpip` for a button to
+    /// press.
+    case describeIos
+    /// Cable to Wi-Fi. The phone has to be on USB, because `tcpip` travels down
+    /// a transport, and the address is read off the phone rather than guessed:
+    /// DHCP moves it.
+    case connectDeviceOverWifi(serial: String, port: UInt16)
+    /// The address that already worked once, so a vanished server does not cost
+    /// a cable. One service and no phone conversation at all.
+    case connectDeviceAtAddress(address: String)
+    /// The one way a phone leaves the block for good. Nothing else prunes the
+    /// addresses, because an address is worth having exactly when nothing else
+    /// knows it — so a phone he has finished with needs a press of its own.
+    case forgetAdbAddress(address: String)
+    /// The same for an iPhone: what the helper keeps of one is what it said on
+    /// the cable, and a phone that is not attached stands in the block by that
+    /// alone — so one he has finished with needs a press of its own too.
+    case forgetIosDevice(udid: String)
+    /// What Xcode does to a phone before a build, done on the owner's press
+    /// when Flutter would refuse the phone over Developer Mode. One of the two
+    /// routes that reach an iPhone itself.
+    case prepareIosDevice(udid: String)
+    /// Pairs a phone with Xcode on the owner's press, when Flutter would
+    /// refuse it for being unpaired — by his word of 2026-10-05. The other
+    /// route that reaches an iPhone, and the one that can make the phone ask
+    /// whether to trust this Mac.
+    case pairIosDevice(udid: String)
+    /// Used for a dead `offline` transport, or when the owner goes back to the
+    /// cable.
+    case disconnectDevice(address: String)
+    /// Only ever from a press of the owner's: a server raised by itself takes
+    /// port 5037, and one raised where macOS keeps it off the local network
+    /// holds that port while being unable to reach the phone.
+    case startAdbServer
+    /// The window's answer to a call the helper made to it — what it found, or
+    /// the word for why it could not. Exactly one of the two. Answered in the
+    /// connection's line like any write: it only hands the answer to the call
+    /// waiting for it, which is a moment's work.
+    case appCallDone(callID: String, result: [String: JSONValue]?, error: String?)
+    /// An agent asks for a picture of the screen or of an app's window, at one
+    /// or two pixels a point. The defaults stand in the case already: the
+    /// screen, once. Only an own session may ask; the owner's
+    /// `agent_capture_policy` says whether he is asked first.
+    case captureScreen(CaptureTarget, scale: Int)
+    /// An agent asks which build of the window is running and since when — the
+    /// question behind «is the change I made on the screen yet».
+    case describeApp
+    /// An agent asks whether Saqlume lends it anything, and as which session:
+    /// its own, a foreign one, or none.
+    case describeCaller
+    /// An agent in one of the owner's sessions asks the window to run a command.
+    case runInApp(AgentRunRequest)
+    /// What became of a run an agent asked for.
+    case describeRun(runID: String)
+    /// An agent stops a run it asked for.
+    case stopRun(runID: String)
+    /// An agent takes a test phone, extends its lease, or queues for it. See
+    /// `docs/records/2026-11-04-device-lease-design.md`.
+    case takeDevice(DeviceTakeRequest)
+    /// An agent gives back a phone it holds; none named is its only one.
+    case dropDevice(device: String?)
+    /// An agent asks which phones there are and who holds them.
+    case describeDevices
+    /// The owner takes a phone from the panel.
+    case setDeviceLease(device: String)
+    /// The owner frees a phone from the panel, whoever holds it.
+    case dropDeviceLease(device: String)
+    /// The owner takes a phone a session holds, now and past the queue. See
+    /// `docs/records/2026-11-06-lease-handover-design.md`.
+    case seizeDeviceLease(device: String)
+    /// The owner asks the session holding a phone to finish, after which the
+    /// phone goes to him or to the next in line.
+    case handOverDeviceLease(device: String, to: HandoverTarget)
+    /// The window types into a session's console a note about a phone that
+    /// the helper left in the session's box — the phone is its now, or the
+    /// owner took it or wants it back — and takes the same note out of the
+    /// box so that it does not come twice; `back` puts that note back, for
+    /// words the console did not take after all. Tasks 45 and 48 of the
+    /// tracker.
+    case takeLeaseNotice(device: String, holder: LeaseHolder, back: String?)
+    /// The hook bridge asks whether a command that touches phones may go.
+    case checkDeviceCommand(DeviceCommandCheck)
+    /// A session says what it works on, what it does now and what the owner
+    /// might say to it next, for the field under its console. See
+    /// `SessionSummary`. [recommended] and [drafts] mark some of
+    /// [suggestions].
+    case setSummary(
+        overall: String?, now: String?, suggestions: [String]?, recommended: [String]? = nil,
+        drafts: [String]? = nil
+    )
+    /// A session says it has wrapped up and may be ended. See
+    /// `SessionSummary.readyToEndAt`.
+    case readyToEnd
+    /// The picker guard waits for the owner's answer to a session's picker.
+    case askPicker(PickerAsk)
+    /// The window answers a session's picker. Refused to any caller inside
+    /// a session.
+    case answerPicker(PickerAnswer)
+    /// The window reads a project's tracker. The first question about a
+    /// project starts the helper watching its `.tracker/` folder. `project` is
+    /// a whole path inside the project, a worktree's too: the route reads the
+    /// main checkout from it (`GitProject.of`).
+    case trackerList(project: String)
+    /// One task or epic whole: its request, its feed and the files beside it.
+    case trackerTask(project: String, number: Int)
+    /// The owner changes a project's tracker from the window. Refused to any
+    /// other caller. `delivered` is whether the window already typed the
+    /// owner's words into the console of the session they are for: false
+    /// leaves that session a note to take at its next command. An old window
+    /// sends none, which reads as delivered. `typing` is the session whose
+    /// console the window is to type them into once the helper answers:
+    /// live, as the window has its console. When the helper knows another
+    /// session to hear them, the holder the window saw no row of, it leaves
+    /// that one the note and names it in the answer (`recipient`), and the
+    /// window types nothing.
+    case trackerChange(
+        project: String, change: TrackerChange, delivered: Bool = true, typing: LeaseHolder? = nil)
+    /// A page of the archive index: rows in `search` order from `cursor`,
+    /// a position in it; `query` narrows them, and `number` asks for one row
+    /// alone. A `version` the index no longer has is answered stale.
+    case trackerArchive(project: String, page: TrackerArchivePage)
+    /// An archived task or epic, read from its snapshot unpacked into the
+    /// cache.
+    case trackerArchivedTask(project: String, number: Int)
+    /// How each stage of the task cycle goes over the `last` newest tasks
+    /// (all when nil), of `type` when one is given (task 102).
+    case trackerStageStats(project: String, last: Int?, type: TrackerTaskType?)
+    /// The window printed the events `ids` of a project's tracker into
+    /// their holders' consoles, as a change's answer gave them: the helper
+    /// does not tell them itself. Refused to any caller but the window.
+    case trackerEventsSeen(project: String, ids: [String])
+    /// The window did not get the events or words `ids` of a project's
+    /// tracker to their holders: the console would not take the text,
+    /// dropped it, or it never went with Enter. The helper tells them at
+    /// once, not at the end of its patience (tasks 178 and 180). Refused to
+    /// any caller but the window.
+    case trackerEventsMissed(project: String, ids: [String])
+    /// The owner's window looks at the workflow files or changes one: the
+    /// owner's own (`workflow.md` in the helper's folder) or `project`'s
+    /// `.tracker/workflow.md`, which is changed by a commit of its tracker.
+    /// `project` is the main checkout the window names: what is written
+    /// where the action is about the project's file, and otherwise only
+    /// whose files the answer describes. Refused to any caller but the
+    /// window.
+    case trackerWorkflow(project: String?, action: TrackerWorkflowAction)
+    /// An agent reads the tracker of the project its session stands in: the
+    /// open list, one epic, one task or one release, live or archived, or
+    /// the rows of the archive that `archive` finds, or of the deferred tasks
+    /// that `deferred` finds; at most one of the five.
+    case describeTracker(epic: Int?, task: Int?, archive: String?, release: Int? = nil, deferred: String? = nil)
+    /// A session's entry in the feed of a task, an epic or a release of its project's
+    /// tracker, signed with its name. `text` is trimmed, 1 to 20 000
+    /// characters.
+    case postTask(TrackerTarget, text: String)
+    /// A session takes a task, or an epic it leads: working, and held by it.
+    /// `slug` renames its folder.
+    case takeTask(TrackerTarget, slug: String?)
+    /// A session sets a task working, review or open, an epic it leads working
+    /// or open; the owner's statuses are refused by the desk. `quote`, with
+    /// done, is the owner's words the session closes the task on, with
+    /// waiting on a task on review the owner's words it waits on. `waits`,
+    /// with waiting alone, is the tasks the task waits on (task 135).
+    case setTask(
+        TrackerTarget, status: TrackerStatus, quote: String? = nil, waits: [Int] = [],
+        reason: String? = nil)
+    /// A session moves a task or an epic it holds (or a task of the epic it
+    /// leads) onto stage `stage` of its workflow; the optional stages passed
+    /// over are skipped for the reason `skip`.
+    case setStage(TrackerTarget, stage: String, skip: String?, quote: String? = nil)
+    /// A session adds a task, last in `epic` or at the top level. With
+    /// `project`, a path of another project's folder, the task goes into
+    /// that project's tracker, deferred (task 93). `quote`, with deferred or
+    /// `project`, is the owner's words to the session that ask for it (task
+    /// 167).
+    case addTask(
+        epic: Int?, title: String, text: String?, slug: String?, type: TrackerTaskType? = nil,
+        tags: [String] = [], deferred: Bool = false, project: String? = nil, quote: String? = nil)
+    /// A session puts a file into the folder of a task or an epic: a copy of
+    /// a file of the project, or a text. The feed always says so. With
+    /// `project`, into a task the session added to that project (task 93).
+    case putFile(TrackerTarget, name: String, source: TrackerFileSource, project: String? = nil)
+    /// A session takes release `release` up: it becomes the release's lead
+    /// (`docs/records/2026-11-30-tracker-stages-design.md`, «Цикл выпуска»).
+    case takeRelease(release: Int)
+    /// The lead of release `release` names it (its version) or closes it.
+    case setRelease(release: Int, edit: TrackerReleaseEdit)
+    /// A session sets the kind of live task `task`, held by it or not (the
+    /// owner, 2026-12-04).
+    case setType(task: Int, type: TrackerTaskType)
+    /// A session adds an epic, last among the epics (task 106).
+    case addEpic(title: String, text: String?, slug: String?)
+    /// A session moves live task `task` into `epic`, nil for out of the
+    /// epics (`0` on the wire), after task `after` of that place or last
+    /// (task 106).
+    case moveTask(task: Int, epic: Int?, after: Int?)
+    /// A session gives task or epic `target` the request `text`, for the
+    /// reason `reason`, one line (task 155).
+    case setRequest(TrackerTarget, text: String, reason: String)
+    /// A session offers the owner a task beyond task or epic `target` it
+    /// holds or leads, titled `title`, doing `text`; `project` a path of
+    /// another project's folder for it (task 167).
+    case offerTask(TrackerTarget, title: String, text: String, project: String? = nil)
+
+    var kind: HelperRouteKind {
+        switch self {
+        case .hookEvent: .hookEvent
+        case .rateLimits: .rateLimits
+        case .updateSettings: .updateSettings
+        case .queryHistory: .queryHistory
+        case .queryHostSeries: .queryHostSeries
+        case .queryIncidents: .queryIncidents
+        case .describeHooks: .describeHooks
+        case .installHook: .installHook
+        case .removeHook: .removeHook
+        case .setTelegramToken: .setTelegramToken
+        case .beginBinding: .beginBinding
+        case .prepareStop: .prepareStop
+        case .confirmStop: .confirmStop
+        case .checkStop: .checkStop
+        case .prepareForceStop: .prepareForceStop
+        case .previewDiagnostics: .previewDiagnostics
+        case .exportDiagnostics: .exportDiagnostics
+        case .checkForUpdates: .checkForUpdates
+        case .describeRules: .describeRules
+        case .describeConversation: .describeConversation
+        case .prepareUninstall: .prepareUninstall
+        case .removeIntegrations: .removeIntegrations
+        case .shutdownHelper: .shutdownHelper
+        case .acknowledgeSession: .acknowledgeSession
+        case .setSessionTracking: .setSessionTracking
+        case .setSessionOwn: .setSessionOwn
+        case .setProcessPin: .setProcessPin
+        case .setSleepChoices: .setSleepChoices
+        case .setPanelFold: .setPanelFold
+        case .setDevicePin: .setDevicePin
+        case .setFolderPin: .setFolderPin
+        case .setAgentSection, .deleteAgentSection: .setAgentSection
+        case .setSessionSection: .setSessionSection
+        case .setSectionOrder: .setSectionOrder
+        case .setSectionColour: .setSectionColour
+        case .setProcessRows: .setProcessRows
+        case .prepareProcessStop: .prepareProcessStop
+        case .prepareProcessesStop: .prepareProcessesStop
+        case .setOwnerTerminal: .setOwnerTerminal
+        case .describeAdb: .describeAdb
+        case .describeIos: .describeIos
+        case .connectDeviceOverWifi: .connectDeviceOverWifi
+        case .connectDeviceAtAddress: .connectDeviceAtAddress
+        case .forgetAdbAddress: .forgetAdbAddress
+        case .forgetIosDevice: .forgetIosDevice
+        case .prepareIosDevice: .prepareIosDevice
+        case .pairIosDevice: .pairIosDevice
+        case .disconnectDevice: .disconnectDevice
+        case .startAdbServer: .startAdbServer
+        case .appCallDone: .appCallDone
+        case .captureScreen: .captureScreen
+        case .describeApp: .describeApp
+        case .describeCaller: .describeCaller
+        case .runInApp: .runInApp
+        case .describeRun: .describeRun
+        case .stopRun: .stopRun
+        case .takeDevice: .takeDevice
+        case .dropDevice: .dropDevice
+        case .describeDevices: .describeDevices
+        case .setDeviceLease: .setDeviceLease
+        case .dropDeviceLease: .dropDeviceLease
+        case .seizeDeviceLease: .seizeDeviceLease
+        case .handOverDeviceLease: .handOverDeviceLease
+        case .takeLeaseNotice: .takeLeaseNotice
+        case .checkDeviceCommand: .checkDeviceCommand
+        case .setSummary: .setSummary
+        case .readyToEnd: .readyToEnd
+        case .askPicker: .askPicker
+        case .answerPicker: .answerPicker
+        case .trackerList: .trackerList
+        case .trackerTask: .trackerTask
+        case .trackerChange: .trackerChange
+        case .trackerArchive: .trackerArchive
+        case .trackerArchivedTask: .trackerArchivedTask
+        case .trackerStageStats: .trackerStageStats
+        case .trackerEventsSeen: .trackerEventsSeen
+        case .trackerEventsMissed: .trackerEventsMissed
+        case .trackerWorkflow: .trackerWorkflow
+        case .describeTracker: .describeTracker
+        case .postTask: .postTask
+        case .takeTask: .takeTask
+        case .setTask: .setTask
+        case .setStage: .setStage
+        case .addTask: .addTask
+        case .putFile: .putFile
+        case .takeRelease: .takeRelease
+        case .setRelease: .setRelease
+        case .setType: .setType
+        case .addEpic: .addEpic
+        case .moveTask: .moveTask
+        case .offerTask: .offerTask
+        case .setRequest: .setRequest
+        }
+    }
+}
+
+/// What the window does with the workflow files in one `tracker_workflow`
+/// (`docs/records/2026-11-30-tracker-stages-design.md`, «Окно»).
+enum TrackerWorkflowAction: Equatable, Sendable {
+    /// Which file applies, each file looked at, and whether the standard is
+    /// newer than the copy that applies.
+    case describe
+    /// The standard in the app's language, written beside the owner's file
+    /// to be opened; changes nothing that applies.
+    case showStandard
+    /// The owner's file, made as an addition over the standard when there
+    /// is none, never written over; one that is there opens as it is.
+    case editUser
+    /// The owner's file made as a full copy of the standard in the app's
+    /// language, never over a file there.
+    case copyUser
+    /// The project's `.tracker/workflow.md` made as an addition over what
+    /// applies without it, never over a file there.
+    case extendProject
+    /// The workflow that applies, composed, written beside the owner's file
+    /// to be opened; changes nothing that applies.
+    case showEffective
+    /// The owner's file deleted: the standard applies again.
+    case resetUser
+    /// The workflow that applies now copied into the project's
+    /// `.tracker/workflow.md` as a full file, never over a file there.
+    case copyToProject
+    /// The project's `.tracker/workflow.md` deleted.
+    case forgetProject
+    /// The owner's file or the project's written over by the standard; a
+    /// link in its place is refused.
+    case replaceWithStandard(TrackerWorkflowScope)
+    /// A rule of the project's task stage `stage` written from the return
+    /// `key`, with `text` (`add_stage_note`), taken out (`drop_stage_note`),
+    /// or the return let go (`dismiss_return`): task 103. The project's
+    /// `.tracker/workflow.md` is made as an addition when there is none.
+    case stageNote(TrackerWorkflowNotes.Action, stage: String, key: TrackerWorkflowNotes.Key, text: String?)
+}
+
+/// Which workflow file `replace_with_standard` writes over.
+enum TrackerWorkflowScope: String, Equatable, Sendable {
+    case user, project
+}
+
+/// What the window asks of the archive index in one `tracker_archive`.
+struct TrackerArchivePage: Equatable, Sendable {
+    /// The version the window read the pages before at; nil for a first page.
+    var version: String?
+    /// The position in the ordered rows the page starts at.
+    var cursor: Int?
+    /// A part of a title, or a number as `12` or `#12`.
+    var query: String?
+    /// One row alone; never with `query` or `cursor`.
+    var number: Int?
+}
+
+/// A task, an epic or a release a session names: `task`, `epic` or
+/// `release` in its payload, exactly one of them.
+enum TrackerTarget: Equatable, Sendable {
+    case task(Int)
+    case epic(Int)
+    case release(Int)
+
+    var number: Int {
+        switch self {
+        case let .task(number), let .epic(number), let .release(number): number
+        }
+    }
+}
+
+/// What `set_release` does to a release: exactly one of the two.
+enum TrackerReleaseEdit: Equatable, Sendable {
+    /// Its title, the version: trimmed, 1 to `longestTitle` characters on
+    /// one line.
+    case title(String)
+    /// Closed on its last stage, into the archive (`TrackerDesk.closeRelease`).
+    case close
+
+    /// The most characters a release's title has.
+    static let longestTitle = 60
+}
+
+enum HelperRouteValidationError: Error, Equatable, Sendable {
+    case invalidPayload
+}

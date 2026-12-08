@@ -1,0 +1,12 @@
+{
+  "comment": "Every role a threshold may have, as both sides name it on the wire. The Swift side holds RuleThresholdRole to this list; the panel side holds its own, which carries one case more — `unknown`, for what a later helper may say and this build cannot name. A role added on one side and forgotten on the other fails here rather than dropping a line out of the explanation dialog, where nothing would say it is missing.",
+  "roles": [
+    "opens",
+    "opensCritical",
+    "staysOpen",
+    "silence",
+    "waitsWhileWorking",
+    "waitsWhileIdle",
+    "holdsFor"
+  ]
+}

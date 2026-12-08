@@ -1,0 +1,7 @@
+# The desk takes every optional gate for one that holds only once entered, the rule the
+# design of task 121 turned down: requirements and design would be passed over in
+# interactive again, as in task 100.
+in: ForwardOK
+property: GateNotSkippedInInteractive
+-          /\ j \in Gates \ OnEntry => ModeOf(i) # "interactive"
++          /\ j \in Gates \ Optional => ModeOf(i) # "interactive"

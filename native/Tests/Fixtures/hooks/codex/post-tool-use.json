@@ -1,0 +1,14 @@
+{
+  "session_id": "codex-post-tool",
+  "transcript_path": "/private/tmp/SYNTHETIC_TRANSCRIPT_CANARY.jsonl",
+  "cwd": "/Users/example/work/saqlume",
+  "hook_event_name": "PostToolUse",
+  "permission_mode": "default",
+  "agent_id": "codex-agent-42",
+  "agent_type": "my-plugin:reviewer",
+  "tool_name": "Bash",
+  "tool_input": {"command": "SYNTHETIC_COMMAND_CANARY"},
+  "tool_response": {"output": "SYNTHETIC_OUTPUT_CANARY"},
+  "prompt": "SYNTHETIC_PROMPT_CANARY",
+  "synthetic_test_canaries": ["SYNTHETIC_TRANSCRIPT_CANARY", "SYNTHETIC_COMMAND_CANARY", "SYNTHETIC_OUTPUT_CANARY", "SYNTHETIC_PROMPT_CANARY"]
+}

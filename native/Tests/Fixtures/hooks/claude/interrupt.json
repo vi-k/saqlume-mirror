@@ -1,0 +1,11 @@
+{
+  "session_id": "claude-interrupt",
+  "transcript_path": "/private/tmp/SYNTHETIC_TRANSCRIPT_CANARY.jsonl",
+  "cwd": "/Users/example/work/saqlume",
+  "permission_mode": "default",
+  "hook_event_name": "Interrupt",
+  "source": "user",
+  "reason": "stop",
+  "unknown_nested": {"secret": "SYNTHETIC_SECRET_CANARY"},
+  "synthetic_test_canaries": ["SYNTHETIC_TRANSCRIPT_CANARY", "SYNTHETIC_SECRET_CANARY"]
+}

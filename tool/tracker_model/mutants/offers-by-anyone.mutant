@@ -1,0 +1,5 @@
+# A session offers on a task it does not hold. Task 167.
+in: Offer
+property: OfferByTheHolder
+-     /\ holder[t] = s /\ live[t] /\ status[t] \in {"working", "review"}
++     /\ status[t] \in {"working", "review"}

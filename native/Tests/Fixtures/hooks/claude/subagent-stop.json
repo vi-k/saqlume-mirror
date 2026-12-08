@@ -1,0 +1,12 @@
+{
+  "session_id": "claude-subagent-stop",
+  "transcript_path": "/private/tmp/SYNTHETIC_TRANSCRIPT_CANARY.jsonl",
+  "cwd": "/Users/example/work/saqlume",
+  "permission_mode": "default",
+  "hook_event_name": "SubagentStop",
+  "agent_id": "claude-agent-42",
+  "agent_type": "my-plugin:security-reviewer",
+  "last_assistant_message": "SYNTHETIC_ASSISTANT_CANARY",
+  "prompt": "SYNTHETIC_PROMPT_CANARY",
+  "synthetic_test_canaries": ["SYNTHETIC_TRANSCRIPT_CANARY", "SYNTHETIC_ASSISTANT_CANARY", "SYNTHETIC_PROMPT_CANARY"]
+}

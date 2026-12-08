@@ -1,0 +1,5 @@
+# A session sets a wait on a task on review without the owner's word. Task 135.
+in: AgentMayWait
+property: WaitAtGateOnOwnersWord
+-     \/ holder[t] = s /\ status[t] = "review" /\ spoke[t]
++     \/ holder[t] = s /\ status[t] = "review"

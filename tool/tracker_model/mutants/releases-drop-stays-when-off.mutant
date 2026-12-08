@@ -1,0 +1,5 @@
+# With releases off, a dropped task stays in its open release, and after the switch back on the release holds a dropped task it can never be accepted or closed with (task review of the release model, round 1).
+in: Drop
+property: DroppedLeavesAnOpenRelease
+-     /\ release' = IF InOpen(t)
++     /\ release' = IF on /\ InOpen(t)

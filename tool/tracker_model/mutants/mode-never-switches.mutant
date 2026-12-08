@@ -1,0 +1,6 @@
+# A mode change writes the mode it finds: the owner's switch does nothing. Review: round 4.
+in: Mode
+property: StaleClickWritesNothing
+without: ModeAsChosen
+-     LET m == IF mode[x] = "interactive" THEN "auto" ELSE "interactive"
++     LET m == IF mode[x] = "interactive" THEN "interactive" ELSE "auto"

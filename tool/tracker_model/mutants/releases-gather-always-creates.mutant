@@ -1,0 +1,5 @@
+# Find-or-create never finds: every gathering creates a new next release, though one gathers already.
+in: Gather
+property: AtMostOneNext
+-     IF \E r \in Releases : Open(r) /\ next[r]
++     IF FALSE

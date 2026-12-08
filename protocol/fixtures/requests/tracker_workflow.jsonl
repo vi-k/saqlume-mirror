@@ -1,0 +1,18 @@
+{"protocol_version":1,"request_id":"req-87","type":"tracker_workflow","payload":{"action":"describe"}}
+{"protocol_version":1,"request_id":"req-88","type":"tracker_workflow","payload":{"project":"/Users/owner/dev/app","action":"describe"}}
+{"protocol_version":1,"request_id":"req-89","type":"tracker_workflow","payload":{"action":"show_standard"}}
+{"protocol_version":1,"request_id":"req-90","type":"tracker_workflow","payload":{"action":"edit_user"}}
+{"protocol_version":1,"request_id":"req-91","type":"tracker_workflow","payload":{"action":"reset_user"}}
+{"protocol_version":1,"request_id":"req-92","type":"tracker_workflow","payload":{"project":"/Users/owner/dev/app","action":"copy_to_project"}}
+{"protocol_version":1,"request_id":"req-93","type":"tracker_workflow","payload":{"project":"/Users/owner/dev/app","action":"forget_project"}}
+{"protocol_version":1,"request_id":"req-94","type":"tracker_workflow","payload":{"action":"replace_with_standard","scope":"user"}}
+{"protocol_version":1,"request_id":"req-95","type":"tracker_workflow","payload":{"project":"/Users/owner/dev/app","action":"replace_with_standard","scope":"project"}}
+{"protocol_version":1,"request_id":"req-96","type":"tracker_workflow","payload":{"project":"/Users/owner/dev/app","action":"show_standard"}}
+{"protocol_version":1,"request_id":"req-97","type":"tracker_workflow","payload":{"project":"/Users/owner/dev/app","action":"replace_with_standard","scope":"user"}}
+{"protocol_version":1,"request_id":"req-106","type":"tracker_workflow","payload":{"action":"copy_user"}}
+{"protocol_version":1,"request_id":"req-107","type":"tracker_workflow","payload":{"project":"/Users/owner/dev/app","action":"extend_project"}}
+{"protocol_version":1,"request_id":"req-108","type":"tracker_workflow","payload":{"action":"show_effective"}}
+{"protocol_version":1,"request_id":"req-109","type":"tracker_workflow","payload":{"project":"/Users/owner/dev/app","action":"show_effective"}}
+{"protocol_version":1,"request_id":"req-140","type":"tracker_workflow","payload":{"project":"/Users/owner/dev/app","action":"add_stage_note","stage":"build","task":125,"at":"2026-12-05 10:20","text":"Dialog buttons go on the right."}}
+{"protocol_version":1,"request_id":"req-141","type":"tracker_workflow","payload":{"project":"/Users/owner/dev/app","action":"drop_stage_note","stage":"build","task":125,"at":"2026-12-05 10:20"}}
+{"protocol_version":1,"request_id":"req-142","type":"tracker_workflow","payload":{"project":"/Users/owner/dev/app","action":"dismiss_return","stage":"build","task":131,"at":"2026-12-06 09:02"}}

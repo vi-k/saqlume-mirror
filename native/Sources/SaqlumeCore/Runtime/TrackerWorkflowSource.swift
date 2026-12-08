@@ -1,0 +1,545 @@
+import Darwin
+import Foundation
+
+/// Where the workflow that applies comes from.
+enum TrackerWorkflowOrigin: String, Sendable {
+    case project, user, standard
+}
+
+/// One place a workflow may come from, as the last choice found it. `problem`
+/// is why a file that exists does not apply; `version` is the standard's
+/// version a copy records, `nil` when it records none or does not parse, and
+/// always `nil` for an addition. `extends` says the file reads as an addition,
+/// whether it composes or not; its `warnings` are its own parse's and its
+/// composing's.
+struct TrackerWorkflowFile: Equatable, Sendable {
+    let origin: TrackerWorkflowOrigin
+    let path: String
+    let exists: Bool
+    let version: Int?
+    let problem: TrackerWorkflowIssue?
+    let warnings: [TrackerWorkflowIssue]
+    let extends: Bool
+
+    init(
+        origin: TrackerWorkflowOrigin, path: String, exists: Bool, version: Int?,
+        problem: TrackerWorkflowIssue?, warnings: [TrackerWorkflowIssue], extends: Bool = false
+    ) {
+        self.origin = origin
+        self.path = path
+        self.exists = exists
+        self.version = version
+        self.problem = problem
+        self.warnings = warnings
+        self.extends = extends
+    }
+}
+
+/// The workflow that applies, where it comes from, and every place looked at in
+/// search order: the project's file (when there is a project), the user's,
+/// then the standard. `base` is what an addition that applies lies over, `nil`
+/// for a full file. `outdated` is the full copy at the bottom of the chain
+/// when it is of an older standard than this build carries, or records no
+/// version; `standardIsNewer` says the same as `outdated != nil` and stays a
+/// parameter for the callers that build a choice by hand.
+struct TrackerWorkflowChoice: Equatable, Sendable {
+    let workflow: TrackerWorkflow
+    let origin: TrackerWorkflowOrigin
+    let files: [TrackerWorkflowFile]
+    let standardIsNewer: Bool
+    let base: TrackerWorkflowOrigin?
+    let outdated: TrackerWorkflowOrigin?
+
+    init(
+        workflow: TrackerWorkflow, origin: TrackerWorkflowOrigin, files: [TrackerWorkflowFile],
+        standardIsNewer: Bool, base: TrackerWorkflowOrigin? = nil,
+        outdated: TrackerWorkflowOrigin? = nil
+    ) {
+        self.workflow = workflow
+        self.origin = origin
+        self.files = files
+        self.standardIsNewer = standardIsNewer
+        self.base = base
+        self.outdated = outdated
+    }
+}
+
+/// Chooses the workflow that applies, anew on every call: the project's
+/// `.tracker/workflow.md`, else the user's file, else the standard in the
+/// language asked for. A file that does not parse is passed over and says why.
+/// A file that is an addition is composed over the workflow below it on every
+/// call, so an edit of the base reaches it without the addition's file
+/// changing; one that does not compose is passed over like one that does not
+/// parse, and the base applies.
+///
+/// There is no watcher: each call looks at the files again and parses one only
+/// when its path, size, modification time or inode changed since it was last
+/// parsed, so an edit, or a replacement by `rename`, is seen on the next call.
+///
+/// `@unchecked Sendable` because the parse caches are mutable; every access to
+/// them happens under `lock`. Files are read under the lock too, which keeps
+/// two calls from parsing one file twice; only regular files no longer than
+/// `TrackerWorkflow.maximumBytes` are read, so a call never waits on a pipe.
+final class TrackerWorkflowSource: @unchecked Sendable {
+    private struct Stamp: Equatable {
+        let size: Int64
+        let seconds: Int
+        let nanoseconds: Int
+        let inode: UInt64
+    }
+
+    private typealias Document = Result<TrackerWorkflowDocument, TrackerWorkflowIssue>
+
+    private struct Parsed {
+        let stamp: Stamp
+        let result: Document
+        let extends: Bool
+        /// The text parsed: the marks of an answer are read of it
+        /// (`chooseReading`).
+        let text: String?
+    }
+
+    /// A file as the choice sees it: its entry, and the workflow when it applies.
+    private struct Placed {
+        let file: TrackerWorkflowFile
+        let workflow: TrackerWorkflow?
+        /// Full and recording an older standard than this build's.
+        let outdated: Bool
+    }
+
+    /// The owner's own workflow.
+    let userFile: URL
+    private let standardFile: URL
+    private let lock = NSLock()
+    private var parsed: [String: Parsed] = [:]
+    private var standards: [AppLanguage.Resolved: TrackerWorkflow] = [:]
+
+    /// `userFile` is the user's own workflow; a copy of the standard to look at
+    /// goes beside it as `workflow-standard.md`, the order as it applies as
+    /// `workflow-effective.md`, or a project's as its own file
+    /// ([effectiveFile(for:)]).
+    init(userFile: URL) {
+        self.userFile = userFile
+        standardFile = userFile.deletingLastPathComponent()
+            .appendingPathComponent("workflow-standard.md")
+    }
+
+    /// Where the order that applies for `project` is written: beside the
+    /// user's file, `workflow-effective.md` outside a project and
+    /// `workflow-effective-<its folder's name>.md` for one. One file for all
+    /// showed, in a tab of the window opened for one project, the order of
+    /// the next project looked at, by a name that said neither (task 77).
+    /// Two projects whose folders have one name share a file.
+    func effectiveFile(for project: URL?) -> URL {
+        let name = project.map { "workflow-effective-\($0.lastPathComponent).md" }
+            ?? "workflow-effective.md"
+        return userFile.deletingLastPathComponent().appendingPathComponent(name)
+    }
+
+    func choose(project: URL?, language: AppLanguage.Resolved) -> TrackerWorkflowChoice {
+        lock.lock()
+        defer { lock.unlock() }
+        return choosing(project: project, language: language) { read($0).map { ($0.result, $0.extends) } }
+    }
+
+    /// `choose`, and the text of the project's own file as this choice read
+    /// it, nil when there is none or it is no text: the stages of the
+    /// choice and the marks of the text are of one reading of the file
+    /// (codex review of task 165, round 2, finding 7). Of the parse `choose`
+    /// keeps too: the two choose alike while the file's stamp stays (round
+    /// 3, finding 5).
+    func chooseReading(project: URL, language: AppLanguage.Resolved)
+        -> (choice: TrackerWorkflowChoice, projectText: String?)
+    {
+        lock.lock()
+        defer { lock.unlock() }
+        var text: String?
+        let choice = choosing(project: project, language: language) { path in
+            let found = read(path)
+            text = found?.text
+            return found.map { ($0.result, $0.extends) }
+        }
+        return (choice, text)
+    }
+
+    private func choosing(
+        project: URL?, language: AppLanguage.Resolved,
+        readProject: (String) -> (result: Document, extends: Bool)?
+    ) -> TrackerWorkflowChoice {
+        let standard = standardWorkflow(language)
+
+        let user = place(
+            .user, path: userFile.path, base: standard,
+            read: read(userFile.path).map { ($0.result, $0.extends) })
+        let userApplies = user.workflow
+        var projectPlace: Placed?
+        if let project {
+            let path = project.appendingPathComponent(".tracker")
+                .appendingPathComponent("workflow.md").path
+            projectPlace = place(.project, path: path, base: userApplies ?? standard, read: readProject(path))
+        }
+
+        var files: [TrackerWorkflowFile] = []
+        if let projectPlace { files.append(projectPlace.file) }
+        files.append(user.file)
+        files.append(
+            TrackerWorkflowFile(
+                origin: .standard, path: standardFile.path, exists: true,
+                version: TrackerWorkflowStandard.version, problem: nil,
+                warnings: standard.warnings))
+
+        if let projectPlace, let workflow = projectPlace.workflow {
+            let overlay = projectPlace.file.extends
+            // An addition over a full user's file names that copy when it is old.
+            let outdated: TrackerWorkflowOrigin? =
+                overlay
+                ? (userApplies != nil && !user.file.extends && user.outdated ? .user : nil)
+                : (projectPlace.outdated ? .project : nil)
+            return TrackerWorkflowChoice(
+                workflow: workflow, origin: .project, files: files,
+                standardIsNewer: outdated != nil,
+                base: overlay ? (userApplies != nil ? .user : .standard) : nil,
+                outdated: outdated)
+        }
+        if let workflow = userApplies {
+            let overlay = user.file.extends
+            let outdated: TrackerWorkflowOrigin? = !overlay && user.outdated ? .user : nil
+            return TrackerWorkflowChoice(
+                workflow: workflow, origin: .user, files: files,
+                standardIsNewer: outdated != nil, base: overlay ? .standard : nil,
+                outdated: outdated)
+        }
+        return TrackerWorkflowChoice(
+            workflow: standard, origin: .standard, files: files, standardIsNewer: false)
+    }
+
+    /// Writes the standard in `language` beside the user's file, over whatever
+    /// is there, so the owner can open it; returns where it went.
+    func materializeStandard(_ language: AppLanguage.Resolved) throws -> URL {
+        try FileManager.default.createDirectory(
+            at: standardFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(TrackerWorkflowStandard.text(language).utf8)
+            .write(to: standardFile, options: .atomic)
+        return standardFile
+    }
+
+    /// Writes the order that applies for `project`, composed, as a full file
+    /// beside the user's ([effectiveFile(for:)]), over whatever is there;
+    /// returns where it went. It is there to be read: the note in it names
+    /// the project, or says there is none, and says that editing it changes
+    /// nothing.
+    func materializeEffective(project: URL?, language: AppLanguage.Resolved) throws -> URL {
+        let choice = choose(project: project, language: language)
+        let effectiveFile = effectiveFile(for: project)
+        let note: String
+        switch (language, project) {
+        case (.ru, let project?):
+            note =
+                "Порядок работы проекта \(project.path), как он действует и как его получают агенты. "
+                + "Правки здесь ничего не меняют."
+        case (.ru, nil):
+            note =
+                "Порядок работы вне проекта, как он действует и как его получают агенты. "
+                + "Правки здесь ничего не меняют."
+        case (_, let project?):
+            note =
+                "The workflow of the project at \(project.path) as it applies and as agents get it. "
+                + "Edits here change nothing."
+        case (_, nil):
+            note =
+                "The workflow outside any project as it applies and as agents get it. "
+                + "Edits here change nothing."
+        }
+        try FileManager.default.createDirectory(
+            at: effectiveFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(
+            TrackerWorkflowMarkdown.render(choice.workflow, language: language, note: note).utf8
+        ).write(to: effectiveFile, options: .atomic)
+        return effectiveFile
+    }
+
+    // MARK: - Under the lock
+
+    /// The file at `path` as an entry, and the workflow it gives: a full file
+    /// as it is, an addition composed over `base`.
+    private func place(
+        _ origin: TrackerWorkflowOrigin, path: String, base: TrackerWorkflow,
+        read: (result: Document, extends: Bool)?
+    ) -> Placed {
+        guard let read else {
+            return Placed(
+                file: TrackerWorkflowFile(
+                    origin: origin, path: path, exists: false, version: nil, problem: nil,
+                    warnings: []),
+                workflow: nil, outdated: false)
+        }
+        switch read.result {
+        case .failure(let issue):
+            return Placed(
+                file: TrackerWorkflowFile(
+                    origin: origin, path: path, exists: true, version: nil, problem: issue,
+                    warnings: [], extends: read.extends),
+                workflow: nil, outdated: false)
+        case .success(.full(let workflow)):
+            return Placed(
+                file: TrackerWorkflowFile(
+                    origin: origin, path: path, exists: true, version: workflow.version,
+                    problem: nil, warnings: workflow.warnings),
+                workflow: workflow,
+                outdated: (workflow.version ?? Int.min) < TrackerWorkflowStandard.version)
+        case .success(.overlay(let overlay)):
+            switch overlay.applied(to: base) {
+            case .failure(let issue):
+                return Placed(
+                    file: TrackerWorkflowFile(
+                        origin: origin, path: path, exists: true, version: nil, problem: issue,
+                        warnings: overlay.warnings, extends: true),
+                    workflow: nil, outdated: false)
+            case .success(let workflow):
+                return Placed(
+                    file: TrackerWorkflowFile(
+                        origin: origin, path: path, exists: true, version: nil, problem: nil,
+                        warnings: workflow.warnings, extends: true),
+                    workflow: workflow, outdated: false)
+            }
+        }
+    }
+
+    private func standardWorkflow(_ language: AppLanguage.Resolved) -> TrackerWorkflow {
+        if let known = standards[language] { return known }
+        switch TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)) {
+        case .success(let workflow):
+            standards[language] = workflow
+            return workflow
+        case .failure(let issue):
+            preconditionFailure(
+                "The standard workflow (\(language.rawValue)) does not parse: line \(issue.line), \(issue.message)"
+            )
+        }
+    }
+
+    /// The parse of the file at `path` and the text parsed, or `nil` when
+    /// there is no file.
+    private func read(_ path: String) -> (result: Document, extends: Bool, text: String?)? {
+        var info = stat()
+        guard stat(path, &info) == 0 else {
+            let error = errno
+            if error == ENOENT || error == ENOTDIR {
+                parsed[path] = nil
+                return nil
+            }
+            let issue = TrackerWorkflowIssue(
+                line: 1, message: "The file cannot be read: \(String(cString: strerror(error)))."
+            )
+            return (.failure(issue), false, nil)
+        }
+        let stamp = Stamp(
+            size: Int64(info.st_size), seconds: info.st_mtimespec.tv_sec,
+            nanoseconds: info.st_mtimespec.tv_nsec, inode: UInt64(info.st_ino))
+        if let known = parsed[path], known.stamp == stamp { return (known.result, known.extends, known.text) }
+        let (result, extends, lasting, text) = parse(path, info)
+        // A file that could not be read is not kept: a change of its
+        // permissions leaves the stamp as it was.
+        parsed[path] = lasting ? Parsed(stamp: stamp, result: result, extends: extends, text: text) : nil
+        return (result, extends, text)
+    }
+
+    /// The parse, whether the file reads as an addition, whether the parse
+    /// lasts as long as the stamp does, and the text parsed.
+    private func parse(_ path: String, _ info: stat)
+        -> (document: Document, extends: Bool, lasting: Bool, text: String?)
+    {
+        func problem(_ message: String, lasting: Bool = true)
+            -> (document: Document, extends: Bool, lasting: Bool, text: String?)
+        {
+            (.failure(TrackerWorkflowIssue(line: 1, message: message)), false, lasting, nil)
+        }
+        guard info.st_mode & S_IFMT == S_IFREG else {
+            return problem("The workflow is not a regular file.")
+        }
+        guard info.st_size <= TrackerWorkflow.maximumBytes else {
+            return problem("The file is longer than \(TrackerWorkflow.maximumBytes) bytes.")
+        }
+        let data: Data
+        do {
+            data = try Data(contentsOf: URL(fileURLWithPath: path))
+        } catch {
+            return problem(
+                "The file cannot be read: \(error.localizedDescription)", lasting: false)
+        }
+        guard let text = String(data: data, encoding: .utf8) else {
+            return problem("The file is not UTF-8 text.")
+        }
+        let read = TrackerWorkflowDocument.read(text)
+        return (read.document, read.extends, true, text)
+    }
+}
+
+/// The writes of a workflow file the owner asks for from the window, the
+/// owner's own and a project's alike (`tracker_workflow`). Each goes through
+/// a temporary file beside the place, so a reader sees the old file or the
+/// new one, never half of one; none follows a link in the place.
+enum TrackerWorkflowFiles {
+    /// Writes `text` at `path` only where nothing is: a file, or a link,
+    /// put there between the look and the write is left as it is, and the
+    /// write refused with `workflowExists`.
+    static func create(_ text: String, at path: String) throws {
+        let temp = try temporary(text, beside: path)
+        guard TrackerDesk.renameExclusively(temp, path) else {
+            let error = errno
+            unlink(temp)
+            if error == EEXIST { throw TrackerRefusal.workflowExists }
+            throw failure(path, error)
+        }
+    }
+
+    /// Writes `text` over the file at `path`, or where none is; a link in
+    /// its place is refused with `workflowIsALink`: what it leads to may be
+    /// any file of the owner's.
+    static func replace(_ text: String, at path: String) throws {
+        try refuseALink(at: path)
+        // The file's mode is kept, as the desk keeps its files'.
+        let mode = (try? FileManager.default.attributesOfItem(atPath: path))?[.posixPermissions]
+        let temp = try temporary(text, beside: path, mode: mode)
+        // `rename(2)` puts the file in the place of whatever is there, a
+        // link made meanwhile included, and never writes through one.
+        guard rename(temp, path) == 0 else {
+            let error = errno
+            unlink(temp)
+            throw failure(path, error)
+        }
+    }
+
+    /// Two files change places in one step: `rename(2)` with `RENAME_SWAP`.
+    /// Answers 0, or -1 with `errno` set.
+    static func swapPlaces(_ one: String, _ other: String) -> Int32 {
+        renamex_np(one, other, UInt32(RENAME_SWAP))
+    }
+
+    /// Writes `text` over the file at `path` only while that file is `was`
+    /// byte for byte (task 162). The new file and the old one change places
+    /// in one step (`swap`, `swapPlaces` outside tests), and what came out
+    /// is looked at: a file the owner's editor saved after the caller
+    /// looked, by a new file or into the old one, goes back in place
+    /// (`putBack`), and the write is refused with `workflowChanged`; so is
+    /// one where the file has gone. A volume that cannot swap takes no
+    /// write: a plain `rename` there would lose such a save without a word.
+    /// A link in the place is refused, as `replace` refuses it.
+    static func replace(
+        _ text: String, at path: String, expecting was: Data,
+        swap: (String, String) -> Int32 = swapPlaces
+    ) throws {
+        try refuseALink(at: path)
+        let name = (path as NSString).lastPathComponent
+        let mode = (try? FileManager.default.attributesOfItem(atPath: path))?[.posixPermissions]
+        let temp = try temporary(text, beside: path, mode: mode)
+        guard swap(temp, path) == 0 else {
+            let error = errno
+            unlink(temp)
+            switch error {
+            case ENOENT: throw TrackerRefusal.workflowChanged
+            case ENOTSUP:
+                throw TrackerRefusal.workflowWriteFailed(
+                    "the volume of \(name) cannot swap two files, and a write there could lose "
+                        + "a save made meanwhile; edit \(name) by hand")
+            default: throw failure(path, error)
+            }
+        }
+        // `temp` holds what stood at `path`: the file as read, or another.
+        if holds(temp, was) {
+            unlink(temp)
+            return
+        }
+        try putBack(temp, at: path, over: Data(text.utf8), swap: swap)
+        throw TrackerRefusal.workflowChanged
+    }
+
+    /// Puts the owner's file, taken out to `temp`, back at `path` in place
+    /// of the one written there (`written`). What the swap back takes out
+    /// is the written file, or a save the editor made since: that newer
+    /// save takes the place in turn. A file gone from `path` meanwhile was
+    /// taken away by the owner, and the older save goes with it. When no
+    /// swap is possible, a plain `rename` puts the owner's file back; only
+    /// when that fails too it stays at `temp`, and the refusal names it.
+    private static func putBack(
+        _ temp: String, at path: String, over written: Data, swap: (String, String) -> Int32
+    ) throws {
+        guard swap(temp, path) == 0 else {
+            let error = errno
+            if error == ENOENT {
+                unlink(temp)
+                return
+            }
+            guard rename(temp, path) == 0 else {
+                throw TrackerRefusal.workflowWriteFailed(
+                    "the file saved meanwhile is at \((temp as NSString).lastPathComponent): "
+                        + String(cString: strerror(error)))
+            }
+            return
+        }
+        if holds(temp, written) {
+            unlink(temp)
+            return
+        }
+        // A second save of the editor's came out: it is newer than the one
+        // just put back.
+        guard rename(temp, path) == 0 else {
+            let error = errno
+            throw TrackerRefusal.workflowWriteFailed(
+                "the file saved last is at \((temp as NSString).lastPathComponent): "
+                    + String(cString: strerror(error)))
+        }
+    }
+
+    /// Whether `path` is a regular file of `bytes`: a link to such a file
+    /// is not, as its place is the owner's.
+    private static func holds(_ path: String, _ bytes: Data) -> Bool {
+        var info = stat()
+        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return false }
+        return FileManager.default.contents(atPath: path) == bytes
+    }
+
+    /// Deletes the file, or the link, at `path`; false when there was none.
+    @discardableResult
+    static func remove(at path: String) throws -> Bool {
+        guard unlink(path) == 0 else {
+            let error = errno
+            if error == ENOENT { return false }
+            throw failure(path, error)
+        }
+        return true
+    }
+
+    /// Refused with `workflowIsALink` when a link stands at `path`.
+    static func refuseALink(at path: String) throws {
+        var info = stat()
+        if lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFLNK {
+            throw TrackerRefusal.workflowIsALink((path as NSString).lastPathComponent)
+        }
+    }
+
+    /// `text` in a new file beside `path`, named as the desk names its
+    /// temporary files (`TrackerDesk.temporaryPath`), with `mode` when one
+    /// is given; the folder is made when there is none.
+    private static func temporary(_ text: String, beside path: String, mode: Any? = nil) throws -> String {
+        let directory = (path as NSString).deletingLastPathComponent
+        let name = (path as NSString).lastPathComponent
+        let temp = TrackerDesk.temporaryPath(for: path)
+        do {
+            try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: URL(fileURLWithPath: temp), options: .withoutOverwriting)
+            if let mode {
+                try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: temp)
+            }
+        } catch {
+            unlink(temp)
+            throw TrackerRefusal.workflowWriteFailed("could not write \(name)")
+        }
+        return temp
+    }
+
+    private static func failure(_ path: String, _ error: Int32) -> TrackerRefusal {
+        .workflowWriteFailed(
+            "could not write \((path as NSString).lastPathComponent): \(String(cString: strerror(error)))")
+    }
+}

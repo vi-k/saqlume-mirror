@@ -1,0 +1,5 @@
+# A mode change decides by the mode before it. Review: m17.
+in: Mode
+property: AutoNoMiddleWait
+-         passes == /\ m = "auto" /\ status[t] = "review"
++         passes == /\ mode[x] = "auto" /\ status[t] = "review"

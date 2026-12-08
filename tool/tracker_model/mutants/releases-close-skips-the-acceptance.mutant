@@ -1,0 +1,5 @@
+# set_release closed does not ask for the acceptance: a move in and out withdrew it on the last stage, and the release closes.
+in: Close
+property: PublishOnlyAsAccepted
+-     /\ accepted[r] = Gate
++     /\ TRUE

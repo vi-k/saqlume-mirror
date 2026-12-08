@@ -1,0 +1,6 @@
+# The desk refuses a handing over on the last stage in auto: the task can never be accepted.
+# Backlog, the stages model's seven rules.
+in: ReviewOK
+property: RightCallsGoThrough
+-             \/ stage[i] = Last
++             \/ stage[i] = Last /\ ModeOf(i) = "interactive"

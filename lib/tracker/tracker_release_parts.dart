@@ -1,0 +1,384 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../app/app_dialog.dart';
+import '../console/console_font.dart';
+import '../l10n/app_localizations.dart';
+import '../panel/block_menu.dart' show panelMenuItemStyle, panelMenuStyle;
+import 'tracker_feed.dart' show TrackerActionWord;
+import 'tracker_grid.dart';
+import 'tracker_model.dart';
+import 'tracker_pill.dart';
+import 'tracker_search.dart' show trackerArchiveNewestFirst;
+import 'tracker_stage_actions.dart' show TrackerReleaseTask;
+
+// A task's release, one rule for its card on the panel and its tab:
+// «Release ▾» moves it into an open release, a new one or out of its own,
+// «Found in release ▾» says which closed release its bug was found in; and
+// what a closed release shipped, as its `## Composition` says. See
+// «Перенос» and «Сопровождение» of
+// `docs/records/2026-11-30-tracker-stages-design.md`.
+
+/// The releases a task chooses among: the [open] ones, the next first, and
+/// the [closed] ones, the newest first. With releases off ([on] false) it
+/// chooses none: the helper refuses every move and `found_in` then.
+final class TrackerTaskReleases {
+  const TrackerTaskReleases({
+    required this.open,
+    required this.closed,
+    required this.on,
+  });
+
+  /// The open releases of [list] ([TrackerList.releases]) and the closed
+  /// ones among [archive]'s rows, in the order the helper searches them
+  /// ([trackerArchiveNewestFirst]); none closed while no row is read.
+  factory TrackerTaskReleases.of(
+    TrackerList list,
+    TrackerArchiveRows? archive,
+  ) => TrackerTaskReleases(
+    open: list.releases(),
+    closed: trackerArchiveNewestFirst([
+      for (final row in archive?.rows ?? const <TrackerArchiveRow>[])
+        if (row.isRelease) row,
+    ]),
+    on: list.workflow?.releasesOn ?? false,
+  );
+
+  final List<TrackerItem> open;
+  final List<TrackerArchiveRow> closed;
+  final bool on;
+
+  /// Release [number], open or closed; null for one neither has.
+  TrackerItem? _release(int number) {
+    for (final release in open) {
+      if (release.number == number) return release;
+    }
+    for (final row in closed) {
+      if (row.number == number) return row.toItem();
+    }
+    return null;
+  }
+
+  /// Release [number] as words after «Release:» say it: its name
+  /// ([trackerReleaseTitled]), else its number, `9`; `#9` for one neither
+  /// list has.
+  String _shortName(int number) => switch (_release(number)) {
+    final release? when trackerReleaseTitled(release) => release.title,
+    _? => '$number',
+    null => '#$number',
+  };
+
+  /// The «Release: … ▾» of [task]: «next» in the next release, and for an
+  /// open task in none, which goes into the next one once done (the
+  /// design's «Выпуск: следующий ▾»); «none» for a closed task in none;
+  /// else the release's name, or its number.
+  String releaseLabel(AppLocalizations words, TrackerItem task) {
+    final number = task.release;
+    if (number == null) {
+      return trackerStatusClosed(task.status)
+          ? words.trackerReleaseOfTaskNone
+          : words.trackerReleaseOfTaskNext;
+    }
+    if (_release(number)?.next ?? false) return words.trackerReleaseOfTaskNext;
+    return words.trackerReleaseOfTask(_shortName(number));
+  }
+
+  /// The «Found in release ▾» of a task found in release [found]: the
+  /// release's name, or its number, once one is set.
+  String foundInLabel(AppLocalizations words, int? found) => found == null
+      ? words.trackerFoundIn
+      : words.trackerReleaseFoundInOf(_shortName(found));
+}
+
+/// «Release: … ▾» and «Found in release ▾» of [task], as [releases] has
+/// them; nothing with releases off, nor for an epic or a release.
+///
+/// «Release ▾» lists the open releases, the one the task is in not to be
+/// pressed, then «New release…», which hands the naming to [onNewRelease],
+/// and «Take out of the release» while the task is in one; the button says
+/// the release as [TrackerTaskReleases.releaseLabel] does. «Found in
+/// release ▾» lists the closed releases, the newest first, and «In no
+/// release» once one is set ([TrackerTaskReleases.foundInLabel]). With no
+/// closed release and none set, it is not there.
+///
+/// [keyPrefix] starts the keys: `<keyPrefix>-release`, `-release-to-<n>`,
+/// `-release-new`, `-release-take-out`, `-found-in`, `-found-in-<n>`,
+/// `-found-in-none`. On a card they are the panel's small buttons; [onGrid],
+/// in a task's tab, the console's words ([TrackerActionWord]). [releaseMenu]
+/// and [foundInMenu] are the menus' controllers, for one who must know
+/// whether they are open; none, their own.
+class TrackerTaskReleaseButtons extends StatefulWidget {
+  const TrackerTaskReleaseButtons({
+    super.key,
+    required this.task,
+    required this.releases,
+    required this.onChange,
+    required this.onNewRelease,
+    required this.keyPrefix,
+    this.onGrid = false,
+    this.releaseMenu,
+    this.foundInMenu,
+  });
+
+  final TrackerItem task;
+  final TrackerTaskReleases releases;
+  final void Function(TrackerChange change) onChange;
+  final VoidCallback? onNewRelease;
+  final String keyPrefix;
+  final bool onGrid;
+  final MenuController? releaseMenu;
+  final MenuController? foundInMenu;
+
+  @override
+  State<TrackerTaskReleaseButtons> createState() =>
+      _TrackerTaskReleaseButtonsState();
+}
+
+class _TrackerTaskReleaseButtonsState extends State<TrackerTaskReleaseButtons> {
+  MenuController? _ownRelease;
+  MenuController? _ownFoundIn;
+
+  MenuController get _releaseMenu =>
+      widget.releaseMenu ?? (_ownRelease ??= MenuController());
+
+  MenuController get _foundInMenu =>
+      widget.foundInMenu ?? (_ownFoundIn ??= MenuController());
+
+  Widget _button(String key, String label, VoidCallback onPressed) {
+    if (widget.onGrid) {
+      return TrackerActionWord(
+        key: ValueKey(key),
+        word: label,
+        onPressed: onPressed,
+      );
+    }
+    final theme = Theme.of(context);
+    return TextButton(
+      key: ValueKey(key),
+      style: TextButton.styleFrom(
+        minimumSize: Size.zero,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.compact,
+        side: BorderSide(color: theme.colorScheme.outlineVariant),
+      ),
+      onPressed: onPressed,
+      child: Text(label, style: theme.textTheme.bodySmall),
+    );
+  }
+
+  Widget _item(String key, String label, VoidCallback? onPressed) =>
+      MenuItemButton(
+        key: ValueKey(key),
+        style: panelMenuItemStyle(Theme.of(context)),
+        onPressed: onPressed,
+        child: Text(label),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final task = widget.task;
+    final releases = widget.releases;
+    if (!releases.on || task.isEpic || task.isRelease) {
+      return const SizedBox.shrink();
+    }
+    final words = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final prefix = widget.keyPrefix;
+    final onChange = widget.onChange;
+    final number = task.number;
+    final current = task.release;
+    final found = task.foundIn;
+    void toggle(MenuController menu) =>
+        menu.isOpen ? menu.close() : menu.open();
+    final buttons = <Widget>[
+      MenuAnchor(
+        controller: _releaseMenu,
+        style: panelMenuStyle(theme),
+        menuChildren: [
+          for (final release in releases.open)
+            _item(
+              '$prefix-release-to-${release.number}',
+              trackerReleaseName(words, release),
+              release.number == current
+                  ? null
+                  : () => onChange(
+                      TrackerMoveToRelease(
+                        number: number,
+                        release: release.number,
+                      ),
+                    ),
+            ),
+          _item(
+            '$prefix-release-new',
+            words.trackerReleaseNew,
+            widget.onNewRelease,
+          ),
+          if (current != null)
+            _item(
+              '$prefix-release-take-out',
+              words.trackerReleaseTakeOut,
+              () =>
+                  onChange(TrackerMoveToRelease(number: number, release: null)),
+            ),
+        ],
+        builder: (context, menu, _) => _button(
+          '$prefix-release',
+          releases.releaseLabel(words, task),
+          () => toggle(menu),
+        ),
+      ),
+      if (releases.closed.isNotEmpty || found != null)
+        MenuAnchor(
+          controller: _foundInMenu,
+          style: panelMenuStyle(theme),
+          menuChildren: [
+            for (final row in releases.closed)
+              _item(
+                '$prefix-found-in-${row.number}',
+                trackerReleaseName(words, row.toItem()),
+                row.number == found
+                    ? null
+                    : () => onChange(
+                        TrackerSetFoundIn(number: number, release: row.number),
+                      ),
+              ),
+            if (found != null)
+              _item(
+                '$prefix-found-in-none',
+                words.trackerReleaseFoundInNone,
+                () =>
+                    onChange(TrackerSetFoundIn(number: number, release: null)),
+              ),
+          ],
+          builder: (context, menu, _) => _button(
+            '$prefix-found-in',
+            releases.foundInLabel(words, found),
+            () => toggle(menu),
+          ),
+        ),
+    ];
+    final gap = widget.onGrid
+        ? TrackerGrid.of(ConsoleFont.of(context)).across(2)
+        : 4.0;
+    return Wrap(
+      spacing: gap,
+      runSpacing: widget.onGrid ? 0 : 4,
+      children: buttons,
+    );
+  }
+}
+
+/// Asks the owner the name of a new release: a version or a word, such as
+/// «hotfix 0.5.1». Null when cancelled or left empty; else the name,
+/// trimmed.
+Future<String?> trackerAskReleaseName(BuildContext context) async {
+  final named = await showDialog<String>(
+    context: context,
+    builder: (context) => const _ReleaseNameDialog(),
+  );
+  final title = named?.trim();
+  return title == null || title.isEmpty ? null : title;
+}
+
+class _ReleaseNameDialog extends StatefulWidget {
+  const _ReleaseNameDialog();
+
+  @override
+  State<_ReleaseNameDialog> createState() => _ReleaseNameDialogState();
+}
+
+class _ReleaseNameDialogState extends State<_ReleaseNameDialog> {
+  final _field = TextEditingController();
+
+  @override
+  void dispose() {
+    _field.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final words = AppLocalizations.of(context)!;
+    void make() => Navigator.of(context).pop(_field.text);
+    return AppDialog(
+      title: words.trackerReleaseNewTitle,
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(words.stopCancel),
+        ),
+        FilledButton(onPressed: make, child: Text(words.trackerNewCreate)),
+      ],
+      children: [
+        TextField(
+          key: const ValueKey('tracker-release-name-field'),
+          controller: _field,
+          autofocus: true,
+          decoration: InputDecoration(hintText: words.trackerReleaseNewHint),
+          onSubmitted: (_) => make(),
+        ),
+      ],
+    );
+  }
+}
+
+/// The heading of the section of a release's request that lists its
+/// composition, in English as the feed's notes are
+/// (`TrackerComposition.heading` of the helper).
+const trackerCompositionHeading = '## Composition';
+
+/// A line of the section: `- #<number> <title>`, the commit of the task's
+/// snapshot after the number once the release is closed. A task with no
+/// title has no space after it (`- #5`), as an editor trimming the ends of
+/// lines leaves `- #5 `; the helper's pattern is the same
+/// (`TrackerComposition`).
+final _compositionLine = RegExp(r'^- #(\d+)(?: @([0-9a-f]{7,40}))?(?: (.*))?$');
+
+/// Whether [line] belongs to the section it follows: blank, or a task's.
+bool _inComposition(String line) =>
+    line.trim().isEmpty || line.startsWith('- #');
+
+/// The tasks a release's request [body] lists in its `## Composition`, as
+/// the helper reads them (`TrackerComposition.parse`): the blank lines and
+/// those starting `- #` after the heading, up to any other line; one not of
+/// the shape of a task is left out. A closed release is what this section
+/// says it shipped. Null when the body has no such section.
+List<TrackerReleaseTask>? trackerShippedComposition(String body) {
+  var found = false;
+  final tasks = <TrackerReleaseTask>[];
+  for (final raw in body.split('\n')) {
+    final line = raw.endsWith('\r') ? raw.substring(0, raw.length - 1) : raw;
+    if (line == trackerCompositionHeading) {
+      found = true;
+      tasks.clear();
+      continue;
+    }
+    if (!found) continue;
+    if (!_inComposition(line)) break;
+    final match = _compositionLine.firstMatch(line);
+    final number = int.tryParse(match?[1] ?? '');
+    if (match == null || number == null || number <= 0) continue;
+    tasks.add((number: number, title: match[3] ?? ''));
+  }
+  return found ? tasks : null;
+}
+
+/// [body] without its section `## Composition`: a release's request as the
+/// owner reads it, its tasks listed apart.
+String trackerWithoutComposition(String body) {
+  final kept = <String>[];
+  var inSection = false;
+  for (final raw in body.split('\n')) {
+    final line = raw.endsWith('\r') ? raw.substring(0, raw.length - 1) : raw;
+    if (line == trackerCompositionHeading) {
+      inSection = true;
+      continue;
+    }
+    if (inSection) {
+      if (_inComposition(line)) continue;
+      inSection = false;
+    }
+    kept.add(raw);
+  }
+  return kept.join('\n');
+}

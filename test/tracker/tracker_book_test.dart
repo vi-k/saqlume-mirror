@@ -1,0 +1,3583 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/widgets.dart' show Locale;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:saqlume/app/app_controller.dart';
+import 'package:saqlume/core/ipc/helper_client.dart';
+import 'package:saqlume/core/model/agent_session.dart';
+import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/tracker/tracker_book.dart';
+import 'package:saqlume/tracker/tracker_model.dart';
+import 'package:saqlume/tracker/tracker_numbers.dart';
+import 'package:saqlume/tracker/tracker_sessions.dart';
+import 'package:saqlume/window/window_tracker_sessions.dart';
+
+import '../support/fake_helper.dart';
+import '../support/snapshot_fixtures.dart';
+import '../support/tracker_sessions_fakes.dart';
+
+Map<String, Object?> itemJson(
+  int number, {
+  String title = 'Task',
+  String? status = 'open',
+  int? epic,
+  bool isEpic = false,
+  Object? session,
+  Object? mode,
+}) => {
+  'number': number,
+  'folder': '$number',
+  'is_epic': isEpic,
+  'epic': epic,
+  'title': title,
+  'status': status,
+  'order': 1024,
+  'created': '2026-11-19 10:00',
+  'closed': null,
+  'entries': 0,
+  'images': 0,
+  'header_broken': false,
+  'duplicate': false,
+  'session': ?session,
+  'mode': ?mode,
+};
+
+Map<String, Object?> listJson(
+  String project, {
+  int revision = 1,
+  bool exists = true,
+  List<Map<String, Object?>> items = const [],
+  Map<String, Object?>? archive,
+  String? git,
+}) => {
+  'project': project,
+  'exists': exists,
+  'revision': revision,
+  'items': items,
+  'aliases': <String, Object?>{'1-old': '1-new'},
+  'notes': null,
+  'git': ?git,
+  'archive': ?archive,
+};
+
+/// The list's word on the archive: its index at [version], and the done
+/// and dropped archived tasks of each epic.
+Map<String, Object?> archiveJson(
+  String? version, {
+  bool writable = true,
+  Map<int, ({int done, int dropped})> epics = const {},
+}) => {
+  'version': version,
+  'writable': writable,
+  'epics': {
+    for (final MapEntry(key: epic, value: count) in epics.entries)
+      '$epic': {'done': count.done, 'dropped': count.dropped},
+  },
+};
+
+/// A row of the archive index, with the keys the index file has.
+Map<String, Object?> rowJson(
+  int number, {
+  String title = 'Old',
+  String kind = 'task',
+  String status = 'done',
+  int? epic,
+  String? closed = '2026-11-30T14:02:11+05:00',
+}) => {
+  'number': number,
+  'kind': kind,
+  'status': status,
+  'title': title,
+  'epic': epic,
+  'path': '$number-old',
+  'created': '2026-11-19T12:08:53+05:00',
+  'closed': closed,
+  'commit': 'c0ffee$number',
+};
+
+Map<String, Object?> snapshotWith(Map<String, int> revisions) =>
+    snapshotJson()
+      ..['trackers'] = [
+        for (final entry in revisions.entries)
+          {'project': entry.key, 'revision': entry.value},
+      ];
+
+/// [words] as the book types them into a session: after the mark that
+/// keeps them out of the epic's feed.
+String told(String words) => '$trackerToldMark$words';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  const project = '/Users/owner/dev/app';
+  late FakeHelper helper;
+
+  setUp(() => helper = FakeHelper());
+
+  /// [disposes] when the case closes the book itself.
+  Future<(AppController, TrackerBook)> connected({
+    bool disposes = false,
+  }) async {
+    final controller = AppController(
+      client: HelperClient(
+        transport: helper,
+        delay: helper.waitBeforeReconnect,
+      ),
+      clock: () => DateTime.parse(fixedCapturedAt),
+    );
+    addTearDown(controller.dispose);
+    await controller.start();
+    await pumpEventQueue();
+    final book = TrackerBook(controller);
+    if (!disposes) addTearDown(book.dispose);
+    return (controller, book);
+  }
+
+  int listRequests() =>
+      helper.requests.where((request) => request.type == 'tracker_list').length;
+
+  test(
+    'list is read once and again when the snapshot revision changes',
+    () async {
+      helper.reply('tracker_list', listJson(project, items: [itemJson(1)]));
+      final (_, book) = await connected();
+
+      await book.watch(project);
+      expect(listRequests(), 1);
+      expect(book.list(project)!.items.single.number, 1);
+      expect(book.list(project)!.aliases, {'1-old': '1-new'});
+
+      helper.publish(snapshotWith({project: 1}));
+      await pumpEventQueue();
+      expect(listRequests(), 1);
+
+      helper.reply(
+        'tracker_list',
+        listJson(project, revision: 2, items: [itemJson(1), itemJson(2)]),
+      );
+      helper.publish(snapshotWith({project: 2}));
+      await pumpEventQueue();
+      expect(listRequests(), 2);
+      expect(book.list(project)!.items.length, 2);
+    },
+  );
+
+  test('a lower revision after a helper restart is read again', () async {
+    helper.reply(
+      'tracker_list',
+      listJson(project, revision: 7, items: [itemJson(1)]),
+    );
+    final (_, book) = await connected();
+    await book.watch(project);
+
+    helper.reply(
+      'tracker_list',
+      listJson(project, revision: 0, items: [itemJson(1), itemJson(2)]),
+    );
+    helper.publish(snapshotWith({project: 0}));
+    await pumpEventQueue();
+
+    expect(listRequests(), 2);
+    expect(book.list(project)!.revision, 0);
+    expect(book.list(project)!.items.length, 2);
+  });
+
+  test('a reconnect asks again for every watched project', () async {
+    helper.reply('tracker_list', listJson(project));
+    final (_, book) = await connected();
+    await book.watch(project);
+    helper.publish(snapshotWith({project: 1}));
+    await pumpEventQueue();
+    expect(listRequests(), 1);
+
+    await helper.breakConnection();
+    await pumpEventQueue();
+    helper.acceptsConnections = true;
+    helper.allowReconnect();
+    await pumpEventQueue();
+
+    expect(listRequests(), 2);
+  });
+
+  test('the book tells when the helper goes and comes back', () async {
+    final (_, book) = await connected();
+    expect(book.connected, isTrue);
+    final told = <bool>[];
+    book.addListener(() => told.add(book.connected));
+
+    await helper.breakConnection();
+    await pumpEventQueue();
+    expect(book.connected, isFalse);
+    helper.acceptsConnections = true;
+    helper.allowReconnect();
+    await pumpEventQueue();
+
+    expect(book.connected, isTrue);
+    expect(told, [false, true], reason: 'with no project watched');
+  });
+
+  test('a project that vanishes from the snapshot is asked again', () async {
+    helper.reply('tracker_list', listJson(project));
+    final (_, book) = await connected();
+    await book.watch(project);
+    helper.publish(snapshotWith({project: 1}));
+    await pumpEventQueue();
+    expect(listRequests(), 1);
+
+    helper.publish(snapshotWith({}));
+    await pumpEventQueue();
+
+    expect(listRequests(), 2);
+  });
+
+  test('a snapshot without trackers reads nothing again', () async {
+    helper.reply('tracker_list', listJson(project));
+    final (_, book) = await connected();
+    await book.watch(project);
+
+    helper.publish(snapshotJson());
+    await pumpEventQueue();
+
+    expect(listRequests(), 1);
+  });
+
+  test(
+    'a failed read is tried again when the snapshot names the project',
+    () async {
+      helper.refuse(
+        'tracker_list',
+        code: 'tracker_busy',
+        message: 'Try again in a moment.',
+      );
+      final (_, book) = await connected();
+      await book.watch(project);
+      expect(book.problem(project), isNotNull);
+      expect(listRequests(), 1);
+
+      helper.stopRefusing('tracker_list');
+      helper.reply('tracker_list', listJson(project, revision: 1));
+      helper.publish(snapshotWith({project: 1}));
+      await pumpEventQueue();
+
+      expect(listRequests(), 2);
+      expect(book.problem(project), isNull);
+      expect(book.list(project)!.revision, 1);
+    },
+  );
+
+  // Outside git the folder keeps its own; the home folder and the root
+  // keep none, as the helper refuses them.
+  test('a tracker may be kept outside git, not at home or the root', () async {
+    final root = Directory.systemTemp.createTempSync('tracker-book-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final (_, book) = await connected();
+
+    expect(book.canKeep(root.path), isTrue);
+    expect(book.canKeep('/'), isFalse);
+    expect(book.canKeep(Platform.environment['HOME']!), isFalse);
+  });
+
+  test('hasFolder is kept until a refresh trigger', () async {
+    final root = Directory.systemTemp.createTempSync('tracker-book-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final main = '${root.path}/app';
+    Directory('$main/.git').createSync(recursive: true);
+    Directory('$main/.tracker').createSync();
+    helper.reply('tracker_list', listJson(main, exists: false));
+    final (_, book) = await connected();
+
+    expect(book.hasFolder(main), isTrue);
+    Directory('$main/.tracker').deleteSync();
+    expect(book.hasFolder(main), isTrue);
+
+    await book.watch(main);
+    expect(book.hasFolder(main), isFalse);
+
+    Directory('$main/.tracker').createSync();
+    helper.reply('tracker_list', listJson(main, revision: 1));
+    helper.publish(snapshotWith({main: 0}));
+    await pumpEventQueue();
+    helper.publish(snapshotWith({main: 1}));
+    await pumpEventQueue();
+    expect(book.hasFolder(main), isTrue);
+  });
+
+  test('a create makes the folder known at once and watches it', () async {
+    final root = Directory.systemTemp.createTempSync('tracker-book-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final main = '${root.path}/app';
+    Directory('$main/.git').createSync(recursive: true);
+    // The helper's answer says nothing of the folder; the book still knows it.
+    helper.reply('tracker_change', listJson(main, exists: false));
+    final (_, book) = await connected();
+    expect(book.hasFolder(main), isFalse);
+    var notified = 0;
+    book.addListener(() => notified++);
+
+    await book.change(main, const TrackerCreate());
+
+    expect(book.hasFolder(main), isTrue);
+    expect(notified, greaterThan(0));
+    helper.reply('tracker_list', listJson(main, revision: 5));
+    helper.publish(snapshotWith({main: 5}));
+    await pumpEventQueue();
+    expect(book.list(main)!.revision, 5, reason: 'watched after the create');
+  });
+
+  test('a change sends its kind and payload', () async {
+    helper.reply('tracker_change', listJson(project, revision: 3));
+    final (_, book) = await connected();
+    var notified = 0;
+    book.addListener(() => notified += 1);
+
+    await book.change(
+      project,
+      const TrackerSetStatus(number: 14, status: TrackerStatus.review),
+    );
+
+    final request = helper.requests.lastWhere(
+      (request) => request.type == 'tracker_change',
+    );
+    expect(request.payload, {
+      'project': project,
+      'change': {'kind': 'set_status', 'number': 14, 'status': 'review'},
+    });
+    expect(book.list(project)!.revision, 3);
+    expect(notified, 1);
+  });
+
+  // A comment typed in a tracker tab and not sent when the app quits:
+  // «отправляй» (2026-11-20).
+  group('sendDrafts', () {
+    late Directory dir;
+    setUp(() => dir = Directory.systemTemp.createTempSync('tracker-drafts-'));
+    tearDown(() => dir.deleteSync(recursive: true));
+
+    List<Object?> sent() => [
+      for (final request in helper.requests)
+        if (request.type == 'tracker_change') request.payload['change'],
+    ];
+
+    test('a draft goes as its comment, one on its way waits', () async {
+      helper.reply('tracker_change', listJson(project, revision: 3));
+      final (_, book) = await connected();
+      final picture = '${dir.path}/paste-1.png';
+      File(picture).writeAsBytesSync([1]);
+      final sent13 = trackerTabPath(project, 13);
+      final going14 = trackerTabPath(project, 14);
+      book.keepDraft(
+        sent13,
+        text: ' see \n',
+        pictures: [picture, '${dir.path}/gone.png'],
+      );
+      book.keepDraft(going14, text: 'on its way');
+      book.sendingDraft(going14, sending: true);
+      book.keepDraft(trackerTabPath(project, 15), text: '   ');
+
+      await book.sendDrafts();
+
+      // No console types a draft: the holder hears of it by the helper's
+      // note.
+      expect(sent(), [
+        {
+          'kind': 'comment',
+          'number': 13,
+          'text': 'see',
+          'images': [picture],
+          'delivered': false,
+        },
+      ]);
+      expect(book.draft(sent13), isNull);
+      expect(File(picture).existsSync(), isFalse);
+      expect(book.draft(going14)?.text, 'on its way');
+    });
+
+    test('a refused draft stays with its picture', () async {
+      helper.refuse(
+        'tracker_change',
+        code: 'tracker_header_broken',
+        message: 'The header of item 13 cannot be read.',
+      );
+      final (_, book) = await connected();
+      final picture = '${dir.path}/paste-1.png';
+      File(picture).writeAsBytesSync([1]);
+      final tab = trackerTabPath(project, 13);
+      book.keepDraft(tab, text: 'see', pictures: [picture]);
+
+      await book.sendDrafts();
+
+      expect(sent(), hasLength(1));
+      expect(book.draft(tab)?.pictures, [picture]);
+      expect(File(picture).existsSync(), isTrue);
+    });
+  });
+
+  /// «Доставка» of `docs/records/2026-11-21-tracker-sessions-design.md`:
+  /// the owner's word goes into the console of the session that is to
+  /// hear it, once the helper took the change, or to the helper's note.
+  group('delivery', () {
+    final en = lookupAppLocalizations(const Locale('en'));
+
+    Map<String, Object?> lastChange() =>
+        (helper.requests
+                    .lastWhere((request) => request.type == 'tracker_change')
+                    .payload['change']!
+                as Map)
+            .cast<String, Object?>();
+
+    /// The session the last change named to type into (`typing`).
+    Object? lastTyping() => helper.requests
+        .lastWhere((request) => request.type == 'tracker_change')
+        .payload['typing'];
+
+    /// The book over [items], told of the window's sessions.
+    Future<TrackerBook> over(
+      List<Map<String, Object?>> items,
+      TrackerSessions sessions, {
+      List<Map<String, Object?>>? after,
+      bool disposes = false,
+    }) async {
+      helper
+        ..reply('tracker_list', listJson(project, items: items))
+        ..reply(
+          'tracker_change',
+          listJson(project, revision: 2, items: after ?? items),
+        );
+      final (_, book) = await connected(disposes: disposes);
+      book.sessions = sessions;
+      await book.watch(project);
+      return book;
+    }
+
+    // The codex review of task 181, round 5: the box would not take the
+    // note for the task's holder, and the window, seeing only the epic's
+    // lead, typed the holder's work into the lead's console.
+    for (final shown in [true, false]) {
+      test('a decision whose note the box refused goes to the holder the '
+          'helper chose, its console shown: $shown', () async {
+        final lead = FakeSessionInput();
+        final holder = FakeSessionInput();
+        final missed = <String>[];
+        final items = [
+          itemJson(1, title: 'Payments', isEpic: true, session: 'claude a1'),
+          itemJson(2, title: 'Refunds', epic: 1, session: 'claude b2'),
+        ];
+        // The window sees only the lead when the owner presses: it asks to
+        // type into the lead, and the holder's console, when shown, comes
+        // up meanwhile (round 6).
+        final inputs = {'claude a1': lead};
+        final book = await over(
+          items,
+          fakeSessions(inputs: inputs, missed: missed),
+        );
+        Object? typing;
+        helper.replyBy('tracker_change', (payload) {
+          typing = payload['typing'];
+          if (shown) inputs['claude b2'] = holder;
+          return {
+            ...listJson(project, revision: 2, items: items),
+            'noted': false,
+            'note_for': 'claude b2',
+          };
+        });
+
+        await book.change(
+          project,
+          const TrackerDecideOffer(
+            number: 2,
+            offer: 1,
+            decision: TrackerOfferDecision.fix,
+          ),
+          words: en,
+        );
+
+        expect(typing, 'claude a1');
+        expect(lead.sent, isEmpty);
+        if (shown) {
+          expect(holder.sent, [
+            told(en.trackerToldOfferFix('task', 1, 2, 'Refunds')),
+          ]);
+          expect(missed, isEmpty);
+        } else {
+          expect(missed.single, contains('not typed into claude b2'));
+        }
+      });
+    }
+
+    // The codex review of task 181, round 4: a press in a task's card
+    // before the project's first list was read.
+    test('a decision before the list is read, the helper leaving no note, '
+        'is typed into the holder the answer shows', () async {
+      final console = FakeSessionInput();
+      helper.reply('tracker_change', {
+        ...listJson(
+          project,
+          items: [itemJson(2, title: 'Pay', session: 'claude a1')],
+        ),
+        'noted': false,
+      });
+      final (_, book) = await connected();
+      book.sessions = fakeSessions(inputs: {'claude a1': console});
+
+      await book.change(
+        project,
+        const TrackerDecideOffer(
+          number: 2,
+          offer: 1,
+          decision: TrackerOfferDecision.fix,
+        ),
+        words: en,
+      );
+
+      expect(lastChange()['delivered'], isFalse);
+      expect(console.sent, [told(en.trackerToldOfferFix('task', 1, 2, 'Pay'))]);
+    });
+
+    // The codex review of task 181, round 4: sent not typed with the
+    // holder's console ready, the decision got both the note and the
+    // console's line.
+    test('a decision the helper left its note of is typed nowhere', () async {
+      final console = FakeSessionInput();
+      final book = await over([
+        itemJson(2, title: 'Pay', session: 'claude a1'),
+      ], fakeSessions(inputs: {'claude a1': console}));
+      helper.reply('tracker_change', {
+        ...listJson(
+          project,
+          revision: 2,
+          items: [itemJson(2, title: 'Pay', session: 'claude a1')],
+        ),
+        'noted': true,
+      });
+
+      await book.change(
+        project,
+        const TrackerDecideOffer(
+          number: 2,
+          offer: 1,
+          decision: TrackerOfferDecision.fix,
+          delivered: false,
+        ),
+        words: en,
+      );
+
+      expect(console.sent, isEmpty);
+    });
+
+    test('a change before the list is read is left to the helper', () async {
+      final console = FakeSessionInput();
+      helper.reply(
+        'tracker_change',
+        listJson(project, items: [itemJson(2, session: 'claude a1')]),
+      );
+      final (_, book) = await connected();
+      book.sessions = fakeSessions(inputs: {'claude a1': console});
+
+      await book.change(
+        project,
+        const TrackerComment(number: 2, text: 'Look'),
+        words: en,
+      );
+
+      expect(lastChange()['delivered'], isFalse);
+      expect(console.sent, isEmpty);
+    });
+
+    test('a comment goes into the holder\'s console once the helper took '
+        'it, and the helper leaves no note', () async {
+      final console = FakeSessionInput();
+      final book = await over([
+        itemJson(2, title: 'Pay', session: 'claude a1'),
+      ], fakeSessions(inputs: {'claude a1': console}));
+
+      await book.change(
+        project,
+        const TrackerComment(number: 2, text: '  Look at it '),
+        words: en,
+      );
+
+      expect(lastChange(), {
+        'kind': 'comment',
+        'number': 2,
+        'text': '  Look at it ',
+      });
+      expect(lastTyping(), 'claude a1');
+      expect(console.sent, [told(en.trackerToldComment('task', 2, 'Pay'))]);
+    });
+
+    // Task 167: a fix decided under an offer is the holder's work, and a
+    // note alone reached a session waiting only at its next tool call.
+    test('fix it here goes into the holder\'s console, and the helper '
+        'leaves no note', () async {
+      final console = FakeSessionInput();
+      final book = await over([
+        itemJson(2, title: 'Pay', session: 'claude a1'),
+      ], fakeSessions(inputs: {'claude a1': console}));
+
+      await book.change(
+        project,
+        const TrackerDecideOffer(
+          number: 2,
+          offer: 1,
+          decision: TrackerOfferDecision.fix,
+        ),
+        words: en,
+      );
+
+      expect(lastChange(), {
+        'kind': 'decide_offer',
+        'number': 2,
+        'offer': 1,
+        'decision': 'fix',
+      });
+      expect(lastTyping(), 'claude a1');
+      expect(console.sent, [told(en.trackerToldOfferFix('task', 1, 2, 'Pay'))]);
+    });
+
+    // Task 181: a session heard only of a fix, and told the owner a task
+    // whose offer was decided could not close.
+    test('a drop goes into the holder\'s console', () async {
+      final console = FakeSessionInput();
+      final book = await over([
+        itemJson(2, title: 'Pay', session: 'claude a1'),
+      ], fakeSessions(inputs: {'claude a1': console}));
+
+      await book.change(
+        project,
+        const TrackerDecideOffer(
+          number: 2,
+          offer: 2,
+          decision: TrackerOfferDecision.drop,
+        ),
+        words: en,
+      );
+
+      expect(lastChange(), {
+        'kind': 'decide_offer',
+        'number': 2,
+        'offer': 2,
+        'decision': 'drop',
+      });
+      expect(lastTyping(), 'claude a1');
+      expect(console.sent, [
+        told(
+          'The owner decided offer 2 of task 2 “Pay”: dropped. Nothing to do '
+          'here: it no longer holds the task open.',
+        ),
+      ]);
+    });
+
+    // The codex review of task 181: the window still showed the holder,
+    // which had let go of the task, and typed the decision into it.
+    test('a decision on a task its holder let go of meanwhile is typed '
+        'into no console', () async {
+      final console = FakeSessionInput();
+      final book = await over(
+        [itemJson(2, title: 'Pay', session: 'claude a1')],
+        fakeSessions(inputs: {'claude a1': console}),
+        after: [itemJson(2, title: 'Pay')],
+      );
+
+      await book.change(
+        project,
+        const TrackerDecideOffer(
+          number: 2,
+          offer: 1,
+          decision: TrackerOfferDecision.drop,
+        ),
+        words: en,
+      );
+
+      expect(lastTyping(), 'claude a1');
+      expect(console.sent, isEmpty);
+    });
+
+    // The codex review of task 181, round 2: a session took the task the
+    // window still showed free of the old holder, and the helper, not yet
+    // knowing the new one, left nobody a note.
+    test('a decision on a task another session took meanwhile is typed '
+        'into its console', () async {
+      final old = FakeSessionInput();
+      final fresh = FakeSessionInput();
+      final book = await over(
+        [itemJson(2, title: 'Pay', session: 'claude a1')],
+        fakeSessions(inputs: {'claude a1': old, 'claude b2': fresh}),
+        after: [itemJson(2, title: 'Pay', session: 'claude b2')],
+      );
+
+      await book.change(
+        project,
+        const TrackerDecideOffer(
+          number: 2,
+          offer: 1,
+          decision: TrackerOfferDecision.drop,
+        ),
+        words: en,
+      );
+
+      expect(lastTyping(), 'claude a1');
+      expect(old.sent, isEmpty);
+      expect(
+        fresh.sent,
+        contains(told(en.trackerToldOfferDrop('task', 1, 2, 'Pay'))),
+      );
+    });
+
+    test('a decision on a task another session took meanwhile, its console '
+        'not ready, is typed into no console and said missed', () async {
+      final old = FakeSessionInput();
+      final fresh = FakeSessionInput(ready: false);
+      final missed = <String>[];
+      final book = await over(
+        [itemJson(2, title: 'Pay', session: 'claude a1')],
+        fakeSessions(
+          inputs: {'claude a1': old, 'claude b2': fresh},
+          missed: missed,
+        ),
+        after: [itemJson(2, title: 'Pay', session: 'claude b2')],
+      );
+
+      await book.change(
+        project,
+        const TrackerDecideOffer(
+          number: 2,
+          offer: 1,
+          decision: TrackerOfferDecision.drop,
+        ),
+        words: en,
+      );
+
+      expect(old.sent, isEmpty);
+      expect(fresh.sent, isEmpty);
+      expect(missed.single, contains('not typed into claude b2'));
+    });
+
+    // The codex review of task 181, round 3: the window sent a decision on
+    // a free task untyped, a session the helper did not know yet took it,
+    // and the helper, knowing nobody, left no note.
+    for (final noted in [false, null, true]) {
+      test('a decision sent untyped, the helper saying it left a note: '
+          '$noted', () async {
+        final fresh = FakeSessionInput();
+        final book = await over([
+          itemJson(2, title: 'Pay'),
+        ], fakeSessions(inputs: {'claude b2': fresh}));
+        helper.reply('tracker_change', {
+          ...listJson(
+            project,
+            revision: 2,
+            items: [itemJson(2, title: 'Pay', session: 'claude b2')],
+          ),
+          'noted': ?noted,
+        });
+
+        await book.change(
+          project,
+          const TrackerDecideOffer(
+            number: 2,
+            offer: 1,
+            decision: TrackerOfferDecision.drop,
+          ),
+          words: en,
+        );
+
+        expect(lastTyping(), isNull);
+        // Typed only when the helper says it left none: a helper from
+        // before the answer said it is taken at its note.
+        expect(
+          fresh.sent,
+          noted == false
+              ? [told(en.trackerToldOfferDrop('task', 1, 2, 'Pay'))]
+              : isEmpty,
+        );
+      });
+    }
+
+    // The codex review of task 181, rounds 3 and 4: the console a decision
+    // went to instead is the book's while it types, and the owner's word
+    // to that session meanwhile is left to the helper.
+    test('a decision typed into a holder that took the task meanwhile keeps '
+        'its console from other words', () async {
+      final old = FakeSessionInput();
+      final fresh = FakeSessionInput()..takes = false;
+      final book = await over(
+        [
+          itemJson(2, title: 'Pay', session: 'claude a1'),
+          itemJson(3, title: 'Ship', session: 'claude b2'),
+        ],
+        fakeSessions(inputs: {'claude a1': old, 'claude b2': fresh}),
+        after: [
+          itemJson(2, title: 'Pay', session: 'claude b2'),
+          itemJson(3, title: 'Ship', session: 'claude b2'),
+        ],
+      );
+
+      final deciding = book.change(
+        project,
+        const TrackerDecideOffer(
+          number: 2,
+          offer: 1,
+          decision: TrackerOfferDecision.drop,
+        ),
+        words: en,
+      );
+      while (fresh.tries == 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 1));
+      }
+      await book.change(
+        project,
+        const TrackerComment(number: 3, text: 'Look'),
+        words: en,
+      );
+      await deciding;
+
+      expect(lastTyping(), isNull);
+      expect(lastChange()['delivered'], isFalse);
+      expect(fresh.putIn, [told(en.trackerToldOfferDrop('task', 1, 2, 'Pay'))]);
+    });
+
+    // The codex review of task 181, round 3: a decision the helper left
+    // its own recipient a note of is typed into no other console.
+    test('a decision the helper names a recipient of is typed into no '
+        'console', () async {
+      final old = FakeSessionInput();
+      final fresh = FakeSessionInput();
+      final book = await over([
+        itemJson(2, title: 'Pay', session: 'claude a1'),
+      ], fakeSessions(inputs: {'claude a1': old, 'claude b2': fresh}));
+      helper.reply('tracker_change', {
+        ...listJson(
+          project,
+          revision: 2,
+          items: [itemJson(2, title: 'Pay', session: 'claude b2')],
+        ),
+        'recipient': 'claude c3',
+      });
+
+      await book.change(
+        project,
+        const TrackerDecideOffer(
+          number: 2,
+          offer: 1,
+          decision: TrackerOfferDecision.drop,
+        ),
+        words: en,
+      );
+
+      expect(old.sent, isEmpty);
+      expect(fresh.sent, isEmpty);
+    });
+
+    test('a task for later goes into the holder\'s console with the task '
+        'the helper made, and another project\'s folder', () async {
+      final console = FakeSessionInput();
+      final book = await over([
+        itemJson(2, title: 'Pay', session: 'claude a1'),
+      ], fakeSessions(inputs: {'claude a1': console}));
+      helper.reply('tracker_change', {
+        ...listJson(
+          project,
+          revision: 2,
+          items: [itemJson(2, title: 'Pay', session: 'claude a1')],
+        ),
+        'task': 7,
+      });
+
+      final made = await book.decideOffer(
+        project,
+        const TrackerDecideOffer(
+          number: 2,
+          offer: 1,
+          decision: TrackerOfferDecision.task,
+        ),
+        words: en,
+      );
+
+      expect(made, (task: 7, project: null));
+      expect(lastTyping(), 'claude a1');
+      expect(console.sent, [
+        told(
+          'The owner decided offer 1 of task 2 “Pay”: a task for later, #7. '
+          'Nothing to do here: it no longer holds the task open.',
+        ),
+      ]);
+
+      helper.reply('tracker_change', {
+        ...listJson(
+          project,
+          revision: 3,
+          items: [itemJson(2, title: 'Pay', session: 'claude a1')],
+        ),
+        'task': 4,
+        'task_project': '/Users/owner/dev/lib',
+      });
+      await book.decideOffer(
+        project,
+        const TrackerDecideOffer(
+          number: 2,
+          offer: 2,
+          decision: TrackerOfferDecision.task,
+        ),
+        words: en,
+      );
+
+      expect(
+        console.sent.last,
+        told(
+          'The owner decided offer 2 of task 2 “Pay”: a task for later, #4 in '
+          '/Users/owner/dev/lib. Nothing to do here: it no longer holds the '
+          'task open.',
+        ),
+      );
+
+      // This project's own path is no other project: the codex review of
+      // task 181 found the window's own projects unguarded.
+      helper.reply('tracker_change', {
+        ...listJson(
+          project,
+          revision: 4,
+          items: [itemJson(2, title: 'Pay', session: 'claude a1')],
+        ),
+        'task': 8,
+        'task_project': project,
+      });
+      await book.decideOffer(
+        project,
+        const TrackerDecideOffer(
+          number: 2,
+          offer: 3,
+          decision: TrackerOfferDecision.task,
+        ),
+        words: en,
+      );
+
+      expect(
+        console.sent.last,
+        told(en.trackerToldOfferTask('task', 3, 2, 'Pay', 8)),
+      );
+    });
+
+    // The review of task 167, round 2, P3-1: an epic's own offer was said
+    // an offer of a task.
+    test('fix it here under an epic\'s own offer says the epic', () async {
+      final ru = lookupAppLocalizations(const Locale('ru'));
+      final console = FakeSessionInput();
+      final book = await over([
+        itemJson(1, title: 'Consoles', isEpic: true, session: 'claude a1'),
+      ], fakeSessions(inputs: {'claude a1': console}));
+
+      await book.change(
+        project,
+        const TrackerDecideOffer(
+          number: 1,
+          offer: 2,
+          decision: TrackerOfferDecision.fix,
+        ),
+        words: en,
+      );
+
+      expect(console.sent, [
+        told(
+          'The owner decided offer 2 of epic 1 “Consoles”: fix it in this '
+          'epic before you hand it over.',
+        ),
+      ]);
+      expect(
+        ru.trackerToldOfferFix('epic', 2, 1, 'Консоли'),
+        'Владелец решил предложение 2 эпика 1 «Консоли»: исправить в этом '
+        'эпике, прежде чем сдавать эпик.',
+      );
+      expect(
+        ru.trackerToldOfferFix('task', 2, 1, 'Оплата'),
+        'Владелец решил предложение 2 задачи 1 «Оплата»: исправить в этой '
+        'задаче, прежде чем сдавать задачу.',
+      );
+      // Task 181: the other decisions, of an epic's offer and of a task's.
+      expect(
+        ru.trackerToldOfferDrop('epic', 2, 1, 'Консоли'),
+        'Владелец решил предложение 2 эпика 1 «Консоли»: снято. Здесь делать '
+        'нечего: эпик оно больше не держит.',
+      );
+      expect(
+        ru.trackerToldOfferTask('task', 2, 1, 'Оплата', 7),
+        'Владелец решил предложение 2 задачи 1 «Оплата»: задача на потом, #7. '
+        'Здесь делать нечего: задачу оно больше не держит.',
+      );
+      expect(
+        ru.trackerToldOfferTaskThere('task', 2, 1, 'Оплата', 4, '/p/lib'),
+        'Владелец решил предложение 2 задачи 1 «Оплата»: задача на потом, #4 '
+        'в /p/lib. Здесь делать нечего: задачу оно больше не держит.',
+      );
+      expect(
+        en.trackerToldOfferTask('epic', 2, 1, 'Consoles', 7),
+        'The owner decided offer 2 of epic 1 “Consoles”: a task for later, '
+        '#7. Nothing to do here: it no longer holds the epic open.',
+      );
+    });
+
+    test(
+      'words the window would type into the lead are not typed when the '
+      'helper names the holder it knows live: the note is the holder\'s',
+      () async {
+        final lead = FakeSessionInput();
+        final items = [
+          itemJson(
+            1,
+            title: 'Icons',
+            isEpic: true,
+            status: null,
+            session: 'codex l1',
+          ),
+          itemJson(2, title: 'Tray', epic: 1, session: 'claude h1'),
+        ];
+        final book = await over(
+          items,
+          fakeSessions(inputs: {'codex l1': lead}),
+        );
+        helper.reply('tracker_change', {
+          ...listJson(project, revision: 2, items: items),
+          'recipient': 'claude h1',
+        });
+
+        await book.change(
+          project,
+          const TrackerComment(number: 2, text: 'Look'),
+          words: en,
+        );
+
+        expect(lastChange(), isNot(contains('delivered')));
+        expect(lastTyping(), 'codex l1');
+        expect(lead.sent, isEmpty);
+      },
+    );
+
+    test('a change the window types nothing of names no session to type '
+        'into', () async {
+      final book = await over([
+        itemJson(2, title: 'Pay', session: 'claude a1'),
+      ], fakeSessions(live: {'claude a1'}));
+
+      await book.change(
+        project,
+        const TrackerComment(number: 2, text: 'Look'),
+        words: en,
+      );
+
+      expect(lastChange(), containsPair('delivered', false));
+      expect(lastTyping(), isNull);
+    });
+
+    test('a console asking the owner is not typed into: the helper leaves '
+        'the note', () async {
+      final console = FakeSessionInput(askingOwner: true);
+      final book = await over([
+        itemJson(2, title: 'Pay', session: 'claude a1'),
+      ], fakeSessions(inputs: {'claude a1': console}));
+
+      await book.change(
+        project,
+        const TrackerComment(number: 2, text: 'Look'),
+        words: en,
+      );
+
+      expect(lastChange(), containsPair('delivered', false));
+      expect(console.sent, isEmpty);
+    });
+
+    test('a codex with no composer is not typed into either', () async {
+      final codex = FakeSessionInput(ready: false);
+      final book = await over([
+        itemJson(2, title: 'Pay', session: 'codex t1'),
+      ], fakeSessions(inputs: {'codex t1': codex}));
+
+      await book.change(
+        project,
+        const TrackerSetStatus(number: 2, status: TrackerStatus.done),
+        words: en,
+      );
+
+      expect(lastChange(), containsPair('delivered', false));
+      expect(codex.sent, isEmpty);
+    });
+
+    /// The answer to a change, with [events] for the window to print.
+    Map<String, Object?> withEvents(
+      List<Map<String, Object?>> items,
+      List<Map<String, Object?>> events,
+    ) => {...listJson(project, revision: 2, items: items), 'events': events};
+
+    Map<String, Object?> eventJson(String id, String session, String text) => {
+      'id': id,
+      'number': int.parse(id.split('-').first),
+      'session': session,
+      'text': '[event $id] Saqlume: $text',
+    };
+
+    List<Object?> seenIds() => [
+      for (final request in helper.requests)
+        if (request.type == 'tracker_events_seen') ...[
+          request.payload['project'],
+          ...(request.payload['ids']! as List),
+        ],
+    ];
+
+    test('an event of the change is printed into its holder\'s console as '
+        'the helper wrote it, and the helper is told it was', () async {
+      final console = FakeSessionInput();
+      final items = [itemJson(1, status: 'review', session: 'claude a1')];
+      final book = await over(
+        items,
+        fakeSessions(inputs: {'claude a1': console}),
+      );
+      helper.reply(
+        'tracker_change',
+        withEvents(items, [
+          eventJson('1-2', 'claude a1', 'the owner accepted stage "Design".'),
+        ]),
+      );
+
+      await book.change(
+        project,
+        const TrackerAcceptStage(number: 1, stage: 'design', since: 3),
+        words: en,
+      );
+
+      expect(lastChange(), {
+        'kind': 'accept_stage',
+        'number': 1,
+        'stage': 'design',
+        'since': 3,
+      });
+      expect(console.sent, [
+        '[event 1-2] Saqlume: the owner accepted stage "Design".',
+      ]);
+      expect(seenIds(), [project, '1-2']);
+    });
+
+    test('the events of one holder go in one text, in their order', () async {
+      final console = FakeSessionInput();
+      final items = [
+        itemJson(1, isEpic: true, status: null, session: 'claude a1'),
+        itemJson(2, epic: 1, status: 'review', session: 'claude a1'),
+        itemJson(3, epic: 1, status: 'review'),
+      ];
+      final book = await over(
+        items,
+        fakeSessions(inputs: {'claude a1': console}),
+      );
+      helper.reply(
+        'tracker_change',
+        withEvents(items, [
+          eventJson('2-1', 'claude a1', 'go on with task 2.'),
+          eventJson('3-4', 'claude a1', 'go on with task 3.'),
+        ]),
+      );
+
+      await book.change(
+        project,
+        const TrackerSetMode(number: 1, mode: TrackerMode.auto),
+      );
+
+      expect(console.sent, [
+        '[event 2-1] Saqlume: go on with task 2.\n\n'
+            '[event 3-4] Saqlume: go on with task 3.',
+      ]);
+      expect(seenIds(), [project, '2-1', '3-4']);
+    });
+
+    test('the holder of an event hears it alone, not the window\'s own word '
+        'of the change besides', () async {
+      final console = FakeSessionInput();
+      final items = [itemJson(1, status: 'review', session: 'claude a1')];
+      final book = await over(
+        items,
+        fakeSessions(inputs: {'claude a1': console}),
+      );
+      helper.reply(
+        'tracker_change',
+        withEvents(items, [
+          eventJson('1-1', 'claude a1', 'gate "Plan" no longer waits.'),
+        ]),
+      );
+
+      await book.change(
+        project,
+        const TrackerSetMode(number: 1, mode: TrackerMode.auto),
+        words: en,
+      );
+
+      // Typed by the window, as the helper was told: no note of its own.
+      expect(lastChange(), isNot(contains('delivered')));
+      expect(console.sent, [
+        '[event 1-1] Saqlume: gate "Plan" no longer waits.',
+      ]);
+      expect(seenIds(), [project, '1-1']);
+    });
+
+    test('an event of another item leaves the holder the window\'s word of '
+        'the change itself', () async {
+      final console = FakeSessionInput();
+      final items = [
+        itemJson(1, isEpic: true, status: null, session: 'claude a1'),
+        itemJson(2, epic: 1, status: 'review', session: 'claude a1'),
+      ];
+      final book = await over(
+        items,
+        fakeSessions(inputs: {'claude a1': console}),
+      );
+      helper.reply(
+        'tracker_change',
+        withEvents(items, [eventJson('2-1', 'claude a1', 'go on with 2.')]),
+      );
+
+      await book.change(
+        project,
+        const TrackerSetMode(number: 1, mode: TrackerMode.auto),
+        words: en,
+      );
+
+      expect(console.sent, [
+        '[event 2-1] Saqlume: go on with 2.',
+        told(en.trackerToldMode('epic', 1, 'Task', 'auto')),
+      ]);
+      expect(seenIds(), [project, '2-1']);
+    });
+
+    test('a window closed while the helper hears of one holder\'s events '
+        'prints no other\'s', () async {
+      final first = FakeSessionInput();
+      final second = FakeSessionInput();
+      final items = [
+        itemJson(1, status: 'review', session: 'claude a1'),
+        itemJson(2, status: 'review', session: 'claude b2'),
+      ];
+      final book = await over(
+        items,
+        fakeSessions(inputs: {'claude a1': first, 'claude b2': second}),
+        disposes: true,
+      );
+      helper
+        ..reply(
+          'tracker_change',
+          withEvents(items, [
+            eventJson('1-1', 'claude a1', 'one.'),
+            eventJson('2-1', 'claude b2', 'two.'),
+          ]),
+        )
+        ..hold('tracker_events_seen');
+
+      final changing = book.change(
+        project,
+        const TrackerReturnToStage(number: 1, stage: 'plan'),
+      );
+      await pumpEventQueue();
+      expect(first.sent, ['[event 1-1] Saqlume: one.']);
+      book.dispose();
+      helper.letGo('tracker_events_seen');
+      await changing;
+
+      expect(second.sent, isEmpty);
+      expect(seenIds(), [project, '1-1']);
+    });
+
+    test('an event whose holder has no console here, or one not taking '
+        'words, is left to the helper', () async {
+      final busy = FakeSessionInput(ready: false);
+      final asking = FakeSessionInput(askingOwner: true);
+      final items = [
+        itemJson(1, status: 'review', session: 'claude a1'),
+        itemJson(2, status: 'review', session: 'claude b2'),
+        itemJson(3, status: 'review', session: 'claude c3'),
+      ];
+      final book = await over(
+        items,
+        fakeSessions(inputs: {'claude b2': busy, 'claude c3': asking}),
+      );
+      helper.reply(
+        'tracker_change',
+        withEvents(items, [
+          eventJson('1-1', 'claude a1', 'one.'),
+          eventJson('2-1', 'claude b2', 'two.'),
+          eventJson('3-1', 'claude c3', 'three.'),
+        ]),
+      );
+
+      await book.change(
+        project,
+        const TrackerReturnToStage(number: 1, stage: 'plan'),
+        words: en,
+      );
+
+      expect(lastChange(), {
+        'kind': 'return_to_stage',
+        'number': 1,
+        'stage': 'plan',
+      });
+      expect(busy.sent, isEmpty);
+      expect(asking.sent, isEmpty);
+      expect(seenIds(), isEmpty);
+    });
+
+    test('an event a console waits to send is said printed once it went '
+        'with Enter', () async {
+      final console = FakeSessionInput()..typing = true;
+      final items = [itemJson(1, status: 'review', session: 'claude a1')];
+      final book = await over(
+        items,
+        fakeSessions(inputs: {'claude a1': console}),
+      );
+      helper.reply(
+        'tracker_change',
+        withEvents(items, [eventJson('1-1', 'claude a1', 'one.')]),
+      );
+
+      await book.change(
+        project,
+        const TrackerReturnToStage(number: 1, stage: 'plan'),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(console.sent, ['[event 1-1] Saqlume: one.']);
+      expect(seenIds(), isEmpty);
+
+      // Pasted, its Enter not gone yet: not printed (task 178).
+      console.typing = false;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(seenIds(), isEmpty);
+
+      console.sendAll();
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(seenIds(), [project, '1-1']);
+    });
+
+    test('an event a console closed before pasting is never said printed: '
+        'the helper leaves it to the holder as a note', () async {
+      // A console let go of keeps typing for good, and no word of a drop
+      // comes (`ConsoleSession.dispose`).
+      final console = FakeSessionInput()..typing = true;
+      final missed = <String>[];
+      final items = [itemJson(1, status: 'review', session: 'claude a1')];
+      final book = await over(
+        items,
+        fakeSessions(inputs: {'claude a1': console}, missed: missed),
+      );
+      helper.reply(
+        'tracker_change',
+        withEvents(items, [eventJson('1-1', 'claude a1', 'one.')]),
+      );
+
+      await book.change(
+        project,
+        const TrackerReturnToStage(number: 1, stage: 'plan'),
+      );
+      // Past twice the patience (20 ms here) the book stops waiting.
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+
+      expect(console.sent, ['[event 1-1] Saqlume: one.']);
+      expect(seenIds(), isEmpty);
+      expect(missed, isEmpty);
+    });
+
+    test('an event a console gives up on is not said printed: the helper '
+        'leaves it to the holder as a note', () async {
+      final console = FakeSessionInput()..typing = true;
+      final missed = <String>[];
+      final items = [itemJson(1, status: 'review', session: 'claude a1')];
+      final book = await over(
+        items,
+        fakeSessions(inputs: {'claude a1': console}, missed: missed),
+      );
+      helper.reply(
+        'tracker_change',
+        withEvents(items, [eventJson('1-1', 'claude a1', 'one.')]),
+      );
+
+      await book.change(
+        project,
+        const TrackerReturnToStage(number: 1, stage: 'plan'),
+      );
+      await pumpEventQueue();
+      console.dropAll();
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      expect(seenIds(), isEmpty);
+      expect(missed, [
+        'tracker $project: events 1-1 were not typed into claude a1; '
+            'the helper leaves them to it as a note',
+      ]);
+    });
+
+    test('a status the window does not type keeps the tasks the owner was '
+        'asked about', () async {
+      final book = await over([
+        itemJson(3, isEpic: true, status: null, session: 'claude a1'),
+      ], fakeSessions());
+
+      await book.change(
+        project,
+        const TrackerSetStatus(
+          number: 3,
+          status: TrackerStatus.done,
+          seen: [14],
+        ),
+        words: en,
+      );
+
+      expect(lastChange(), {
+        'kind': 'set_status',
+        'number': 3,
+        'status': 'done',
+        'seen': [14],
+        'delivered': false,
+      });
+    });
+
+    test(
+      'a console that gives up on a printed event tells the window',
+      () async {
+        final console = FakeSessionInput();
+        final missed = <String>[];
+        final items = [itemJson(1, status: 'review', session: 'claude a1')];
+        final book = await over(
+          items,
+          fakeSessions(inputs: {'claude a1': console}, missed: missed),
+        );
+        helper.reply(
+          'tracker_change',
+          withEvents(items, [eventJson('1-2', 'claude a1', 'go on.')]),
+        );
+
+        await book.change(
+          project,
+          const TrackerReturnToStage(number: 1, stage: 'plan', text: 'Why?'),
+        );
+        console.dropAll();
+
+        expect(missed, hasLength(1));
+        expect(missed.single, contains('1-2'));
+        expect(missed.single, contains('claude a1'));
+      },
+    );
+
+    test('a refused change types nothing', () async {
+      final console = FakeSessionInput();
+      final book = await over([
+        itemJson(2, title: 'Pay', session: 'claude a1'),
+      ], fakeSessions(inputs: {'claude a1': console}));
+      helper.refuse(
+        'tracker_change',
+        code: 'tracker_header_broken',
+        message: 'The header of item 2 cannot be read.',
+      );
+
+      await expectLater(
+        book.change(
+          project,
+          const TrackerComment(number: 2, text: 'Look'),
+          words: en,
+        ),
+        throwsA(isA<HelperProtocolException>()),
+      );
+      expect(console.sent, isEmpty);
+    });
+
+    test('a holder live outside the window gets the helper\'s note', () async {
+      final book = await over([
+        itemJson(2, title: 'Pay', session: 'claude a1'),
+      ], fakeSessions(live: {'claude a1'}));
+
+      await book.change(
+        project,
+        const TrackerComment(number: 2, text: 'Look'),
+        words: en,
+      );
+
+      expect(lastChange(), containsPair('delivered', false));
+    });
+
+    test(
+      'a change with no words to type leaves the note to the helper',
+      () async {
+        final console = FakeSessionInput();
+        final book = await over([
+          itemJson(2, title: 'Pay', session: 'claude a1'),
+        ], fakeSessions(inputs: {'claude a1': console}));
+
+        await book.change(
+          project,
+          const TrackerComment(number: 2, text: 'Look'),
+        );
+
+        expect(lastChange(), containsPair('delivered', false));
+        expect(console.sent, isEmpty);
+      },
+    );
+
+    test('an item the list shows no holder of goes as not typed: the list '
+        'may lag the helper\'s, which notes only a live holder', () async {
+      final book = await over([itemJson(2)], fakeSessions());
+
+      await book.change(
+        project,
+        const TrackerSetStatus(number: 2, status: TrackerStatus.done),
+        words: en,
+      );
+
+      expect(lastChange(), {
+        'kind': 'set_status',
+        'number': 2,
+        'status': 'done',
+        'delivered': false,
+      });
+    });
+
+    test('a reopen is never typed: the helper, which knows where the item '
+        'comes back, leaves the note', () async {
+      final lead = FakeSessionInput();
+      final book = await over([
+        itemJson(
+          1,
+          title: 'Icons',
+          isEpic: true,
+          status: null,
+          session: 'claude l1',
+        ),
+      ], fakeSessions(inputs: {'claude l1': lead}));
+
+      await book.change(project, const TrackerReopen(number: 2), words: en);
+
+      expect(lastChange(), {'kind': 'reopen', 'number': 2, 'delivered': false});
+      expect(lead.sent, isEmpty);
+    });
+
+    test('a task of an epic with no live holder is told to the epic\'s '
+        'lead', () async {
+      final lead = FakeSessionInput();
+      final book = await over([
+        itemJson(
+          1,
+          title: 'Icons',
+          isEpic: true,
+          status: null,
+          session: 'claude l1',
+        ),
+        itemJson(2, title: 'Pay', epic: 1, session: 'claude gone'),
+      ], fakeSessions(inputs: {'claude l1': lead}));
+
+      await book.change(
+        project,
+        const TrackerSetStatus(number: 2, status: TrackerStatus.dropped),
+        words: en,
+      );
+
+      expect(lastChange(), isNot(contains('delivered')));
+      expect(lead.sent, [told(en.trackerToldTaskStatus('dropped', 2, 'Pay'))]);
+    });
+
+    test('a deferred task put back in the plan is told so, not taken '
+        'back (task 76)', () async {
+      final lead = FakeSessionInput();
+      final book = await over([
+        itemJson(
+          1,
+          title: 'Icons',
+          isEpic: true,
+          status: null,
+          session: 'claude l1',
+        ),
+        itemJson(2, title: 'Pay', epic: 1, status: 'deferred'),
+        itemJson(3, title: 'Card', epic: 1, status: 'review'),
+      ], fakeSessions(inputs: {'claude l1': lead}));
+
+      for (final number in [2, 3]) {
+        await book.change(
+          project,
+          TrackerSetStatus(number: number, status: TrackerStatus.open),
+          words: en,
+        );
+      }
+
+      expect(lead.sent, [
+        told(en.trackerToldTaskPlanned(2, 'Pay')),
+        told(en.trackerToldTaskStatus('open', 3, 'Card')),
+      ]);
+      expect(
+        en.trackerToldTaskPlanned(2, 'Pay'),
+        'The owner put task 2 “Pay” back in the plan.',
+      );
+    });
+
+    test('the owner deferring a task is told to its holder, and goes as not '
+        'typed when the window types nothing (task 76)', () async {
+      final holder = FakeSessionInput();
+      final book = await over([
+        itemJson(2, title: 'Pay', status: 'working', session: 'claude h1'),
+        itemJson(3, title: 'Card', status: 'working', session: 'claude gone'),
+      ], fakeSessions(inputs: {'claude h1': holder}));
+
+      await book.change(
+        project,
+        const TrackerSetStatus(number: 2, status: TrackerStatus.deferred),
+        words: en,
+      );
+      expect(lastChange(), isNot(contains('delivered')));
+      expect(holder.sent, [
+        told(en.trackerToldTaskStatus('deferred', 2, 'Pay')),
+      ]);
+      expect(
+        en.trackerToldTaskStatus('deferred', 2, 'Pay'),
+        'The owner deferred task 2 “Pay”.',
+      );
+
+      await book.change(
+        project,
+        const TrackerSetStatus(number: 3, status: TrackerStatus.deferred),
+        words: en,
+      );
+      expect(lastChange(), containsPair('delivered', false));
+    });
+
+    test(
+      'a task held live outside the window is not typed to the lead',
+      () async {
+        final lead = FakeSessionInput();
+        final book = await over([
+          itemJson(
+            1,
+            title: 'Icons',
+            isEpic: true,
+            status: null,
+            session: 'claude l1',
+          ),
+          itemJson(2, title: 'Pay', epic: 1, session: 'codex t9'),
+        ], fakeSessions(inputs: {'claude l1': lead}, live: {'codex t9'}));
+
+        await book.change(
+          project,
+          const TrackerComment(number: 2, text: 'Look'),
+          words: en,
+        );
+
+        expect(lastChange(), containsPair('delivered', false));
+        expect(lead.sent, isEmpty);
+      },
+    );
+
+    test('a removal is told to the session the item had', () async {
+      final holder = FakeSessionInput();
+      final book = await over(
+        [
+          itemJson(1, title: 'Icons', isEpic: true, status: null),
+          itemJson(2, title: 'Login', epic: 1, session: 'claude t1'),
+        ],
+        fakeSessions(inputs: {'claude t1': holder}),
+        after: [itemJson(1, title: 'Icons', isEpic: true, status: null)],
+      );
+
+      await book.change(project, const TrackerRemove(number: 2), words: en);
+
+      expect(lastChange(), {'kind': 'remove', 'number': 2});
+      expect(holder.sent, [told(en.trackerToldRemoved('task', 2, 'Login'))]);
+    });
+
+    test('a removal its console gave up on is told as kept nowhere', () async {
+      final missed = <String>[];
+      final holder = FakeSessionInput();
+      final book = await over(
+        [itemJson(2, title: 'Login', session: 'claude t1')],
+        fakeSessions(inputs: {'claude t1': holder}, missed: missed),
+        after: [],
+      );
+
+      await book.change(project, const TrackerRemove(number: 2), words: en);
+      holder.dropAll();
+
+      expect(missed.single, contains('no feed keeps it'));
+    });
+
+    test('a removed epic is told to its lead as it was removed', () async {
+      for (final (withTasks, what) in [(false, 'heading'), (true, 'epic')]) {
+        final lead = FakeSessionInput();
+        final book = await over(
+          [
+            itemJson(
+              1,
+              title: 'Icons',
+              isEpic: true,
+              status: null,
+              session: 'claude l1',
+            ),
+          ],
+          fakeSessions(inputs: {'claude l1': lead}),
+          after: [],
+        );
+
+        await book.change(
+          project,
+          TrackerRemove(number: 1, withTasks: withTasks),
+          words: en,
+        );
+
+        expect(lead.sent, [told(en.trackerToldRemoved(what, 1, 'Icons'))]);
+      }
+    });
+
+    test('a release is told to the lead the epic had before', () async {
+      final lead = FakeSessionInput();
+      final book = await over(
+        [
+          itemJson(
+            1,
+            title: 'Icons',
+            isEpic: true,
+            status: null,
+            session: 'claude l1',
+          ),
+        ],
+        fakeSessions(inputs: {'claude l1': lead}),
+        after: [itemJson(1, title: 'Icons', isEpic: true, status: null)],
+      );
+
+      await book.change(project, const TrackerLetGo(epic: 1), words: en);
+
+      expect(lastChange(), {'kind': 'release', 'epic': 1});
+      expect(lead.sent, [told(en.trackerToldRelease(1, 'Icons'))]);
+    });
+
+    group('the lead of a closed epic', () {
+      // The owner's word of 2026-11-23: «да, выгружай ведущую при закрытии
+      // эпика / но и сделай возможность закрыть сессию из меню эпика».
+      Map<String, Object?> epic({bool closed = false}) => itemJson(
+        1,
+        title: 'Icons',
+        isEpic: true,
+        status: null,
+        session: 'claude l1',
+      )..['closed'] = closed ? '2026-11-23 12:00' : null;
+
+      Future<TrackerBook> closing(FakeSessionInput lead) => over(
+        [epic(), itemJson(2, epic: 1, status: 'review', session: 'claude l1')],
+        fakeSessions(inputs: {'claude l1': lead}),
+        after: [
+          epic(closed: true),
+          itemJson(2, epic: 1, status: 'done'),
+        ],
+      );
+
+      // The owner's word of 2026-11-27: «как сделать так, чтобы сессия
+      // чистила за собой в конце?», then «делай завершение с уборкой», and
+      // «да, делай сигнал от сессии, и удаляй после него».
+      test('idle, is told to wrap up, and removed once it says it has and '
+          'its turn is over; the helper leaves its note', () async {
+        final lead = FakeSessionInput();
+        final book = await closing(lead);
+
+        await book.change(
+          project,
+          const TrackerSetStatus(number: 1, status: TrackerStatus.done),
+          words: en,
+        );
+
+        expect(lastChange()['delivered'], isFalse);
+        expect(lead.sent, [told(en.trackerToldEnd('closed', 1, 'Icons'))]);
+        expect(book.wrappingUp(project, 1), isTrue);
+
+        // At work on it, and says it has wrapped up before its turn is over.
+        lead.atWork = true;
+        helper.publish(snapshotJson());
+        await pumpEventQueue();
+        lead.readyToEndAt = DateTime.now();
+        helper.publish(snapshotJson());
+        await pumpEventQueue();
+        expect(lead.removed, 0, reason: 'its turn goes on');
+
+        lead.atWork = false;
+        helper.publish(snapshotJson());
+        await pumpEventQueue();
+        expect(lead.removed, 1);
+        expect(lead.ended, 0, reason: 'removed, not unloaded');
+        expect(lead.sent, hasLength(1));
+        expect(book.wrappingUp(project, 1), isFalse);
+
+        helper.publish(snapshotJson());
+        await pumpEventQueue();
+        expect(lead.removed, 1);
+      });
+
+      // The tracker's probe of 2026-11-27: the snapshot `ready_to_end` went
+      // out in still had the row of the turn before the window's words, a
+      // turn over, and the lead was removed 0.6 s after its word, before it
+      // had said a line.
+      test('a row the helper has not heard the session in since its word '
+          'is the turn before, and leaves it going', () async {
+        final lead = FakeSessionInput();
+        final book = await closing(lead);
+        await book.change(
+          project,
+          const TrackerSetStatus(number: 1, status: TrackerStatus.done),
+          words: en,
+        );
+        expect(lead.sent, hasLength(1));
+
+        final word = DateTime.now();
+        lead.readyToEndAt = word;
+        lead.heardAt = word.subtract(const Duration(seconds: 4));
+        helper.publish(snapshotJson());
+        await pumpEventQueue();
+        expect(lead.removed, 0, reason: 'the stop before the words');
+
+        lead.heardAt = word.add(const Duration(seconds: 2));
+        helper.publish(snapshotJson());
+        await pumpEventQueue();
+        expect(lead.removed, 1);
+      });
+
+      test('a turn over without its word leaves it going', () async {
+        final lead = FakeSessionInput(
+          // Said before it was told: of another ending, not this one.
+          readyToEndAt: DateTime.now().subtract(const Duration(hours: 1)),
+        );
+        final book = await closing(lead);
+        await book.change(
+          project,
+          const TrackerSetStatus(number: 1, status: TrackerStatus.done),
+          words: en,
+        );
+
+        lead.atWork = true;
+        helper.publish(snapshotJson());
+        await pumpEventQueue();
+        lead.atWork = false;
+        helper.publish(snapshotJson());
+        await pumpEventQueue();
+
+        expect(lead.removed, 0);
+        expect(lead.ended, 0);
+        expect(book.wrappingUp(project, 1), isTrue);
+      });
+
+      test('at work, is told once its turn is over', () async {
+        final lead = FakeSessionInput(atWork: true);
+        final book = await closing(lead);
+
+        await book.change(
+          project,
+          const TrackerSetStatus(number: 1, status: TrackerStatus.done),
+          words: en,
+        );
+        helper.publish(snapshotJson());
+        await pumpEventQueue();
+        expect(lead.sent, isEmpty);
+        expect(lead.ended, 0);
+
+        lead.atWork = false;
+        helper.publish(snapshotJson());
+        await pumpEventQueue();
+        expect(lead.sent, [told(en.trackerToldEnd('closed', 1, 'Icons'))]);
+        expect(lead.ended, 0);
+        expect(lead.removed, 0);
+      });
+
+      test('words its console gave up on leave it going, and the window '
+          'hears of it', () async {
+        final missed = <String>[];
+        final lead = FakeSessionInput();
+        final book = await over(
+          [
+            epic(),
+            itemJson(2, epic: 1, status: 'review', session: 'claude l1'),
+          ],
+          fakeSessions(inputs: {'claude l1': lead}, missed: missed),
+          after: [
+            epic(closed: true),
+            itemJson(2, epic: 1, status: 'done'),
+          ],
+        );
+        await book.change(
+          project,
+          const TrackerSetStatus(number: 1, status: TrackerStatus.done),
+          words: en,
+        );
+
+        lead.dropAll();
+        lead.atWork = true;
+        helper.publish(snapshotJson());
+        await pumpEventQueue();
+        lead.atWork = false;
+        lead.readyToEndAt = DateTime.now();
+        helper.publish(snapshotJson());
+        await pumpEventQueue();
+
+        expect(lead.ended, 0);
+        expect(lead.removed, 0);
+        expect(missed.single, contains('claude l1'));
+      });
+
+      test(
+        'without words, is ended when its turn is over, as before',
+        () async {
+          final lead = FakeSessionInput(atWork: true);
+          final book = await closing(lead);
+
+          await book.change(
+            project,
+            const TrackerSetStatus(number: 1, status: TrackerStatus.done),
+          );
+          helper.publish(snapshotJson());
+          await pumpEventQueue();
+          expect(lead.ended, 0);
+
+          lead.atWork = false;
+          helper.publish(snapshotJson());
+          await pumpEventQueue();
+          expect(lead.sent, isEmpty);
+          expect(lead.ended, 1);
+          expect(lead.removed, 0, reason: 'its conversation kept');
+        },
+      );
+
+      test('at work, is kept when the owner opens the epic again', () async {
+        final lead = FakeSessionInput(atWork: true);
+        final book = await closing(lead);
+        await book.change(
+          project,
+          const TrackerSetStatus(number: 1, status: TrackerStatus.done),
+          words: en,
+        );
+
+        helper.reply('tracker_change', listJson(project, items: [epic()]));
+        await book.change(
+          project,
+          const TrackerSetStatus(number: 1, status: TrackerStatus.open),
+          words: en,
+        );
+        lead.atWork = false;
+        lead.readyToEndAt = DateTime.now();
+        helper.publish(snapshotJson());
+        await pumpEventQueue();
+
+        expect(lead.ended, 0);
+        expect(lead.removed, 0);
+      });
+
+      test('the window cannot end hears of the close as before', () async {
+        final lead = FakeSessionInput(canEnd: false);
+        final book = await closing(lead);
+
+        await book.change(
+          project,
+          const TrackerSetStatus(number: 1, status: TrackerStatus.done),
+          words: en,
+        );
+
+        expect(lastChange()['delivered'], isNull);
+        expect(lead.sent, [told(en.trackerToldEpicStatus('done', 1, 'Icons'))]);
+        expect(lead.ended, 0);
+      });
+
+      // A close sends the epic into the archive: the list the helper
+      // answers no longer has it, nor its holder.
+      test(
+        'closing an epic ends its lead even though it left the list',
+        () async {
+          final lead = FakeSessionInput();
+          final book = await closing(lead);
+          helper.reply(
+            'tracker_change',
+            listJson(project, revision: 2)..['archived'] = [1, 2],
+          );
+
+          await book.change(
+            project,
+            const TrackerSetStatus(number: 1, status: TrackerStatus.done),
+            words: en,
+          );
+
+          expect(lastChange()['delivered'], isFalse);
+          expect(lead.sent, [told(en.trackerToldEnd('closed', 1, 'Icons'))]);
+
+          lead.readyToEndAt = DateTime.now();
+          helper.publish(snapshotJson());
+          await pumpEventQueue();
+          expect(lead.removed, 1);
+          expect(lead.ended, 0);
+        },
+      );
+
+      test('End the session tells it to wrap up after its turn, then '
+          'removes it once it says it has; the epic stays open', () async {
+        final lead = FakeSessionInput(atWork: true);
+        final book = await over([
+          epic(),
+          itemJson(3, isEpic: true, status: null),
+        ], fakeSessions(inputs: {'claude l1': lead}));
+
+        expect(book.canEnd(project, 1), isTrue);
+        expect(book.canEnd(project, 3), isFalse, reason: 'no lead');
+        expect(book.wrappingUp(project, 1), isFalse);
+        book.endSession(project, 1, words: en);
+        expect(book.wrappingUp(project, 1), isTrue);
+        expect(lead.sent, isEmpty, reason: 'its turn goes on');
+
+        lead.atWork = false;
+        helper.publish(snapshotJson());
+        await pumpEventQueue();
+        expect(lead.sent, [told(en.trackerToldEnd('asked', 1, 'Icons'))]);
+
+        lead.readyToEndAt = DateTime.now();
+        helper.publish(snapshotJson());
+        await pumpEventQueue();
+        expect(lead.removed, 1);
+        expect(lead.ended, 0);
+        expect(lead.sent, hasLength(1));
+      });
+
+      test('End the session pressed again while it wraps up ends it at '
+          'once', () async {
+        final lead = FakeSessionInput();
+        final book = await over([
+          epic(),
+        ], fakeSessions(inputs: {'claude l1': lead}));
+
+        book.endSession(project, 1, words: en);
+        expect(lead.sent, [told(en.trackerToldEnd('asked', 1, 'Icons'))]);
+        lead.atWork = true;
+        book.endSession(project, 1, words: en);
+        expect(lead.ended, 1, reason: 'a turn going cut off');
+        expect(book.wrappingUp(project, 1), isFalse);
+
+        lead.atWork = false;
+        lead.readyToEndAt = DateTime.now();
+        helper.publish(snapshotJson());
+        await pumpEventQueue();
+        expect(lead.removed, 0, reason: 'forgotten once ended');
+        expect(lead.sent, hasLength(1));
+      });
+
+      test('End the session without words ends it at once', () async {
+        final lead = FakeSessionInput(atWork: true);
+        final book = await over([
+          epic(),
+        ], fakeSessions(inputs: {'claude l1': lead}));
+
+        book.endSession(project, 1);
+        expect(lead.ended, 1);
+
+        lead.canEnd = false;
+        expect(book.canEnd(project, 1), isFalse);
+        book.endSession(project, 1);
+        expect(lead.ended, 1);
+      });
+    });
+
+    test('a mode and a task added are told to the lead', () async {
+      final lead = FakeSessionInput();
+      final epic = itemJson(
+        1,
+        title: 'Icons',
+        isEpic: true,
+        status: null,
+        session: 'codex l1',
+      );
+      final book = await over(
+        [epic],
+        fakeSessions(inputs: {'codex l1': lead}),
+        after: [
+          epic,
+          itemJson(7, title: 'Tray', epic: 1),
+        ],
+      );
+
+      await book.change(
+        project,
+        const TrackerAddTask(epic: 1, title: 'Tray'),
+        words: en,
+      );
+      await book.change(
+        project,
+        const TrackerSetMode(number: 1, mode: TrackerMode.auto),
+        words: en,
+      );
+
+      expect(lead.sent, [
+        told(en.trackerToldAdded(7, 'Tray', 1)),
+        told(en.trackerToldMode('epic', 1, 'Icons', 'auto')),
+      ]);
+    });
+
+    test('a deferred task added is told to the lead as deferred: its to know '
+        'of, not to take (task 76)', () async {
+      final lead = FakeSessionInput();
+      final epic = itemJson(
+        1,
+        title: 'Icons',
+        isEpic: true,
+        status: null,
+        session: 'codex l1',
+      );
+      final book = await over(
+        [epic],
+        fakeSessions(inputs: {'codex l1': lead}),
+        after: [
+          epic,
+          itemJson(7, title: 'Tray', epic: 1, status: 'deferred'),
+        ],
+      );
+
+      await book.change(
+        project,
+        const TrackerAddTask(epic: 1, title: 'Tray', deferred: true),
+        words: en,
+      );
+
+      expect(lead.sent, [told(en.trackerToldAddedDeferred(7, 'Tray', 1))]);
+      expect(
+        en.trackerToldAddedDeferred(7, 'Tray', 1),
+        'The owner added deferred task 7 “Tray” to epic 1.',
+      );
+    });
+
+    test('a task added to an epic with no live lead keeps its kind and its '
+        'deferral as it goes not typed (task 76)', () async {
+      final book = await over([
+        itemJson(1, title: 'Icons', isEpic: true, status: null),
+      ], fakeSessions());
+
+      await book.change(
+        project,
+        const TrackerAddTask(
+          epic: 1,
+          title: 'Tray',
+          tags: ['ui'],
+          type: TrackerTaskType.bug,
+          deferred: true,
+        ),
+        words: en,
+      );
+
+      expect(lastChange(), {
+        'kind': 'add_task',
+        'epic': 1,
+        'title': 'Tray',
+        'tags': ['ui'],
+        'type': 'bug',
+        'deferred': true,
+        'delivered': false,
+      });
+    });
+
+    test('an epic set open is told to its lead as opened again, not taken '
+        'back', () async {
+      final lead = FakeSessionInput();
+      final closed = itemJson(
+        1,
+        title: 'Icons',
+        isEpic: true,
+        status: null,
+        session: 'claude l1',
+      )..['closed'] = '2026-11-21 10:00';
+      final book = await over(
+        [closed],
+        fakeSessions(inputs: {'claude l1': lead}),
+        after: [
+          itemJson(
+            1,
+            title: 'Icons',
+            isEpic: true,
+            status: null,
+            session: 'claude l1',
+          ),
+        ],
+      );
+
+      await book.change(
+        project,
+        const TrackerSetStatus(number: 1, status: TrackerStatus.open),
+        words: en,
+      );
+
+      expect(lastChange(), isNot(contains('delivered')));
+      expect(lead.sent, [told(en.trackerToldEpicStatus('open', 1, 'Icons'))]);
+      expect(
+        lead.sent.single,
+        'Saqlume: The owner opened again epic 1 “Icons”.',
+      );
+    });
+
+    test("a task's mode is told as a task's", () async {
+      final console = FakeSessionInput();
+      final book = await over([
+        itemJson(2, title: 'Pay', session: 'claude a1'),
+      ], fakeSessions(inputs: {'claude a1': console}));
+
+      await book.change(
+        project,
+        const TrackerSetMode(number: 2, mode: TrackerMode.auto),
+        words: en,
+      );
+
+      expect(console.sent, [
+        told(en.trackerToldMode('task', 2, 'Pay', 'auto')),
+      ]);
+      expect(console.sent.single, startsWith('Saqlume: The owner set task 2 '));
+      final ru = lookupAppLocalizations(const Locale('ru'));
+      expect(
+        ru.trackerToldMode('task', 2, 'Pay', 'auto'),
+        startsWith('Владелец перевёл задачу 2 '),
+      );
+    });
+
+    test("a release's mode and comment are told as a release's", () async {
+      final console = FakeSessionInput();
+      final release = {
+        ...itemJson(4, title: '0.6', status: null, session: 'claude a1'),
+        'is_release': true,
+      };
+      final book = await over([
+        release,
+      ], fakeSessions(inputs: {'claude a1': console}));
+
+      await book.change(
+        project,
+        const TrackerSetMode(number: 4, mode: TrackerMode.auto),
+        words: en,
+      );
+
+      expect(console.sent, [
+        told(en.trackerToldMode('release', 4, '0.6', 'auto')),
+      ]);
+      expect(
+        console.sent.single,
+        startsWith('Saqlume: The owner set release 4 '),
+      );
+      final ru = lookupAppLocalizations(const Locale('ru'));
+      expect(
+        ru.trackerToldMode('release', 4, '0.6', 'auto'),
+        startsWith('Владелец перевёл выпуск 4 '),
+      );
+      expect(
+        en.trackerToldComment('release', 4, '0.6'),
+        'The owner commented on release 4 “0.6”. Read it with '
+        'describe_tracker, release 4.',
+      );
+    });
+
+    test('a second change to a holder whose words are not typed yet goes as '
+        'not typed: a console takes one text at a time', () async {
+      final console = FakeSessionInput();
+      final book = await over([
+        itemJson(2, title: 'Pay', session: 'claude a1'),
+      ], fakeSessions(inputs: {'claude a1': console}));
+
+      final first = book.change(
+        project,
+        const TrackerComment(number: 2, text: 'One'),
+        words: en,
+      );
+      final second = book.change(
+        project,
+        const TrackerComment(number: 2, text: 'Two'),
+        words: en,
+      );
+      await first;
+      await second;
+
+      final changes = [
+        for (final request in helper.requests)
+          if (request.type == 'tracker_change') request.payload['change'],
+      ];
+      expect(changes, [
+        {'kind': 'comment', 'number': 2, 'text': 'One'},
+        {'kind': 'comment', 'number': 2, 'text': 'Two', 'delivered': false},
+      ]);
+      expect(console.sent, [told(en.trackerToldComment('task', 2, 'Pay'))]);
+
+      await book.change(
+        project,
+        const TrackerComment(number: 2, text: 'Three'),
+        words: en,
+      );
+      expect(console.sent, hasLength(2), reason: 'the first one went');
+    });
+
+    test('a console now asking the owner is never typed into: the window '
+        'is told', () async {
+      final console = FakeSessionInput();
+      final missed = <String>[];
+      final book = await over([
+        itemJson(2, title: 'Pay', session: 'claude a1'),
+      ], fakeSessions(inputs: {'claude a1': console}, missed: missed));
+
+      final going = book.change(
+        project,
+        const TrackerComment(number: 2, text: 'Look'),
+        words: en,
+      );
+      console.askingOwner = true;
+      await going;
+
+      expect(lastChange(), isNot(contains('delivered')), reason: 'decided');
+      expect(console.sent, isEmpty);
+      expect(console.putIn, isEmpty);
+      expect(missed.single, contains('item 2'));
+      expect(missed.single, contains('claude a1'));
+    });
+
+    test('words a console took and later gave up on are told to the '
+        'window', () async {
+      final console = FakeSessionInput();
+      final missed = <String>[];
+      final book = await over([
+        itemJson(2, title: 'Pay', session: 'claude a1'),
+      ], fakeSessions(inputs: {'claude a1': console}, missed: missed));
+
+      await book.change(
+        project,
+        const TrackerComment(number: 2, text: 'Look'),
+        words: en,
+      );
+      expect(lastChange(), isNot(contains('delivered')));
+      expect(missed, isEmpty);
+
+      console.dropAll();
+      expect(missed.single, contains('item 2'));
+      expect(missed.single, contains('claude a1'));
+    });
+
+    test('a change sent as typed that has nothing to type is told to the '
+        'window', () async {
+      final lead = FakeSessionInput();
+      final missed = <String>[];
+      final epic = itemJson(
+        1,
+        title: 'Icons',
+        isEpic: true,
+        status: null,
+        session: 'claude l1',
+      );
+      // The answer has no new number: the task cannot be named.
+      final book = await over(
+        [epic],
+        fakeSessions(inputs: {'claude l1': lead}, missed: missed),
+        after: [epic],
+      );
+
+      await book.change(
+        project,
+        const TrackerAddTask(epic: 1, title: 'Tray'),
+        words: en,
+      );
+
+      expect(lastChange(), isNot(contains('delivered')));
+      expect(lead.sent, isEmpty);
+      expect(missed.single, contains('item 1'));
+      expect(missed.single, contains('claude l1'));
+    });
+
+    test(
+      'a console gone busy is waited for, then put into, then told of',
+      () async {
+        final missed = <String>[];
+        final console = FakeSessionInput();
+        final book = await over([
+          itemJson(2, title: 'Pay', session: 'codex t1'),
+        ], fakeSessions(inputs: {'codex t1': console}, missed: missed));
+        final words = told(en.trackerToldComment('task', 2, 'Pay'));
+
+        // Busy for a moment: typed once it takes words again.
+        var going = book.change(
+          project,
+          const TrackerComment(number: 2, text: 'Look'),
+          words: en,
+        );
+        console.ready = false;
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+        console.ready = true;
+        await going;
+        expect(console.sent, [words]);
+
+        // Never again: put into its prompt, Enter left to the owner.
+        going = book.change(
+          project,
+          const TrackerComment(number: 2, text: 'Look'),
+          words: en,
+        );
+        console.ready = false;
+        await going;
+        expect(console.sent, hasLength(1));
+        expect(console.putIn, [words]);
+        expect(missed, isEmpty);
+
+        // Nor put: the window is told.
+        console.ready = true;
+        going = book.change(
+          project,
+          const TrackerComment(number: 2, text: 'Look'),
+          words: en,
+        );
+        console
+          ..ready = false
+          ..puts = false;
+        await going;
+        expect(console.putIn, hasLength(1));
+        expect(missed, hasLength(1));
+      },
+    );
+
+    test(
+      'a comment with pictures is told as any other: the session reads it',
+      () async {
+        final console = FakeSessionInput();
+        final book = await over([
+          itemJson(2, title: 'Pay', session: 'claude a1'),
+        ], fakeSessions(inputs: {'claude a1': console}));
+
+        await book.change(
+          project,
+          const TrackerComment(
+            number: 2,
+            text: 'Like this',
+            images: ['/tmp/a.png'],
+          ),
+          words: en,
+        );
+
+        expect(console.sent, [told(en.trackerToldComment('task', 2, 'Pay'))]);
+        expect(console.sent.single, isNot(contains('Like this')));
+        expect(console.sent.single, contains('describe_tracker, task 2'));
+      },
+    );
+
+    // Tasks 178 and 180: the helper holds the note of the owner's words the
+    // window types, until the window says they went with Enter or did not
+    // (tool/delivery_model, `held`).
+    group('a word the helper holds', () {
+      List<Object?> idsOf(String type) => [
+        for (final request in helper.requests)
+          if (request.type == type) ...[
+            request.payload['project'],
+            ...(request.payload['ids']! as List),
+          ],
+      ];
+
+      /// The book over task 2 "Pay" held by `claude a1`, its console
+      /// [console]; the helper answers a change with a held word.
+      Future<TrackerBook> holding(
+        FakeSessionInput console, {
+        List<String>? missed,
+      }) async {
+        final items = [itemJson(2, title: 'Pay', session: 'claude a1')];
+        final book = await over(
+          items,
+          fakeSessions(inputs: {'claude a1': console}, missed: missed),
+        );
+        helper.reply('tracker_change', {
+          ...listJson(project, revision: 2, items: items),
+          'word': {'id': '0-5', 'session': 'claude a1'},
+        });
+        return book;
+      }
+
+      Future<void> comment(TrackerBook book) => book.change(
+        project,
+        const TrackerComment(number: 2, text: 'Look'),
+        words: en,
+      );
+
+      test('is said gone once the console sent it with Enter, not '
+          'before', () async {
+        final console = FakeSessionInput()..typing = true;
+        final book = await holding(console);
+
+        await comment(book);
+        await pumpEventQueue();
+        expect(console.sent, hasLength(1));
+        expect(idsOf('tracker_events_seen'), isEmpty);
+
+        console.sendAll();
+        await pumpEventQueue();
+        expect(idsOf('tracker_events_seen'), [project, '0-5']);
+        expect(idsOf('tracker_events_missed'), isEmpty);
+      });
+
+      test('is said missed at once when the console drops it', () async {
+        final console = FakeSessionInput()..typing = true;
+        final missed = <String>[];
+        final book = await holding(console, missed: missed);
+
+        await comment(book);
+        console.dropAll();
+        await pumpEventQueue();
+
+        expect(idsOf('tracker_events_missed'), [project, '0-5']);
+        expect(idsOf('tracker_events_seen'), isEmpty);
+        expect(missed.single, contains('item 2'));
+      });
+
+      test('is said missed when the console starts asking the owner before '
+          'it is typed', () async {
+        final console = FakeSessionInput();
+        final book = await holding(console);
+
+        final going = comment(book);
+        console.askingOwner = true;
+        await going;
+        await pumpEventQueue();
+
+        expect(console.sent, isEmpty);
+        expect(idsOf('tracker_events_missed'), [project, '0-5']);
+      });
+
+      test("is said missed at once, nothing put, when the owner's words "
+          'stand in the prompt by the time the helper answers', () async {
+        final console = FakeSessionInput();
+        final missed = <String>[];
+        final book = await holding(console, missed: missed);
+
+        final going = comment(book);
+        console.drafting = true;
+        await going;
+        await pumpEventQueue();
+
+        expect(console.sent, isEmpty);
+        expect(console.putIn, isEmpty);
+        expect(idsOf('tracker_events_missed'), [project, '0-5']);
+        expect(missed.single, contains('item 2'));
+      });
+
+      test('is said gone at once by an input that types at once', () async {
+        final console = FakeSessionInput();
+        final book = await holding(console);
+
+        await comment(book);
+        await pumpEventQueue();
+
+        expect(console.sent, hasLength(1));
+        expect(idsOf('tracker_events_seen'), [project, '0-5']);
+      });
+
+      test('events for a console not taking words are said missed at '
+          'once', () async {
+        final console = FakeSessionInput(ready: false);
+        final items = [itemJson(1, status: 'review', session: 'claude a1')];
+        final book = await over(
+          items,
+          fakeSessions(inputs: {'claude a1': console}),
+        );
+        helper.reply('tracker_change', {
+          ...listJson(project, revision: 2, items: items),
+          'events': [
+            {
+              'id': '1-1',
+              'number': 1,
+              'session': 'claude a1',
+              'text': '[event 1-1] Saqlume: one.',
+            },
+          ],
+        });
+
+        await book.change(
+          project,
+          const TrackerReturnToStage(number: 1, stage: 'plan'),
+        );
+        await pumpEventQueue();
+
+        expect(console.sent, isEmpty);
+        expect(idsOf('tracker_events_missed'), [project, '1-1']);
+        expect(idsOf('tracker_events_seen'), isEmpty);
+      });
+    });
+  });
+
+  test('a refusal reaches the caller with its code', () async {
+    helper.refuse(
+      'tracker_change',
+      code: 'tracker_header_broken',
+      message: 'The header of item 14 cannot be read.',
+    );
+    final (_, book) = await connected();
+
+    await expectLater(
+      book.change(project, const TrackerEdit(number: 14, title: 'x')),
+      throwsA(
+        isA<HelperProtocolException>().having(
+          (error) => error.code,
+          'code',
+          'tracker_header_broken',
+        ),
+      ),
+    );
+  });
+
+  test('a refused list is a problem, not a throw', () async {
+    helper.refuse(
+      'tracker_list',
+      code: 'invalid_request',
+      message: 'The path is not inside a git project.',
+    );
+    final (_, book) = await connected();
+
+    await book.watch(project);
+
+    expect(book.list(project), isNull);
+    expect(book.problem(project), 'The path is not inside a git project.');
+  });
+
+  test('a task is read with its feed and files', () async {
+    helper.reply('tracker_task', {
+      'item': itemJson(14, title: 'Fix it'),
+      'folder': '$project/.tracker/14-fix-it',
+      'body': 'It breaks.',
+      'entries': [
+        {'at': '2026-11-19 10:05', 'author': 'owner', 'text': 'Still.'},
+      ],
+      'files': ['img-1.png'],
+    });
+    final (_, book) = await connected();
+
+    final task = await book.task(project, 14);
+
+    expect(task.item.title, 'Fix it');
+    expect(task.body, 'It breaks.');
+    expect(task.entries.single.author, 'owner');
+    expect(task.files, ['img-1.png']);
+    expect(helper.requests.lastWhere((r) => r.type == 'tracker_task').payload, {
+      'project': project,
+      'number': 14,
+    });
+  });
+
+  group('the archive', () {
+    List<Map<String, Object?>> archiveAsked() => [
+      for (final request in helper.requests)
+        if (request.type == 'tracker_archive') request.payload,
+    ];
+
+    /// The index at [version] as [pages], answered by the cursor a request
+    /// gives: the next page's is its place in [pages].
+    void pagesOf(String version, List<List<Map<String, Object?>>> pages) =>
+        helper.replyBy('tracker_archive', (payload) {
+          final at = int.parse(payload['cursor'] as String? ?? '0');
+          return {
+            'version': version,
+            'rows': pages[at],
+            'next': at + 1 < pages.length ? '${at + 1}' : null,
+          };
+        });
+
+    List<int> numbers(TrackerArchiveRows rows) => [
+      for (final row in rows.rows) row.number,
+    ];
+
+    test('archive rows are read in pages after the version changes', () async {
+      helper.reply(
+        'tracker_list',
+        listJson(project, archive: archiveJson('v1')),
+      );
+      pagesOf('v1', [
+        [rowJson(12, epic: 8), rowJson(11, status: 'dropped')],
+        [rowJson(8, kind: 'epic', status: 'closed', title: 'Pay')],
+      ]);
+      final (_, book) = await connected();
+
+      await book.watch(project);
+      await pumpEventQueue();
+
+      final first = book.archive(project)!;
+      expect(first.version, 'v1');
+      expect(first.complete, isTrue);
+      expect(numbers(first), [12, 11, 8]);
+      expect(archiveAsked(), [
+        {'project': project, 'version': 'v1'},
+        // The version goes with the cursor: the helper tells a stale
+        // page only by it.
+        {'project': project, 'version': 'v1', 'cursor': '1'},
+      ]);
+      final task = first.rows.first;
+      expect(task.isEpic, isFalse);
+      expect(task.status, TrackerStatus.done);
+      expect(task.epic, 8);
+      expect(task.title, 'Old');
+      expect(task.path, '12-old');
+      expect(task.created, '2026-11-19T12:08:53+05:00');
+      expect(task.closed, '2026-11-30T14:02:11+05:00');
+      expect(task.commit, 'c0ffee12');
+      expect(first.rows[1].status, TrackerStatus.dropped);
+      final epic = first.rows.last;
+      expect(epic.isEpic, isTrue);
+      expect(epic.status, isNull);
+
+      // The same version again reads nothing.
+      helper.reply(
+        'tracker_list',
+        listJson(project, revision: 2, archive: archiveJson('v1')),
+      );
+      helper.publish(snapshotWith({project: 2}));
+      await pumpEventQueue();
+      expect(archiveAsked(), hasLength(2));
+
+      // A new version: the rows read before stay while the new are read.
+      helper
+        ..reply(
+          'tracker_list',
+          listJson(project, revision: 3, archive: archiveJson('v2')),
+        )
+        ..hold('tracker_archive');
+      pagesOf('v2', [
+        [rowJson(13)],
+        [rowJson(12, epic: 8)],
+      ]);
+      helper.publish(snapshotWith({project: 3}));
+      await pumpEventQueue();
+      expect(book.archive(project)!.version, 'v1');
+      expect(numbers(book.archive(project)!), [12, 11, 8]);
+
+      helper
+        ..letGo('tracker_archive')
+        ..hold('tracker_archive');
+      await pumpEventQueue();
+      final reading = book.archive(project)!;
+      expect(reading.version, 'v2');
+      expect(reading.complete, isFalse);
+      expect(numbers(reading), [13, 12, 11, 8]);
+
+      helper.letGo('tracker_archive');
+      await pumpEventQueue();
+      final read = book.archive(project)!;
+      expect(read.complete, isTrue);
+      expect(numbers(read), [13, 12]);
+      expect(archiveAsked().skip(2), [
+        {'project': project, 'version': 'v2'},
+        {'project': project, 'version': 'v2', 'cursor': '1'},
+      ]);
+    });
+
+    test('a stale page restarts the reading', () async {
+      helper
+        ..reply('tracker_list', listJson(project, archive: archiveJson('v1')))
+        ..replyBy('tracker_archive', (payload) {
+          if (payload['version'] == 'v2') {
+            return {
+              'version': 'v2',
+              'rows': [rowJson(2), rowJson(1)],
+              'next': null,
+            };
+          }
+          if (payload['cursor'] == null) {
+            return {
+              'version': 'v1',
+              'rows': [rowJson(1)],
+              'next': '1',
+            };
+          }
+          return {
+            'version': 'v2',
+            'rows': <Object?>[],
+            'next': null,
+            'stale': true,
+          };
+        });
+      final (_, book) = await connected();
+
+      await book.watch(project);
+      await pumpEventQueue();
+
+      expect(archiveAsked(), [
+        {'project': project, 'version': 'v1'},
+        {'project': project, 'version': 'v1', 'cursor': '1'},
+        {'project': project, 'version': 'v2'},
+      ]);
+      final read = book.archive(project)!;
+      expect(read.version, 'v2');
+      expect(read.complete, isTrue);
+      expect(numbers(read), [2, 1]);
+    });
+
+    // A stale page with no version: the helper has no index now. The
+    // version the list named is forgotten with the rows, and the next list
+    // naming it, the index put back as it was, reads it from the first page.
+    test('a stale page with no version reads the same version again with '
+        'the next list', () async {
+      helper
+        ..reply('tracker_list', listJson(project, archive: archiveJson('v1')))
+        ..reply('tracker_archive', {
+          'version': null,
+          'stale': true,
+          'rows': <Object?>[],
+          'next': null,
+        });
+      final (_, book) = await connected();
+      await book.watch(project);
+      await pumpEventQueue();
+      expect(archiveAsked(), hasLength(1));
+      expect(book.archive(project), isNull);
+
+      pagesOf('v1', [
+        [rowJson(12)],
+      ]);
+      helper.reply(
+        'tracker_list',
+        listJson(project, revision: 2, archive: archiveJson('v1')),
+      );
+      helper.publish(snapshotWith({project: 2}));
+      await pumpEventQueue();
+
+      expect(book.list(project)?.revision, 2);
+      expect(archiveAsked().skip(1), [
+        {'project': project, 'version': 'v1'},
+      ]);
+      expect(numbers(book.archive(project)!), [12]);
+      expect(book.archived(project, 12)?.number, 12);
+    });
+
+    test('a refused page keeps the rows, says why, and the next list reads '
+        'again', () async {
+      helper.reply(
+        'tracker_list',
+        listJson(project, archive: archiveJson('v1')),
+      );
+      pagesOf('v1', [
+        [rowJson(11)],
+      ]);
+      final (_, book) = await connected();
+      await book.watch(project);
+      await pumpEventQueue();
+      expect(book.archive(project)!.complete, isTrue);
+
+      helper
+        ..reply(
+          'tracker_list',
+          listJson(project, revision: 2, archive: archiveJson('v2')),
+        )
+        ..hold('tracker_archive');
+      pagesOf('v2', [
+        [rowJson(13)],
+        [rowJson(12)],
+      ]);
+      helper.publish(snapshotWith({project: 2}));
+      await pumpEventQueue();
+      helper
+        ..letGo('tracker_archive')
+        ..refuse(
+          'tracker_archive',
+          code: 'tracker_archive_broken',
+          message: 'The archive index cannot be read.',
+        );
+      await pumpEventQueue();
+
+      final kept = book.archive(project)!;
+      expect(kept.version, 'v2');
+      expect(kept.complete, isFalse);
+      expect(numbers(kept), [13, 11]);
+      expect(book.archiveProblem(project), 'The archive index cannot be read.');
+
+      helper
+        ..stopRefusing('tracker_archive')
+        ..reply(
+          'tracker_list',
+          listJson(project, revision: 3, archive: archiveJson('v2')),
+        );
+      helper.publish(snapshotWith({project: 3}));
+      await pumpEventQueue();
+
+      final read = book.archive(project)!;
+      expect(read.complete, isTrue);
+      expect(numbers(read), [13, 12]);
+      expect(book.archiveProblem(project), isNull);
+    });
+
+    // A row this window cannot read fails the reading as a refused page
+    // does: it is said, and it does not stand as read forever.
+    test('a malformed row fails the reading', () async {
+      helper.reply(
+        'tracker_list',
+        listJson(project, archive: archiveJson('v1')),
+      );
+      pagesOf('v1', [
+        [
+          {...rowJson(12), 'number': '12'},
+        ],
+      ]);
+      final (_, book) = await connected();
+
+      await book.watch(project);
+      await pumpEventQueue();
+
+      expect(book.archiveReading(project), isFalse);
+      expect(book.archiveProblem(project), isNotNull);
+
+      pagesOf('v1', [
+        [rowJson(12)],
+      ]);
+      helper.reply(
+        'tracker_list',
+        listJson(project, revision: 2, archive: archiveJson('v1')),
+      );
+      helper.publish(snapshotWith({project: 2}));
+      await pumpEventQueue();
+      expect(numbers(book.archive(project)!), [12]);
+      expect(book.archiveProblem(project), isNull);
+    });
+
+    test('titleOf finds archived numbers', () async {
+      helper.reply(
+        'tracker_list',
+        listJson(
+          project,
+          items: [itemJson(5, title: 'Live')],
+          archive: archiveJson('v1'),
+        ),
+      );
+      pagesOf('v1', [
+        [rowJson(12, title: 'Gone')],
+      ]);
+      final (_, book) = await connected();
+      await book.watch(project);
+      await pumpEventQueue();
+
+      expect(book.titleOf(project, 5), 'Live');
+      expect(book.titleOf(project, 12), 'Gone');
+      expect(book.titleOf(project, 99), isNull);
+      expect(book.archived(project, 12)!.title, 'Gone');
+      expect(book.archived(project, 5), isNull);
+    });
+
+    // A page of linked numbers is made anew when a number comes or goes,
+    // not when a title changes: the title is not shown (codex's review of
+    // task 159, finding 3).
+    test('the numbers known change with a number, not with a title', () async {
+      TrackerList list(List<Map<String, Object?>> items) =>
+          TrackerList.fromJson(listJson(project, items: items));
+      helper.reply(
+        'tracker_list',
+        listJson(project, items: [itemJson(5)], archive: archiveJson('v1')),
+      );
+      pagesOf('v1', [
+        [rowJson(12, title: 'Gone')],
+      ]);
+      final (_, book) = await connected();
+      await book.watch(project);
+      await pumpEventQueue();
+      final archive = book.archive(project);
+
+      final known = TrackerKnownNumbers(list([itemJson(5)]), archive);
+      expect(known.numbers, [5, 12]);
+      expect(
+        TrackerKnownNumbers(list([itemJson(5, title: 'Renamed')]), archive),
+        known,
+      );
+      expect(
+        TrackerKnownNumbers(
+          list([itemJson(5, title: 'Renamed')]),
+          archive,
+        ).hashCode,
+        known.hashCode,
+      );
+      expect(
+        TrackerKnownNumbers(list([itemJson(5), itemJson(6)]), archive),
+        isNot(known),
+      );
+      // Before the archive is read: its numbers are not known yet.
+      expect(TrackerKnownNumbers(list([itemJson(5)]), null), isNot(known));
+    });
+
+    test('an archived item is read with its row, a lost one with the row '
+        'alone', () async {
+      helper.reply('tracker_archived_task', {
+        'item': itemJson(8, title: 'Pay', isEpic: true, status: null),
+        'folder': '/cache/8-c0ffee8/8-pay',
+        'body': 'Cards.',
+        'entries': <Object?>[],
+        'files': <Object?>[],
+        'archived': true,
+        'row': rowJson(8, kind: 'epic', status: 'closed', title: 'Pay'),
+        'tasks': [rowJson(12, epic: 8)],
+      });
+      final (_, book) = await connected();
+
+      final epic = await book.archivedTask(project, 8);
+
+      expect(
+        helper.requests
+            .lastWhere((r) => r.type == 'tracker_archived_task')
+            .payload,
+        {'project': project, 'number': 8},
+      );
+      expect(epic.archived, isTrue);
+      expect(epic.lost, isFalse);
+      expect(epic.row!.commit, 'c0ffee8');
+      expect(epic.folder, '/cache/8-c0ffee8/8-pay');
+      expect(epic.tasks.single.number, 12);
+
+      helper.reply('tracker_archived_task', {
+        'archived': true,
+        'row': rowJson(12, title: 'Gone', epic: 8),
+        'lost': true,
+      });
+      final lost = await book.archivedTask(project, 12);
+      expect(lost.lost, isTrue);
+      expect(lost.item.number, 12);
+      expect(lost.item.title, 'Gone');
+      expect(lost.item.status, TrackerStatus.done);
+      expect(lost.item.epic, 8);
+      expect(lost.entries, isEmpty);
+    });
+  });
+
+  group('the filter (task 82)', () {
+    test(
+      'pressing a tag ticks only it and pressing it again clears it',
+      () async {
+        final (_, book) = await connected();
+        var told = 0;
+        book.addListener(() => told++);
+        int changes(void Function() change) {
+          final before = told;
+          change();
+          return told - before;
+        }
+
+        expect(book.tags(project), isEmpty);
+        expect(changes(() => book.pressTag(project, 'ui')), 1);
+        expect(book.tags(project), {'ui'});
+        expect(changes(() => book.setTags(project, {'ui', 'db'})), 1);
+        expect(changes(() => book.pressTag(project, 'db')), 1);
+        expect(book.tags(project), {'db'}, reason: 'only the pressed one');
+        expect(changes(() => book.pressTag(project, 'DB')), 1);
+        expect(book.tags(project), isEmpty, reason: 'the only one, any case');
+        expect(changes(() => book.setTags(project, const {})), 0);
+      },
+    );
+
+    test('tags and search live per project till the window quits', () async {
+      final (_, book) = await connected();
+      const other = '/Users/owner/dev/web';
+      expect(book.search(project), '');
+      book.setTags(project, {'ui'});
+      book.setSearch(project, 'login');
+      expect(book.tags(other), isEmpty);
+      expect(book.search(other), '');
+      book.setSearch(other, '#12');
+      expect(book.search(project), 'login');
+      expect(book.search(other), '#12');
+      var told = 0;
+      book.addListener(() => told++);
+      book.setSearch(project, 'login');
+      expect(told, 0, reason: 'the same words');
+      book.setSearch(project, '');
+      expect(told, 1);
+      expect(book.search(project), '');
+      final (_, again) = await connected();
+      expect(again.tags(project), isEmpty, reason: 'not kept past the run');
+      expect(again.search(other), '');
+    });
+  });
+
+  test('epicCount counts archived done and skips dropped', () {
+    final list = TrackerList.fromJson(
+      listJson(
+        project,
+        git: 'ok',
+        items: [
+          itemJson(8, isEpic: true, status: null),
+          itemJson(9, epic: 8),
+          itemJson(10, epic: 8, status: 'review'),
+          itemJson(11, epic: 8, status: 'dropped'),
+          itemJson(12, status: 'done'),
+        ],
+        archive: archiveJson(
+          'v1',
+          writable: false,
+          epics: {8: (done: 2, dropped: 1)},
+        ),
+      ),
+    );
+
+    expect(list.epicCount(8), (done: 2, total: 4));
+    expect(list.archivedCounts, {8: (done: 2, dropped: 1)});
+    expect(list.archiveVersion, 'v1');
+    expect(list.archiveWritable, isFalse);
+    expect(list.git, TrackerGitState.ok);
+    expect(
+      TrackerList.fromJson(listJson(project, git: 'in_project_git')).git,
+      TrackerGitState.inProjectGit,
+    );
+    expect(
+      TrackerList.fromJson(listJson(project, git: 'missing')).git,
+      TrackerGitState.missing,
+    );
+  });
+
+  test('epicCount of only dropped is zero', () {
+    final list = TrackerList.fromJson(
+      listJson(
+        project,
+        items: [
+          itemJson(8, isEpic: true, status: null),
+          itemJson(9, epic: 8, status: 'dropped'),
+        ],
+        archive: archiveJson('v1', epics: {8: (done: 0, dropped: 3)}),
+      ),
+    );
+
+    expect(list.epicCount(8), (done: 0, total: 0));
+    expect(list.epicCount(5), (done: 0, total: 0));
+  });
+
+  test('add answers the made number', () async {
+    helper.reply(
+      'tracker_change',
+      listJson(project, revision: 4)..['made'] = 15,
+    );
+    final (_, book) = await connected();
+
+    final made = await book.add(
+      project,
+      const TrackerAddEpic(title: 'Payments', body: 'Cards and refunds.'),
+    );
+
+    expect(made, 15);
+    expect(book.list(project)!.revision, 4);
+    expect(
+      helper.requests.lastWhere((r) => r.type == 'tracker_change').payload,
+      {
+        'project': project,
+        'change': {
+          'kind': 'add_epic',
+          'title': 'Payments',
+          'body': 'Cards and refunds.',
+        },
+      },
+    );
+  });
+
+  test('hasFolder sees the main copy for a worktree folder', () async {
+    final root = Directory.systemTemp.createTempSync('tracker-book-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final main = '${root.path}/app';
+    Directory('$main/.git/worktrees/x').createSync(recursive: true);
+    File('$main/.git/worktrees/x/commondir').writeAsStringSync('../..\n');
+    final worktree = '$main/.claude/worktrees/x';
+    Directory(worktree).createSync(recursive: true);
+    File('$worktree/.git')
+        .writeAsStringSync('gitdir: $main/.git/worktrees/x\n');
+    final (_, book) = await connected();
+
+    expect(book.hasFolder(worktree), isFalse);
+    Directory('$main/.tracker').createSync();
+    final (_, fresh) = await connected();
+    expect(fresh.hasFolder(worktree), isTrue);
+    expect(fresh.hasFolder(main), isTrue);
+  });
+
+  test('every change encodes to its fixture line', () {
+    final lines = File('protocol/fixtures/requests/tracker_change.jsonl')
+        .readAsLinesSync()
+        .where((line) => line.trim().isNotEmpty)
+        .map((line) => jsonDecode(line) as Map<String, Object?>);
+    final fixtures = [
+      for (final line in lines) (line['payload']! as Map)['change'],
+    ];
+
+    const changes = <TrackerChange>[
+      TrackerCreate(),
+      TrackerAddTask(
+        epic: 3,
+        title: 'Fix the login form',
+        body: 'It forgets the email.',
+        after: 12,
+      ),
+      TrackerAddEpic(title: 'Payments', body: 'Cards and refunds.', after: 3),
+      TrackerAddTask(
+        title: 'Fix the login form',
+        slug: 'login-form',
+        tags: ['auth', 'ios'],
+      ),
+      TrackerAddEpic(title: 'Payments', slug: 'cards'),
+      TrackerEdit(
+        number: 14,
+        title: 'Fix the login form on iOS',
+        body: 'It forgets the email on iOS.',
+      ),
+      TrackerSetStatus(number: 14, status: TrackerStatus.review),
+      TrackerComment(
+        number: 14,
+        text: 'Still there after the update.',
+        images: ['/private/var/folders/xy/T/saqlume-paste-1.png'],
+        files: ['/Users/owner/Desktop/notes.md'],
+      ),
+      TrackerPlace(number: 14, after: 2),
+      TrackerRenameFolder(number: 14, slug: 'login-form'),
+      TrackerImportTodo(
+        epics: [
+          TrackerImportEpic(
+            title: 'Payments',
+            tasks: [
+              TrackerImportTask(
+                title: 'Refunds',
+                body: "From the bank's side.",
+              ),
+              TrackerImportTask(title: 'Receipts'),
+            ],
+          ),
+        ],
+        tasks: [TrackerImportTask(title: 'Update the README')],
+      ),
+      TrackerDeleteEntry(
+        number: 14,
+        entry: 2,
+        at: '2026-11-20 12:30',
+        author: 'owner',
+      ),
+      TrackerDeleteFile(number: 14, name: 'plan.md'),
+      TrackerComment(
+        number: 14,
+        text: 'Yes, that one.',
+        reply: TrackerEntryName(
+          entry: 1,
+          at: '2026-11-20 12:30',
+          author: 'session app',
+        ),
+      ),
+      TrackerEditEntry(
+        number: 14,
+        entry: 2,
+        at: '2026-11-20 12:30',
+        author: 'owner',
+        text: 'Fixed the typo.',
+        keep: ['img-1.png'],
+        images: ['/Users/owner/Desktop/shot.png'],
+        files: ['/Users/owner/Desktop/log.txt'],
+      ),
+      TrackerRemove(number: 14),
+      TrackerRemove(number: 3, withTasks: true),
+      TrackerSetTags(number: 14, tags: ['ui', 'login']),
+      TrackerSetType(number: 14, type: TrackerTaskType.bug),
+      TrackerSetStatus(number: 14, status: TrackerStatus.deferred),
+      TrackerAddTask(
+        epic: 3,
+        title: 'Tidy the parser',
+        tags: ['parser'],
+        type: TrackerTaskType.debt,
+        deferred: true,
+      ),
+      TrackerReopen(number: 12),
+      TrackerForget(number: 8, withTasks: true),
+      TrackerSetMode(number: 3, mode: TrackerMode.auto, delivered: false),
+      TrackerLetGo(epic: 3),
+      TrackerReleaseHolder(holder: 'claude 4b1f9a2c-0000'),
+      TrackerComment(
+        number: 3,
+        text: 'Start with the refunds.',
+        delivered: false,
+      ),
+      TrackerAcceptStage(number: 14, stage: 'design', since: 3),
+      TrackerReturnToStage(
+        number: 14,
+        stage: 'requirements',
+        text: 'Ask the owner first.',
+      ),
+      TrackerSetStatus(number: 3, status: TrackerStatus.done, seen: [14, 15]),
+      TrackerNewRelease(title: 'Hotfix 0.5.1'),
+      TrackerMoveToRelease(number: 14, release: 5),
+      TrackerMoveToRelease(number: 14, release: 'next'),
+      TrackerMoveToRelease(number: 14, release: null),
+      TrackerSetFoundIn(number: 14, release: 5),
+      TrackerSetFoundIn(number: 14, release: null),
+      TrackerAcceptStage(
+        number: 5,
+        stage: 'acceptance',
+        since: 2,
+        composition: [12, 15],
+      ),
+      TrackerRetitleRelease(number: 5, title: '0.6.0'),
+      TrackerSetWaits(number: 11, waits: [10]),
+      TrackerLookedAt(number: 11),
+      TrackerDecideOffer(
+        number: 167,
+        offer: 1,
+        decision: TrackerOfferDecision.task,
+      ),
+      TrackerDecideOffer(
+        number: 167,
+        offer: 2,
+        decision: TrackerOfferDecision.fix,
+      ),
+      TrackerDecideOffer(
+        number: 167,
+        offer: 3,
+        decision: TrackerOfferDecision.drop,
+      ),
+      // The line names the session the window types into, beside the
+      // change (`typing`).
+      TrackerComment(number: 14, text: 'Refunds first.'),
+    ];
+
+    expect(fixtures.length, changes.length);
+    for (final change in changes) {
+      final json = change.toJson();
+      expect(fixtures, contains(equals(json)), reason: '${json['kind']}');
+    }
+    expect(
+      const TrackerPlace(number: 1).toJson(),
+      containsPair('epic', null),
+      reason: 'epic is always sent',
+    );
+    expect(
+      const TrackerForget(number: 8).toJson(),
+      isNot(contains('with_tasks')),
+      reason: 'with_tasks is sent only when true',
+    );
+  });
+
+  test('delivered is written only when false', () {
+    expect(
+      const TrackerComment(number: 1, text: 'a').toJson(),
+      isNot(contains('delivered')),
+    );
+    expect(
+      const TrackerComment(number: 1, text: 'a', delivered: false).toJson(),
+      containsPair('delivered', false),
+    );
+    expect(
+      const TrackerSetStatus(
+        number: 1,
+        status: TrackerStatus.done,
+        delivered: false,
+      ).toJson(),
+      containsPair('delivered', false),
+    );
+    expect(
+      const TrackerSetStatus(number: 1, status: TrackerStatus.done).toJson(),
+      isNot(contains('delivered')),
+    );
+    expect(
+      const TrackerAddTask(title: 't', delivered: false).toJson(),
+      containsPair('delivered', false),
+    );
+    expect(
+      const TrackerAddTask(title: 't').toJson(),
+      isNot(contains('delivered')),
+    );
+    expect(
+      const TrackerSetMode(number: 3, mode: TrackerMode.interactive).toJson(),
+      {'kind': 'set_mode', 'number': 3, 'mode': 'interactive'},
+    );
+    expect(const TrackerLetGo(epic: 3, delivered: false).toJson(), {
+      'kind': 'release',
+      'epic': 3,
+      'delivered': false,
+    });
+    expect(const TrackerRemove(number: 3, delivered: false).toJson(), {
+      'kind': 'remove',
+      'number': 3,
+      'delivered': false,
+    });
+  });
+
+  test('an item tells its holder session and its mode', () {
+    final held = TrackerItem.fromJson(
+      itemJson(3, isEpic: true, session: 'claude abc', mode: 'auto'),
+    );
+    expect(held.session, 'claude abc');
+    expect(held.mode, TrackerMode.auto);
+
+    final bare = TrackerItem.fromJson(itemJson(4));
+    expect(bare.session, isNull);
+    expect(bare.mode, TrackerMode.interactive);
+
+    expect(
+      TrackerItem.fromJson(itemJson(5, mode: 'sideways')).mode,
+      TrackerMode.interactive,
+    );
+    expect(
+      TrackerItem.fromJson(itemJson(6, mode: 7)).mode,
+      TrackerMode.interactive,
+    );
+  });
+
+  test('the list tells epics, their tasks and what is open', () {
+    final list = TrackerList.fromJson(
+      listJson(
+        project,
+        items: [
+          itemJson(1, isEpic: true, status: null),
+          itemJson(2, epic: 1),
+          itemJson(3, epic: 1, status: 'done'),
+          itemJson(4, status: 'review'),
+          itemJson(5, status: 'dropped'),
+        ],
+      ),
+    );
+
+    expect(list.epics().map((item) => item.number), [1]);
+    expect(list.tasksOf(1).map((item) => item.number), [2, 3]);
+    expect(list.tasksOf(null).map((item) => item.number), [4, 5]);
+    expect(list.openCount(), 2);
+    expect(TrackerStatus.fromWire('returned'), TrackerStatus.returned);
+    expect(TrackerStatus.fromWire('nonsense'), isNull);
+  });
+
+  // Task 193: the questions that take a session away name what it holds,
+  // and «Удалить» lets that go once the session is gone.
+  group('the trackers the panel asks', () {
+    late Directory home;
+    late String folder;
+    setUp(() {
+      home = Directory.systemTemp.createTempSync('tracker-holding-');
+      folder = '${home.path}/app';
+      // A repository of its own: a temporary folder inside another
+      // repository would make that one the project.
+      Directory('$folder/.tracker').createSync(recursive: true);
+      Directory('$folder/.git').createSync();
+    });
+    tearDown(() => home.deleteSync(recursive: true));
+
+    AgentSession row({
+      String vendor = 'claude',
+      String? conversation = 'c1',
+      String? thread,
+    }) => AgentSession.fromJson(
+      agentSessionJson(
+        id: 'r',
+        vendor: vendor,
+        conversationId: conversation,
+        threadId: thread,
+        // As the helper writes it: the owner's home is `~`.
+        cwd: '~/app',
+        jobId: 'j',
+      ),
+    );
+
+    /// Each change the helper was asked for: its project, kind and holder.
+    List<String> changes() => [
+      for (final request in helper.requests)
+        if (request.type == 'tracker_change')
+          if (request.payload['change'] case {
+            'kind': final kind,
+            'holder': final holder,
+          })
+            '${request.payload['project']} $kind $holder',
+    ];
+
+    test(
+      "reads the tracker of a row's folder once, the home read for `~`",
+      () async {
+        helper.reply(
+          'tracker_list',
+          listJson(
+            folder,
+            items: [
+              itemJson(1, isEpic: true, session: 'claude c1'),
+              itemJson(2, epic: 1, status: 'working', session: 'claude c1'),
+              itemJson(3, status: 'working', session: 'claude c2'),
+            ],
+          ),
+        );
+        final (_, book) = await connected();
+        final holding = BookTrackerHolding(book, home: home.path);
+
+        expect(holding.heldBy(row()), isEmpty, reason: 'not read yet');
+        expect(
+          [
+            for (final request in helper.requests)
+              if (request.type == 'tracker_list') request.payload['project'],
+          ],
+          [folder],
+        );
+        await pumpEventQueue();
+        expect([for (final item in holding.heldBy(row())) item.number], [1, 2]);
+        holding.heldBy(row());
+        // Nor a second holding on the same book: another part of the window
+        // watching it reads it already.
+        BookTrackerHolding(book, home: home.path).heldBy(row());
+        expect(listRequests(), 1, reason: 'asked once');
+      },
+    );
+
+    test('a folder with no tracker is not read', () async {
+      final (_, book) = await connected();
+      final holding = BookTrackerHolding(book, home: home.path);
+      Directory('$folder/.tracker').deleteSync();
+
+      expect(holding.heldBy(row()), isEmpty);
+      expect(listRequests(), 0);
+    });
+
+    test("lets a removed session's items go in its folder's tracker and in "
+        'each other the window saw it hold in', () async {
+      final other = '${home.path}/lib';
+      Directory('$other/.tracker').createSync(recursive: true);
+      Directory('$other/.git').createSync();
+      helper.replyBy(
+        'tracker_list',
+        (payload) => listJson(
+          payload['project']! as String,
+          items: [
+            itemJson(1, isEpic: true, session: 'claude C1'),
+            itemJson(3, status: 'working', session: 'claude c2'),
+          ],
+        ),
+      );
+      final (_, book) = await connected();
+      final holding = BookTrackerHolding(book, home: home.path);
+      await book.watch(other);
+      helper.reply('tracker_change', listJson(folder, revision: 2));
+
+      await holding.release([row()]);
+
+      // By the row's own id: the helper finds `claude C1` by it too.
+      expect(changes(), [
+        '$folder release_holder claude c1',
+        '$other release_holder claude c1',
+      ]);
+    });
+
+    test('lets go before the tracker was read, and by both ids of codex, '
+        'and of the session after a /clear', () async {
+      helper.reply('tracker_change', listJson(folder, revision: 2));
+      final (_, book) = await connected();
+      final holding = BookTrackerHolding(book, home: home.path);
+
+      await holding.release([
+        row(vendor: 'codex', conversation: 'k1', thread: 't1'),
+        row(vendor: 'codex', conversation: 'k2', thread: 't1'),
+      ]);
+
+      expect(changes(), [
+        '$folder release_holder codex t1',
+        '$folder release_holder codex k1',
+        '$folder release_holder codex k2',
+      ]);
+    });
+
+    test(
+      'a refusal stays said though a later change of the project went',
+      () async {
+        helper
+          ..refuseIf(
+            'tracker_change',
+            (payload) => switch (payload['change']) {
+              {'holder': 'codex t1'} => true,
+              _ => false,
+            },
+            code: 'tracker_busy',
+            message: 'the folder is locked',
+          )
+          ..reply('tracker_change', listJson(folder, revision: 2));
+        final (_, book) = await connected();
+        final holding = BookTrackerHolding(book, home: home.path);
+
+        await holding.release([
+          row(vendor: 'codex', conversation: 'k1', thread: 't1'),
+        ]);
+
+        expect(changes(), [
+          '$folder release_holder codex t1',
+          '$folder release_holder codex k1',
+        ]);
+        expect(book.problem(folder), 'the folder is locked');
+      },
+    );
+  });
+}

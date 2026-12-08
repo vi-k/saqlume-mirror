@@ -1,0 +1,6 @@
+# The desk shows a working task as waiting and takes "Accept stage" on it; the properties read the wait by their own copy OwnerWaits, and the gate's ghost knows no session handed the task over. Since the window remembers a wait by OwnerWaits too (round 5), StaleClickWritesNothing meets it first: the desk takes a press on a wait the ghosts know has ended. Review: round 4.
+in: Waiting
+property: GateHeld
+without: StaleClickWritesNothing
+-     IF i \in Tasks THEN status[i] = "review" /\ stage[i] # "none"
++     IF i \in Tasks THEN status[i] \in {"review", "working"} /\ stage[i] # "none"

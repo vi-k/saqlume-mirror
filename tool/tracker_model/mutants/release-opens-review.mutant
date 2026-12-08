@@ -1,0 +1,6 @@
+# The release of the epic turns its task on review to open too; without AcceptOnTheLastStage, which catches it on the last stage. Review: round 4, m3.
+in: Release
+property: ReleaseLetsGoOfTheTask
+without: AcceptOnTheLastStage
+-                             IF holder[T] = h /\ @ = "working" THEN "open" ELSE @]
++                             IF holder[T] = h /\ @ \in {"working", "review"} THEN "open" ELSE @]

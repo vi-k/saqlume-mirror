@@ -1,0 +1,5 @@
+# The desk looks one wait ahead only: a circle through a third task goes through. Task 135.
+in: Reach
+property: NoWaitCycle
+- Reach(w) == ReachFrom(w, w)
++ Reach(w) == w \cup UNION {waits[u] : u \in w}

@@ -1,0 +1,30 @@
+{
+  "scans": [
+    [
+      {
+        "pid": 900,
+        "ppid": 100,
+        "startTime": 1777000200000000,
+        "uid": 501,
+        "resolvedExecutablePath": "/opt/homebrew/lib/node_modules/@openai/codex/vendor/aarch64-apple-darwin/bin/codex",
+        "cwd": "/Users/example/project",
+        "cpuPercent": 5.0,
+        "residentBytes": 1024,
+        "basename": "codex"
+      }
+    ],
+    [
+      {
+        "pid": 900,
+        "ppid": 100,
+        "startTime": 1777000300000000,
+        "uid": 501,
+        "resolvedExecutablePath": "/opt/homebrew/lib/node_modules/@openai/codex/vendor/aarch64-apple-darwin/bin/codex",
+        "cwd": "/Users/example/project",
+        "cpuPercent": 6.0,
+        "residentBytes": 2048,
+        "basename": "codex"
+      }
+    ]
+  ]
+}

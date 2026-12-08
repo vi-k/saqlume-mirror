@@ -1,0 +1,6 @@
+# The gate before publishing does not hold in auto, as intermediate gates of a task do not; without PublishOnlyAsAccepted, which catches it on the same step.
+in: Stage
+property: PublishGateHeldInAuto
+without: PublishOnlyAsAccepted
+-     /\ (forward /\ stage[r] = Gate) => accepted[r] = Gate
++     /\ (forward /\ stage[r] = Gate) => (accepted[r] = Gate \/ mode[r] = "auto")

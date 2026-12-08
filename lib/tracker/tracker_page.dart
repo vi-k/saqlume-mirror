@@ -1,0 +1,1434 @@
+/// A task's feed as one page of markdown, each entry in a frame of its own,
+/// as the Conversation draws a session's: «вообще во всём сделай оформление
+/// как в Беседе» (the owner, 2026-11-28). What the page cannot draw — the
+/// pictures, the tick of an entry read, the actions under an entry — its
+/// view puts over it, where [TrackerPage] says it goes.
+library;
+
+import 'dart:math' as math;
+
+import 'package:clock/clock.dart';
+import 'package:intl/intl.dart';
+
+import '../app/formatting.dart';
+import '../console/conversation_view.dart' show conversationLinesBroken;
+import '../l10n/app_localizations.dart';
+import '../markdown/md_ansi.dart';
+import '../markdown/md_doc.dart';
+import '../markdown/md_inline.dart';
+import 'tracker_model.dart';
+import 'tracker_offers.dart';
+import 'tracker_search.dart' show trackerArchiveMoment;
+
+/// An entry of a [TrackerPage]: where it stands in the page's text and what
+/// its view puts over it.
+final class TrackerPageEntry {
+  const TrackerPageEntry({
+    required this.index,
+    required this.frame,
+    required this.pictures,
+    required this.pictureRows,
+    required this.canReply,
+    required this.canEdit,
+    required this.canDelete,
+    required this.mine,
+    required this.note,
+    required this.caption,
+    required this.replies,
+    required this.quoted,
+    required this.quote,
+    required this.repliesMark,
+    required this.replyLines,
+    required this.read,
+    this.offer,
+    this.offerOpen = false,
+  });
+
+  /// Its place in the task's entries.
+  final int index;
+
+  /// Its frame's place in [TrackerPage.frames].
+  final int frame;
+
+  /// The names of its pictures in the task's folder, in their order.
+  final List<String> pictures;
+
+  /// How many lines its pictures stand in, at the top of its frame.
+  final int pictureRows;
+
+  /// Whether it may be answered, changed and deleted, its pictures taken
+  /// out: none of it on a duplicate or a broken header, whose every change
+  /// the helper refuses (codex review 2026-11-30, finding 12), nor in a
+  /// feed shown read only.
+  final bool canReply, canEdit, canDelete;
+
+  /// Whether it is the owner's, or the tracker's own note.
+  final bool mine, note;
+
+  /// Its words as the file has them, with no quote and no pictures: what
+  /// an edit or a reply starts from.
+  final String caption;
+
+  /// The entries that answer it, oldest first.
+  final List<int> replies;
+
+  /// The entry it answers, when it does and that one is in the feed.
+  final int? quoted;
+
+  /// Where its quote, its count of replies and each reply's line unfolded
+  /// under it stand in the page's text, [start, end).
+  final ({int start, int end})? quote, repliesMark;
+  final List<({int reply, int start, int end})> replyLines;
+
+  /// Whether it is the owner's and a session has read it as it is.
+  final bool read;
+
+  /// The number of the offer it makes the owner, when it is one (task 167).
+  final int? offer;
+
+  /// Whether that offer waits for the owner's press in this feed: its last
+  /// line is left blank for the feed to put its decisions over.
+  final bool offerOpen;
+}
+
+/// A task's feed as a page: its [text] and [frames] for [MdGridView], and
+/// its [entries], one for each of the task's; before them its [request]
+/// and the frame of its [files].
+final class TrackerPage {
+  const TrackerPage({
+    required this.text,
+    required this.frames,
+    required this.entries,
+    this.request,
+    this.files,
+  });
+
+  final String text;
+  final List<MdFrame> frames;
+  final List<TrackerPageEntry> entries;
+
+  /// The task's request, its first entry by the owner, its
+  /// [TrackerPageEntry.index] [trackerRequestEntry]; none when it has no
+  /// words and none can be given it.
+  final TrackerPageEntry? request;
+
+  /// The frame the folder's files stand over, under the request, and how
+  /// many lines they take; none for a folder of none.
+  final ({int frame, int rows})? files;
+
+  /// How many frames stand before the first entry's: the request's and
+  /// the files'.
+  int get before => (request == null ? 0 : 1) + (files == null ? 0 : 1);
+
+  /// The entry [index] names, the request's for [trackerRequestEntry];
+  /// none past them.
+  TrackerPageEntry? entry(int index) => index == trackerRequestEntry
+      ? request
+      : index >= 0 && index < entries.length
+      ? entries[index]
+      : null;
+
+  /// The entry frame [frame] is of; none for the files': under them the
+  /// request's words were offered (codex review of task 115, finding 7).
+  TrackerPageEntry? entryOfFrame(int frame) {
+    if (request case final request? when request.frame == frame) {
+      return request;
+    }
+    if (files?.frame == frame) return null;
+    return entry(frame - before);
+  }
+
+  /// The place among the entries [frame] stands at, as a reading spot
+  /// keeps it: [trackerRequestEntry] for the request's,
+  /// [trackerFilesEntry] for the files', the entry's index for an entry's.
+  int placeOfFrame(int frame) {
+    if (request?.frame == frame) return trackerRequestEntry;
+    if (files?.frame == frame) return trackerFilesEntry;
+    return frame - before;
+  }
+
+  /// The frame of the place [place] names, as [placeOfFrame] gives it: the
+  /// request's and the files' by their own, whatever stands before them now,
+  /// a file come or gone moving no spot (codex review of task 115,
+  /// finding 5); the first frame for one the page has no more.
+  int frameOfPlace(int place) => switch (place) {
+    trackerRequestEntry => request?.frame ?? 0,
+    trackerFilesEntry => files?.frame ?? request?.frame ?? 0,
+    _ => place >= 0 && place < entries.length ? entries[place].frame : 0,
+  };
+}
+
+/// The request's place among a feed's entries ([TrackerPageEntry.index],
+/// [TrackerEntryName.entry]), before the first: «из шапки задачи вынеси
+/// текст "Что надо сделать" в ленту задачи в виде первого авторского
+/// комментария с возможностью ответить и изменить. удалять не надо» (the
+/// owner's task 115, 2026-12-05).
+const trackerRequestEntry = -1;
+
+/// The place of the folder's files under the request among a feed's
+/// places ([TrackerPage.placeOfFrame]): no entry, but a reading spot may
+/// stand on them.
+const trackerFilesEntry = -2;
+
+/// The writer a reply's quote names the request by: its head is
+/// `> request` ([trackerRequestQuote]).
+const trackerRequestAuthor = 'request';
+
+/// The name a reply to the request and its edit know it by.
+const trackerRequestName = TrackerEntryName(
+  entry: trackerRequestEntry,
+  at: '',
+  author: trackerRequestAuthor,
+);
+
+/// What a reply to the request [body] starts with, as the helper quotes
+/// an entry (`TrackerFormat.quoting`): `> request`, then up to three lines
+/// of its words, 300 characters at most, «(picture)» when it has none but
+/// pictures, and a blank line. The helper names an entry it quotes by its
+/// time and writer, which the request has neither of.
+String trackerRequestQuote(String body) {
+  final words = body
+      .replaceAll('\r\n', '\n')
+      .replaceAll(trackerPictureLink, '')
+      .trim()
+      .replaceAll(RegExp(r'\n\s*\n(\s*\n)+'), '\n\n');
+  var room = 300;
+  final lines = <String>[];
+  for (final line in words.split('\n').take(3)) {
+    if (room <= 0) break;
+    final cut = line.length > room ? line.substring(0, room) : line;
+    room -= cut.length;
+    lines.add(cut.trimRight());
+  }
+  final said = words.isEmpty
+      ? [if (trackerPictureLink.hasMatch(body)) '(picture)']
+      : lines;
+  final quote = [
+    '> $trackerRequestAuthor',
+    for (final line in said) line.isEmpty ? '>' : '> $line',
+  ].join('\n');
+  return '$quote\n\n';
+}
+
+/// The sign of an entry by [author], as the feed draws it: ❯ the owner's,
+/// ◇ the tracker's and a verdict's, ⏺ a session's. «ответы агента как
+/// в истории через большую точку теми же цветами. мои промпты - как
+/// в Беседе. комментарии трекера - как "Сейчас"» (the owner, 2026-11-28).
+String trackerSignOf(String author) => switch (author) {
+  'owner' || trackerRequestAuthor => '❯',
+  'note' || 'verdict accepted' || 'verdict returned' => '◇',
+  _ => '⏺',
+};
+
+/// The [MdInk] of an entry by [author]'s frame: the owner's words as
+/// a prompt's on the Conversation's page, the tracker's as its «Сейчас».
+int trackerInkOf(String author) => switch (author) {
+  'owner' => MdInk.said,
+  'note' ||
+  'verdict accepted' ||
+  'verdict returned' => MdInk.accent | MdInk.step,
+  _ => 0,
+};
+
+/// What stands in an entry of pictures alone, under its pictures' last
+/// line: the page draws a frame round some words, and this one draws
+/// blank. U+2800, which no reading of white space takes away.
+const trackerPictureFill = '⠀';
+
+/// [task]'s feed as a page [columns] wide. [pictureRows] says how many
+/// lines the pictures at the given paths take, the given columns wide;
+/// [unfolded], the entries
+/// whose replies are listed under them; [when], an entry's time. A task's
+/// number, `#N`, stays as written: the view's Markdown links it
+/// ([MdNumberLinks]).
+/// A feed [readOnly], its item archived or on its way there, offers no
+/// entry to be answered, changed or deleted. [stageName] names a stage of
+/// the workflow by its key in the service entries ([trackerNoted]).
+///
+/// Before the entries stand the task's [request], the owner's first entry,
+/// to be answered and changed but not deleted, its words [words]'s hint
+/// while it has none and [requestEdits]; and under it, [fileRows] lines for
+/// the folder's files, which the feed puts over the page there. A null
+/// [request] has no frame.
+TrackerPage trackerPage(
+  TrackerTask task, {
+  required AppLocalizations words,
+  required int columns,
+  required int Function(List<String> paths, int columns) pictureRows,
+  required String Function(String at) when,
+  Set<int> unfolded = const {},
+  bool readOnly = false,
+  String? Function(String key)? stageName,
+  String? request,
+  bool requestEdits = false,
+  int fileRows = 0,
+}) {
+  final open = !task.item.duplicate && !task.item.headerBroken && !readOnly;
+  final replies = trackerRepliesOf(task);
+  // The owner's decisions on the offers, by offer (task 167).
+  final decisions = trackerOfferDecisionsOf(task);
+  final text = StringBuffer();
+  final frames = <MdFrame>[];
+  final entries = <TrackerPageEntry>[];
+  TrackerPageEntry? requestEntry;
+  ({int frame, int rows})? filesFrame;
+
+  void add(int index, TrackerEntry entry) {
+    if (frames.isNotEmpty) text.write('\n\n');
+    final start = text.length;
+    final asked = index == trackerRequestEntry;
+    final mine = asked || entry.author == 'owner';
+    final note = entry.author == 'note';
+    // A file a session put: its picture under the note's words, or its name
+    // a link to it (the owner, 2026-11-30: a session left to show it on its
+    // own forgets).
+    final put = note ? trackerPutFile(entry.text) : null;
+    // A session's edit of the request: what it changed, drawn by words.
+    final edit = note ? trackerRequestEdit(entry.text) : null;
+    // A session's offer to the owner, drawn as a card: its decisions go
+    // over its last line while it is open (task 167).
+    final offer = note ? trackerOfferOf(entry.text) : null;
+    final offerState = offer == null
+        ? null
+        : trackerOfferStateOf(task.item, offer.number, decisions);
+    final offerOpen = offerState == TrackerOfferState.open && open;
+    // Deleted since, by the window or by hand: its name plain, with no
+    // picture and no link that leads nowhere.
+    final gone = put != null && !task.files.contains(put.file);
+    final putPicture = put != null && !gone && trackerIsPicture(put.file);
+    final split = note
+        ? (
+            quote: null,
+            rest: trackerNoted(
+              words,
+              entry.text,
+              epic: task.item.isEpic,
+              release: task.item.isRelease,
+              stageName: stageName,
+            ),
+          )
+        : asked
+        ? (quote: null, rest: entry.text)
+        : trackerSplitQuote(entry.text);
+    final pictures = <String>[];
+    final said = split.rest
+        .replaceAllMapped(trackerPictureLink, (match) {
+          pictures.add(match[1]!);
+          return '';
+        })
+        .trim()
+        .replaceAll(RegExp(r'\n{3,}'), '\n\n');
+    if (putPicture) pictures.add(put.file);
+    final verdict = switch (entry.author) {
+      'verdict accepted' => words.todoTrackerAuthorAccepted,
+      'verdict returned' => words.todoTrackerAuthorReturned,
+      _ => null,
+    };
+    // The request's time is the task's, when it says one.
+    final aside = asked && entry.at.isEmpty ? '' : '${when(entry.at)} ';
+    final pictureLines = pictures.isEmpty
+        ? 0
+        : pictureRows([
+            for (final name in pictures) '${task.folder}/$name',
+          ], trackerPictureColumns(columns, aside));
+    var rows = pictureLines;
+    final spans = <({int start, int end, int ink})>[];
+
+    // The quote of the entry it answers: its writer's sign and its first
+    // words, quieter, in a markdown quote two lines high at most.
+    ({int start, int end})? quoteAt;
+    int? quoted;
+    if (split.quote case final quote?) {
+      quoted = trackerQuotedBy(task, index, quote);
+      final gist = quote.text == '(picture)'
+          ? words.todoTrackerPicture
+          : quote.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+      // The first lines of a frame stop before its time; its room stands
+      // over them.
+      final narrow = rows >= 2 ? 0 : 2 - rows;
+      final lines = _quoteLines(
+        '${trackerSignOf(quote.author)} $gist',
+        first: columns - 4 - (narrow > 0 ? aside.length + 2 : 0),
+        second: columns - 4 - (narrow > 1 ? aside.length + 2 : 0),
+      );
+      final from = text.length;
+      text.write([for (final line in lines) '> ${_plain(line)}'].join('  \n'));
+      quoteAt = (start: from, end: text.length);
+      spans.add((start: from, end: text.length, ink: MdInk.quiet));
+    }
+
+    final shown = verdict == null
+        ? said
+        : said.isEmpty
+        ? verdict
+        : words.todoTrackerVerdictSays(verdict, said);
+    // A request with no words, which the owner can give it, says what goes
+    // there, quieter, as its field did.
+    final hint = asked && said.isEmpty && pictures.isEmpty && requestEdits;
+    final edited = edit != null
+        ? _requestEditBody(words, edit)
+        : offer != null
+        ? _offerBody(
+            words,
+            offer,
+            offerState!,
+            decisions[offer.number],
+            buttons: offerOpen,
+          )
+        : null;
+    final body = hint
+        ? _plain(words.todoTrackerRequestHint)
+        : edited != null
+        ? edited.text
+        : gone
+        ? _plain(words.todoTrackerNoteFileGone(put.by, put.file))
+        : put != null && !putPicture
+        ? _plain(words.todoTrackerNoteFile(put.by, _fileMark))
+              .replaceFirst(_fileMark, '[${_plain(put.file)}](${put.file})')
+        : note || verdict != null
+        ? _plain(shown)
+        : conversationLinesBroken(_goneFilesPlain(words, shown, task.files));
+    if (body.isNotEmpty) {
+      if (quoteAt != null) text.write('\n\n');
+      if (hint) {
+        spans.add((
+          start: text.length,
+          end: text.length + body.length,
+          ink: MdInk.quiet,
+        ));
+      }
+      if (edited != null) {
+        final at = text.length;
+        for (final span in edited.spans) {
+          spans.add((
+            start: at + span.start,
+            end: at + span.end,
+            ink: span.ink,
+          ));
+        }
+      }
+      text.write(body);
+      // A fence left open closes, or it takes the entries after it.
+      if (_fence.allMatches(body).length.isOdd) text.write('\n```');
+    } else if (quoteAt == null) {
+      // Pictures alone: their last line is the filler's.
+      text.write(trackerPictureFill);
+      if (rows > 0) rows--;
+    }
+
+    // How many replies it has, and each one's line when unfolded.
+    final answers = replies[index] ?? const <int>[];
+    ({int start, int end})? repliesAt;
+    final replyAt = <({int reply, int start, int end})>[];
+    if (answers.isNotEmpty) {
+      text.write('\n\n');
+      final from = text.length;
+      text.write(words.trackerReplies(answers.length));
+      repliesAt = (start: from, end: text.length);
+      spans.add((start: from, end: text.length, ink: MdInk.accent));
+      if (unfolded.contains(index)) {
+        for (final reply in answers) {
+          text.write('  \n');
+          final at = text.length;
+          final of = task.entries[reply];
+          text.write(
+            _plain(
+              '↳ ${when(of.at)} ${trackerSignOf(of.author)} '
+              '${trackerGist(words, of)}',
+            ),
+          );
+          replyAt.add((reply: reply, start: at, end: text.length));
+          spans.add((start: at, end: text.length, ink: MdInk.accent));
+        }
+      }
+    }
+
+    frames.add(
+      MdFrame(
+        start: start,
+        mark: trackerSignOf(entry.author),
+        ink: trackerInkOf(entry.author),
+        // The owner's words on the summary's ground, as the
+        // Conversation's prompts: «промптам добавь фон как у сводки» (the
+        // owner, 2026-11-29).
+        ground: entry.author == 'owner' ? MdGround.said : MdGround.none,
+        aside: aside.isEmpty ? null : aside,
+        room: rows,
+        spans: spans,
+      ),
+    );
+    final made = TrackerPageEntry(
+      index: index,
+      frame: frames.length - 1,
+      pictures: List.unmodifiable(pictures),
+      pictureRows: pictureLines,
+      // The request is answered once it says something, changed while it
+      // can be, and never deleted.
+      canReply: asked
+          ? open && (said.isNotEmpty || pictures.isNotEmpty)
+          : !note && open,
+      canEdit: asked ? open && requestEdits : mine && open,
+      canDelete: !asked && open,
+      mine: mine,
+      note: note,
+      caption: said,
+      replies: answers,
+      quoted: quoted,
+      quote: quoteAt,
+      repliesMark: repliesAt,
+      replyLines: List.unmodifiable(replyAt),
+      read: !asked && mine && trackerReadByAgent(task, index),
+      offer: offer?.number,
+      offerOpen: offerOpen,
+    );
+    if (asked) {
+      requestEntry = made;
+    } else {
+      entries.add(made);
+    }
+  }
+
+  if (request != null) {
+    add(
+      trackerRequestEntry,
+      TrackerEntry(at: task.item.created ?? '', author: 'owner', text: request),
+    );
+  }
+  // The files under the request, as they stood under its field: lines left
+  // blank for the feed to put them over.
+  if (fileRows > 0) {
+    if (frames.isNotEmpty) text.write('\n\n');
+    frames.add(MdFrame(start: text.length, room: fileRows - 1));
+    text.write(trackerPictureFill);
+    filesFrame = (frame: frames.length - 1, rows: fileRows);
+  }
+  for (final (index, entry) in task.entries.indexed) {
+    add(index, entry);
+  }
+  return TrackerPage(
+    text: '$text',
+    frames: List.unmodifiable(frames),
+    entries: List.unmodifiable(entries),
+    request: requestEntry,
+    files: filesFrame,
+  );
+}
+
+final _fence = RegExp(r'^ {0,3}(```|~~~)', multiLine: true);
+
+/// A link to a file of the item's folder by its bare name, as a comment
+/// with a file shows it: `[name](name)`; not a picture's.
+final _fileLink = RegExp(r'(?<!!)\[((?:\\.|[^\]\\])*)\]\(([^)\s/:#]+)\)');
+
+/// [said] with each link to a file of the folder no longer among [files]
+/// its words plain, marked deleted: a link that leads nowhere is not drawn
+/// as one (the owner, 2026-11-30, task 44: a file of a comment deleted by
+/// the × of the heading).
+String _goneFilesPlain(
+  AppLocalizations words,
+  String said,
+  List<String> files,
+) => said.replaceAllMapped(
+  _fileLink,
+  (match) => files.contains(match[2])
+      ? match[0]!
+      // Its number stays words, as the link's words were: `\#12`.
+      : words.todoTrackerFileGone(match[1]!.replaceAll(_numberMark, r'\#')),
+);
+
+/// The `#` of a number: `#` before a digit.
+final _numberMark = RegExp(r'#(?=[0-9])');
+
+/// How many columns an entry's pictures stand across on a page [columns]
+/// wide: from its words' column to the gap before its [aside].
+int trackerPictureColumns(int columns, String aside) =>
+    math.max(1, columns - MdFrame.lead - MdFrame.beforeAside - aside.length);
+
+/// [said] on two lines at most, [first] and [second] columns wide, cut at
+/// a word where it can be, «…» at the end of what does not fit.
+List<String> _quoteLines(
+  String said, {
+  required int first,
+  required int second,
+}) {
+  final one = first < 8 ? 8 : first, two = second < 8 ? 8 : second;
+  if (said.length <= one) return [said];
+  var cut = said.lastIndexOf(' ', one);
+  if (cut <= 0) cut = one;
+  final head = said.substring(0, cut).trimRight();
+  final rest = said.substring(cut).trimLeft();
+  if (rest.length <= two) return [head, rest];
+  return [head, '${rest.substring(0, two - 1).trimRight()}…'];
+}
+
+/// [words] with the marks markdown reads escaped: words of the window, not
+/// of a writer, drawn as they are.
+String _plain(String words) =>
+    words.replaceAllMapped(RegExp(r'[\\`*_\[\]<>#~|!]'), (m) => '\\${m[0]}');
+
+/// The replies of [task]'s entries, by the place of the entry they answer,
+/// each list oldest first.
+Map<int, List<int>> trackerRepliesOf(TrackerTask task) {
+  final replies = <int, List<int>>{};
+  for (final (index, entry) in task.entries.indexed) {
+    if (entry.author == 'note') continue;
+    final quote = trackerSplitQuote(entry.text).quote;
+    // [trackerRequestEntry] for the request's.
+    if (quote == null) continue;
+    if (trackerQuotedBy(task, index, quote) case final at?) {
+      (replies[at] ??= []).add(index);
+    }
+  }
+  return replies;
+}
+
+/// The place of the entry [quote] of entry [index] names: the last such
+/// before it, [trackerRequestEntry] for the request. Null when none is.
+int? trackerQuotedBy(TrackerTask task, int index, TrackerEntry quote) {
+  if (quote.author == trackerRequestAuthor && quote.at.isEmpty) {
+    return trackerRequestEntry;
+  }
+  int? named;
+  for (var at = index - 1; at >= 0; at--) {
+    final entry = task.entries[at];
+    if (entry.at != quote.at || entry.author != quote.author) continue;
+    // Of two entries of one author in a minute, the one whose words the
+    // quote starts with (review of task 163, finding 11).
+    if (_startsWith(entry, quote.text)) return at;
+    named ??= at;
+  }
+  return named;
+}
+
+/// Whether [quoted], the lines a reply quotes (`TrackerFormat.quoting`:
+/// up to three, cut at 300 characters), start [entry]'s own words, the
+/// spaces aside.
+bool _startsWith(TrackerEntry entry, String quoted) {
+  String spaced(String text) => text.replaceAll(RegExp(r'\s+'), ' ').trim();
+  final said = spaced(quoted);
+  if (said.isEmpty) return false;
+  final own = trackerSplitQuote(entry.text).rest
+      .replaceAll(trackerPictureLink, '');
+  return spaced(own).startsWith(said);
+}
+
+/// A reply's quote, as the helper writes it: `> at · author`, then its
+/// lines after `> `, and a blank line; and the words after it. A reply to
+/// the request heads its quote `> request` ([trackerRequestQuote]), and
+/// its quote names no time. A text that does not start so has no quote.
+({TrackerEntry? quote, String rest}) trackerSplitQuote(String text) {
+  final lines = text.split('\n');
+  final first = lines.first.trimRight();
+  final head = _quoteHead.firstMatch(first);
+  final asked = first == '> $trackerRequestAuthor';
+  if (head == null && !asked) return (quote: null, rest: text);
+  var count = 1;
+  while (count < lines.length && lines[count].startsWith('>')) {
+    count++;
+  }
+  final said = [
+    for (final line in lines.sublist(1, count))
+      line.substring(line.startsWith('> ') ? 2 : 1).trimRight(),
+  ].join('\n');
+  var rest = count;
+  if (rest < lines.length && lines[rest].trim().isEmpty) rest++;
+  return (
+    quote: head == null
+        ? TrackerEntry(at: '', author: trackerRequestAuthor, text: said)
+        : TrackerEntry(at: head[1]!, author: head[2]!, text: said),
+    rest: lines.sublist(rest).join('\n'),
+  );
+}
+
+final _quoteHead = RegExp(
+  r'^> (\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?:(?::\d{2})? [+-]\d{2}:\d{2})?) · (.+)$',
+);
+
+/// Whether a session has read the owner's entry [index] as it is: the
+/// helper counts what `describe_tracker` gave it, and an entry edited
+/// since waits for the next reading.
+bool trackerReadByAgent(TrackerTask task, int index) =>
+    index < task.read && !task.entries[index].edited;
+
+/// The start of [reply]'s own words: its first line, with no quote and no
+/// pictures, and «…» when more follow. «Picture» for a reply of pictures
+/// alone.
+String trackerGist(AppLocalizations words, TrackerEntry reply) {
+  final rest = trackerSplitQuote(reply.text).rest;
+  final said = rest.replaceAll(trackerPictureLink, '').trim();
+  if (said.isEmpty) {
+    return trackerPictureLink.hasMatch(rest) ? words.todoTrackerPicture : '';
+  }
+  final line = said.split('\n').first.trim();
+  return line == said ? line : '$line…';
+}
+
+/// What a service entry says, in the window's words when the helper wrote
+/// one it knows: the file keeps the English word of its format. A text is
+/// matched whole, so a known phrase inside another sentence stays as it is.
+/// The helper hands an entry over with the line end the file keeps, so
+/// the text is matched without its surrounding white space. A session
+/// releasing an [epic] lets it go; the owner releasing one, and changing
+/// its mode, is the owner's own word. A stage is said by its name in the
+/// workflow, [stageName] of its key, or by its key when it has none there.
+String trackerNoted(
+  AppLocalizations words,
+  String text, {
+  required bool epic,
+  bool release = false,
+  String? Function(String key)? stageName,
+}) {
+  final said = text.trim();
+  if (_stageNoted(words, said, stageName) case final stage?) return stage;
+  if (said == 'created') return words.todoTrackerNoteCreated;
+  if (said == 'released by owner') {
+    return words.todoTrackerNoteReleasedByOwner;
+  }
+  // The owner deleted the session that held it (task 193).
+  if (said == 'session removed by owner') {
+    return words.todoTrackerNoteSessionRemoved(
+      release
+          ? 'release'
+          : epic
+          ? 'epic'
+          : 'task',
+    );
+  }
+  // The owner's deferral and its undoing (task 76).
+  if (said == 'deferred by the owner') return words.todoTrackerNoteDeferred;
+  if (said == 'put back in the plan by the owner') {
+    return words.todoTrackerNotePlanned;
+  }
+  if (_ownersMode.firstMatch(said) case final mode?) {
+    return words.todoTrackerNoteMode(mode.group(1)!);
+  }
+  if (trackerPutFile(said) case final put?) {
+    return words.todoTrackerNoteFile(put.by, put.file);
+  }
+  // Its first line: the diff under it is the feed's to draw.
+  if (trackerRequestEdit(said) case final edit?) {
+    return words.trackerNoteRequestEdited(edit.by, edit.reason);
+  }
+  if (_doneOnTheOwnersWord.firstMatch(said) case final done?) {
+    return words.todoTrackerNoteDoneQuoting(done.group(1)!, done.group(2)!);
+  }
+  // The owner's decision on an offer, and the task made of one (task 167).
+  if (trackerOfferDecidedOf(said) case final decided?) {
+    return switch (decided.decision) {
+      TrackerOfferDecision.task => switch (decided.project) {
+        final project? => words.trackerNoteOfferTaskIn(
+          decided.offer,
+          '#${decided.task}',
+          _folderName(project),
+        ),
+        null => words.trackerNoteOfferTask(decided.offer, '#${decided.task}'),
+      },
+      TrackerOfferDecision.fix => words.trackerNoteOfferFix(decided.offer),
+      TrackerOfferDecision.drop => words.trackerNoteOfferDropped(decided.offer),
+    };
+  }
+  if (trackerOfferNotDecidedOf(said) case final missed?) {
+    return words.trackerNoteOfferNotDecided(
+      missed.offer,
+      '#${missed.task}',
+      _folderName(missed.project),
+      missed.reason,
+    );
+  }
+  if (trackerAddedFromOfferOf(said) case final added?) {
+    return switch (added.project) {
+      final project? => words.trackerNoteAddedFromOfferIn(
+        added.offer,
+        '#${added.task}',
+        _folderName(project),
+      ),
+      null => words.trackerNoteAddedFromOffer(added.offer, '#${added.task}'),
+    };
+  }
+  // A task for later a session made on the owner's words, which it quoted
+  // (task 167): before the plain «added», whose name would run to them.
+  if (_addedOnTheOwnersWord.firstMatch(said) case final added?) {
+    return switch (added.group(1)) {
+      final from? => words.todoTrackerNoteAddedFromQuoting(
+        added.group(2)!,
+        _folderName(from),
+        added.group(3)!,
+      ),
+      null => words.todoTrackerNoteAddedQuoting(
+        added.group(2)!,
+        added.group(3)!,
+      ),
+    };
+  }
+  if (_addedFrom.firstMatch(said) case final added?) {
+    return words.todoTrackerNoteAddedFrom(
+      added.group(2)!,
+      _folderName(added.group(1)!),
+    );
+  }
+  final by = _sessionNote.firstMatch(said);
+  if (by == null) return text;
+  final name = by.group(2)!;
+  return switch (by.group(1)) {
+    'taken' => words.todoTrackerNoteTaken(name),
+    'ready for review' => words.todoTrackerNoteReview(name),
+    // An epic's lead closing a task on its own: «закрытие задачи в задаче
+    // прописано как "done by доработки беседы". во-первых, английский.
+    // во-вторых, может добавить слово сессия?» (the owner, 2026-11-29).
+    'done' => words.todoTrackerNoteDone(name),
+    'released' when epic => words.todoTrackerNoteLetGo(name),
+    'released' => words.todoTrackerNoteReleased(name),
+    'led' => words.todoTrackerNoteLed(name),
+    _ => words.todoTrackerNoteAdded(name),
+  };
+}
+
+final _sessionNote = RegExp(
+  r'^(taken|ready for review|done|released|added|led) by (.+)$',
+);
+
+/// A session of another project added the task (task 93): the helper
+/// writes the whole path of that project's main checkout, and the session's
+/// name runs from the first « by » after it.
+final _addedFrom = RegExp(r'^added from (/.*?) by (.+)$');
+
+/// The last part of [path], the project's folder; the path itself when it
+/// has none.
+String _folderName(String path) {
+  final parts = path.split('/').where((part) => part.isNotEmpty);
+  return parts.isEmpty ? path : parts.last;
+}
+
+/// A session closing a task on the owner's words, which it quoted (task
+/// 60): the name runs to the first « on the owner's word: ».
+final _doneOnTheOwnersWord = RegExp(
+  r"^done by (.+?) on the owner's word: (.+)$",
+  dotAll: true,
+);
+
+/// A session making a task for later on the owner's words, which it quoted
+/// (task 167): `added by <name> on the owner's word: <quote>`, and from
+/// another project `added from <path> by <name> on the owner's word: …`.
+/// The path runs to the first « by », the name to the first « on the
+/// owner's word: », as for [_doneOnTheOwnersWord].
+final _addedOnTheOwnersWord = RegExp(
+  r"^added (?:from (/.*?) )?by (.+?) on the owner's word: (.+)$",
+  dotAll: true,
+);
+
+/// A stage's key, as the helper writes it into a note.
+const _stageKey = r'([a-z0-9][a-z0-9-]{0,39})';
+
+final _stageBy = RegExp('^stage $_stageKey by (.+)\$');
+// The session's name runs to the first «: », as the helper reads it.
+final _stageSkipped = RegExp(
+  '^stage $_stageKey skipped by (.+?): (.+)\$',
+  dotAll: true,
+);
+// A session passing over a gate ahead on the owner's words that name it,
+// which it quoted (task 127): the name runs to the first « on the owner's
+// word: » and has no «: » of its own, as for a plain skip, so a skip's
+// reason that says «on the owner's word: » stays a reason (the codex review
+// of task 127, finding 5).
+final _stageSkippedQuoting = RegExp(
+  "^stage $_stageKey skipped by ((?:(?!: ).)+?) on the owner's word: (.+)\$",
+  dotAll: true,
+);
+final _stageAccepted = RegExp('^stage $_stageKey accepted by owner\$');
+// A session passing a gate on the owner's words, which it quoted (task
+// 65): the name runs to the first « on the owner's word: ».
+final _stageAcceptedQuoting = RegExp(
+  "^stage $_stageKey accepted by (.+?) on the owner's word: (.+)\$",
+  dotAll: true,
+);
+final _stageReturned = RegExp('^returned to stage $_stageKey by owner\$');
+final _reviewWithdrawn = RegExp(r'^review withdrawn by (.+)$');
+final _gatePassed = RegExp('^gate $_stageKey passed: mode auto\$');
+final _closedAtStage = RegExp('^closed at stage $_stageKey\$');
+final _atGate = RegExp('^at gate $_stageKey by (.+)\$');
+
+/// What a note of the stages says, `stage <key> by <session>` and the
+/// rest of «Общие требования» of the stages' design, in [words]; none for
+/// any other note.
+String? _stageNoted(
+  AppLocalizations words,
+  String said,
+  String? Function(String key)? stageName,
+) {
+  String name(String key) => stageName?.call(key) ?? key;
+  // Before the plain skip, whose name would run to the owner's words.
+  if (_stageSkippedQuoting.firstMatch(said) case final m?) {
+    return words.trackerNoteStageSkippedQuoting(m[2]!, name(m[1]!), m[3]!);
+  }
+  if (_stageSkipped.firstMatch(said) case final m?) {
+    return words.trackerNoteStageSkipped(m[2]!, name(m[1]!), m[3]!);
+  }
+  if (_stageAccepted.firstMatch(said) case final m?) {
+    return words.trackerNoteStageAccepted(name(m[1]!));
+  }
+  if (_stageAcceptedQuoting.firstMatch(said) case final m?) {
+    return words.trackerNoteStageAcceptedQuoting(m[2]!, name(m[1]!), m[3]!);
+  }
+  if (_stageReturned.firstMatch(said) case final m?) {
+    return words.trackerNoteReturnedToStage(name(m[1]!));
+  }
+  if (_reviewWithdrawn.firstMatch(said) case final m?) {
+    return words.trackerNoteReviewWithdrawn(m[1]!);
+  }
+  if (_gatePassed.firstMatch(said) case final m?) {
+    return words.trackerNoteGatePassed(name(m[1]!));
+  }
+  if (_closedAtStage.firstMatch(said) case final m?) {
+    return words.trackerNoteClosedAtStage(name(m[1]!));
+  }
+  if (_atGate.firstMatch(said) case final m?) {
+    return words.trackerNoteAtGate(m[2]!, name(m[1]!));
+  }
+  // A task waiting on others (task 135): the owner's first, whose «by the
+  // owner» a session's name would take.
+  if (_waitsByOwner.firstMatch(said) case final m?) {
+    return words.trackerNoteWaitsByOwner(_numbers(words, m[1]!));
+  }
+  if (_waitsQuoting.firstMatch(said) case final m?) {
+    return words.trackerNoteWaitsQuoting(m[2]!, _numbers(words, m[1]!), m[3]!);
+  }
+  if (_waits.firstMatch(said) case final m?) {
+    return words.trackerNoteWaits(m[2]!, _numbers(words, m[1]!));
+  }
+  if (said == 'wait lifted by the owner') return words.trackerNoteWaitLifted;
+  if (_waitedClosed.firstMatch(said) case final m?) {
+    return words.trackerNoteWaitedClosed(m[1]!, m[2]!);
+  }
+  if (said == 'waiting over: you may go on') return words.trackerNoteWaitOver;
+  if (_waitOverAt.firstMatch(said) case final m?) {
+    return words.trackerNoteWaitOverAt(name(m[1]!));
+  }
+  if (_stageBy.firstMatch(said) case final m?) {
+    return words.trackerNoteStage(m[2]!, name(m[1]!));
+  }
+  return null;
+}
+
+/// How a line of a request fared in a session's edit of it.
+enum TrackerRequestLineFate { kept, gone, came }
+
+/// A line of a request as the note of an edit has it.
+typedef TrackerRequestLine = ({TrackerRequestLineFate fate, String text});
+
+/// A session's edit of a request (task 155), as the helper writes its note:
+/// `request edited by <session>: <reason>`, then the old request and the
+/// new line by line, `  ` before a line both keep, `- ` before one only the
+/// old has, `+ ` before one only the new has, an empty line `""`, `-` or
+/// `+`. The name runs to the first «: ». Null for any other note.
+({String by, String reason, List<TrackerRequestLine> lines})?
+trackerRequestEdit(String text) {
+  final lines = text.replaceAll('\r', '').split('\n');
+  final head = _requestEdited.firstMatch(lines.first.trimRight());
+  if (head == null) return null;
+  var rest = lines.skip(1).toList();
+  // The line end the file keeps after the note.
+  while (rest.isNotEmpty && rest.last.isEmpty) {
+    rest = rest.sublist(0, rest.length - 1);
+  }
+  String after(String line, int mark) =>
+      line.length > mark ? line.substring(mark) : '';
+  return (
+    by: head[1]!,
+    reason: head[2]!,
+    lines: [
+      for (final line in rest)
+        if (line.startsWith('-'))
+          (fate: TrackerRequestLineFate.gone, text: after(line, 2))
+        else if (line.startsWith('+'))
+          (fate: TrackerRequestLineFate.came, text: after(line, 2))
+        else
+          (fate: TrackerRequestLineFate.kept, text: after(line, 2)),
+    ],
+  );
+}
+
+final _requestEdited = RegExp(r'^request edited by (.+?): (.+)$');
+
+/// The page's words for a session's edit of a request: its first line,
+/// then only the lines it changed, a paragraph each, «…» between pieces
+/// apart. A line that came in place of one alike that went
+/// ([trackerLinePairs]) is drawn once, by words ([trackerWordDiff]): what
+/// went struck through and quieter, what came in the accent; any other line
+/// that went is struck through whole, one that came is in the accent. The
+/// trial on epic 139's request drew words in turn, «толькоочередь
+/// длянужна», and its rewritten paragraph twice. The spans are where in the
+/// text.
+({String text, List<({int start, int end, int ink})> spans}) _requestEditBody(
+  AppLocalizations words,
+  ({String by, String reason, List<TrackerRequestLine> lines}) edit,
+) {
+  const went = MdInk.strike | MdInk.quiet;
+  // In the console's green: the note's frame draws [MdInk.accent] in its
+  // own colour, which the words both keep wear too (codex review of task
+  // 155, finding 1).
+  final came =
+      MdInk.accent |
+      mdAnsiInk((
+        foreground: _consoleGreen,
+        background: MdAnsiColour.none,
+        flags: 0,
+      ));
+  final out = StringBuffer(
+    _plain(words.trackerNoteRequestEdited(edit.by, edit.reason)),
+  );
+  final spans = <({int start, int end, int ink})>[];
+  void paragraph(List<({String text, int ink})> parts) {
+    out.write('\n\n');
+    var first = true;
+    for (final part in parts) {
+      // A paragraph's own indent would read as code, and its list's or
+      // rule's mark as a list or a rule (codex review of task 155,
+      // finding 9).
+      final said = first
+          ? _plain(part.text.trimLeft()).replaceFirstMapped(
+              _blockMark,
+              (m) => m[1] != null ? '\\${m[1]}' : '${m[2]}\\${m[3]}',
+            )
+          : _plain(part.text);
+      first = false;
+      final at = out.length;
+      out.write(said);
+      if (part.ink != 0 && said.isNotEmpty) {
+        spans.add((start: at, end: out.length, ink: part.ink));
+      }
+    }
+  }
+
+  final lines = edit.lines;
+  var skipped = false, shown = false;
+  var i = 0;
+  while (i < lines.length) {
+    if (lines[i].fate == TrackerRequestLineFate.kept) {
+      if (lines[i].text.trim().isNotEmpty) skipped = true;
+      i++;
+      continue;
+    }
+    final gone = <String>[], cameIn = <String>[];
+    while (i < lines.length && lines[i].fate != TrackerRequestLineFate.kept) {
+      final line = lines[i];
+      if (line.text.trim().isNotEmpty) {
+        (line.fate == TrackerRequestLineFate.gone ? gone : cameIn).add(
+          line.text,
+        );
+      }
+      i++;
+    }
+    if (gone.isEmpty && cameIn.isEmpty) continue;
+    if (shown && skipped) paragraph([(text: '…', ink: MdInk.quiet)]);
+    skipped = false;
+    shown = true;
+    // Each line that went, with the line that came in its place when one
+    // is alike enough: those are drawn once, by words.
+    final pairs = trackerLinePairs(gone, cameIn);
+    final placed = {for (final pair in pairs) pair.came: pair.gone};
+    var left = 0;
+    for (var j = 0; j < cameIn.length; j++) {
+      final from = placed[j];
+      if (from == null) {
+        paragraph([(text: cameIn[j], ink: came)]);
+        continue;
+      }
+      for (; left < from; left++) {
+        if (!placed.containsValue(left)) {
+          paragraph([(text: gone[left], ink: went)]);
+        }
+      }
+      left = from + 1;
+      final parts = trackerWordDiff(gone[from], cameIn[j], went, came);
+      if (parts.any((part) => part.ink != 0)) {
+        paragraph(parts);
+      } else {
+        // Only its white space changed, which words do not show: both
+        // lines whole (codex review of task 155, finding 8).
+        paragraph([(text: gone[from], ink: went)]);
+        paragraph([(text: cameIn[j], ink: came)]);
+      }
+    }
+    for (; left < gone.length; left++) {
+      if (!placed.containsValue(left)) {
+        paragraph([(text: gone[left], ink: went)]);
+      }
+    }
+  }
+  return (text: out.toString(), spans: spans);
+}
+
+/// xterm's green among the console's colours.
+const _consoleGreen = 2;
+
+/// The page's words for [offer], a session's offer to the owner (task 167),
+/// as a card: who offered it, quieter, its title in bold, its text as the
+/// session wrote it, the project it is for when another, quieter, and last
+/// where it stands. Open and with [buttons], its last line is left blank
+/// for the feed to put the owner's decisions over; decided, the decision
+/// says itself, a task of this project a link to its tab ([decided] names
+/// it). The spans are where in the text.
+({String text, List<({int start, int end, int ink})> spans}) _offerBody(
+  AppLocalizations words,
+  TrackerOffer offer,
+  TrackerOfferState state,
+  TrackerOfferDecided? decided, {
+  required bool buttons,
+}) {
+  final out = StringBuffer();
+  final spans = <({int start, int end, int ink})>[];
+  void quiet(String said) {
+    final at = out.length;
+    out.write(said);
+    spans.add((start: at, end: out.length, ink: MdInk.quiet));
+  }
+
+  quiet(_plain(words.trackerOfferHeading(offer.number, offer.by)));
+  out.write('  \n**${_plain(offer.title)}**');
+  if (offer.text.isNotEmpty) {
+    out.write('\n\n${conversationLinesBroken(offer.text)}');
+    // A fence left open closes, or it takes the lines after it.
+    if (_fence.allMatches(offer.text).length.isOdd) out.write('\n```');
+  }
+  if (offer.project case final project?) {
+    out.write('\n\n');
+    quiet(_plain(words.trackerOfferInto(project)));
+  }
+  final word = switch (state) {
+    TrackerOfferState.open => null,
+    TrackerOfferState.task => switch (decided) {
+      (task: final task?, project: null, decision: _, offer: _) =>
+        // Its number a link, as the page's Markdown reads `#N`.
+        _plain(words.trackerOfferDecidedTask(_fileMark))
+            .replaceFirst(_fileMark, '#$task'),
+      (task: final task?, project: final project?, decision: _, offer: _) =>
+        _plain(words.trackerOfferDecidedTaskIn('#$task', _folderName(project))),
+      _ => _plain(words.trackerOfferDecidedTaskMade),
+    },
+    TrackerOfferState.fix => _plain(words.trackerOfferDecidedFix),
+    TrackerOfferState.drop => _plain(words.trackerOfferDecidedDrop),
+  };
+  if (word != null) {
+    out.write('\n\n');
+    final at = out.length;
+    out.write(word);
+    spans.add((start: at, end: out.length, ink: MdInk.accent));
+  } else if (buttons) {
+    out.write('\n\n$trackerPictureFill');
+  }
+  return (text: out.toString(), spans: spans);
+}
+
+/// What opens a line as a list's item, a rule or a heading's underline
+/// rather than words: `-`, `+`, `=`, or a number with `.` or `)`.
+final _blockMark = RegExp(r'^([-+=])|^(\d+)([.)])');
+
+/// Which line of [gone] the line of [came] took the place of, in order:
+/// the one most alike after the last paired, when at least
+/// [trackerAlikeEnough] of its words are kept.
+List<({int gone, int came})> trackerLinePairs(
+  List<String> gone,
+  List<String> came,
+) {
+  final pairs = <({int gone, int came})>[];
+  // Weighing every line against every other costs their words' product
+  // each: past one long line's worth, the lines are drawn whole (codex
+  // review of task 155, finding 10: 2.9 s for two lists of 256 lines).
+  final goneWords = [for (final line in gone) _tokens(line).length];
+  final cameWords = [for (final line in came) _tokens(line).length];
+  var cost = 0;
+  for (final x in goneWords) {
+    for (final y in cameWords) {
+      cost += x * y + 1;
+    }
+  }
+  if (cost > _longestWeighing) return pairs;
+  var after = -1;
+  for (var g = 0; g < gone.length; g++) {
+    var best = -1;
+    var most = trackerAlikeEnough;
+    for (var c = after + 1; c < came.length; c++) {
+      final alike = _alike(gone[g], came[c]);
+      if (alike >= most) {
+        most = alike;
+        best = c;
+      }
+    }
+    if (best >= 0) {
+      pairs.add((gone: g, came: best));
+      after = best;
+    }
+  }
+  return pairs;
+}
+
+/// The share of words two lines keep that makes one the other's new form.
+const trackerAlikeEnough = 0.4;
+
+/// The share of the longer line's words both lines keep, 0 to 1.
+double _alike(String a, String b) {
+  final x = _tokens(a), y = _tokens(b);
+  final longer = math.max(x.length, y.length);
+  if (longer == 0 || x.length * y.length > _longestWeighing) return 0;
+  return _kept(x, y)[0][0] / longer;
+}
+
+/// The most words two lines are weighed by, the product of their counts.
+const _longestWeighing = 250000;
+
+/// [line]'s words, each with the white space after it, the white space
+/// before the first a token of its own.
+List<String> _tokens(String line) =>
+    _words.allMatches(line).map((m) => m[0]!).toList();
+
+/// A word as two lines are matched by: without the white space after it.
+String _bare(String token) => token.trimRight();
+
+/// kept[i][j]: how many words [a] from i and [b] from j keep in order.
+List<List<int>> _kept(List<String> a, List<String> b) {
+  final kept = List.generate(a.length + 1, (_) => List.filled(b.length + 1, 0));
+  for (var i = a.length - 1; i >= 0; i--) {
+    for (var j = b.length - 1; j >= 0; j--) {
+      kept[i][j] = _bare(a[i]) == _bare(b[j])
+          ? kept[i + 1][j + 1] + 1
+          : math.max(kept[i + 1][j], kept[i][j + 1]);
+    }
+  }
+  return kept;
+}
+
+/// [from] and [to] as one run of words: those both keep with no ink, then
+/// each piece that changed whole, what went in [went] and after it what
+/// came in [came], a space apart. A single kept word between two changed
+/// pieces goes with them: «только для сессий» against «нужна всем
+/// сессиям» reads as two phrases, not as words in turn. Two lines too long
+/// to weigh word by word come back whole, one after the other.
+List<({String text, int ink})> trackerWordDiff(
+  String from,
+  String to,
+  int went,
+  int came,
+) {
+  final a = _tokens(from), b = _tokens(to);
+  if (a.length * b.length > _longestWeighing) {
+    return [
+      (text: from.trimRight(), ink: went),
+      (text: ' ', ink: 0),
+      (text: to, ink: came),
+    ];
+  }
+  final kept = _kept(a, b);
+  // The walk: a kept word is told by its index in [b], a changed one by
+  // its side.
+  final steps = <({int? a, int? b})>[];
+  var i = 0, j = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && _bare(a[i]) == _bare(b[j])) {
+      steps.add((a: i++, b: j++));
+    } else if (i < a.length &&
+        (j == b.length || kept[i + 1][j] >= kept[i][j + 1])) {
+      steps.add((a: i++, b: null));
+    } else {
+      steps.add((a: null, b: j++));
+    }
+  }
+  bool keeps(int at) => steps[at].a != null && steps[at].b != null;
+
+  final parts = <({String text, int ink})>[];
+  void add(String text, int ink) {
+    if (text.isEmpty) return;
+    if (parts.isNotEmpty && parts.last.ink == ink) {
+      parts[parts.length - 1] = (text: parts.last.text + text, ink: ink);
+    } else {
+      parts.add((text: text, ink: ink));
+    }
+  }
+
+  var at = 0;
+  while (at < steps.length) {
+    if (keeps(at)) {
+      add(b[steps[at].b!], 0);
+      at++;
+      continue;
+    }
+    // A changed piece, and the lone kept words inside it.
+    final wentOut = StringBuffer(), cameIn = StringBuffer();
+    while (at < steps.length) {
+      if (keeps(at)) {
+        final lone =
+            at + 1 < steps.length &&
+            !keeps(at + 1) &&
+            (at == 0 || !keeps(at - 1));
+        if (!lone) break;
+        wentOut.write(a[steps[at].a!]);
+        cameIn.write(b[steps[at].b!]);
+      } else if (steps[at].a != null) {
+        wentOut.write(a[steps[at].a!]);
+      } else {
+        cameIn.write(b[steps[at].b!]);
+      }
+      at++;
+    }
+    final out = wentOut.toString(), into = cameIn.toString();
+    // A kept word at the end of [to] has no space after it: «картой» and
+    // «онлайн» that went would run together (codex review of task 155,
+    // finding 4).
+    if (parts.isNotEmpty && !_space.hasMatch(parts.last.text)) add(' ', 0);
+    if (into.isEmpty) {
+      add(out, went);
+      continue;
+    }
+    if (out.isNotEmpty) {
+      add(out.trimRight(), went);
+      add(' ', 0);
+    }
+    add(into, came);
+  }
+  return parts;
+}
+
+final _space = RegExp(r'\s$');
+
+/// A word with the white space after it, or the white space a line
+/// starts with.
+final _words = RegExp(r'^\s+|\S+\s*');
+
+/// The tasks a note of waiting names, as the helper writes them: `#10`,
+/// `#10 and #12`, `#10, #12 and #14`.
+const _waitNumbers = r'(#\d+(?:(?:, | and )#\d+)*)';
+final _waitsByOwner = RegExp('^waits on $_waitNumbers by the owner\$');
+// The session's name runs to the first « on the owner's word: », as for a
+// close on the owner's word.
+final _waitsQuoting = RegExp(
+  "^waits on $_waitNumbers by (.+?) on the owner's word: (.+)\$",
+  dotAll: true,
+);
+final _waits = RegExp('^waits on $_waitNumbers by (.+)\$');
+final _waitedClosed = RegExp(r'^(#\d+) (done|dropped|removed)$');
+final _waitOverAt = RegExp(
+  '^waiting over: you may go on at stage $_stageKey\$',
+);
+
+/// [list] of a note of waiting in [words]: its last « and » is the
+/// language's.
+String _numbers(AppLocalizations words, String list) {
+  final at = list.lastIndexOf(' and ');
+  if (at < 0) return list;
+  return list.replaceRange(at, at + 5, ' ${words.trackerNumbersAnd} ');
+}
+
+final _ownersMode = RegExp(r'^mode (interactive|auto) by owner$');
+final _sessionFile = RegExp(r'^file ([A-Za-z0-9][A-Za-z0-9._-]*) by (.+)$');
+
+/// The file a note `file <name> by <session>` says a session put into the
+/// item's folder, and who put it; null for any other note.
+({String file, String by})? trackerPutFile(String text) {
+  final match = _sessionFile.firstMatch(text.trim());
+  return match == null ? null : (file: match[1]!, by: match[2]!);
+}
+
+/// Where the put file's link stands in the note's words: a mark that no
+/// translation holds and [_plain] leaves as it is.
+const _fileMark = '\u0000';
+
+/// When an entry was written, as the Conversation says it
+/// ([formatTimeNear]): the clock alone for today, after «yest.» for
+/// yesterday, after the day for an older one. [at] is the file's
+/// `YYYY-MM-DD HH:MM:SS ±HH:MM` (task 164), `YYYY-MM-DD HH:MM ±HH:MM`
+/// written before (task 163) or, before that, local
+/// `YYYY-MM-DD HH:MM`, or a moment as the helper writes the dates of an
+/// item, ISO 8601 with its offset ([trackerArchiveMoment]); one that reads
+/// as neither is said as it is. An entry written at another offset than
+/// this Mac's at that moment is said in the hours its writer saw, with
+/// the offset after them.
+String trackerWhen(AppLocalizations words, String at) {
+  final now = clock.now();
+  final written = _writtenAt(at);
+  if (written != null) {
+    final (:moment, :wall, :offset) = written;
+    if (offset == null || offset == moment.toLocal().timeZoneOffset) {
+      return formatTimeNear(words, moment, now: now);
+    }
+    return '${_wallNear(words, wall, now: now)} ${_offsetText(offset)}';
+  }
+  final moment = trackerArchiveMoment(at);
+  if (moment == null) return at;
+  return formatTimeNear(words, moment, now: now);
+}
+
+/// The moment of an entry's [at], `YYYY-MM-DD HH:MM[:SS] ±HH:MM`, or
+/// local `YYYY-MM-DD HH:MM` written before task 163; null for one that
+/// does not read so, a day or an hour past its range among them.
+DateTime? trackerMomentOf(String at) => _writtenAt(at)?.moment;
+
+/// [formatTimeNear] of the clock an entry's writer saw: [wall]'s own
+/// figures, a UTC [DateTime] no zone of this Mac moves (an hour its clocks
+/// skip in spring included: review of task 163, finding 6); today and
+/// yesterday are this Mac's.
+String _wallNear(
+  AppLocalizations words,
+  DateTime wall, {
+  required DateTime now,
+}) {
+  final today = now.toLocal();
+  bool on(DateTime day) =>
+      wall.year == day.year && wall.month == day.month && wall.day == day.day;
+  final time = DateFormat.Hm(words.localeName).format(wall);
+  if (on(today)) return time;
+  if (on(DateTime(today.year, today.month, today.day - 1))) {
+    return words.yesterdayAt(time);
+  }
+  return DateFormat.MMMd(words.localeName).add_Hm().format(wall);
+}
+
+/// An entry's [at] read: its moment; for one with its offset, its hours,
+/// minutes and seconds as a UTC [DateTime] that says them, and the offset;
+/// for one without, the moment twice and no offset.
+({DateTime moment, DateTime wall, Duration? offset})? _writtenAt(String at) {
+  final match = _stamp.firstMatch(at);
+  if (match == null) return null;
+  final [year, month, day, hour, minute] = [
+    for (var group = 1; group <= 5; group++) int.parse(match[group]!),
+  ];
+  final second = int.parse(match[6] ?? '0');
+  final sign = match[7];
+  if (sign == null) {
+    final moment = DateTime(year, month, day, hour, minute);
+    final same =
+        moment.year == year &&
+        moment.month == month &&
+        moment.day == day &&
+        moment.hour == hour &&
+        moment.minute == minute;
+    return same ? (moment: moment, wall: moment, offset: null) : null;
+  }
+  final (hours, minutes) = (int.parse(match[8]!), int.parse(match[9]!));
+  // Eighteen hours at most, as the helper reads it (review of task 163,
+  // finding 9).
+  if (hours * 60 + minutes > 18 * 60 || minutes > 59) {
+    return null;
+  }
+  final utc = DateTime.utc(year, month, day, hour, minute, second);
+  final same =
+      utc.year == year &&
+      utc.month == month &&
+      utc.day == day &&
+      utc.hour == hour &&
+      utc.minute == minute &&
+      utc.second == second;
+  if (!same) return null;
+  final offset =
+      Duration(hours: hours, minutes: minutes) * (sign == '-' ? -1 : 1);
+  return (moment: utc.subtract(offset).toLocal(), wall: utc, offset: offset);
+}
+
+String _offsetText(Duration offset) {
+  final minutes = offset.inMinutes.abs();
+  String two(int value) => value.toString().padLeft(2, '0');
+  return '${offset.isNegative ? '-' : '+'}${two(minutes ~/ 60)}:${two(minutes % 60)}';
+}
+
+/// Seconds come with the offset alone (task 164).
+final _stamp = RegExp(
+  r'^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})(?:(?::(\d{2}))? ([+-])(\d{2}):(\d{2}))?$',
+);

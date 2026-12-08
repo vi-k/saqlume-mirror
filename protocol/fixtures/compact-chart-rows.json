@@ -1,0 +1,38 @@
+[
+  {
+    "id": "agents",
+    "shown": true
+  },
+  {
+    "id": "charts1",
+    "shown": true,
+    "charts": {
+      "left": "processor",
+      "right": "memory"
+    }
+  },
+  {
+    "id": "charts2",
+    "shown": true,
+    "charts": {
+      "left": "network",
+      "right": "network"
+    }
+  },
+  {
+    "id": "charts4",
+    "shown": false,
+    "charts": {
+      "left": null,
+      "right": null
+    }
+  },
+  {
+    "id": "charts5",
+    "shown": true,
+    "charts": {
+      "left": "future_chart",
+      "right": null
+    }
+  }
+]

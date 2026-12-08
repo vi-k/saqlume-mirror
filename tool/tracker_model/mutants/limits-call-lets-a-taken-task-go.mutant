@@ -1,0 +1,6 @@
+# The session's call on a stop for time holds nothing once the task is let
+# go and taken again. Task 72, the codex review, round 3.
+in: Call
+property: CallOnTimeHoldsTheSession
+-     /\ halted' = (halted \/ over = "time")
++     /\ halted' = halted

@@ -1,0 +1,5 @@
+# The owner's word passes a gate the task does not wait at. Task 65.
+in: PassesOnWord
+property: GateHeld
+-     /\ i \in Tasks /\ status[i] = "review"
++     /\ i \in Tasks

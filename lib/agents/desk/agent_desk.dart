@@ -1,0 +1,332 @@
+import 'dart:async';
+
+import 'package:flutter/scheduler.dart';
+
+import '../../core/ipc/app_call.dart';
+import '../../core/ipc/helper_client.dart';
+import '../../core/model/settings.dart';
+import 'capture_book.dart';
+import 'privacy_prompt.dart';
+import 'run_book.dart';
+import 'run_journal.dart';
+import 'screen_capture.dart';
+
+/// Which process is answering, and from which build: what an agent asks
+/// before it trusts a picture to carry the change it just made.
+///
+/// The owner rebuilds all day, and an agent that looks at the window after a
+/// rebuild is looking at whatever process is still running. The moment the
+/// process started against the moment the bundle was made answers whether
+/// that process is the new build; the version alone stands still between
+/// builds.
+final class AppFacts {
+  AppFacts({
+    required this.pid,
+    required this.startedAt,
+    required this.buildAt,
+    required this.version,
+  });
+
+  final int pid;
+  final DateTime startedAt;
+
+  /// Null when nothing in the bundle can say: see `buildMoment`.
+  final DateTime? buildAt;
+
+  /// Null when the bundle's plist does not say: see `bundleVersion`. An
+  /// invented number would be worse than none.
+  final String? version;
+
+  Map<String, Object?> toJson() => {
+    'pid': pid,
+    'started_at': wireMoment(startedAt),
+    'build_at': buildAt == null ? null : wireMoment(buildAt!),
+    'version': version,
+  };
+}
+
+/// A moment as the protocol spells it: ISO-8601 in UTC, as the snapshot's
+/// moments are written by the window.
+String wireMoment(DateTime moment) => moment.toUtc().toIso8601String();
+
+/// Answers what the helper asks the window on an agent's behalf.
+///
+/// The helper has already checked what only it can check — which session the
+/// caller is in, whether the owner made it Saqlume's, their «never» for
+/// captures — and passes the answer to the agent as it is, so the payloads
+/// here are the contract. A failure is one of the codes the helper lets
+/// through (`capture_failed`, `capture_denied`, `capture_disabled`,
+/// `no_such_window`, `screen_recording_needed`, `awaiting_owner`,
+/// `unknown_run`, `request_failed`), or `unknown_call` for
+/// a call this build does not answer, or a [RunRefusal] code such as `too_many_waiting`; the
+/// helper turns any word it does not know into its own generic failure, and
+/// the window's journal keeps the word.
+final class AgentDesk {
+  AgentDesk({
+    required this._client,
+    required this._capture,
+    required this._facts,
+    required this._runs,
+    required this._captures,
+    required this._capturePolicy,
+    required this._note,
+    this._privacyPrompts,
+    Future<void> Function()? settled,
+  }) : _settled = settled ?? _framesDrawn;
+
+  final HelperClient _client;
+  final ScreenCapture _capture;
+  final AppFacts _facts;
+  final RunBook _runs;
+  final CaptureBook _captures;
+
+  /// The owner's `agent_capture_policy` as the window holds it now: they may
+  /// have moved it while the helper's call was on its way, and the `ask` the
+  /// call carries is what the helper read before.
+  final AgentRunPolicy Function() _capturePolicy;
+
+  /// The prompts macOS shows in Saqlume's name, which the plaque says while
+  /// they are up: see [PrivacyPrompt]. The helper is answered at once,
+  /// whatever comes of it.
+  final PrivacyPromptBook? _privacyPrompts;
+
+  /// Waits until the plaque the owner just answered is off the screen, so
+  /// the picture does not show it.
+  final Future<void> Function() _settled;
+
+  /// Two frames: the one that drops the plaque from the tree, and the one
+  /// that draws the window without it.
+  static Future<void> _framesDrawn() async {
+    await SchedulerBinding.instance.endOfFrame;
+    await SchedulerBinding.instance.endOfFrame;
+  }
+
+  /// The console's journal: where a refused answer is told, since there is
+  /// nobody to tell it to.
+  final void Function(String line) _note;
+
+  StreamSubscription<AppCall>? _calls;
+  final Set<Future<void>> _answering = {};
+
+  void start() {
+    _calls ??= _client.appCalls.listen((call) {
+      // Each call answered on its own: a slow capture must not hold
+      // `describe_app` behind it, and the client hands each call over once.
+      final answering = _handle(call);
+      _answering.add(answering);
+      unawaited(answering.whenComplete(() => _answering.remove(answering)));
+    });
+  }
+
+  /// Stops hearing calls, and waits for the answers already under way.
+  Future<void> dispose() async {
+    final calls = _calls;
+    _calls = null;
+    await calls?.cancel();
+    await Future.wait([..._answering]);
+  }
+
+  Future<void> _handle(AppCall call) async {
+    final ({Map<String, Object?>? result, String? error}) answer;
+    switch (call.name) {
+      case 'capture':
+        answer = await _captureFor(call.arguments);
+      case 'describe_app':
+        answer = (result: _facts.toJson(), error: null);
+      case 'run':
+        answer = await _run(call.arguments);
+      case 'describe_run' || 'stop_run':
+        answer = await _aboutRun(call.name, call.arguments);
+      case 'privacy_prompt':
+        answer = _toldOfPrompt(call.arguments);
+      case 'privacy_prompt_done':
+        answer = _toldOfAnswer(call.arguments);
+      default:
+        answer = (result: null, error: 'unknown_call');
+    }
+    try {
+      await _client.answerAppCall(
+        call.callId,
+        result: answer.result,
+        error: answer.error,
+      );
+    } on HelperProtocolException catch (refusal) {
+      // The helper would not take the answer — the call ended on its side, or
+      // the answer was not one it reads. The agent has heard from the helper
+      // already; what is left is to say so somewhere it can be read.
+      _note('agent desk: ${call.name} answer refused: ${refusal.code}');
+    } on Object catch (error) {
+      // Nothing an answer meets may leave this handler: there is nobody above
+      // it to catch it.
+      _note('agent desk: ${call.name} answer lost: $error');
+    }
+  }
+
+  ({Map<String, Object?>? result, String? error}) _toldOfPrompt(
+    Map<String, Object?> arguments,
+  ) {
+    try {
+      _privacyPrompts?.add(PrivacyPrompt.fromCall(arguments));
+      return (result: const {}, error: null);
+    } on FormatException catch (error) {
+      _note('agent desk: privacy prompt unread: ${error.message}');
+      return (result: null, error: 'request_failed');
+    }
+  }
+
+  /// macOS's prompt has its answer: the plaque about it goes.
+  ({Map<String, Object?>? result, String? error}) _toldOfAnswer(
+    Map<String, Object?> arguments,
+  ) {
+    switch (arguments['request']) {
+      case final String request when request.isNotEmpty:
+        _privacyPrompts?.remove(request);
+        return (result: const {}, error: null);
+      case final other:
+        _note('agent desk: privacy prompt answer unread: request $other');
+        return (result: null, error: 'request_failed');
+    }
+  }
+
+  /// Answers at once, whatever the owner is yet to say: the helper waits five
+  /// seconds for the window, and the owner may be away for an hour. The agent
+  /// asks `describe_run` until the status is final.
+  Future<({Map<String, Object?>? result, String? error})> _run(
+    Map<String, Object?> arguments,
+  ) async {
+    try {
+      final run = await _runs.ask(RunAsk.fromCall(arguments));
+      return (
+        result: {'run_id': run.runId, 'status': run.status.wireName},
+        error: null,
+      );
+    } on RunRefusal catch (refusal) {
+      _note('agent desk: run refused: $refusal');
+      return (result: null, error: refusal.code);
+    } on Object catch (error) {
+      _note('agent desk: run refused: $error');
+      return (result: null, error: 'request_failed');
+    }
+  }
+
+  /// A run is told only to the session that asked for it, and another
+  /// session's is `unknown_run` exactly as one that never was: a run id is not
+  /// a secret, and stopping someone else's build is not a thing to lend.
+  Future<({Map<String, Object?>? result, String? error})> _aboutRun(
+    String name,
+    Map<String, Object?> arguments,
+  ) async {
+    final (runId, sessionId) = switch (arguments) {
+      {'run_id': final String runId, 'session': {'id': final String session}} =>
+        (runId, session),
+      _ => (null, null),
+    };
+    if (runId == null || sessionId == null) {
+      _note('agent desk: $name refused: $arguments');
+      return (result: null, error: 'request_failed');
+    }
+    final known = _runs.describe(runId);
+    if (known == null || known.sessionId != sessionId) {
+      return (result: null, error: 'unknown_run');
+    }
+    try {
+      final run = name == 'stop_run' ? await _runs.stop(runId) : known;
+      if (run == null) return (result: null, error: 'unknown_run');
+      return (result: runFacts(run), error: null);
+    } on Object catch (error) {
+      _note('agent desk: $name failed: $error');
+      return (result: null, error: 'request_failed');
+    }
+  }
+
+  /// Under «ask» the owner is asked first, on the plaque the runs use, and
+  /// the call waits for him: up to [CaptureBook.wait], then `awaiting_owner`.
+  /// A window is found before he is asked, so the plaque names the very
+  /// window the picture is then taken of; none found is `no_such_window`,
+  /// and there is nothing to ask him about.
+  Future<({Map<String, Object?>? result, String? error})> _captureFor(
+    Map<String, Object?> arguments,
+  ) async {
+    try {
+      final (app, title) = switch ((arguments['app'], arguments['title'])) {
+        (null, null) => (null, null),
+        (final String app, null) => (app, null),
+        (final String app, final String title) => (app, title),
+        final other => throw CaptureFailure('a window of $other'),
+      };
+      // A JSON number: the helper writes 2, and it may read back as 2.0.
+      final scale = switch (arguments['scale']) {
+        null => 1,
+        final num number when number == number.roundToDouble() =>
+          number.toInt(),
+        final other => throw CaptureFailure('a scale of $other'),
+      };
+      final caller = CaptureCaller.fromCall(arguments['caller']);
+      final policy = _capturePolicy();
+      if (policy == AgentRunPolicy.deny) {
+        return (result: null, error: 'capture_disabled');
+      }
+      // Nothing to ask the owner about: the agent hears it at once, and the
+      // plaque tells the owner where the right is given.
+      if (!await _capture.mayRecord()) {
+        _captures.tellRecordingMissing(
+          caller,
+          app == null
+              ? const ScreenSubject()
+              : SoughtWindow(app: app, title: title),
+        );
+        return (result: null, error: 'screen_recording_needed');
+      }
+      final CaptureSubject subject;
+      if (app == null) {
+        subject = const ScreenSubject();
+      } else {
+        final found = await _capture.find(app: app, title: title);
+        if (found == null) return (result: null, error: 'no_such_window');
+        subject = found;
+      }
+      if (policy == AgentRunPolicy.ask) {
+        switch (await _captures.ask(caller, subject)) {
+          case CaptureAnswer.allowed:
+            await _settled();
+          case CaptureAnswer.denied:
+            return (result: null, error: 'capture_denied');
+          case CaptureAnswer.unanswered:
+            return (result: null, error: 'awaiting_owner');
+        }
+      }
+      final taken = await _capture.take(subject, scale: scale);
+      return (
+        result: {
+          'path': taken.path,
+          'width': taken.width,
+          'height': taken.height,
+          'taken_at': wireMoment(taken.takenAt),
+          'app_started': wireMoment(_facts.startedAt),
+          'app_build': _facts.buildAt == null
+              ? null
+              : wireMoment(_facts.buildAt!),
+        },
+        error: null,
+      );
+    } on ScreenRecordingNeeded {
+      return (result: null, error: 'screen_recording_needed');
+    } on Object catch (error) {
+      _note('agent desk: capture failed: $error');
+      return (result: null, error: 'capture_failed');
+    }
+  }
+}
+
+/// A run as `describe_run` and `stop_run` tell it. What a run does not have
+/// yet — a code before it ends, a start it never had — is left out rather than
+/// sent as null.
+Map<String, Object?> runFacts(RunRecord run) => {
+  'run_id': run.runId,
+  'status': run.status.wireName,
+  'exit_code': ?run.exitCode,
+  'output_path': run.outputPath,
+  if (run.startedAt case final at?) 'started_at': wireMoment(at),
+  if (run.endedAt case final at?) 'ended_at': wireMoment(at),
+  'message': ?run.message,
+};

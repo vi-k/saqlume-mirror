@@ -1,0 +1,205 @@
+import Foundation
+
+struct HookEvent: Codable, Equatable, Sendable {
+    let vendor: AgentVendor
+    let event: String
+    let sessionID: String
+    let cwdBasename: String
+    let timestamp: Date
+    let permission: String?
+    let stopReason: String?
+    let subagentID: String?
+    let subagentType: String?
+    /// The owner's message, whole as an answer is (`SessionSummary.answerText`):
+    /// what they typed for `UserPromptSubmit`, the question's name and the
+    /// answer they picked for Claude Code's `AskUserQuestion`. Nothing else in
+    /// a hook carries it; the helper keeps it in the session's conversation
+    /// (`SessionConversationBook`) and, cut, in its summary book.
+    let prompt: String?
+    /// The questions of Claude Code's picker (`AskUserQuestion`) the owner
+    /// answered in [prompt], as the agent asked them, on its `PostToolUse`:
+    /// Markdown, whole as an answer is (`HookSanitizer.pickerQuestions`).
+    /// The helper keeps it in the session's conversation right before the
+    /// answer: «сейчас в беседе мы показываем только ответы. нужен вопрос»
+    /// (the owner's task 75, 2026-12-03).
+    let question: String?
+    /// The words a Claude Code session armed its own scheduler with
+    /// (`ScheduleWakeup`, `CronCreate`), cut as the field cuts [prompt]. When the turn
+    /// fires, the program submits exactly these words through the same hook
+    /// the owner's message comes by; the helper remembers them so as not to
+    /// take that turn for the owner's.
+    let scheduledPrompt: String?
+    /// The agent's last message of its turn, from `Stop`'s
+    /// `last_assistant_message`, cut (`SessionSummary.answerText`): the
+    /// owner's word of 2026-11-09, «возьми последнее сообщение. выведи в
+    /// сводку». Nothing else in a hook carries it, and the helper keeps it
+    /// only in its summary book.
+    let answer: String?
+    /// The session took up a step of its own task list: Claude Code's
+    /// `TaskUpdate` to `in_progress`, a `TodoWrite` or Codex's `update_plan`
+    /// with a step in progress. True or nil; nothing of the list leaves the
+    /// bridge. The helper reminds a session that says nothing of it
+    /// (`SessionSummaryBook.staleStep`).
+    let tookStep: Bool?
+    /// The turn was started by a notice of the agent's own program, not by
+    /// the owner: Claude Code's `<task-notification>` of a background task
+    /// or `<agent-message>` of a subagent, on `UserPromptSubmit`. True or
+    /// nil; nothing of the notice leaves the bridge. A session that tells
+    /// the owner something in such a turn owes its suggestions too
+    /// (`SummaryStopGuard`).
+    let startedByNotice: Bool?
+    /// The kind of the API error that ended the turn, from Claude Code's
+    /// `StopFailure` (`error`: `server_error`, `rate_limit` and the rest),
+    /// as the agent spelled it. The window names it in a few words (task
+    /// 130).
+    let failure: String?
+    /// What Claude Code wrote of that error in the conversation, from
+    /// `StopFailure`'s `last_assistant_message`, cut as an answer is
+    /// (`SessionSummary.answerText`): «There's an issue with the selected
+    /// model…», «API Error: Connection lost mid-response…». Claude Code's
+    /// words, not the session's: History shows them as a failure, never as
+    /// the turn's answer, and the summary does not take them. «мне было бы
+    /// интересно увидеть саму ошибку в Беседе» (the owner, 2026-12-06).
+    let failureText: String?
+
+    /// Saqlume's own event, not an agent's: the bridge's stop guard
+    /// (`SummaryStopGuard`) sent the turn back, and the `Stop` beside it is
+    /// not the turn's end. The agent runs its `Stop` hooks side by side, so
+    /// the event sender says `Stop` whatever the guard answers, and the row
+    /// stood «ждёт ввода» for as long as the rewritten turn ran — hidden by
+    /// the ten seconds every wait was held for until the owner's word of
+    /// 2026-12-03, «почини возврат хода сторожем».
+    static let stopSentBack = "StopSentBack"
+
+    init(
+        vendor: AgentVendor,
+        event: String,
+        sessionID: String,
+        cwdBasename: String,
+        timestamp: Date,
+        permission: String? = nil,
+        stopReason: String? = nil,
+        subagentID: String? = nil,
+        subagentType: String? = nil,
+        prompt: String? = nil,
+        question: String? = nil,
+        scheduledPrompt: String? = nil,
+        answer: String? = nil,
+        tookStep: Bool? = nil,
+        startedByNotice: Bool? = nil,
+        failure: String? = nil,
+        failureText: String? = nil
+    ) {
+        self.vendor = vendor
+        self.event = event
+        self.sessionID = sessionID
+        self.cwdBasename = cwdBasename
+        self.timestamp = timestamp
+        self.permission = permission
+        self.stopReason = stopReason
+        self.subagentID = subagentID
+        self.subagentType = subagentType
+        self.prompt = prompt
+        self.question = question
+        self.scheduledPrompt = scheduledPrompt
+        self.answer = answer
+        self.tookStep = tookStep == true ? true : nil
+        self.startedByNotice = startedByNotice == true ? true : nil
+        self.failure = failure
+        self.failureText = failureText
+    }
+
+    enum CodingKeys: String, CodingKey, CaseIterable {
+        case vendor
+        case event
+        case sessionID = "sessionId"
+        case cwdBasename
+        case timestamp
+        case permission
+        case stopReason
+        case subagentID = "subagentId"
+        case subagentType
+        case prompt
+        case question
+        case scheduledPrompt
+        case answer
+        case tookStep
+        case startedByNotice
+        case failure
+        case failureText
+    }
+}
+
+extension HookEvent {
+    /// What a helper built before a field does with an event that carries
+    /// it.
+    enum FieldStanding: Sendable {
+        /// Every helper that reads `ignorable` knows it.
+        case known
+        /// A helper that cannot name it may pass it over and read the rest.
+        case ignorable
+        /// A helper that cannot name it would read the event wrong.
+        case essential
+    }
+
+    /// The payload's field that names the fields a helper built before them
+    /// may pass over.
+    static let ignorableKey = "ignorable"
+
+    /// Every field of the event as it stands on the wire.
+    static let wireFields = Set(CodingKeys.allCases.map(\.wireName))
+
+    /// The fields among [keys] that [standing] calls ignorable, in order.
+    static func ignorable(
+        in keys: some Sequence<String>,
+        standing: (CodingKeys) -> FieldStanding = { $0.standing }
+    ) -> [String] {
+        keys.filter { key in
+            CodingKeys.allCases.first { $0.wireName == key }.map { standing($0) == .ignorable } ?? false
+        }
+    }
+
+    /// The event as the bridge sends it: its fields, and beside them the
+    /// names of those a helper built before them may pass over. The list
+    /// goes only with a field on it, for a helper built before the list
+    /// reads it as a field it cannot name and refuses the event.
+    func payload() throws -> [String: JSONValue] {
+        var payload = try ProtocolCodec.encodeDomain(self)
+        let ignorable = Self.ignorable(in: payload.keys.sorted())
+        if !ignorable.isEmpty {
+            payload[Self.ignorableKey] = .array(ignorable.map(JSONValue.string))
+        }
+        return payload
+    }
+}
+
+extension HookEvent.CodingKeys {
+    /// The field's name on the wire: the encoder's snake case.
+    var wireName: String {
+        rawValue.reduce(into: "") { name, character in
+            if character.isUppercase {
+                name += "_" + character.lowercased()
+            } else {
+                name.append(character)
+            }
+        }
+    }
+
+    /// What a helper built before the field does with an event carrying it.
+    /// A new field takes `.ignorable` when the helper may read the event
+    /// without it, `.essential` when the event read without it would be
+    /// read wrong; there is no default, so a field left unsaid does not
+    /// build.
+    var standing: HookEvent.FieldStanding {
+        switch self {
+        case .vendor, .event, .sessionID, .cwdBasename, .timestamp, .permission, .stopReason,
+             .subagentID, .subagentType, .prompt, .question, .scheduledPrompt, .answer, .tookStep,
+             .startedByNotice:
+            .known
+        // Only on `StopFailure`, an event a helper built before it refuses
+        // by its name.
+        case .failure, .failureText:
+            .ignorable
+        }
+    }
+}

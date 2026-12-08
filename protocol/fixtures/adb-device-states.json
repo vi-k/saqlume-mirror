@@ -1,0 +1,20 @@
+{
+  "comment": "Every state the adb server prints for a device, as both sides name it on the wire. The Swift side holds AdbDeviceState to this list; the panel holds its own, which carries `other` for a word a later helper may send and this build cannot name — and the server's own word then travels beside it in `state_text`. `noPermissions` is one code for the two words the server prints as `no permissions`; the rest are the server's own spelling, and every code here is a case name on both sides, so no table of names exists anywhere. A state added on one side and forgotten on the other fails here rather than reaching the owner as a blank row.",
+  "states": [
+    "device",
+    "offline",
+    "unauthorized",
+    "authorizing",
+    "connecting",
+    "bootloader",
+    "recovery",
+    "sideload",
+    "noPermissions",
+    "other"
+  ],
+  "links": [
+    "usb",
+    "network",
+    "other"
+  ]
+}

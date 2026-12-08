@@ -1,0 +1,2184 @@
+import Foundation
+
+/// Turning wire bytes into a route request. The parsing used to live inside the
+/// domain enumeration, which made `Domain` depend on the representation and left
+/// `Domain` and `IPC` pointing at each other. The request cases and the handler
+/// port stay in the domain; how a JSON payload becomes one of them lives here.
+
+extension HelperRouteKind {
+
+    /// Whether a payload may carry fields this build does not know.
+    ///
+    /// Adding a field must not break either direction, so state and control routes
+    /// ignore what they do not recognise. Where an unexpected field would mean a
+    /// misunderstood intent, it is refused instead: the two routes that accept data
+    /// and paths from outside, and the three that authorise signals to processes.
+    /// The classification is a switch, so a new route cannot be added without
+    /// choosing.
+    var acceptsUnknownFields: Bool {
+        switch self {
+        case .hookEvent, .exportDiagnostics, .prepareStop, .confirmStop, .checkStop,
+             .prepareForceStop,
+             .acknowledgeSession, .setSessionTracking, .setProcessPin,
+             .setSleepChoices, .setPanelFold, .setDevicePin, .setFolderPin,
+             .setProcessRows,
+             .setAgentSection, .setSessionSection, .setSectionOrder,
+             .setSectionColour,
+             .prepareProcessStop, .prepareProcessesStop, .setOwnerTerminal,
+             // Eight actions over a device and two questions without fields. A
+             // field this build cannot name means the two sides were built
+             // apart, and an action is the wrong place to shrug that off.
+             .describeAdb, .describeIos, .connectDeviceOverWifi,
+             .connectDeviceAtAddress, .forgetAdbAddress, .forgetIosDevice,
+             .prepareIosDevice, .pairIosDevice, .disconnectDevice,
+             .startAdbServer,
+             // Makes a session the owner's, and lends it what Saqlume lends
+             // an agent: a field this build cannot name is a misread intent.
+             .setSessionOwn,
+             // The window is built together with the helper it answers, so a
+             // field it cannot name is two sides built apart.
+             .appCallDone,
+             // An agent's requests, and two of them lend it the owner's
+             // application: a field this build cannot name is an intent it
+             // would carry out misunderstood.
+             .captureScreen, .describeApp, .describeCaller, .runInApp, .describeRun, .stopRun,
+             // A lease is a claim on a phone that other sessions must respect,
+             // and the guard's answer lets a command through: a field this
+             // build cannot name is an intent it would honour misread.
+             .takeDevice, .dropDevice, .describeDevices, .setDeviceLease, .dropDeviceLease,
+             .seizeDeviceLease, .handOverDeviceLease, .takeLeaseNotice, .checkDeviceCommand,
+             // Words the owner reads as the session's own: a field this build
+             // cannot name is a word that would go unshown.
+             .setSummary,
+             // A word the window ends a session on: none of its own.
+             .readyToEnd,
+             // A question the owner answers for a session, and his answer
+             // that the session goes on with: a field this build cannot name
+             // is a question or an answer misread.
+             .askPicker, .answerPicker,
+             // A question with one field the window always sends.
+             .describeConversation,
+             // Paths, and writes into the owner's project: a field this build
+             // cannot name is a change it would make misread.
+             .trackerList, .trackerTask, .trackerChange, .trackerArchive, .trackerArchivedTask,
+             .trackerStageStats,
+             // The window's word on events it printed or did not: a field
+             // this build cannot name is an event told twice or never.
+             .trackerEventsSeen, .trackerEventsMissed,
+             // Writes into the owner's workflow files and a project's: a
+             // field this build cannot name is a file written misread.
+             .trackerWorkflow,
+             // An agent's read: a field it cannot name is a question misread.
+             .describeTracker,
+             // An agent's writes into the owner's project: a field this build
+             // cannot name is a change it would make misread.
+             .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile,
+             .takeRelease, .setRelease, .setType, .addEpic, .moveTask, .setRequest, .offerTask,
+             // Numbers the owner reads off the status bar: a field this build
+             // cannot name is a bridge built apart from the helper.
+             .rateLimits:
+            false
+        case .updateSettings, .queryHistory, .queryHostSeries, .queryIncidents,
+             .describeHooks, .installHook, .removeHook,
+             .setTelegramToken,
+             .beginBinding, .previewDiagnostics, .checkForUpdates, .describeRules,
+             .prepareUninstall,
+             .removeIntegrations, .shutdownHelper:
+            true
+        }
+    }
+}
+
+extension HelperRouteKind {
+    /// Whether a payload may say which Codex thread it is made for, under
+    /// `thread`: the routes Saqlume's MCP server calls for a tool. The router
+    /// takes the word off before the route reads its payload
+    /// (`RequestContext.thread`).
+    var namesAThread: Bool {
+        switch self {
+        case .captureScreen, .describeApp, .runInApp, .describeRun, .stopRun: true
+        // The three lease tools an agent calls. The owner's two come from the
+        // window and the guard's from the hook bridge, neither of them a tool.
+        case .takeDevice, .dropDevice, .describeDevices: true
+        // A Codex thread says its own summary, as it takes its own phone,
+        // and that it may be ended.
+        case .setSummary, .readyToEnd: true
+        // A Codex thread reads the tracker of its own project, and writes
+        // into it under its own name.
+        case .describeTracker, .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile: true
+        // And leads a release of it.
+        case .takeRelease, .setRelease: true
+        // And sets the kind of a task in it.
+        case .setType: true
+        // And makes epics in it and moves its tasks.
+        case .addEpic, .moveTask: true
+        // And edits the requests of its tasks and epics (task 155).
+        case .setRequest: true
+        // And offers the owner what it found beyond its task (task 167).
+        case .offerTask: true
+        default: false
+        }
+    }
+}
+
+extension HelperRouteRequest {
+    /// A Codex thread's id: a UUID, as Codex writes it.
+    static func threadID(_ value: JSONValue) throws -> String {
+        guard case let .string(id) = value, id.count == 36, UUID(uuidString: id) != nil else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return id.lowercased()
+    }
+
+    static func decode(
+        kind: HelperRouteKind,
+        payload: [String: JSONValue]
+    ) throws -> HelperRouteRequest {
+        switch kind {
+        case .hookEvent:
+            // The fields this build knows are the event's own; a field of a
+            // newer bridge passes only when the bridge named it ignorable.
+            let fields = try hookEventFields(payload)
+            try requireKeys(
+                fields,
+                kind: kind,
+                required: ["vendor", "event", "session_id", "cwd_basename", "timestamp"],
+                optional: HookEvent.wireFields
+            )
+            let event = try ProtocolCodec.decodeDomain(HookEvent.self, from: fields)
+            guard isSafeHookEvent(event) else { throw HelperRouteValidationError.invalidPayload }
+            return .hookEvent(event)
+        case .rateLimits:
+            try requireKeys(
+                payload,
+                kind: kind,
+                required: ["vendor", "session_id", "timestamp"],
+                optional: ["five_hour", "seven_day", "context"]
+            )
+            guard try string(payload["vendor"], maximum: 16) == "claude" else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            var windows: [RateLimitWindowKind: RateLimitWindow] = [:]
+            for window in RateLimitWindowKind.allCases {
+                if let value = payload[window.rawValue] {
+                    windows[window] = try rateLimitWindow(value)
+                }
+            }
+            // `null` is the line's word that the session has no number now.
+            let cleared = payload["context"] == .null
+            return .rateLimits(RateLimitReport(
+                sessionID: try identifierValue(payload["session_id"]),
+                windows: windows,
+                timestamp: try date(payload["timestamp"]),
+                context: cleared ? nil : try payload["context"].map(contextWindow),
+                contextCleared: cleared
+            ))
+        case .updateSettings:
+            try requireKeys(payload, kind: kind, required: [
+                "sleep_mode", "monitoring_enabled", "telegram_enabled", "update_checks_enabled",
+            ])
+            return .updateSettings(try ProtocolCodec.decodeDomain(Settings.self, from: payload))
+        case .queryHistory:
+            try requireKeys(payload, kind: kind, required: ["from", "to", "limit"])
+            let from = try date(payload["from"])
+            let to = try date(payload["to"])
+            let limit = try integer(payload["limit"])
+            guard from <= to,
+                  to.timeIntervalSince(from) <= 31 * 24 * 60 * 60,
+                  (1...2_000).contains(limit) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .queryHistory(HistoryQuery(from: from, to: to, limit: limit))
+        case .queryHostSeries:
+            try requireKeys(payload, kind: kind, required: ["from", "to", "buckets"])
+            let from = try date(payload["from"])
+            let to = try date(payload["to"])
+            let buckets = try integer(payload["buckets"])
+            guard from <= to,
+                  to.timeIntervalSince(from) <= 31 * 24 * 60 * 60,
+                  (1...1_000).contains(buckets) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .queryHostSeries(HostSeriesQuery(from: from, to: to, buckets: buckets))
+        case .queryIncidents:
+            try requireKeys(payload, kind: kind, required: ["from", "to", "limit"])
+            let from = try date(payload["from"])
+            let to = try date(payload["to"])
+            let limit = try integer(payload["limit"])
+            guard from <= to,
+                  to.timeIntervalSince(from) <= 366 * 24 * 60 * 60,
+                  (1...1_000).contains(limit) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .queryIncidents(IncidentQuery(from: from, to: to, limit: limit))
+        case .installHook, .removeHook:
+            try requireKeys(payload, kind: kind, required: ["vendor"])
+            guard let vendor = AgentVendor(rawValue: try string(payload["vendor"], maximum: 16)) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return kind == .installHook ? .installHook(vendor) : .removeHook(vendor)
+        case .setTelegramToken:
+            try requireKeys(payload, kind: kind, required: ["token"])
+            let token = try string(payload["token"], maximum: 4_096)
+            guard !token.isEmpty, !token.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .setTelegramToken(token)
+        case .prepareStop:
+            return .prepareStop(try identifier(payload, kind: kind, key: "session_id"))
+        case .confirmStop:
+            return .confirmStop(try identifier(payload, kind: kind, key: "challenge_id"))
+        case .checkStop:
+            return .checkStop(try identifier(payload, kind: kind, key: "challenge_id"))
+        case .prepareForceStop:
+            return .prepareForceStop(try identifier(payload, kind: kind, key: "previous_result_id"))
+        case .exportDiagnostics:
+            try requireKeys(payload, kind: kind, required: ["manifest_hash", "destination_path"])
+            let hash = try string(payload["manifest_hash"], maximum: 64)
+            guard hash.count == 64,
+                  hash.allSatisfy({ $0.isHexDigit }),
+                  let destinationPath = try? string(payload["destination_path"], maximum: 4_096),
+                  destinationPath.hasPrefix("/"),
+                  !destinationPath.contains("\u{0}") else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .exportDiagnostics(
+                manifestHash: hash.lowercased(),
+                destination: URL(fileURLWithPath: destinationPath)
+            )
+        case .beginBinding:
+            try requireEmpty(payload, kind: kind)
+            return .beginBinding
+        case .previewDiagnostics:
+            try requireEmpty(payload, kind: kind)
+            return .previewDiagnostics
+        case .checkForUpdates:
+            try requireEmpty(payload, kind: kind)
+            return .checkForUpdates
+        case .describeRules:
+            try requireEmpty(payload, kind: kind)
+            return .describeRules
+        case .describeConversation:
+            try requireKeys(payload, kind: kind, required: ["key"], optional: ["since", "run"])
+            let since = try payload["since"].map(integer)
+            if let since, since < 0 { throw HelperRouteValidationError.invalidPayload }
+            return .describeConversation(
+                key: try identifierValue(payload["key"]),
+                since: since,
+                run: try payload["run"].map(identifierValue)
+            )
+        case .describeHooks:
+            try requireEmpty(payload, kind: kind)
+            return .describeHooks
+        case .describeAdb:
+            try requireEmpty(payload, kind: kind)
+            return .describeAdb
+        case .describeIos:
+            try requireEmpty(payload, kind: kind)
+            return .describeIos
+        case .startAdbServer:
+            try requireEmpty(payload, kind: kind)
+            return .startAdbServer
+        case .connectDeviceOverWifi:
+            try requireKeys(payload, kind: kind, required: ["serial", "port"])
+            return .connectDeviceOverWifi(
+                serial: try deviceSerial(payload["serial"]),
+                port: try devicePort(payload["port"])
+            )
+        case .connectDeviceAtAddress:
+            try requireKeys(payload, kind: kind, required: ["address"])
+            return .connectDeviceAtAddress(
+                address: try deviceAddress(payload["address"])
+            )
+        case .forgetAdbAddress:
+            try requireKeys(payload, kind: kind, required: ["address"])
+            return .forgetAdbAddress(address: try deviceAddress(payload["address"]))
+        case .forgetIosDevice:
+            try requireKeys(payload, kind: kind, required: ["udid"])
+            return .forgetIosDevice(udid: try deviceUdid(payload["udid"]))
+        case .prepareIosDevice:
+            try requireKeys(payload, kind: kind, required: ["udid"])
+            return .prepareIosDevice(udid: try deviceUdid(payload["udid"]))
+        case .pairIosDevice:
+            try requireKeys(payload, kind: kind, required: ["udid"])
+            return .pairIosDevice(udid: try deviceUdid(payload["udid"]))
+        case .disconnectDevice:
+            try requireKeys(payload, kind: kind, required: ["address"])
+            return .disconnectDevice(address: try transportAddress(payload["address"]))
+        case .prepareUninstall:
+            try requireEmpty(payload, kind: kind)
+            return .prepareUninstall
+        case .removeIntegrations:
+            try requireEmpty(payload, kind: kind)
+            return .removeIntegrations
+        case .shutdownHelper:
+            try requireEmpty(payload, kind: kind)
+            return .shutdownHelper
+        case .acknowledgeSession:
+            return .acknowledgeSession(try identifier(payload, kind: kind, key: "session_id"))
+        case .setSessionTracking:
+            try requireKeys(payload, kind: kind, required: ["session_id", "muted"])
+            return .setSessionTracking(
+                sessionID: try identifierValue(payload["session_id"]),
+                muted: try flag(payload["muted"])
+            )
+        case .setSessionOwn:
+            let own = try flag(payload["own"])
+            switch (payload["session_id"], payload["job_id"]) {
+            case (let session?, nil):
+                try requireKeys(payload, kind: kind, required: ["session_id", "own"])
+                return .setSessionOwn(.session(try identifierValue(session)), own: own)
+            case (nil, let job?):
+                try requireKeys(payload, kind: kind, required: ["job_id", "own"])
+                let job = try string(job, maximum: 8)
+                guard OwnSessionKey.isJob(job) else { throw HelperRouteValidationError.invalidPayload }
+                return .setSessionOwn(.job(job), own: own)
+            default:
+                throw HelperRouteValidationError.invalidPayload
+            }
+        case .setProcessPin:
+            try requireKeys(payload, kind: kind, required: ["program_name", "pinned"])
+            return .setProcessPin(
+                programName: try programName(payload["program_name"]),
+                pinned: try flag(payload["pinned"])
+            )
+        case .setPanelFold:
+            try requireKeys(payload, kind: kind, required: ["name", "folded"])
+            // The shape of an identifier rather than of a program name: this one
+            // is written by the panel's own code, not read off the machine.
+            return .setPanelFold(
+                name: try identifierValue(payload["name"]),
+                folded: try flag(payload["folded"])
+            )
+        case .setDevicePin:
+            try requireKeys(payload, kind: kind, required: ["device", "pinned"])
+            return .setDevicePin(
+                device: try pinnedDeviceName(payload["device"]),
+                pinned: try flag(payload["pinned"])
+            )
+        case .setFolderPin:
+            try requireKeys(payload, kind: kind, required: ["folder", "pinned"])
+            return .setFolderPin(
+                folder: try folderPath(payload["folder"]),
+                pinned: try flag(payload["pinned"])
+            )
+        case .setAgentSection:
+            try requireKeys(payload, kind: kind, required: ["id", "name"], optional: ["folder"])
+            let id = try sectionIdentifier(payload["id"])
+            if case .null? = payload["name"] {
+                // A deletion names nothing else; a folder beside it is a caller
+                // that meant something other than what it sent.
+                guard payload["folder"] == nil else {
+                    throw HelperRouteValidationError.invalidPayload
+                }
+                return .deleteAgentSection(id: id)
+            }
+            return .setAgentSection(AgentSectionChoice(
+                id: id,
+                folder: try folderPath(payload["folder"]),
+                name: try sectionName(payload["name"])
+            ))
+        case .setSessionSection:
+            try requireKeys(payload, kind: kind, required: ["session_id", "section_id"])
+            let section: String?
+            if case .null? = payload["section_id"] {
+                section = nil
+            } else {
+                section = try sectionIdentifier(payload["section_id"])
+            }
+            return .setSessionSection(
+                sessionID: try identifierValue(payload["session_id"]),
+                sectionID: section
+            )
+        case .setSectionOrder:
+            try requireKeys(payload, kind: kind, required: ["names"])
+            // A run of neighbours, so never none and never more than there can
+            // be sections; a name twice is a caller that has lost its place.
+            guard case let .array(values)? = payload["names"],
+                  (1...Settings.maximumAgentSections).contains(values.count) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            let names = try values.map(identifierValue)
+            guard Set(names).count == names.count else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .setSectionOrder(names: names)
+        case .setSectionColour:
+            try requireKeys(payload, kind: kind, required: ["name", "colour"])
+            let colour: String?
+            if case .null? = payload["colour"] {
+                colour = nil
+            } else {
+                colour = try identifierValue(payload["colour"])
+            }
+            return .setSectionColour(
+                name: try identifierValue(payload["name"]),
+                colour: colour
+            )
+        case .setProcessRows:
+            try requireKeys(payload, kind: kind, required: ["rows"])
+            // A count, so a fraction, a word or nought is a caller that has lost
+            // track of itself rather than an owner who chose oddly. How long a
+            // list the machine can afford is the settings' business — see
+            // `Settings.maximumCompactProcessRows`, which is why a number above
+            // it is clamped there rather than refused here.
+            let rows = try integer(payload["rows"])
+            guard rows > 0 else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .setProcessRows(rows: rows)
+        case .setSleepChoices:
+            try requireKeys(
+                payload,
+                kind: kind,
+                required: [],
+                optional: ["sleep_mode", "lid_hold_enabled"]
+            )
+            // A request that asks for nothing is a caller that has lost track of
+            // what it is doing, not an owner who chose the empty change.
+            guard !payload.isEmpty else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .setSleepChoices(
+                mode: try payload["sleep_mode"].map(sleepMode),
+                lidHoldEnabled: try payload["lid_hold_enabled"].map(flag)
+            )
+        case .prepareProcessStop:
+            try requireKeys(payload, kind: kind, required: ["pid", "started_at"])
+            return .prepareProcessStop(
+                pid: try processIdentifier(payload["pid"]),
+                startedAt: try moment(payload["started_at"])
+            )
+        case .prepareProcessesStop:
+            try requireKeys(payload, kind: kind, required: ["processes"])
+            return .prepareProcessesStop(try namedProcesses(payload["processes"]))
+        case .setOwnerTerminal:
+            try requireKeys(payload, kind: kind, required: ["tty"])
+            return .setOwnerTerminal(try terminalName(payload["tty"]))
+        case .appCallDone:
+            try requireKeys(payload, kind: kind, required: ["call_id"], optional: ["result", "error"])
+            // What it found or why it could not, never both and never neither:
+            // either would leave the helper guessing which the agent is owed.
+            guard (payload["result"] == nil) != (payload["error"] == nil) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            let result: [String: JSONValue]?
+            if let found = payload["result"] {
+                guard case let .object(object) = found else {
+                    throw HelperRouteValidationError.invalidPayload
+                }
+                result = object
+            } else {
+                result = nil
+            }
+            return .appCallDone(
+                callID: try identifierValue(payload["call_id"]),
+                result: result,
+                // A word, looked up by the broker and never passed on as text,
+                // so the shape of an identifier is all it needs.
+                error: try payload["error"].map(identifierValue)
+            )
+        case .captureScreen:
+            try requireKeys(payload, kind: kind, required: [], optional: ["app", "title", "scale"])
+            let target: CaptureTarget
+            switch (payload["app"], payload["title"]) {
+            case (nil, nil):
+                target = .screen
+            case let (app?, title):
+                target = .window(app: try captureName(app), title: try title.map(captureName))
+            case (nil, _?):
+                // A part of a title names no window without its app.
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .captureScreen(target, scale: try payload["scale"].map(captureScale) ?? 1)
+        case .describeApp:
+            try requireEmpty(payload, kind: kind)
+            return .describeApp
+        case .describeCaller:
+            try requireEmpty(payload, kind: kind)
+            return .describeCaller
+        case .runInApp:
+            try requireKeys(payload, kind: kind, required: ["argv", "cwd", "reason"])
+            return .runInApp(AgentRunRequest(
+                argv: try runArguments(payload["argv"]),
+                cwd: try runFolder(payload["cwd"]),
+                reason: try runReason(payload["reason"])
+            ))
+        case .describeRun:
+            return .describeRun(runID: try identifier(payload, kind: kind, key: "run_id"))
+        case .stopRun:
+            return .stopRun(runID: try identifier(payload, kind: kind, key: "run_id"))
+        case .takeDevice:
+            try requireKeys(payload, kind: kind, required: [], optional: ["device", "for", "apps", "wait"])
+            return .takeDevice(DeviceTakeRequest(
+                device: try payload["device"].map(phoneName),
+                term: try payload["for"].map(durationWord),
+                apps: try payload["apps"].map(applicationIDs),
+                wait: try payload["wait"].map(durationWord)
+            ))
+        case .dropDevice:
+            try requireKeys(payload, kind: kind, required: [], optional: ["device"])
+            return .dropDevice(device: try payload["device"].map(phoneName))
+        case .describeDevices:
+            try requireEmpty(payload, kind: kind)
+            return .describeDevices
+        case .setSummary:
+            try requireKeys(
+                payload, kind: kind, required: [], optional: ["overall", "now", "suggestions", "recommended", "drafts"]
+            )
+            let overall = try payload["overall"].map(summaryLine)
+            let now = try payload["now"].map(summaryLine)
+            let suggestions = try payload["suggestions"].map(summarySuggestions)
+            guard overall != nil || now != nil || suggestions != nil else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            // A mark goes with the ways it marks, in the same call, by number.
+            let recommended = try payload["recommended"].map { try markedWays($0, of: suggestions) }
+            let drafts = try payload["drafts"].map { try markedWays($0, of: suggestions) }
+            return .setSummary(
+                overall: overall, now: now, suggestions: suggestions, recommended: recommended, drafts: drafts
+            )
+        case .readyToEnd:
+            try requireEmpty(payload, kind: kind)
+            return .readyToEnd
+        case .askPicker:
+            try requireKeys(
+                payload, kind: kind, required: ["vendor", "session_id", "pid", "questions"], optional: ["asked_at"]
+            )
+            guard case let .array(values)? = payload["questions"],
+                  (1...PickerQuestion.most).contains(values.count) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            let pid = try integer(payload["pid"])
+            guard pid > 0, pid <= Int(Int32.max) else { throw HelperRouteValidationError.invalidPayload }
+            return .askPicker(PickerAsk(
+                vendor: try pickerVendor(payload["vendor"]),
+                sessionID: try identifierValue(payload["session_id"]),
+                pid: Int32(pid),
+                questions: try values.map(pickerQuestion),
+                since: try payload["asked_at"].map { try moment($0) }
+            ))
+        case .answerPicker:
+            try requireKeys(payload, kind: kind, required: ["vendor", "session_id", "id", "answers"])
+            guard case let .array(values)? = payload["answers"],
+                  (1...PickerQuestion.most).contains(values.count) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .answerPicker(PickerAnswer(
+                vendor: try pickerVendor(payload["vendor"]),
+                sessionID: try identifierValue(payload["session_id"]),
+                id: try identifierValue(payload["id"]),
+                answers: try values.map(pickerAnswer)
+            ))
+        case .setDeviceLease:
+            try requireKeys(payload, kind: kind, required: ["device"])
+            return .setDeviceLease(device: try phoneName(payload["device"]))
+        case .dropDeviceLease:
+            try requireKeys(payload, kind: kind, required: ["device"])
+            return .dropDeviceLease(device: try phoneName(payload["device"]))
+        case .seizeDeviceLease:
+            try requireKeys(payload, kind: kind, required: ["device"])
+            return .seizeDeviceLease(device: try phoneName(payload["device"]))
+        case .handOverDeviceLease:
+            try requireKeys(payload, kind: kind, required: ["device", "to"])
+            guard let target = HandoverTarget(rawValue: try string(payload["to"], maximum: 16)) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .handOverDeviceLease(device: try phoneName(payload["device"]), to: target)
+        case .takeLeaseNotice:
+            try requireKeys(payload, kind: kind, required: ["device", "vendor", "session_id"], optional: ["back"])
+            guard let vendor = AgentVendor(rawValue: try string(payload["vendor"], maximum: 16)) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .takeLeaseNotice(
+                device: try phoneName(payload["device"]),
+                holder: .session(vendor: vendor, sessionID: try identifierValue(payload["session_id"])),
+                back: try payload["back"].map { try string($0, maximum: LeaseNoticeBox.maximumBytes) }
+            )
+        case .checkDeviceCommand:
+            try requireKeys(payload, kind: kind, required: ["vendor", "session_id", "touches"])
+            guard let vendor = AgentVendor(rawValue: try string(payload["vendor"], maximum: 16)),
+                  case let .array(values)? = payload["touches"],
+                  (1...DeviceCommandCheck.maxTouches).contains(values.count) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .checkDeviceCommand(DeviceCommandCheck(
+                vendor: vendor,
+                sessionID: try identifierValue(payload["session_id"]),
+                touches: try values.map(deviceTouch)
+            ))
+        case .trackerList:
+            try requireKeys(payload, kind: kind, required: ["project"])
+            return .trackerList(project: try projectPath(payload["project"]))
+        case .trackerTask:
+            try requireKeys(payload, kind: kind, required: ["project", "number"])
+            return .trackerTask(
+                project: try projectPath(payload["project"]), number: try itemNumber(payload["number"])
+            )
+        case .trackerArchive:
+            try requireKeys(
+                payload, kind: kind, required: ["project"], optional: ["version", "cursor", "query", "number"])
+            let page = TrackerArchivePage(
+                version: try nullable(payload["version"], archiveVersion),
+                cursor: try nullable(payload["cursor"], archiveCursor),
+                query: try nullable(payload["query"], archiveQuery),
+                number: try nullable(payload["number"], itemNumber))
+            // A number is one row: there is nothing to search or page through.
+            if page.number != nil, page.query != nil || page.cursor != nil {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .trackerArchive(project: try projectPath(payload["project"]), page: page)
+        case .trackerArchivedTask:
+            try requireKeys(payload, kind: kind, required: ["project", "number"])
+            return .trackerArchivedTask(
+                project: try projectPath(payload["project"]), number: try itemNumber(payload["number"]))
+        case .trackerStageStats:
+            try requireKeys(payload, kind: kind, required: ["project", "last"], optional: ["type"])
+            return .trackerStageStats(
+                project: try projectPath(payload["project"]), last: try nullable(payload["last"], itemNumber),
+                type: try nullable(payload["type"], taskType))
+        case .trackerEventsSeen:
+            try requireKeys(payload, kind: kind, required: ["project", "ids"])
+            return .trackerEventsSeen(
+                project: try projectPath(payload["project"]), ids: try eventIDs(payload["ids"]))
+        case .trackerEventsMissed:
+            try requireKeys(payload, kind: kind, required: ["project", "ids"])
+            return .trackerEventsMissed(
+                project: try projectPath(payload["project"]), ids: try eventIDs(payload["ids"]))
+        case .trackerWorkflow:
+            // `stage`, `task`, `at` and `text`: a press on a stage's notes
+            // (task 103); the actions checks which it takes.
+            try requireKeys(
+                payload, kind: kind, required: ["action"], optional: ["project", "scope", "stage", "task", "at", "nth", "text"])
+            return try trackerWorkflow(payload)
+        case .describeTracker:
+            try requireKeys(
+                payload, kind: kind, required: [], optional: ["epic", "task", "archive", "release", "deferred"])
+            let epic = try payload["epic"].map(itemNumber)
+            let task = try payload["task"].map(itemNumber)
+            let archive = try payload["archive"].map(archiveQuery)
+            let release = try payload["release"].map(itemNumber)
+            let deferred = try payload["deferred"].map(archiveQuery)
+            // One thing is read: an epic, a task, a release, a search of the
+            // archive or one of the deferred tasks.
+            let given = [epic != nil, task != nil, archive != nil, release != nil, deferred != nil]
+            guard given.filter({ $0 }).count <= 1 else { throw HelperRouteValidationError.invalidPayload }
+            return .describeTracker(epic: epic, task: task, archive: archive, release: release, deferred: deferred)
+        case .postTask:
+            try requireKeys(payload, kind: kind, required: ["text"], optional: ["task", "epic", "release"])
+            return .postTask(try trackerTarget(payload), text: try postText(payload["text"]))
+        case .takeTask:
+            // A release is taken with `take_release`.
+            try requireKeys(payload, kind: kind, required: [], optional: ["task", "epic", "slug"])
+            return .takeTask(try trackerTarget(payload), slug: try payload["slug"].map(trackerSlug))
+        case .setTask:
+            try requireKeys(
+                payload, kind: kind, required: ["status"],
+                optional: ["task", "epic", "release", "quote", "waits", "reason"])
+            guard let status = TrackerStatus(rawValue: try string(payload["status"], maximum: 16)) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            let target = try trackerTarget(payload)
+            // A release's lead hands it over at a gate, nothing else.
+            if case .release = target, status != .review { throw HelperRouteValidationError.invalidPayload }
+            // waits goes with waiting, and waiting with waits, on a task
+            // (task 135); an empty list is the desk's to refuse, by name.
+            let waits = try nullable(payload["waits"], waitTasks) ?? []
+            if (status == .waiting) != (payload["waits"] != nil) { throw HelperRouteValidationError.invalidPayload }
+            if status == .waiting {
+                guard case .task = target else { throw HelperRouteValidationError.invalidPayload }
+            }
+            // reason goes with review of a task: the session calls the owner
+            // on any stage (task 72).
+            let reason = try nullable(payload["reason"], requestReason)
+            if reason != nil {
+                guard status == .review, case .task = target else {
+                    throw HelperRouteValidationError.invalidPayload
+                }
+            }
+            return .setTask(
+                target, status: status, quote: try nullable(payload["quote"], skipReason), waits: waits,
+                reason: reason)
+        case .takeRelease:
+            try requireKeys(payload, kind: kind, required: ["release"])
+            return .takeRelease(release: try itemNumber(payload["release"]))
+        case .setRelease:
+            try requireKeys(payload, kind: kind, required: ["release"], optional: ["title", "closed"])
+            let edit: TrackerReleaseEdit
+            // Exactly one of the two, and closing only as `true`.
+            switch (payload["title"], payload["closed"]) {
+            case let (title?, nil): edit = .title(try releaseTitle(title))
+            case (nil, .bool(true)?): edit = .close
+            default: throw HelperRouteValidationError.invalidPayload
+            }
+            return .setRelease(release: try itemNumber(payload["release"]), edit: edit)
+        case .setType:
+            try requireKeys(payload, kind: kind, required: ["task", "type"])
+            return .setType(task: try itemNumber(payload["task"]), type: try taskType(payload["type"]))
+        case .addEpic:
+            try requireKeys(payload, kind: kind, required: ["title"], optional: ["text", "slug"])
+            return .addEpic(
+                title: try trackerTitle(payload["title"]),
+                text: try payload["text"].map(trackerText),
+                slug: try payload["slug"].map(trackerSlug)
+            )
+        case .moveTask:
+            // `epic` is always said: 0 is out of the epics, so a key a client
+            // lost never reads as that.
+            try requireKeys(payload, kind: kind, required: ["task", "epic"], optional: ["after"])
+            let epic = try integer(payload["epic"])
+            guard epic >= 0 else { throw HelperRouteValidationError.invalidPayload }
+            return .moveTask(
+                task: try itemNumber(payload["task"]),
+                epic: epic == 0 ? nil : epic,
+                after: try nullable(payload["after"], itemNumber)
+            )
+        case .setRequest:
+            try requireKeys(payload, kind: kind, required: ["text", "reason"], optional: ["task", "epic"])
+            let target = try trackerTarget(payload)
+            if case .release = target { throw HelperRouteValidationError.invalidPayload }
+            let text = try trackerText(payload["text"])
+            // A request a session wipes is more likely a slip than a wish.
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .setRequest(target, text: text, reason: try requestReason(payload["reason"]))
+        case .offerTask:
+            // An offer says what it is, why not here and what it risks: a
+            // title alone is no offer (task 167).
+            try requireKeys(payload, kind: kind, required: ["title", "text"], optional: ["task", "epic", "project"])
+            let target = try trackerTarget(payload)
+            if case .release = target { throw HelperRouteValidationError.invalidPayload }
+            let text = try trackerText(payload["text"])
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .offerTask(
+                target, title: try trackerTitle(payload["title"]), text: text,
+                project: try nullable(payload["project"], anotherProject))
+        case .setStage:
+            try requireKeys(
+                payload, kind: kind, required: ["stage"], optional: ["task", "epic", "release", "skip", "quote"])
+            return .setStage(
+                try trackerTarget(payload), stage: try stageName(payload["stage"]),
+                skip: try nullable(payload["skip"], skipReason), quote: try nullable(payload["quote"], skipReason))
+        case .addTask:
+            try requireKeys(
+                payload, kind: kind, required: ["title"],
+                optional: ["epic", "text", "slug", "type", "tags", "deferred", "project", "quote"])
+            return .addTask(
+                epic: try payload["epic"].map(itemNumber),
+                title: try trackerTitle(payload["title"]),
+                text: try payload["text"].map(trackerText),
+                slug: try payload["slug"].map(trackerSlug),
+                type: try nullable(payload["type"], taskType),
+                tags: try nullable(payload["tags"], tagList) ?? [],
+                deferred: try nullable(payload["deferred"], flag) ?? false,
+                project: try nullable(payload["project"], anotherProject),
+                quote: try nullable(payload["quote"], skipReason)
+            )
+        case .putFile:
+            // `note` was the flag that said the file in the feed; the feed
+            // always says it now, and a session that still sends the flag is
+            // not refused for it.
+            try requireKeys(
+                payload, kind: kind, required: ["name"],
+                optional: ["task", "epic", "release", "path", "text", "note", "project"]
+            )
+            let source: TrackerFileSource
+            switch (payload["path"], payload["text"]) {
+            case let (path?, nil): source = .copy(path: try filePath(path))
+            case let (nil, text?): source = .text(try fileText(text))
+            default: throw HelperRouteValidationError.invalidPayload
+            }
+            return .putFile(
+                try trackerTarget(payload),
+                name: try string(payload["name"], maximum: 1_024),
+                source: source,
+                project: try nullable(payload["project"], anotherProject)
+            )
+        case .trackerChange:
+            try requireKeys(payload, kind: kind, required: ["project", "change"], optional: ["typing"])
+            guard case let .object(change)? = payload["change"] else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            // Absent is delivered: a window older than the note sends none.
+            let delivered = try change["delivered"].map(flag) ?? true
+            // A session as a task's header names its holder.
+            let typing = try payload["typing"].map { value in
+                guard let holder = LiveHelperDaemon.trackerHolder(try string(value, maximum: 1_024)) else {
+                    throw HelperRouteValidationError.invalidPayload
+                }
+                return holder
+            }
+            return .trackerChange(
+                project: try projectPath(payload["project"]), change: try trackerChange(change),
+                delivered: delivered, typing: typing
+            )
+        }
+    }
+
+    // MARK: - Tracker
+
+    /// A project folder as a whole path: the window sends the folder of a
+    /// session or of the project itself. Spelled once, so that `/a/b/` and
+    /// `/a//b` are the project `/a/b` and one desk serves them; `..` is
+    /// refused rather than read, since a path that climbs is not one the
+    /// window has.
+    private static func projectPath(_ value: JSONValue?) throws -> String {
+        let path = try string(value, maximum: 4_096)
+        guard path.hasPrefix("/"), isPrintable(path) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        var parts: [Substring] = []
+        for part in path.split(separator: "/") where part != "." {
+            guard part != ".." else { throw HelperRouteValidationError.invalidPayload }
+            parts.append(part)
+        }
+        return "/" + parts.joined(separator: "/")
+    }
+
+    /// `tracker_workflow`: `scope` only with `replace_with_standard`, which
+    /// needs it. `project` is required to copy, forget or replace the
+    /// project's file; any other action takes one as the context of its
+    /// answer — the files of that project described — and writes nothing
+    /// by it: the ⋯ dialog's «View» and «Replace» over the owner's file
+    /// keep the project's file in view (task 9, fix round 1).
+    private static func trackerWorkflow(_ payload: [String: JSONValue]) throws -> HelperRouteRequest {
+        let name = try string(payload["action"], maximum: 32)
+        let scope = try payload["scope"].map { value -> TrackerWorkflowScope in
+            guard let scope = TrackerWorkflowScope(rawValue: try string(value, maximum: 16)) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return scope
+        }
+        let project = try payload["project"].map { try projectPath($0) }
+        let action: TrackerWorkflowAction
+        switch (name, scope) {
+        case ("describe", nil): action = .describe
+        case ("show_standard", nil): action = .showStandard
+        case ("edit_user", nil): action = .editUser
+        case ("copy_user", nil): action = .copyUser
+        case ("extend_project", nil): action = .extendProject
+        case ("show_effective", nil): action = .showEffective
+        case ("reset_user", nil): action = .resetUser
+        case ("copy_to_project", nil): action = .copyToProject
+        case ("forget_project", nil): action = .forgetProject
+        case ("replace_with_standard", let scope?): action = .replaceWithStandard(scope)
+        case ("add_stage_note", nil): action = try stageNote(.add, payload)
+        case ("drop_stage_note", nil): action = try stageNote(.drop, payload)
+        case ("dismiss_return", nil): action = try stageNote(.dismiss, payload)
+        default: throw HelperRouteValidationError.invalidPayload
+        }
+        if case .stageNote = action {
+        } else if ["stage", "task", "at", "nth", "text"].contains(where: { payload[$0] != nil }) {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        switch action {
+        case .copyToProject, .extendProject, .forgetProject, .replaceWithStandard(.project), .stageNote:
+            guard project != nil else { throw HelperRouteValidationError.invalidPayload }
+        case .describe, .showStandard, .showEffective, .editUser, .copyUser, .resetUser,
+            .replaceWithStandard(.user):
+            break
+        }
+        return .trackerWorkflow(project: project, action: action)
+    }
+
+    /// A press on a stage's notes (task 103): the stage's key, the return's
+    /// task and its time as a feed writes it, and for a rule its text — as
+    /// long as a file the window may send; its one line is checked by the
+    /// desk's rules (`TrackerWorkflowNotes.note`).
+    private static func stageNote(
+        _ action: TrackerWorkflowNotes.Action, _ payload: [String: JSONValue]
+    ) throws -> TrackerWorkflowAction {
+        let stage = try string(payload["stage"], maximum: 64)
+        guard TrackerStageRules.isKey(stage), case let .number(task)? = payload["task"], task >= 1,
+            task == task.rounded(), task <= Double(Int32.max)
+        else { throw HelperRouteValidationError.invalidPayload }
+        let at = try string(payload["at"], maximum: 26)
+        // Exactly as a feed writes it, `YYYY-MM-DD HH:MM:SS ±HH:MM`, from
+        // before task 164 without the seconds and from before task 163
+        // without the offset too, and a real time: a mark of
+        // any other shape is read back by nothing (review of task 103,
+        // finding 12).
+        guard TrackerFormat.isEntryTime(at) else { throw HelperRouteValidationError.invalidPayload }
+        // The return's number in its minute (task 163); none is the first.
+        var nth = 1
+        if let value = payload["nth"] {
+            guard case let .number(number) = value, number >= 1, number == number.rounded(),
+                number <= Double(Int32.max)
+            else { throw HelperRouteValidationError.invalidPayload }
+            nth = Int(number)
+        }
+        let text: String?
+        switch (action, payload["text"]) {
+        case (.add, let value?): text = try string(value, maximum: 4096)
+        case (.add, nil): throw HelperRouteValidationError.invalidPayload
+        case (_, nil): text = nil
+        case (_, _?): throw HelperRouteValidationError.invalidPayload
+        }
+        return .stageNote(
+            action, stage: stage, key: TrackerWorkflowNotes.Key(task: Int(task), at: at, nth: nth), text: text)
+    }
+
+    /// The number of a task or an epic: its folder's name begins with it.
+    private static func itemNumber(_ value: JSONValue?) throws -> Int {
+        let number = try integer(value)
+        guard number > 0 else { throw HelperRouteValidationError.invalidPayload }
+        return number
+    }
+
+    /// The version of the archive index the window read: a git blob hash.
+    private static func archiveVersion(_ value: JSONValue?) throws -> String {
+        let version = try string(value, maximum: 64)
+        guard !version.isEmpty, version.allSatisfy({ $0.isASCII && $0.isHexDigit }) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return version.lowercased()
+    }
+
+    /// What the owner typed into the archive's search; empty is every row.
+    private static func archiveQuery(_ value: JSONValue?) throws -> String {
+        let query = try string(value, maximum: 1_024)
+        guard !query.contains("\u{0}") else { throw HelperRouteValidationError.invalidPayload }
+        return query
+    }
+
+    /// A position in the archive's ordered rows, as the last page said it:
+    /// decimal digits in a string.
+    private static func archiveCursor(_ value: JSONValue?) throws -> Int {
+        let cursor = try string(value, maximum: 10)
+        guard !cursor.isEmpty, cursor.allSatisfy({ $0.isASCII && $0.isNumber }), let position = Int(cursor)
+        else { throw HelperRouteValidationError.invalidPayload }
+        return position
+    }
+
+    /// Exactly one of `task`, `epic` and `release`; a route whose key list
+    /// has no `release` never reads one.
+    private static func trackerTarget(_ payload: [String: JSONValue]) throws -> TrackerTarget {
+        switch (payload["task"], payload["epic"], payload["release"]) {
+        case let (task?, nil, nil): .task(try itemNumber(task))
+        case let (nil, epic?, nil): .epic(try itemNumber(epic))
+        case let (nil, nil, release?): .release(try itemNumber(release))
+        default: throw HelperRouteValidationError.invalidPayload
+        }
+    }
+
+    /// A release's title as `set_release` gives it, its version: trimmed,
+    /// 1 to `TrackerReleaseEdit.longestTitle` characters, on one line, as
+    /// the header holds it.
+    private static func releaseTitle(_ value: JSONValue) throws -> String {
+        let title = try string(value, maximum: 1_024).trimmingCharacters(in: .whitespaces)
+        guard (1...TrackerReleaseEdit.longestTitle).contains(title.count), isPrintable(title) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return title
+    }
+
+    /// The most characters a session's entry has, trimmed.
+    static let mostPostCharacters = 20_000
+
+    /// A session's entry, trimmed: something, and at most
+    /// `mostPostCharacters` characters. The desk takes it as it comes.
+    private static func postText(_ value: JSONValue?) throws -> String {
+        let text = try trackerText(value).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...mostPostCharacters).contains(text.count) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return text
+    }
+
+    /// The epic's tasks on review the window asked the owner about before
+    /// closing it: item numbers, as many as an epic may hold in a line.
+    private static func seenTasks(_ value: JSONValue?) throws -> [Int] {
+        guard case let .array(values)? = value, values.count <= 10_000 else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return try values.map(itemNumber)
+    }
+
+    /// The tasks a task waits on (task 135): item numbers, at most 100.
+    private static func waitTasks(_ value: JSONValue?) throws -> [Int] {
+        guard case let .array(values)? = value, values.count <= 100 else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return try values.map(itemNumber)
+    }
+
+    /// The ids of a tracker's events the window printed: `<number>-<count>`,
+    /// as `TrackerDesk` makes them, at most 1 000 in one word.
+    private static func eventIDs(_ value: JSONValue?) throws -> [String] {
+        guard case let .array(values)? = value, values.count <= 1_000 else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return try values.map { value in
+            let id = try string(value, maximum: 41)
+            let parts = id.split(separator: "-", omittingEmptySubsequences: false)
+            guard parts.count == 2,
+                  parts.allSatisfy({ !$0.isEmpty && $0.count <= 20 && $0.allSatisfy { $0.isASCII && $0.isNumber } })
+            else { throw HelperRouteValidationError.invalidPayload }
+            return id
+        }
+    }
+
+    /// The window's "Accept stage": the wait it was pressed in, as the
+    /// header's `wait` said it.
+    private static func waitNumber(_ value: JSONValue?) throws -> Int {
+        let number = try integer(value)
+        guard number >= 0 else { throw HelperRouteValidationError.invalidPayload }
+        return number
+    }
+
+    /// The stage a session asks for: one printable line, at most 64 bytes,
+    /// so that the refusal naming a stage the workflow lacks stays short.
+    /// Whether the workflow has it is the desk's to say.
+    private static func stageName(_ value: JSONValue?) throws -> String {
+        let stage = try string(value, maximum: 64)
+        guard !stage.isEmpty, isPrintable(stage) else { throw HelperRouteValidationError.invalidPayload }
+        return stage
+    }
+
+    /// Why a session passes stages over. The desk takes at most
+    /// `TrackerStageRules.longestReason` characters and says so; the route
+    /// only bounds what it reads.
+    private static func skipReason(_ value: JSONValue?) throws -> String {
+        let reason = try string(value, maximum: 8 * 1_024)
+        guard !reason.contains("\u{0}") else { throw HelperRouteValidationError.invalidPayload }
+        return reason
+    }
+
+    /// Why a session edits a request (task 155): one line of at most
+    /// `longestRequestReason` characters, its line breaks and tabs made
+    /// spaces, as the note of the edit says it.
+    private static func requestReason(_ value: JSONValue?) throws -> String {
+        let given = try string(value, maximum: 8 * 1_024)
+        let reason = given.unicodeScalars.map { CharacterSet.whitespacesAndNewlines.contains($0) ? " " : String($0) }
+            .joined().trimmingCharacters(in: .whitespaces)
+        guard (1...longestRequestReason).contains(reason.count), !reason.contains("\u{0}") else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return reason
+    }
+
+    /// The longest reason of `set_request`, in characters.
+    static let longestRequestReason = 500
+
+    /// Tags as the owner typed them between commas: the helper cuts each to
+    /// a tag (`TrackerFormat.tags`), so a tag of `tagLength` characters, each
+    /// of several scalars, fits.
+    private static func tagList(_ value: JSONValue?) throws -> [String] {
+        guard case let .array(values)? = value, values.count <= 64 else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return try values.map { value in
+            let tag = try string(value, maximum: 2048)
+            guard !tag.contains("\u{0}") else { throw HelperRouteValidationError.invalidPayload }
+            return tag
+        }
+    }
+
+    /// The name a session gives a task's folder; the desk makes it a slug.
+    private static func trackerSlug(_ value: JSONValue?) throws -> String {
+        let slug = try string(value, maximum: 256)
+        guard isPrintable(slug) else { throw HelperRouteValidationError.invalidPayload }
+        return slug
+    }
+
+    /// A file to copy, as a whole path: the route resolves it and keeps it
+    /// inside the project.
+    private static func filePath(_ value: JSONValue?) throws -> String {
+        let path = try string(value, maximum: 4_096)
+        guard path.hasPrefix("/"), !path.contains("\u{0}") else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return path
+    }
+
+    /// Another project a session writes into (task 93), as the session
+    /// gives it. A relative path or one that is no project is not the
+    /// route's to refuse: the desk says `tracker_not_a_project` for it.
+    private static func anotherProject(_ value: JSONValue?) throws -> String {
+        let path = try string(value, maximum: 4_096)
+        guard !path.contains("\u{0}") else { throw HelperRouteValidationError.invalidPayload }
+        return path
+    }
+
+    /// The text of a file a session puts. Bounded by the socket's line; the
+    /// desk holds it to a megabyte and says so.
+    private static func fileText(_ value: JSONValue?) throws -> String {
+        let text = try string(value, maximum: 2 * 1_024 * 1_024)
+        guard !text.contains("\u{0}") else { throw HelperRouteValidationError.invalidPayload }
+        return text
+    }
+
+    /// An entry of a feed as the window names it: its place and heading.
+    private static func entryName(_ object: [String: JSONValue]) throws
+        -> (entry: Int, at: String, author: String)
+    {
+        let entry = try integer(object["entry"])
+        guard entry >= 0 else { throw HelperRouteValidationError.invalidPayload }
+        return (
+            entry, try string(object["at"], maximum: 64),
+            try string(object["author"], maximum: 1_024)
+        )
+    }
+
+    /// The pictures a comment takes at most, new and kept: `trackerMostPictures`
+    /// of the window (the owner's word of 2026-11-20: «подними до 64 и пусть
+    /// окно само говорит про предел»).
+    static let mostCommentPictures = 64
+
+    /// The names of pictures an entry shows, `img-N.ext`.
+    private static func pictureNames(_ value: JSONValue?) throws -> [String] {
+        guard case let .array(items)? = value, items.count <= mostCommentPictures else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return try items.map { item in
+            let name = try string(item, maximum: 64)
+            guard name.hasPrefix("img-"), !name.contains("/") else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return name
+        }
+    }
+
+    /// A title the owner typed: something, and short enough to be a title.
+    /// The desk puts it on one line.
+    private static func trackerTitle(_ value: JSONValue?) throws -> String {
+        let title = try string(value, maximum: 1_024)
+        guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !title.contains("\u{0}") else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return title
+    }
+
+    /// A holder as a task's header names it, `claude <id>` or
+    /// `codex <thread>`: one line, a vendor, a space and an id.
+    private static func trackerHolder(_ value: JSONValue?) throws -> String {
+        let holder = try string(value, maximum: 256)
+        let parts = holder.split(separator: " ", omittingEmptySubsequences: false)
+        guard parts.count == 2, ["claude", "codex"].contains(parts[0]), !parts[1].isEmpty,
+              isPrintable(holder)
+        else { throw HelperRouteValidationError.invalidPayload }
+        return holder
+    }
+
+    /// A request or a comment, lines and all. Bounded under the socket's line,
+    /// which also carries the rest of the request.
+    private static func trackerText(_ value: JSONValue?) throws -> String {
+        let text = try string(value, maximum: 512 * 1_024)
+        guard !text.contains("\u{0}") else { throw HelperRouteValidationError.invalidPayload }
+        return text
+    }
+
+    private static func trackerChange(_ change: [String: JSONValue]) throws -> TrackerChange {
+        let kind = HelperRouteKind.trackerChange
+        guard case let .string(name)? = change["kind"] else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        switch name {
+        case "create":
+            try requireKeys(change, kind: kind, required: ["kind"])
+            return .create
+        case "add_task":
+            try requireKeys(
+                change, kind: kind, required: ["kind", "title"],
+                optional: ["epic", "body", "after", "delivered", "slug", "tags", "type", "deferred"])
+            return .addTask(
+                epic: try nullable(change["epic"], itemNumber),
+                title: try trackerTitle(change["title"]),
+                body: try nullable(change["body"], trackerText),
+                after: try nullable(change["after"], itemNumber),
+                slug: try nullable(change["slug"], trackerSlug),
+                tags: try nullable(change["tags"], tagList) ?? [],
+                type: try nullable(change["type"], taskType),
+                deferred: try nullable(change["deferred"], flag) ?? false
+            )
+        case "add_epic":
+            try requireKeys(
+                change, kind: kind, required: ["kind", "title"], optional: ["body", "after", "slug"])
+            return .addEpic(
+                title: try trackerTitle(change["title"]), body: try nullable(change["body"], trackerText),
+                after: try nullable(change["after"], itemNumber),
+                slug: try nullable(change["slug"], trackerSlug)
+            )
+        case "edit":
+            try requireKeys(change, kind: kind, required: ["kind", "number"], optional: ["title", "body"])
+            return .edit(
+                number: try itemNumber(change["number"]),
+                title: try nullable(change["title"], trackerTitle),
+                body: try nullable(change["body"], trackerText)
+            )
+        case "set_status":
+            try requireKeys(
+                change, kind: kind, required: ["kind", "number", "status"], optional: ["delivered", "seen"])
+            guard let status = TrackerStatus(rawValue: try string(change["status"], maximum: 16)) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .setStatus(
+                number: try itemNumber(change["number"]), status: status,
+                seen: try nullable(change["seen"], seenTasks))
+        case "set_waits":
+            // The owner's "Waits on…" (task 135).
+            try requireKeys(change, kind: kind, required: ["kind", "number", "waits"], optional: ["delivered"])
+            return .setWaits(number: try itemNumber(change["number"]), waits: try waitTasks(change["waits"]))
+        case "decide_offer":
+            // The owner's press under an offer (task 167): a task for later,
+            // fix it here, or drop it.
+            try requireKeys(
+                change, kind: kind, required: ["kind", "number", "offer", "decision"], optional: ["delivered"])
+            guard let decision = TrackerOfferState(rawValue: try string(change["decision"], maximum: 16)),
+                  decision != .open
+            else { throw HelperRouteValidationError.invalidPayload }
+            return .decideOffer(
+                number: try itemNumber(change["number"]), offer: try itemNumber(change["offer"]),
+                decision: decision)
+        case "looked_at":
+            // The owner opened the task's tab: its woke goes (task 135).
+            try requireKeys(change, kind: kind, required: ["kind", "number"])
+            return .lookedAt(number: try itemNumber(change["number"]))
+        case "set_mode":
+            try requireKeys(change, kind: kind, required: ["kind", "number", "mode"], optional: ["delivered"])
+            guard let mode = TrackerMode(rawValue: try string(change["mode"], maximum: 16)) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .setMode(number: try itemNumber(change["number"]), mode: mode)
+        case "accept_stage":
+            // No `delivered`: the holder hears the event, which the answer
+            // carries for the window to print (`tracker_events_seen`).
+            // `composition`: the tasks the window showed of a release at
+            // its gate before publishing.
+            try requireKeys(
+                change, kind: kind, required: ["kind", "number", "stage", "since"], optional: ["composition"])
+            return .acceptStage(
+                number: try itemNumber(change["number"]), stage: try stageName(change["stage"]),
+                since: try waitNumber(change["since"]),
+                composition: try nullable(change["composition"], seenTasks))
+        case "stage_limit":
+            // The owner's answer to a stop at a stage's limit (task 72);
+            // `since`, as with accept_stage, is the wait the window showed.
+            try requireKeys(change, kind: kind, required: ["kind", "number", "stage", "since", "action"])
+            guard let action = TrackerLimitAction(rawValue: try string(change["action"], maximum: 16)) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .stageLimit(
+                number: try itemNumber(change["number"]), stage: try stageName(change["stage"]),
+                since: try waitNumber(change["since"]), action: action)
+        case "return_to_stage":
+            try requireKeys(change, kind: kind, required: ["kind", "number", "stage"], optional: ["text"])
+            return .returnToStage(
+                number: try itemNumber(change["number"]), stage: try stageName(change["stage"]),
+                text: try nullable(change["text"], trackerText))
+        case "set_tags":
+            try requireKeys(change, kind: kind, required: ["kind", "number", "tags"])
+            return .setTags(number: try itemNumber(change["number"]), tags: try tagList(change["tags"]))
+        case "set_type":
+            // `type` is there, null taking the type away.
+            try requireKeys(change, kind: kind, required: ["kind", "number", "type"])
+            return .setType(number: try itemNumber(change["number"]), type: try nullable(change["type"], taskType))
+        case "release":
+            try requireKeys(change, kind: kind, required: ["kind", "epic"], optional: ["delivered"])
+            return .letGo(epic: try itemNumber(change["epic"]))
+        case "release_holder":
+            try requireKeys(change, kind: kind, required: ["kind", "holder"])
+            return .releaseHolder(holder: try trackerHolder(change["holder"]))
+        case "new_release":
+            try requireKeys(change, kind: kind, required: ["kind", "title"])
+            return .newRelease(title: try trackerTitle(change["title"]))
+        case "move_to_release":
+            // `release`: a release's number, "next", or null for out of any.
+            try requireKeys(change, kind: kind, required: ["kind", "number", "release"])
+            let target: TrackerReleaseTarget
+            switch change["release"] {
+            case .string("next")?: target = .next
+            case .null?: target = .none
+            case let value: target = .number(try itemNumber(value))
+            }
+            return .moveToRelease(number: try itemNumber(change["number"]), release: target)
+        case "set_found_in":
+            try requireKeys(change, kind: kind, required: ["kind", "number", "release"])
+            return .setFoundIn(
+                number: try itemNumber(change["number"]), release: try nullable(change["release"], itemNumber))
+        case "retitle_release":
+            try requireKeys(change, kind: kind, required: ["kind", "number", "title"])
+            return .retitleRelease(number: try itemNumber(change["number"]), title: try trackerTitle(change["title"]))
+        case "remove":
+            try requireKeys(
+                change, kind: kind, required: ["kind", "number"], optional: ["with_tasks", "delivered"])
+            return .remove(
+                number: try itemNumber(change["number"]),
+                withTasks: try change["with_tasks"].map(flag) ?? false)
+        case "reopen":
+            try requireKeys(change, kind: kind, required: ["kind", "number"], optional: ["delivered"])
+            return .reopen(number: try itemNumber(change["number"]))
+        case "forget":
+            try requireKeys(change, kind: kind, required: ["kind", "number"], optional: ["with_tasks"])
+            return .forget(
+                number: try itemNumber(change["number"]),
+                withTasks: try change["with_tasks"].map(flag) ?? false)
+        case "comment":
+            try requireKeys(
+                change, kind: kind, required: ["kind", "number", "text"],
+                optional: ["images", "files", "reply", "delivered"])
+            let number = try itemNumber(change["number"])
+            let text = try trackerText(change["text"])
+            let images = try nullable(change["images"], commentImages) ?? []
+            let files = try nullable(change["files"], commentImages) ?? []
+            if case let .object(reply)? = change["reply"] {
+                let named = try entryName(reply)
+                return .reply(
+                    number: number, text: text, images: images, entry: named.entry, at: named.at,
+                    author: named.author, files: files)
+            }
+            guard change["reply"] == nil || change["reply"] == .null else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .comment(number: number, text: text, images: images, files: files)
+        case "edit_entry":
+            try requireKeys(
+                change, kind: kind, required: ["kind", "number", "entry", "at", "author"],
+                optional: ["text", "keep", "images", "files"])
+            let named = try entryName(change)
+            let text = try nullable(change["text"], trackerText)
+            let files = try nullable(change["files"], commentImages) ?? []
+            // Files go with words: an edit that only takes pictures away
+            // has none to put them after.
+            guard text != nil || files.isEmpty else { throw HelperRouteValidationError.invalidPayload }
+            return .editEntry(
+                number: try itemNumber(change["number"]), entry: named.entry, at: named.at,
+                author: named.author, text: text,
+                keep: try nullable(change["keep"], pictureNames) ?? [],
+                images: try nullable(change["images"], commentImages) ?? [], files: files)
+        case "place":
+            try requireKeys(change, kind: kind, required: ["kind", "number"], optional: ["epic", "after"])
+            return .place(
+                number: try itemNumber(change["number"]),
+                epic: try nullable(change["epic"], itemNumber),
+                after: try nullable(change["after"], itemNumber)
+            )
+        case "rename_folder":
+            try requireKeys(change, kind: kind, required: ["kind", "number", "slug"])
+            let slug = try string(change["slug"], maximum: 256)
+            guard isPrintable(slug) else { throw HelperRouteValidationError.invalidPayload }
+            return .renameFolder(number: try itemNumber(change["number"]), slug: slug)
+        case "delete_entry":
+            try requireKeys(change, kind: kind, required: ["kind", "number", "entry", "at", "author"])
+            let named = try entryName(change)
+            return .deleteEntry(
+                number: try itemNumber(change["number"]), entry: named.entry, at: named.at,
+                author: named.author)
+        case "delete_file":
+            try requireKeys(change, kind: kind, required: ["kind", "number", "name"])
+            let name = try string(change["name"], maximum: 256)
+            guard isPrintable(name) else { throw HelperRouteValidationError.invalidPayload }
+            return .deleteFile(number: try itemNumber(change["number"]), name: name)
+        case "import_todo":
+            try requireKeys(change, kind: kind, required: ["kind", "epics", "tasks"])
+            guard case let .array(epics)? = change["epics"], case let .array(tasks)? = change["tasks"] else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            let importedEpics = try epics.map(importedEpic)
+            let importedTasks = try tasks.map(importedTask)
+            // Each one a folder: a To Do file of this size is not one the
+            // window would read either.
+            let folders = importedTasks.count + importedEpics.reduce(0) { $0 + 1 + $1.tasks.count }
+            guard folders <= 1_000 else { throw HelperRouteValidationError.invalidPayload }
+            return .importTodo(epics: importedEpics, tasks: importedTasks)
+        default:
+            throw HelperRouteValidationError.invalidPayload
+        }
+    }
+
+    /// Pictures pasted into a comment, as whole paths to the temporary files
+    /// the window wrote: the socket's line is too short for the pictures
+    /// themselves. Whether each is a picture is the desk's to say. No more
+    /// than [mostCommentPictures], which the window holds a comment to.
+    /// The files of a comment come the same way, by their own paths.
+    private static func commentImages(_ value: JSONValue?) throws -> [String] {
+        guard case let .array(values)? = value, values.count <= mostCommentPictures else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return try values.map { value in
+            let path = try string(value, maximum: 4_096)
+            guard path.hasPrefix("/"), isPrintable(path) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return path
+        }
+    }
+
+    private static func importedTask(_ value: JSONValue) throws -> TrackerImportTask {
+        guard case let .object(task) = value else { throw HelperRouteValidationError.invalidPayload }
+        try requireKeys(task, kind: .trackerChange, required: ["title"], optional: ["body"])
+        return TrackerImportTask(
+            title: try trackerTitle(task["title"]), body: try nullable(task["body"], trackerText)
+        )
+    }
+
+    private static func importedEpic(_ value: JSONValue) throws -> TrackerImportEpic {
+        guard case let .object(epic) = value else { throw HelperRouteValidationError.invalidPayload }
+        try requireKeys(epic, kind: .trackerChange, required: ["title", "tasks"])
+        guard case let .array(tasks)? = epic["tasks"] else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return TrackerImportEpic(title: try trackerTitle(epic["title"]), tasks: try tasks.map(importedTask))
+    }
+
+    /// A phone as adb or Xcode spells it, or as an iPhone calls itself
+    /// (`Ivan's iPhone`), held to `LeasablePhone.isPhoneName` for every route
+    /// that takes one. Only compared with names the helper itself read; a
+    /// name of the right shape that no phone has simply matches none.
+    private static func phoneName(_ value: JSONValue?) throws -> String {
+        let name = try string(value, maximum: 256)
+        guard LeasablePhone.isPhoneName(name) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return name
+    }
+
+    /// A line of a session's summary: one line once its white space is
+    /// folded, not empty, at most `SessionSummary.longestLine` characters.
+    private static func summaryLine(_ value: JSONValue) throws -> String {
+        let text = try string(value, maximum: SessionSummary.longestLine * 4)
+        guard let line = SessionSummary.line(text), line.count <= SessionSummary.longestLine else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return line
+    }
+
+    /// The ways a session offers the owner to go on: at most
+    /// `SessionSummary.mostSuggestions`, each a line as `summaryLine` takes
+    /// one, none twice. Empty takes the ones before away.
+    private static func summarySuggestions(_ value: JSONValue) throws -> [String] {
+        guard case let .array(values) = value, values.count <= SessionSummary.mostSuggestions else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        let lines = try values.map(summaryLine)
+        guard Set(lines).count == lines.count else { throw HelperRouteValidationError.invalidPayload }
+        return lines
+    }
+
+    /// The ways a session marks — the ones it recommends, the drafts the owner
+    /// finishes — named by their numbers in the same call's `suggestions`,
+    /// counting from 1: «может, достаточно в recommended передавать номера,
+    /// а не заново строки?» (the owner, 2026-11-13). Read back into the ways'
+    /// own words, so the rest of the helper and the window keep words. A
+    /// number on no way, or one with no ways in the call, is a session that
+    /// lost count, and the call is refused.
+    private static func markedWays(_ value: JSONValue, of ways: [String]?) throws -> [String] {
+        guard case let .array(values) = value, let ways else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        let numbers = try values.map { value -> Int in
+            guard case let .number(number) = value,
+                  let index = Int(exactly: number),
+                  (1...ways.count).contains(index) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return index
+        }
+        guard Set(numbers).count == numbers.count else { throw HelperRouteValidationError.invalidPayload }
+        return numbers.map { ways[$0 - 1] }
+    }
+
+    /// The name of an AVD, or the UDID of a simulator: ASCII letters, digits,
+    /// `.`, `_` and `-`, the shape the window's channel takes an AVD in. Not
+    /// `phoneName`, which lets an iPhone's own name through with its spaces
+    /// and apostrophe: nothing pinned is called that.
+    private static func pinnedDeviceName(_ value: JSONValue?) throws -> String {
+        let name = try string(value, maximum: 128)
+        guard !name.isEmpty,
+              name.unicodeScalars.allSatisfy({
+                  $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0))
+              }) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return name
+    }
+
+    /// A duration as the agent wrote it. Whether it is one the lease allows is
+    /// the route's to say, under `bad_duration`; here it only has to be short
+    /// text, so that a number sent where a word belongs is two sides built
+    /// apart.
+    private static func durationWord(_ value: JSONValue?) throws -> String {
+        let word = try string(value, maximum: 64)
+        guard isPrintable(word) else { throw HelperRouteValidationError.invalidPayload }
+        return word
+    }
+
+    /// The application ids a holder declares: few, each on one line. A
+    /// declaration of none is a choice, and an empty list says it.
+    private static func applicationIDs(_ value: JSONValue?) throws -> [String] {
+        guard case let .array(values)? = value, values.count <= 20 else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return try values.map { value in
+            guard case let .string(id) = value, (1...200).contains(id.count), isPrintable(id) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return id
+        }
+    }
+
+    /// One touch of a command, with exactly the four keys the bridge sends:
+    /// a fifth would be the bridge passing on more of the command than the
+    /// outcome of its parse.
+    private static func deviceTouch(_ value: JSONValue) throws -> DeviceCommandTouch {
+        guard case let .object(touch) = value,
+              Set(touch.keys).isSubset(of: ["what", "device", "package_only", "app"]),
+              case let .string(what)? = touch["what"],
+              (1...64).contains(what.count), isPrintable(what) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return DeviceCommandTouch(
+            what: what,
+            device: try nullable(touch["device"], phoneName),
+            packageOnly: try flag(touch["package_only"]),
+            app: try nullable(touch["app"]) { value in
+                guard case let .string(id)? = value, (1...200).contains(id.count), isPrintable(id) else {
+                    throw HelperRouteValidationError.invalidPayload
+                }
+                return id
+            }
+        )
+    }
+
+    /// Absent and `null` both read as nothing.
+    private static func nullable<Value>(
+        _ value: JSONValue?, _ read: (JSONValue?) throws -> Value
+    ) throws -> Value? {
+        switch value {
+        case nil, .null?: nil
+        default: try read(value)
+        }
+    }
+
+    /// An app's name or bundle id, or a part of a window's title: what the
+    /// plaque shows the owner on one line, so one line of something printable.
+    private static func captureName(_ value: JSONValue) throws -> String {
+        guard case let .string(name) = value, (1...200).contains(name.count), isPrintable(name) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return name
+    }
+
+    /// One pixel a point or two: what the screens of a Mac are. A third would be
+    /// a picture larger than the screen it shows, drawn for nobody.
+    private static func captureScale(_ value: JSONValue?) throws -> Int {
+        let scale = try integer(value)
+        guard scale == 1 || scale == 2 else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return scale
+    }
+
+    /// A command as `exec` takes it: a program and its arguments, with no shell
+    /// to read anything into them. Bounded in count and in size so that the call
+    /// to the window still fits the frame the request came in, and free of NUL,
+    /// which no argument can carry to a process. The program itself is not
+    /// empty: there is nothing to start.
+    private static func runArguments(_ value: JSONValue?) throws -> [String] {
+        guard case let .array(values)? = value, (1...64).contains(values.count) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        let argv = try values.map { try string($0, maximum: 4_096) }
+        guard !argv[0].isEmpty, !argv.contains(where: { $0.contains("\u{0}") }) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return argv
+    }
+
+    /// Whole, because the window that runs the command has no folder of the
+    /// agent's for a relative path to be relative to. Whether it exists is the
+    /// window's to find out when it starts the run: a run that cannot start ends
+    /// `spawn_failed` with a message, which tells the agent more than a refusal.
+    private static func runFolder(_ value: JSONValue?) throws -> String {
+        let path = try string(value, maximum: 4_096)
+        guard path.hasPrefix("/"), !path.contains("\u{0}") else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return path
+    }
+
+    /// What the plaque tells the owner the run is for. One line, because it
+    /// stands on one; something, because a plaque that asks him to allow a
+    /// command and says nothing about why is a plaque he cannot answer; and short
+    /// enough to be read rather than scrolled.
+    private static func runReason(_ value: JSONValue?) throws -> String {
+        guard case let .string(reason)? = value,
+              (1...300).contains(reason.count),
+              !reason.trimmingCharacters(in: .whitespaces).isEmpty,
+              isPrintable(reason) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return reason
+    }
+
+    private static func identifier(
+        _ payload: [String: JSONValue],
+        kind: HelperRouteKind,
+        key: String
+    ) throws -> String {
+        try requireKeys(payload, kind: kind, required: [key])
+        return try identifierValue(payload[key])
+    }
+
+    /// The shape every identifier on this socket has to have, checked apart from
+    /// the keys around it: a route that carries an identifier beside another field
+    /// still wants the same shape and not a second copy of the rule.
+    private static func identifierValue(_ value: JSONValue?) throws -> String {
+        let value = try string(value, maximum: 256)
+        guard !value.isEmpty,
+              value.allSatisfy({ $0.isLetter || $0.isNumber || "-_.:".contains($0) }) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return value
+    }
+
+    /// The id the big window gives a section of the owner's. Shorter than
+    /// other identifiers, so that the panel's name for it —
+    /// `agents_section:<id>` — is still one when it is folded or ordered.
+    private static func sectionIdentifier(_ value: JSONValue?) throws -> String {
+        let id = try identifierValue(value)
+        guard id.utf8.count <= 64 else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return id
+    }
+
+    /// A folder of sessions as the snapshot writes it: `~/…` under the home
+    /// folder, a whole path outside it. A section is only ever compared with
+    /// those, so a path of another shape is two sides built apart.
+    private static func folderPath(_ value: JSONValue?) throws -> String {
+        let path = try string(value, maximum: 1_024)
+        guard path.hasPrefix("~") || path.hasPrefix("/"), isPrintable(path) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return path
+    }
+
+    /// The owner's word for a section — «регресс», «срочные баги». Any letters
+    /// at all, on one line, and not only spaces: a heading of nothing would
+    /// stand in the panel as a fold with no name.
+    private static func sectionName(_ value: JSONValue?) throws -> String {
+        let name = try string(value, maximum: 256)
+        guard !name.trimmingCharacters(in: .whitespaces).isEmpty, isPrintable(name) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return name
+    }
+
+    private static func isPrintable(_ text: String) -> Bool {
+        !text.contains(where: \.isNewline)
+            && !text.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
+    }
+
+    /// A process number, which is a number and a small one: the kernel's own
+    /// range, and nothing below two — pid 1 is `launchd`, and nothing here may
+    /// ever be pointed at it.
+    private static func processIdentifier(_ value: JSONValue?) throws -> Int32 {
+        guard case let .number(number)? = value,
+              let pid = Int32(exactly: number.rounded()),
+              pid > 1 else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return pid
+    }
+
+    /// The processes of one row, each by its pair and none twice: a list the
+    /// helper could not stop in one plan is a caller that lost track of the
+    /// row, not a list to make sense of.
+    private static func namedProcesses(_ value: JSONValue?) throws -> [NamedProcess] {
+        guard case let .array(values)? = value,
+              (1...StopValidator.maximumTargetCount).contains(values.count) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        let named = try values.map { value -> NamedProcess in
+            guard case let .object(fields) = value,
+                  Set(fields.keys) == ["pid", "started_at"] else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return NamedProcess(
+                pid: try processIdentifier(fields["pid"]),
+                startedAt: try moment(fields["started_at"])
+            )
+        }
+        guard Set(named.map(\.pid)).count == named.count else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return named
+    }
+
+    /// A moment as the protocol writes them, refused rather than guessed at when
+    /// it is written any other way.
+    private static func moment(_ value: JSONValue?) throws -> Date {
+        guard case let .string(text)? = value,
+              let moment = ProtocolCodec.moment(from: text) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return moment
+    }
+
+    /// A program as the panel shows it, which is not an identifier: it can carry
+    /// spaces and brackets — «Google Chrome Helper (Renderer)» — because that is
+    /// what the machine calls it. Bounded and free of control characters, and
+    /// nothing more: it is compared with names the helper itself derived, so a
+    /// name of any other shape simply matches nothing.
+    private static func programName(_ value: JSONValue?) throws -> String {
+        let name = try string(value, maximum: 256)
+        guard !name.isEmpty, !name.contains(where: \.isNewline),
+              !name.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
+        else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return name
+    }
+
+    /// A terminal name as the kernel spells it — `ttys` and three digits — or
+    /// `null` for none. It is compared with names the helper read from the
+    /// kernel itself, so nothing of another shape can ever match; refusing it
+    /// here keeps a caller's mistake from looking like an owner who is elsewhere.
+    private static func terminalName(_ value: JSONValue?) throws -> String? {
+        if case .null? = value { return nil }
+        let name = try string(value, maximum: 7)
+        guard name.count == 7,
+              name.hasPrefix("ttys"),
+              name.dropFirst(4).allSatisfy(\.isNumber) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return name
+    }
+
+    /// A mode this build has never heard of is refused rather than read as
+    /// absent.
+    ///
+    /// The opposite of what `update_settings` does with an unknown word, and the
+    /// difference is what the word is doing there. In the settings object it is
+    /// one field among twenty, and refusing the write threw away the other
+    /// nineteen — a defect the owner met the day Kazakh arrived. Here the mode
+    /// is the whole request: reading it as absent would leave him pressing a
+    /// button that does nothing and says nothing, where a refusal reaches him as
+    /// a message telling him to re-register the helper.
+    private static func sleepMode(_ value: JSONValue?) throws -> SleepMode {
+        guard case let .string(raw)? = value, let mode = SleepMode(rawValue: raw) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return mode
+    }
+
+    /// feature, bug or debt; any other word is refused, not taken for none.
+    private static func taskType(_ value: JSONValue?) throws -> TrackerTaskType {
+        guard case let .string(word)? = value, let type = TrackerTaskType(rawValue: word) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return type
+    }
+
+    private static func flag(_ value: JSONValue?) throws -> Bool {
+        guard case let .bool(flag)? = value else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return flag
+    }
+
+    private static func requireEmpty(
+        _ payload: [String: JSONValue],
+        kind: HelperRouteKind
+    ) throws {
+        try requireKeys(payload, kind: kind, required: [])
+    }
+
+    /// [payload] without the list of fields its bridge says a helper built
+    /// before them may pass over (`HookEvent.payload`), nor those of them
+    /// this build cannot name. A field left off the list stays, and the
+    /// strict route refuses it with the event, as the decision of
+    /// 2026-08-24 has it; a list out of shape refuses the event too.
+    private static func hookEventFields(_ payload: [String: JSONValue]) throws -> [String: JSONValue] {
+        guard let list = payload[HookEvent.ignorableKey] else { return payload }
+        guard case let .array(items) = list, (1...maximumIgnorableFields).contains(items.count) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        var ignorable = Set<String>()
+        for item in items {
+            guard case let .string(name) = item, isFieldName(name), ignorable.insert(name).inserted else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+        }
+        return payload.filter { key, _ in
+            key != HookEvent.ignorableKey && (HookEvent.wireFields.contains(key) || !ignorable.contains(key))
+        }
+    }
+
+    /// More fields than a hook event has ever carried twice over.
+    private static let maximumIgnorableFields = 32
+
+    /// A field's name as the encoder writes one: lower snake case.
+    private static func isFieldName(_ value: String) -> Bool {
+        guard let first = value.unicodeScalars.first, value.unicodeScalars.count <= 64 else { return false }
+        return ("a"..."z").contains(first)
+            && value.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "_" }
+    }
+
+    private static func requireKeys(
+        _ payload: [String: JSONValue],
+        kind: HelperRouteKind,
+        required: Set<String>,
+        optional: Set<String> = []
+    ) throws {
+        let keys = Set(payload.keys)
+        guard required.isSubset(of: keys) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        guard kind.acceptsUnknownFields || keys.isSubset(of: required.union(optional)) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+    }
+
+    /// A serial as the server prints it, and it goes back out inside a service
+    /// name — so nothing that could end a frame or start another service.
+    private static func deviceSerial(_ value: JSONValue?) throws -> String {
+        let text = try string(value, maximum: 128)
+        guard !text.isEmpty,
+              text.allSatisfy({ !$0.isWhitespace && !$0.isNewline }) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return text
+    }
+
+    /// `<host>:<port>`, where the host is an address rather than a name: the
+    /// panel only ever sends back what the server or the phone gave it.
+    private static func deviceAddress(_ value: JSONValue?) throws -> String {
+        let text = try string(value, maximum: 128)
+        guard let colon = text.lastIndex(of: ":"), colon != text.startIndex else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        let host = text[text.startIndex..<colon]
+        let port = text[text.index(after: colon)...]
+        guard let number = UInt16(port), number > 0,
+              host.allSatisfy({ $0.isHexDigit || $0 == "." || $0 == ":" }) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return text
+    }
+
+    /// Where the server reaches a phone on the network: an address, or the
+    /// service name of a phone on «Wireless debugging» — see
+    /// `AdbDeviceListing.isWirelessDebugging(_:)`. Only the press that
+    /// disconnects takes the name: no press connects a phone by it, so none
+    /// remembers it.
+    private static func transportAddress(_ value: JSONValue?) throws -> String {
+        if case let .string(text)? = value, AdbDeviceListing.isWirelessDebugging(text) {
+            return try string(value, maximum: 128)
+        }
+        return try deviceAddress(value)
+    }
+
+    /// A UDID as `usbmuxd` gives it — `00008110-001600DE0E0B801E`, or forty
+    /// hex digits from an older phone. The panel only ever sends back one the
+    /// helper gave it, so anything else is two sides built apart.
+    ///
+    /// Never starting with a hyphen: `prepare_ios_device` hands it to Xcode's
+    /// tool as the value of `--device`, and `--json-output` there would be a
+    /// flag rather than a phone.
+    private static func deviceUdid(_ value: JSONValue?) throws -> String {
+        let text = try string(value, maximum: 128)
+        guard let first = text.first, first != "-",
+              text.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return text
+    }
+
+    /// The vendor of a picker: Claude Code alone asks one this way.
+    private static func pickerVendor(_ value: JSONValue?) throws -> AgentVendor {
+        guard AgentVendor(rawValue: try string(value, maximum: 16)) == .claude else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return .claude
+    }
+
+    /// A question of a picker as the guard cleaned it (`PickerGuard.question`).
+    private static func pickerQuestion(_ value: JSONValue) throws -> PickerQuestion {
+        guard case let .object(object) = value else { throw HelperRouteValidationError.invalidPayload }
+        try requireKeys(object, kind: .askPicker, required: ["question", "options", "multi_select"], optional: ["header"])
+        guard case let .array(options)? = object["options"], options.count <= PickerQuestion.mostOptions else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return PickerQuestion(
+            question: try pickerText(object["question"], longest: PickerQuestion.longestText),
+            header: try object["header"].map { try pickerName($0) },
+            options: try options.map { option in
+                guard case let .object(option) = option else { throw HelperRouteValidationError.invalidPayload }
+                try requireKeys(option, kind: .askPicker, required: ["label"], optional: ["description"])
+                return PickerOption(
+                    label: try pickerName(option["label"]),
+                    description: try option["description"].map {
+                        try pickerText($0, longest: PickerQuestion.longestText)
+                    }
+                )
+            },
+            multiSelect: try flag(object["multi_select"])
+        )
+    }
+
+    /// Words of a picker kept whole, its lines as broken: what
+    /// `SessionSummary.answerText` keeps, no longer than [longest].
+    private static func pickerText(_ value: JSONValue?, longest: Int) throws -> String {
+        let text = try string(value, maximum: longest * 4)
+        guard SessionSummary.answerText(text) == text, text.count <= longest else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return text
+    }
+
+    /// The owner's answer to a question as he typed it: not blank, no
+    /// longer than `PickerQuestion.longestText`, and nothing taken out —
+    /// Claude Code reads it as written. Cleaned as the agent's words are,
+    /// an emoji of several joined by U+200D was refused, and the card took
+    /// the refusal for the terminal's answer.
+    private static func pickerAnswer(_ value: JSONValue) throws -> String {
+        let text = try string(value, maximum: PickerQuestion.longestText * 16)
+        guard text.count <= PickerQuestion.longestText,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { throw HelperRouteValidationError.invalidPayload }
+        return text
+    }
+
+    /// A name of a picker on one line: what `SessionSummary.line` keeps.
+    private static func pickerName(_ value: JSONValue?) throws -> String {
+        let text = try string(value, maximum: PickerQuestion.longestName * 4)
+        guard SessionSummary.line(text) == text, text.count <= PickerQuestion.longestName else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return text
+    }
+
+    private static func devicePort(_ value: JSONValue?) throws -> UInt16 {
+        let number = try integer(value)
+        guard number > 0, number <= Int(UInt16.max) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return UInt16(number)
+    }
+
+    private static func string(_ value: JSONValue?, maximum: Int) throws -> String {
+        guard case let .string(string)? = value,
+              string.utf8.count <= maximum else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return string
+    }
+
+    private static func integer(_ value: JSONValue?) throws -> Int {
+        guard case let .number(number)? = value,
+              number.isFinite,
+              number.rounded() == number,
+              // Not `<= Double(Int.max)`: that rounds up to 2^63, and
+              // `Int(_:)` traps on it (codex review 2026-11-30, finding 10).
+              let integer = Int(exactly: number) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return integer
+    }
+
+    /// A window of the limits: a percentage, which may be fractional, and the
+    /// whole second of Unix time at which it resets. The bridge clamps both; a
+    /// number outside the range here is a bridge built apart.
+    private static func rateLimitWindow(_ value: JSONValue) throws -> RateLimitWindow {
+        guard case let .object(fields) = value,
+              Set(fields.keys) == ["used_percentage", "resets_at"],
+              case let .number(percentage)? = fields["used_percentage"],
+              percentage.isFinite, (0...100).contains(percentage) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        let seconds = try integer(fields["resets_at"])
+        guard seconds > 0, seconds < 1 << 40 else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return RateLimitWindow(
+            usedPercentage: percentage, resetsAt: Date(timeIntervalSince1970: Double(seconds)))
+    }
+
+    /// A session's context: its percentage, which may be fractional, and two
+    /// whole numbers of tokens, the window not empty. The bridge clamps and
+    /// checks them all; one outside here is a bridge built apart.
+    private static func contextWindow(_ value: JSONValue) throws -> ContextWindow {
+        guard case let .object(fields) = value,
+              Set(fields.keys) == ["used_percentage", "total_input_tokens", "context_window_size"],
+              case let .number(percentage)? = fields["used_percentage"],
+              percentage.isFinite, (0...100).contains(percentage) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        let tokens = try integer(fields["total_input_tokens"])
+        let size = try integer(fields["context_window_size"])
+        guard (0...ContextWindow.maximumTokens).contains(tokens),
+              (1...ContextWindow.maximumTokens).contains(size) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return ContextWindow(usedPercentage: percentage, totalInputTokens: tokens, contextWindowSize: size)
+    }
+
+    private static func date(_ value: JSONValue?) throws -> Date {
+        let text = try string(value, maximum: 64)
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fractional.date(from: text) { return date }
+        let wholeSeconds = ISO8601DateFormatter()
+        wholeSeconds.formatOptions = [.withInternetDateTime]
+        guard let date = wholeSeconds.date(from: text) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return date
+    }
+
+    /// Exactly what Saqlume asks the agents to send, asked of the one place that
+    /// knows. Written out here as its own copy of the same eight words, this door
+    /// refused the first event ever added to that list — silently, because a
+    /// refused route is a dropped event and nothing else.
+    private static let supportedHookEvents: Set<String> = Set(
+        AgentVendor.allCases.flatMap { HookConfigurationEditor.supportedEvents(for: $0) }
+    )
+
+    private static func isSafeHookEvent(_ event: HookEvent) -> Bool {
+        // The guard's own word stands beside the agents': agy has no guard.
+        let named = event.event == HookEvent.stopSentBack
+            ? event.vendor != .agy && event.subagentID == nil
+            : supportedHookEvents.contains(event.event)
+        guard named,
+              isSafeToken(event.sessionID, maximum: 256),
+              isSafeDirectory(event.cwdBasename, of: event.vendor) else { return false }
+        // The owner's message whole, as an answer is, but for the marks of a
+        // picker's questions; the armed words as the field keeps them.
+        if let prompt = event.prompt {
+            let plain = SessionSummary.withoutQuestionMarks(prompt)
+            guard SessionSummary.answerText(plain) == plain,
+                  prompt.count <= SessionSummary.longestAnswer else { return false }
+        }
+        // The picker's questions, the agent's words, with the answer to them.
+        if let question = event.question {
+            guard event.event == "PostToolUse",
+                  SessionSummary.answerText(question) == question,
+                  question.count <= SessionSummary.longestAnswer else { return false }
+        }
+        if let armed = event.scheduledPrompt {
+            guard SessionSummary.armedText(armed) == armed,
+                  armed.count <= SessionSummary.longestAnswer else { return false }
+        }
+        if event.tookStep != nil, event.event != "PostToolUse" { return false }
+        // As the bridge takes them: from Claude Code's `StopFailure` alone,
+        // the kind in its letters of ASCII (the codex review of task 130).
+        if let failure = event.failure {
+            guard event.event == "StopFailure", event.vendor == .claude,
+                  HookSanitizer.isSafeToken(failure, maximumByteCount: HookSanitizer.maximumFailureByteCount)
+            else { return false }
+        }
+        if event.startedByNotice != nil, event.event != "UserPromptSubmit" || event.prompt != nil {
+            return false
+        }
+        if let failureText = event.failureText {
+            guard event.event == "StopFailure", event.vendor == .claude,
+                  SessionSummary.answerText(failureText) == failureText,
+                  failureText.count <= SessionSummary.longestAnswer else { return false }
+        }
+        if let answer = event.answer {
+            guard event.event == "Stop",
+                  SessionSummary.answerText(answer) == answer,
+                  answer.count <= SessionSummary.longestAnswer else { return false }
+        }
+        return [event.permission, event.stopReason, event.subagentID, event.subagentType]
+            .compactMap { $0 }
+            .allSatisfy { isSafeToken($0, maximum: 256) }
+    }
+
+    /// agy's payload carries no directory and the bridge invents none, so an
+    /// empty one is exactly what an agy event has — and anything else in it is
+    /// not an event of ours. For the other two the directory is half of how an
+    /// event finds its process, and an empty one would match every session.
+    private static func isSafeDirectory(_ value: String, of vendor: AgentVendor) -> Bool {
+        vendor == .agy ? value.isEmpty : isSafeBasename(value)
+    }
+
+    private static func isSafeBasename(_ value: String) -> Bool {
+        !value.isEmpty
+            && value.utf8.count <= 255
+            && value != "."
+            && value != ".."
+            && !value.contains("/")
+            && !value.contains("\u{0}")
+    }
+
+    private static func isSafeToken(_ value: String, maximum: Int) -> Bool {
+        !value.isEmpty
+            && value.utf8.count <= maximum
+            && value.allSatisfy { $0.isLetter || $0.isNumber || "-_.:".contains($0) }
+    }
+}
+
+struct HelperRouteResponse: Equatable, Sendable {
+    let type: String
+    let payload: [String: JSONValue]
+
+    init(type: String, payload: [String: JSONValue]) {
+        self.type = type
+        self.payload = payload
+    }
+}
+
+protocol HelperRequestHandling: Sendable {
+    func handle(_ request: HelperRouteRequest, context: RequestContext) async throws -> HelperRouteResponse
+    /// A request the socket took longer than its threshold to answer, said
+    /// once its answer is written. See `UnixSocketServer`.
+    func noteSlowRoute(_ route: SlowRoute) async
+}
+
+extension HelperRequestHandling {
+    func noteSlowRoute(_ route: SlowRoute) async {}
+}
+
+/// A request that was answered late: its route, the time from its line read
+/// to its answer written, and whether it left the line or held it.
+///
+/// `waited` is the part of that time before its handler began — the queue of
+/// the daemon's actor, which a sampling cycle holds; nil for a route the
+/// router answers itself. `answered` is false when the answer could not be
+/// written: the window had given up and closed the line. On 2026-10-27 a
+/// line of thirty seconds could not be told apart into the two, and a route
+/// the window had left went unnoted.
+struct SlowRoute: Equatable, Sendable {
+    let type: String
+    let took: Duration
+    let outOfLine: Bool
+    var waited: Duration? = nil
+    var answered = true
+}
+
+/// When a request's handler began, for `SlowRoute.waited`. The socket hands
+/// one to each request through `current`; the handler marks it as it starts.
+final class RouteTiming: @unchecked Sendable {
+    @TaskLocal static var current: RouteTiming?
+
+    private let lock = NSLock()
+    private var entered: ContinuousClock.Instant?
+
+    /// Marks the request the current task carries, if any, the first time.
+    static func markEntered() {
+        current?.markEntered()
+    }
+
+    func markEntered() {
+        lock.withLock {
+            if entered == nil { entered = .now }
+        }
+    }
+
+    var enteredAt: ContinuousClock.Instant? {
+        lock.withLock { entered }
+    }
+}
+
+extension Snapshot {
+    init(payload: [String: JSONValue]) throws {
+        self = try ProtocolCodec.decodeDomain(Snapshot.self, from: payload)
+    }
+}

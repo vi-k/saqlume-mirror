@@ -1,0 +1,423 @@
+import '../ipc/protocol_codec.dart';
+import 'agent_session.dart';
+import 'device_lease.dart';
+import 'host_sample.dart';
+import 'incident.dart';
+import 'protocol_values.dart';
+import 'rate_limits.dart';
+import 'settings.dart';
+import 'sleep_state.dart';
+import 'telegram_channel_state.dart';
+
+/// Whose process a consumer is. What the owner can do about a program depends on
+/// it: his own he can stop, the system's he can only know about.
+enum ProcessOrigin { owner, system }
+
+/// One program and how many fully busy cores it is holding.
+///
+/// Cores rather than a share of the machine: `top` and Activity Monitor both say
+/// what a process holds as a share of one core, and so does the threshold that
+/// judges it. A fourteenth of that number, unlabelled, is what made the owner
+/// read 0.5% beside `top`'s 8% and conclude the monitoring had stopped working.
+class TopConsumer {
+  const TopConsumer({
+    required this.programName,
+    required this.cpuCores,
+    required this.origin,
+    this.pid,
+    this.startedAt,
+    this.residentBytes,
+    this.programPath,
+    this.parentName,
+    this.pinned = false,
+    this.sessionId,
+    this.sessionName,
+    this.orphaned = false,
+  });
+
+  final String programName;
+  final double cpuCores;
+  final ProcessOrigin origin;
+
+  /// Which process this row is, and when it started — the pair, because a pid
+  /// alone names whoever holds it now.
+  ///
+  /// Absent when the helper is older than this panel. The two ship in one
+  /// bundle and are registered separately, so the owner's helper is regularly a
+  /// build behind, and a row without this simply behaves as it did before it
+  /// existed: no key of its own, and nothing offered to do to it.
+  final int? pid;
+  final DateTime? startedAt;
+
+  /// What it holds in memory, and where it was started from, with the owner's
+  /// home already folded to `~` by the helper. Absent from an older helper, and
+  /// the path also from a process whose executable cannot be resolved.
+  final int? residentBytes;
+  final String? programPath;
+
+  /// What started it: the one fact that tells eight `node` apart when the path
+  /// cannot.
+  final String? parentName;
+
+  /// Whether the owner asked to see this program whatever it is doing. Said by
+  /// the helper rather than worked out here from the settings: the helper
+  /// composes the list, and a second composer would drift from the first.
+  final bool pinned;
+
+  /// The agent session this process came out of, or the session it is the
+  /// agent's own process of, and what that session goes by.
+  ///
+  /// Both, because they answer different halves: the name is what the row and
+  /// the card print, and the identifier is what the panel looks for among the
+  /// sessions on screen to tell whether that session is still there. Absent on
+  /// a process no session claimed or stands on, and from a helper too old to
+  /// say.
+  final String? sessionId;
+  final String? sessionName;
+
+  /// Whether this process outlived the tree a session claimed it in: launchd
+  /// is its parent now, and nobody waits for what it does. The helper puts
+  /// such rows in a group of their own under the busy ones, idle too — idle
+  /// is how they went unseen. False from a helper too old to say.
+  final bool orphaned;
+
+  /// What this row is, when the wire says enough to tell. The panel keys its
+  /// rows by this and holds a card to it; two processes of one program have one
+  /// name and two identities.
+  /// This row as it stands with [pinned] said of it.
+  TopConsumer withPinned(bool pinned) => TopConsumer(
+    programName: programName,
+    cpuCores: cpuCores,
+    origin: origin,
+    pid: pid,
+    startedAt: startedAt,
+    residentBytes: residentBytes,
+    programPath: programPath,
+    parentName: parentName,
+    pinned: pinned,
+    sessionId: sessionId,
+    sessionName: sessionName,
+    orphaned: orphaned,
+  );
+
+  String? get identity => pid == null || startedAt == null
+      ? null
+      : 'process-$pid-${startedAt!.microsecondsSinceEpoch}';
+
+  /// The row of the processes block this process is drawn in: two processes
+  /// of one program are two rows and one name, unless they are of one
+  /// session — those are one row, `node ×3`, keyed by the session and the
+  /// program. The orphans of a session stand in a group of their own under the
+  /// busy rows, so they are a row of their own too. The helper gathers and
+  /// cuts the list by the same rows (`consumerComposition` in
+  /// `native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Sampling.swift`).
+  String get rowKey => switch ((sessionId, identity)) {
+    (final session?, _?) => [
+      'session',
+      session,
+      if (orphaned) 'orphan',
+      programName,
+    ].join(':'),
+    (_, final identity?) => identity,
+    (_, null) => programName,
+  };
+
+  factory TopConsumer.fromJson(Map<String, Object?> json) => TopConsumer(
+    programName: requiredString(json, 'program_name'),
+    cpuCores: requiredDouble(json, 'cpu_cores'),
+    // A word this build has no case for is the machine's own, not the owner's.
+    // Whose a process is decides what the page offers him to do about it, and
+    // not knowing is not a reason to promise him power over it.
+    origin:
+        enumFromWireName(json['origin'], ProcessOrigin.values) ??
+        ProcessOrigin.system,
+    // Absence is absence and anything else is a refusal, by the same rule the
+    // rest of the models follow: a helper that never learned to say this leaves
+    // it out, and a helper that says something unreadable is not to be guessed
+    // at.
+    pid: json['pid'] == null ? null : requiredInt(json, 'pid'),
+    startedAt: json['started_at'] == null
+        ? null
+        : requiredDateTime(json, 'started_at'),
+    residentBytes: json['resident_bytes'] == null
+        ? null
+        : requiredByteCount(json, 'resident_bytes'),
+    programPath: optionalString(json, 'program_path'),
+    parentName: optionalString(json, 'parent_name'),
+    pinned: json['pinned'] == true,
+    sessionId: optionalString(json, 'session_id'),
+    sessionName: optionalString(json, 'session_name'),
+    orphaned: json['orphaned'] == true,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is TopConsumer &&
+      other.programName == programName &&
+      other.cpuCores == cpuCores &&
+      other.origin == origin &&
+      other.pid == pid &&
+      other.startedAt == startedAt &&
+      other.residentBytes == residentBytes &&
+      other.programPath == programPath &&
+      other.parentName == parentName &&
+      other.pinned == pinned &&
+      other.sessionId == sessionId &&
+      other.sessionName == sessionName &&
+      other.orphaned == orphaned;
+
+  @override
+  int get hashCode => Object.hash(
+    programName,
+    cpuCores,
+    origin,
+    pid,
+    startedAt,
+    residentBytes,
+    programPath,
+    parentName,
+    pinned,
+    sessionId,
+    sessionName,
+    orphaned,
+  );
+}
+
+class Snapshot {
+  const Snapshot({
+    required this.capturedAt,
+    required this.host,
+    required this.agents,
+    required this.incidents,
+    required this.settings,
+    this.telegram = const TelegramChannelState(),
+    this.sleep = const SleepState(),
+    this.topConsumers = const [],
+    this.systemProcessesVisible = false,
+    this.pinnedNotRunning = const [],
+    this.pinnedHidden = 0,
+    this.ownerTerminal,
+    this.hookConfigurationStamp = '',
+    this.unloadedSessions = const [],
+    this.viewers = const [],
+    this.deviceLeases = const {},
+    this.deviceLeaseJournal = const [],
+    this.trackers = const {},
+    this.trackerWorkflowMark = 0,
+    this.liveSessions,
+
+    this.rateLimits = const [],
+  });
+
+  final DateTime capturedAt;
+  final HostSample host;
+
+  /// At most [agentLimit]: the helper cuts the list there.
+  final List<AgentSession> agents;
+
+  /// Where the helper cuts [agents]. A list this long may have left out a
+  /// session that is still there.
+  static const agentLimit = 256;
+  final List<Incident> incidents;
+  final Settings settings;
+  final TelegramChannelState telegram;
+
+  /// What is actually being held, as opposed to what the owner asked for. See
+  /// [SleepState].
+  final SleepState sleep;
+
+  /// The busiest programs on the machine, most first.
+  final List<TopConsumer> topConsumers;
+
+  /// Whether the helper could read the machine's own processes at all. False means
+  /// the list above covers only the owner's, and the panel says so: an absent
+  /// daemon would otherwise read as an idle one.
+  final bool systemProcessesVisible;
+
+  /// Pinned programs with nothing of that name running right now, and how many
+  /// pinned processes did not fit the room the list has.
+  ///
+  /// Both are things only the helper can know — it sees every process, and this
+  /// side sees seven. A pin that quietly showed nothing would read as a pin the
+  /// panel forgot.
+  final List<String> pinnedNotRunning;
+  final int pinnedHidden;
+
+  /// The terminal the owner is sitting in, as `ps` names it, and nothing when
+  /// what is in front of him is not a terminal at all.
+  ///
+  /// One name on the snapshot rather than a flag on every row: the helper
+  /// answers which terminal is in front, and which row that makes the one he is
+  /// working in is a comparison this side can make. See
+  /// `docs/records/2026-09-09-owner-terminal-highlight-design.md`.
+  final String? ownerTerminal;
+
+  /// One short word for the state of the agents' hook configurations.
+  ///
+  /// What stands in them is asked for rather than streamed — the answer costs
+  /// the helper four files and the fingerprint of a seven-megabyte bridge — so
+  /// this says whether asking again would tell anything new. Empty from a
+  /// helper that predates it, which never moves and so asks for nothing.
+  final String hookConfigurationStamp;
+
+  /// The conversations Claude Code keeps without a process. Empty from a
+  /// helper that predates them. See [UnloadedSession].
+  final List<UnloadedSession> unloadedSessions;
+
+  /// The tabs that show Claude Code's background conversations and are rows
+  /// of their own. Empty from a helper that predates them. See
+  /// [ViewerSession].
+  final List<ViewerSession> viewers;
+
+  /// The phones agent sessions or the owner hold, by the phone's own name —
+  /// `ro.serialno` or the UDID, the identity the devices block tells its
+  /// phones apart by. Empty from a helper that predates leases; a lease this
+  /// build cannot read is left out, and its phone shows as free. See
+  /// [DeviceLease].
+  final Map<String, DeviceLease> deviceLeases;
+
+  /// What was done to phones no lease covered, newest first, as the helper
+  /// kept it. Empty from a helper that predates the journal; an entry this
+  /// build cannot read is left out. See [DeviceLeaseJournalEntry].
+  final List<DeviceLeaseJournalEntry> deviceLeaseJournal;
+
+  /// The revision of each project tracker the helper reads, by the main
+  /// checkout's path. Empty from a helper that predates the tracker.
+  final Map<String, int> trackers;
+
+  /// Moves when the workflow outside every project's folder changed: the
+  /// owner's own `workflow.md` or the app's language. The Settings card and
+  /// the tracker's workflow dialog read the files again when it moves. Zero
+  /// from a helper that predates it.
+  final int trackerWorkflowMark;
+
+  /// Every session the helper called live as it published this snapshot,
+  /// as a tracker writes its holder (`claude <id>`, `codex <thread>`) and in
+  /// lower case. The tracker judges a holder by it (`windowTrackerSessions`),
+  /// as the helper's desk judges one: a Codex thread no row shows is live,
+  /// a row the helper no longer counts is not. Null from a helper that
+  /// predates it, and the tracker judges by the rows as it did.
+  final Set<String>? liveSessions;
+
+  /// The Claude Code limits each login last reported, the shared login first.
+  /// Empty from a helper that predates them; an entry this build cannot read
+  /// is left out. See [LoginRateLimits].
+  final List<LoginRateLimits> rateLimits;
+
+  /// What the block of agents draws: the sessions, and after them the
+  /// conversations with no process and the tabs that show conversations, as
+  /// rows of their own. Only the block and its card read them; nothing that
+  /// acts on a process sees them.
+  List<AgentSession> get agentRows => [
+    ...agents,
+    for (final unloaded in unloadedSessions) unloaded.asRow,
+    for (final viewer in viewers) viewer.asRow,
+  ];
+
+  factory Snapshot.fromJson(Map<String, Object?> json) => Snapshot(
+    capturedAt: requiredDateTime(json, 'captured_at'),
+    host: HostSample.fromJson(requiredObject(json, 'host')),
+    agents: List.unmodifiable(
+      requiredObjectList(json, 'agents').map(AgentSession.fromJson),
+    ),
+    incidents: List.unmodifiable(
+      requiredObjectList(json, 'incidents').map(Incident.fromJson),
+    ),
+    settings: Settings.fromJson(requiredObject(json, 'settings')),
+    telegram: switch (json['telegram']) {
+      final Map<String, Object?> value => TelegramChannelState.fromJson(value),
+      _ => const TelegramChannelState(),
+    },
+    sleep: switch (json['sleep']) {
+      final Map<String, Object?> value => SleepState.fromJson(value),
+      _ => const SleepState(),
+    },
+    topConsumers: List.unmodifiable([
+      for (final item in (json['top_consumers'] as List<Object?>? ?? const []))
+        if (item is Map<String, Object?>) TopConsumer.fromJson(item),
+    ]),
+    systemProcessesVisible: json['system_processes_visible'] == true,
+    pinnedNotRunning: List.unmodifiable([
+      for (final item
+          in _pinned(json)['not_running'] as List<Object?>? ?? const [])
+        if (item is String) item,
+    ]),
+    pinnedHidden: switch (_pinned(json)['hidden']) {
+      final int hidden when hidden > 0 => hidden,
+      _ => 0,
+    },
+    ownerTerminal: json['owner_terminal'] == null
+        ? null
+        : requiredString(json, 'owner_terminal'),
+    hookConfigurationStamp: switch (json['hook_configuration_stamp']) {
+      final String stamp => stamp,
+      _ => '',
+    },
+    unloadedSessions: List.unmodifiable([
+      for (final item
+          in (json['unloaded_sessions'] as List<Object?>? ?? const []))
+        if (item is Map<String, Object?>) UnloadedSession.fromJson(item),
+    ]),
+    viewers: List.unmodifiable([
+      for (final item in (json['viewers'] as List<Object?>? ?? const []))
+        if (item is Map<String, Object?>) ViewerSession.fromJson(item),
+    ]),
+    deviceLeases: Map.unmodifiable({
+      for (final lease in _leases(json)) lease.device: lease,
+    }),
+    deviceLeaseJournal: List.unmodifiable([
+      for (final item in switch (json['device_lease_journal']) {
+        final List<Object?> list => list,
+        _ => const <Object?>[],
+      })
+        ?DeviceLeaseJournalEntry.tryFromJson(item),
+    ]),
+    trackers: Map.unmodifiable({
+      for (final item in switch (json['trackers']) {
+        final List<Object?> list => list,
+        _ => const <Object?>[],
+      })
+        if (item case {
+          'project': final String project,
+          'revision': final int revision,
+        })
+          project: revision,
+    }),
+    trackerWorkflowMark: switch (json['tracker_workflow_mark']) {
+      final int mark => mark,
+      _ => 0,
+    },
+    liveSessions: switch (json['live_sessions']) {
+      final List<Object?> list => Set.unmodifiable({
+        for (final item in list)
+          if (item is String) item.toLowerCase(),
+      }),
+      _ => null,
+    },
+
+    rateLimits: List.unmodifiable([
+      for (final item in switch (json['rate_limits']) {
+        final List<Object?> list => list,
+        _ => const <Object?>[],
+      })
+        ?LoginRateLimits.tryFromJson(item),
+    ]),
+  );
+
+  /// The leases the helper sent that this build can read.
+  static Iterable<DeviceLease> _leases(Map<String, Object?> json) => [
+    for (final item in switch (json['device_leases']) {
+      final List<Object?> list => list,
+      _ => const <Object?>[],
+    })
+      ?DeviceLease.tryFromJson(item),
+  ];
+
+  /// What the helper said about the pins that are not rows, or nothing at all
+  /// from a helper that knew no pins.
+  static Map<String, Object?> _pinned(Map<String, Object?> json) =>
+      switch (json['pinned']) {
+        final Map<String, Object?> value => value,
+        _ => const {},
+      };
+}

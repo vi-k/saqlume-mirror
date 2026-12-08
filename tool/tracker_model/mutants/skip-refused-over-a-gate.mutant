@@ -1,0 +1,6 @@
+# The desk refuses to pass over an optional gate the item never entered, in auto too: the
+# design refuses it in interactive only (task 116). Backlog, the stages model's seven rules.
+in: ForwardOK
+property: RightCallsGoThrough
+-          /\ j \in Gates \ OnEntry => ModeOf(i) # "interactive"
++          /\ j \notin Gates

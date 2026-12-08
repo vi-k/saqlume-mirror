@@ -1,0 +1,5 @@
+# A change to auto passes the gate of acceptance too. Review: m15.
+in: Mode
+property: ModeKeepsAcceptance
+-                   /\ stage[t] \in GatesOf(t) \ {Last} \/ Off(t)
++                   /\ stage[t] \in GatesOf(t) \/ Off(t)

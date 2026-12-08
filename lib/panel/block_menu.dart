@@ -1,0 +1,308 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../l10n/app_localizations.dart';
+import '../window/panel_tab.dart';
+import '../window/window_controller.dart';
+import 'block_arrangement.dart';
+import 'block_colour.dart';
+import 'blocks/agent_marks.dart';
+import 'blocks/consumers_block.dart' show processRowChoices;
+import 'compact_block.dart';
+import 'hover_card.dart';
+
+/// What a ⋯ item's key names its target by: a tab by its name, the Agents
+/// panel by `left`.
+String _target(PanelTab? tab) => tab?.name ?? 'left';
+
+/// Hands a block's ⋯ to the block's heading: the first [CompactBlock] under
+/// it, and only that one.
+///
+/// A block can hold blocks of its own — the charts block draws a row with no
+/// history yet as one — and a ⋯ on each of them would move the block they
+/// stand in. So the heading that takes it closes the slot for whatever is
+/// under it. Handed down as `SectionOpener` is, and for the same reason: the
+/// six blocks build their headings themselves.
+///
+/// The heading that takes the ⋯ is the one the block is carried by, too,
+/// when its side takes blocks carried by the mouse: [carried] names the
+/// block.
+class BlockMenuSlot extends InheritedWidget {
+  const BlockMenuSlot({
+    super.key,
+    required this.button,
+    this.carried,
+    required super.child,
+  });
+
+  final Widget? button;
+  final CompactBlockKind? carried;
+
+  static Widget? take(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<BlockMenuSlot>()?.button;
+
+  /// The block a heading under the slot carries, if it is carried at all.
+  static CompactBlockKind? carriedOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<BlockMenuSlot>()?.carried;
+
+  @override
+  bool updateShouldNotify(BlockMenuSlot oldWidget) =>
+      button != oldWidget.button || carried != oldWidget.carried;
+}
+
+/// The look of a menu of the panel: the look of the agents' menu of
+/// sections, a line of small print to each item, on a desktop's scale.
+/// Material's own is a phone's — a line forty-eight points tall in a label's
+/// size — and the owner's word of 2026-10-19 was «выпадающее меню сейчас
+/// больше подходит для телефона, а не декстопа - слишком большое».
+MenuStyle panelMenuStyle(ThemeData theme) => MenuStyle(
+  backgroundColor: WidgetStatePropertyAll(
+    theme.colorScheme.surfaceContainerHighest,
+  ),
+  elevation: const WidgetStatePropertyAll(8),
+  shape: WidgetStatePropertyAll(
+    RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+  ),
+  padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(vertical: 4)),
+  visualDensity: VisualDensity.compact,
+);
+
+/// One item of a [panelMenuStyle] menu: twenty-four points tall, as an item
+/// of the menu of sections is, and taller only for a second line.
+ButtonStyle panelMenuItemStyle(ThemeData theme) => MenuItemButton.styleFrom(
+  minimumSize: const Size(140, 24),
+  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+  textStyle: theme.textTheme.bodySmall,
+  iconSize: 14,
+  visualDensity: VisualDensity.compact,
+  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+);
+
+/// How an item of a block's ⋯ lays out words longer than the room it has:
+/// on another line. Only in the block's card, as a menu takes no notice of
+/// it, and a menu is as wide as its widest item anyway; a card stands no
+/// wider than its side lets it. See [BlockHoverCard].
+const inCardOverflow = Axis.vertical;
+
+/// What the id of a block's card starts with, the card going the way a
+/// section's card goes: no section of the agents has an id like it.
+const blockCardPrefix = 'block:';
+
+/// The rule between the groups of a menu of the panel, brighter than
+/// Material's faint default by the owner's word of 2026-10-19: «разделительную
+/// полосу в меню почти не видно. надо сделать ярче». The colour is the card's
+/// line, [panelRule], by the word of that evening: «сделай её такой же, как
+/// в карточке».
+Widget panelMenuDivider(ThemeData theme) =>
+    Divider(height: 9, thickness: 1, color: panelRule(theme));
+
+/// The places a block standing in the tab [from] can go to — on the left
+/// with none — each with the words that send it there: the agents' panel,
+/// a null tab, and every tab that holds blocks, by name and in the order of
+/// the column, all but its own. The design of 2026-11-06, «Во вкладку
+/// To Do». The World holds no blocks and is never one.
+List<(PanelTab?, String)> otherPanels(PanelTab? from, AppLocalizations words) =>
+    [
+      if (from != null) (null, words.blockMenuToAgents),
+      for (final tab in PanelTab.values)
+        if (tab.holdsBlocks && tab != from)
+          (tab, words.blockMenuToTab(tabName(words, tab))),
+    ];
+
+/// The lengths of the list of processes, for the ⋯ of their block: a line
+/// that says what is chosen, and under it a switch of [processRowChoices],
+/// the one asked for now lit. «в меню процессов сделать один пункт
+/// "Показывать процессов:", а на следующей строке сделать переключатель:
+/// 5/7/10/15/20» (the owner, 2026-11-11); before, an item to each length,
+/// which five lengths would have made the longest part of the menu. Out of
+/// the heading since the owner's word of 2026-11-09, «в Процессах изменение
+/// размера вынеси в меню блока».
+///
+/// A press leaves the menu open: the switch lights the new length as the
+/// helper answers, and the owner sees it taken.
+List<Widget> processRowItems(
+  BuildContext context, {
+  required int rows,
+  required void Function(int rows) onRows,
+}) {
+  final words = AppLocalizations.of(context)!;
+  final theme = Theme.of(context);
+  final style = theme.textTheme.bodySmall;
+  // The words stand where an item's words do, eight in from the ink.
+  const inset = EdgeInsets.symmetric(horizontal: 8);
+  return [
+    Padding(
+      padding: inset.copyWith(top: 4, bottom: 2),
+      child: Text(words.compactProcessRowsLabel, style: style),
+    ),
+    Padding(
+      padding: inset.copyWith(top: 2, bottom: 4),
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: ToggleButtons(
+          key: const Key('process-rows-switch'),
+          isSelected: [for (final choice in processRowChoices) choice == rows],
+          // The length asked for now asks for nothing.
+          onPressed: (index) {
+            final choice = processRowChoices[index];
+            if (choice != rows) onRows(choice);
+          },
+          constraints: const BoxConstraints(minHeight: 22, minWidth: 30),
+          borderRadius: BorderRadius.circular(4),
+          color: theme.colorScheme.onSurface,
+          selectedColor: theme.colorScheme.onPrimaryContainer,
+          fillColor: theme.colorScheme.primaryContainer,
+          borderColor: theme.colorScheme.outline,
+          selectedBorderColor: theme.colorScheme.outline,
+          textStyle: style,
+          children: [
+            for (final choice in processRowChoices)
+              Text('$choice', key: Key('process-rows-$choice')),
+          ],
+        ),
+      ),
+    ),
+  ];
+}
+
+/// The ⋯ itself: what the block gives of its own ([extra]); and under them
+/// to the agents' panel and to each other tab, the block's own items first
+/// by the owner's word of 2026-11-09, «в меню блоков пункты перемещения
+/// вниз, а контекстные пункты наверх»; last, the block's colours
+/// ([blockColourItems]). Up and down left it on the
+/// owner's word of 2026-11-02, «убери в панели у блоков „Выше“ и „Ниже“»:
+/// the mouse carries a block up and down. «Скрыть» left it on his word of
+/// 2026-11-06 23:29: a block not wanted goes to a tab seldom opened.
+class BlockMenuButton extends StatelessWidget {
+  const BlockMenuButton({
+    super.key,
+    required this.kind,
+    required this.window,
+    this.extra,
+    this.onOpen,
+  });
+
+  final CompactBlockKind kind;
+  final WindowController window;
+
+  /// The block's own items, over a rule before the rest.
+  final List<Widget>? extra;
+
+  /// Told as the menu opens, before it is drawn: what an item offers may
+  /// read the disk, and is asked then rather than in a build.
+  final VoidCallback? onOpen;
+
+  /// What the ⋯ offers, in order: the menu's items, and the items of the
+  /// card a block that folds shows in its place — see [BlockHoverCard].
+  List<Widget> items(BuildContext context) {
+    final words = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final item = panelMenuItemStyle(theme);
+    return [
+      if (extra case final extra? when extra.isNotEmpty) ...[
+        ...extra,
+        panelMenuDivider(theme),
+      ],
+      for (final (tab, says) in otherPanels(window.layout.tabOf(kind), words))
+        MenuItemButton(
+          key: Key('block-menu-${kind.name}-to-${_target(tab)}'),
+          style: item,
+          overflowAxis: inCardOverflow,
+          onPressed: () {
+            if (tab == null) return window.carryBlockToLeft(kind);
+            window.sendBlockToTab(kind, tab);
+          },
+          child: Text(says),
+        ),
+      if (blockColourItems(context, kind) case final colours
+          when colours.isNotEmpty) ...[
+        panelMenuDivider(theme),
+        ...colours,
+      ],
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final words = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    return MenuAnchor(
+      style: panelMenuStyle(theme),
+      menuChildren: items(context),
+      builder: (context, menu, _) => BlockAction.sign(
+        key: Key('block-menu-${kind.name}'),
+        sign: const AgentMark(AgentSign.more, size: 12),
+        tooltip: words.blockMenuTooltip,
+        onPressed: () {
+          if (menu.isOpen) return menu.close();
+          onOpen?.call();
+          menu.open();
+        },
+      ),
+    );
+  }
+}
+
+/// What the heading of a block that folds shows beside the side while the
+/// pointer is on it: the block's name, and under it what its ⋯ offered —
+/// the block's own items and the places it can go to. In place of the ⋯, by
+/// the owner's word of 2026-11-09: «меню появляется при наведении как
+/// карточка в других местах». On the ground of a grey section, as the block
+/// stands on one.
+class BlockHoverCard extends StatelessWidget {
+  const BlockHoverCard({
+    super.key,
+    required this.title,
+    required this.items,
+    this.tint,
+    this.ground,
+  });
+
+  /// The block's name, which its heading may cut.
+  final String title;
+
+  /// What the ⋯ offered, as [BlockMenuButton.items] lists it.
+  final List<Widget> items;
+
+  /// The grey of the block's section, and its ground: see [cardTheme].
+  final Color? tint;
+  final Color? ground;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = cardTheme(Theme.of(context), tint);
+    // An item's words stand eight in from its ink, and the name over them
+    // stands where they do.
+    const itemInset = 8.0;
+    return Theme(
+      data: theme,
+      child: HoverCardSurface(
+        ground: ground,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: itemInset),
+            child: Text(
+              title,
+              style: theme.textTheme.titleSmall,
+              maxLines: pathLines,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          if (items.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            // As wide as the widest item, each item's ink as wide as the
+            // rest: a column of buttons each its own width reads as a
+            // ragged edge.
+            IntrinsicWidth(
+              child: Column(
+                key: const ValueKey('block-card-items'),
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: items,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}

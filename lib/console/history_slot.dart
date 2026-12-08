@@ -1,0 +1,154 @@
+import 'dart:math' as math;
+
+import 'package:flutter/widgets.dart';
+
+import '../markdown/md_grid_view.dart' show MdGridChosen;
+import 'console_font.dart';
+import 'console_metrics.dart' show consoleCell;
+import 'conversation_view.dart' show ConversationShow;
+import 'session_words.dart' show HeldTasks;
+
+/// History, handed down from the window's centre to the frame round the
+/// agent, which lays it over the whole agent while its tab is shown
+/// ([full]), the summary its header: «беседу сделать отдельной вкладкой
+/// наравне с Консолью» (the owner's task 74, 2026-12-03). Round the frame
+/// with its tab not shown too: the summary is History's then, and stands
+/// nowhere. It stood under the console as a drawer as well, between the
+/// summary and the bottom terminal's strip, its height taken from the
+/// agent, from «перемести историю вниз между сводкой и терминалом» (the
+/// owner, 2026-11-26) until «убери Беседу из Консоли» (2026-12-04).
+final class HistorySlot extends InheritedWidget {
+  const HistorySlot({
+    super.key,
+    this.full = false,
+    this.chosen,
+    this.rule,
+    this.show,
+    this.prompt,
+    this.held,
+    this.page,
+    required this.ground,
+    required this.filters,
+    required super.child,
+  });
+
+  /// How many lines of the console's type the agent keeps at the least
+  /// under what stands under it ([roomOf]).
+  static const consoleLeast = 3;
+
+  /// Whether its tab is shown: History over the whole agent, its console
+  /// unseen under it: «нужна возможность быстрого открытия истории на всю
+  /// высоту - т.е. закрывая консоль полностью» (the owner, 2026-11-27).
+  final bool full;
+
+  /// What its page has chosen, for the console under it to copy with
+  /// Command-C and to let go as it chooses its own: the page takes no keys
+  /// ([MdGridView.chosen]).
+  final MdGridChosen? chosen;
+
+  /// The line between the summary and History's page under it: «добавь
+  /// разделительную линию между историей и сводкой» (the owner,
+  /// 2026-11-27). None, none drawn.
+  final Color? rule;
+
+  /// Shows on its page the entry the summary names: the summary's «ответов:
+  /// 3», its task or a prompt pressed. «при нажатии на ответы переместить
+  /// на первый ответ» (the owner, 2026-11-28), «в сводке беседы Задачу
+  /// и Промпты сделай ссылками» (2026-11-29).
+  final ValueChanged<ConversationShow>? show;
+
+  /// Its own prompt, at its foot under its page ([ConversationPrompt]):
+  /// «беседе нужно собственное поле для ввода промпта прям из Беседы» (the
+  /// owner's task 74, 2026-12-03).
+  final Widget? prompt;
+
+  /// The tracker's tasks the session holds, which its summary, History's
+  /// header, names first ([SessionWordsField.held]); none, none named.
+  final HeldTasks? held;
+
+  /// Its page while its tab is shown; none else.
+  final Widget? page;
+
+  /// Its page's ground: what the terminal's strip under the page stands on
+  /// while it is shown.
+  final Color ground;
+
+  /// The filters of the page shown, on the ground given, its header's;
+  /// none while its tab is not shown. They stand in a row of their own at
+  /// the foot of its header, on
+  /// its [rule]: «вкладки Фильтров перенеси в шапку отдельной строкой» (the
+  /// owner's task 74, 2026-12-04); on the terminal's strip at its left end
+  /// till then, «фильтры пусть появляются внизу на линии терминала слева
+  /// от края» (2026-11-26).
+  final Widget? Function({required Color ground}) filters;
+
+  static HistorySlot? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<HistorySlot>();
+
+  /// How high what stands under the agent may be in [height], the agent's
+  /// part of the frame: all but [consoleLeast] lines of it.
+  static double roomOf(BuildContext context, double height) {
+    final line = consoleCell(style: ConsoleFont.of(context)).height;
+    return math.max(0.0, height - consoleLeast * line);
+  }
+
+  @override
+  bool updateShouldNotify(HistorySlot old) => true;
+}
+
+/// [child] with History laid over it while its tab is shown, where no
+/// bottom terminal stands: an agent with no job yet. With no [HistorySlot]
+/// over it, the child alone.
+final class HistoryUnder extends StatelessWidget {
+  const HistoryUnder({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final slot = HistorySlot.maybeOf(context);
+    if (slot == null) return child;
+    final page = slot.page;
+    // In a stack always: the child keeps its place as the tab comes and
+    // goes.
+    return Stack(
+      children: [
+        Column(children: [Expanded(child: child)]),
+        if (slot.full && page != null)
+          Positioned.fill(
+            child: HistoryOver(
+              ground: slot.ground,
+              child: Column(
+                children: [
+                  Expanded(child: page),
+                  ?slot.prompt,
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// History over the whole agent ([HistorySlot.full]), on its [ground]: it
+/// takes every press, none goes through to the console it hides. No line
+/// along its top: the line under the tabs over it wears History's colour
+/// while its tab is shown (`FileTabsBar.line`), «разделительную полосу
+/// цвета вкладки верни» (the owner's task 115, 2026-12-05), after a morning
+/// with none. One stood here from «а раскрытой беседе показывай верхнюю
+/// разделительную полосу. сейчас её не видно» (2026-11-28) till «у Беседы
+/// убери верхнюю разделительную линию» (2026-12-04).
+final class HistoryOver extends StatelessWidget {
+  const HistoryOver({super.key, required this.ground, required this.child});
+
+  final Color ground;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    key: const ValueKey('history-over'),
+    behavior: HitTestBehavior.opaque,
+    child: ColoredBox(color: ground, child: child),
+  );
+}

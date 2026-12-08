@@ -1,0 +1,6 @@
+# The desk does not take the owner's word in the epic's feed for passing its task's gate.
+# Backlog, the stages model's seven rules.
+in: PassesOnWord
+property: RightCallsGoThrough
+-     /\ spoke[i] \/ (i = T /\ spokeEpic)
++     /\ spoke[i]

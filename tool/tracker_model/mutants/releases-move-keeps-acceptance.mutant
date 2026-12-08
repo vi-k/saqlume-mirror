@@ -1,0 +1,5 @@
+# A move into an accepted release or out of it keeps the acceptance, as BugMoveKeepsAcceptance does.
+in: Move
+property: MoveWithdrawsAcceptance
+-                            IF x \in {from, r} /\ Open(x) THEN "none" ELSE accepted[x]]
++                            accepted[x]]

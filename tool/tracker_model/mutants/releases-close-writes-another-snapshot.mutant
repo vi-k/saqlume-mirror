@@ -1,0 +1,5 @@
+# The closing writes a composition other than the accepted one (task review of the release model, round 1).
+in: Close
+property: ClosedReleaseIsFrozen
+-     /\ snapshot' = [snapshot EXCEPT ![r] = composition[r]]
++     /\ snapshot' = [snapshot EXCEPT ![r] = {}]

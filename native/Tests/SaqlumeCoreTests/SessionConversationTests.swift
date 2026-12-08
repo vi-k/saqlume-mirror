@@ -1,0 +1,443 @@
+import Foundation
+import XCTest
+@testable import SaqlumeCore
+
+/// A session's own conversation: the owner's messages and the agent's answers
+/// one after another, kept by conversation, on disk while the owner keeps
+/// them so. «сделать свою собственную историю переписки … по умолчанию
+/// только в памяти, но можно включить сохранение, пока жива сессия. /clear
+/// очищает» (the owner, 2026-11-12).
+final class SessionConversationTests: XCTestCase {
+    private static let now = Date(timeIntervalSince1970: 2_000_000_000)
+
+    private func folder() -> URL {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("conversations-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        return folder
+    }
+
+    private func files(in folder: URL) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
+            .filter { !$0.hasPrefix(".") }
+            .sorted()
+    }
+
+    func testTheOwnersMessagesAndTheAnswersStandInTurn() throws {
+        let book = SessionConversationBook(folder: nil, saving: false)
+        book.add(.prompt, text: "почини панель", vendor: .claude, sessionID: "AAA", at: Self.now)
+        book.add(.answer, text: "Починил.\n\n- ряд", vendor: .claude, sessionID: "AAA", at: Self.now + 60)
+        book.add(.prompt, text: "влей", vendor: .claude, sessionID: "aaa", at: Self.now + 120)
+        book.add(.prompt, text: "чужое", vendor: .claude, sessionID: "BBB", at: Self.now)
+
+        let found = try XCTUnwrap(book.conversation(vendor: .claude, ids: [nil, "AAA"]))
+        XCTAssertEqual(found.key, "claude:aaa")
+        XCTAssertEqual(found.entries, [
+            ConversationEntry(kind: .prompt, text: "почини панель", at: Self.now),
+            ConversationEntry(kind: .answer, text: "Починил.\n\n- ряд", at: Self.now + 60),
+            ConversationEntry(kind: .prompt, text: "влей", at: Self.now + 120),
+        ])
+        XCTAssertEqual(book.entries(key: "claude:aaa"), found.entries)
+        XCTAssertNil(book.conversation(vendor: .codex, ids: ["AAA"]), "another vendor's")
+        XCTAssertEqual(book.entries(key: "claude:nobody"), [])
+    }
+
+    /// The message the helper makes of a picker answer keeps the marks of its
+    /// questions on the way to History, which inks them: «в истории и сводке
+    /// в строке после пикера сделай вопрос со стрелкой другим цветом» (the
+    /// owner, 2026-11-13). The book is the seam the window reads, and the
+    /// first cut lost them here. What the agent says keeps no such mark.
+    func testAPickerAnswerKeepsTheMarksOfItsQuestions() throws {
+        let book = SessionConversationBook(folder: nil, saving: false)
+        let picked = "\u{1C}Фрукт →\u{1D} Яблоко; \u{1C}Цвет →\u{1D} Зелёный"
+        book.add(.prompt, text: picked, vendor: .claude, sessionID: "AAA", at: Self.now)
+        book.add(.answer, text: "\u{1C}Фрукт →\u{1D} ок", vendor: .claude, sessionID: "AAA", at: Self.now + 60)
+        book.addUnlessSaid(.task, text: "\u{1C}Задача\u{1D}", vendor: .claude, sessionID: "AAA", at: Self.now + 60)
+
+        let found = try XCTUnwrap(book.conversation(vendor: .claude, ids: ["AAA"]))
+        XCTAssertEqual(found.entries.map(\.text), [picked, "Фрукт → ок", "Задача"])
+    }
+
+    /// `/clear` ends the conversation: its `SessionEnd`.
+    func testAnEndedConversationGoesFromMemoryAndDisk() {
+        let folder = folder()
+        let book = SessionConversationBook(folder: folder, saving: true)
+        book.add(.prompt, text: "привет", vendor: .claude, sessionID: "AAA", at: Self.now)
+        book.add(.prompt, text: "другая", vendor: .codex, sessionID: "t-1", at: Self.now)
+        XCTAssertEqual(files(in: folder), ["claude-aaa.jsonl", "codex-t-1.jsonl"])
+
+        book.drop(vendor: .claude, sessionID: "AAA")
+        XCTAssertNil(book.conversation(vendor: .claude, ids: ["AAA"]))
+        XCTAssertEqual(files(in: folder), ["codex-t-1.jsonl"])
+    }
+
+    func testAKeptConversationIsReadAgainAndAForgottenOneGoes() throws {
+        let folder = folder()
+        let book = SessionConversationBook(folder: folder, saving: true)
+        book.add(.prompt, text: "свежая", vendor: .claude, sessionID: "AAA", at: Self.now)
+        book.add(.answer, text: "ответ", vendor: .claude, sessionID: "AAA", at: Self.now + 1)
+        book.add(.prompt, text: "старая", vendor: .claude, sessionID: "OLD", at: Self.now - 4 * 24 * 3600)
+        let mode = try FileManager.default
+            .attributesOfItem(atPath: folder.appendingPathComponent("claude-aaa.jsonl").path)[.posixPermissions] as? Int
+        XCTAssertEqual(mode, 0o600)
+
+        let again = SessionConversationBook(folder: folder, saving: true, now: Self.now)
+        XCTAssertEqual(again.conversation(vendor: .claude, ids: ["AAA"])?.entries.map(\.text), ["свежая", "ответ"])
+        XCTAssertNil(again.conversation(vendor: .claude, ids: ["OLD"]))
+        XCTAssertEqual(files(in: folder), ["claude-aaa.jsonl"], "the forgotten one's file goes")
+    }
+
+    /// An agent that leaves keeps its conversation, which it may take up
+    /// again; one nobody adds to goes when another is added to.
+    func testAConversationNobodyAddsToGoesWhenAnotherIsAddedTo() {
+        let folder = folder()
+        let book = SessionConversationBook(folder: folder, saving: true)
+        book.add(.prompt, text: "старая", vendor: .claude, sessionID: "OLD", at: Self.now)
+        book.add(.prompt, text: "свежая", vendor: .claude, sessionID: "AAA", at: Self.now + 60)
+        let almost = Self.now + SessionConversationBook.keptFor - 1
+        book.add(.answer, text: "ответ", vendor: .claude, sessionID: "AAA", at: almost)
+        XCTAssertNotNil(book.conversation(vendor: .claude, ids: ["OLD"]), "not yet")
+
+        book.add(.answer, text: "ещё", vendor: .claude, sessionID: "AAA", at: almost + 1)
+        XCTAssertNil(book.conversation(vendor: .claude, ids: ["OLD"]))
+        XCTAssertEqual(book.conversation(vendor: .claude, ids: ["AAA"])?.entries.count, 3)
+        XCTAssertEqual(files(in: folder), ["claude-aaa.jsonl"])
+    }
+
+    /// «по умолчанию только в памяти, но можно включить сохранение».
+    func testUnkeptConversationsLeaveNoFileAndKeepingThemWritesThemAll() {
+        let folder = folder()
+        let book = SessionConversationBook(folder: folder, saving: false)
+        book.add(.prompt, text: "привет", vendor: .claude, sessionID: "AAA", at: Self.now)
+        XCTAssertEqual(files(in: folder), [])
+        XCTAssertNil(
+            SessionConversationBook(folder: folder, saving: true).conversation(vendor: .claude, ids: ["AAA"])
+        )
+
+        book.setSaving(true)
+        XCTAssertEqual(files(in: folder), ["claude-aaa.jsonl"])
+
+        book.setSaving(false)
+        XCTAssertEqual(files(in: folder), [], "let go, the files go")
+        XCTAssertEqual(book.conversation(vendor: .claude, ids: ["AAA"])?.entries.count, 1, "memory keeps it")
+
+        let unkept = SessionConversationBook(folder: folder, saving: true)
+        book.setSaving(true)
+        XCTAssertNil(unkept.conversation(vendor: .claude, ids: ["AAA"]), "read once, when made")
+    }
+
+    func testAnEntryIsCutAndTheOldestGoPastTheMost() throws {
+        let book = SessionConversationBook(folder: nil, saving: false)
+        book.add(
+            .prompt, text: String(repeating: "я", count: 20_001) + "\u{1B}", vendor: .claude, sessionID: "A",
+            at: Self.now
+        )
+        let first = try XCTUnwrap(book.conversation(vendor: .claude, ids: ["A"])?.entries.first)
+        XCTAssertEqual(first.text.count, 20_000)
+        XCTAssertTrue(first.text.hasSuffix("…"))
+
+        for index in 0 ..< SessionConversationBook.mostEntries {
+            book.add(.answer, text: "\(index)", vendor: .claude, sessionID: "A", at: Self.now)
+        }
+        let entries = try XCTUnwrap(book.conversation(vendor: .claude, ids: ["A"])?.entries)
+        XCTAssertEqual(entries.count, SessionConversationBook.mostEntries)
+        XCTAssertEqual(entries.first?.text, "0")
+        XCTAssertEqual(entries.last?.text, "\(SessionConversationBook.mostEntries - 1)")
+        // Kept at its most, as long after one more: the mark changes all the
+        // same, or the window reads nothing new in it.
+        let full = book.mark(vendor: .claude, ids: ["A"])
+        XCTAssertEqual(full?.length, SessionConversationBook.mostEntries)
+        XCTAssertEqual(full?.dropped, 1)
+        book.add(.answer, text: "ещё", vendor: .claude, sessionID: "A", at: Self.now)
+        let after = book.mark(vendor: .claude, ids: ["A"])
+        XCTAssertEqual(after?.length, SessionConversationBook.mostEntries)
+        XCTAssertNotEqual(after, full)
+        // A conversation under the most has none gone.
+        book.add(.answer, text: "раз", vendor: .claude, sessionID: "B", at: Self.now)
+        XCTAssertNil(book.mark(vendor: .claude, ids: ["B"])?.dropped)
+    }
+
+    /// «не слишком ли маленькое ограничение в 1000?» (the owner,
+    /// 2026-11-26): a message is one more line at the end of its file, the
+    /// file written whole only once the lines past the most are many; read
+    /// again, the conversation is the same, its count of the gone with it.
+    func testAMessageIsOneMoreLineAndTheFileIsWrittenWholeOnlyAtTimes() throws {
+        let folder = folder()
+        let book = SessionConversationBook(folder: folder, saving: true)
+        let url = folder.appendingPathComponent("claude-aaa.jsonl")
+        func lines() throws -> [String] {
+            try String(contentsOf: url, encoding: .utf8).split(separator: "\n").map(String.init)
+        }
+        book.add(.prompt, text: "первая", vendor: .claude, sessionID: "AAA", at: Self.now)
+        book.add(.answer, text: "вторая\nв две строки", vendor: .claude, sessionID: "AAA", at: Self.now + 1)
+        let two = try lines()
+        XCTAssertEqual(two.count, 3, "its head and a line a message")
+        XCTAssertTrue(two[0].contains("\"version\":2"))
+        XCTAssertTrue(two[2].contains("вторая\\nв две строки"))
+
+        let most = SessionConversationBook.mostEntries
+        for index in 0 ..< most {
+            book.add(.answer, text: "\(index)", vendor: .claude, sessionID: "AAA", at: Self.now + 2)
+        }
+        // Past the most by two: the lines of the two gone are still there.
+        XCTAssertEqual(try lines().count, 1 + most + 2)
+        let again = SessionConversationBook(folder: folder, saving: true, now: Self.now)
+        XCTAssertEqual(again.entries(key: "claude:aaa"), book.entries(key: "claude:aaa"))
+        XCTAssertEqual(again.mark(vendor: .claude, ids: ["AAA"]), book.mark(vendor: .claude, ids: ["AAA"]))
+        XCTAssertEqual(again.mark(vendor: .claude, ids: ["AAA"])?.dropped, 2)
+        XCTAssertEqual(try lines().count, 1 + most, "read again, written whole")
+
+        for index in 0 ..< SessionConversationBook.compactPast {
+            again.add(.answer, text: "ещё \(index)", vendor: .claude, sessionID: "AAA", at: Self.now + 3)
+        }
+        XCTAssertEqual(try lines().count, 1 + most + SessionConversationBook.compactPast)
+        again.add(.answer, text: "последняя", vendor: .claude, sessionID: "AAA", at: Self.now + 4)
+        XCTAssertEqual(try lines().count, 1 + most, "past the lines it may carry, written whole")
+        let third = SessionConversationBook(folder: folder, saving: true, now: Self.now)
+        XCTAssertEqual(third.entries(key: "claude:aaa"), again.entries(key: "claude:aaa"))
+        XCTAssertEqual(third.mark(vendor: .claude, ids: ["AAA"])?.dropped, 2 + SessionConversationBook.compactPast + 1)
+    }
+
+    /// A helper that stopped while writing a line leaves it cut short: the
+    /// rest is read, and the file written again whole.
+    func testALineCutShortIsLeftOut() throws {
+        let folder = folder()
+        let book = SessionConversationBook(folder: folder, saving: true)
+        book.add(.prompt, text: "раз", vendor: .claude, sessionID: "AAA", at: Self.now)
+        book.add(.answer, text: "два", vendor: .claude, sessionID: "AAA", at: Self.now + 1)
+        let url = folder.appendingPathComponent("claude-aaa.jsonl")
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data("{\"at\":\"2033-05-18T03:3".utf8))
+        try handle.close()
+
+        let again = SessionConversationBook(folder: folder, saving: true, now: Self.now)
+        XCTAssertEqual(again.entries(key: "claude:aaa").map(\.text), ["раз", "два"])
+        again.add(.prompt, text: "три", vendor: .claude, sessionID: "AAA", at: Self.now + 2)
+        let third = SessionConversationBook(folder: folder, saving: true, now: Self.now)
+        XCTAssertEqual(third.entries(key: "claude:aaa").map(\.text), ["раз", "два", "три"])
+    }
+
+    /// A file of the first form, one document of every message, is read and
+    /// written again in lines.
+    func testAFileOfTheFirstFormIsWrittenAgainInLines() throws {
+        let folder = folder()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let first = """
+        {"entries":[{"at":"2033-05-18T03:33:20Z","kind":"prompt","text":"старая"}],"key":"claude:aaa","version":1}
+        """
+        try Data(first.utf8).write(to: folder.appendingPathComponent("claude-aaa.json"))
+
+        let book = SessionConversationBook(folder: folder, saving: true, now: Self.now)
+        XCTAssertEqual(book.entries(key: "claude:aaa").map(\.text), ["старая"])
+        XCTAssertEqual(files(in: folder), ["claude-aaa.jsonl"])
+        book.add(.answer, text: "новая", vendor: .claude, sessionID: "AAA", at: Self.now)
+        let again = SessionConversationBook(folder: folder, saving: true, now: Self.now)
+        XCTAssertEqual(again.entries(key: "claude:aaa").map(\.text), ["старая", "новая"])
+    }
+
+    /// The window reads what it has not: the entries from where it stopped,
+    /// counted over the whole conversation, while it is the same one.
+    func testTheWindowReadsTheEntriesFromWhereItStopped() throws {
+        let book = SessionConversationBook(folder: nil, saving: false)
+        XCTAssertNil(book.slice(key: "claude:a"))
+        book.add(.prompt, text: "0", vendor: .claude, sessionID: "A", at: Self.now)
+        book.add(.answer, text: "1", vendor: .claude, sessionID: "A", at: Self.now)
+        let whole = try XCTUnwrap(book.slice(key: "claude:a"))
+        XCTAssertEqual(whole.from, 0)
+        XCTAssertEqual(whole.dropped, 0)
+        XCTAssertEqual(whole.entries.map(\.text), ["0", "1"])
+
+        book.add(.prompt, text: "2", vendor: .claude, sessionID: "A", at: Self.now)
+        let more = try XCTUnwrap(book.slice(key: "claude:a", since: 2, run: whole.run))
+        XCTAssertEqual(more.run, whole.run)
+        XCTAssertEqual(more.from, 2)
+        XCTAssertEqual(more.entries.map(\.text), ["2"])
+        XCTAssertEqual(book.slice(key: "claude:a", since: 3, run: whole.run)?.entries, [])
+        XCTAssertEqual(book.slice(key: "claude:a", since: 2, run: "another")?.from, 0, "another run: the whole")
+        XCTAssertEqual(book.slice(key: "claude:a", since: 9, run: whole.run)?.from, 0, "past its end: the whole")
+
+        // Past the most, the gone counted in: the window behind them reads
+        // the whole of what is kept.
+        for index in 3 ..< SessionConversationBook.mostEntries + 5 {
+            book.add(.answer, text: "\(index)", vendor: .claude, sessionID: "A", at: Self.now)
+        }
+        let late = try XCTUnwrap(book.slice(key: "claude:a", since: 2, run: whole.run))
+        XCTAssertEqual(late.dropped, 5)
+        XCTAssertEqual(late.from, 5)
+        XCTAssertEqual(late.entries.first?.text, "5")
+        let tail = try XCTUnwrap(
+            book.slice(key: "claude:a", since: SessionConversationBook.mostEntries + 3, run: whole.run)
+        )
+        XCTAssertEqual(tail.entries.map(\.text), ["\(SessionConversationBook.mostEntries + 3)",
+                                                 "\(SessionConversationBook.mostEntries + 4)"])
+
+        // Ended and begun again under the same id: another run.
+        book.drop(vendor: .claude, sessionID: "A")
+        book.add(.prompt, text: "снова", vendor: .claude, sessionID: "A", at: Self.now)
+        let begun = try XCTUnwrap(book.slice(key: "claude:a", since: 0, run: whole.run))
+        XCTAssertNotEqual(begun.run, whole.run)
+        XCTAssertEqual(begun.entries.map(\.text), ["снова"])
+    }
+
+    /// A conversation larger than a page is answered a page at a time, each
+    /// saying whether more follows: answered whole, a long one went past the
+    /// line the window reads (1 MiB) and History stood empty (2026-11-26).
+    func testALongConversationIsReadAPageAtATime() throws {
+        let book = SessionConversationBook(folder: nil, saving: false)
+        let text = String(repeating: "я", count: 10_000)
+        for _ in 0 ..< 40 {
+            book.add(.answer, text: text, vendor: .claude, sessionID: "A", at: Self.now)
+        }
+        var since: Int?
+        var run: String?
+        var read: [ConversationEntry] = []
+        var pages = 0
+        while true {
+            let page = try XCTUnwrap(book.slice(key: "claude:a", since: since, run: run))
+            pages += 1
+            XCTAssertEqual(page.from, read.count)
+            XCTAssertFalse(page.entries.isEmpty)
+            let bytes = page.entries.reduce(0) { $0 + $1.text.utf8.count }
+            XCTAssertLessThanOrEqual(bytes, SessionConversationBook.pageBytes)
+            read += page.entries
+            (since, run) = (page.from + page.entries.count, page.run)
+            guard page.more else { break }
+        }
+        XCTAssertGreaterThan(pages, 1)
+        XCTAssertEqual(read.count, 40)
+
+        // An entry larger than the page still comes, alone on its page.
+        let small = SessionConversationBook(folder: nil, saving: false)
+        small.add(.answer, text: text, vendor: .claude, sessionID: "A", at: Self.now)
+        small.add(.answer, text: "ещё", vendor: .claude, sessionID: "A", at: Self.now)
+        let first = try XCTUnwrap(small.slice(key: "claude:a", pageBytes: 100))
+        XCTAssertEqual(first.entries.count, 1)
+        XCTAssertTrue(first.more)
+        let second = try XCTUnwrap(small.slice(key: "claude:a", since: 1, run: first.run, pageBytes: 100))
+        XCTAssertEqual(second.entries.map(\.text), ["ещё"])
+        XCTAssertFalse(second.more)
+    }
+
+    func testEmptyWordsAreNotAnEntry() {
+        let book = SessionConversationBook(folder: nil, saving: false)
+        book.add(.answer, text: " \n\n ", vendor: .claude, sessionID: "A", at: Self.now)
+        XCTAssertNil(book.conversation(vendor: .claude, ids: ["A"]))
+    }
+
+    /// The session's own word of its work, «Задача» and «Сейчас» (the owner,
+    /// 2026-11-12): a line goes in when it says something else than the last
+    /// one of its kind, a prompt between them or not.
+    func testASummaryLineGoesInOnlyWhenItSaysSomethingNew() throws {
+        let book = SessionConversationBook(folder: nil, saving: false)
+        func say(_ kind: ConversationEntryKind, _ text: String, _ minute: Double) {
+            book.addUnlessSaid(kind, text: text, vendor: .claude, sessionID: "A", at: Self.now + minute * 60)
+        }
+        say(.task, "Чиню панель", 0)
+        say(.now, "читаю тесты", 1)
+        say(.task, "Чиню панель", 2)
+        book.add(.prompt, text: "дальше", vendor: .claude, sessionID: "A", at: Self.now + 180)
+        say(.now, "читаю тесты", 4)
+        say(.now, "пишу код", 5)
+        say(.task, "Чиню окно", 6)
+
+        let found = try XCTUnwrap(book.conversation(vendor: .claude, ids: ["A"]))
+        XCTAssertEqual(found.entries, [
+            ConversationEntry(kind: .task, text: "Чиню панель", at: Self.now),
+            ConversationEntry(kind: .now, text: "читаю тесты", at: Self.now + 60),
+            ConversationEntry(kind: .prompt, text: "дальше", at: Self.now + 180),
+            ConversationEntry(kind: .now, text: "пишу код", at: Self.now + 300),
+            ConversationEntry(kind: .task, text: "Чиню окно", at: Self.now + 360),
+        ])
+    }
+
+    // MARK: Taken from the agent's own record
+
+    /// A source whose entries are read only when asked, and counted.
+    private final class Source: @unchecked Sendable {
+        let lock = NSLock()
+        var reads = 0
+        var stamp = ConversationSource.Stamp(modified: 1, size: 10)
+        var entries: [ConversationEntry]
+
+        init(_ entries: [ConversationEntry]) { self.entries = entries }
+
+        var source: ConversationSource {
+            let entries = lock.withLock { self.entries }
+            return ConversationSource(stamp: lock.withLock { stamp }, read: { [self] in
+                lock.withLock { reads += 1 }
+                return entries
+            })
+        }
+    }
+
+    private static let old = [
+        ConversationEntry(kind: .prompt, text: "почини панель", at: now - 30 * 24 * 3600),
+        ConversationEntry(kind: .answer, text: "Починил.", at: now - 30 * 24 * 3600 + 60),
+    ]
+
+    /// A sleeping job's conversation the book forgot is taken from Claude
+    /// Code's transcript and shown as the book's own: «да, бери старые из
+    /// журнала claude code» (the owner, 2026-11-29). Read again only when
+    /// the transcript changed.
+    func testAConversationTheBookHasNoneOfIsTakenFromItsRecord() throws {
+        let folder = folder()
+        let book = SessionConversationBook(folder: folder, saving: true, now: Self.now)
+        let source = Source(Self.old)
+
+        book.borrow(vendor: .claude, sessionID: "AAA") { source.source }
+        book.borrow(vendor: .claude, sessionID: "AAA") { source.source }
+
+        XCTAssertEqual(source.reads, 1, "the same transcript is read once")
+        XCTAssertEqual(book.mark(vendor: .claude, ids: ["aaa"]), ConversationMark(key: "claude:aaa", length: 2))
+        XCTAssertEqual(book.entries(key: "claude:aaa"), Self.old)
+        XCTAssertEqual(book.slice(key: "claude:aaa")?.entries, Self.old)
+        XCTAssertEqual(files(in: folder), [], "not saved: it is the transcript's")
+
+        source.lock.withLock { source.stamp = ConversationSource.Stamp(modified: 2, size: 20) }
+        source.lock.withLock { source.entries.append(ConversationEntry(kind: .prompt, text: "ещё", at: Self.now)) }
+        book.borrow(vendor: .claude, sessionID: "AAA") { source.source }
+        XCTAssertEqual(source.reads, 2, "a changed transcript is read again")
+        XCTAssertEqual(book.mark(vendor: .claude, ids: ["aaa"])?.length, 3)
+    }
+
+    /// The first message of the woken job goes on with the conversation
+    /// taken, in the same run: the window keeps what it read and asks only
+    /// for the new entry. Saved from then on, and kept as any other.
+    func testAMessageGoesOnWithTheConversationTaken() throws {
+        let folder = folder()
+        let book = SessionConversationBook(folder: folder, saving: true, now: Self.now)
+        let source = Source(Self.old)
+        book.borrow(vendor: .claude, sessionID: "AAA") { source.source }
+        let run = try XCTUnwrap(book.slice(key: "claude:aaa")?.run)
+
+        book.add(.prompt, text: "продолжай", vendor: .claude, sessionID: "AAA", at: Self.now)
+
+        let slice = try XCTUnwrap(book.slice(key: "claude:aaa", since: 2, run: run))
+        XCTAssertEqual(slice.run, run)
+        XCTAssertEqual(slice.from, 2)
+        XCTAssertEqual(slice.entries.map(\.text), ["продолжай"])
+        XCTAssertEqual(files(in: folder), ["claude-aaa.jsonl"])
+        let again = SessionConversationBook(folder: folder, saving: true, now: Self.now)
+        XCTAssertEqual(again.entries(key: "claude:aaa").map(\.text), ["почини панель", "Починил.", "продолжай"])
+
+        book.borrow(vendor: .claude, sessionID: "AAA") { XCTFail("the book has its own"); return nil }
+    }
+
+    /// A transcript with nothing said in it, or gone, gives no
+    /// conversation; `/clear` drops a taken one as it drops the book's own.
+    func testANoRecordOrAnEmptyOneGivesNoConversation() {
+        let book = SessionConversationBook(folder: nil, saving: false)
+        let source = Source(Self.old)
+        book.borrow(vendor: .claude, sessionID: "AAA") { source.source }
+        book.borrow(vendor: .claude, sessionID: "AAA") { nil }
+        XCTAssertNil(book.mark(vendor: .claude, ids: ["AAA"]), "the transcript is gone")
+
+        book.borrow(vendor: .claude, sessionID: "BBB") { Source([]).source }
+        XCTAssertNil(book.mark(vendor: .claude, ids: ["BBB"]), "nothing said")
+
+        book.borrow(vendor: .claude, sessionID: "CCC") { source.source }
+        book.drop(vendor: .claude, sessionID: "CCC")
+        XCTAssertNil(book.mark(vendor: .claude, ids: ["CCC"]))
+    }
+}

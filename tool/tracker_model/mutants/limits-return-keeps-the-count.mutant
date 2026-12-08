@@ -1,0 +1,6 @@
+# The owner's Return keeps the rounds counted. Task 72.
+in: Return
+property: ReturnResets
+without: RoundsWithinLimit
+-        THEN /\ rounds' = IF k = Limited THEN 1 ELSE 0
++        THEN /\ rounds' = rounds

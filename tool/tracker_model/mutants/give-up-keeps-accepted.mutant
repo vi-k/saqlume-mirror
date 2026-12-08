@@ -1,0 +1,6 @@
+# Set_task open keeps the owner's acceptance: the next holder passes the gate on it. Backlog,
+# the stages model's seven rules.
+in: GiveUp
+property: GateHeld
+-     /\ accepted' = [accepted EXCEPT ![t] = "none"]
++     /\ UNCHANGED accepted

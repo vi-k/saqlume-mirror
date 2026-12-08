@@ -1,0 +1,23 @@
+{
+  "comment": "Every rule the helper evaluates, in the order it evaluates them. The Swift side holds DefaultRules to this list; the panel side holds its own prose to it. A rule added on one side and forgotten on the other fails here rather than reaching the owner as an alert nothing explains.",
+  "rules": [
+    "host_cpu_sustained",
+    "memory_pressure",
+    "swap_growth",
+    "thermal_pressure",
+    "process_burst",
+    "identical_descendants",
+    "suspected_agent_loop",
+    "forgotten_descendant",
+    "stuck_process",
+    "low_disk_space",
+    "pty_pool_low",
+    "lid_hold_ending",
+    "network_gone",
+    "lid_hold_broken",
+    "lid_hold_at_risk",
+    "helper_stalled",
+    "battery_low",
+    "low_power_mode"
+  ]
+}

@@ -1,0 +1,483 @@
+import Foundation
+
+/// One program and what it is holding right now.
+///
+/// The answer to a question the owner had to give up on: `WindowServer` sat at
+/// nearly half a core for hours and the panel said nothing, because nothing on it
+/// listed processes at all. Whose the process is travels with it — it is what
+/// decides whether the owner can do anything about it.
+struct TopConsumer: Codable, Equatable, Sendable {
+    let programName: String
+
+    /// Fully busy cores, not a share of the machine.
+    ///
+    /// The share was the wrong measure to send: `top` and Activity Monitor both
+    /// say what a process holds as a share of one core, and so does the threshold
+    /// that judges it — «0.25 cores». The panel was the only place speaking a
+    /// fourteenth of that number, and it did not say so, so the owner read 0.5%
+    /// beside `top`'s 8% and concluded the monitoring had stopped working.
+    let cpuCores: CoreEquivalents
+    let origin: ProcessOrigin
+
+    /// Which process this row is, and it is a pair rather than a pid: a pid alone
+    /// names whoever holds it now, and the panel keys its rows by this.
+    let pid: Int32
+    let startedAt: Date
+
+    /// What it holds in memory. The panel drew a memory chart and named nobody in
+    /// it; this is the other half of «who is eating the machine».
+    let residentBytes: UInt64
+
+    /// The program, as the owner would write the path, with his home as `~`.
+    /// Absent when the executable cannot be resolved — a process can outlive the
+    /// file it was started from.
+    let programPath: String?
+
+    /// What started it. The one fact that tells eight `node` apart when the path
+    /// cannot: one belongs to the editor, one to a build, one to an agent.
+    let parentName: String?
+
+    /// Whether the owner asked to see this program whatever it is doing. The
+    /// panel draws the pinned rows first and a line under them, and it is told
+    /// which they are rather than working it out from the settings a second
+    /// time: the list is composed here, and a second composer would drift.
+    let pinned: Bool
+
+    /// The agent session this process came out of, when one claimed it, and what
+    /// that session goes by. A pair rather than either alone: the identifier
+    /// answers whether the session is still on the panel, and the name is what
+    /// the card can print when it is not — which is the case the pair is for, a
+    /// process left burning behind a session that has ended.
+    ///
+    /// Absent on a process no session claimed: another user's, the owner's own
+    /// from a shell, and the agent's own root process, which is a session rather
+    /// than something a session started.
+    let sessionID: String?
+    let sessionName: String?
+
+    /// Whether this process outlived the tree it was claimed in: a session
+    /// claimed it, it is not a session itself, and launchd is its parent now.
+    /// Its own parent died and nobody waits for what it does — three
+    /// `flutter_tester` of a test run killed under them sat this way for an
+    /// hour and a half on 2026-11-05, idle, and the list, which took only busy
+    /// processes, never showed them. The owner's word that day, «можем
+    /// показать в процессах сирот?».
+    ///
+    /// `true` or absent on the wire, never `false`: a helper too old to know
+    /// says nothing, the way a process that is no orphan does.
+    let orphaned: Bool?
+
+    init(
+        programName: String,
+        cpuCores: CoreEquivalents,
+        origin: ProcessOrigin,
+        pid: Int32,
+        startedAt: Date,
+        residentBytes: UInt64,
+        programPath: String?,
+        parentName: String?,
+        pinned: Bool = false,
+        sessionID: String? = nil,
+        sessionName: String? = nil,
+        orphaned: Bool = false
+    ) {
+        self.programName = programName
+        self.cpuCores = cpuCores
+        self.origin = origin
+        self.pid = pid
+        self.startedAt = startedAt
+        self.residentBytes = residentBytes
+        self.programPath = programPath
+        self.parentName = parentName
+        self.pinned = pinned
+        self.sessionID = sessionID
+        self.sessionName = sessionName
+        self.orphaned = orphaned ? true : nil
+    }
+
+    /// `sessionID` here and `session_id` on the wire: the snake-case strategies
+    /// are not each other's inverse about an acronym — the name encodes to
+    /// `session_id` and `session_id` decodes back to `sessionId` — so the key is
+    /// spelled out the way the round trip needs it, as `ruleID` is on an incident.
+    private enum CodingKeys: String, CodingKey {
+        case programName
+        case cpuCores
+        case origin
+        case pid
+        case startedAt
+        case residentBytes
+        case programPath
+        case parentName
+        case pinned
+        case sessionID = "sessionId"
+        case sessionName
+        case orphaned
+    }
+}
+
+/// What became of the owner's pins this cycle, beyond the rows themselves.
+///
+/// Both halves are things only the composer of the list can know: whether a
+/// pinned program is running at all, and how many of its processes had to be
+/// left out. A list cut short says so in this project, and a pin that quietly
+/// showed nothing would read as a pin that was forgotten.
+struct PinnedPrograms: Codable, Equatable, Sendable {
+    /// Pinned programs with no process of that name on the machine right now.
+    let notRunning: [String]
+
+    /// How many pinned processes did not fit the room the list has.
+    let hidden: Int
+
+    init(notRunning: [String] = [], hidden: Int = 0) {
+        self.notRunning = notRunning
+        self.hidden = max(hidden, 0)
+    }
+}
+
+struct Snapshot: Codable, Equatable, Sendable {
+    let capturedAt: Date
+    let host: HostSample
+    let agents: [AgentSession]
+    let incidents: [Incident]
+    let settings: Settings
+    /// Sibling of `settings` rather than part of it: settings travel back to the
+    /// helper whole on every change, and these are facts the owner does not set.
+    let telegram: TelegramChannelState
+
+    /// What is actually being held, for the same reason and by the same rule as
+    /// `telegram`. The tile used to read the mode out of `settings`, which
+    /// answers what the owner asked for rather than what he is getting.
+    let sleep: SleepState
+    /// The busiest programs on the machine, most first. Seven of them: enough to
+    /// answer who is eating the machine, few enough to read at a glance.
+    let topConsumers: [TopConsumer]
+    /// Whether the machine's own processes could be read at all this cycle. False
+    /// says the list covers only what belongs to the owner — and the panel says so
+    /// too, because showing half a picture as a whole one would have the owner read
+    /// an absent daemon as an idle one.
+    let systemProcessesVisible: Bool
+
+    /// What became of the pins that are not rows: programs that are not running,
+    /// and processes that did not fit.
+    let pinned: PinnedPrograms
+
+    /// The terminal the owner is sitting in, as `ps` names it, and nothing when
+    /// what is in front of him is not a terminal at all.
+    ///
+    /// One name on the snapshot rather than a flag on every session: the helper
+    /// answers which terminal is in front, and which row that makes the one he
+    /// is working in is a single comparison the panel can make for itself. Read
+    /// when the snapshot is published, never carried over from the last one.
+    /// See `docs/records/2026-09-09-owner-terminal-highlight-design.md`.
+    let ownerTerminal: String?
+
+    /// One short word for the state of the hook configurations, so the panel can
+    /// ask what stands in them when something moved and not otherwise.
+    ///
+    /// The answer to that question is asked for rather than streamed — it costs
+    /// four files and the fingerprint of a seven-megabyte bridge — and the panel
+    /// used to ask it only when it connected, when the owner opened the page,
+    /// and after a button of its own. An application left up for a week met none
+    /// of those, so a hook that stopped running in the meantime went unsaid.
+    /// Empty from a helper that predates this, which reads as «never moved» and
+    /// leaves that panel exactly as it was.
+    let hookConfigurationStamp: String
+
+    /// The conversations Claude Code keeps without a process, beside the rows
+    /// that are processes. See `UnloadedSession`. Empty from a helper that
+    /// predates them, which is the panel as it was.
+    let unloadedSessions: [UnloadedSession]
+
+    /// The tabs that show Claude Code's background sessions and are rows of
+    /// their own, beside the rows that are conversations. See `ViewerSession`.
+    /// Empty from a helper that predates them, which is the panel as it was.
+    let viewers: [ViewerSession]
+
+    /// The test phones held right now, with who holds each until when and who
+    /// waits for it. Only leases in force: one that ran out is gone from the
+    /// panel when it runs out, not when the desk's timer next turns. Empty from
+    /// a helper that predates leases, which is the panel as it was.
+    let deviceLeases: [DeviceLeaseEntry]
+
+    /// The installs and uninstalls the guard let through for sessions holding
+    /// no lease on the phone, newest first, every phone's in one list. Empty
+    /// from a helper that predates the journal, which is the panel as it was.
+    let deviceLeaseJournal: [DeviceLeaseJournalEntry]
+
+    /// The revision of each project tracker the helper reads, one per
+    /// project the window has asked about since the helper started. The
+    /// window reads a list again when its revision moves, the edits made
+    /// outside the helper included. Empty from a helper that predates the
+    /// tracker, which is a window that reads nothing again.
+    let trackers: [SnapshotTracker]
+
+    /// Moves whenever the workflow that lies outside every project's folder
+    /// changed: the owner's own `workflow.md` or the app's language. The
+    /// window's Settings card and the tracker's workflow dialog read the
+    /// files again when it moves. Zero from a helper that predates it.
+    let trackerWorkflowMark: Int
+
+    /// Every session the helper calls live as it publishes the snapshot, as
+    /// a tracker's holder is written (`claude <id>`, `codex <thread>`, in
+    /// lower case): `LiveHelperDaemon.liveHolders`. The window's tracker
+    /// judges a holder by it, so that ▶, «Accept» and whom the owner's word
+    /// goes to follow the rule the helper's desk refuses by. Set where the
+    /// snapshot is published, never carried over. Nil from a helper that
+    /// predates it, and the window judges by its rows as it did.
+    private(set) var liveSessions: [String]?
+
+    /// The Claude Code limits each login last reported through its status
+    /// line, one entry per login, in the order of the account slot with the
+    /// shared login first. Empty from a helper that predates them, and while
+    /// no status line has spoken.
+    let rateLimits: [LoginRateLimits]
+
+    init(
+        capturedAt: Date,
+        host: HostSample,
+        agents: [AgentSession],
+        incidents: [Incident],
+        settings: Settings,
+        telegram: TelegramChannelState = TelegramChannelState(),
+        sleep: SleepState = .notHolding,
+        topConsumers: [TopConsumer] = [],
+        systemProcessesVisible: Bool = true,
+        pinned: PinnedPrograms = PinnedPrograms(),
+        ownerTerminal: String? = nil,
+        hookConfigurationStamp: String = "",
+        unloadedSessions: [UnloadedSession] = [],
+        viewers: [ViewerSession] = [],
+        deviceLeases: [DeviceLeaseEntry] = [],
+        deviceLeaseJournal: [DeviceLeaseJournalEntry] = [],
+        trackers: [SnapshotTracker] = [],
+        // No default: a snapshot built without the mark would take it back
+        // to zero, and the window reads the files again by its every move.
+        trackerWorkflowMark: Int,
+        rateLimits: [LoginRateLimits] = []
+    ) {
+        self.capturedAt = capturedAt
+        self.host = host
+        self.agents = agents
+        self.incidents = incidents
+        self.settings = settings
+        self.telegram = telegram
+        self.sleep = sleep
+        self.topConsumers = topConsumers
+        self.systemProcessesVisible = systemProcessesVisible
+        self.pinned = pinned
+        self.ownerTerminal = ownerTerminal
+        self.hookConfigurationStamp = hookConfigurationStamp
+        self.unloadedSessions = unloadedSessions
+        self.viewers = viewers
+        self.deviceLeases = deviceLeases
+        self.deviceLeaseJournal = deviceLeaseJournal
+        self.trackers = trackers
+        self.trackerWorkflowMark = trackerWorkflowMark
+        self.rateLimits = rateLimits
+    }
+
+    /// The same snapshot with the trackers' revisions and the workflow's
+    /// mark as they are now.
+    func replacingTrackers(_ trackers: [SnapshotTracker], workflowMark: Int) -> Snapshot {
+        Snapshot(
+            capturedAt: capturedAt, host: host, agents: agents, incidents: incidents,
+            settings: settings, telegram: telegram, sleep: sleep, topConsumers: topConsumers,
+            systemProcessesVisible: systemProcessesVisible, pinned: pinned,
+            ownerTerminal: ownerTerminal, hookConfigurationStamp: hookConfigurationStamp,
+            unloadedSessions: unloadedSessions, viewers: viewers, deviceLeases: deviceLeases,
+            deviceLeaseJournal: deviceLeaseJournal, trackers: trackers,
+            trackerWorkflowMark: workflowMark, rateLimits: rateLimits
+        )
+    }
+
+    /// The same snapshot naming [live] as the sessions the helper calls live.
+    func naming(live: [String]) -> Snapshot {
+        var named = self
+        named.liveSessions = live
+        return named
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case capturedAt
+        case host
+        case agents
+        case incidents
+        case settings
+        case telegram
+        case sleep
+        case topConsumers
+        case systemProcessesVisible
+        case pinned
+        case ownerTerminal
+        case hookConfigurationStamp
+        case unloadedSessions
+        case viewers
+        case deviceLeases
+        case deviceLeaseJournal
+        case trackers
+        case trackerWorkflowMark
+        case liveSessions
+
+        case rateLimits
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        capturedAt = try container.decode(Date.self, forKey: .capturedAt)
+        host = try container.decode(HostSample.self, forKey: .host)
+        agents = try container.decode([AgentSession].self, forKey: .agents)
+        incidents = try container.decode([Incident].self, forKey: .incidents)
+        settings = try container.decode(Settings.self, forKey: .settings)
+        telegram = try container.decodeIfPresent(TelegramChannelState.self, forKey: .telegram)
+            ?? TelegramChannelState()
+        // Absent is a helper that predates the lid, and one of those holds nothing.
+        sleep = try container.decodeIfPresent(SleepState.self, forKey: .sleep) ?? .notHolding
+        topConsumers = try container.decodeIfPresent([TopConsumer].self, forKey: .topConsumers)
+            ?? []
+        // Absent means an older helper that never looked, and the honest reading of
+        // "never looked" is the same as "could not look".
+        systemProcessesVisible = try container.decodeIfPresent(
+            Bool.self,
+            forKey: .systemProcessesVisible
+        ) ?? false
+        // Absent means a helper that knew no pins, which is the same picture as
+        // an owner who has none.
+        pinned = try container.decodeIfPresent(
+            PinnedPrograms.self,
+            forKey: .pinned
+        ) ?? PinnedPrograms()
+        // Absent means a helper that never watched where the owner was sitting,
+        // and the honest reading of that is «nowhere this build can tell».
+        ownerTerminal = try container.decodeIfPresent(String.self, forKey: .ownerTerminal)
+        // Absent means a helper that never watched the configurations, and a
+        // stamp that never moves leaves the panel asking exactly as often as it
+        // asked before there was one.
+        hookConfigurationStamp = try container.decodeIfPresent(
+            String.self,
+            forKey: .hookConfigurationStamp
+        ) ?? ""
+        unloadedSessions = try container.decodeIfPresent(
+            [UnloadedSession].self,
+            forKey: .unloadedSessions
+        ) ?? []
+        viewers = try container.decodeIfPresent([ViewerSession].self, forKey: .viewers) ?? []
+        deviceLeases = try container.decodeIfPresent(
+            [DeviceLeaseEntry].self,
+            forKey: .deviceLeases
+        ) ?? []
+        deviceLeaseJournal = try container.decodeIfPresent(
+            [DeviceLeaseJournalEntry].self,
+            forKey: .deviceLeaseJournal
+        ) ?? []
+        trackers = try container.decodeIfPresent([SnapshotTracker].self, forKey: .trackers) ?? []
+        trackerWorkflowMark = try container.decodeIfPresent(Int.self, forKey: .trackerWorkflowMark) ?? 0
+        liveSessions = try container.decodeIfPresent([String].self, forKey: .liveSessions)
+
+        rateLimits = try container.decodeIfPresent([LoginRateLimits].self, forKey: .rateLimits) ?? []
+    }
+}
+
+/// A project tracker the helper reads, by the main checkout's path, and its
+/// revision: it grows with every write and with every edit read from disk.
+struct SnapshotTracker: Codable, Equatable, Sendable {
+    let project: String
+    let revision: Int
+}
+
+/// One record of the lease journal as the panel draws it: on which phone,
+/// when, the bridge's phrase for the command, the app id or none, and the
+/// session that ran it, named as a lease holder is.
+struct DeviceLeaseJournalEntry: Codable, Equatable, Sendable {
+    /// The phone's key, as in `DeviceLeaseEntry`.
+    let device: String
+    let platform: DevicePlatform
+    let at: Date
+    let what: String
+    /// Null rather than absent when the bridge read no app id, so a reader
+    /// sees the field either way.
+    let app: String?
+    let holder: LeaseHolderView
+
+    private enum CodingKeys: String, CodingKey {
+        case device, platform, at, what, app, holder
+    }
+
+    init(
+        device: String, platform: DevicePlatform, at: Date, what: String,
+        app: String?, holder: LeaseHolderView
+    ) {
+        self.device = device
+        self.platform = platform
+        self.at = at
+        self.what = what
+        self.app = app
+        self.holder = holder
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(device, forKey: .device)
+        try container.encode(platform, forKey: .platform)
+        try container.encode(at, forKey: .at)
+        try container.encode(what, forKey: .what)
+        try container.encode(app, forKey: .app)
+        try container.encode(holder, forKey: .holder)
+    }
+}
+
+/// A phone lease as the panel draws it: the phone, who holds it until when,
+/// the applications the holder declared, and the queue behind it in order.
+struct DeviceLeaseEntry: Codable, Equatable, Sendable {
+    /// The phone's own identity — `ro.serialno` or the UDID — which is how the
+    /// devices block names its rows too.
+    let device: String
+    /// The name the phone went by when the helper last listed it — the
+    /// simulator's «HisBible bench», the iPhone's own name, the model — and
+    /// nothing before the helper has listed it. Absent from a helper older
+    /// than 2026-11-18.
+    var title: String? = nil
+    let platform: DevicePlatform
+    let holder: LeaseHolderView
+    let until: Date
+    let apps: [String]
+    let waiting: [LeaseWaiterEntry]
+    /// The owner's hand-over of this lease, while one is under way.
+    var handover: LeaseHandoverEntry? = nil
+}
+
+/// A hand-over the owner started: to whom the phone goes, and by when the
+/// holder is to have finished.
+struct LeaseHandoverEntry: Codable, Equatable, Sendable {
+    let to: HandoverTarget
+    let until: Date
+}
+
+/// One place in the queue for a phone, and how long its holder will wait.
+struct LeaseWaiterEntry: Codable, Equatable, Sendable {
+    let holder: LeaseHolderView
+    let until: Date
+}
+
+/// A lease holder as the panel and an agent read it.
+///
+/// A session is named by what the snapshot already shows of it — its row,
+/// its name, its folder — found by the session id the lease was taken under.
+/// None of them is there for a session the helper no longer sees, and `live`
+/// says so: such a lease still stands until it runs out, but nobody is using
+/// the phone.
+struct LeaseHolderView: Codable, Equatable, Sendable {
+    /// `session` or `owner`.
+    let kind: String
+    let vendor: AgentVendor?
+    let name: String?
+    /// As the snapshot writes folders: `~/…` under the home folder.
+    let cwd: String?
+    /// The row of the session in this snapshot's `agents`.
+    let rowId: String?
+    /// Absent for the owner, who is always there.
+    let live: Bool?
+
+    static let owner = LeaseHolderView(
+        kind: "owner", vendor: nil, name: nil, cwd: nil, rowId: nil, live: nil
+    )
+}

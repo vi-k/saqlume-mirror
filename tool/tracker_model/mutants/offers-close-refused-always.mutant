@@ -1,0 +1,5 @@
+# The desk refuses a session's done even with every offer decided. Task 167.
+in: AgentDone
+property: RightClosesGoThrough
+-     /\ NoOpenOffers(t)
++     /\ \A o \in Slots : offers[t][o] = "none"

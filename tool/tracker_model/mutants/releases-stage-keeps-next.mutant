@@ -1,0 +1,5 @@
+# The lead's set_stage does not end the gathering: the release keeps next under the lead.
+in: Stage
+property: StartStopsGathering
+-     /\ next' = [next EXCEPT ![r] = FALSE]
++     /\ next' = next

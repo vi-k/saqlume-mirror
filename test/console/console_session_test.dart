@@ -1,0 +1,2762 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_pty2/flutter_pty2.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:saqlume/console/console_launch.dart';
+import 'package:saqlume/console/console_pty.dart';
+import 'package:saqlume/console/console_session.dart';
+import 'package:saqlume/console/sent_prompts.dart';
+import 'package:xterm2/xterm.dart' show MouseMode, TerminalKey;
+
+import '../support/fake_console_pty.dart';
+
+final _start = DateTime.utc(2026, 10, 17, 9);
+
+/// A console on [world] whose clock is the fake one.
+ConsoleSession _console(
+  FakeAsync async,
+  FakeConsoleWorld world, {
+  String job = 'aaaaaaaa',
+}) => ConsoleSession(
+  job: job,
+  runtime: world.runtime(clock: () => _start.add(async.elapsed)),
+);
+
+const _request = LaunchRequest(
+  folder: '/Users/owner/work/panel',
+  storage: '/Users/owner/.claude-auth-1',
+);
+
+/// A console launching [request] on [world] whose clock is the fake one.
+ConsoleSession _launch(
+  FakeAsync async,
+  FakeConsoleWorld world, {
+  LaunchRequest request = _request,
+}) => ConsoleSession.launch(
+  launch: request,
+  runtime: world.runtime(clock: () => _start.add(async.elapsed)),
+);
+
+/// [console] started at 97×31, as a centre with no view would start it, and
+/// the pty of its viewer.
+FakeConsolePty _started(
+  FakeAsync async,
+  FakeConsoleWorld world,
+  ConsoleSession console,
+) {
+  unawaited(console.start(columns: 97, rows: 31));
+  async.flushMicrotasks();
+  expect(console.state, isA<ConsoleLive>());
+  return world.ptys.last;
+}
+
+void main() {
+  test('a console starts claude attach on its job and learns its terminal', () {
+    fakeAsync((async) {
+      final world = FakeConsoleWorld();
+      final console = _console(async, world);
+
+      _started(async, world, console);
+
+      final spawn = world.spawns.single;
+      expect(spawn.executable, '/Users/owner/.local/bin/claude');
+      expect(spawn.arguments, ['attach', 'aaaaaaaa']);
+      expect(spawn.workingDirectory, '/Users/owner');
+      expect(spawn.environment, world.runtime().environment);
+      expect(console.tty, 'ttys010');
+      expect(console.startedAt, _start);
+      expect(world.journal, ['console aaaaaaaa: opened']);
+      console.dispose();
+    });
+  });
+
+  test('a console started with no view takes its size from the font and the '
+      'centre', () {
+    fakeAsync((async) {
+      final world = FakeConsoleWorld();
+      final console = _console(async, world);
+
+      final pty = _started(async, world, console);
+
+      expect((world.spawns.single.columns, world.spawns.single.rows), (97, 31));
+      expect(
+        (console.terminal.viewWidth, console.terminal.viewHeight),
+        (97, 31),
+      );
+      expect(pty.sizes, isEmpty, reason: 'started at its size, not resized');
+
+      // The first layout of a view, as RenderTerminal sizes the terminal.
+      console.terminal.resize(120, 40, 8, 16);
+
+      expect(pty.sizes, [(columns: 120, rows: 40)]);
+      console.dispose();
+    });
+  });
+
+  test('a view laid out while the pty is being made sizes the viewer', () {
+    fakeAsync((async) {
+      final world = FakeConsoleWorld()
+        ..spawnTakes = const Duration(milliseconds: 200);
+      final console = _console(async, world);
+      unawaited(console.start(columns: 97, rows: 31));
+      async.flushMicrotasks();
+
+      console.terminal.resize(120, 40, 8, 16);
+      async.elapse(const Duration(milliseconds: 200));
+
+      expect((world.spawns.single.columns, world.spawns.single.rows), (97, 31));
+      expect(world.ptys.single.sizes, [(columns: 120, rows: 40)]);
+      console.dispose();
+    });
+  });
+
+  test('the host is asked the terminal again while the viewer has none', () {
+    fakeAsync((async) {
+      final world = FakeConsoleWorld()..ttys = {};
+      final console = _console(async, world);
+      _started(async, world, console);
+      expect(world.askedTerminals, [4242]);
+
+      async.elapse(const Duration(milliseconds: 100));
+      expect(world.askedTerminals, [4242, 4242]);
+      world.ttys = {4242: 'ttys010'};
+      async.elapse(const Duration(milliseconds: 100));
+
+      expect(console.tty, 'ttys010');
+      async.elapse(const Duration(seconds: 1));
+      expect(world.askedTerminals, [4242, 4242, 4242]);
+      console.dispose();
+    });
+  });
+
+  test('a viewer the host never names is asked about five times', () {
+    fakeAsync((async) {
+      final world = FakeConsoleWorld()..ttys = {};
+      final console = _console(async, world);
+      _started(async, world, console);
+
+      async.elapse(const Duration(seconds: 2));
+
+      expect(world.askedTerminals, List.filled(5, 4242));
+      expect(console.tty, isNull);
+      expect(console.state, isA<ConsoleLive>());
+      console.dispose();
+    });
+  });
+
+  test('a console that cannot start says why and starts again on retry', () {
+    fakeAsync((async) {
+      final world = FakeConsoleWorld(claude: null);
+      final noClaude = _console(async, world);
+      unawaited(noClaude.start(columns: 97, rows: 31));
+      async.flushMicrotasks();
+
+      expect(
+        noClaude.state,
+        isA<ConsoleFailed>().having(
+          (s) => s.why,
+          'why',
+          ConsoleFailure.noClaude,
+        ),
+      );
+      expect(world.spawns, isEmpty);
+      expect(world.journal, [
+        'console: no claude in ~/.local/bin or in /bin/zsh',
+      ]);
+
+      // «Ещё раз» is a new console on the job (ConsoleConductor.reconnect),
+      // and a new console looks for claude anew.
+      world
+        ..claude = '/opt/homebrew/bin/claude'
+        ..spawnThrows = true;
+      final noPty = _console(async, world);
+      unawaited(noPty.start(columns: 97, rows: 31));
+      async.flushMicrotasks();
+
+      expect(
+        noPty.state,
+        isA<ConsoleFailed>().having(
+          (s) => s.why,
+          'why',
+          ConsoleFailure.didNotStart,
+        ),
+      );
+      expect(world.journal.skip(1), [
+        'console: /opt/homebrew/bin/claude attach aaaaaaaa did not start: '
+            'forkpty failed',
+        'console aaaaaaaa: failed',
+      ]);
+
+      world.spawnThrows = false;
+      final again = _console(async, world);
+      _started(async, world, again);
+
+      expect(again.state, isA<ConsoleLive>());
+      expect(world.spawns.map((spawn) => spawn.executable), [
+        '/opt/homebrew/bin/claude',
+        '/opt/homebrew/bin/claude',
+      ]);
+      expect(world.journal.last, 'console aaaaaaaa: opened');
+      for (final console in [noClaude, noPty, again]) {
+        console.dispose();
+      }
+    });
+  });
+
+  test('a spawn that threw is named by its native step, never by a value', () {
+    expect(
+      spawnFailure(
+        const PtySpawnException(
+          'Starting PTY session failed',
+          nativeError: PtyNativeError(
+            domain: PtyErrorDomain.posix,
+            kind: PtyErrorKind.spawnFailed,
+            code: 35,
+            message: 'forkpty failed',
+          ),
+        ),
+      ),
+      'Starting PTY session failed: spawnFailed, errno 35, forkpty failed',
+    );
+    expect(
+      spawnFailure(ArgumentError.value('TOKEN=secret', 'environment key')),
+      'ArgumentError',
+    );
+  });
+
+  test('a job of the wrong shape starts nothing and is not written down', () {
+    fakeAsync((async) {
+      final world = FakeConsoleWorld();
+      final console = _console(async, world, job: 'aaaaaaaa; rm -rf ~');
+
+      unawaited(console.start(columns: 97, rows: 31));
+      async.flushMicrotasks();
+
+      expect(
+        console.state,
+        isA<ConsoleFailed>().having(
+          (s) => s.why,
+          'why',
+          ConsoleFailure.didNotStart,
+        ),
+      );
+      expect(world.spawns, isEmpty);
+      expect(world.journal, [
+        'console: no viewer for a job of the wrong shape',
+      ]);
+      console.dispose();
+    });
+  });
+
+  group('typing into the session', () {
+    const pasted = '\x1b[200~/rename ooo\x1b[201~';
+
+    test('the text is pasted, with no Enter, once the viewer takes pastes '
+        'and has gone quiet', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+
+        console.type('/rename ooo');
+        async.elapse(const Duration(seconds: 1));
+        expect(pty.written, isEmpty);
+
+        pty.say('\x1b[?2004h> ');
+        async.elapse(const Duration(milliseconds: 100));
+        expect(pty.written, isEmpty);
+        async.elapse(const Duration(milliseconds: 300));
+        expect(pty.written, [pasted]);
+        console.dispose();
+      });
+    });
+
+    test('a text to send is pasted, and Enter follows once the viewer has '
+        'drawn it and gone quiet', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+        pty.say('\x1b[?2004h> ');
+
+        console.type('/rename ooo', send: true);
+        async.elapse(const Duration(milliseconds: 300));
+        expect(pty.written, [pasted]);
+
+        // The prompt draws what was pasted: Enter waits for it to finish.
+        for (var i = 0; i < 3; i++) {
+          pty.say('drawing $i');
+          async.elapse(const Duration(milliseconds: 200));
+        }
+        expect(pty.written, [pasted]);
+        async.elapse(const Duration(milliseconds: 300));
+        expect(pty.written, [pasted, '\r']);
+
+        async.elapse(const Duration(seconds: 5));
+        expect(pty.written, [pasted, '\r']);
+        console.dispose();
+      });
+    });
+
+    test('a viewer still drawing holds the text until it stops', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+
+        console.type('/rename ooo');
+        pty.say('\x1b[?2004h');
+        for (var i = 0; i < 4; i++) {
+          async.elapse(const Duration(milliseconds: 200));
+          pty.say('drawing $i');
+        }
+        expect(pty.written, isEmpty);
+        async.elapse(const Duration(milliseconds: 400));
+        expect(pty.written, [pasted]);
+        console.dispose();
+      });
+    });
+
+    test('a console that already takes pastes types after a quiet moment', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+        pty.say('\x1b[?2004h> ');
+        async.elapse(const Duration(seconds: 5));
+
+        console.type('/rename ooo');
+        async.flushMicrotasks();
+        expect(pty.written, isEmpty);
+        async.elapse(const Duration(milliseconds: 300));
+        expect(pty.written, [pasted]);
+        async.elapse(const Duration(seconds: 5));
+        expect(pty.written, [pasted], reason: 'once');
+        console.dispose();
+      });
+    });
+
+    /// The owner's word of 2026-11-06: «во время твоей работы я нажал на
+    /// кнопку "В консоль сессии" для предыдущего промпта. ряд в ToDo стал
+    /// зелёным, но задача в консоль не перенеслась». A working agent's
+    /// spinner draws all the time; the prompt under it takes the text and
+    /// keeps it for after the turn, as it keeps what the owner types.
+    test('a prompt up for a while takes the text while its agent draws', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+        pty.say('\x1b[?2004h> ');
+        async.elapse(const Duration(seconds: 2));
+
+        // The spinner, ten frames a second, for longer than any patience.
+        final spinner = Timer.periodic(
+          const Duration(milliseconds: 100),
+          (_) => pty.say('✻'),
+        );
+        console.type('/rename ooo', send: true);
+        async.elapse(const Duration(milliseconds: 600));
+        expect(pty.written, [pasted]);
+        async.elapse(const Duration(milliseconds: 600));
+        expect(pty.written, [pasted, '\r']);
+        async.elapse(const Duration(seconds: 12));
+        expect(pty.written, [pasted, '\r'], reason: 'once');
+        spinner.cancel();
+        console.dispose();
+      });
+    });
+
+    /// Task 90 «из Беседы не выполнилась команда /rename»: the console
+    /// came up while its agent worked, and its spinner never went quiet.
+    /// The prompt settled only after the text was given, and nothing woke
+    /// the text then: given up on after ten seconds.
+    test('a prompt that settles while its agent draws takes the text then', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+        pty.say('\x1b[?2004h> ');
+        final spinner = Timer.periodic(
+          const Duration(milliseconds: 100),
+          (_) => pty.say('✻'),
+        );
+
+        console.type('/rename ooo', send: true);
+        async.elapse(const Duration(milliseconds: 900));
+        expect(pty.written, isEmpty, reason: 'the prompt just up');
+        async.elapse(const Duration(milliseconds: 800));
+        expect(pty.written, [pasted]);
+        async.elapse(const Duration(milliseconds: 600));
+        expect(pty.written, [pasted, '\r']);
+        async.elapse(const Duration(seconds: 12));
+        expect(pty.written, [pasted, '\r'], reason: 'once');
+        spinner.cancel();
+        console.dispose();
+      });
+    });
+
+    /// Task 90: a text pasted in a quiet moment just after the prompt came
+    /// up, and the agent at work at once: its Enter waited for a quiet that
+    /// never came, and the command stayed in the prompt unsent.
+    test('the Enter of a text pasted as its agent starts to draw follows', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+        pty.say('\x1b[?2004h> ');
+
+        console.type('/rename ooo', send: true);
+        async.elapse(const Duration(milliseconds: 300));
+        expect(pty.written, [pasted]);
+        final spinner = Timer.periodic(
+          const Duration(milliseconds: 100),
+          (_) => pty.say('✻'),
+        );
+        async.elapse(const Duration(milliseconds: 600));
+        expect(pty.written, [pasted], reason: 'the prompt not up a second');
+        async.elapse(const Duration(milliseconds: 1400));
+        expect(pty.written, [pasted, '\r']);
+        async.elapse(const Duration(seconds: 12));
+        expect(pty.written, [pasted, '\r'], reason: 'once');
+        spinner.cancel();
+        console.dispose();
+      });
+    });
+
+    test('an Enter waiting does not go once the prompt goes', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+        pty.say('\x1b[?2004h> ');
+        async.elapse(const Duration(seconds: 2));
+        final spinner = Timer.periodic(
+          const Duration(milliseconds: 100),
+          (_) => pty.say('✻'),
+        );
+
+        console.type('/rename ooo', send: true);
+        async.elapse(const Duration(milliseconds: 600));
+        expect(pty.written, [pasted]);
+        // A dialog stands where the prompt was, taking no pastes.
+        pty.say('\x1b[?2004l Allow?');
+        async.elapse(const Duration(seconds: 12));
+        expect(pty.written, [pasted], reason: 'no Enter into the dialog');
+        spinner.cancel();
+        console.dispose();
+      });
+    });
+
+    test('a prompt just up waits for quiet even so', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+
+        console.type('/rename ooo');
+        pty.say('\x1b[?2004h');
+        for (var i = 0; i < 8; i++) {
+          async.elapse(const Duration(milliseconds: 100));
+          pty.say('the conversation drawn again $i');
+        }
+        expect(pty.written, isEmpty);
+        async.elapse(const Duration(milliseconds: 300));
+        expect(pty.written, [pasted]);
+        console.dispose();
+      });
+    });
+
+    test('a viewer that never takes pastes is given nothing, even later', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+
+        console.type('/rename ooo');
+        pty.say('plain text');
+        async.elapse(const Duration(seconds: 11));
+        pty.say('\x1b[?2004h');
+        async.elapse(const Duration(seconds: 1));
+        expect(pty.written, isEmpty);
+        console.dispose();
+      });
+    });
+
+    // «делай оптимистичный прогноз - ставь сразу, а потом уже проверяй»
+    // (the owner's task 99).
+    test('a text sent is told the book at once, the whole that goes; one '
+        'only put in is not', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld()
+          ..sent = SentPrompts(clock: () => _start.add(async.elapsed));
+        final console = _console(async, world);
+        _started(async, world, console);
+        final key = sentKeyOfJob('aaaaaaaa');
+
+        console.type('first ', after: true);
+        expect(world.sent!.of(key), isEmpty);
+        console.type('second', send: true, after: true);
+        expect(world.sent!.of(key).map((sent) => sent.text), ['first second']);
+        console.dispose();
+      });
+    });
+
+    test('a text sent and dropped is taken back from the book, and its '
+        'onDropped still told', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld()
+          ..sent = SentPrompts(clock: () => _start.add(async.elapsed));
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+        final key = sentKeyOfJob('aaaaaaaa');
+        var dropped = 0;
+
+        console.type('hello', send: true, onDropped: () => dropped++);
+        expect(world.sent!.of(key), hasLength(1));
+        pty.say('plain text');
+        async.elapse(const Duration(seconds: 11));
+        expect(world.sent!.of(key), isEmpty);
+        expect(dropped, 1);
+
+        // A second text in the place of one waiting takes it back too.
+        console.type('one', send: true);
+        console.type('two', send: true);
+        expect(world.sent!.of(key).map((sent) => sent.text), ['two']);
+
+        // A pasted one stays for the hook to bring.
+        pty.say('\x1b[?2004h> ');
+        async.elapse(const Duration(seconds: 2));
+        expect(pty.written, ['\x1b[200~two\x1b[201~', '\r']);
+        expect(world.sent!.of(key).map((sent) => sent.text), ['two']);
+        console.dispose();
+      });
+    });
+
+    // Task 178: the console showed another job before the text went, and
+    // the text and its Enter went there, to a session not meant to hear it.
+    test('a text sent is dropped when the console shows another job before '
+        'it goes, and goes nowhere', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld()
+          ..sent = SentPrompts(clock: () => _start.add(async.elapsed));
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+        final (a, b) = (sentKeyOfJob('aaaaaaaa'), sentKeyOfJob('bbbbbbbb'));
+        var dropped = 0;
+        var sent = 0;
+
+        console.type(
+          'hello',
+          send: true,
+          onDropped: () => dropped++,
+          onSent: () => sent++,
+        );
+        console.follow('bbbbbbbb');
+        expect(world.sent!.of(a), isEmpty);
+        expect(world.sent!.of(b), isEmpty);
+        expect(dropped, 1);
+
+        pty.say('\x1b[?2004h> ');
+        async.elapse(const Duration(seconds: 11));
+        expect(pty.written, isEmpty);
+        expect((dropped, sent), (1, 0));
+        console.dispose();
+        expect(dropped, 1, reason: 'once');
+      });
+    });
+
+    // The review of 2026-12-05: two sends, two pastes and one Enter, and
+    // the book kept two.
+    test('a text sent while one pasted waits for its Enter goes with it as '
+        'one', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld()
+          ..sent = SentPrompts(clock: () => _start.add(async.elapsed));
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+        final key = sentKeyOfJob('aaaaaaaa');
+
+        console.type('one', send: true);
+        pty.say('\x1b[?2004h> ');
+        async.elapse(const Duration(milliseconds: 260));
+        expect(pty.written, ['\x1b[200~one\x1b[201~']);
+        console.type('two', send: true);
+        expect(world.sent!.of(key).map((sent) => sent.text), ['onetwo']);
+        async.elapse(const Duration(seconds: 2));
+        expect(pty.written, [
+          '\x1b[200~one\x1b[201~',
+          '\x1b[200~two\x1b[201~',
+          '\r',
+        ]);
+        expect(world.sent!.of(key).map((sent) => sent.text), ['onetwo']);
+        console.dispose();
+      });
+    });
+
+    // The second review of 2026-12-05: the third took the pasted start
+    // away with the second.
+    test('a third text sent before the second is pasted goes with the '
+        'first, the second dropped', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld()
+          ..sent = SentPrompts(clock: () => _start.add(async.elapsed));
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+        final key = sentKeyOfJob('aaaaaaaa');
+        final dropped = <String>[];
+
+        console.type('A', send: true, onDropped: () => dropped.add('A'));
+        pty.say('\x1b[?2004h> ');
+        async.elapse(const Duration(milliseconds: 260));
+        console.type('B', send: true, onDropped: () => dropped.add('B'));
+        async.elapse(const Duration(milliseconds: 50));
+        console.type('C', send: true, onDropped: () => dropped.add('C'));
+        expect(dropped, ['B']);
+        expect(world.sent!.of(key).map((sent) => sent.text), ['AC']);
+        async.elapse(const Duration(seconds: 2));
+        expect(pty.written, [
+          '\x1b[200~A\x1b[201~',
+          '\x1b[200~C\x1b[201~',
+          '\r',
+        ]);
+        expect(world.sent!.of(key).map((sent) => sent.text), ['AC']);
+        console.dispose();
+      });
+    });
+
+    // The third review of 2026-12-05, its finding 10: a way to go on put
+    // in without its Enter stays in the prompt before the next text sent,
+    // until an Enter.
+    test('a way put in after a text pasted goes with them both, till an '
+        'Enter', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld()
+          ..sent = SentPrompts(clock: () => _start.add(async.elapsed));
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+        final key = sentKeyOfJob('aaaaaaaa');
+        List<String> book() => [
+          for (final sent in world.sent!.of(key)) sent.text,
+        ];
+
+        console.type('A', send: true);
+        pty.say('\x1b[?2004h> ');
+        async.elapse(const Duration(milliseconds: 260));
+        console.type('b');
+        async.elapse(const Duration(seconds: 2));
+        expect(book(), isEmpty);
+        // The terminal's own reports are none of the owner's keys.
+        console.terminal.onOutput!('\x1b[<35;10;5M\x1b[I');
+        console.type('C', send: true);
+        async.elapse(const Duration(seconds: 2));
+        expect(pty.written, [
+          '\x1b[200~A\x1b[201~',
+          '\x1b[200~b\x1b[201~',
+          '\x1b[<35;10;5M\x1b[I',
+          '\x1b[200~C\x1b[201~',
+          '\r',
+        ]);
+        expect(book(), ['AbC']);
+
+        // The next goes alone.
+        console.type('D', send: true);
+        async.elapse(const Duration(seconds: 2));
+        expect(book(), ['AbC', 'D']);
+
+        // A way put in, the owner's own Enter sends it: the next alone.
+        console.type('e');
+        async.elapse(const Duration(seconds: 2));
+        console.terminal.keyInput(TerminalKey.enter);
+        console.type('F', send: true);
+        expect(book(), ['AbC', 'D', 'F']);
+        async.elapse(const Duration(seconds: 2));
+
+        // The fourth review of 2026-12-06: any key of the owner's in the
+        // line, or a paste, and the window knows it no more.
+        for (final (way, key, sent) in [
+          ('g', () => console.terminal.keyInput(TerminalKey.backspace), 'H'),
+          ('i', () => console.terminal.onOutput!('\x03'), 'J'),
+          ('k', () => console.terminal.paste('own'), 'L'),
+          ('m', () => console.terminal.onOutput!('\x1b\r'), 'N'),
+        ]) {
+          console.type(way);
+          async.elapse(const Duration(seconds: 2));
+          key();
+          console.type(sent, send: true);
+          async.elapse(const Duration(seconds: 2));
+        }
+        expect(book(), ['AbC', 'D', 'F', 'H', 'J', 'L', 'N']);
+
+        // The owner's Enter before the text waiting is pasted: the way put
+        // in went alone, and the text goes alone.
+        console.type('p');
+        async.elapse(const Duration(seconds: 2));
+        console.type('Q', send: true);
+        expect(book().last, 'pQ');
+        console.terminal.keyInput(TerminalKey.enter);
+        async.elapse(const Duration(seconds: 2));
+        expect(book().skip(7), ['p', 'Q']);
+
+        // The fifth review of 2026-12-06. A text pasted and waiting for its
+        // Enter, the owner edits it: it goes with the next under one Enter,
+        // told as the next alone.
+        pty.written.clear();
+        console.type('T', send: true);
+        async.elapse(const Duration(milliseconds: 260));
+        console.terminal.onOutput!('x');
+        console.type('U', send: true);
+        async.elapse(const Duration(seconds: 2));
+        expect(pty.written, [
+          '\x1b[200~T\x1b[201~',
+          'x',
+          '\x1b[200~U\x1b[201~',
+          '\r',
+        ]);
+        expect(book().skip(9), ['U']);
+
+        // The owner's Enter sends it before the next comes: each goes on
+        // its own.
+        pty.written.clear();
+        console.type('V', send: true);
+        async.elapse(const Duration(milliseconds: 260));
+        console.type('W', send: true);
+        console.terminal.keyInput(TerminalKey.enter);
+        async.elapse(const Duration(seconds: 2));
+        expect(pty.written, [
+          '\x1b[200~V\x1b[201~',
+          '\r',
+          '\x1b[200~W\x1b[201~',
+          '\r',
+        ]);
+        expect(book().skip(10), ['V', 'W']);
+
+        // The owner's Enter sends it alone: the window's is not sent after.
+        pty.written.clear();
+        console.type('X', send: true);
+        async.elapse(const Duration(milliseconds: 260));
+        console.terminal.keyInput(TerminalKey.enter);
+        async.elapse(const Duration(seconds: 2));
+        expect(pty.written, ['\x1b[200~X\x1b[201~', '\r']);
+        expect(book().skip(12), ['X']);
+
+        // The owner's Ctrl+C clears it: sent by none.
+        pty.written.clear();
+        console.type('Y', send: true);
+        async.elapse(const Duration(milliseconds: 260));
+        console.terminal.onOutput!('\x03');
+        async.elapse(const Duration(seconds: 2));
+        expect(pty.written, ['\x1b[200~Y\x1b[201~', '\x03']);
+        expect(book().skip(12), ['X']);
+
+        // The terminal's answers to what the agent asks are none of the
+        // owner's keys: the size, the status, a mode, the urxvt wheel.
+        console.type('/draft');
+        async.elapse(const Duration(seconds: 2));
+        for (final report in [
+          '\x1b[8;31;97t',
+          '\x1b[0n',
+          '\x1b[4;2\$y',
+          '\x1b[48;31;97;620;776t',
+          '\x1b[96;10;5M',
+        ]) {
+          console.terminal.onOutput!(report);
+        }
+        console.type('GO', send: true);
+        async.elapse(const Duration(seconds: 2));
+        expect(book().skip(13), ['/draftGO']);
+
+        // The list of conversations shown, a text pasted and waiting for its
+        // Enter is dropped: its Enter goes to no conversation (task 178).
+        var zDropped = 0;
+        console.type('Z', send: true, onDropped: () => zDropped++);
+        async.elapse(const Duration(milliseconds: 260));
+        pty.written.clear();
+        console.follow(null);
+        console.follow('bbbbbbbb');
+        async.elapse(const Duration(seconds: 2));
+        expect(pty.written, isEmpty);
+        expect(zDropped, 1);
+        expect(book().skip(14), isEmpty);
+        expect(world.sent!.of(sentKeyOfJob('bbbbbbbb')), isEmpty);
+
+        // Another conversation shown: what was put into the one before is
+        // not before what goes now.
+        console.type('r');
+        async.elapse(const Duration(seconds: 2));
+        console.follow(null);
+        console.follow('cccccccc');
+        console.type('S', send: true);
+        expect(
+          world.sent!.of(sentKeyOfJob('cccccccc')).map((sent) => sent.text),
+          ['S'],
+        );
+        console.dispose();
+      });
+    });
+
+    // Task 178: pasted, waiting for its Enter, its Enter went to the job
+    // shown then.
+    test('a text pasted is dropped when another job is shown before its '
+        'Enter, and its Enter goes nowhere', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld()
+          ..sent = SentPrompts(clock: () => _start.add(async.elapsed));
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+        final (a, b) = (sentKeyOfJob('aaaaaaaa'), sentKeyOfJob('bbbbbbbb'));
+        var dropped = 0;
+        var sent = 0;
+
+        console.type(
+          'A',
+          send: true,
+          onDropped: () => dropped++,
+          onSent: () => sent++,
+        );
+        pty.say('\x1b[?2004h> ');
+        async.elapse(const Duration(milliseconds: 260));
+        expect(pty.written, ['\x1b[200~A\x1b[201~']);
+        expect((dropped, sent), (0, 0), reason: 'pasted, its Enter waits');
+        console.follow('bbbbbbbb');
+        expect(world.sent!.of(a), isEmpty);
+        expect(world.sent!.of(b), isEmpty);
+        async.elapse(const Duration(seconds: 11));
+        expect(pty.written, ['\x1b[200~A\x1b[201~']);
+        expect((dropped, sent), (1, 0));
+        console.dispose();
+      });
+    });
+
+    // Task 178: the list of conversations is shown, and an Enter waiting
+    // would go to it.
+    test('a text sent is dropped when the list of conversations is shown', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld()
+          ..sent = SentPrompts(clock: () => _start.add(async.elapsed));
+        final console = _console(async, world);
+        _started(async, world, console);
+        final (a, b) = (sentKeyOfJob('aaaaaaaa'), sentKeyOfJob('bbbbbbbb'));
+        var dropped = 0;
+
+        console.follow('bbbbbbbb');
+        console.type('later', send: true, onDropped: () => dropped++);
+        expect(world.sent!.of(b).map((sent) => sent.text), ['later']);
+        console.follow(null);
+        expect(world.sent!.of(a), isEmpty);
+        expect(world.sent!.of(b), isEmpty);
+        expect(dropped, 1);
+        console.follow('cccccccc');
+        expect(world.sent!.of(sentKeyOfJob('cccccccc')), isEmpty);
+        console.dispose();
+      });
+    });
+
+    test('a text given up on says so once, and one pasted never', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+        var dropped = 0;
+
+        console.type('/rename ooo', send: true, onDropped: () => dropped++);
+        pty.say('plain text');
+        async.elapse(const Duration(seconds: 9));
+        expect(dropped, 0, reason: 'still waited for');
+        async.elapse(const Duration(seconds: 2));
+        expect(dropped, 1);
+        pty.say('\x1b[?2004h');
+        async.elapse(const Duration(seconds: 12));
+        expect(pty.written, isEmpty);
+        expect(dropped, 1, reason: 'once');
+
+        console.type('/rename ooo', send: true, onDropped: () => dropped++);
+        async.elapse(const Duration(seconds: 12));
+        expect(pty.written, [pasted, '\r']);
+        expect(dropped, 1, reason: 'pasted and sent');
+        console.dispose();
+      });
+    });
+
+    // A console let go of while the owner's word waited for the prompt lost
+    // the word with no word of it: the model of the word reaching a session
+    // (tool/delivery_model, world console).
+    test('a text waiting when the console is let go of says it was dropped, '
+        'and is pasted never', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+        var dropped = 0;
+
+        console.type('/rename ooo', send: true, onDropped: () => dropped++);
+        unawaited(console.release());
+        expect(dropped, 1);
+        pty.say('\x1b[?2004h');
+        async.elapse(const Duration(seconds: 12));
+        expect(pty.written, isNot(contains(pasted)));
+        console.dispose();
+        expect(dropped, 1, reason: 'once');
+      });
+    });
+
+    test('a text waiting when the console is disposed says it was dropped', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _console(async, world);
+        _started(async, world, console);
+        var dropped = 0;
+
+        console.type('/rename ooo', onDropped: () => dropped++);
+        console.dispose();
+        expect(dropped, 1);
+      });
+    });
+
+    test('a text another takes the place of says it was dropped', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+        var dropped = 0;
+
+        console.type('/rename first', send: true, onDropped: () => dropped++);
+        console.type('/rename ooo');
+        expect(dropped, 1);
+        pty.say('\x1b[?2004h');
+        async.elapse(const Duration(seconds: 1));
+        expect(pty.written, [pasted]);
+        expect(dropped, 1);
+        console.dispose();
+      });
+    });
+
+    // Tasks 178 and 180: the book is told the outcome of each text, sent or
+    // dropped, once, and the helper keeps the owner's word as a note till
+    // then (tool/delivery_model, worlds lost, follow and draft).
+    group('the outcome of a text', () {
+      const pastedA = '\x1b[200~A\x1b[201~';
+
+      // A console up, a text given; its outcome as `(dropped, sent)`.
+      (int, int) Function() given(
+        ConsoleSession console, {
+        bool send = true,
+        bool alone = false,
+        String text = 'A',
+      }) {
+        var (dropped, sent) = (0, 0);
+        console.type(
+          text,
+          send: send,
+          alone: alone,
+          onDropped: () => dropped++,
+          onSent: () => sent++,
+        );
+        return () => (dropped, sent);
+      }
+
+      test("is sent once the window's Enter goes, not at the paste", () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say('\x1b[?2004h> ');
+
+          final outcome = given(console);
+          async.elapse(const Duration(milliseconds: 260));
+          expect(pty.written, [pastedA]);
+          expect(outcome(), (0, 0));
+          async.elapse(const Duration(seconds: 2));
+          expect(pty.written, [pastedA, '\r']);
+          expect(outcome(), (0, 1));
+          console.dispose();
+          expect(outcome(), (0, 1), reason: 'once');
+        });
+      });
+
+      test("is sent with the owner's Enter, the window's not after it", () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say('\x1b[?2004h> ');
+
+          final outcome = given(console);
+          async.elapse(const Duration(milliseconds: 260));
+          console.terminal.keyInput(TerminalKey.enter);
+          async.elapse(const Duration(seconds: 2));
+          expect(pty.written, [pastedA, '\r']);
+          expect(outcome(), (0, 1));
+          expect(console.hasDraft, isFalse);
+          console.dispose();
+        });
+      });
+
+      test('without Enter is sent once pasted, and leaves a draft', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say('\x1b[?2004h> ');
+
+          final outcome = given(console, send: false);
+          expect(console.hasDraft, isFalse);
+          async.elapse(const Duration(milliseconds: 260));
+          expect(pty.written, [pastedA]);
+          expect(outcome(), (0, 1));
+          expect(console.hasDraft, isTrue);
+          console.dispose();
+        });
+      });
+
+      test('is dropped when its Enter never goes, and stays a draft', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say('\x1b[?2004h> ');
+
+          async.elapse(const Duration(seconds: 2));
+          final spinner = Timer.periodic(
+            const Duration(milliseconds: 100),
+            (_) => pty.say('✻'),
+          );
+          final outcome = given(console);
+          async.elapse(const Duration(milliseconds: 600));
+          expect(pty.written, [pastedA]);
+          // A dialog stands where the prompt was: the Enter waits, then no
+          // longer.
+          pty.say('\x1b[?2004l Allow?');
+          async.elapse(const Duration(seconds: 9));
+          expect(outcome(), (0, 0));
+          async.elapse(const Duration(seconds: 2));
+          expect(pty.written, [pastedA]);
+          expect(outcome(), (1, 0));
+          expect(console.hasDraft, isTrue);
+          spinner.cancel();
+          console.dispose();
+          expect(outcome(), (1, 0), reason: 'once');
+        });
+      });
+
+      test('is dropped when the owner clears the line before its Enter', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say('\x1b[?2004h> ');
+
+          final outcome = given(console);
+          async.elapse(const Duration(milliseconds: 260));
+          console.terminal.onOutput!('\x03');
+          async.elapse(const Duration(seconds: 2));
+          expect(pty.written, [pastedA, '\x03']);
+          expect(outcome(), (1, 0));
+          expect(console.hasDraft, isFalse);
+          console.dispose();
+        });
+      });
+
+      test('is dropped when the console is let go of before its Enter', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say('\x1b[?2004h> ');
+
+          final outcome = given(console);
+          async.elapse(const Duration(milliseconds: 260));
+          unawaited(console.release());
+          expect(outcome(), (1, 0));
+          console.dispose();
+          expect(outcome(), (1, 0), reason: 'once');
+        });
+      });
+
+      test(
+        'pasted and overtaken by a second goes or stays with the second',
+        () {
+          fakeAsync((async) {
+            final world = FakeConsoleWorld();
+            final console = _console(async, world);
+            final pty = _started(async, world, console);
+            pty.say('\x1b[?2004h> ');
+
+            final first = given(console);
+            async.elapse(const Duration(milliseconds: 260));
+            final second = given(console, text: 'B');
+            expect(first(), (0, 0));
+            async.elapse(const Duration(seconds: 2));
+            expect(pty.written.last, '\r');
+            expect((first(), second()), ((0, 1), (0, 1)));
+
+            // Overtaken, and the line cleared: both dropped.
+            final third = given(console, text: 'C');
+            async.elapse(const Duration(milliseconds: 260));
+            final fourth = given(console, text: 'D');
+            async.elapse(const Duration(milliseconds: 260));
+            console.terminal.onOutput!('\x03');
+            expect((third(), fourth()), ((1, 0), (1, 0)));
+            console.dispose();
+          });
+        },
+      );
+
+      test('given alone is dropped when the owner types into the line, '
+          'before its paste or its Enter', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+
+          // Before the paste: never pasted.
+          pty.say('\x1b[?2004h> ');
+          async.flushMicrotasks();
+          final waiting = given(console, alone: true);
+          console.terminal.onOutput!('x');
+          expect(waiting(), (1, 0));
+          expect(console.hasDraft, isTrue);
+          async.elapse(const Duration(seconds: 2));
+          expect(pty.written, ['x']);
+
+          // Pasted, before its Enter: left in the owner's line, no Enter.
+          console.terminal.keyInput(TerminalKey.enter);
+          pty.written.clear();
+          final pasted = given(console, alone: true);
+          async.elapse(const Duration(milliseconds: 260));
+          console.terminal.keyInput(TerminalKey.backspace);
+          async.elapse(const Duration(seconds: 2));
+          expect(pty.written, [pastedA, '\x7f']);
+          expect(pasted(), (1, 0));
+          expect(console.hasDraft, isTrue);
+          console.dispose();
+        });
+      });
+
+      test("not alone is the owner's own and goes on under a draft", () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say('\x1b[?2004h> ');
+
+          async.flushMicrotasks();
+          final outcome = given(console);
+          console.terminal.onOutput!('x');
+          async.elapse(const Duration(seconds: 2));
+          expect(pty.written, ['x', pastedA, '\r']);
+          expect(outcome(), (0, 1));
+          console.dispose();
+        });
+      });
+
+      test("a draft is the owner's key, Backspace among them, and goes with "
+          "Enter, Ctrl+C and another conversation shown", () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          _started(async, world, console).say('\x1b[?2004h> ');
+          async.flushMicrotasks();
+
+          expect(console.hasDraft, isFalse);
+          for (final (key, clears) in [
+            (() => console.terminal.keyInput(TerminalKey.enter), true),
+            (() => console.terminal.onOutput!('\x03'), true),
+            (() => console.follow('bbbbbbbb'), true),
+            (() => console.terminal.onOutput!('\x1b[<35;10;5M'), false),
+          ]) {
+            console.terminal.keyInput(TerminalKey.backspace);
+            expect(console.hasDraft, isTrue);
+            key();
+            expect(console.hasDraft, !clears);
+          }
+          console.dispose();
+        });
+      });
+
+      // The first review of tasks 178 and 180: the paths below confirmed a
+      // word that never went, or left one with no outcome.
+      test('a dialog that stands drops a word alone, left in the line', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say('\x1b[?2004h> ');
+
+          final outcome = given(console, alone: true);
+          async.elapse(const Duration(milliseconds: 260));
+          expect(pty.written, [pastedA]);
+          pty.say('\x1b[?2004l Allow?');
+          async.flushMicrotasks();
+          expect(outcome(), (0, 0), reason: 'the prompt may blink');
+          async.elapse(const Duration(milliseconds: 300));
+          expect(outcome(), (1, 0));
+          expect(console.hasDraft, isTrue);
+          async.elapse(const Duration(seconds: 2));
+          expect(pty.written, [pastedA]);
+          console.dispose();
+          expect(outcome(), (1, 0), reason: 'once');
+        });
+      });
+
+      test('the window sends no Enter into a dialog that went quiet', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say('\x1b[?2004h> ');
+
+          final outcome = given(console);
+          async.elapse(const Duration(milliseconds: 260));
+          expect(pty.written, [pastedA]);
+          pty.say('\x1b[?2004l Allow?');
+          async.elapse(const Duration(seconds: 2));
+          expect(pty.written, [pastedA]);
+          expect(outcome(), (0, 0));
+
+          // The prompt back, its Enter goes.
+          pty.say('\x1b[?2004h> A');
+          async.elapse(const Duration(seconds: 2));
+          expect(pty.written, [pastedA, '\r']);
+          expect(outcome(), (0, 1));
+          console.dispose();
+        });
+      });
+
+      test("the owner's Enter into a dialog answers it and drops what waits, "
+          'left in the line', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say('\x1b[?2004h> ');
+
+          final outcome = given(console);
+          async.elapse(const Duration(milliseconds: 260));
+          pty.say('\x1b[?2004l Allow?');
+          async.flushMicrotasks();
+          console.terminal.keyInput(TerminalKey.enter);
+          expect(pty.written, [pastedA, '\r']);
+          expect(outcome(), (1, 0));
+          expect(console.hasDraft, isTrue, reason: 'pasted, never sent');
+          pty.say('\x1b[?2004h> A');
+          async.elapse(const Duration(seconds: 2));
+          expect(pty.written, [
+            pastedA,
+            '\r',
+          ], reason: 'no Enter of the window');
+          console.dispose();
+          expect(outcome(), (1, 0), reason: 'once');
+        });
+      });
+
+      test("the owner's Enter into a dialog drops a text not yet pasted", () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say('\x1b[?2004l Allow?');
+          async.flushMicrotasks();
+
+          final outcome = given(console);
+          console.terminal.keyInput(TerminalKey.enter);
+          expect(outcome(), (1, 0));
+          expect(console.hasDraft, isFalse, reason: 'nothing pasted');
+          pty.say('\x1b[?2004h> ');
+          async.elapse(const Duration(seconds: 2));
+          expect(pty.written, ['\r']);
+          console.dispose();
+          expect(outcome(), (1, 0), reason: 'once');
+        });
+      });
+
+      test('a viewer that ended drops what waits, its Enter never sent', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say('\x1b[?2004h> ');
+
+          final outcome = given(console, alone: true);
+          async.elapse(const Duration(milliseconds: 260));
+          pty.leave(code: 1);
+          async.elapse(const Duration(seconds: 2));
+          expect(console.state, isA<ConsoleAttachFailed>());
+          expect(pty.written, [pastedA]);
+          expect(outcome(), (1, 0));
+          console.dispose();
+          expect(outcome(), (1, 0), reason: 'once');
+        });
+      });
+
+      test("the owner's press drops a word alone before the helper says "
+          'another conversation is shown', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say('\x1b[?2004h> ');
+
+          final outcome = given(console, alone: true);
+          // A move and the wheel are no press.
+          console.terminal.onOutput!('\x1b[<35;4;2M\x1b[<64;4;2M');
+          expect(outcome(), (0, 0));
+          console.terminal.onOutput!('\x1b[<0;4;2M');
+          pty.say('\x1b[?2004l List of conversations');
+          async.elapse(const Duration(milliseconds: 100));
+          console.terminal.onOutput!('\x1b[<0;4;3M');
+          pty.say('\x1b[?2004h B> ');
+          async.elapse(const Duration(milliseconds: 600));
+          console.follow('bbbbbbbb');
+          expect(pty.written, [
+            '\x1b[<35;4;2M\x1b[<64;4;2M',
+            '\x1b[<0;4;2M',
+            '\x1b[<0;4;3M',
+          ]);
+          expect(outcome(), (1, 0));
+          console.dispose();
+        });
+      });
+
+      test('a word alone overtaken by a suggestion and edited is dropped', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say('\x1b[?2004h> ');
+
+          final word = given(console, alone: true);
+          async.elapse(const Duration(milliseconds: 260));
+          final suggestion = given(console, text: 'B');
+          console.terminal.keyInput(TerminalKey.backspace);
+          async.elapse(const Duration(seconds: 1));
+          expect(pty.written, [pastedA, '\x7f', '\x1b[200~B\x1b[201~', '\r']);
+          expect((word(), suggestion()), ((1, 0), (0, 1)));
+          console.dispose();
+        });
+      });
+
+      test('a paste overtaken by a text that never goes is dropped with it, '
+          'and stays a draft', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say('\x1b[?2004h> ');
+
+          final word = given(console, alone: true);
+          async.elapse(const Duration(milliseconds: 260));
+          pty.say('\x1b[?2004l Allow?');
+          final second = given(console, text: 'B');
+          async.elapse(const Duration(seconds: 11));
+          expect(pty.written, [pastedA]);
+          expect((word(), second(), console.hasDraft), ((1, 0), (1, 0), true));
+          console.dispose();
+        });
+      });
+
+      test('Ctrl+C under the kitty keyboard protocol clears the line', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say('\x1b[?2004h> \x1b[>5u');
+          async.flushMicrotasks();
+
+          final outcome = given(console, alone: true);
+          async.elapse(const Duration(milliseconds: 260));
+          console.terminal.keyInput(TerminalKey.keyC, ctrl: true);
+          expect(pty.written.last, '\x1b[99;5u');
+          expect((outcome(), console.hasDraft), ((1, 0), false));
+          console.dispose();
+        });
+      });
+
+      test(
+        "a launch's text is for the job it learned, not one shown later",
+        () {
+          fakeAsync((async) {
+            final world = FakeConsoleWorld();
+            final console = _launch(async, world);
+            unawaited(console.start(columns: 97, rows: 31));
+            async.flushMicrotasks();
+            final outcome = given(console);
+            world.ptys.single
+              ..say('backgrounded · ab12cd34\r\n')
+              ..leave();
+            async.flushMicrotasks();
+            expect(console.showing, 'ab12cd34');
+
+            console.follow('bbbbbbbb');
+            world.ptys.last.say('\x1b[?2004h> ');
+            async.elapse(const Duration(seconds: 1));
+            expect(outcome(), (1, 0));
+            expect(world.ptys.last.written, isEmpty);
+            console.dispose();
+          });
+        },
+      );
+
+      test('a word pasted, then a paste with no Enter, never went', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say('\x1b[?2004h> ');
+
+          final outcome = given(console, alone: true);
+          async.elapse(const Duration(milliseconds: 260));
+          expect(pty.written, [pastedA]);
+          // A suggestion Command-clicked: pasted, no Enter.
+          final draft = given(console, send: false, text: 'B');
+          async.elapse(const Duration(milliseconds: 260));
+          expect(pty.written, [pastedA, '\x1b[200~B\x1b[201~']);
+          expect(outcome(), (1, 0));
+          expect(draft(), (0, 1));
+          expect(console.hasDraft, isTrue);
+          console.dispose();
+          expect(outcome(), (1, 0), reason: 'once');
+        });
+      });
+
+      test('keys in a dialog edit no line and leave no draft', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say('\x1b[?2004l Allow?');
+          async.flushMicrotasks();
+          console.terminal.keyInput(TerminalKey.arrowDown);
+          console.terminal.keyInput(TerminalKey.enter);
+          pty.say('\x1b[?2004h> ');
+          async.flushMicrotasks();
+          expect(console.hasDraft, isFalse);
+          console.dispose();
+        });
+      });
+
+      test('keys in the list of conversations drop what waits, a send of To '
+          'Do too', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say('\x1b[?2004h> ');
+          async.flushMicrotasks();
+
+          // The To Do sends while the owner goes to the list and picks
+          // another conversation.
+          final outcome = given(console);
+          console.terminal.keyInput(TerminalKey.arrowLeft);
+          async.elapse(const Duration(milliseconds: 100));
+          console.terminal.keyInput(TerminalKey.arrowLeft);
+          pty.say('\x1b[?2004l List of conversations');
+          async.flushMicrotasks();
+          expect(outcome(), (0, 0), reason: 'keys in a line');
+          console.terminal.keyInput(TerminalKey.arrowDown);
+          expect(outcome(), (1, 0));
+          console.terminal.keyInput(TerminalKey.enter);
+          pty.say('\x1b[?2004h B> ');
+          async.elapse(const Duration(seconds: 2));
+          expect(pty.written, ['\x1b[D', '\x1b[D', '\x1b[B', '\r']);
+          console.follow('bbbbbbbb');
+          expect(console.hasDraft, isFalse, reason: 'another conversation');
+          console.dispose();
+          expect(outcome(), (1, 0), reason: 'once');
+        });
+      });
+
+      test('a word queued in the list is not sent by the Enter that leaves '
+          'it', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say('\x1b[?2004l List of conversations');
+          async.flushMicrotasks();
+
+          final outcome = given(console, alone: true);
+          console.terminal.keyInput(TerminalKey.enter);
+          expect(outcome(), (1, 0));
+          pty.say('\x1b[?2004h B> ');
+          async.elapse(const Duration(seconds: 2));
+          expect(pty.written, ['\r']);
+          console.dispose();
+          expect(outcome(), (1, 0), reason: 'once');
+        });
+      });
+
+      test('a press in the list drops what waits', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say('\x1b[?2004l List of conversations');
+          async.flushMicrotasks();
+
+          final outcome = given(console);
+          console.terminal.onOutput!('\x1b[<0;4;2M');
+          expect(outcome(), (1, 0));
+          console.dispose();
+        });
+      });
+
+      test('a press in the prompt lets only a word alone go; another text '
+          'goes on', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say('\x1b[?2004h> ');
+          async.flushMicrotasks();
+
+          final outcome = given(console);
+          console.terminal.onOutput!('\x1b[<0;4;2M');
+          async.elapse(const Duration(seconds: 2));
+          expect(pty.written, ['\x1b[<0;4;2M', pastedA, '\r']);
+          expect(outcome(), (0, 1));
+          console.dispose();
+        });
+      });
+
+      test(
+        'a prompt that blinks off and on in two reads keeps a word alone',
+        () {
+          fakeAsync((async) {
+            final world = FakeConsoleWorld();
+            final console = _console(async, world);
+            final pty = _started(async, world, console);
+            pty.say('\x1b[?2004h> ');
+            async.flushMicrotasks();
+
+            final outcome = given(console, alone: true);
+            pty.say('\x1b[?2004l');
+            async.flushMicrotasks();
+            pty.say('\x1b[?2004h> ');
+            async.elapse(const Duration(seconds: 2));
+            expect(pty.written, [pastedA, '\r']);
+            expect(outcome(), (0, 1));
+            console.dispose();
+          });
+        },
+      );
+
+      test("a launch's text is for the job it learns, not dropped by it", () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _launch(async, world);
+          final outcome = given(console);
+
+          console.follow('cccccccc');
+          expect(outcome(), (0, 0));
+          console.follow('dddddddd');
+          expect(outcome(), (1, 0));
+          console.dispose();
+        });
+      });
+    });
+
+    test('a second text before the first is out takes its place', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+
+        console.type('/rename first');
+        console.type('/rename ooo');
+        pty.say('\x1b[?2004h');
+        async.elapse(const Duration(seconds: 1));
+        expect(pty.written, [pasted]);
+        console.dispose();
+      });
+    });
+  });
+
+  group('letting a viewer go', () {
+    test('a viewer that stays is hung up a second after Ctrl+Z and killed a '
+        'second after that', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+        ConsoleRelease? step;
+
+        unawaited(console.release().then((released) => step = released));
+        async.flushMicrotasks();
+
+        expect(pty.written, ['\x1a']);
+        expect(console.isLeaving, isTrue);
+        async.elapse(const Duration(milliseconds: 999));
+        expect(pty.signals, isEmpty);
+        async.elapse(const Duration(milliseconds: 2));
+        expect(pty.signals, [ConsoleSignal.hangUp]);
+        async.elapse(const Duration(milliseconds: 998));
+        expect(pty.signals, [ConsoleSignal.hangUp]);
+        async.elapse(const Duration(milliseconds: 2));
+        expect(pty.signals, [ConsoleSignal.hangUp, ConsoleSignal.kill]);
+        expect(step, ConsoleRelease.kill);
+        expect(world.journal.last, 'console ttys010: released by kill');
+        console.dispose();
+      });
+    });
+
+    test('a viewer that leaves on Ctrl+Z is sent no signal', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld()..leavesOnWrite = {'\x1a'};
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+        ConsoleRelease? step;
+
+        unawaited(console.release().then((released) => step = released));
+        async.elapse(const Duration(seconds: 3));
+
+        expect(pty.signals, isEmpty);
+        expect(step, ConsoleRelease.ctrlZ);
+        expect(world.journal.last, 'console ttys010: released by ctrl-z');
+        expect(
+          console.state,
+          isA<ConsoleLive>(),
+          reason: 'a viewer let go is not one that closed by itself',
+        );
+        console.dispose();
+      });
+    });
+
+    test('a viewer that leaves on the hang-up is not killed', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld()
+          ..leavesOnSignal = {ConsoleSignal.hangUp};
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+        ConsoleRelease? step;
+
+        unawaited(console.release().then((released) => step = released));
+        async.elapse(const Duration(seconds: 3));
+
+        expect(pty.signals, [ConsoleSignal.hangUp]);
+        expect(step, ConsoleRelease.hangUp);
+        expect(world.journal.last, 'console ttys010: released by hang-up');
+        console.dispose();
+      });
+    });
+
+    test('a viewer that leaves after the hang-up is not killed', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+        ConsoleRelease? step;
+
+        unawaited(console.release().then((released) => step = released));
+        async.elapse(const Duration(milliseconds: 1500));
+        pty.leave();
+        async.elapse(const Duration(seconds: 2));
+
+        expect(pty.signals, [ConsoleSignal.hangUp]);
+        expect(step, ConsoleRelease.hangUp);
+        console.dispose();
+      });
+    });
+
+    test('under the kitty keyboard Ctrl+Z goes as CSI u', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld()..leavesOnWrite = {'\x1b[122;5u'};
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+        pty.say('\x1b[>1u');
+        async.flushMicrotasks();
+
+        unawaited(console.release());
+        async.elapse(const Duration(seconds: 3));
+
+        expect(pty.written, ['\x1b[122;5u']);
+        expect(pty.signals, isEmpty);
+        console.dispose();
+      });
+    });
+
+    test('a viewer that has left is sent nothing at all', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+        pty.leave();
+        async.flushMicrotasks();
+        ConsoleRelease? step;
+
+        unawaited(console.release().then((released) => step = released));
+        async.elapse(const Duration(seconds: 3));
+
+        expect(step, ConsoleRelease.alreadyGone);
+        expect(pty.written, isEmpty);
+        expect(pty.signals, isEmpty);
+        expect(world.journal, ['console aaaaaaaa: opened']);
+        console.dispose();
+      });
+    });
+
+    test('quitting hangs up a viewer that stays and sends no kill', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+        ConsoleRelease? step;
+
+        unawaited(
+          console.release(quitting: true).then((released) => step = released),
+        );
+        async.elapse(const Duration(milliseconds: 1001));
+
+        expect(step, ConsoleRelease.hangUp);
+        expect(pty.signals, [ConsoleSignal.hangUp]);
+        async.elapse(const Duration(seconds: 5));
+        expect(pty.signals, [ConsoleSignal.hangUp]);
+        console.dispose();
+      });
+    });
+
+    test('quitting while a viewer waits on its Ctrl+Z stops it at the '
+        'hang-up', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+        unawaited(console.release());
+        async.elapse(const Duration(milliseconds: 500));
+        ConsoleRelease? step;
+
+        unawaited(
+          console.release(quitting: true).then((released) => step = released),
+        );
+        async.elapse(const Duration(milliseconds: 499));
+        expect(step, isNull);
+        async.elapse(const Duration(milliseconds: 2));
+
+        expect(step, ConsoleRelease.hangUp);
+        expect(pty.written, ['\x1a']);
+        async.elapse(const Duration(seconds: 5));
+        expect(pty.signals, [ConsoleSignal.hangUp]);
+        console.dispose();
+      });
+    });
+
+    test('quitting while a hung-up viewer waits stops before the kill', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+        unawaited(console.release());
+        async.elapse(const Duration(milliseconds: 1500));
+        ConsoleRelease? step;
+
+        unawaited(
+          console.release(quitting: true).then((released) => step = released),
+        );
+        async.elapse(const Duration(milliseconds: 501));
+
+        expect(step, ConsoleRelease.hangUp);
+        async.elapse(const Duration(seconds: 5));
+        expect(pty.signals, [ConsoleSignal.hangUp]);
+        expect(world.journal.last, 'console ttys010: released by hang-up');
+        console.dispose();
+      });
+    });
+
+    test('a viewer is let go once however often it is asked', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+
+        unawaited(console.release());
+        async.elapse(const Duration(milliseconds: 500));
+        unawaited(console.release());
+        async.elapse(const Duration(seconds: 3));
+
+        expect(pty.written, ['\x1a']);
+        expect(pty.signals, [ConsoleSignal.hangUp, ConsoleSignal.kill]);
+        console.dispose();
+      });
+    });
+
+    test('a console let go before claude is found starts no viewer', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _console(async, world);
+        unawaited(console.start(columns: 97, rows: 31));
+        ConsoleRelease? step;
+
+        unawaited(console.release().then((released) => step = released));
+        async.elapse(const Duration(seconds: 1));
+
+        expect(step, ConsoleRelease.alreadyGone);
+        expect(world.spawns, isEmpty);
+        expect(console.state, isA<ConsoleStarting>());
+        console.dispose();
+      });
+    });
+
+    test('a console let go while its pty is made lets the viewer go once '
+        'there is one', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld()
+          ..spawnTakes = const Duration(milliseconds: 200);
+        final console = _console(async, world);
+        unawaited(console.start(columns: 97, rows: 31));
+        async.flushMicrotasks();
+
+        unawaited(console.release());
+        async.elapse(const Duration(milliseconds: 200));
+
+        final pty = world.ptys.single;
+        expect(pty.written, ['\x1a']);
+        async.elapse(const Duration(milliseconds: 2001));
+        expect(pty.signals, [ConsoleSignal.hangUp, ConsoleSignal.kill]);
+        expect(console.state, isA<ConsoleStarting>());
+        expect(world.journal, isNot(contains('console aaaaaaaa: opened')));
+        console.dispose();
+      });
+    });
+
+    test('a console disposed while its pty is made still lets the viewer go '
+        'and reads the pty to its end', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld()
+          ..spawnTakes = const Duration(milliseconds: 200);
+        final console = _console(async, world);
+        unawaited(console.start(columns: 97, rows: 31));
+        async.flushMicrotasks();
+
+        // As the conductor does with a console it lets go before its pty.
+        unawaited(console.release());
+        console.dispose();
+        async.elapse(const Duration(milliseconds: 200));
+
+        final pty = world.ptys.single;
+        expect(pty.isRead, isTrue, reason: 'unread output holds the pty open');
+        pty.say('still drawing');
+        expect(pty.written, ['\x1a']);
+        async.elapse(const Duration(milliseconds: 2001));
+        expect(pty.signals, [ConsoleSignal.hangUp, ConsoleSignal.kill]);
+        expect(world.journal, contains('console aaaaaaaa: released by kill'));
+      });
+    });
+
+    test('a console disposed while its pty is made is told nothing of its '
+        'failing', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld()
+          ..spawnTakes = const Duration(milliseconds: 200)
+          ..spawnThrows = true;
+        final console = _console(async, world);
+        unawaited(console.start(columns: 97, rows: 31));
+        async.flushMicrotasks();
+
+        unawaited(console.release());
+        console.dispose();
+        async.elapse(const Duration(milliseconds: 200));
+
+        expect(console.state, isA<ConsoleStarting>());
+        expect(world.journal, [
+          'console: /Users/owner/.local/bin/claude attach aaaaaaaa did not '
+              'start: forkpty failed',
+          'console aaaaaaaa: failed',
+        ]);
+      });
+    });
+  });
+
+  test('a viewer that leaves by itself closes the console', () {
+    fakeAsync((async) {
+      final world = FakeConsoleWorld();
+      final console = _console(async, world);
+      final pty = _started(async, world, console);
+      var told = 0;
+      console.addListener(() => told++);
+
+      pty.leave();
+      async.flushMicrotasks();
+
+      expect(console.state, isA<ConsoleClosed>());
+      expect(told, 1);
+      expect(world.journal, ['console aaaaaaaa: opened']);
+      console.dispose();
+    });
+  });
+
+  /// `claude attach` exits with 1 when it cannot wake the job (a folder
+  /// not trusted) and with 0 when the viewer leaves the usual way: Claude
+  /// Code 2.1.332, `qr(v.outcome==="error"?1:0)` and the wake's `qr(1)`.
+  test('a viewer that ends with a code other than 0 keeps its words', () {
+    fakeAsync((async) {
+      final world = FakeConsoleWorld();
+      final console = _console(async, world);
+      final pty = _started(async, world, console);
+
+      pty.say("Couldn't wake aaaaaaaa \u2014 Workspace not trusted.");
+      pty.leave(code: 1);
+      async.flushMicrotasks();
+
+      expect(
+        console.state,
+        isA<ConsoleAttachFailed>().having((s) => s.code, 'code', 1),
+      );
+      expect(
+        console.terminal.buffer.lines[0].getText(),
+        "Couldn't wake aaaaaaaa \u2014 Workspace not trusted.",
+      );
+      expect(world.journal, [
+        'console aaaaaaaa: opened',
+        'console aaaaaaaa: failed code 1',
+      ]);
+      console.dispose();
+    });
+  });
+
+  test('a viewer ended by a signal closes the console', () {
+    fakeAsync((async) {
+      final world = FakeConsoleWorld();
+      final console = _console(async, world);
+      final pty = _started(async, world, console);
+
+      pty.leave(signal: 15);
+      async.flushMicrotasks();
+
+      expect(console.state, isA<ConsoleClosed>());
+      console.dispose();
+    });
+  });
+
+  test('what the viewer draws reaches the terminal and the keys reach the '
+      'viewer', () {
+    fakeAsync((async) {
+      final world = FakeConsoleWorld();
+      final console = _console(async, world);
+      final pty = _started(async, world, console);
+
+      pty.say('saqlume console');
+      async.flushMicrotasks();
+      console.terminal.textInput('x');
+
+      expect(console.terminal.buffer.lines[0].getText(), 'saqlume console');
+      expect(pty.written, ['x']);
+      console.dispose();
+    });
+  });
+
+  test('the journal hears the conversation name once for every change', () {
+    fakeAsync((async) {
+      final world = FakeConsoleWorld();
+      final console = _console(async, world);
+      final pty = _started(async, world, console);
+
+      pty
+        ..say('\x1b]0;✳ Panel rows\x07')
+        ..say('\x1b]0;⠂ Panel rows\x07')
+        ..say('\x1b]0;✳ Panel rows\x07')
+        ..say('\x1b]0;✳ Banner\x07');
+      async.flushMicrotasks();
+
+      expect(world.journal.skip(1), [
+        'console aaaaaaaa: title Panel rows',
+        'console aaaaaaaa: title Banner',
+      ]);
+      console.dispose();
+    });
+  });
+
+  test('the clipboard is never read to the viewer', () {
+    fakeAsync((async) {
+      final world = FakeConsoleWorld();
+      final console = _console(async, world);
+      final pty = _started(async, world, console);
+
+      pty.say('\x1b]52;c;?\x07');
+      async.flushMicrotasks();
+
+      expect(pty.written, isEmpty);
+      expect(console.terminal.onClipboardQuery, isNotNull);
+      console.dispose();
+    });
+  });
+
+  test('colour questions are answered with no view, in the app brightness', () {
+    fakeAsync((async) {
+      final world = FakeConsoleWorld()..brightness = Brightness.dark;
+      final console = _console(async, world);
+      final pty = _started(async, world, console);
+
+      pty
+        ..say('\x1b]11;?\x1b\\')
+        ..say('\x1b[?996n');
+      async.flushMicrotasks();
+      world.brightness = Brightness.light;
+      pty
+        ..say('\x1b]10;?\x1b\\')
+        ..say('\x1b[?996n');
+      async.flushMicrotasks();
+
+      expect(pty.written, [
+        '\x1b]11;rgb:1212/1313/1414\x1b\\',
+        '\x1b[?997;1n',
+        '\x1b]10;rgb:2020/2020/2020\x1b\\',
+        '\x1b[?997;2n',
+      ]);
+      console.dispose();
+    });
+  });
+
+  test('following another job reads its folder for the links', () {
+    fakeAsync((async) {
+      final world = FakeConsoleWorld()
+        ..folders = {
+          'aaaaaaaa': '/Users/owner/work/panel',
+          'bbbbbbbb': '/Users/owner/work/banner',
+        };
+      final console = _console(async, world);
+      _started(async, world, console);
+      expect(
+        (console.showing, console.folder),
+        ('aaaaaaaa', '/Users/owner/work/panel'),
+      );
+
+      console.follow('bbbbbbbb');
+      async.flushMicrotasks();
+      expect(
+        (console.showing, console.folder),
+        ('bbbbbbbb', '/Users/owner/work/banner'),
+      );
+
+      console.follow(null);
+      async.flushMicrotasks();
+      expect(
+        (console.showing, console.folder),
+        (null, '/Users/owner/work/panel'),
+        reason: 'in the list, links are read from the job it was opened on',
+      );
+      console.dispose();
+    });
+  });
+
+  /// A conversation that went into a worktree by `cd` while its console was
+  /// open kept the checkout for its links, and a folder it wrote from the
+  /// worktree did not open (the owner, 2026-11-13).
+  test('the folder for the links is read again while the console is open', () {
+    fakeAsync((async) {
+      final world = FakeConsoleWorld()
+        ..viewerPoll = const Duration(seconds: 1)
+        ..folders = {'aaaaaaaa': '/Users/owner/work/panel'};
+      final console = _console(async, world);
+      _started(async, world, console);
+      expect(console.folder, '/Users/owner/work/panel');
+
+      world.folders['aaaaaaaa'] = '/Users/owner/work/panel/.claude/worktrees/w';
+      async.elapse(const Duration(seconds: 1));
+      expect(console.folder, '/Users/owner/work/panel/.claude/worktrees/w');
+
+      world.folders['aaaaaaaa'] = '/Users/owner/work/panel';
+      async.elapse(const Duration(seconds: 1));
+      expect(console.folder, '/Users/owner/work/panel', reason: 'and back');
+      console.dispose();
+    });
+  });
+
+  group('a launch', () {
+    test('is named in the journal by the last part of its folder', () {
+      final world = FakeConsoleWorld();
+      ConsoleSession made(String folder) {
+        final console = ConsoleSession.launch(
+          launch: LaunchRequest(folder: folder, storage: ''),
+          runtime: world.runtime(),
+        );
+        addTearDown(console.dispose);
+        return console;
+      }
+
+      final viewer = ConsoleSession(job: 'aaaaaaaa', runtime: world.runtime());
+      addTearDown(viewer.dispose);
+
+      expect(made('/Users/owner/work/panel/').name, 'launch panel');
+      expect(made('/').name, 'launch /');
+      expect(
+        (viewer.name, viewer.launch, viewer.isLaunching),
+        ('aaaaaaaa', null, false),
+      );
+    });
+
+    test('runs claude --bg in its folder under its login and asks no '
+        'terminal', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _launch(async, world);
+        expect(
+          (console.job, console.isLaunching, console.name, console.folder),
+          (null, true, 'launch panel', '/Users/owner/work/panel'),
+        );
+
+        _started(async, world, console);
+        async.elapse(const Duration(seconds: 1));
+
+        final spawn = world.spawns.single;
+        expect(spawn.executable, '/Users/owner/.local/bin/claude');
+        expect(spawn.arguments, ['--bg']);
+        expect(spawn.workingDirectory, '/Users/owner/work/panel');
+        expect(spawn.environment, {
+          ...world.runtime().environment,
+          'CLAUDE_SECURESTORAGE_CONFIG_DIR': '/Users/owner/.claude-auth-1',
+        });
+        expect((spawn.columns, spawn.rows), (97, 31));
+        expect(console.launch, _request);
+        expect((console.showing, console.tty), (null, null));
+        expect(world.askedTerminals, isEmpty);
+        expect(console.startedAt, _start);
+        expect(world.journal, ['launch panel: started']);
+        console.dispose();
+      });
+    });
+
+    test('that says its job becomes the viewer of that job', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _launch(async, world);
+        final launch = _started(async, world, console);
+        var told = 0;
+        console.addListener(() => told++);
+
+        async.elapse(const Duration(seconds: 5));
+        launch
+          ..say('backgrounded · \x1b[36mab12cd34\x1b[39m · panel\r\n')
+          ..leave();
+        async.flushMicrotasks();
+
+        expect(world.spawns, hasLength(2));
+        final attach = world.spawns.last;
+        expect(attach.executable, '/Users/owner/.local/bin/claude');
+        expect(attach.arguments, ['attach', 'ab12cd34']);
+        expect(attach.workingDirectory, '/Users/owner');
+        expect(attach.environment, world.runtime().environment);
+        expect((attach.columns, attach.rows), (97, 31));
+        expect(
+          (console.job, console.showing, console.isLaunching, console.name),
+          ('ab12cd34', 'ab12cd34', false, 'ab12cd34'),
+        );
+        expect(console.state, isA<ConsoleLive>());
+        expect(console.startedAt, _start.add(const Duration(seconds: 5)));
+        expect(console.tty, 'ttys011');
+        expect(world.askedTerminals, [4243]);
+        expect(console.folder, '/Users/owner/work/panel');
+        expect(told, greaterThan(0));
+        expect(world.journal, [
+          'launch panel: started',
+          'launch panel: backgrounded ab12cd34',
+          'console ab12cd34: opened',
+        ]);
+
+        console.terminal.textInput('x');
+        expect(world.ptys.last.written, ['x']);
+        expect(launch.written, isEmpty);
+        console.dispose();
+      });
+    });
+
+    test('hands the viewer a clean screen', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _launch(async, world);
+        final launch = _started(async, world, console);
+        final terminal = console.terminal;
+        // The trust screen: the alternate screen, kitty's flags, bracketed
+        // paste, the mouse and focus reports, and a word selected on it.
+        launch.say(
+          '\x1b[?1049h\x1b[>5u\x1b[?2004h\x1b[?1003h\x1b[?1004h'
+          'Trust this folder?\r\n',
+        );
+        async.flushMicrotasks();
+        console.controller.setSelection(
+          terminal.buffer.createAnchor(0, 0),
+          terminal.buffer.createAnchor(5, 0),
+        );
+        expect(terminal.kittyKeyboardMode, 5);
+
+        launch
+          ..say('backgrounded · ab12cd34\r\n')
+          // Cut off inside a title.
+          ..say('\x1b]0;✳ pan')
+          ..leave();
+        async.flushMicrotasks();
+        world.ptys.last.say('viewer');
+        async.flushMicrotasks();
+
+        expect(terminal.buffer.getText().trim(), 'viewer');
+        expect(terminal.isUsingAltBuffer, isFalse);
+        expect(terminal.kittyKeyboardMode, 0);
+        expect(terminal.bracketedPasteMode, isFalse);
+        expect(terminal.mouseMode, MouseMode.none);
+        expect(terminal.reportFocusMode, isFalse);
+        expect(console.controller.selection, isNull);
+        console.dispose();
+      });
+    });
+
+    test('finds its job in output that comes after the exit', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _launch(async, world);
+        final launch = _started(async, world, console);
+
+        launch.leave(endsOutput: false);
+        async.flushMicrotasks();
+        launch.say('backgrounded · ab12cd34');
+        async.elapse(const Duration(milliseconds: 500));
+        expect(world.spawns, hasLength(1), reason: 'its output goes on');
+
+        launch.endOutput();
+        async.flushMicrotasks();
+
+        expect(world.spawns.last.arguments, ['attach', 'ab12cd34']);
+        console.dispose();
+      });
+    });
+
+    test('whose output never ends is over a second after the exit', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _launch(async, world);
+        final launch = _started(async, world, console);
+
+        launch
+          ..say('backgrounded · ab12cd34')
+          ..leave(endsOutput: false);
+        async.elapse(const Duration(milliseconds: 999));
+        expect(world.spawns, hasLength(1));
+
+        async.elapse(const Duration(milliseconds: 2));
+
+        expect(world.spawns.last.arguments, ['attach', 'ab12cd34']);
+        expect(
+          launch.isRead,
+          isFalse,
+          reason: 'what it says later is nobody’s',
+        );
+        console.dispose();
+      });
+    });
+
+    test('that exits 1 fails with its code, keeps its screen and journals '
+        'none of it', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _launch(async, world);
+        final launch = _started(async, world, console);
+
+        launch
+          ..say('\x1b]0;✳ /Users/owner/work/panel\x07')
+          ..say('Trust /Users/owner/work/panel?\r\n')
+          ..say('backgrounded · ab12cd34')
+          ..leave(code: 1);
+        async.flushMicrotasks();
+
+        expect(
+          console.state,
+          isA<ConsoleLaunchFailed>()
+              .having((s) => s.code, 'code', 1)
+              .having((s) => s.signal, 'signal', null),
+        );
+        expect(world.spawns, hasLength(1));
+        expect((console.job, console.isLaunching), (null, true));
+        expect(
+          console.terminal.buffer.lines[0].getText(),
+          'Trust /Users/owner/work/panel?',
+        );
+        expect(world.journal, [
+          'launch panel: started',
+          'launch panel: failed code 1',
+        ]);
+        console.dispose();
+      });
+    });
+
+    test('that exits 0 without a job fails with code 0', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _launch(async, world);
+        final launch = _started(async, world, console);
+
+        launch
+          ..say('backgrounded · ab12cd345')
+          ..leave();
+        async.flushMicrotasks();
+
+        expect(
+          console.state,
+          isA<ConsoleLaunchFailed>()
+              .having((s) => s.code, 'code', 0)
+              .having((s) => s.signal, 'signal', null),
+        );
+        expect(world.spawns, hasLength(1));
+        expect(world.journal.last, 'launch panel: failed no job');
+        console.dispose();
+      });
+    });
+
+    test('ended by a signal fails with the signal', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _launch(async, world);
+        final launch = _started(async, world, console);
+
+        launch.leave(signal: 9);
+        async.flushMicrotasks();
+
+        expect(
+          console.state,
+          isA<ConsoleLaunchFailed>()
+              .having((s) => s.code, 'code', null)
+              .having((s) => s.signal, 'signal', 9),
+        );
+        expect(world.journal.last, 'launch panel: failed signal 9');
+        console.dispose();
+      });
+    });
+
+    test('whose exit could not be read fails with neither', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _launch(async, world);
+        final launch = _started(async, world, console);
+
+        launch.leave(code: null);
+        async.flushMicrotasks();
+
+        expect(
+          console.state,
+          isA<ConsoleLaunchFailed>()
+              .having((s) => s.code, 'code', null)
+              .having((s) => s.signal, 'signal', null),
+        );
+        expect(world.journal.last, 'launch panel: failed');
+        console.dispose();
+      });
+    });
+
+    test('with no claude says so and starts nothing', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld(claude: null);
+        final console = _launch(async, world);
+
+        unawaited(console.start(columns: 97, rows: 31));
+        async.flushMicrotasks();
+
+        expect(
+          console.state,
+          isA<ConsoleFailed>().having(
+            (s) => s.why,
+            'why',
+            ConsoleFailure.noClaude,
+          ),
+        );
+        expect(world.spawns, isEmpty);
+        expect(world.journal, [
+          'console: no claude in ~/.local/bin or in /bin/zsh',
+        ]);
+        console.dispose();
+      });
+    });
+
+    test('whose pty does not start, as in a folder gone from the disk, says '
+        'so', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld()..spawnThrows = true;
+        final console = _launch(async, world);
+
+        unawaited(console.start(columns: 97, rows: 31));
+        async.flushMicrotasks();
+
+        expect(
+          console.state,
+          isA<ConsoleFailed>().having(
+            (s) => s.why,
+            'why',
+            ConsoleFailure.didNotStart,
+          ),
+        );
+        expect(world.spawns.single.arguments, ['--bg']);
+        expect(world.journal, [
+          'console: /Users/owner/.local/bin/claude --bg did not start: '
+              'forkpty failed',
+          'launch panel: failed',
+        ]);
+        console.dispose();
+      });
+    });
+
+    test('let go is hung up, then killed, and sent no Ctrl+Z', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _launch(async, world);
+        final launch = _started(async, world, console);
+        // The trust screen's keyboard: kitty's flags, as 2.1.302 sets them.
+        launch.say('\x1b[>5u');
+        async.flushMicrotasks();
+        ConsoleRelease? step;
+
+        unawaited(console.release().then((released) => step = released));
+        async.flushMicrotasks();
+        expect(launch.signals, [ConsoleSignal.hangUp]);
+        async.elapse(const Duration(milliseconds: 999));
+        expect(launch.signals, [ConsoleSignal.hangUp]);
+        async.elapse(const Duration(milliseconds: 2));
+
+        expect(launch.signals, [ConsoleSignal.hangUp, ConsoleSignal.kill]);
+        expect(launch.written, isEmpty);
+        expect(step, ConsoleRelease.kill);
+        expect(world.journal, [
+          'launch panel: started',
+          'launch panel: let go',
+          'console launch panel: released by kill',
+        ]);
+        console.dispose();
+      });
+    });
+
+    test('let go at quit is hung up and sent nothing more', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _launch(async, world);
+        final launch = _started(async, world, console);
+        ConsoleRelease? step;
+
+        unawaited(
+          console.release(quitting: true).then((released) => step = released),
+        );
+        async.flushMicrotasks();
+        expect(step, ConsoleRelease.hangUp);
+        async.elapse(const Duration(seconds: 3));
+
+        expect(launch.signals, [ConsoleSignal.hangUp]);
+        expect(launch.written, isEmpty);
+        console.dispose();
+      });
+    });
+
+    test('let go while its pty is made is hung up once there is one', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld()
+          ..spawnTakes = const Duration(milliseconds: 100);
+        final console = _launch(async, world);
+        unawaited(console.start(columns: 97, rows: 31));
+        async.flushMicrotasks();
+
+        unawaited(console.release());
+        async.elapse(const Duration(milliseconds: 100));
+        final launch = world.ptys.single;
+        expect(launch.signals, [ConsoleSignal.hangUp]);
+        async.elapse(const Duration(milliseconds: 1001));
+
+        expect(launch.signals, [ConsoleSignal.hangUp, ConsoleSignal.kill]);
+        expect(launch.written, isEmpty);
+        console.dispose();
+      });
+    });
+
+    test('let go while its viewer is made lets the viewer go once there is '
+        'one', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _launch(async, world);
+        final launch = _started(async, world, console);
+        world.spawnTakes = const Duration(milliseconds: 100);
+        launch
+          ..say('backgrounded · ab12cd34')
+          ..leave();
+        async.flushMicrotasks();
+        expect(
+          (world.spawns.length, world.ptys.length),
+          (2, 1),
+          reason: 'the viewer is being made',
+        );
+
+        unawaited(console.release());
+        async.elapse(const Duration(milliseconds: 100));
+
+        final viewer = world.ptys.last;
+        expect(viewer.written, ['\x1a']);
+        async.elapse(const Duration(milliseconds: 999));
+        expect(viewer.signals, isEmpty);
+        async.elapse(const Duration(milliseconds: 2));
+        expect(viewer.signals, [ConsoleSignal.hangUp]);
+        async.elapse(const Duration(milliseconds: 998));
+        expect(viewer.signals, [ConsoleSignal.hangUp]);
+        async.elapse(const Duration(milliseconds: 2));
+        expect(viewer.signals, [ConsoleSignal.hangUp, ConsoleSignal.kill]);
+        expect(launch.signals, isEmpty);
+        expect(world.journal, isNot(contains('console ab12cd34: opened')));
+        console.dispose();
+      });
+    });
+
+    test('let go after it exited is sent nothing and attaches to nothing', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _launch(async, world);
+        final launch = _started(async, world, console);
+        launch
+          ..say('backgrounded · ab12cd34')
+          ..leave(endsOutput: false);
+        async.flushMicrotasks();
+        ConsoleRelease? step;
+
+        unawaited(console.release().then((released) => step = released));
+        async.elapse(const Duration(seconds: 3));
+
+        expect(step, ConsoleRelease.alreadyGone);
+        expect(launch.signals, isEmpty);
+        expect(launch.written, isEmpty);
+        expect(world.spawns, hasLength(1));
+        expect(world.journal, [
+          'launch panel: started',
+          'launch panel: let go',
+        ]);
+        console.dispose();
+      });
+    });
+  });
+
+  group('flutter_pty2 as a console pty', () {
+    test('split UTF-8 comes out whole and broken bytes as replacements', () {
+      fakeAsync((async) {
+        final session = _Session();
+        final pty = consolePtyOf(session);
+        final text = <String>[];
+        pty.text.listen(text.add);
+
+        session
+          ..say([0xd0])
+          ..say([0xbf, 0xd1, 0x80, 0xf0, 0x9f])
+          ..say([0x91, 0x8d, 0xff]);
+        async.flushMicrotasks();
+
+        expect(text.join(), 'пр\u{1F44D}�');
+      });
+    });
+
+    test('signals go to the viewer group and none after it exited', () {
+      fakeAsync((async) {
+        final session = _Session();
+        final pty = consolePtyOf(session);
+
+        pty
+          ..signal(ConsoleSignal.hangUp)
+          ..signal(ConsoleSignal.kill);
+        session.exit();
+        async.flushMicrotasks();
+        pty
+          ..signal(ConsoleSignal.hangUp)
+          ..write('x')
+          ..resize(100, 30);
+
+        expect(session.signals, [
+          (PosixSignal.hup, PosixSignalTarget.shellProcessGroup),
+          (PosixSignal.kill, PosixSignalTarget.shellProcessGroup),
+        ]);
+        expect(session.written, isEmpty);
+        expect(session.sizes, isEmpty);
+        expect(pty.hasExited, isTrue);
+        expect(pty.pid, 4242, reason: 'the pid is read once, while it is good');
+      });
+    });
+
+    test('keys and sizes reach the session while the viewer is there', () {
+      fakeAsync((async) {
+        final session = _Session();
+        final pty = consolePtyOf(session);
+
+        pty
+          ..write('п')
+          ..resize(120, 40);
+        async.flushMicrotasks();
+
+        expect(session.written, [
+          [0xd0, 0xbf],
+        ]);
+        expect(session.sizes.single.columns, 120);
+        expect(session.sizes.single.rows, 40);
+      });
+    });
+
+    test('the session is closed once all of its output is in', () {
+      fakeAsync((async) {
+        final session = _Session();
+        consolePtyOf(session);
+
+        session.exit();
+        async.flushMicrotasks();
+        expect(session.closed, isFalse);
+        session.finish();
+        async.flushMicrotasks();
+
+        expect(session.closed, isTrue);
+      });
+    });
+
+    /// What a launch's line says: the code, or the signal, and neither while
+    /// the program runs.
+    test('the exit says its code or its signal once the viewer has left', () {
+      fakeAsync((async) {
+        final coded = _Session();
+        final codedPty = consolePtyOf(coded);
+        final signalled = _Session();
+        final signalledPty = consolePtyOf(signalled);
+        expect((codedPty.exitCode, codedPty.exitSignal), (null, null));
+
+        coded.exit(const PtyExitCode(3));
+        signalled.exit(const PtySignalExit(9));
+        async.flushMicrotasks();
+
+        expect((codedPty.exitCode, codedPty.exitSignal), (3, null));
+        expect((signalledPty.exitCode, signalledPty.exitSignal), (null, 9));
+      });
+    });
+
+    test('the code is there by the time the exit is heard', () {
+      fakeAsync((async) {
+        final session = _Session();
+        final pty = consolePtyOf(session);
+        final heard = <(int?, int?)>[];
+        unawaited(
+          pty.exited.then((_) => heard.add((pty.exitCode, pty.exitSignal))),
+        );
+
+        session.exit(const PtyExitCode(1));
+        async.flushMicrotasks();
+
+        expect(heard, [(1, null)]);
+      });
+    });
+
+    test('an exit that could not be read says neither', () {
+      fakeAsync((async) {
+        final session = _Session();
+        final pty = consolePtyOf(session);
+
+        session.exitUnread();
+        async.flushMicrotasks();
+
+        expect(pty.hasExited, isTrue);
+        expect((pty.exitCode, pty.exitSignal), (null, null));
+      });
+    });
+  });
+
+  group('the fake pty of the cases', () {
+    test('leaves with a code, or with a signal', () {
+      final coded = FakeConsolePty(pid: 1)..leave(code: 3);
+      final signalled = FakeConsolePty(pid: 2)..leave(signal: 9);
+      final plain = FakeConsolePty(pid: 3)..leave();
+      final running = FakeConsolePty(pid: 4);
+
+      expect((coded.exitCode, coded.exitSignal), (3, null));
+      expect((signalled.exitCode, signalled.exitSignal), (null, 9));
+      expect((plain.exitCode, plain.exitSignal), (0, null));
+      expect((running.exitCode, running.exitSignal), (null, null));
+    });
+
+    /// The last of a launch's output may come after its exit, or never.
+    test('can go on saying things after it left', () async {
+      final pty = FakeConsolePty(pid: 1);
+      final text = <String>[];
+      var ended = false;
+      pty.text.listen(text.add, onDone: () => ended = true);
+
+      pty
+        ..say('a')
+        ..leave(code: 1, endsOutput: false)
+        ..say('b');
+      await pumpEventQueue();
+      expect(pty.hasExited, isTrue);
+      expect(ended, isFalse);
+
+      pty.endOutput();
+      await pumpEventQueue();
+
+      expect(text, ['a', 'b']);
+      expect(ended, isTrue);
+    });
+  });
+}
+
+/// A flutter_pty2 session with no process: the pid throws once it is
+/// closed, as the real one's does.
+final class _Session implements PtySession {
+  late final _output = StreamController<Uint8List>();
+  late final _processExit = Completer<PtyExit>();
+  late final _done = Completer<PtyExit>();
+  final signals = <(PosixSignal, PosixSignalTarget)>[];
+  final written = <List<int>>[];
+  final sizes = <PtySize>[];
+  var closed = false;
+
+  void say(List<int> bytes) => _output.add(Uint8List.fromList(bytes));
+  void exit([PtyExit exit = const PtyExitCode(0)]) =>
+      _processExit.complete(exit);
+
+  /// flutter_pty2 could not tell how the process ended.
+  void exitUnread() => _processExit.completeError(const PtyClosedException());
+
+  void finish() {
+    unawaited(_output.close());
+    _done.complete(const PtyExitCode(0));
+  }
+
+  @override
+  int get pid => closed ? throw const PtyClosedException() : 4242;
+
+  @override
+  PtyCapabilities get capabilities => throw UnimplementedError();
+
+  @override
+  Stream<Uint8List> get output => _output.stream;
+
+  @override
+  PtyInput get input => _Input(written);
+
+  @override
+  Future<PtyExit> get processExit => _processExit.future;
+
+  @override
+  Future<PtyExit> get done => _done.future;
+
+  @override
+  void resize(PtySize size) => sizes.add(size);
+
+  @override
+  void kill() => throw UnimplementedError('the console never kills by pid');
+
+  @override
+  void sendSignal(
+    PosixSignal signal, {
+    PosixSignalTarget target = PosixSignalTarget.foregroundProcessGroup,
+  }) => signals.add((signal, target));
+
+  @override
+  Future<void> close() async => closed = true;
+}
+
+final class _Input implements PtyInput {
+  _Input(this._written);
+  final List<List<int>> _written;
+
+  @override
+  Future<void> write(Uint8List data) async => _written.add(data.toList());
+
+  @override
+  PtyWriteResult tryWrite(Uint8List data) {
+    _written.add(data.toList());
+    return PtyWriteResult.accepted;
+  }
+
+  @override
+  Future<void> flush() async {}
+}

@@ -1,0 +1,5 @@
+# The desk asks the first offer of a task only. Task 167.
+in: NoOpenOffers
+property: ClosedHoldsNoOpenOffer
+- NoOpenOffers(t) == \A o \in Slots : offers[t][o] # "open"
++ NoOpenOffers(t) == offers[t][1] # "open"

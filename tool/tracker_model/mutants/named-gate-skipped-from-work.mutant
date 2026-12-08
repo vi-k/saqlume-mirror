@@ -1,0 +1,7 @@
+# The desk lets a step from work pass over a gate the owner's words named: after their
+# Accept stage, or with words that accepted nothing, the session would skip a gate. Only the
+# step that leaves a gate on the owner's words reads the names. Task 127.
+in: ForwardOK
+property: GateNotSkippedInInteractive
+-          /\ j \in Gates \ OnEntry => ModeOf(i) # "interactive"
++          /\ j \in Gates \ OnEntry => ModeOf(i) # "interactive" \/ (i \in Tasks /\ j \in named[i])

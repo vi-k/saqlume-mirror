@@ -1,0 +1,6 @@
+# The desk refuses the epic's handing over on its last stage in auto. Backlog, the stages
+# model's seven rules.
+in: ReviewOK
+property: RightCallsGoThrough
+-          /\ (mode[E] = "interactive" \/ stage[E] = Last)
++          /\ mode[E] = "interactive"

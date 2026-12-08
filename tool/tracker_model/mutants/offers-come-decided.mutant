@@ -1,0 +1,5 @@
+# A session's offer comes in dropped, decided by the session. Task 167.
+in: Offer
+property: OfferComesOpen
+-        IN /\ offers' = [offers EXCEPT ![t][o] = "open"]
++        IN /\ offers' = [offers EXCEPT ![t][o] = "drop"]

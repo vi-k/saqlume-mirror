@@ -1,0 +1,5 @@
+# The second done of a task returned from the archive takes it out of the composition of the closed release it leaves for the next one.
+in: Done
+property: ClosedReleaseIsFrozen
+-     /\ UNCHANGED snapshot
++     /\ snapshot' = IF release[t] = None THEN snapshot ELSE [snapshot EXCEPT ![release[t]] = @ \ {t}]

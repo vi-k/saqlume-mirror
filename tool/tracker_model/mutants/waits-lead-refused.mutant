@@ -1,0 +1,5 @@
+# The desk refuses the epic's lead a wait on an open task of the epic. Task 135.
+in: AgentMayWait
+property: RightWaitsGoThrough
+-     \/ t \in EpicTasks /\ lead = s /\ holder[t] = None /\ status[t] = "open"
++     \/ FALSE

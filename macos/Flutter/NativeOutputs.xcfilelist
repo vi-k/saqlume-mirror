@@ -1,0 +1,6 @@
+$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/MacOS/SaqlumeHelper
+$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Resources/bin/saqlume-hook
+$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Resources/bin/saqlume-mcp
+$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Library/LaunchAgents/com.saqlume.Saqlume.helper.plist
+$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Resources/install-lid-grant.sh
+$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Resources/agent-versions.sh

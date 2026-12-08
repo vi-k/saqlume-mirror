@@ -1,0 +1,64 @@
+{
+  "hook_event_name": "Status",
+  "session_id": "claude-status-line",
+  "session_name": "SYNTHETIC_SESSION_NAME_CANARY",
+  "transcript_path": "/private/tmp/SYNTHETIC_TRANSCRIPT_CANARY.jsonl",
+  "cwd": "/Users/example/work/SYNTHETIC_FOLDER_CANARY",
+  "model": {
+    "id": "claude-opus-4-1",
+    "display_name": "SYNTHETIC_MODEL_CANARY"
+  },
+  "workspace": {
+    "current_dir": "/Users/example/work/SYNTHETIC_FOLDER_CANARY",
+    "project_dir": "/Users/example/work/SYNTHETIC_PROJECT_CANARY"
+  },
+  "version": "2.1.335",
+  "output_style": {
+    "name": "default"
+  },
+  "cost": {
+    "total_cost_usd": 4.2731,
+    "total_duration_ms": 5123456,
+    "total_api_duration_ms": 734512,
+    "total_lines_added": 418,
+    "total_lines_removed": 96
+  },
+  "context_window": {
+    "total_input_tokens": 61234,
+    "total_output_tokens": 9876,
+    "context_window_size": 200000,
+    "used_percentage": 31,
+    "remaining_percentage": 69,
+    "current_usage": {
+      "input_tokens": 412,
+      "output_tokens": 1834,
+      "cache_creation_input_tokens": 2210,
+      "cache_read_input_tokens": 58612
+    }
+  },
+  "exceeds_200k_tokens": false,
+  "rate_limits": {
+    "five_hour": {
+      "used_percentage": 32.5,
+      "resets_at": 1796310000
+    },
+    "seven_day": {
+      "used_percentage": 57,
+      "resets_at": 1796720400
+    }
+  },
+  "synthetic_test_canaries": [
+    "SYNTHETIC_SESSION_NAME_CANARY",
+    "SYNTHETIC_TRANSCRIPT_CANARY",
+    "SYNTHETIC_FOLDER_CANARY",
+    "SYNTHETIC_PROJECT_CANARY",
+    "SYNTHETIC_MODEL_CANARY",
+    "claude-opus-4-1",
+    "total_cost_usd",
+    "4.2731",
+    "total_output_tokens",
+    "remaining_percentage",
+    "9876",
+    "58612"
+  ]
+}

@@ -1,0 +1,317 @@
+# What a full local run does, on a machine that is not the owner's.
+#
+# macOS minutes are billed at ten times the Linux rate on a private repository,
+# and this job builds a Flutter app and runs four suites. In August 2026 it ran
+# forty-three times across five working days, spent 185 macOS minutes — the whole
+# monthly allowance — and stopped starting at all. Most of those runs proved the
+# same wave green a dozen times in an afternoon.
+#
+# So it no longer runs on a push. Every commit is already checked locally by
+# scripts/check.sh; what a runner adds is a different toolchain, and that
+# question is worth asking once a day, not once a commit. A Linux gate decides
+# whether anything has changed since the last real check, and the macOS job runs
+# only if something has.
+#
+# The Flutter suite was half of that job's time: eleven of its twenty-one
+# minutes on 2026-12-03. Most of it asks nothing of macOS, so it runs on Linux
+# beside the macOS job, and the macOS job keeps only the cases tagged `macos`:
+# the goldens, drawn there, and what leans on macOS's file system and tools.
+# The rule for the tag is in docs/conventions.md.
+#
+# No `pull_request` trigger: the project works directly on main and opens none.
+#
+# It runs in the public mirror, not here. On 2026-12-08 this private
+# repository spent its free monthly allowance, $12 of minutes, and GitHub
+# stopped starting any job; Actions on a public repository cost nothing,
+# macOS included. scripts/publish-mirror.sh puts main's code there on every
+# push to origin (scripts/git-hooks/pre-push), without the work's records.
+# Here the gate is skipped, and every job with it, at no cost.
+name: checks
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 01:00 UTC is 06:00 where the owner is: the answer about yesterday is
+    # already waiting when the day starts.
+    - cron: '0 1 * * *'
+
+# A second run should cancel the one before it rather than pay for both.
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: read
+
+# Named rather than «whatever stable is today», and named once for both jobs
+# below. The project keeps eight golden images, and a change of engine or of
+# font rasterisation is the commonest way for them to go red without a commit —
+# a failure whose cause cannot be read off the log. The point of this run is a
+# different toolchain, not a moving one; bumping the version is a deliberate
+# act, made together with whatever it does to the goldens.
+env:
+  FLUTTER_VERSION: 3.50.0
+
+jobs:
+  # Linux is billed at a tenth of macOS, so asking "is there anything new?" here
+  # costs nothing worth counting — and answering it saves six macOS minutes.
+  gate:
+    # The private repository, where the minutes are paid for: see the top.
+    if: github.repository != 'vi-k/saqlume'
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - name: Decide whether the machine is needed
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CURRENT: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          if [ "${EVENT}" != "schedule" ]; then
+            echo "asked for by hand: running"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # The commit of the last run that actually reached the macOS job, and
+          # how that run ended. A job with no steps never ran at all — skipped
+          # by its own gate, or refused before it started, the way a spent
+          # minute allowance refuses one — and it is not an answer about any
+          # commit.
+          previous=""
+          verdict=""
+          runs=$(gh api \
+            "repos/${REPO}/actions/workflows/ci.yml/runs?status=completed&per_page=20" \
+            --jq '.workflow_runs[] | "\(.id) \(.head_sha) \(.conclusion)"')
+          while read -r id sha conclusion; do
+            if [ -z "${id}" ] || [ "${id}" = "${RUN_ID}" ]; then
+              continue
+            fi
+            reached=$(gh api "repos/${REPO}/actions/runs/${id}/jobs" \
+              --jq '[.jobs[] | select(.name == "checks" and (.steps | length) > 0)] | length')
+            if [ "${reached}" -gt 0 ]; then
+              previous="${sha}"
+              verdict="${conclusion}"
+              break
+            fi
+          done <<< "${runs}"
+
+          if [ -z "${previous}" ]; then
+            echo "no earlier check to compare against: running"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          elif [ "${previous}" = "${CURRENT}" ] && [ "${verdict}" = "success" ]; then
+            echo "${CURRENT} has already been checked: nothing to do"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          elif [ "${previous}" = "${CURRENT}" ] && [ "${verdict}" = "failure" ]; then
+            # A skip would end the run green and hide a red commit until the
+            # next push: from 2026-11-12 the build failed every day, and the
+            # three days without a commit reported success. The same commit on
+            # the same runner gives the same answer, so repeat it for free.
+            echo "::error::${CURRENT} has already been checked and failed; see the earlier run"
+            exit 1
+          elif [ "${previous}" = "${CURRENT}" ]; then
+            echo "the last check of ${CURRENT} ended ${verdict}: running again"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "new commits since ${previous}: running"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  # The Flutter suite less its `macos` cases, and both analyzes. The gate above
+  # counts a run by its macOS job, and a run's conclusion includes this one: a
+  # red here on a commit that has not changed is repeated for free, as a red
+  # there is.
+  flutter:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      # The localisations are generated rather than stored, and this is what
+      # writes them: analyze on a fresh checkout without them fails with a
+      # hundred undefined names rather than making them itself.
+      - name: Flutter dependencies
+        run: flutter pub get
+
+      - name: Flutter analyze
+        run: flutter analyze
+
+      # TZ, for the same reason scripts/check.sh passes it: a chart hangs its
+      # grid and its clock labels on local midnight, so a test of one is a test
+      # of a time zone, and the cases are written for UTC.
+      #
+      # -j 2: the test runner starts half as many suites at once as the machine
+      # has processors, and a Linux runner of a private repository has two. The
+      # whole suite took 38 minutes there one at a time on 2026-12-03, and 26
+      # two at a time.
+      - name: Flutter tests
+        env:
+          TZ: UTC
+        run: flutter test -j 2 --exclude-tags macos
+
+      # The fork's tests draw two goldens and stay on macOS; its analyze does
+      # not care where it runs. The root analyze excludes packages/**.
+      - name: xterm2 fork analyze
+        working-directory: packages/xterm2
+        run: |
+          flutter pub get
+          flutter analyze
+
+      # A golden that reaches Linux fails by asking for the tag rather than by
+      # comparing pixels (test/support/rounding_golden_comparator.dart), so
+      # there is no picture to keep; what a failure here leaves is its log.
+
+  checks:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Show what this machine has
+        run: |
+          swift --version
+          flutter --version
+          xcodebuild -version
+
+      # This suite was the open question of the file: its Keychain cases had never
+      # run without an unlocked login keychain and a runner has none. Answered on
+      # 2026-08-24 — all 446 pass here, the same count as locally, so nothing is
+      # quietly skipping itself. Nothing to work around.
+      # Built and warmed before the run, the way scripts/check.sh does it locally.
+      # The hook is held to a 0.4 s budget, and the first execution of a freshly
+      # linked binary also pays macOS for validating its signature: this step ran
+      # bare for months and finally measured that instead, at 0.67 s, turning a
+      # property of the operating system into a red build.
+      - name: Swift tests
+        run: |
+          swift build --package-path native --build-tests
+          ./scripts/prewarm_hook.sh
+          swift test --package-path native
+
+      # The localisations are generated rather than stored, and this is what
+      # writes them: the tests and the build below need them.
+      - name: Flutter dependencies
+        run: flutter pub get
+
+      # Only the cases tagged `macos`; the rest run in the Linux job. TZ, for
+      # the same reason scripts/check.sh passes it: a chart hangs its grid and
+      # its clock labels on local midnight, so a picture with a chart in it is a
+      # picture of a time zone. The runner stands at UTC and the owner's Mac at
+      # +05, and the five overview pictures were red here every night from
+      # 2026-09-03 over exactly that. The cases say which zone they need if this
+      # is ever dropped.
+      #
+      # The files are named rather than left to --tags alone: the runner would
+      # compile all three hundred to find the thirty that carry the tag. Any
+      # file that says macos in quotes, so that the tag is found however it is
+      # written: a file the search missed would run nowhere, since the Linux job
+      # excludes the tag by its name. Four files where the word means something
+      # else cost a few seconds of compiling. An empty list would run the whole
+      # suite, so it fails the step instead.
+      - name: Flutter tests tagged macos
+        env:
+          TZ: UTC
+        run: |
+          files=$(grep -rlE --include='*_test.dart' "[\"']macos[\"']" test \
+            | sort)
+          if [ -z "${files}" ]; then
+            echo "::error::no test file carries the macos tag"
+            exit 1
+          fi
+          echo "${files}" | wc -l | xargs echo "files with the tag:"
+          # shellcheck disable=SC2086 # a path a word; no test path has a space
+          flutter test --tags macos ${files}
+
+      # The console's terminal is a fork of xterm2 kept in packages/xterm2, a
+      # package of its own: the root test does not walk into it, so nothing
+      # above runs its suite. Its two goldens keep it here; its analyze runs in
+      # the Linux job.
+      - name: xterm2 fork tests
+        working-directory: packages/xterm2
+        run: |
+          flutter pub get
+          flutter test
+
+      - name: Lifecycle tests
+        run: flutter test test_integration
+
+      - name: Build the app
+        run: flutter build macos --debug
+
+      - name: Verify the bundle
+        run: ./scripts/verify_bundle.sh build/macos/Build/Products/Debug/saqlume.app
+
+      # Runs the app as its own test host, so it comes last: if it wedges, every
+      # cheaper answer is already in the log.
+      - name: AppKit host tests
+        run: |
+          xcodebuild test \
+            -workspace macos/Runner.xcworkspace \
+            -scheme Runner \
+            -destination 'platform=macOS' \
+            -resultBundlePath "${RUNNER_TEMP}/host-tests.xcresult" \
+            -quiet
+
+      # `-quiet` keeps a green log short, and it also keeps a red one silent: the
+      # first failure of this suite on the runner, 2026-10-24, named the case and
+      # not one word of what it asserted. The result bundle holds the words.
+      - name: Say what the host tests asserted
+        if: failure()
+        run: |
+          bundle="${RUNNER_TEMP}/host-tests.xcresult"
+          if [ ! -d "${bundle}" ]; then
+            echo "the host tests did not run"
+            exit 0
+          fi
+          xcrun xcresulttool get test-results summary --path "${bundle}" \
+            | jq -r '.testFailures[] | "\(.testIdentifierString): \(.failureText)"'
+
+      - name: Keep the host tests' result bundle
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: host-tests-xcresult
+          path: ${{ runner.temp }}/host-tests.xcresult
+          if-no-files-found: ignore
+          retention-days: 14
+
+      # A golden that goes red says a percentage and nothing else, and the log
+      # is all a scheduled run leaves behind. Flutter writes the picture — what
+      # it got, what it expected, and the two subtracted — into a `failures`
+      # directory beside the image it could not match, and that directory dies
+      # with the runner. Five overview goldens have been red every night since
+      # 2026-09-03 with a diff that grows, and there was no way to see what
+      # differs: this step is what turns that into an answerable question.
+      #
+      # Only on a failure, so a green night carries nothing, and it must stand
+      # last: a step that is skipped because an earlier one failed does not stop
+      # this one from running.
+      - name: Keep the pictures a failed golden leaves
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-failures
+          path: '**/failures/*.png'
+          if-no-files-found: ignore
+          retention-days: 14

@@ -1,0 +1,424 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/scheduler.dart';
+
+import '../app/app_controller.dart';
+import '../console/console_conductor.dart';
+import '../console/shell_terminal.dart';
+import '../core/model/agent_session.dart';
+import '../launch/new_session_rules.dart';
+import '../tracker/tracker_book.dart';
+import '../tracker/tracker_model.dart';
+import '../tracker/tracker_task_view.dart' show trackerTabItem;
+import 'centre.dart';
+import 'window_controller.dart';
+import 'window_layout.dart';
+import 'window_tracker_sessions.dart';
+
+/// Pins each session's current tasks beside its console: the tracker's
+/// tasks and epics it holds ([TrackerItem.session]), as tabs right of the
+/// console with no cross, in the order taken ([WindowLayout.withTasksHeld]).
+/// A task let go leaves the row. Task 62 of the tracker; see
+/// `docs/records/2026-12-02-task-tab-pinned-design.md`.
+///
+/// The centre follows the item it shows at its place ([trackerPlaceOf]):
+/// taken, to the console of its holder; let go, to its epic's page or its
+/// own; moved to another epic, to that epic's place. A task's tab on an
+/// epic's page goes with the task to its new epic. Task 125, see
+/// `docs/records/2026-12-05-tracker-tab-rework-design.md`, «Страница
+/// задачи».
+///
+/// It keeps current the trackers of the projects the window's live sessions
+/// work in and of the tasks pinned, each once. Nothing before the first
+/// snapshot;
+/// told while a frame is built, after it, as the window's own following of
+/// its consoles is: the layout's listeners rebuild.
+final class TrackerHeldTabs {
+  TrackerHeldTabs({
+    required this.book,
+    required this.window,
+    required this.controller,
+    required this.consoles,
+    this.place,
+  }) {
+    book.addListener(_follow);
+    controller.addListener(_follow);
+    consoles.addListener(_follow);
+    _tabs = window.watch((layout) => layout.fileTabs)..addListener(_tellHere);
+    _follow();
+  }
+
+  late final ValueListenable<Map<String, FileTabs>> _tabs;
+
+  final TrackerBook book;
+  final WindowController window;
+  final AppController controller;
+  final ConsoleConductor consoles;
+
+  /// Shows the item [number] of [project] at its place in the centre, as a
+  /// press on its row does (`ConsoleLinks.trackerItem`).
+  final void Function(String project, int number)? place;
+
+  /// The trackers this has started keeping current.
+  final _watched = <String>{};
+
+  /// Whether a following waits for the frame being built to end.
+  var _waiting = false;
+
+  /// Whether the centre is being sent after an item ([place]).
+  var _placing = false;
+  var _disposed = false;
+
+  void _follow() {
+    if (_disposed) return;
+    final scheduler = SchedulerBinding.instance;
+    if (scheduler.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      if (_waiting) return;
+      _waiting = true;
+      scheduler
+        ..addPostFrameCallback((_) {
+          _waiting = false;
+          _follow();
+        })
+        ..ensureVisualUpdate();
+      return;
+    }
+    _tellHere();
+    if (controller.snapshot == null) return;
+    final rows = controller.agentRows;
+    final terminals = consoles.shellTerminals;
+    final heldBefore = [
+      for (final tabs in window.layout.fileTabs.values) ...tabs.held,
+    ];
+    _watch(rows, heldBefore);
+    final now = trackerTasksHeld(
+      lists: book.lists,
+      heldBefore: heldBefore,
+      hasTracker: book.hasFolder,
+      holderOf: (holder) => trackerHolderTabs(holder, rows, terminals),
+    );
+    // An item's page holds only items at their place, and follows them
+    // wherever they go; beside a console, only the tab held there does: a
+    // tab like any, as of a task made there, stays.
+    final shown = _shownItem();
+    final follows =
+        shown != null &&
+        // A tracker not read yet says nothing of an item's epic.
+        (trackerPageOf(shown.key) != null &&
+                trackerTabItem(book, shown.path) != null ||
+            trackerPlaceOf(shown.path, window.layout, book) == shown.key ||
+            _leftItsLead(shown.key, shown.path));
+    window.holdTrackerTabs(now.held, unsure: now.unsure);
+    _followEpics();
+    _seeEpics();
+    if (!follows || _placing) return;
+    final to = trackerPlaceOf(shown.path, window.layout, book);
+    if (to == shown.key || !_shows(to, rows)) return;
+    final item = trackerTabOf(shown.path)!;
+    // Showing a console tells the conductor's listeners, this among them,
+    // before the centre is there: once at a time (the review of task 125).
+    _placing = true;
+    try {
+      place?.call(item.project, item.number);
+      // A file read on the item's page went with it: still read there.
+      if (shown.file case final file?
+          when window.layout.fileTabs[to]?.files.contains(file) ?? false) {
+        window.showFileTab(to, file);
+      }
+    } finally {
+      _placing = false;
+    }
+  }
+
+  /// The epic each task whose tab is open was last seen in, by the tab's
+  /// path: whether a tab beside a console stood there as its epic's
+  /// ([_leftItsLead]).
+  var _epicsSeen = const <String, int?>{};
+
+  /// Remembers the epic of each task whose tab is open, as [book] has it
+  /// read; one not read keeps what was seen, and so does every one seen
+  /// unless [again]: a tab opened is seen as the tabs change, a task moved
+  /// only when followed.
+  void _seeEpics({bool again = true}) {
+    _epicsSeen = {
+      for (final tabs in window.layout.fileTabs.values)
+        for (final path in tabs.files)
+          if (trackerTabOf(path) case final tab?)
+            if ((again || !_epicsSeen.containsKey(path)) &&
+                (trackerTabItem(book, path) != null ||
+                    book.archived(tab.project, tab.number) != null))
+              path: trackerEpicOf(book, path)
+            else if (_epicsSeen.containsKey(path))
+              path: _epicsSeen[path],
+    };
+  }
+
+  /// Whether the task's tab [path] beside the console of the row [key]
+  /// stood there as a task of the epic the row leads, and the task has left
+  /// that epic since: it goes to its place, as from an epic's page (the
+  /// review of task 125).
+  bool _leftItsLead(String key, String path) {
+    if (trackerPageOf(key) != null) return false;
+    final tab = trackerTabOf(path);
+    final before = _epicsSeen[path];
+    if (tab == null || before == null) return false;
+    if (trackerTabItem(book, path) == null &&
+        book.archived(tab.project, tab.number) == null) {
+      return false;
+    }
+    if (trackerEpicOf(book, path) == before) return false;
+    final tabs = window.layout.fileTabs[key];
+    return tabs != null &&
+        !tabs.held.contains(path) &&
+        tabs.held.contains(trackerTabPath(tab.project, before));
+  }
+
+  /// Whether the centre follows an item to [key] by itself: an item's page,
+  /// or a row whose console is there to show. Not a codex conversation no
+  /// terminal of the window runs: going there would resume it, a press's
+  /// to start, not the window's (the review of task 125).
+  bool _shows(String key, List<AgentSession> rows) {
+    if (trackerPageOf(key) != null) return true;
+    if (!key.startsWith('thread:')) return true;
+    final thread = key.substring('thread:'.length);
+    return consoles.shellTerminals.any(
+      (terminal) => codexThreadOn(terminal, rows) == thread,
+    );
+  }
+
+  /// The tracker's items the centre is at, for their rows' frame
+  /// ([WindowController.trackerHere]).
+  void _tellHere() {
+    if (_disposed) return;
+    _seeEpics(again: false);
+    window.showTrackerHere(
+      trackerItemsHere(window.layout, centreFilesKey(controller, consoles)),
+    );
+  }
+
+  /// The item the centre shows on its tab, and the key of the tabs it
+  /// stands among: an item's own page, its tab shown on a page or beside a
+  /// console. An item's page showing a file beside it is the item's, the
+  /// [file] read there (the review of task 125). Null for anything else.
+  ({String key, String path, String? file})? _shownItem() {
+    final key = centreFilesKey(controller, consoles);
+    if (key == null) return null;
+    final shown = window.layout.fileTabs[key]?.shown;
+    if (trackerPageOf(key) case final page?
+        when shown == null || trackerTabOf(shown) == null) {
+      return (key: key, path: page, file: shown);
+    }
+    if (shown == null || trackerTabOf(shown) == null) return null;
+    return (key: key, path: shown, file: null);
+  }
+
+  /// The tabs of tasks on an epic's page, or beside the console of the row
+  /// leading it ([_leftItsLead]), whose task went to another epic, or out
+  /// of epics: to the place it has now; a task of no epic has its own page,
+  /// and its tab only leaves.
+  void _followEpics() {
+    final layout = window.layout;
+    for (final MapEntry(:key, value: tabs) in layout.fileTabs.entries) {
+      final page = trackerPageOf(key) != null;
+      for (final path in tabs.files) {
+        final task = trackerTabOf(path);
+        if (task == null) continue;
+        if (page && trackerTabItem(book, path) == null) continue;
+        if (!page && !_leftItsLead(key, path)) continue;
+        final to = trackerPlaceOf(path, layout, book);
+        if (to == key) continue;
+        if (to == trackerPageKey(path)) {
+          window.closeFileTab(key, path);
+        } else {
+          window.moveTrackerTab(key, path, to);
+        }
+      }
+    }
+  }
+
+  /// Starts keeping current the tracker of each project a live session of
+  /// [rows] works in, and of each task of [held]: those with a tracker
+  /// folder the helper may keep ([TrackerBook.canKeep]), each once, as the
+  /// To Do panel keeps the project it shows. Not by the snapshot's trackers:
+  /// it names only those the window has asked of, and a session takes a
+  /// task without the window.
+  void _watch(List<AgentSession> rows, Iterable<String> held) {
+    final home = consoles.home;
+    final folders = {
+      for (final row in rows)
+        if (row.unloaded == null)
+          ?absoluteFolder(row.project ?? row.cwd, home: home),
+      for (final path in held) ?trackerTabOf(path)?.project,
+    };
+    for (final folder in folders) {
+      if (_watched.contains(folder)) continue;
+      if (!book.canKeep(folder) || !book.hasFolder(folder)) continue;
+      _watched.add(folder);
+      unawaited(book.watch(folder));
+    }
+  }
+
+  void dispose() {
+    _disposed = true;
+    book.removeListener(_follow);
+    controller.removeListener(_follow);
+    consoles.removeListener(_follow);
+    _tabs.removeListener(_tellHere);
+  }
+}
+
+/// The tracker's items the centre is at, the tabs of [key] in [layout]
+/// over it: the item of its page, the items its session holds or leads,
+/// and the item of the tab shown. Task 125: «задача становится выделенной
+/// в своём блоке»; on a combined page «выделены и сессия, и задача».
+Set<String> trackerItemsHere(WindowLayout layout, String? key) {
+  if (key == null) return const {};
+  final tabs = layout.fileTabs[key];
+  return {
+    ?trackerPageOf(key),
+    ...?tabs?.held,
+    if (tabs?.shown case final shown? when trackerTabOf(shown) != null) shown,
+  };
+}
+
+/// The one place of the tracker's item whose tab is [path] (task 125): the
+/// key of the row whose console holds its tab ([FileTabs.held]); for a task
+/// of an epic, the place of the epic: the row leading it or the epic's page;
+/// otherwise its own page ([trackerPageKey]). A task gone to the archive
+/// keeps its epic's place ([trackerEpicOf]); one [book] has read nothing of
+/// has its own page.
+String trackerPlaceOf(String path, WindowLayout layout, TrackerBook? book) {
+  String? heldAt(String path) {
+    for (final MapEntry(:key, :value) in layout.fileTabs.entries) {
+      if (trackerPageOf(key) == null && value.held.contains(path)) return key;
+    }
+    return null;
+  }
+
+  if (heldAt(path) case final key?) return key;
+  final tab = trackerTabOf(path)!;
+  if (trackerEpicOf(book, path) case final epic?) {
+    final epicPath = trackerTabPath(tab.project, epic);
+    return heldAt(epicPath) ?? trackerPageKey(epicPath);
+  }
+  return trackerPageKey(path);
+}
+
+/// The number of the epic the task whose tab is [path] is in, live or gone
+/// to the archive (the review of task 125); null for an epic, a release, a
+/// task of no epic and one [book] has read nothing of.
+int? trackerEpicOf(TrackerBook? book, String path) {
+  if (trackerTabItem(book, path) case final item?) {
+    return item.isEpic || item.isRelease ? null : item.epic;
+  }
+  final tab = trackerTabOf(path);
+  if (tab == null || book == null) return null;
+  return switch (book.archived(tab.project, tab.number)) {
+    final row? when !row.isEpic && !row.isRelease => row.epic,
+    _ => null,
+  };
+}
+
+/// The tasks the window's sessions hold now, as
+/// [WindowLayout.withTasksHeld] takes them: each item of [lists] with a
+/// holder under the key [holderOf] names for it, epics first, then by
+/// number; a holder whose rows have no console in the window
+/// ([trackerHolderTabs]) has its tasks pinned nowhere. [unsure] has the
+/// tasks whose holder has no row, as after `/clear` before the helper names
+/// the new conversation, and those of [heldBefore] whose tracker has no list
+/// read yet while its folder is there ([hasTracker]).
+({Map<String, List<String>> held, Set<String> unsure}) trackerTasksHeld({
+  required Iterable<TrackerList> lists,
+  required Iterable<String> heldBefore,
+  required bool Function(String project) hasTracker,
+  required ({String? key})? Function(String holder) holderOf,
+}) {
+  final byRow = <String, List<({TrackerItem item, String path})>>{};
+  final read = <String>{};
+  final unsure = <String>{};
+  for (final list in lists) {
+    read.add(list.project);
+    for (final item in list.items) {
+      final holder = item.session;
+      if (holder == null) continue;
+      final path = trackerTabPath(list.project, item.number);
+      switch (holderOf(holder)) {
+        case (key: final key?):
+          (byRow[key] ??= []).add((item: item, path: path));
+        case (key: null):
+          break;
+        case null:
+          unsure.add(path);
+      }
+    }
+  }
+  for (final path in heldBefore) {
+    if (trackerTabOf(path) case final task?
+        when !read.contains(task.project) && hasTracker(task.project)) {
+      unsure.add(path);
+    }
+  }
+  return (
+    held: {
+      for (final MapEntry(:key, value: tasks) in byRow.entries)
+        key: [for (final task in tasks..sort(_epicsFirst)) task.path],
+    },
+    unsure: unsure,
+  );
+}
+
+int _epicsFirst(
+  ({TrackerItem item, String path}) a,
+  ({TrackerItem item, String path}) b,
+) {
+  if (a.item.isEpic != b.item.isEpic) return a.item.isEpic ? -1 : 1;
+  final byNumber = a.item.number.compareTo(b.item.number);
+  return byNumber != 0 ? byNumber : a.path.compareTo(b.path);
+}
+
+/// Where the tabs of the tasks [holder] holds go: under the key of its row's
+/// tabs ([rowTabsKey]), a process's row before an unloaded conversation's;
+/// with no key when none of its rows has one, as a `claude` run in a
+/// terminal of the owner's own, the task then taken outside the window; null
+/// when no row of [rows] is its, which the window cannot judge.
+({String? key})? trackerHolderTabs(
+  String holder,
+  List<AgentSession> rows,
+  Iterable<ShellTerminal> terminals,
+) {
+  final own = trackerHolderRows(holder, rows).toList();
+  if (own.isEmpty) return null;
+  for (final row in [
+    ...own.where((row) => row.unloaded == null),
+    ...own.where((row) => row.unloaded != null),
+  ]) {
+    if (rowTabsKey(row, rows, terminals) case final key?) return (key: key);
+  }
+  return (key: null);
+}
+
+/// The key of the row whose console [row] is, as the centre keys the files
+/// beside it ([centreTabsKey]): a job's of Claude Code, a conversation's of
+/// codex's server, or, for a codex window whose conversation lives in it
+/// alone, the terminal of [terminals] it runs in; null for a row whose
+/// console cannot be in the window: a `claude` that is no job, or a codex
+/// with no conversation on codex's server outside the window's terminals.
+/// A job's or a thread's key comes whether or not its console is open: its
+/// tabs wait for it.
+String? rowTabsKey(
+  AgentSession row,
+  List<AgentSession> rows,
+  Iterable<ShellTerminal> terminals,
+) {
+  if (row.jobId case final job?) return 'job:$job';
+  if (row.vendor != AgentVendor.codex) return null;
+  if (row.threadId case final thread?) return 'thread:$thread';
+  for (final terminal in terminals) {
+    if (codexRowOn(terminal, rows)?.id == row.id &&
+        codexThreadOn(terminal, rows) == null) {
+      return 'terminal:${terminal.id}';
+    }
+  }
+  return null;
+}

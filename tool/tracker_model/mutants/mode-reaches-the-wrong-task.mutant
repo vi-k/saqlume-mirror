@@ -1,0 +1,5 @@
+# A mode change works on the other item's task. Review: o5.
+in: Mode
+property: AutoNoMiddleWait
+-         t == IF x = E THEN T ELSE L
++         t == IF x = E THEN L ELSE T

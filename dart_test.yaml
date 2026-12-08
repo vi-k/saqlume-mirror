@@ -1,0 +1,13 @@
+# A case waits up to a minute for a folder's event (`settleTodoIo`,
+# `settleWatch`): `fseventsd`, busy beside other sessions' builds, told it
+# more than ten seconds late (tasks 178 and 180). The default thirty seconds
+# would cut such a case off before it says what it waited for.
+timeout: 90s
+
+tags:
+  # A case that needs macOS: a golden, which is drawn there; macOS's file
+  # system (names in either case or in decomposed letters, /Volumes, a
+  # recursive watch); its tools (zsh, git at macOS's paths, the SF font).
+  # CI runs these on its macOS runner and the rest on Linux, which costs a
+  # tenth as much; scripts/check.sh runs them all. See docs/conventions.md.
+  macos:

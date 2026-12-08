@@ -1,0 +1,294 @@
+import Foundation
+
+/// A session's own word about its work: the `set_summary` route behind the
+/// MCP tool of the same name. Any session the helper can place may say it,
+/// the owner's or not — it is only words in the field under its own console. See
+/// `SessionSummary`.
+extension LiveHelperDaemon {
+    /// Where the summaries are kept: beside the settings, as the signatures.
+    nonisolated static func summariesURL(in baseDirectory: URL) -> URL {
+        baseDirectory.appendingPathComponent("summaries.json")
+    }
+
+    /// The conversations, a file each in a folder beside the summaries. Made
+    /// saving, so that the ones kept before are read: the settings, read
+    /// later, may let them go (`startPaths`).
+    nonisolated static func conversationBook(in baseDirectory: URL) -> SessionConversationBook {
+        SessionConversationBook(
+            folder: baseDirectory.appendingPathComponent("conversations", isDirectory: true), saving: true
+        )
+    }
+
+    func setSummary(
+        overall: String?, now: String?, suggestions: [String]? = nil, recommended: [String]? = nil,
+        drafts: [String]? = nil, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        let holder: LeaseHolder
+        do {
+            holder = try await callerLeaseHolder(context)
+        } catch let refusal as DeviceLeaseRefusal {
+            throw SessionSummaryRefusal(refusal) ?? refusal
+        }
+        guard case let .session(vendor, sessionID) = holder else { throw SessionSummaryRefusal.notInASession }
+        if suggestions != nil { summaryDueBox?.remove(vendor: vendor, sessionID: sessionID) }
+        let moment = dependencies.clock()
+        var saved = true
+        let summary: SessionSummary
+        do {
+            summary = try sessionSummaries.set(
+                vendor: vendor, sessionID: sessionID, overall: overall, now: now,
+                suggestions: suggestions, recommended: recommended, drafts: drafts, at: moment
+            )
+        } catch {
+            saved = false
+            summary = sessionSummaries.summary(vendor: vendor, ids: [sessionID])
+                ?? SessionSummary(
+                    overall: overall, now: now, suggestions: suggestions, recommended: recommended,
+                    drafts: drafts, at: moment, suggestionsAt: moment
+                )
+        }
+        if let overall {
+            sessionConversations.addUnlessSaid(.task, text: overall, vendor: vendor, sessionID: sessionID, at: moment)
+        }
+        if let now {
+            sessionConversations.addUnlessSaid(.now, text: now, vendor: vendor, sessionID: sessionID, at: moment)
+        }
+        let rowID = await show(summary, of: holder)
+        var payload: [String: JSONValue] = ["shown": .bool(rowID != nil)]
+        if let overall = summary.overall { payload["overall"] = .string(overall) }
+        if let now = summary.now { payload["now"] = .string(now) }
+        if let suggestions = summary.suggestions { payload["suggestions"] = .array(suggestions.map(JSONValue.string)) }
+        if let recommended = summary.recommended { payload["recommended"] = .array(recommended.map(JSONValue.string)) }
+        if let drafts = summary.drafts { payload["drafts"] = .array(drafts.map(JSONValue.string)) }
+        if !saved { payload["saved"] = .bool(false) }
+        return HelperRouteResponse(type: "summary_set", payload: payload)
+    }
+
+    /// A session says it has wrapped up and may be ended: the `ready_to_end`
+    /// route behind the MCP tool of the same name. Kept on its summary
+    /// (`SessionSummary.readyToEndAt`) and shown on its row at once; the
+    /// window, ending a lead it told to wrap up, removes the session once
+    /// its turn is over. Any session may say it: only a window waiting for
+    /// it acts on it.
+    ///
+    /// The session owes no suggestions after it: a turn the stop guard
+    /// sent back for them held the end ten seconds (the tracker's probe of
+    /// 2026-11-27, «удаляло почему-то долго»). And its stop is shown at the
+    /// first cycle past the guard's second (`SessionTracker.reconcile`).
+    func readyToEnd(context: RequestContext) async throws -> HelperRouteResponse {
+        let holder: LeaseHolder
+        do {
+            holder = try await callerLeaseHolder(context)
+        } catch let refusal as DeviceLeaseRefusal {
+            throw SessionSummaryRefusal(refusal) ?? refusal
+        }
+        guard case let .session(vendor, sessionID) = holder else { throw SessionSummaryRefusal.notInASession }
+        summaryDueBox?.remove(vendor: vendor, sessionID: sessionID)
+        let moment = dependencies.clock()
+        var saved = true
+        let summary: SessionSummary
+        do {
+            summary = try sessionSummaries.setReadyToEnd(vendor: vendor, sessionID: sessionID, at: moment)
+        } catch {
+            saved = false
+            summary = sessionSummaries.summary(vendor: vendor, ids: [sessionID])
+                ?? SessionSummary(overall: nil, now: nil, at: moment, readyToEndAt: moment)
+        }
+        let rowID = await show(summary, of: holder)
+        var payload: [String: JSONValue] = ["shown": .bool(rowID != nil)]
+        if !saved { payload["saved"] = .bool(false) }
+        return HelperRouteResponse(type: "ready_to_end_set", payload: payload)
+    }
+}
+
+extension LiveHelperDaemon {
+    /// The owner's latest message to a session, from its hook: kept in memory
+    /// beside what the session said of its work, never on disk. The owner's
+    /// word of 2026-11-06, «да, делай через хуки».
+    ///
+    /// A session that has said a line before owes its suggestions by the end
+    /// of the turn this message starts: the notice of it waits for the stop
+    /// guard (`SummaryStopGuard`) until `setSummary` takes it away. A session
+    /// that never said one may have no tool to say it with, and owes nothing.
+    func noteOwnersMessage(_ prompt: String, whole: String? = nil, vendor: AgentVendor, sessionID: String) async {
+        let summary = sessionSummaries.setAsk(
+            vendor: vendor, sessionID: sessionID, ask: prompt, at: dependencies.clock()
+        )
+        if vendor != .agy, summary.overallAt != nil || summary.nowAt != nil {
+            try? summaryDueBox?.put("due", vendor: vendor, sessionID: sessionID)
+        }
+        // The writing system the owner wrote in, for the stop guard to hold
+        // the session's answer to; none when the message does not say one.
+        // Read from the message whole: the field's cut may end inside a
+        // quote, and a quote is not the owner's words (task 57's review).
+        if vendor != .agy {
+            if let script = WritingScript.dominant(in: whole ?? prompt) {
+                try? ownerScriptBox?.put(script, vendor: vendor, sessionID: sessionID)
+            } else {
+                ownerScriptBox?.remove(vendor: vendor, sessionID: sessionID)
+            }
+        }
+        // The language the hooks speak to sessions in, for the bridge.
+        if let socketURL = foundation?.paths.socketURL {
+            AgentNotices.write(resolvedLanguage(), socketURL: socketURL)
+        }
+        await show(summary, of: .session(vendor: vendor, sessionID: sessionID))
+    }
+
+    /// A turn the owner did not start: a notice of the agent's own program
+    /// (`HookEvent.startedByNotice`) or a line the window typed into the
+    /// session's console (`Saqlume: …`). The owner's word of 2026-12-01
+    /// (task 57): a session that reports in such a turn owes its suggestions
+    /// as well, but a line of the window is not the owner's message, and
+    /// clears neither the session's suggestions nor its field.
+    ///
+    /// So the summary is left as it is, and only a session that has said a
+    /// line and has no suggestions now is told to pass them, by a notice of
+    /// its own kind (`SummaryStopGuard.noticeTurnMark`): the stop guard sends the turn back
+    /// for it only if the session told the owner something in it. A notice
+    /// of the owner's message still waiting is kept.
+    func noteNoticeTurn(vendor: AgentVendor, sessionID: String) {
+        guard vendor != .agy,
+              let summary = sessionSummaries.summary(vendor: vendor, ids: [sessionID]),
+              summary.overallAt != nil || summary.nowAt != nil,
+              summary.suggestions?.isEmpty ?? true,
+              // A session that said it may be ended owes nothing more.
+              summary.readyToEndAt == nil,
+              summaryDueBox?.read(vendor: vendor, sessionID: sessionID) == nil
+        else { return }
+        try? summaryDueBox?.put(SummaryStopGuard.noticeTurnMark, vendor: vendor, sessionID: sessionID)
+    }
+
+    /// Whether [prompt] is a line the window typed into a session's console:
+    /// a note of what the owner did in the tracker or with a phone, or an
+    /// event of the tracker's stages, which the session follows, but which
+    /// is not the owner's message to it. An event read as the owner's set
+    /// the language the stop guard holds the session's answer to by its
+    /// English, and sent a Russian answer back (task 64).
+    nonisolated static func isWindowsLine(_ prompt: String) -> Bool {
+        let line = unmarkPasted(prompt).trimmingCharacters(in: .whitespacesAndNewlines)
+        return line.hasPrefix(windowsMark) || line.range(of: windowsEventMark, options: .regularExpression) != nil
+    }
+
+    /// What the window types before a line of its own into a console
+    /// (`trackerToldMark` on its side).
+    nonisolated static let windowsMark = "Saqlume: "
+
+    /// How an event of the tracker's stages the window prints starts: its
+    /// id, `<number>-<count>`, and a line of the window (`TrackerDesk`'s
+    /// `event`), `[event 3-1] Saqlume: …`.
+    nonisolated static let windowsEventMark = #"^\[event [0-9]+-[0-9]+\] "# + windowsMark
+
+    /// The agent's last message of a turn, from its `Stop` hook: kept beside
+    /// the owner's, and on disk with it. The owner's word of 2026-11-09,
+    /// «возьми последнее сообщение. выведи в сводку».
+    func noteAgentsAnswer(_ answer: String, vendor: AgentVendor, sessionID: String) async {
+        let summary = sessionSummaries.setAnswer(
+            vendor: vendor, sessionID: sessionID, answer: answer, at: dependencies.clock()
+        )
+        await show(summary, of: .session(vendor: vendor, sessionID: sessionID))
+    }
+
+    /// Puts a summary on its session's row at once rather than with the next
+    /// cycle, the session's conversation as long as it is now with it; the
+    /// row's id, or nothing when no row is the session's.
+    @discardableResult
+    func show(_ summary: SessionSummary, of holder: LeaseHolder) async -> String? {
+        let rowID = leaseHolderNamer(rows: shared.snapshot()?.agents ?? []).view(holder).rowId
+        if let rowID {
+            let conversation: ConversationMark? = switch holder {
+            case let .session(vendor, sessionID): sessionConversations.mark(vendor: vendor, ids: [sessionID])
+            default: nil
+            }
+            await republishAgents {
+                $0.id == rowID ? $0.with(summary: summary, conversation: conversation ?? $0.conversation) : $0
+            }
+        }
+        return rowID
+    }
+
+    /// The commands the owner ran with `!` in the session since its
+    /// conversation last said anything, which no hook tells of: in History
+    /// as he typed them, the command alone. «делай, только команду» (the
+    /// owner, 2026-11-27). On the actor with nothing awaited between the
+    /// reading and the writing, so that a hook's event and a cycle reading
+    /// the same file never put a command after what came later.
+    func takeOwnerCommands(vendor: AgentVendor, sessionID: String) {
+        let floor = sessionConversations.lastSaid(vendor: vendor, sessionID: sessionID)
+        for command in dependencies.ownerCommands.newCommands(vendor: vendor, sessionID: sessionID, after: floor) {
+            sessionConversations.add(
+                .prompt, text: "!" + command.text, vendor: vendor, sessionID: sessionID, at: command.at
+            )
+        }
+    }
+
+    /// A session's conversation as the window reads it, by the key its row
+    /// carries: from the entry `since` on, when it is still the `run` the
+    /// window read before (`SessionConversationBook.slice`). `from` says where
+    /// the entries start in the whole conversation, `dropped` how many of its
+    /// oldest went past the most, `more` that a page of them stopped short of
+    /// the end; none of them, and no entries, when there is no such
+    /// conversation.
+    func describeConversation(key: String, since: Int? = nil, run: String? = nil) -> HelperRouteResponse {
+        let slice = sessionConversations.slice(key: key, since: since, run: run)
+        var payload: [String: JSONValue] = [
+            "key": .string(key),
+            "entries": .array((slice?.entries ?? []).map { entry in
+                .object([
+                    "kind": .string(entry.kind.rawValue),
+                    "text": .string(entry.text),
+                    "at": .string(entry.at.formatted(.iso8601)),
+                ])
+            }),
+        ]
+        if let slice {
+            payload["run"] = .string(slice.run)
+            payload["from"] = .number(Double(slice.from))
+            payload["dropped"] = .number(Double(slice.dropped))
+            if slice.more { payload["more"] = .bool(true) }
+        }
+        return HelperRouteResponse(type: "conversation", payload: payload)
+    }
+}
+
+/// Why `set_summary` refused: the lease's reasons for not knowing the
+/// caller, said about a summary.
+enum SessionSummaryRefusal: Error, Equatable, Sendable {
+    case notInASession
+    case sessionNotNamed
+    case monitoringOff
+
+    init?(_ refusal: DeviceLeaseRefusal) {
+        switch refusal {
+        case .notInASession: self = .notInASession
+        case .sessionNotNamed: self = .sessionNotNamed
+        case .monitoringOff: self = .monitoringOff
+        default: return nil
+        }
+    }
+}
+
+extension SessionSummaryRefusal: HelperRouteFailure, DiagnosticallyNameable {
+    var routeFailureCode: String {
+        switch self {
+        case .notInASession: "not_in_a_session"
+        case .sessionNotNamed: "session_not_named"
+        case .monitoringOff: "monitoring_off"
+        }
+    }
+
+    var routeFailureMessage: String {
+        switch self {
+        case .notInASession:
+            "A summary, and the word that a session may be ended, belong to an agent session, and "
+                + "this caller is in none that saqlume sees."
+        case .sessionNotNamed:
+            "saqlume sees this session but has not learnt its id yet, as just after the helper "
+                + "starts. Say it again after your next tool call: its hook names the session."
+        case .monitoringOff:
+            "Saqlume's monitoring is off, so it shows no sessions; the owner can turn it on"
+        }
+    }
+
+    var diagnosticReason: String { routeFailureCode }
+}

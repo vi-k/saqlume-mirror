@@ -1,0 +1,9 @@
+{
+  "name": "saqlume-prism-generator",
+  "private": true,
+  "description": "Turns Prism's grammars into Dart for lib/highlight/.",
+  "type": "module",
+  "dependencies": {
+    "prismjs": "1.30.0"
+  }
+}

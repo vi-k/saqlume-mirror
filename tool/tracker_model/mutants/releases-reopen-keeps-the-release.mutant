@@ -1,0 +1,5 @@
+# A task returned from the archive stays in its open release (review of the design, finding 24).
+in: Reopen
+property: ReopenLeavesAnOpenRelease
+-     /\ release' = IF InOpen(t)
++     /\ release' = IF FALSE

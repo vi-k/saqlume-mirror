@@ -1,0 +1,8 @@
+{
+  "comment": "Why the owner's two lease presses, `set_device_lease` and `drop_device_lease`, can be refused, as the error code on the wire, besides the router's own (`invalid_request`, `request_failed`). The panel says each of these in the owner's language under the phone's row. A decision that was not saved is no refusal: the answer carries the outcome and `saved: false`, and only a helper restart forgets it. The session codes (`not_in_a_session`, `which_device`, `bad_duration`, `monitoring_off`) are not here: the owner's routes name the phone, take no term and ask no session.",
+  "failures": [
+    "owner_only",
+    "runtime_stage_unavailable",
+    "no_such_device"
+  ]
+}

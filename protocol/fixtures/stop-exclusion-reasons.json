@@ -1,0 +1,20 @@
+{
+  "comment": "Why the helper left a process out of a stop it was otherwise willing to run. The Swift side holds StopExclusionReason to this list; the panel side holds its own, which carries one case more — `unknown`. Unlike the other vocabularies, a word this build cannot name is shown to the owner as the helper spelled it: the list is a report about processes deliberately left alive, and a raw word says more there than a general sentence. The third of the three stop vocabularies, and the last one that had nothing holding both sides to it.",
+  "reasons": [
+    "otherUID",
+    "pidReused",
+    "ambiguousPID",
+    "ambiguousIdentity",
+    "changedAncestry",
+    "missingRoot",
+    "cycle",
+    "invalidProcessGroup",
+    "reservedPID",
+    "protectedRole",
+    "explicitlyProtected",
+    "externalProcess",
+    "unsafeAncestor",
+    "newDescendant",
+    "snapshotUnavailable"
+  ]
+}

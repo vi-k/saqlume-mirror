@@ -1,0 +1,6 @@
+# The desk lets a session leave an entered trial without the owner's acceptance: the
+# session of task 115 went on to review with a redone trial nobody saw. Task 121.
+in: GateOpen
+property: GateHeld
+-     (stage[i] \in GatesOf(i) /\ stage[i] \in entered[i] /\ ModeOf(i) = "interactive")
++     (stage[i] \in GatesOf(i) \ OnEntry /\ stage[i] \in entered[i] /\ ModeOf(i) = "interactive")

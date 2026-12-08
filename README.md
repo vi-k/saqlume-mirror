@@ -1,0 +1,1329 @@
+# saqlume
+
+coding agent console
+
+> **Your move.**
+
+English · [Русский](README.ru.md)
+
+saqlume is an app for macOS that watches the coding agents running on your
+Mac — Codex, Claude Code and agy — and keeps them from getting lost.
+
+It tells you which of your agent sessions is waiting for you, and takes you to
+the one you pick in a single press. Working, waiting for input, waiting for
+permission, running subagents, holding a background job, possibly stuck: the
+panel says which, for every session on the Mac, and how long it has been that
+way. It also keeps the machine awake while they work, records what they and the
+machine are doing, warns you when something looks wrong, and stops a runaway
+process tree only after you confirm it.
+
+It runs entirely on your machine. There is no account, no server, and no
+network listener.
+
+Pre-release, version `0.5.0`.
+
+## Installing
+
+saqlume is not signed with a Developer ID yet, so macOS will not open it until
+you say so. Three steps, once:
+
+1. Move `saqlume.app` to `/Applications`.
+2. Clear the quarantine flag the download put on it:
+
+   ```bash xattr -dr com.apple.quarantine /Applications/saqlume.app ```
+
+   Without this macOS refuses to open it, and on recent versions the
+   right-click-Open way around that is gone.
+3. Open it, and allow the background item macOS asks about.
+
+The third step is the one that matters: the monitoring is done by a background
+helper, a separate program inside the app bundle, and until macOS lets it run
+nothing is watched. saqlume registers the helper itself the first time it
+opens, and again after an update — but macOS holds the item until a person
+allows it, and that part is yours. While it is holding, the app says so and
+offers **Open Login Items**; allow saqlume there. **Settings → Helper service →
+Register helper** does the same thing by hand, for when something has gone
+wrong.
+
+Quitting the app does not stop the helper — monitoring, sleep prevention and
+Telegram continue without a window open.
+
+saqlume is an ordinary Mac app with a Dock icon and one window. On the left of
+the window is the **Agents** panel with your sessions. The Overview, the
+Alerts, the Settings or a conversation's console are in the centre. On the
+right is one panel with a column of tab buttons at the window's edge:
+**Health** with the alerts, the charts, the processes and the phones,
+**Explorer** with the files of the console's folder, **Source Control** with
+the worktrees, the changed files and git, and **To Do** with the tasks of the
+console's project. The Source Control and To Do buttons count the changed files
+and the open tasks. A button opens its tab, and the open tab's button folds the
+panel away and brings it back. So do ⌃⌘H, ⌃⌘E, ⌃⌘G and ⌃⌘T, also under **View →
+Panels**. Each project remembers its own tab. Drag a block by its heading to
+move it up, down, to the Agents panel or onto a tab's button, where the tab
+opens if you hold it a moment; the ⋯ at the end of the heading moves it too.
+The Agents panel always stays. Closing the window leaves saqlume running: click
+its Dock icon to bring the window back. To have saqlume start with your Mac,
+use **Open at login** in the same section of the settings.
+
+**Explorer.** The **Files** block shows the folder the console's session works
+in as a tree, its first row the branch, and **Open Files** above it lists the
+files open beside the console. A click on a file opens it in a tab that the
+next click replaces; a double click keeps it. The tabs stand over the console
+after **Console** and, for an agent's session, its **Conversation**, and never
+scroll: a session leading an epic has the epic first, a tab named **Epic** that
+never joins a group, and the epic's tasks right after it as one tab, **Tasks
+3**; then the tasks the session works on, each a tab named **Task**, or **Task
+#13** where there are two, then the tasks done, then the files. Where they do
+not fit, the files go into one tab, **Files 5 · notes.md**, then the tasks done
+and those of the session, and past that long names are cut; the pointer on such
+a tab lists its tabs, to show one or close it, an epic's tasks to show one
+only. Over a page of the window, such as Settings, files open in tabs of the
+page's own, the first of them named after the page in place of **Console**.
+Names wear the colours of their git state, and the tree opens down to the file
+shown. While the session works in a worktree, a second block shows the main
+checkout. The tree takes no keys: they stay with the console. Drag a row onto a
+console, or a file from the Finder, and its path is typed at the prompt, from
+the console's folder when the file lies in it. Right-click a row for **New
+File…**, **New Folder…**, **Rename…** and **Delete**: a name is typed in the
+row itself, Enter or a click elsewhere gives it, Esc takes it back, and Delete
+puts the file in the Trash at once, where it can be put back from. Drag a row
+onto a folder to move it there. The magnifier in the heading filters the tree
+by file names, through the whole folder, not only what is open: in a git
+repository what git keeps and does not ignore. As in VS Code's Go to File, the
+letters typed need only come in their order, so `capbook` finds
+`capture_book.dart`; they are marked in the names found, and the file matched
+best is lit. ↑ and ↓ move between the files found and Enter opens the one lit;
+the × beside the field clears and closes it, as Esc does. ⌘-click chooses rows
+one by one and ⇧-click a run of them; dragged or deleted, the rows chosen go
+together.
+
+**Task tracker.** A project can keep its tasks in a `.tracker/` folder instead
+of a to-do file: each task is a folder with a `task.md` that holds the request
+and the conversation about it, an epic is a folder with its tasks inside, and
+pictures pasted into a comment with ⌘V lie beside it. saqlume is the only one
+that writes there, and a file you change in an editor is picked up as it is.
+Where a project has no tracker, the To Do block offers **Start a tracker**, and
+where it has a to-do file, **Move to a tracker** makes the tracker from the
+file's open tasks, its sections becoming epics. A project with a `.tracker/`
+folder shows the tracker in blocks of their own instead of the file; a task
+opens on its page (**Five blocks**, below). A click on a task's status mark, or
+**Mark as done** in its ⋯, marks it done, asking first while a session works on
+it or it waits to be shown, and **Drop the task** closes it as not done. A
+closed task or epic goes into the tracker's archive: the **Archive** block
+shows it, its tab opens read-only, and **Reopen** brings it back under its
+number. **Delete the task…** and **Delete the epic…** in their ⋯ take an item
+away with its folder, after asking; an epic with tasks asks whether they go
+with it or stay where it stood, out of any epic. The window asks a session
+working on the item to stop. The item's number is not given out again. The
+tracker needs git: every change is a commit in its own history inside
+`.tracker/`, where a deleted or archived item stays. The folder is yours to
+keep out of a public git repository: the window offers to add it to
+`.gitignore`, and **Untrack** where the project's git has it. Agents read the
+tracker with the `describe_tracker` tool and write to it through saqlume with
+thirteen more: `post_task` answers in a task's conversation, `take_task` and
+`set_task` take a task up and say it is ready for you to look at, `set_stage`
+moves it from stage to stage, `offer_task` offers you a task for a finding
+beyond the task the agent holds, `add_task` adds a task (one put off for
+later, or one in another project, only on your words, which the agent
+quotes), `add_epic` adds an epic, `move_task` moves a task into an epic or out of one,
+`set_type` sets a task's kind, `set_request` corrects the request of a task or
+an epic, with a note in its conversation of who changed it, why and which words
+went and came, `put_file` puts a design, plan or report into a task's folder,
+and `take_release` and `set_release` lead a release (**Releases**, below). A
+task's tab reads like a session's Conversation, on the console's grid: the
+title stays on top as the summary does, with the task's folder under it to
+rename in place, and a title you change offers the folder its name right under
+the folder. The title's line is the one the summary over a session's
+Conversation draws of the task: its kind's sign, its number and title, and on
+the right the pill of its state, which a press opens the statuses you can give
+it from. Under the folder stand **Mode: … ▾**, in the colour of **Epic ▾**,
+which switches its mode of work, and the buttons of its card: ▶ to run it in a
+session and delete. The request is the feed's first entry, yours, which you
+answer and change as you do an entry of yours but never delete, its words going
+into the field at the bottom to be changed, and the folder's files stand under
+it. Your entries come with ❯, a session's with ⏺ and the tracker's own notes
+with ◇, read as Markdown with links to files, and the pointer over an entry
+shows reply, edit and delete in the blank line under it. A task's number, such
+as #12, stands before its title in the panel; here and in a session's
+Conversation it is a link to the task, the number alone, and ⌘-click opens it
+at its place. A task that another live session works on is not taken a second
+time, and `dropped` stays yours. So does `done`, except that a task on review
+you have approved, in its conversation or in its session's console, is closed
+by the session holding it or by the lead of its epic. What you wrote in a
+conversation that no session has answered yet, such as a comment made while a
+session was starting, reaches the session that takes the task.
+
+**Kinds and deferred tasks.** Every task is a feature, a bug or tech debt, and
+the block shows its kind as a sign before its number: sky sparkles, a red
+beetle, a yellow wrench. A new task is a feature unless you pick another of its
+three signs; in a task's card, its tab and the summary over its session's
+Conversation a press on the sign turns the kind to the next one. A task nobody
+is taking up now can be deferred: **DEFERRED** among the statuses its card
+offers, a press on the **OPEN** pill atop a new task, which turns it to
+**DEFERRED**, or the + of the **Deferred** block. A deferred task stands in the
+Deferred block, no session takes or moves it, and its epic does not close while
+it is there. **OPEN** in its card, or **Into the plan** under the pill of its
+state atop its tab, puts it back in the plan. A session adds a task already
+deferred, or one in another project's tracker, only on your words to it, which
+it quotes: the task's conversation opens with them. Work that belongs to
+another project with a tracker, such as a bug in a tool the session uses, goes
+into that project's tracker by the project's folder: there the task is always
+deferred, its conversation opens with which session added it and from which
+project, and from other projects only that session puts files into it.
+
+**Offers.** What a session finds beyond the task it holds it does not put off
+by itself: it offers it to you. The offer stands in the task's conversation
+with **Make a task**, **Fix it here** and **Drop** under it, and the task's
+row, card and tab say **OFFERS · 1** while offers wait: a click on it opens the
+task at the first offer waiting. **Make a task** adds a deferred task, here or
+in the other project the offer names; **Fix it here** tells the session to do
+it in this task; **Drop** takes the offer off. A task does not close while one
+of its offers waits: **Accept**, **DONE**, **DROPPED** and closing its epic
+first list the offers left with the same buttons, and **Fix it here** among
+them keeps the task open for its session.
+
+**Tasks waiting on others.** A task that cannot go on until other tasks of the
+tracker close waits on them: **WAITS #10** on its pill. **Waits on…** among the
+statuses its card offers asks for their numbers; a session sets the task it
+works on to wait on its own, one on review only on your word, and an epic's
+lead an open task of its epic. A waiting task keeps its stage and stands in the
+Backlog with a bar of the stages it has gone through, no session takes or moves
+it, and its epic does not close while it waits. Its card and tab name what it
+waits on, each number a link to its task, and a press on its pill opens the
+first. Once the last of them closes or is removed, it is open again on its
+stage: the epic's lead hears of it, and with no lead to hear it the task stands
+in In Progress as **MAY GO ON** until a session takes it or you open its tab.
+**Lift the wait** in its card opens it sooner, and **Waits on…** there changes
+what it waits on.
+
+**Five blocks.** The To Do tab of a project with a tracker holds five blocks,
+in this order and each moved and folded as any other. **Releases** lists the
+open releases, the next one first, and the ring in its heading adds the closed
+ones under them; its + makes a new release. **In Progress** lists the tasks at
+work, waiting for you or returned, the tasks you may go on with after a
+wait, and the epics and releases waiting at a gate, those waiting for you
+first; its heading counts them and how many wait,
+and the person in it keeps only those waiting. **Backlog** lists the open and
+the waiting tasks, **Deferred** the deferred ones and **Archive** the closed ones, each
+with the epics among the tasks by number, a task of an epic under its epic.
+The + of the Backlog makes an open task, the + of the Deferred a deferred one;
+the Archive has none. The funnel in each heading ticks which tasks it shows: by
+tag, each with its count, and by kind. The magnifier opens a line that finds a
+task by its number or the words of its title. While the filter hides tasks the
+heading says how many, and an × in the heading shows them all again. A tag
+pressed on a row, in a card or in a tab keeps only that tag's tasks. The tasks
+are not dragged: the **Epic** line in a task's card and tab moves it into
+another epic or out of any. A task you create scrolls into view; if the filter
+hides it, a line under the heading says so and **Show** brings the usual filter
+back.
+
+**A task's page.** A click on a task, an epic or a release in any block opens
+it at its one place in the centre. One a session in the window holds or leads
+opens on that session's page, on its tab beside the console. A task of an epic
+opens on the epic's page, its tab beside the epic's. Anything else has a page
+of its own, its tab first, and the files opened from it stand beside it. When a
+session takes the item, its page joins the session's, files and all, and the
+centre goes along; when the session lets it go, its tab leaves the session's
+page, and if you were on that tab, the centre takes you to the item's own
+place. A task moved into another epic moves to that epic's page. The rows of
+the items the centre is at stand in a blue frame, as a session's row does among
+the agents. The window remembers the page over a restart.
+
+**Stages.** A task goes through the stages of a workflow, and the session
+working on it moves along them with `set_stage`, told at each stage what to do
+there. The standard workflow takes a task through Requirements, Design, Plan,
+Build, Trial, Review, Verify and Acceptance, so the project's full checks run
+once, when the code no longer changes. A task's type adds to that: a bug goes
+without Design, and at Build its session starts with a case that fails on the
+old code; at Build of debt the session keeps what users see as it is. Change
+the type, and the task goes by the new type's stages at once. Requirements,
+Design, Plan and Trial may be skipped with a reason, and Requirements, Design
+and Acceptance are gates, where the session hands the work to you and waits.
+Trial is a gate once the session enters it (`gate: entered` in the workflow
+file): it shows you what came out and waits for your word, and after a redo it
+shows it again. An epic goes through its Plan, Work and Summary the same way. A
+session working **With me** passes no gate on its own: it enters every gate,
+even one it would skip, puts there the proposal to skip it or the options for
+you, and waits; only Trial it skips with a reason when there is nothing to look
+at. One working **On its own** passes the gates in between and waits only at
+the last. In the panel a task's status comes with its stage after a dot, as IN
+PROGRESS · Build, an epic at a gate says WAITS FOR YOU, and a task's tab shows
+the row of its stages right under its title, in sky blue, its pill saying the
+status alone: passed with a tick, skipped with the reason in a tooltip, the
+current one in bold and those ahead dimmed. A task or epic waiting at a gate
+offers **Accept stage** in its card and its tab, which lets the session go on,
+and **Return ▾**, which sends it back to the current stage or an earlier one,
+in the tab with what you have typed in its comment field. A task's gate opens
+on your words too: say in the session's console or in the task's feed that you
+accept the stage, and the session quotes you and goes on. Name a gate ahead in
+the same words, as in "requirements accepted, skip the design", and the session
+passes over it too; the stage's name may be inflected, and its key will do too. On the last stage,
+**Accept** is your word that the work is done: the session cleans up after
+itself and closes the task. No session closes a task before its last stage; you
+may, at any stage, after a question. When you close, drop or return a task, its
+session hears what the workflow says to do then. A task made before the tracker
+had stages keeps the old rules until a session moves it onto a stage. The
+standard workflow comes in English and Russian, in the app's language.
+
+**Limits of a stage.** A stage may limit its rounds and its time: mark its
+heading `rounds: 3` and `limit: 2h` (or `45m`, `1h30m`), as the standard Review
+is marked, `## Review {id: review, rounds: 3, limit: 2h}`. A round is each
+entry into the stage and each start of it over again, as after fixing what a
+review found. The time runs while the session holding the task is busy, its
+background jobs included. The app keeps the count, not the session: a round
+past the limit is refused, and the task waits for you on review, its card
+saying the stage used its rounds. When the time runs out, the session finishes
+what it is doing but starts no new round, and the task waits for you while it
+works: **Stop** tells the session to stop and wait, and **Continue ▾** gives
+the stage **One more round** (half an hour more with it where the stage has a
+time limit), **30 more minutes** when its time ran out, or counts it **Anew**.
+A notification tells you when a stage's time runs out. A session that sees it
+will not finish within the limits calls you itself, and **Continue** lets it go
+on. Telling the session to continue works as **Anew**, and **Return ▾** counts
+the stage anew too. The counts are shown after the current stage in the task's
+tab and on its card, as round 2 of 3 · 40 min of 2 h.
+
+**Your own workflow.** **Tracker workflow** in Settings changes the workflow
+for every project, and **Project workflow…** in the ⋯ of In progress for one
+project, in its `.tracker/`; a project's file comes before yours. Either can be
+an addition or a full copy. While there is no file, **Edit** in Settings and
+**Make an addition** in the project's dialog write an addition: a file that
+lists the stages of the workflow beneath it, each with nothing under it, so
+that it changes nothing yet. Write under a stage to add to its text. Mark its
+heading `replace` to put your own text in its place, `drop` to remove the
+stage, or `after: key` or `before: key` to put a stage of your own beside
+another. Mark it `except: bug` to leave the stage out of bugs (or `feature`,
+`debt`), and write a `### Bug {type: bug}` heading under it for text that only
+bugs get. In an addition, name a stage by its `id`, as the starting file does:
+the workflow beneath may be in the other language, and a name will not be found
+there. The comment at the top of the file shows each of these as a heading to
+copy. What the file says nothing about comes from the workflow beneath it,
+which is yours under a project's addition, if you have one, and the standard
+otherwise, so what you change there reaches the addition by itself. The
+comments in a workflow file, in an addition and in a full copy, are not seen by
+agents. **Make a full copy**, shown while you have no file of your own, writes
+a whole file instead, which replaces the workflow beneath it and which you keep
+up yourself. **Edit**, **Make an addition** and **Make a full copy** open the
+file in the code editor. **View the standard** shows the standard in a tab of
+the window, and **Restore the standard…** deletes your file. **View what
+applies** writes out the workflow as the sessions get it, additions put
+together, each project's to a file of its own, and shows it in a tab as well;
+editing that file changes nothing. When the project's dialog shows a file in a
+tab, the dialog closes so that the tab can be seen. A file that does not read,
+or an addition that breaks a rule of the workflow, such as leaving a task
+without a gate at its last stage, is not used: the workflow beneath it applies,
+and the window says which of its lines is wrong. When saqlume brings a newer
+standard, the window offers to show it and to replace your full copy with it;
+an addition has nothing to replace, since the new standard reaches it by
+itself.
+
+**How stages go.** Under its buttons, **Project workflow…** counts how each
+stage of the task cycle went over the newest tasks, 10, 20, 50 or all, of one
+kind or all: how many tasks went through it and passed it over, how many passed
+it the first time, the returns to it and where they came from, and the time
+worked on it and spent waiting for you, the median and the longest, whose task
+a click opens. A gate nearly every task passes the first time **may be let
+go**; a stage tasks return to often **comes back often**. When you sent a task
+back to a stage with words, a click on its count of returns shows them under
+the table. **To a rule** puts them in a field to edit into a rule, and **Add**
+writes it: one line under **Owner's notes** of that stage in the project's
+workflow file, which sessions get with the stage's text from then on. **Not
+needed** stops showing them. Each rule shows when it was added and how many
+returns came after it, and **Remove** takes it out. A project without a file of
+its own gets an addition that holds the rule; a project whose file does not
+apply takes no rule until the file is fixed. A stage has at most ten rules of
+up to 500 characters each.
+
+**Releases.** With the standard workflow, a task that is done goes into the
+next release: the first one done makes it, and the **Releases** block shows it
+first as **Next release**, with its count of tasks and its stage. A task made
+before the tracker had stages goes into none, and a dropped task leaves an open
+release. A release goes through stages of its own, Changes, Version, Verify,
+Build, Trial, Acceptance and Publish, led by a session that ▶ on it starts, as
+on an epic; two more tools are the lead's: `take_release` makes it the lead,
+and `set_release` gives the release its version as its title and, on the last
+stage, closes it. Once the lead has moved it onto a stage, the release gathers
+no more tasks, and the next task done makes a new next release; until it has a
+version, a started release is called by its number, as Release 9. The gate
+before Publish holds in either mode: its **Accept stage** lists the tasks of
+the release, and your press accepts those very tasks. A task moved into the
+release or out of it after that takes the acceptance back, and the release
+waits for you again. A task of it that is not done holds the release: it is not
+accepted, published or closed, and its card offers **Move the unfinished to the
+next** instead. Closed, the release goes into the archive with the list of what
+it shipped. **Release: next ▾** in a task's card and tab moves the task into
+another open release, into a **New release…** named by a version or a word,
+such as hotfix 0.5.1, or out of any; set before the task is done, it sends the
+task there rather than into the next. A release's tab lists its tasks, each
+with **Take out of the release** and **To release ▾**. A task for a bug in a
+shipped version can say so with **Found in release ▾**, a list of the closed
+releases, newest first. `{releases: none}` on the workflow's Release heading,
+or no Release section at all, turns releases off: no task goes into one, and
+the releases already open stay in the block marked releases off and take no
+change until they are on again.
+
+▶ on an epic starts a session in the project's folder that leads the epic, and
+asks how it works: **With me** (it waits for your word at every gate of the
+workflow, see **Stages** above) or **On its own** (it passes the gates in
+between, and each task's work still waits for you). What you
+type into the lead's console, other than its `/` and `!` commands, goes into the
+epic's feed as your entry, and the lead writes there what it decided or is
+doing, so the epic keeps the story once the session is gone. The epic's ⋯
+switches between the two and releases the session. **Close the epic** in the
+same menu waits until none of its tasks is open or at work, and closes the tasks
+still on review with the epic. Once you close an epic, or press **End the
+session** in its ⋯, the window waits for the lead's turn to be over and tells it
+to wrap up: to clean up after itself as its project's rules say and then call
+saqlume's `ready_to_end`. Once it has and its turn is over, the window ends it.
+A Claude Code lead is deleted the way the red bin on its row deletes it; one
+whose worktree holds work on no remote is unloaded instead, the way the red stop
+square unloads it. A codex lead loses the terminal the window opened for it, and
+codex unloads the conversation itself. A lead that does not say so keeps going:
+while it wraps up, the ⋯ offers **End the session now**, which unloads it at
+once and keeps its conversation. A lead already open in the window is opened
+instead. ▶ on a task outside an epic sends it **To the current session** or **To
+a new session…**, which asks how it works, as ▶ on an epic does; the ⋯ of the
+task's card switches between the two, and a task of an epic works the way its
+epic does. An epic or a task outside an epic working on its own says **on its
+own** on its row, after its stage. A session started on a task or an epic is named after the
+project's folder and the number, as `saqlume#12`. What you write in a task's or an epic's conversation reaches
+the session that works on it: typed into its console when the window shows it,
+otherwise as a note the session gets before its next command.
+
+A status bar runs along the bottom of the window. On its left stand the name
+and state of the session the centre shows, and last how full its context is
+before Claude Code compacts it; on its right how much of your Claude limits
+that session's login has used (see below), the incidents, your agents, keep
+awake, the closed lid, the helper's link, memory, the processor and heat. Keep
+awake opens the menu that chooses when the Mac may sleep, the same choice as
+**Settings → Stay awake**; memory, the processor and heat open the charts.
+Right-click the bar to show or hide each of its parts, grouped under
+**Session**, **Account** and **Machine**.
+
+**Tools → Claude and Codex Versions…** opens a terminal that lists the
+versions of Claude Code and Codex on your Mac and which sessions still run the
+old ones. It offers to update Claude Code and Codex and to delete the versions
+nothing uses, and asks before each step. When the script is done, the terminal
+closes at a press of any key, and stays open if the script fails. While old
+versions lie unused, a line at the top of **Health** says how much space they
+take; a press on it opens the same terminal.
+
+A Claude Code conversation that no terminal shows — one running in the
+background, or one Claude Code unloaded — opens in a console in the centre when
+you press its row or its banner. The console runs Claude Code's own
+`claude attach`, so the conversation looks and answers as it does in a
+terminal. Leaving the conversation closes its console, and the window shows
+**Overview**: ← at an empty prompt, which goes to Claude Code's list of
+conversations, and Ctrl-C both do. The conversation carries on in the
+background, and a press on its row opens it again. A console whose terminal
+below runs a command stays: after ← it goes back to its conversation within a
+second. The consoles you are not looking at keep running, and
+going back to one is instant; up to ten stay open, and an eleventh lets go of
+the one you looked at least recently. Closing the window keeps them all.
+Quitting saqlume lets every console go the way Ctrl+Z does: the conversations
+carry on in the background, and a press on a row opens one again.
+
+Under a conversation's console there is a terminal for its project, below a
+grey strip that says **Terminal**. Press ⌘J or **View → Terminal**: your login
+shell opens in the session's folder and takes the keyboard. With the shell open
+and the console in focus, ⌘J moves the focus to the shell; once more, and the
+shell hides. A press on the strip opens or closes the terminal; the open one
+also closes with × at the right end of its handle. Drag the strip to make the
+terminal taller or shorter; the closed strip opens where you let it go, and the
+open one dragged nearly to the bottom closes. Each session remembers whether
+its terminal was open and how tall. After a restart every terminal is closed
+and keeps its height: its shell starts when you open it, under what the
+terminal showed before and a faint line saying when that was. Each session has
+its own history: ↑ brings back the commands typed in this session's terminal,
+and a new session starts with none. Every command also goes into the project's
+history, which every session of the repository and its worktrees shares. ⌘↑ at
+the prompt shows it by the cursor, filtered by what you have typed, and the
+letters you type go on to the shell. A command that starts with `cd` is shown
+leading from the folder the shell stands in to the one it led to, and loses its
+`cd` where you are there already; it also goes into the history of the project
+it leads to. Ctrl-R stays the shell's own search through the session's history.
+A faint line above the first prompt says which key opens which history, and
+says so when the session's own history is empty. It names ⌥⌘R too, which opens
+the folder the shell stands in in Finder; while the project's history is empty,
+that is all it names. A choice takes the place of the line and runs nothing
+until you press Return. zsh, bash and fish keep their histories this way, and
+the project's history gets only what the shell would keep itself. A line that
+starts with a space stays out only where the shell leaves such lines out of its
+own history: zsh with `setopt hist_ignore_space`, bash with
+`HISTCONTROL=ignorespace`, fish always. Neither is on in a new Mac's zsh or
+bash. Any other shell keeps its usual history, and ⌘↑ opens nothing there.
+`exit` closes the terminal, and the next press starts a new shell. While a
+command runs in it, the console is not let go to make room for an eleventh, and
+quitting saqlume or **Stop watching** its session asks you first, naming each
+session and what it runs; **Cancel** is the default.
+
+**File → New Terminal** (⌘T) opens a terminal with no agent in it: your login
+shell, in your home folder, in the centre of the window. It gets a row under
+**Terminals** in the Agents block, and **+** in its card opens another one in
+the folder its shell stands in.
+
+Beside a session's **Console** stands its **Conversation**: your prompts and
+the agent's answers one after another, with the goal and the steps the session
+reports about itself (see the summary below). It is a tab of its own over the
+centre, always there for an agent's session, with no close. The **Console** tab
+is indigo, the **Conversation** tab orange, the tab of a task in work sky blue
+and of a task with a close muted sky blue, a filled tab while shown and its
+name alone in a muted colour otherwise; a line in the shown tab's colour runs
+under the tabs. These are the colours to start with: the right button on the
+**Console** tab, the **Conversation** tab or a task's tab offers the palette,
+and the colour picked holds for every session of the window. The Conversation's
+colour is worn by its filters and the line under them too, a task's by the line
+under its page's heading, and a task with a close wears the muted one of the
+colour picked for tasks. A little room parts the tabs that stay from those with
+a close. A click on it, or ⌘Y (**View → Conversation**), shows the Conversation
+over the whole console; a click on **Console**, or ⌘Y again, brings the console
+back with the keyboard, and nothing else switches between the two. Over a file
+shown, ⌘Y shows the Conversation. The right button on the tab opens its menu.
+At the foot of the Conversation stands a prompt of its own: Return sends what
+you write there to the session, Shift-Return starts a new line. What the
+session does not take comes back into the prompt with a note under it.
+A prompt you send from the window, by the prompt or a suggestion, stands at
+the end of the page at once, dimmed until the session's hook brings it; if the
+agent has been quiet for half a minute and it still has not come, its mark
+turns red and **not delivered** stands in place of its time. A command (`/…`
+or `!…`) stands there too, but one that has not come goes quietly instead:
+Claude Code's own commands never reach the Conversation.
+Questions the session asks with options come as a card under the page, several
+of them on tabs, as in Claude Code: Return in your own answer goes on to the
+next question, and on **Submit** it answers. While the card stands, the prompt
+is hidden and keeps what you wrote, and the suggestions take no clicks.
+**All**, **Goals** and **Prompts**, in a row of their own under the summary,
+choose what the page shows, and a narrow map on its right marks the goals, the
+steps and your prompts: a click on a mark brings that place into sight. ⌘F
+finds words in it, in the console too, showing the Conversation with all its
+entries; it finds in a markdown file opened in a tab as well: every match is
+marked, Return and ⌘G go to the next one, Shift-Return and ⇧⌘G to the one
+before, and Esc closes the search with the match selected. In the Conversation
+and in a task the search goes from the bottom up: the first match is the lowest
+one, and the next is above it. The first time it opens, the Conversation asks
+whether conversations are kept in memory only or on disk ([Privacy](#privacy)).
+
+At the top of the Conversation, over its page, the summary says what the
+session is doing: its goal, which the agent writes itself through saqlume's
+`set_summary` tool, and your messages of the turn in up to three lines. Over
+them stand the tracker's tasks, epics and releases the session holds, a line
+each in sky blue: a task's kind sign, which a press turns to the next kind, its
+number and title, which a click opens the tab of, and on the right the pill of
+its state the panel's row has, in its colours; under the line, in sky blue too,
+its stages as its tab's heading shows them, the pointer on a stage skipped
+saying why. From the second answer on, `answers: 3` stands under them, and a
+click takes the Conversation to the first answer since your last message. The
+summary is there whenever the Conversation is shown, even before the session
+has said anything. At the end of a turn the agent may leave suggestions,
+messages you might send it next. Under the console they stand on the
+**Terminal** strip: a click sends one as it is, and a Command-click puts it
+into the console's prompt for you to finish. In the Conversation they stand
+under the agent's answer: a click sends one at once, after what you have
+written in the Conversation's prompt, and a Command-click puts it into that
+prompt. A draft the session left for you to finish (marked ✎ in the
+Conversation) a click only puts in. The earlier ones go grey there and take
+only a Command-click. An address or a path in a suggestion opens nothing: the
+click is the suggestion's. A session that keeps working is reminded to update
+its step.
+
+To start a new Claude Code session, press **+** in the heading of the
+**Agents** block on the left, or ⌘N (**File → New Session…**), and pick a
+folder. **+** on a folder's heading in the Agents block starts in that
+folder: a project's folder (a git checkout, a `.tracker`, or a build file
+such as `package.json`) goes straight to the new session's dialog, and any
+other opens the picker there. **File → New Session in Folder** lists the
+last ten folders you started a session in from the window, and starts in
+them the same way. **+** on a tag's section does the same with the tag's
+folder, and a new session started there goes under that tag.
+If Claude Code does not trust the folder yet, the dialog says so: a session
+started there runs, but once Claude Code unloads it, it will not wake again.
+**Trust this folder** under the warning writes Claude Code's trust of the
+folder into its own file, as accepting its trust prompt there would. Claude
+Code looks for a trust no higher than the root of the git repository a folder
+is in, so a new repository inside a trusted folder needs its own. The home
+folder has no such button: Claude Code never keeps its trust.
+A session working in a folder other than its heading's has a **+** of its
+own: it skips the picker and starts in that session's folder, under its
+login. The folder sign on a section's heading, and in the card of a session's
+row, opens that folder in Finder; in a session's console, so does ⌥⌘R. The
+**</>** in a session's card, and ⌘O or **File → Open in Code Editor** in its
+console, open the folder in a code editor of the VS Code family: Visual Studio
+Code, Cursor, Windsurf, VSCodium or Antigravity IDE. **Settings → Code editor**
+picks which, or has saqlume ask each time.
+
+The sessions stand in sections by folder. Tags of your own group them further
+within a folder, «regression» or «next sprint», say: **Put under a tag** on a
+session's row puts one on it, takes it off, or starts a **New tag…**, and
+**Settings → Agent tags** renames and deletes them. Arrows on a section's
+heading move it above or below its neighbours, and the crossed-out eye hides
+the section until one of its sessions calls you. A folder becomes a section
+once two sessions work in it. The pin in a section's card keeps the section
+with one session or none; a pinned section with no session shows a **New
+session** row.
+
+A section of the **Agents** block can wear a colour of its own, so that you
+find a project by eye: its ground, the band under its heading, and its name and
+buttons. A section is grey until you pick one; a section inside another takes
+its parent's, a shade lighter on the dark theme and darker on the light one.
+The circle on a section's heading opens the palette: grey and twelve colours in
+the first row, and the same twelve muted in the second, each under its own. The
+colour you pick stays, and **As it was** at the end of the row takes your pick
+away. Any other block can wear a colour of the palette too, picked in the card
+the ⋯ at the end of its heading opens: it is grey until you pick one, and the
+robot gives it the colour of the section the session in the centre stands in.
+**Charts**, **Alerts** and **Processes** can follow the machine instead: with
+the triangle under the robot, the block turns red while a critical incident is
+open, orange while a warning incident is, and grey while none is or while the
+machine is not watched: the helper is silent or monitoring is off. The
+incidents in the status bar wear the same colours. A hook waiting for you does
+not change it.
+
+Then a small dialog asks for the session's name. It starts as the folder's
+name, with -2, -3 and so on when a session of that folder already has it, and
+is selected, so you can type your own over it. **Start** runs
+`claude --bg --name=<name>` in that folder in a console in the centre of the
+window. If Claude Code asks whether you trust the folder, answer it in that
+same console. Once the session goes to the background, the same console shows
+it, as it shows any conversation. If the launch fails, Claude Code's own words
+stay on the screen, with **Try again** and **Close** under them; **Close**
+brings back what the centre showed before.
+
+A Claude Code session started from saqlume wears saqlume's own theme, so its
+text, grey lines, prompt ground and selection are the colours the window draws
+the Conversation and the summary in. Before the launch saqlume writes `saqlume.json`
+into the `themes` folder of Claude Code's configuration — `~/.claude/themes`,
+or the one under `CLAUDE_CONFIG_DIR` — and adds
+`--settings '{"theme":"custom:saqlume"}'` to the command. When the window
+switches between dark and light, saqlume rewrites that file, and every session
+wearing it turns with the window a moment later, without a restart. Your own
+theme setting stays as it is, and sessions you start yourself keep it; `/theme`
+lists saqlume's as well. If the file cannot be written, the session starts in
+your own theme.
+
+If you have several Claude Code logins, the dialog shows them too. It picks
+the login the folder's sessions use; when they use different ones, it picks
+none, and **Start** waits for your choice. A folder with no sessions gets the
+login it was last started with from saqlume. The first time, saqlume takes
+your `~/.claude-auth-*` folders and the shared login; **Settings → Launch**
+adds, removes and hides them, and its **Add login…** opens the picker in the
+folder that holds your logins.
+
+When Codex is installed too, the dialog asks which agent to start and offers
+the one you started last; **+** on a session's row starts the same agent as
+that session. Codex has one login, so the dialog asks none for it. It has no
+background mode and no flag for a name: **Start** opens a terminal of the
+window in that folder, runs `codex` there and makes the session saqlume's. Once
+Codex shows its prompt and waits for you, saqlume types `/rename <name>` into
+it and presses Return; a line you had typed there by then is cleared first.
+If Codex shows no prompt within a minute — held at its folder or update
+screen, say — saqlume types nothing: the row then goes by the name in yellow,
+and its card offers `/rename <name>` to type into the terminal or to copy.
+That terminal has no row under **Terminals**: the Codex session's row stands
+for it and is highlighted while the centre shows it. Leaving Codex — Ctrl-C,
+`/quit`, or ← to its list of agents — closes the terminal, and the window shows
+**Overview**; the conversation goes on in Codex's server, and its row remains
+in the panel: as it is while the server keeps it, about half an hour, and grey
+and unloaded after that, as an unloaded Claude Code conversation is. A press on
+the row opens it again. If Codex ends with an error, its terminal stays with
+the error on the screen and comes back under **Terminals**.
+
+The robot in the status bar shows what your agents are doing: it sleeps while
+none of them is at work, its lamp is lit while one is, its antenna bends when
+one waits for you, and it rings when one is calling you. A press on it opens
+the session that has shown it the longest.
+
+## What it does
+
+- **Finds agent sessions** by their executable and its code signature, and
+  tells sessions of the same project apart by name, start time and resources.
+- **Says which Claude Code login a session signs in with**, if you keep
+  several. A session started with `CLAUDE_SECURESTORAGE_CONFIG_DIR` (or
+  `CLAUDE_CONFIG_DIR`) set shows a short word beside its name: `c1` for
+  `~/.claude-auth-1`, `work` for `~/.claude-work`. `/status` inside such a
+  session names whichever login last wrote the configuration they share; the
+  word is the login the session actually uses. A plain `claude` shows none.
+  A background conversation shows the login of the window it was started
+  from, even when Claude Code runs it in a process it started beforehand, and
+  so does a conversation Claude Code unloaded.
+- **Takes you to the session** you pressed, in whichever terminal it lives. A
+  Claude Code conversation no terminal shows opens in a console in the centre
+  of the window.
+- **Names a session in any card as a link.** A card that names a session —
+  the holder of a phone, the session of a process, the session another one
+  was started from, the agents in a worktree — puts the sign of its program
+  before the name, Claude's or OpenAI's, and a press on the name does what a
+  press on the session's row does. The words of every card can be selected
+  with the mouse and copied.
+- **Keeps the Mac awake** while agent sessions are running, and lets it sleep
+  when they are not. It can hold a closed lid too — **Settings → Stay awake →
+  Hold a closed lid too**, off unless you ask for it, and let go on its own
+  when the Mac gets hot, when the charge falls below 20%, or after a time limit
+  you set there (eight hours unless you change it). With the lid held closed
+  and no other displays connected, saqlume also puts the built-in screen to
+  sleep. Opening the lid lets macOS wake it normally.
+
+  How firm that hold is depends on one privilege. Without it saqlume can only
+  set a kernel flag that macOS clears whenever it reconsiders the lid — and
+  plugging the charger in while the lid is shut is what makes it reconsider:
+  macOS spends about seventy seconds on a startup chime it cannot show, clears
+  the flag, and the Mac sleeps. saqlume warns you the moment the charger goes
+  in, while there is still time to open the lid; pulling the charger out is
+  safe. Grant the privilege once and the hold survives all of it:
+
+  ```
+  sudo /Applications/saqlume.app/Contents/Resources/install-lid-grant.sh
+  ```
+
+  It allows exactly two commands — `pmset -a disablesleep 1` and the same with
+  `0` — and nothing else. `--print` shows the line before anything is
+  installed, `--remove` takes it back and lowers the flag saqlume raised, and
+  the **Sleep** tile says what kind of hold you have. One caution: the flag
+  those commands set belongs to the machine and outlives the app, so stop the
+  helper before deleting saqlume — otherwise the Mac can be left unable to
+  sleep at all, and only `sudo pmset -a disablesleep 0` brings it back.
+- **Warns** through Telegram when a rule fires: a burst of processes, sustained
+  CPU, a tree of identical descendants, an agent that looks stuck in a loop,
+  memory pressure, thermal pressure, swap growth or a disk running out.
+- **Stops a tree** only on your explicit confirmation, and re-checks the target
+  at the moment of the stop rather than trusting what it saw earlier.
+- **Unloads or deletes a Claude Code background conversation** from its row's
+  card. The red stop square asks once and runs `claude stop <job>`: a turn in
+  progress is cut off, the conversation is kept up to that point, and its row
+  turns unloaded. The bin, on a running conversation or an unloaded one, also
+  asks once and runs Claude Code's own `claude rm <job>`, which stops the job
+  if it is running and deletes it and its worktree, if it has one. A worktree
+  with uncommitted changes or unpushed commits stays, and saqlume shows what
+  Claude Code said about it. A Codex conversation no window shows has only the
+  bin: it asks once and runs `codex delete --force <id>`, which deletes the
+  conversation for good. Codex unloads such a conversation by itself, half an
+  hour after its last window closed; its row then turns grey and unloaded and
+  keeps the bin. A Codex conversation saqlume never showed as a row has no row
+  at all, unloaded or not. The row of a Codex window has the bin alone: it
+  asks once, closes the window and deletes the conversation with
+  `codex delete --force <id>`. A window whose conversation Codex has not saved
+  yet — it saves none before its name or its first turn — the bin just
+  closes. Codex cannot unload a conversation at once, so a Codex window has no
+  stop square.
+- **Shows the phones adb sees**, in a panel block of its own, and moves one
+  onto Wi-Fi with a single press: it restarts adb on the phone in TCP mode,
+  reads the phone's own Wi-Fi address, and connects to it. The address a phone
+  answered at is remembered, so when the adb server disappears — which it does
+  — you can reconnect without reaching for the cable. A phone is called by the
+  name it goes by, such as «Galaxy A55 5G», rather than a model code like
+  `SM_A556E`, and its card under the pointer adds the maker, the model and the
+  Android it runs. saqlume never starts an adb server by itself and
+  never kills one: a server started in the wrong place holds the port while
+  being unable to reach the phone, and killing a server takes every running
+  `adb logcat` with it. Raising one is a button, and it is the only thing here
+  that needs the `adb` binary at all — the rest is a conversation with the
+  server nothing else can disturb.
+- **Shows the iPhones and iPads macOS sees**, in the same block, below the
+  phones adb sees. A row carries the name you gave the device, a mark for how
+  it is attached — the cable or Wi-Fi sync — and, under the pointer, its UDID,
+  its model and which iOS it runs. It all comes from `usbmuxd`, the service
+  macOS already runs for these devices: nothing here needs Xcode or Homebrew,
+  and nothing asks your phone to trust this computer. A device is asked down
+  the cable only, and what it says is kept, so a row drawn over Wi-Fi costs the
+  phone not one word — and a phone that has never been on the cable goes by its
+  UDID until it is. A device that has said its name stays in the list when it
+  is not attached, dimmed: on Wi-Fi sync it can come and go by the minute, and
+  a row that went with it moved everything below. The card of the dimmed row,
+  under the pointer, offers a bin that forgets the device; one that is still
+  about comes back by its UDID and gets its name back from the next cable.
+  Besides the preparing below, that is the only press for these rows: Wi-Fi
+  sync is a checkbox in Finder, ticked once for the life of a phone, and iOS
+  has no counterpart to `adb tcpip`.
+
+  Where that checkbox is: attach the device with a cable, open Finder, and pick
+  the device in the sidebar under **Locations**. It stands there once the
+  device is unlocked and has been told to trust this Mac — Finder's own ask,
+  and the one saqlume never makes. Then, with **General** chosen at the top of
+  the window, tick **Show this iPhone when on Wi-Fi** (**Show this iPad when on
+  Wi-Fi** for an iPad) and press **Apply**. The cable can go after that: macOS
+  keeps seeing the device whenever both are on the same network, and that is
+  what draws these rows.
+
+  A device can drop out of the list while the phone is plainly on the network,
+  and its row goes dim — or away, if saqlume has never heard its name. That is
+  macOS rather than the phone: a check `usbmuxd` makes on its own fails, it lets the
+  device go, and then waits for the network to announce something new — which
+  can be an hour. Pulling the cable out does the same, because plugging it in
+  gives the phone a USB network interface, and `usbmuxd` drops the network
+  device when it sees one. Neither is reachable from saqlume, and macOS does
+  not allow restarting the service. What does work is making macOS look again:
+
+  ```
+  sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder
+  ```
+
+  The row lights up again within seconds. With Xcode installed a row that
+  saqlume knows by name does not go dim while Xcode still reaches the phone:
+  Xcode finds phones on its own, and building on one works all the same.
+- **Says whether `flutter run` will take an iPhone**, when Xcode is installed.
+  Flutter asks Xcode's CoreDevice whether a phone is paired and has Developer
+  Mode on, and refuses the phone otherwise — even one with Developer Mode on,
+  when CoreDevice has not yet loaded what it knows about it. saqlume asks the
+  same service. A phone Flutter would refuse wears a lock (not paired) or an
+  outlined error (Developer Mode not confirmed) instead of its link, and the
+  card under the pointer says which, or that Xcode finds it ready. On the
+  first, the card offers a **pair** button when Xcode reaches the phone: it
+  pairs the phone with Xcode, and the phone may ask whether to trust this Mac —
+  unlock it and answer. On the second, the card offers a **prepare for
+  debugging** button: it does what Xcode does before a build, in about three
+  seconds. These are the two presses here that reach the phone itself. A phone
+  Xcode finds ready can still be missing from `flutter devices`: Flutter takes
+  its list from another Xcode tool, `xcdevice`, and the two can disagree for
+  minutes after the Mac or the phone changes networks. saqlume asks that tool
+  as well, and such a phone wears the outlined error while its card says it is
+  not in Xcode's device list right now. It passes by itself. Without Xcode none
+  of this is asked and the rows are as described above: saqlume looks for Xcode
+  by its files and starts nothing.
+- **Shows the name to run on.** The card under the pointer of every device that
+  can be run on carries what `flutter run -d` wants: for an Android phone the
+  name the adb server lists it under — its serial on the cable, its address on
+  the network, and `adb -s` takes it as well — and for an iPhone or iPad its
+  UDID. Select it with the mouse and copy it with ⌘C.
+- **Records** host and agent samples for 24 hours, and incidents, finished
+  sessions and stop audits for 30 days.
+
+## Terminals
+
+Pressing a session's row goes as far as its terminal allows, and no setting
+says which one that is: a tty belongs to one terminal, so saqlume asks the
+installed ones in turn and the one holding it answers.
+
+**The tab itself, in front of you:**
+
+| Terminal | How |
+| --- | --- |
+| [cmux](https://cmux.com) | its own command line |
+| [WezTerm](https://wezterm.org) | its own command line |
+| Terminal.app | AppleScript |
+| [iTerm2](https://iterm2.com) | AppleScript |
+| [kitty](https://sw.kovidgoyal.net/kitty/) | its remote control, once you switch it on |
+| [tmux](https://github.com/tmux/tmux), inside any of the above | selects the pane, then brings that terminal forward |
+
+kitty answers nothing until it is told to listen, and it listens only where it
+is told. Put this in `~/.config/kitty/kitty.conf` and restart it:
+
+```
+allow_remote_control socket-only listen_on unix:/tmp/mykitty
+```
+
+`socket-only` rather than `yes`: only something that can reach the socket may
+drive kitty, and a program running inside kitty may not. Without these two
+lines kitty gets the window and not the tab, like the terminals below.
+
+The two driven by AppleScript ask macOS for permission the first time, one
+dialog per terminal: **saqlume wants to control Terminal**. Refusing costs the
+press and nothing else — it falls back to the row below.
+
+**The window only:**
+
+| Terminal | Why |
+| --- | --- |
+| [Ghostty](https://ghostty.org) | its scripting names windows, tabs and surfaces, but never a tty |
+| [Warp](https://warp.dev) | no scripting, no command line, and a URL scheme that has never heard of a tty |
+| anything else | nothing to ask |
+
+For these, saqlume finds the application the session's terminal belongs to —
+the kernel knows which processes are attached to a tty, and walking up from one
+of them ends at the application that opened the window — and brings it forward.
+You land in the right program and find the tab yourself, which is less than the
+press promises and much more than nothing.
+
+## Agent hooks
+
+Hooks let an agent report what it is doing — waiting for permission, running
+subagents, how far along it is — instead of saqlume inferring it from CPU. They
+are optional: session discovery and sleep prevention work without them.
+
+On the first launch of a new installation, saqlume connects hooks for Codex,
+Claude and agy, even if an agent has not been installed yet. Updates and later
+launches do not reconnect hooks you removed. If automatic setup fails, use
+**Install** or **Repair** in Settings.
+
+Codex runs a hook only after you have reviewed it in its own `/hooks` screen,
+and saqlume cannot do that for you. Until you have, saqlume says so once in a
+notification and keeps a row about it in the **Alerts** of the Health tab;
+both go by themselves once you trust the hook in Codex. Codex remembers a trusted hook by its place in its file, so
+**Install** and **Repair** write saqlume's hooks back where they stood, and the
+hooks of other programs keep their places too.
+
+Hooks that need repair are said the same way: once in a notification and by a
+row in **Alerts**. After an update the hook bridge saqlume published is older
+than the new build, and saqlume republishes it by itself. You are asked only
+when that did not work, or when an agent's own entries are not what this build
+writes. The row carries a wrench: one press repairs the hooks of every agent,
+the same as **Repair** in Settings.
+
+agy keeps its hooks under a name, and saqlume writes one name of its own into
+`~/.gemini/config/hooks.json`; every other name in that file is left exactly as
+it was. It is the global file rather than a project one, because agy reads a
+project's hooks only in a folder you have trusted. agy also runs its hooks
+inside the agent's own turn rather than beside it, so saqlume asks it for four
+events rather than all five.
+
+For Claude Code saqlume also puts itself into the `statusLine` of
+`~/.claude/settings.json`, the line Claude Code runs to draw its status line.
+It does this to show your Claude limits in saqlume's status bar, as
+`5h 32% · 7d 57%`: orange from 75% and red from 90%, grey below. Claude Code
+gives the limits out only to that command. saqlume reads from it the session's
+id, the five-hour and weekly limits and how full the context is, and nothing
+else. Your own status line stays exactly as it was: it runs inside saqlume's
+command, gets the same input and prints what it printed before. **Remove** in
+Settings gives your line back as it stood. The limits are those of the login of
+the Claude session in the centre, and of no other: another login's numbers may
+be long out of date. With no Claude session in the centre there are none. Hover
+them to see when each limit resets, and right-click the bar to hide them. They
+appear after the first answer of a Claude Code session, and only for Pro, Max
+and Ultra subscriptions. The same command gives the session's context, as
+`context 41%` at the end of the session's line: the share of the window before
+Claude Code compacts it, as `/context` counts it, in the limits' colours; with
+auto-compact off, the share of the whole window. Hover it to see the tokens,
+the whole window and about where Claude Code compacts, worked out from the
+percent: `compacts at 400K`. It shows for every Claude Code session, a key
+login's too, from its first answer; after `/compact` it goes until the next
+one. Saqlume keeps the last one across a restart, so an idle session still
+shows it. A folder whose own settings name a status line uses that one instead,
+and its sessions send no limits and no context. After an update, Claude Code's
+row in Settings asks for **Repair** once, with the reason "limits are not read
+from the status line": that press puts saqlume's command in.
+
+For Claude Code and Codex saqlume also hooks the end of a turn: a session that
+has not passed its suggestions to `set_summary` since your last message is sent
+back once to pass them, and then ends its turn as before.
+
+**Settings → Agent hooks** reads each agent's configuration and says what
+stands there: not installed, installed, or installed but needing a hand — with
+the reason beside it. What is wrong with the hook bridge is said once above the
+rows, with a **Repair** of its own beside it: it is one file for every agent,
+and one press republishes it for all of them. The buttons on the rows follow
+what was found for that agent: **Install** where nothing of saqlume's stands,
+**Repair** where something does but not as it should, **Remove** to take
+saqlume's entries back out. The row of Claude Code or Codex when its program is
+not on this Mac says so instead, with **Remove** if hooks stand: they start
+working once the agent is installed.
+
+Installing writes saqlume's entries into `~/.claude/settings.json`, the Codex
+configuration and `~/.gemini/config/hooks.json`. Entries that are not saqlume's
+are left exactly as they were, and the previous file is kept as a backup.
+
+The same **Install** adds saqlume's MCP server, `saqlume-mcp`, to Codex and to
+Claude Code, and **Remove** takes it out with the hooks. The server is
+published beside the hook bridge, in
+`~/Library/Application Support/Saqlume/bin/`. For Codex saqlume writes a
+`[mcp_servers.saqlume]` table into `~/.codex/config.toml`; for Claude Code the
+window runs `claude mcp add-json --scope user saqlume …` and `claude mcp
+remove --scope user saqlume`, and saqlume only reads `~/.claude.json`. agy gets
+no server. A server named `saqlume` that is not saqlume's is left as it
+stands, and the row says so. saqlume writes no permission rules for the
+server's tools: whether an agent may use them without asking you is your
+choice, made in the agent.
+
+## saqlume's sessions
+
+A session saqlume started, with **New session** in the window, is one of
+saqlume's own. Any other session on this Mac is not, until you make it one:
+**Make it saqlume's** on its row does that, and opens a background job of
+Claude Code in saqlume's console. It is for good: the panel has no way back.
+Only you can press it; an agent cannot make a session saqlume's, its own
+included. A session started by one of
+saqlume's own, such as a `claude -p` or `codex exec` it runs for an errand, is
+saqlume's too. A session stays saqlume's across restarts of saqlume and of the
+agent; saqlume forgets it once its row has been gone for 30 days.
+
+A session is saqlume's in saqlume's own terminal, so two kinds can become one:
+a background job of Claude Code that no other terminal shows, and a Codex
+session running in a terminal of saqlume's window. On any other row **Make it
+saqlume's** is dead, and its tooltip says what to do first: close the job in
+the other terminal, send the session to the background, or start Codex in a
+terminal of saqlume, or continue it there with `codex resume`. A press on the
+row of a Codex conversation that no window shows opens it in a new terminal of
+saqlume, and that makes it saqlume's. A press on the row of a job that is not
+saqlume's and that no terminal shows asks first, since saqlume can show it only
+in its own console and that makes it saqlume's. A press on a row of saqlume's
+opens its job in saqlume's console, not in another terminal; a Codex
+conversation of saqlume's that another program's terminal shows goes on in a
+terminal of saqlume, with `codex resume`. A console that shows a job that is
+not saqlume's closes, and the job runs on.
+
+A row that is not saqlume's is hatched, in the panel and in the window, and
+sits at the bottom of its section, under saqlume's own. Claude Code's list of
+conversations (`claude agents`) is not a session: its row is hatched while it
+runs in a terminal where no saqlume console runs, and it stands last.
+
+Only saqlume's sessions get the requests below and the five tools of the MCP
+server that act on the window. Every Claude Code session starts the server. A
+session that is not saqlume's gets from it only the phone lease (see **Phone
+lease** below), the tracker's tools (`describe_tracker`, which reads the
+project's task tracker, and `post_task`, `take_task`, `set_task`, `set_stage`,
+`add_task`, `add_epic`, `move_task`, `set_type`, `set_request`, `put_file`,
+`take_release` and `set_release`, which write to it), `set_summary`, the
+summary under its console, and `ready_to_end`, its word that it has wrapped up,
+and the agent's `/mcp` there shows eighteen tools. To one of saqlume's own it
+gives a few lines of instructions and twenty-three tools: `capture_screen`,
+`describe_app`, `run_in_app`, `describe_run` and `stop_run`, the three of the
+lease, the thirteen of the tracker, `set_summary` and `ready_to_end`. A session
+you make saqlume's while it runs is told that its list of tools changed; an
+agent that does not follow such a change sees the tools once its session
+restarts.
+
+Codex starts the server for each conversation it loads and does not say which
+one until a tool is called. So in Codex every conversation gets the
+instructions and the tools, and one of the five window tools that is called
+from a conversation that is not saqlume's answers `foreign_session`. A
+conversation you make saqlume's while it runs can use the tools at once.
+
+## Phone lease
+
+One test phone is shared by every session on this Mac, and two sessions that
+install onto it at once spoil each other's run. saqlume keeps a lease on each
+phone for this, in its own database, and it asks nothing of any other tool.
+Three MCP tools work it, for every session, saqlume's or not:
+
+- `take_device` takes the phone, or says who has it. `for` sets the time
+  (`90m`, `8h`; four hours by default, 24 at most), `apps` lists the app ids
+  the holder is working on, `wait` (any duration, like `30m`) puts the session
+  in the queue. The place stays until the phone comes to the session, the
+  session ends or gives the place up with `drop_device`, however long the
+  leases ahead of it run. Taking a phone you hold extends the lease, unless
+  another session waits for it: then the lease keeps its end. `device` can be
+  left out when exactly one phone is connected; a phone is known by whatever
+  name adb or Xcode gives it.
+- `drop_device` gives the phone back. Given a phone the session waits for
+  rather than holds, it takes the session's place in the queue instead
+  (`unqueued`). An agent never ends another session's lease.
+- `describe_devices` lists the phones saqlume knows with who holds each, until
+  when, and the queue.
+
+When a phone is given back, the first in the queue gets it for ten minutes,
+enough to ask again. Asking again starts its full time, even with others
+waiting; if it does not ask, the phone goes to the next. A lease ends at its
+time, or once its session has been gone for five minutes and has not come back;
+the first five minutes after saqlume starts do not count. A session that goes
+on under another id keeps its phones: Claude Code after `/clear` or `/resume`,
+and a Codex window after `/new` or `/resume`, from the moment Codex names the
+new thread. A Codex started with a server of its own (`--no-daemon`) does not:
+its old thread's phones go five minutes later. A lease survives a restart of
+saqlume and of the Mac; the queue does not survive a restart of saqlume. If a
+lease could not be written down, the answer still says what was done and
+carries `saved: false`: the lease holds until saqlume restarts. When the Mac
+sleeps past the end of a lease, the phone goes to the first in the queue who
+was waiting when the lease ended, as if the Mac had been awake.
+
+A running Android emulator is leased the same way. It is named by its port,
+`emulator-5554`, or by its AVD name, `Pixel_4`, and the lease is kept under the
+AVD name: it stays with that emulator when it starts again on another port, and
+an emulator that has not yet told its AVD name cannot be taken. In the
+**Devices** block an emulator's row has a sign of its own and the AVD name with
+spaces, `Pixel 4`. A press on the row brings the emulator's window to the
+front; an emulator started with `-no-window` has none, and its row takes no
+press. A closed emulator keeps a dimmed row while it is leased, so the lease
+can still be seen and released, and the triangle in its card starts it again
+with its window. The pin in an emulator's card keeps that row without a lease,
+for an emulator you start from the panel now and then; take the pin out and the
+closed emulator's row goes.
+
+An iOS simulator is leased the same way. It is named by its UDID, or by its
+name when no other simulator or iPhone goes by that name, and the lease is kept
+under the UDID. A booted simulator has a row in the **Devices** block with the
+emulator's sign, and a press on the row brings Simulator to the front. A
+stopped simulator keeps a dimmed row while it is leased or pinned, and the
+triangle in its card boots it and opens it in Simulator. In a command,
+`booted` means the one booted simulator; with several booted, the guard asks
+for the UDID of anything but an install.
+
+**Install** also adds a guard to the hooks of Claude Code and Codex. Before a
+Bash command that touches a phone (`adb install`, `adb shell`, `flutter run`,
+`devicectl device …`, `xcrun simctl …`, `xcodebuild -destination`,
+`gradlew connected…`) it asks saqlume whether this session holds that phone.
+With the guard on, a session takes the phone first: without a lease such a
+command is refused with the reason, even on a free phone. Only a command that
+installs or removes an app goes through without one, and on a phone another
+session holds only when the holder named other apps with `apps`. A target
+saqlume cannot lease, such as a name no phone goes by, is not guarded, and
+while monitoring is off every command goes through. A session with no
+`take_device` to call — Claude Code without saqlume's MCP server, or Codex
+while `~/.codex/config.toml` lists no `saqlume` server — uses a free phone
+without a lease, and is told to ask you for one another session holds. The
+guard reads the command only inside the hook program; the command line, paths
+and arguments are not sent to saqlume or written to any log. If saqlume does
+not answer within a second or so, the command runs. The guard sees commands,
+not scripts that run them, and it is not a lock. The guard in Codex has not yet
+been checked on a live session. agy gets neither the guard nor the tools.
+
+In the **Devices** block a held phone has a padlock and the time the lease ends
+at its row, and its card says who holds it, for which apps, who waits, and that
+the session has ended if it has. **Take** on a free phone leases it to you for
+four hours; **Release** ends your own lease, or that of a session that has
+ended. When an
+agent session holds the phone and its row is in the panel, the card puts the
+sign of the session's program before its name, and the name is a link: a press
+does what a press on the row does, it opens the session's console or raises its
+terminal. A held phone the block has no other row for, such as an Android phone
+off its cable or an iPhone the block was told to forget, keeps a dimmed row
+under its serial or UDID while the lease lasts, so the lease can still be
+released. The time the lease ends comes with its day when that is not today.
+
+A phone a live agent session holds is taken back three ways. **Take now** ends
+the session's lease at once and leases the phone to you for four hours, past
+the queue. **Ask to hand it over, take it in 5 min** and **Ask to hand it over, next in line in 5 min** give the
+session five minutes to finish: its lease now ends five minutes from now, or sooner if it
+gives the phone back, and then the phone is yours, or goes to the first in the
+queue, or is free if nobody waits. Meanwhile the card says to whom the phone
+goes and by when, and **Take now** stays in it. The session is told that the
+phone was taken or is wanted back, and by when: saqlume's session opens as a
+press on its row opens it, and the words are typed into it and sent as your
+prompt. Where saqlume cannot type it, the guard hands the note to the session
+before its next Bash command instead, and that is all a session that is not
+saqlume's gets; either way the session hears it once. A session in
+the queue gets such a note when the phone is its for ten minutes; if its
+console is open in saqlume and it is between turns, saqlume types the note
+into it instead, so a session that waits for you hears of the phone at once,
+and only once. A hand-over
+under way is forgotten when saqlume restarts; the shortened lease stays.
+
+The card also lists, under **Without a lease**, the last five installs and
+uninstalls the guard let through on that phone for an agent session that did
+not hold it: the time, the command (`adb install`, `flutter install`, …), the
+app and the session. It means the guard let the command through, not that the
+app was installed: the command may have failed. Installs from Android Studio,
+Xcode or a terminal with no agent in it are not seen. saqlume keeps the last 20
+for each phone, for seven days.
+
+## Agent requests
+
+An agent running in the background — a Claude Code background session, say —
+cannot do some of what a terminal you opened can: macOS gives it no screen
+recording, no control of other apps and no local network. saqlume lends one
+of its own sessions two things, and only these. A session that is not
+saqlume's is refused both.
+
+**A picture of the screen.** An agent can ask for a picture of the main
+display, the one with the menu bar, or of one app's window, to see how a
+change it made looks. It names the app, and part of the window's title when
+the app has several windows; it is given no list of your windows and cannot
+ask for a part of the screen. saqlume takes the picture with its own Screen
+Recording permission, which you grant in **System Settings → Privacy &
+Security → Screen & System Audio Recording**. **Settings → Agent requests →
+Screen pictures** says whether saqlume has it, and its **Grant** button opens
+that pane; saqlume sees the grant once you quit and reopen it. Without it an
+agent's request asks you nothing: the plaque says the permission is missing,
+and its **Open Settings** opens the same pane. The pictures stay on this Mac,
+the newest 20 of them, in `~/Library/Application Support/Saqlume/captures/`, but they
+show whatever was on the screen or in the window.
+
+**Settings → Agent requests → Screen pictures** chooses: **Ask each time**,
+the default, **Always allow** or **Always deny**. Under **Ask each time** the plaque
+described below asks you for every picture, naming the session and what it
+wants pictured: the screen, or the app and its window's title. **Allow**
+answers for that one picture. **Allow this session** answers for every
+picture the session asks for until it ends or you choose **Always deny**.
+**Remember the answer for all sessions** makes the answer the setting. The plaque is not in the picture: it is taken
+once the plaque has left the screen. The agent waits for your answer for up to
+two minutes; then it is told you have not answered yet, the plaque goes, and
+its next request asks again. A program outside every session, such as your
+terminal or a script of yours, is refused pictures.
+
+**A command run as saqlume.** An agent can ask saqlume to run a command for
+it. The window starts the command, so it has what macOS has allowed saqlume —
+above all the local network, which a background session is denied: a series
+of measurements on a phone over Wi-Fi, for one. Only a process inside one of
+saqlume's sessions may ask, and only while monitoring is on (**Settings →
+Monitoring**): with monitoring off saqlume does not keep its list of sessions
+up to date, so every caller counts as a program outside every session. Such a
+program is refused both a picture and a command.
+
+The first time a session asks, a plaque asks you. It names the session, its
+folder and the command, and quotes the agent's own reason. **Deny** or
+**Allow** answers for this session until it ends; tick **Remember the answer
+for all sessions** first, and the answer becomes the setting for every
+session. Neither button is the default, and the plaque never takes your
+focus, so a key you were typing elsewhere cannot answer it, and its buttons
+answer only after it has stood for a moment, so a click meant for what was
+beneath it does not either. The command is shown whole: a long one scrolls,
+and you can select it. A press elsewhere on the plaque, off the buttons, the
+tick and the command, opens the session, where the agent has written what it
+is about to run and why. While the window is open the plaque stands at the top
+of its centre; while it is hidden, in the top right corner of the screen,
+where a command too long to show has no **Allow**: open the window to read
+it and answer there.
+
+**Settings → Agent requests → Commands from agents** chooses: **Ask for each
+session**, as above, **Always allow** or **Always deny**. saqlume refuses an
+agent that asks it to change this choice or the one for pictures, to turn
+monitoring back on, or to make a session saqlume's; only you change them,
+here in the settings and on the rows. It knows the
+agent by the session the asking process runs in, so this guards against a
+careless agent, not a determined one: a program that left its session, or
+that edits saqlume's settings file directly, is not stopped. The **Run journal** under it lists the last 50
+commands: which session asked, what, when, and how it ended. Their output is kept with them, in
+`~/Library/Application Support/Saqlume/runs/`. A command runs in the folder
+the agent named, without a shell, with the `PATH` of your login shell. If
+saqlume quits while a command runs, the journal marks it lost: nothing is left
+to say how it ended. saqlume does not stop its commands when it quits, so a
+lost command may still be running; nothing watches it any more, and you have to
+stop it yourself.
+
+**When macOS asks in saqlume's name.** A command an agent runs can make macOS
+ask one of its privacy questions, such as “saqlume” would like to access data
+from other apps, in saqlume's name rather than the agent's. That happens when
+the agent, or the Claude Code daemon that runs background sessions, was started
+from one of saqlume's consoles: macOS counts what it runs as saqlume's, as it
+counts what a terminal runs as the terminal's. Beside the question saqlume shows
+its plaque, as for an agent's request: at the top of the window, or in the top
+right corner of the screen while the window is hidden. The plaque says what
+macOS asks for, the whole command, such as `rm -rf ~/Library/Containers/…`, and
+whose session runs it; a press on the plaque opens the session. A command in no
+agent session gets a plaque too, with no session on it. The plaque asks nothing:
+it goes once macOS's question is answered, and **Got it** puts it away sooner.
+The answer is yours: **Don't Allow** refuses the command, which then fails with
+“Operation not permitted”; **Allow** lets that one command through, and the next
+one asks again. **Full Disk Access** for saqlume, in **System Settings → Privacy
+& Security**, ends the questions, and every agent session then has that access
+too. saqlume learns of a question and of its answer from the system log, which
+macOS opens to administrators only: on another account there is no plaque.
+
+## Privacy
+
+saqlume does not open transcripts, and keeps no environment variables and no
+full command lines. Of a process it keeps the identity, the executable path,
+the working directory's last component, and its resource use. What you and an
+agent said it keeps only for the summary and the Conversation, as listed
+below. There
+are five exceptions in all, and the first four stay on this Mac, out of the
+diagnostics export, the log and Telegram:
+
+- for the summary, each session's latest message from you and the agent's
+  answers after it, which the agent's hooks bring, in `summaries.json`; a
+  session that has said nothing for three days is forgotten;
+- the Conversation: each session's prompts, the agent's answers and its goal
+  and steps. It lives in memory until the helper restarts, unless you choose to
+  keep it on disk when the Conversation first opens or in **Settings →
+  Conversations**;
+  then it is in `conversations/`, a file a session. `/clear` erases it, and
+  one nobody adds to goes after three days. Leaving the agent keeps it, since
+  a resumed session goes on with the same conversation;
+- the run journal of [agent requests](#agent-requests) keeps each of the last
+  50 commands an agent asked saqlume to run: the command and its folder, the
+  agent's reason, the command's output, and the name and folder of the session
+  that asked;
+- the newest 20 pictures show whatever the screen or the window showed,
+  other apps and a console's text included.
+
+The fifth is a session's name in an incident, below.
+
+The session name shown on a row is the one you gave the session in the agent
+itself. For Claude Code it is read from the session file the agent keeps beside
+the transcript; for Codex, from the name its own index holds for the thread the
+session shows. Since Codex 0.157.1 a session hands its threads to a shared
+server and holds none itself; saqlume then finds the thread from the session's
+events, the thread locks the server holds, and three columns of Codex's table
+of threads: identifier, directory and origin. None of this opens a transcript.
+saqlume stores the name in two places only. An incident about one session
+names it, and the name goes with the incident into the history, the export and
+Telegram. The run journal names the session that asked for a command, and
+stays on this Mac.
+
+The login word beside a Claude Code session is the one thing read from a
+session's environment: a single variable, cut down to the last part of the
+directory it names. It is not stored either.
+
+The plaque about a question macOS asks in saqlume's name
+([Agent requests](#agent-requests)) shows the whole command line of the
+command that made it ask. The helper reads it while the question is on the
+screen and hands it to the window, which shows it on the plaque until the
+question is answered. saqlume does not store it.
+
+Everything saqlume keeps is in one place, apart from the log of what went
+wrong in the app ([Reporting a problem](#reporting-a-problem)):
+
+```text
+~/Library/Application Support/Saqlume/
+```
+
+The directory is yours alone (`0700`), and so is the socket the app talks to
+the helper through (`0600`). The helper checks the identity of whoever connects
+to it. The Telegram token and the control binding live in the Keychain, not in
+that directory and not in the database. The window keeps its own memory in the
+app's preferences: its layout, the logins you start sessions with, and the
+folders you last started them in, each with its login. **Move local data to the
+Trash**, when you remove saqlume, forgets them as well, and takes the log too.
+
+**Settings → Diagnostics → Preview export** shows every file and every field an
+export would contain before anything is written, and the export only proceeds
+for the exact preview you approved.
+
+## Reporting a problem
+
+When something in the window goes wrong, saqlume writes the error and the
+place in its code where it happened to a log on this Mac:
+
+```text
+~/Library/Logs/Saqlume/
+```
+
+The log keeps the last week of launches, 50 MB at most. Each line is an error
+with its stack trace, or a moment that places it: the app starting, the helper
+connecting or going away. It holds no prompts, responses or terminal output,
+and your home folder is written as `~`.
+
+To send it, choose **Help → Save Log…**. saqlume saves every launch it kept
+into one file, `saqlume-log-<date>.jsonl.gz`, and shows it in the Finder. The
+file also carries the helper's own log, what happened and when without names
+or folders, and macOS's reports from the last week if saqlume, its helper or
+its hook crashed, your home folder written as `~` there too. Send the file to
+whoever gave you saqlume, and say what you were doing when it happened.
+**Help → Show Log in Finder** opens the folder itself.
+
+The file is text compressed with gzip, and `gunzip -c` shows all of it before
+you send it.
+
+## Telegram
+
+Telegram sends rule alerts and is entirely optional. macOS notifications
+separately tell you when an agent is waiting for you.
+
+1. Create a bot with [@BotFather](https://t.me/botfather) and copy its token.
+2. **Settings → Telegram → Save token**. The token goes to the Keychain.
+3. **Link a chat**, then send the code to your bot from the chat you want to
+   use.
+
+Only the chat you linked can command saqlume, and every message it receives is
+checked against that binding. Notifications are short: what fired, on what, and
+when. A stop still has to be confirmed.
+
+## Language
+
+saqlume speaks English and Russian — the window and the bot alike. Its hooks
+speak to agent sessions in the same language, the guard's refusals included.
+**Settings → Language** chooses; **System** follows this Mac.
+
+## Removing saqlume
+
+**Settings → Remove saqlume → Remove saqlume from this Mac** first shows what
+it is about to do and asks whether the recorded data should go too. Once you
+confirm, in this order: saqlume's entries come back out of the agents' hook
+configuration and the Telegram token and binding out of the Keychain, the
+helper is told to stop, and only once the socket has gone quiet — the answer
+arrives before the process is actually gone — is the helper unregistered. The
+data directory is moved to the Trash last, and only if you asked for it.
+saqlume's Claude Code theme, `saqlume.json`, leaves Claude Code's `themes`
+folder right after the hooks; your own themes there stay. If the file will not
+go, the removal does not stop: saqlume names it, and you can delete it
+yourself.
+
+It is recoverable on purpose: the data goes to the Trash rather than being
+deleted, so you can put it back until you empty it. Removing the app itself is
+dragging `saqlume.app` to the Trash — saqlume does not delete itself.
+
+## Motion credits
+
+Human motion data shipped with saqlume is adapted from **Open Motion
+Project**, [ACCAD / The Ohio State University](https://accad.osu.edu/research/motion-lab/mocap-system-and-data),
+licensed under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+The Male2 standing, walking, running, turning and transition recordings were
+resampled, scaled, converted to joint coordinates, trimmed and blended. Turns
+are retimed and mirrored where needed; foot contacts are corrected for the map.
+These adaptations are not endorsed by ACCAD.

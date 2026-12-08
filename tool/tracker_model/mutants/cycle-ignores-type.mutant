@@ -1,0 +1,6 @@
+# A task goes by the whole cycle whatever its type: the stages its type takes out stay
+# in it. Codex review of task 104, finding 13.
+in: CycleOf
+property: TypeShapesTheCycle
+-     IF i \in Tasks /\ cut[i] THEN SelectSeq(Cycle, LAMBDA k : k # Gone) ELSE Cycle
++     Cycle

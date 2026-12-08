@@ -1,0 +1,5 @@
+# A wait that ends with no lead to tell leaves no woke for the owner. Task 135.
+in: CloseAs
+property: WakeIsHeard
+-                   ELSE IF Wakes(u, c) /\ ~Heard(u) THEN TRUE
++                   ELSE IF FALSE THEN TRUE

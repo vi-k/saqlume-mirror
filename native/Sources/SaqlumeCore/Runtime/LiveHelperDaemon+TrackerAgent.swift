@@ -1,0 +1,830 @@
+import Darwin
+import Foundation
+
+// A session's writes into the tracker of the project it stands in: the
+// `post_task`, `take_task`, `set_task`, `set_stage`, `add_task`,
+// `put_file`, `take_release`, `set_release`, `set_type`, `add_epic`,
+// `move_task`, `set_request` and `offer_task` routes behind the MCP tools
+// of the same names. Any session the helper can place
+// may write, the owner's or not, as it may say its summary; every entry is
+// signed with its name. See
+// `docs/records/2026-11-21-tracker-agents-plan.md`.
+
+extension LiveHelperDaemon {
+    func postTask(_ target: TrackerTarget, text: String, context: RequestContext) async throws -> HelperRouteResponse {
+        let agent = try await trackerAgent(context)
+        let place = try await agentTrackerDesk(context)
+        try Self.check(target, in: place.index)
+        let written = try await agentWrite(
+            .post(number: target.number, by: agent, text: text), number: target.number, place: place
+        )
+        return HelperRouteResponse(type: "tracker_posted", payload: [
+            "number": .number(Double(written.item.number)),
+            "folder": .string(written.folder),
+            "entries": .number(Double(written.doc.entries.count)),
+        ])
+    }
+
+    /// `take_task` is `working` with a slug; `set_task` any status, the
+    /// owner's refused by the desk. A task or an epic another live session
+    /// holds is refused; one whose holder is gone goes to the caller. An
+    /// epic's holder is its lead. The caller is who it goes by now: the id
+    /// the desk handed its holder on to, and a holder the cycle is handing on
+    /// to the caller is the caller itself (tool/tracker_model).
+    func setTaskStatus(
+        _ target: TrackerTarget, status: TrackerStatus, slug: String?, quote: String? = nil,
+        waits: [Int] = [], reason: String? = nil, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        let number = target.number
+        let agent = try await trackerAgent(context)
+        let place = try await agentTrackerDesk(context)
+        try Self.check(target, in: place.index)
+        let (held, now) = try await heldElsewhere(number, by: agent, place: place)
+        let workflow = trackerWorkflow(project: place.index.project)
+        // The holder read is the one the desk lets go: another one written
+        // meanwhile is `taken` there.
+        let written = try await agentWrite(
+            .agentStatus(
+                number: number, by: agent, status: status, slug: slug, expecting: held, workflow: workflow,
+                quote: quote, waits: waits, reason: reason),
+            number: number, place: place, answering: now
+        )
+        var payload: [String: JSONValue] = [
+            "number": .number(Double(written.item.number)),
+            "status": .string((written.item.status ?? status).rawValue),
+        ]
+        // A task a lead on its own closed went into the archive with its
+        // folder: the close went through, and there is no folder to name.
+        if written.archived {
+            payload["archived"] = .bool(true)
+        } else {
+            payload["folder"] = .string(written.folder)
+        }
+        // Taken: how many of the owner's entries no session has read, to be
+        // read with describe_tracker, which marks them read and new.
+        let unread = status == .working ? Self.ownerUnread(written.doc) : 0
+        if unread > 0 { payload["owner_unread"] = .number(Double(unread)) }
+        // Taken: where it stands, and what to do there, the workflow's first
+        // thing on no stage yet (the design's "Who moves").
+        if status == .working { payload.merge(Self.stageFields(of: written.item, by: workflow)) { $1 } }
+        // Set to wait: on what, as the desk took the list (task 135).
+        if written.item.status == .waiting {
+            payload["waits"] = .array(written.item.waits.map { .number(Double($0)) })
+        }
+        // Taken, or handed over: the offers the owner still decides, which
+        // keep it from closing, for the session to list to the owner (task
+        // 167).
+        if status == .working || status == .review, !written.archived {
+            let open = Self.openOfferObjects(of: written.doc)
+            if !open.isEmpty { payload["open_offers"] = .array(open) }
+        }
+        // Taken: all its offers and where each stands, as describe_tracker
+        // gives them, so that a session taking it after another hears of a
+        // fix the owner wants in it (codex review of task 167, round 2,
+        // P2-5).
+        if status == .working, !written.archived {
+            let offers = Self.offerObjects(of: written.doc.entries, states: written.item.offers)
+            if !offers.isEmpty { payload["offers"] = .array(offers) }
+        }
+        // The caller's own event (the cycle's text of done) is its answer;
+        // agentWrite told the rest, a wait it ended for a task of its epic
+        // among them (task 135).
+        if let own = written.answer {
+            payload["event_text"] = .string(own.text)
+        }
+        return HelperRouteResponse(type: "tracker_task_status", payload: payload)
+    }
+
+    /// `set_stage`: the item moves onto stage `stage` of the workflow that
+    /// applies, by the stage rules (`TrackerDesk.agentStage`). The holder
+    /// checks are those of `setTaskStatus`: another live session's item is
+    /// `taken` here, and the holder read is the one the desk expects, so the
+    /// epic's lead moves a task whose holder is gone, never one a live
+    /// session holds (coupling after the archive, rulings 7 and 25). The
+    /// answer says where the item stands now and the stage's text.
+    func setStage(
+        _ target: TrackerTarget, stage: String, skip: String?, quote: String? = nil,
+        context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        let number = target.number
+        let agent = try await trackerAgent(context)
+        let place = try await agentTrackerDesk(context)
+        try Self.check(target, in: place.index)
+        let (held, _) = try await heldElsewhere(number, by: agent, place: place)
+        let workflow = trackerWorkflow(project: place.index.project)
+        let written = try await agentWrite(
+            .agentStage(
+                number: number, by: agent, stage: stage, skip: skip, workflow: workflow, expecting: held,
+                quote: quote),
+            number: number, place: place
+        )
+        var payload: [String: JSONValue] = [
+            "number": .number(Double(written.item.number)),
+            "folder": .string(written.folder),
+        ]
+        if !written.item.isEpic, !written.item.isRelease, let status = written.item.status {
+            payload["status"] = .string(status.rawValue)
+        }
+        payload.merge(Self.stageFields(of: written.item, by: workflow)) { $1 }
+        return HelperRouteResponse(type: "tracker_stage", payload: payload)
+    }
+
+    /// `take_release`: the caller becomes the release's lead, as `take_task
+    /// {epic}` makes it an epic's (`TrackerDesk.takeRelease`): another live
+    /// session's release is `taken`, one whose holder is gone goes to the
+    /// caller. The answer says where the release stands and what to do
+    /// there, as `take_task`'s does.
+    func takeRelease(_ number: Int, context: RequestContext) async throws -> HelperRouteResponse {
+        let agent = try await trackerAgent(context)
+        let place = try await agentTrackerDesk(context)
+        try Self.check(.release(number), in: place.index)
+        let (held, _) = try await heldElsewhere(number, by: agent, place: place)
+        let workflow = trackerWorkflow(project: place.index.project)
+        let written = try await agentWrite(
+            .takeRelease(number: number, by: agent, expecting: held, workflow: workflow),
+            number: number, place: place
+        )
+        var payload: [String: JSONValue] = [
+            "number": .number(Double(written.item.number)),
+            "folder": .string(written.folder),
+        ]
+        let unread = Self.ownerUnread(written.doc)
+        if unread > 0 { payload["owner_unread"] = .number(Double(unread)) }
+        payload.merge(Self.stageFields(of: written.item, by: workflow)) { $1 }
+        return HelperRouteResponse(type: "tracker_release_taken", payload: payload)
+    }
+
+    /// `set_release`: its lead names the release (`title`, the version) or,
+    /// on its last stage, closes it into the archive (`closeRelease`). The
+    /// desk refuses another's release and one nobody leads.
+    func setRelease(
+        _ number: Int, edit: TrackerReleaseEdit, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        let agent = try await trackerAgent(context)
+        let place = try await agentTrackerDesk(context)
+        try Self.check(.release(number), in: place.index)
+        let workflow = trackerWorkflow(project: place.index.project)
+        let change: TrackerChange
+        switch edit {
+        case let .title(title):
+            change = .setReleaseTitle(number: number, title: title, by: agent, workflow: workflow)
+        case .close:
+            change = .closeRelease(number: number, by: agent, workflow: workflow)
+        }
+        let written = try await agentWrite(change, number: number, place: place)
+        var payload: [String: JSONValue] = [
+            "number": .number(Double(written.item.number)),
+            "title": .string(written.item.title),
+        ]
+        // Closed, it went into the archive with its folder.
+        if written.archived {
+            payload["archived"] = .bool(true)
+        } else {
+            payload["folder"] = .string(written.folder)
+        }
+        return HelperRouteResponse(type: "tracker_release_set", payload: payload)
+    }
+
+    /// [number]'s holder as the desk reads it, and the holder the caller
+    /// goes by now; `taken` when another live session holds it. The caller
+    /// is who it goes by now: the id the desk handed its holder on to, and a
+    /// holder the cycle is handing on to the caller, or another thread of
+    /// the caller's Codex window, is the caller itself (tool/tracker_model).
+    private func heldElsewhere(
+        _ number: Int, by agent: TrackerAgent, place: AgentTrackerPlace
+    ) async throws -> (held: String?, now: String) {
+        let (held, now) = try await place.desk.holder(of: number, for: agent.holder)
+        let caller = Self.trackerHolder(now) ?? .owner
+        if let held, let holder = Self.trackerHolder(held), !Self.same(holder, caller),
+           !Self.goesOn(holder, to: caller, in: sessionRegistry),
+           !Self.onOneWindow(holder, caller, in: sessionRegistry),
+           trackerLive(holder) {
+            throw TrackerRefusal.taken(number)
+        }
+        return (held, now)
+    }
+
+    /// How many of the owner's entries no session has read (the header's
+    /// `read`). The owner may write while a session is starting for an
+    /// item, before it takes it: the window has no console to type into
+    /// then, and a gone holder gets no note. The taker reads the feed, but
+    /// took such a word for history (live probe 2026-11-23); told of it
+    /// with the take, it reads it, and the reading says which are new.
+    static func ownerUnread(_ doc: TrackerDocument) -> Int {
+        doc.entries.dropFirst(doc.read).filter { $0.author == "owner" }.count
+    }
+
+    /// With `project`, a path of another project (task 93), the task goes
+    /// into that project's tracker, deferred: the owner there plans it. A
+    /// path into the session's own project is the ordinary `add_task`. The
+    /// answer then names the project the task went to and whether it is
+    /// deferred.
+    ///
+    /// A deferred task, and one into another project, goes in only on the
+    /// owner's words to the session that `quote` names (task 167): the desk
+    /// looks for them in the feeds of what the session holds or leads there,
+    /// among the owner's prompts to it the helper heard
+    /// (`TrackerState.ownersPrompts`) and, for another project, in the
+    /// feeds of what it holds in its own.
+    func addTask(
+        epic: Int?, title: String, text: String?, slug: String?, type: TrackerTaskType? = nil,
+        tags: [String] = [], deferred: Bool = false, project: String? = nil, quote: String? = nil,
+        context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        let agent = try await trackerAgent(context)
+        let place = try await agentTrackerDesk(context, project: project)
+        if let epic { try Self.check(.epic(epic), in: place.index) }
+        var heard: [String] = []
+        if deferred || place.from != nil {
+            heard = trackerState.ownersPrompts[agent.holder] ?? []
+            if place.from != nil, let own = place.own,
+               let (desk, _) = try? await readAgentTrackerDesk(own, missing: .noTracker) {
+                heard += await desk.ownersWords(heardBy: agent.holder)
+            }
+        }
+        // The new task is the newest number the desk answers.
+        let written = try await agentWrite(
+            .agentAddTask(
+                epic: epic, title: title, body: text, slug: slug, type: type, tags: tags, deferred: deferred,
+                by: agent, from: place.from, quote: quote, heard: heard),
+            number: nil, place: place
+        )
+        var payload: [String: JSONValue] = [
+            "number": .number(Double(written.item.number)),
+            "folder": .string(written.folder),
+        ]
+        if project != nil {
+            payload["project"] = .string(written.index.project)
+            payload["deferred"] = .bool(written.doc.status == .deferred)
+        }
+        return HelperRouteResponse(type: "tracker_added", payload: payload)
+    }
+
+    /// `set_type`: the kind of a live task, whoever holds it, and no entry in
+    /// its feed, as when the owner sets it in the window (the owner,
+    /// 2026-12-04: «делай инструмент для сессий»). The same kind again
+    /// changes nothing.
+    func setTaskType(_ number: Int, type: TrackerTaskType, context: RequestContext) async throws
+        -> HelperRouteResponse
+    {
+        _ = try await trackerAgent(context)
+        let place = try await agentTrackerDesk(context)
+        try Self.check(.task(number), in: place.index)
+        let written = try await agentWrite(.setType(number: number, type: type), number: number, place: place)
+        return HelperRouteResponse(type: "tracker_type_set", payload: [
+            "number": .number(Double(written.item.number)),
+            "folder": .string(written.folder),
+            "type": .string(type.rawValue),
+        ])
+    }
+
+    /// `add_epic`: an epic last among the epics, whose feed starts with
+    /// `added by <session>`. The session does not lead it for that: it takes
+    /// it as any other (task 106).
+    func addEpic(title: String, text: String?, slug: String?, context: RequestContext) async throws
+        -> HelperRouteResponse
+    {
+        let agent = try await trackerAgent(context)
+        let place = try await agentTrackerDesk(context)
+        // The new epic is the number the desk made (`lastMade`).
+        let written = try await agentWrite(
+            .agentAddEpic(title: title, body: text, slug: slug, by: agent), number: nil, place: place)
+        return HelperRouteResponse(type: "tracker_epic_added", payload: [
+            "number": .number(Double(written.item.number)),
+            "folder": .string(written.folder),
+        ])
+    }
+
+    /// `move_task`: live task [number] into [epic], nil for out of the epics,
+    /// after [after] or last, whoever holds it (task 106). Its live holder
+    /// and the live leads of the epic it left and of the one it came into
+    /// hear of it, the caller never.
+    func moveTask(_ number: Int, epic: Int?, after: Int?, context: RequestContext) async throws
+        -> HelperRouteResponse
+    {
+        let agent = try await trackerAgent(context)
+        let place = try await agentTrackerDesk(context)
+        try Self.check(.task(number), in: place.index)
+        if let epic { try Self.check(.epic(epic), in: place.index) }
+        // The lists before and after the move as the desk read them in the
+        // same turn: a change of the owner's since the session's check would
+        // name the wrong epic and its lead. A move git did not commit stands
+        // on the disk, and is told all the same.
+        let mover = Self.trackerHolder(agent.holder)
+        let written = try await agentWrite(
+            .agentPlace(number: number, epic: epic, after: after, by: agent), number: number, place: place
+        ) { before, after in
+            let notes = self.trackerMoveNotes(
+                of: number, before: before, after: after, by: agent.author, mover: mover)
+            for note in notes { self.tellTracker(note.holder, note.text) }
+        }
+        return HelperRouteResponse(type: "tracker_moved", payload: [
+            "number": .number(Double(written.item.number)),
+            "epic": written.item.epic.map { .number(Double($0)) } ?? .null,
+            "folder": .string(written.folder),
+        ])
+    }
+
+    /// `set_request`: the request of a live task or epic becomes `text`,
+    /// and its feed gets the note of the edit with the reason and the line
+    /// diff (task 155). Any session edits one no other live session holds:
+    /// the holder checks are those of `setTaskStatus`. The answer says
+    /// whether the request changed: the same request again writes nothing.
+    func setRequest(
+        _ target: TrackerTarget, text: String, reason: String, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        let number = target.number
+        let agent = try await trackerAgent(context)
+        let place = try await agentTrackerDesk(context)
+        try Self.check(target, in: place.index)
+        let (held, _) = try await heldElsewhere(number, by: agent, place: place)
+        let written = try await agentWrite(
+            .agentEditRequest(number: number, by: agent, text: text, reason: reason, expecting: held),
+            number: number, place: place
+        )
+        // The desk's own word, not the feed read before: another session's
+        // edit between would be this one's (codex review of task 155,
+        // finding 2).
+        let changed = written.wrote
+        return HelperRouteResponse(type: "tracker_request_set", payload: [
+            "number": .number(Double(written.item.number)),
+            "folder": .string(written.folder),
+            "changed": .bool(changed),
+        ])
+    }
+
+    /// `offer_task`: the session holding a task at work or on review, or
+    /// leading an epic, offers the owner a task for a finding beyond it
+    /// (task 167); the owner decides it with a press. The holder checks are
+    /// those of `setTaskStatus`. `project`, a path of another project with a
+    /// tracker, is where the task would go; one into this project is this
+    /// one. The answer names the offer and every offer of the item still
+    /// waiting for the owner.
+    func offerTask(
+        _ target: TrackerTarget, title: String, text: String, project: String?, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        let number = target.number
+        let agent = try await trackerAgent(context)
+        let place = try await agentTrackerDesk(context)
+        try Self.check(target, in: place.index)
+        let (held, _) = try await heldElsewhere(number, by: agent, place: place)
+        var into: String?
+        if let project {
+            let other = try Self.anotherProject(project)
+            if Self.resolved(other) != Self.resolved(place.index.project) {
+                // The owner's "a task for later" makes it there: a project
+                // with no tracker would leave the press nowhere to go.
+                if trackerState.desks[other] == nil, !TrackerScan.scan(project: other).exists {
+                    throw TrackerRefusal.noTrackerThere
+                }
+                into = other
+            }
+        }
+        let written = try await agentWrite(
+            .agentOffer(number: number, by: agent, title: title, text: text, project: into, expecting: held),
+            number: number, place: place
+        )
+        return HelperRouteResponse(type: "tracker_offered", payload: [
+            "number": .number(Double(written.item.number)),
+            "offer": .number(Double(written.doc.offers.keys.max() ?? 0)),
+            "open_offers": .array(written.doc.openOffers.map { .number(Double($0)) }),
+        ])
+    }
+
+    /// A copy is made only of a file inside the session's own project,
+    /// which the path is resolved to first: a link is followed, and where it
+    /// leads must be in the project too. With `project`, another project's
+    /// path (task 93), the file goes into a task the session added there,
+    /// and a copy still comes from the session's own project. Every other
+    /// item there is `tracker_not_yours`, whatever it is: another project's
+    /// numbers, kinds and archive are not the session's to sound out.
+    func putFile(
+        _ target: TrackerTarget, name: String, source: TrackerFileSource, project: String? = nil,
+        context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        let agent = try await trackerAgent(context)
+        let place = try await agentTrackerDesk(context, project: project)
+        if place.from == nil {
+            try Self.check(target, in: place.index)
+        } else if (try? Self.check(target, in: place.index)) == nil {
+            throw TrackerRefusal.notYours(target.number)
+        }
+        var source = source
+        if case let .copy(path) = source {
+            guard let own = place.own else { throw TrackerRefusal.outsideProject }
+            source = .copy(path: try Self.projectFile(path, in: own))
+        }
+        let written = try await agentWrite(
+            .putFile(
+                number: target.number, by: agent, name: name, source: source,
+                fromAnotherProject: place.from != nil),
+            number: target.number, place: place
+        )
+        // The name the file got: the last the header lists.
+        let given = written.doc.agentFiles.last ?? name
+        return HelperRouteResponse(type: "tracker_file_put", payload: [
+            "number": .number(Double(written.item.number)),
+            "path": .string(written.folder + "/" + given),
+        ])
+    }
+
+    /// Who writes: the caller's session, as the lease names it, signed with
+    /// the name the owner gave it.
+    func trackerAgent(_ context: RequestContext) async throws -> TrackerAgent {
+        let holder: LeaseHolder
+        do {
+            holder = try await callerLeaseHolder(context)
+        } catch let refusal as DeviceLeaseRefusal {
+            throw TrackerAgentRefusal(refusal) ?? refusal
+        }
+        guard case let .session(vendor, lease) = holder else { throw TrackerAgentRefusal.notInASession }
+        // A codex subagent writes as the thread that leads it: the tracker
+        // holds items by the lead, and the lease, unlike this, stays the
+        // subagent's own.
+        let sessionID = vendor == .codex ? trackerRootThread(lease) : lease
+        let (sessions, shape) = sessionRegistry.sessionsAndShape()
+        let name = Self.tracked(vendor, sessionID, sessions: sessions, shape: shape)?.name
+        return TrackerAgent(
+            holder: "\(vendor.rawValue) \(sessionID)",
+            author: "session " + Self.trackerAuthorName(name, vendor: vendor, sessionID: sessionID)
+        )
+    }
+
+    /// The thread at the top of a subagent's chain of parents, at most eight
+    /// links up: a thread the table has no row for, or no parent, is the top,
+    /// and a cycle or an unreadable table ends the walk where it stands.
+    nonisolated func trackerRootThread(_ thread: String) -> String {
+        var current = thread
+        var seen: Set<String> = [thread.lowercased()]
+        for _ in 0..<8 {
+            guard let parent = dependencies.codexThreads.records(of: [current])?[current]?.parent,
+                  seen.insert(parent.lowercased()).inserted else { break }
+            current = parent
+        }
+        return current
+    }
+
+    /// The session's name on one line without `·`, which would read as the
+    /// heading's own mark: every line break, control character and `·` a
+    /// space, and the spaces one. With nothing left, the vendor and the first
+    /// eight characters of the id.
+    ///
+    /// At most `authorNameLimit` characters, and fewer when they take more
+    /// than `authorNameBytes` bytes: the window names an entry it answers,
+    /// edits or deletes by its author, which its request takes up to 1 024
+    /// bytes long.
+    nonisolated static func trackerAuthorName(_ name: String?, vendor: AgentVendor, sessionID: String) -> String {
+        let breaks = CharacterSet.newlines.union(.controlCharacters).union(CharacterSet(charactersIn: "·"))
+        let words = (name ?? "").components(separatedBy: breaks).joined(separator: " ")
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        var kept = ""
+        for character in words.prefix(authorNameLimit) {
+            guard kept.utf8.count + character.utf8.count <= authorNameBytes else { break }
+            kept.append(character)
+        }
+        while kept.last?.isWhitespace == true { kept.removeLast() }
+        return kept.isEmpty ? "\(vendor.rawValue) \(sessionID.prefix(8))" : kept
+    }
+
+    /// The most characters of a session's name an entry is signed with.
+    nonisolated static let authorNameLimit = 100
+    /// The most bytes they take, four for each character.
+    nonisolated static let authorNameBytes = 4 * authorNameLimit
+
+    /// Whether [holder] is a Claude Code session or a Codex window's thread
+    /// the cycle under way carries on as [caller]: the registry already
+    /// names the new id, the tracker has not followed yet.
+    nonisolated static func goesOn(
+        _ holder: LeaseHolder, to caller: LeaseHolder, in registry: LiveStopSessionRegistry
+    ) -> Bool {
+        guard case let .session(vendor, old) = holder,
+              let new = registry.goesOn(old) else { return false }
+        return same(caller, .session(vendor: vendor, sessionID: new))
+    }
+
+    /// Whether [holder] and [caller] are threads of one Codex window: the
+    /// cycle places both on it. Right after `/new` a window stands on its
+    /// old thread beside the new one for a cycle or more — its hooks still
+    /// bind it to the old one — and nothing is handed on yet; what the old
+    /// thread holds is the window's own (tool/tracker_model, rule 3).
+    nonisolated static func onOneWindow(
+        _ holder: LeaseHolder, _ caller: LeaseHolder, in registry: LiveStopSessionRegistry
+    ) -> Bool {
+        guard case let .session(.codex, held) = holder,
+              case let .session(.codex, calling) = caller else { return false }
+        let (_, shape) = registry.sessionsAndShape()
+        guard let window = shape.rootByThread[held.lowercased()] else { return false }
+        return shape.rootByThread[calling.lowercased()] == window
+    }
+
+    /// The holder a header's `session` names, `<vendor> <id>`; nil for a
+    /// value that names none, which no live session holds.
+    nonisolated static func trackerHolder(_ value: String) -> LeaseHolder? {
+        let parts = value.split(separator: " ", maxSplits: 1)
+        guard parts.count == 2, let vendor = AgentVendor(rawValue: String(parts[0])) else { return nil }
+        let id = parts[1].trimmingCharacters(in: .whitespaces)
+        return id.isEmpty ? nil : .session(vendor: vendor, sessionID: id)
+    }
+
+    /// `path` resolved, when it is a file of `project` outside its
+    /// `.tracker/`: the main checkout, with the worktrees inside it and
+    /// `.git/wip`. A worktree elsewhere is outside.
+    nonisolated static func projectFile(_ path: String, in project: String) throws -> String {
+        guard let file = resolved(path) else { throw TrackerRefusal.noSuchFile }
+        guard let root = resolved(project), file.hasPrefix(root + "/") else {
+            throw TrackerRefusal.outsideProject
+        }
+        // Without case: the disk may not tell `.Tracker` from `.tracker`.
+        let first = file.dropFirst(root.count + 1).split(separator: "/", maxSplits: 1).first ?? ""
+        guard first.lowercased() != TrackerScan.folderName.lowercased() else {
+            throw TrackerRefusal.outsideProject
+        }
+        return file
+    }
+
+    private nonisolated static func resolved(_ path: String) -> String? {
+        guard let real = realpath(path, nil) else { return nil }
+        defer { free(real) }
+        return String(cString: real)
+    }
+
+    /// A task named where a task is asked for, an epic where an epic is, a
+    /// release where a release is. One in the archive is the owner's to
+    /// reopen, not a session's to change; a closed release is frozen. A
+    /// release is no task and no epic, and the other way round: its number
+    /// in their place names nothing (`noSuchItem`).
+    private static func check(_ target: TrackerTarget, in index: TrackerIndex) throws {
+        guard let item = index.item(target.number) else {
+            if let row = index.archive?.row(target.number) {
+                switch (target, row.kind == .release) {
+                case (.release, true): throw TrackerRefusal.releaseClosed(target.number)
+                case (.release, false), (_, true): throw TrackerRefusal.noSuchItem(target.number)
+                default: throw TrackerRefusal.archived(target.number)
+                }
+            }
+            throw TrackerRefusal.noSuchItem(target.number)
+        }
+        switch target {
+        case .task, .epic: if item.isRelease { throw TrackerRefusal.noSuchItem(target.number) }
+        case .release: if !item.isRelease { throw TrackerRefusal.noSuchItem(target.number) }
+        }
+        switch target {
+        case .task: if item.isEpic { throw TrackerRefusal.isAnEpic(target.number) }
+        case .epic: if !item.isEpic { throw TrackerRefusal.notAnEpic(target.number) }
+        case .release: break
+        }
+    }
+
+    /// The project's one desk, read anew (`sessionTrackerDesk`): the
+    /// window's, or one made for the sessions without a watch. A project
+    /// without `.tracker/` is refused, and no desk is kept for it. So is a
+    /// Codex thread no window shows: its folder is the shared server's, which
+    /// may be another project's.
+    ///
+    /// `project`, a path a session names (task 93), is the project it is in:
+    /// another one's desk, or the session's own when the path leads into it,
+    /// a worktree too. A relative path, one that is no folder, the home
+    /// folder and the root of the disk are no project.
+    private func agentTrackerDesk(
+        _ context: RequestContext, project named: String? = nil
+    ) async throws -> AgentTrackerPlace {
+        let folder = try await callerFolderPlace(context)
+        if folder?.ofThreadServer == true { throw TrackerAgentRefusal.threadFolderUnknown }
+        let own = folder.flatMap { Self.trackerProject(of: $0.path) }
+        if let named {
+            let other = try Self.anotherProject(named)
+            if Self.resolved(other) != own.flatMap(Self.resolved) {
+                // Outside any project, the session comes from its folder.
+                guard let from = own ?? folder?.path else { throw TrackerAgentRefusal.notInASession }
+                let (desk, index) = try await readAgentTrackerDesk(other, missing: .noTrackerThere)
+                return AgentTrackerPlace(desk: desk, index: index, own: own, from: from)
+            }
+        }
+        guard let own else { throw TrackerRefusal.noTracker }
+        let (desk, index) = try await readAgentTrackerDesk(own, missing: .noTracker)
+        return AgentTrackerPlace(desk: desk, index: index, own: own)
+    }
+
+    /// The desk of `project` read anew; `missing` when it has no tracker.
+    private func readAgentTrackerDesk(
+        _ project: String, missing: TrackerRefusal
+    ) async throws -> (TrackerDesk, TrackerIndex) {
+        // Read here, with no wait between it and the desk being kept.
+        if trackerState.desks[project] == nil, !TrackerScan.scan(project: project).exists {
+            throw missing
+        }
+        let desk = try sessionTrackerDesk(project: project)
+        await desk.rescan()
+        let index = await desk.index()
+        guard index.exists else { throw missing }
+        return (desk, index)
+    }
+
+    /// The project a session names by `path` (task 93): the main checkout
+    /// of the folder the path resolves to. A path that is relative, leads to
+    /// no folder, or is the home folder or the root of the disk names none.
+    nonisolated static func anotherProject(_ path: String) throws -> String {
+        guard path.hasPrefix("/"), let real = resolved(path) else { throw TrackerRefusal.notAProject }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: real, isDirectory: &isDirectory), isDirectory.boolValue,
+              let project = trackerProject(of: real) else { throw TrackerRefusal.notAProject }
+        return project
+    }
+
+    /// Applies a session's change. When the window has the desk, its
+    /// revision is published at once, so the window reads the item again;
+    /// otherwise there is no window to tell, and the window's first
+    /// question reads the desk as it is then.
+    /// [standing] hears the list before the change and after it, read in the
+    /// desk's turn that made it, whatever the outcome: a change git did not
+    /// commit stands on the disk.
+    /// The events of the change go to the live holders they name: any
+    /// change may end a wait and owe the epic's lead a word (task 135). The
+    /// first one addressed to [answering], the caller, is its answer, kept
+    /// as `answer` and not told.
+    private func agentWrite(
+        _ change: TrackerChange, number: Int?, place: AgentTrackerPlace, answering: String? = nil,
+        standing: ((_ before: TrackerIndex, _ after: TrackerIndex) -> Void)? = nil
+    ) async throws -> TrackerAgentWrite {
+        await trackerState.beforeAgentWrite?()
+        let (outcome, events, before, after) = await place.desk.attemptingForAgent(change, number: number)
+        standing?(before, after)
+        let written: TrackerAgentWrite
+        do {
+            written = try outcome.get()
+        } catch {
+            // A change git did not commit stands on the disk: its events are
+            // told all the same, the caller's own too, for it hears a refusal.
+            tellTrackerEvents(events)
+            throw error
+        }
+        var answered = written
+        // The caller by the id it called with, or by the other one a
+        // `/clear` handed on to while the change was on its way: the event
+        // names the holder the desk knew then (task 173, codex review,
+        // pre-existing finding).
+        answered.answer = answering.flatMap { caller in
+            written.events.first { $0.session == caller }
+                ?? written.events.first { event in
+                    guard let session = event.session, let one = Self.trackerHolder(session),
+                        let other = Self.trackerHolder(caller)
+                    else { return false }
+                    return oneSession(one, other)
+                }
+        }
+        tellTrackerEvents(written.events.filter { $0.id != answered.answer?.id })
+        await noteTrackerRevision(project: written.index.project, revision: written.revision)
+        return answered
+    }
+}
+
+/// The desk a session's write goes through, and the index it read.
+private struct AgentTrackerPlace {
+    let desk: TrackerDesk
+    let index: TrackerIndex
+    /// The session's own project, whose files it copies; nil when it works
+    /// in none.
+    let own: String?
+    /// Where the session works when the desk is another project's (task
+    /// 93): its project, or its folder outside any; nil for its own.
+    var from: String? = nil
+}
+
+/// A session's change as the desk made it, and the item it was about as its
+/// file reads after.
+struct TrackerAgentWrite: Sendable {
+    let index: TrackerIndex
+    let revision: Int
+    let item: TrackerItem
+    /// The whole path of the item's folder; gone when `archived`.
+    let folder: String
+    let doc: TrackerDocument
+    /// The change closed the item, and it went into the archive: `item` is
+    /// as the archive took it, and `doc` empty.
+    let archived: Bool
+    /// What the sessions are to hear of the change (`TrackerDesk.lastEvents`);
+    /// one addressed to the caller itself is its answer, not a note.
+    var events: [TrackerStageEvent] = []
+    /// The change wrote something (`TrackerDesk.lastWrote`).
+    var wrote = false
+    /// The caller's own event, its answer (`agentWrite`'s `answering`).
+    var answer: TrackerStageEvent? = nil
+}
+
+extension TrackerDesk {
+    /// `applying`, and item `number` read in the same turn, so no other
+    /// change gets between; nil is the number the change gave the task it
+    /// added (`lastMade`). A file that is a link or cannot be read is an
+    /// empty one.
+    /// An item the change took into the archive is the one it took; one
+    /// archived before, since the session's check, is refused as archived.
+    func applyingForAgent(_ change: TrackerChange, number: Int?) throws -> TrackerAgentWrite {
+        rescan()
+        return try applyingForAgent(change, number: number, before: index())
+    }
+
+    /// `applyingForAgent` on the list [before] the turn has just read.
+    private func applyingForAgent(
+        _ change: TrackerChange, number: Int?, before: TrackerIndex
+    ) throws -> TrackerAgentWrite {
+        let index: TrackerIndex
+        let revision: Int
+        do {
+            (index, revision) = try applying(change)
+        } catch TrackerRefusal.noSuchItem(let missing) where current.archive?.row(missing) != nil {
+            throw TrackerRefusal.archived(missing)
+        }
+        let live = (number ?? lastMade).flatMap { index.item($0) }
+        let taken = live == nil ? number.flatMap { number in lastArchived?.items.first { $0.number == number } } : nil
+        guard let item = live ?? taken else { throw TrackerRefusal.noSuchItem(number ?? 0) }
+        let folder = index.project + "/" + TrackerScan.folderName + "/" + item.folder
+        guard taken == nil else {
+            return TrackerAgentWrite(
+                index: index, revision: revision, item: item, folder: folder, doc: TrackerFormat.parse(""),
+                archived: true, events: lastEvents)
+        }
+        let file = folder + "/" + (item.isEpic ? "epic.md" : item.isRelease ? TrackerScan.releaseFile : "task.md")
+        var info = stat()
+        let isRegular = lstat(file, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
+        let text = isRegular ? (try? String(contentsOfFile: file, encoding: .utf8)) ?? "" : ""
+        return TrackerAgentWrite(
+            index: index, revision: revision, item: item, folder: folder, doc: TrackerFormat.parse(text),
+            archived: false, events: lastEvents, wrote: lastWrote
+        )
+    }
+
+    /// `applyingForAgent` that never throws: its outcome, the events of the
+    /// change and the list before and after it, whatever the outcome, read in
+    /// the same turn (`attempting`). A change git refused stands on the disk,
+    /// and the list after has it.
+    func attemptingForAgent(
+        _ change: TrackerChange, number: Int?
+    ) -> (
+        outcome: Result<TrackerAgentWrite, Error>, events: [TrackerStageEvent],
+        before: TrackerIndex, after: TrackerIndex
+    ) {
+        rescan()
+        let before = index()
+        do {
+            let written = try applyingForAgent(change, number: number, before: before)
+            return (.success(written), written.events, before, written.index)
+        } catch {
+            return (.failure(error), lastEvents, before, index())
+        }
+    }
+}
+
+/// Why a session's write was refused before the tracker was read: the
+/// lease's reasons for not knowing the caller, said about the tracker.
+enum TrackerAgentRefusal: Error, Equatable, Sendable {
+    case notInASession
+    case sessionNotNamed
+    case monitoringOff
+    /// A Codex thread on the shared server that no window shows: the lease
+    /// names it, but its folder is the server's, not the thread's.
+    case threadFolderUnknown
+
+    init?(_ refusal: DeviceLeaseRefusal) {
+        switch refusal {
+        case .notInASession: self = .notInASession
+        case .sessionNotNamed: self = .sessionNotNamed
+        case .monitoringOff: self = .monitoringOff
+        default: return nil
+        }
+    }
+}
+
+extension TrackerAgentRefusal: HelperRouteFailure, DiagnosticallyNameable {
+    var routeFailureCode: String {
+        switch self {
+        case .notInASession, .threadFolderUnknown: "not_in_a_session"
+        case .sessionNotNamed: "session_not_named"
+        case .monitoringOff: "monitoring_off"
+        }
+    }
+
+    var routeFailureMessage: String {
+        switch self {
+        case .notInASession:
+            "The tracker takes writes from an agent session, signed with its name, "
+                + "and this caller is in none that saqlume sees."
+        case .sessionNotNamed:
+            "saqlume sees this session but has not learnt its id yet, as just after the helper "
+                + "starts. Try again after your next tool call: its hook names the session."
+        case .monitoringOff:
+            "Saqlume's monitoring is off, so it sees no session to sign the tracker's entries with; "
+                + "the owner can turn it on."
+        // A thread `/new` or `/resume` just gave a window is shown on it from
+        // the next cycle, five seconds at most: until then its call is
+        // refused here too, and the window is already where the conversation
+        // is open (2026-12-02-codex-new-liveness-report.md).
+        case .threadFolderUnknown:
+            "This Codex thread runs on Codex's shared server and no Saqlume window shows it yet, so Saqlume "
+                + "does not know the thread's folder and cannot tell which project's tracker to read or write. "
+                + "A conversation just started or resumed in a window shows there within a few seconds: "
+                + "try again then. If it is still refused, open the conversation in a Saqlume window."
+        }
+    }
+
+    var diagnosticReason: String { routeFailureCode }
+}

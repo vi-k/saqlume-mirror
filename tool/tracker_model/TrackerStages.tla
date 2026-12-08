@@ -1,0 +1,1150 @@
+--------------------------- MODULE TrackerStages ---------------------------
+(***************************************************************************)
+(* Stages and gates of a tracker task: set_stage and set_task of sessions, *)
+(* the owner's "Accept stage", "Return", closing, dropping, mode and       *)
+(* release of an epic, and its lead's own letting go. The design is        *)
+(* docs/records/2026-11-30-tracker-stages-design.md ("Stage of a task",    *)
+(* "Gates", "Model check"); closing on the owner's word is                 *)
+(* TrackerDesk.ownerApproved in                                            *)
+(* native/Sources/SaqlumeCore/Runtime/TrackerDesk.swift.                   *)
+(*                                                                         *)
+(* This model proves nothing about who holds a task across /clear: that is *)
+(* TrackerHold.tla with its rules Resolved and GoesOnAs. Here a session's  *)
+(* id never changes and a session never dies; "no live session" is "no     *)
+(* holder".                                                                *)
+(*                                                                         *)
+(* Abstractions:                                                           *)
+(*  - items: the epic E, its task T and the task L outside epics; the      *)
+(*    header is what the desk controls: stage, entered, skipped, accepted, *)
+(*    at_gate, session, status, mode; the feed is what the desk reads of   *)
+(*    it: the owner's word since the last handing over (spoke for the      *)
+(*    task's feed, spokeEpic for the epic's feed and the task T), the      *)
+(*    closing entry (closedBy) and the entry a wait began with             *)
+(*    (waitSince: a number that differs from the last one and from the one *)
+(*    the window holds, as a new entry's name differs from every old one); *)
+(*  - E and its task share one cycle, Cycle; a task of the epic has the    *)
+(*    epic's mode;                                                         *)
+(*  - a task's type may take the stage Gone out of its cycle (cut), and    *)
+(*    the owner or a session changes the type at any time (Retype, task    *)
+(*    104); the task goes by the cycle of its type at once (CycleOf). The  *)
+(*    epic has no type;                                                    *)
+(*  - an old task (Old) has no workflow sign until its first set_stage     *)
+(*    writes one; an old task never had a stage, so "no sign" is "in Old   *)
+(*    and no stage";                                                       *)
+(*  - set_stage and set_task done of a session are two steps, as in        *)
+(*    TrackerHold.tla: the session reads the header (Begin), the desk      *)
+(*    checks the holder it read and the rules on the state it finds and    *)
+(*    writes or refuses with nothing written (End). Between them anything  *)
+(*    else goes. take_task, set_task review and set_task open are one step;*)
+(*  - the window remembers the wait it showed (See) and presses on it      *)
+(*    later (Accept); a refused press leaves "stale" in the window;        *)
+(*  - what happened before a step the properties read from ghosts, which   *)
+(*    the actions set by the design's words and the desk never reads:      *)
+(*    visited (stages the item entered), handedAt (the stage a session     *)
+(*    handed the item over on since its last entry), sinceEntry (accepted  *)
+(*    since the last entry, the last handing over and the last set_task    *)
+(*    open: an acceptance belongs to the wait it was pressed in and goes   *)
+(*    with the task let go), passedGate ("Accept stage" let the item go on *)
+(*    since its last handing over), closedAs (how the task was closed),    *)
+(*    released (the owner released the epic since a session took it), word *)
+(*    and wordEpic (the owner spoke since the handing over), chosen (the   *)
+(*    mode the owner chose last), seenOver (the wait the window holds has  *)
+(*    ended: set by the actions that end a wait, each by its own copy of   *)
+(*    the design's rule, not by what it writes to status or at_gate). The  *)
+(*    desk's own record of the past (entered, accepted, spoke, spokeEpic,  *)
+(*    waitSince, closedBy) is where a slip would be, so no property reads  *)
+(*    it but TypeOK (the types of all variables), HandOverHeld (a new      *)
+(*    entry of a wait, waitSince changing, is the desk's write of a        *)
+(*    handing over, not a record the property trusts) and, through         *)
+(*    CanClose, ReviewOK and StageOK, WaitHasAWayOut, AcceptOnTheLastStage *)
+(*    and RightCallsGoThrough (below):                                     *)
+(*      GateHeld                   visited, sinceEntry, handedAt, word,    *)
+(*                                 wordEpic (OnOwnersWord)                 *)
+(*      SkipOnlyOptionalUnentered  visited                                 *)
+(*      GateNotSkippedInInteractive wordNamed, and OnOwnersWord's ghosts   *)
+(*      AgentDoneOnlyAtLast        visited (HasSign)                       *)
+(*      AgentDoneOnlyOnOwnersWord  word, wordEpic                          *)
+(*      StaleClickWritesNothing    seenOver                                *)
+(*      WaitOnlyAfterHandingOver   handedAt                                *)
+(*      AcceptEndsTheWait          passedGate                              *)
+(*      ClosedStaysClosed          closedAs                                *)
+(*      AcceptOnTheLastStage       seenOver, handedAt (HeldWaitOn)         *)
+(*      ReleaseLetsGoOfTheTask     released                                *)
+(*      SessionKeepsTheWait        chosen                                  *)
+(*      ModeAsChosen               chosen                                  *)
+(*      RightCallsGoThrough,       visited (HasSign), sinceEntry, word,    *)
+(*      RightStepTaken             wordEpic (HandOverRight, StepRight)     *)
+(*  - an owner's press and the desk's answer to it are two things: Accept  *)
+(*    and Release set their ghosts by the press and the design's word (a   *)
+(*    wait still on, HeldWaitOn; the epic has a lead), and the desk's      *)
+(*    write follows as IF ... ELSE nothing; a desk that refuses a press it *)
+(*    must take is then seen by the property the ghost feeds;              *)
+(*  - the ghosts and the properties keep their own copies of the design's  *)
+(*    rules where the desk has a helper: DesignMode for ModeOf (the mode   *)
+(*    of the epic's task is the epic's), SessionAlive for Live (who can    *)
+(*    close a task the owner accepted), EpicLead for the lead, HasSign for *)
+(*    Signed, PassedOver for Between, OwnerWaits for Waiting (the window,  *)
+(*    See, remembers a wait by it too: the presses the properties start on *)
+(*    come from there), HandOverRight for ReviewOK, StepRight for MayMove  *)
+(*    and StageOK, and the reach and the switch of a mode change in Mode.  *)
+(*    A slip in the desk's helper then moves the desk, not the ghost or    *)
+(*    the property that judges it. Idx, Keys and Last are the cycle        *)
+(*    itself, not a rule of the desk;                                      *)
+(*  - a property that forbids something the desk writes starts on that     *)
+(*    write: a step forward (stage'), a key coming into skipped, a         *)
+(*    session's done (status'), a wait that begins, a new entry of a wait  *)
+(*    (waitSince'), review turning into working (status'), a mode change.  *)
+(*    A desk that does not write has nothing to forbid there. A property   *)
+(*    that asks the desk to do something on an action of the owner's       *)
+(*    starts on the ghost of that action (AcceptOnTheLastStage,            *)
+(*    AcceptEndsTheWait, ReleaseLetsGoOfTheTask, ModeAsChosen), never on   *)
+(*    the desk's write. On a session's call it starts on the call: where   *)
+(*    the design lets a session make a call, the call is ENABLED, and the  *)
+(*    desk's write of set_stage takes the call the session made            *)
+(*    (RightCallsGoThrough, RightStepTaken);                               *)
+(*  - besides, from the desk the properties read the state a step starts   *)
+(*    from and the one it leaves: the stage, the mode at the exit, the     *)
+(*    holders; for a session's done, the status and holder the call meets  *)
+(*    and the stage it closes on; for a handing over (HandOverHeld), the   *)
+(*    status, at_gate and holders it meets; for NoForwardOnReview, the     *)
+(*    review and at_gate the step starts from; for                         *)
+(*    WaitOnlyAfterHandingOver, AcceptEndsTheWait, ClosedStaysClosed,      *)
+(*    AutoNoMiddleWait, ModeKeepsAcceptance and SessionKeepsTheWait, the   *)
+(*    wait (OwnerWaits), the status and the mode the desk shows; for       *)
+(*    SkippedOnlyBehind, the skipped stages and the stage the window       *)
+(*    draws; for AcceptOnTheLastStage and ReleaseLetsGoOfTheTask, the      *)
+(*    holders and the status the step leaves. Those are what the rules are *)
+(*    about. WaitHasAWayOut and AcceptOnTheLastStage ask about the desk's  *)
+(*    rights, not about the past: through CanClose they read spoke and     *)
+(*    spokeEpic, as set_task done would, now or right after the press;     *)
+(*    WaitHasAWayOut reads waitSince too, through ENABLED of Accept, as    *)
+(*    the desk does on a press. RightCallsGoThrough asks about them the    *)
+(*    same way, through ENABLED of the session's call.                     *)
+(***************************************************************************)
+EXTENDS Naturals, Sequences, FiniteSets, TLC
+
+CONSTANTS
+    Sessions,     \* sessions of agents
+    None,
+    E, T, L,      \* the epic, its task, a task outside epics
+    Cycle,        \* the stages of the cycle, in order
+    Gates,        \* stages that are gates
+    Optional,     \* stages that may be skipped
+    OnEntry,      \* gates that hold only once entered: in interactive
+                  \* they may be skipped, as the trial (task 121)
+    Old,          \* tasks without the workflow sign at the start
+    Gone,         \* the stage a task's type takes out of its cycle (task 104)
+    BugBackSkip,  \* a broken desk: going forward skips entered stages
+    BugAutoClose, \* a broken desk: a session closes in auto without a word
+    BugEarlyWord  \* a broken desk: a word before the handing over counts
+
+(* A gate that holds once entered is a gate (TrackerStage.gateOnEntry is   *)
+(* gate && entered) and optional, as the trial: one that may not be        *)
+(* skipped holds the same as a full gate, and a world gains nothing by it. *)
+ASSUME OnEntry \subseteq Gates \cap Optional
+
+Items == {E, T, L}
+Tasks == {T, L}
+Keys == {Cycle[n] : n \in 1..Len(Cycle)}
+Last == Cycle[Len(Cycle)]
+Statuses == {"open", "working", "review", "returned", "done", "dropped",
+             "deferred"}
+Modes == {"interactive", "auto"}
+
+(* The gates the owner's words may name for a session to pass over: a     *)
+(* gate that holds in interactive whatever (task 127). Naming the trial   *)
+(* or the last stage changes nothing, so the words name none of them.     *)
+Nameable == Gates \ (OnEntry \cup {Last})
+
+(* The last stage is in every variant: a file with except on it is an      *)
+(* error (the design of task 104, "Проверки файла").                       *)
+ASSUME Gone \in Keys \ {Last}
+
+----------------------------------------------------------------------------
+(* The variables come before the cycle of an item: a task's cycle is its   *)
+(* type's variant, which the header's type (cut) chooses.                   *)
+
+VARIABLES
+    stage,     \* header stage: a key or "none"
+    entered,   \* header entered: keys the item entered in this cycle
+    skipped,   \* header skipped: keys skipped
+    accepted,  \* header accepted: the gate the owner accepted, or "none"
+    holder,    \* header session: the holder of a task, the lead of the epic
+    status,    \* header status of a task
+    mode,      \* header mode of L and of E
+    atGate,    \* header at_gate of the epic: a key or "none"
+    waitSince, \* the entry the wait began with, as a number in 0..2
+    spoke,     \* the owner spoke in the task's feed since its handing over
+    spokeEpic, \* the owner spoke in the epic's feed since T was handed over
+    named,     \* the gates the owner's words since the task's handing over
+               \* name, in its feed and, for T, in the epic's (task 127)
+    closedBy,  \* the feed's closing entry: "none", "owner" or "session"
+    cut,       \* header type of a task: its type takes Gone out of its cycle
+    pending,   \* a session's call between its read and the desk's write
+    clicked,   \* the wait the window showed and the owner may press on
+    \* Ghosts: what happened, by the design's words.
+    visited,    \* stages the item entered (set_stage or Return onto them)
+    handedAt,   \* the stage a session handed the item over on (set_task
+                \* review) since it last entered a stage, or "none"
+    sinceEntry, \* accepted since the last entry and handing over on the stage
+    passedGate, \* the owner's "Accept stage" let the item go on since its
+                \* last handing over and entry: an intermediate gate of a
+                \* task, any gate of the epic
+    closedAs,   \* how the task was closed: "none", "done" or "dropped"
+    released,   \* the owner released the epic since a session last took it
+    word,       \* the owner spoke on the task since its last handing over
+    wordEpic,   \* the owner spoke in the epic's feed since T's handing over
+    wordNamed,  \* the gates the owner's words since the task's last handing
+                \* over name (task 127)
+    chosen,     \* the mode the owner chose last for L and for E
+    seenOver    \* the wait the window holds has ended since the window saw it
+
+(* The cycle item i goes by now: a task whose type takes Gone out goes by  *)
+(* the cycle without it (TrackerCycle.variant, task 104); the epic has no  *)
+(* type. Its keys, gates, the place of a key in it (0 for "none" and for a *)
+(* key it lacks), and whether the item stands on a stage the cycle lacks.  *)
+CycleOf(i) ==
+    IF i \in Tasks /\ cut[i] THEN SelectSeq(Cycle, LAMBDA k : k # Gone) ELSE Cycle
+KeysOf(i) == {CycleOf(i)[n] : n \in 1..Len(CycleOf(i))}
+GatesOf(i) == Gates \cap KeysOf(i)
+Idx(i, k) ==
+    IF k \in KeysOf(i) THEN CHOOSE n \in 1..Len(CycleOf(i)) : CycleOf(i)[n] = k ELSE 0
+Off(i) == stage[i] # "none" /\ stage[i] \notin KeysOf(i)
+Between(i, a, b) == {CycleOf(i)[n] : n \in (Idx(i, a) + 1)..(Idx(i, b) - 1)}
+FromOn(i, k) == {j \in KeysOf(i) : Idx(i, j) >= Idx(i, k)}
+(* The stages before k in the whole cycle, Gone among them whatever a      *)
+(* task's type (TrackerCycle.order, the review of task 104).               *)
+Before(k) == {Cycle[n] : n \in 1..((CHOOSE m \in 1..Len(Cycle) : Cycle[m] = k) - 1)}
+
+NoClick == [key |-> "none", since |-> 0]
+StaleClick == [key |-> "stale", since |-> 0]
+
+deskVars == <<stage, entered, skipped, accepted, holder, status, mode, atGate,
+              waitSince, spoke, spokeEpic, closedBy, cut>>
+openGhosts == <<visited, handedAt, sinceEntry, passedGate, word, wordEpic>>
+ghosts == <<openGhosts, closedAs, released, chosen>>
+\* The names in the owner's words change only with the words and the
+\* handing over (Words, WordsEpic, HandOver); every other action keeps them
+\* (OwnerNext, SessionNext).
+names == <<named, wordNamed>>
+vars == <<deskVars, pending, clicked, ghosts, seenOver, names>>
+
+Waits == [key : Keys, since : 0..2]
+
+TypeOK ==
+    /\ stage \in [Items -> Keys \cup {"none"}]
+    /\ entered \in [Items -> SUBSET Keys]
+    /\ skipped \in [Items -> SUBSET Keys]
+    /\ accepted \in [Items -> Keys \cup {"none"}]
+    /\ holder \in [Items -> Sessions \cup {None}]
+    /\ status \in [Tasks -> Statuses]
+    /\ mode \in [{L, E} -> Modes]
+    /\ atGate \in Keys \cup {"none"}
+    /\ waitSince \in [Items -> 0..2]
+    /\ spoke \in [Tasks -> BOOLEAN]
+    /\ spokeEpic \in BOOLEAN
+    /\ named \in [Tasks -> SUBSET Nameable]
+    /\ closedBy \in [Tasks -> {"none", "owner", "session"}]
+    /\ cut \in [Tasks -> BOOLEAN]
+    /\ \A s \in Sessions :
+         pending[s] = None \/ (pending[s].op \in {"stage", "done"}
+                               /\ pending[s].item \in Items)
+    /\ clicked \in [Items -> Waits \cup {NoClick, StaleClick}]
+    /\ visited \in [Items -> SUBSET Keys]
+    /\ handedAt \in [Items -> Keys \cup {"none"}]
+    /\ sinceEntry \in [Items -> BOOLEAN]
+    /\ passedGate \in [Items -> BOOLEAN]
+    /\ closedAs \in [Tasks -> {"none", "done", "dropped"}]
+    /\ released \in BOOLEAN
+    /\ word \in [Tasks -> BOOLEAN]
+    /\ wordEpic \in BOOLEAN
+    /\ wordNamed \in [Tasks -> SUBSET Nameable]
+    /\ chosen \in [{L, E} -> Modes]
+    /\ seenOver \in [Items -> BOOLEAN]
+    /\ \A i \in Items : seenOver[i] => clicked[i] \in Waits
+
+Init ==
+    /\ stage = [i \in Items |-> "none"]
+    /\ entered = [i \in Items |-> {}]
+    /\ skipped = [i \in Items |-> {}]
+    /\ accepted = [i \in Items |-> "none"]
+    /\ holder = [i \in Items |-> None]
+    /\ status = [t \in Tasks |-> "open"]
+    /\ mode = [x \in {L, E} |-> "interactive"]
+    /\ atGate = "none"
+    /\ waitSince = [i \in Items |-> 0]
+    /\ spoke = [t \in Tasks |-> FALSE]
+    /\ spokeEpic = FALSE
+    /\ named = [t \in Tasks |-> {}]
+    /\ closedBy = [t \in Tasks |-> "none"]
+    /\ cut = [t \in Tasks |-> FALSE]
+    /\ pending = [s \in Sessions |-> None]
+    /\ clicked = [i \in Items |-> NoClick]
+    /\ visited = [i \in Items |-> {}]
+    /\ handedAt = [i \in Items |-> "none"]
+    /\ sinceEntry = [i \in Items |-> FALSE]
+    /\ passedGate = [i \in Items |-> FALSE]
+    /\ closedAs = [t \in Tasks |-> "none"]
+    /\ released = FALSE
+    /\ word = [t \in Tasks |-> FALSE]
+    /\ wordEpic = FALSE
+    /\ wordNamed = [t \in Tasks |-> {}]
+    /\ chosen = [x \in {L, E} |-> "interactive"]
+    /\ seenOver = [i \in Items |-> FALSE]
+
+----------------------------------------------------------------------------
+(* What the desk reads *)
+
+ModeOf(i) == IF i = T THEN mode[E] ELSE mode[i]
+
+(* The workflow sign: a new task, or an old one set_stage has moved. *)
+Signed(t) == t \notin Old \/ stage[t] # "none"
+
+(* Who moves an item and closes a task: its holder; for the epic's task    *)
+(* also the epic's lead, while no other session holds the task.            *)
+MayMove(s, i) ==
+    \/ holder[i] = s
+    \/ i = T /\ holder[E] = s /\ holder[T] = None
+
+(* A live session to close a task the owner accepted on the last stage. *)
+Live(t) == holder[t] # None \/ (t = T /\ holder[E] # None)
+
+(* Leaving a gate the item entered waits in interactive for the owner's    *)
+(* acceptance since the last entry and handing over; the mode is read at   *)
+(* the exit.                                                               *)
+GateOpen(i) ==
+    (stage[i] \in GatesOf(i) /\ stage[i] \in entered[i] /\ ModeOf(i) = "interactive")
+        => accepted[i] = stage[i]
+
+(* Forward: every stage passed over is optional and never entered, and in *)
+(* interactive no gate but one that holds only once entered: a gate is    *)
+(* the owner's to pass (task 116), the trial is passed over when there is  *)
+(* nothing to look at (task 121).                                          *)
+ForwardOK(i, k) ==
+    /\ GateOpen(i)
+    /\ \A j \in Between(i, stage[i], k) :
+         /\ j \in Optional /\ (BugBackSkip \/ j \notin entered[i])
+         /\ j \in Gates \ OnEntry => ModeOf(i) # "interactive"
+
+(* A task waiting at a gate before its last stage goes on on the owner's   *)
+(* word since its handing over, as set_task done reads it (CanClose): the  *)
+(* session quotes the words, and the step accepts the gate (task 65).      *)
+PassesOnWord(s, i) ==
+    /\ i \in Tasks /\ status[i] = "review"
+    /\ stage[i] \in GatesOf(i) /\ stage[i] # Last
+    /\ spoke[i] \/ (i = T /\ spokeEpic)
+
+(* set_stage: forward only while working (no at_gate for the epic), or     *)
+(* from a gate on the owner's word (PassesOnWord), back also from review,  *)
+(* where it withdraws the review. The step on the owner's word passes over *)
+(* the gates their words name (task 127). A step from a stage the item's   *)
+(* cycle lacks goes back, to any stage of it (TrackerStageRules.isBack).   *)
+StageOK(s, i, k) ==
+    /\ k \in KeysOf(i) /\ k # stage[i]
+    /\ IF ~Off(i) /\ Idx(i, k) > Idx(i, stage[i])
+       THEN IF PassesOnWord(s, i)
+            THEN \A j \in Between(i, stage[i], k) :
+                   /\ j \in Optional /\ (BugBackSkip \/ j \notin entered[i])
+                   /\ j \in Gates \ OnEntry => ModeOf(i) # "interactive" \/ j \in named[i]
+            ELSE /\ ForwardOK(i, k)
+                 /\ IF i \in Tasks THEN status[i] = "working" ELSE atGate = "none"
+       ELSE i \in Tasks => status[i] \in {"working", "review"}
+
+(* set_task done of a session: ownerApproved and the holder check of       *)
+(* setTaskStatus, and the last stage for a task with the sign.             *)
+CanClose(s, t) ==
+    /\ MayMove(s, t)
+    /\ Signed(t) => stage[t] = Last
+    /\ \/ status[t] = "review" /\ (spoke[t] \/ (t = T /\ spokeEpic))
+       \/ BugAutoClose /\ ModeOf(t) = "auto" /\ status[t] \in {"working", "review"}
+
+(* set_task review of a session: a task from work, or from review again,   *)
+(* for every handing over is a new wait (the desk's comment); the epic     *)
+(* without at_gate.                                                        *)
+ReviewOK(s, i) ==
+    IF i \in Tasks
+    THEN /\ MayMove(s, i) /\ status[i] \in {"working", "review"}
+         /\ \/ ~Signed(i)
+            \/ stage[i] = Last
+            \/ stage[i] \in GatesOf(i) /\ ModeOf(i) = "interactive"
+    ELSE /\ holder[E] = s /\ atGate = "none"
+         /\ stage[E] \in Gates
+         /\ (mode[E] = "interactive" \/ stage[E] = Last)
+
+(* The design's own words, for the ghosts and the properties; the desk     *)
+(* reads ModeOf, Live, Leads, Signed, Between and Waiting, so a slip there *)
+(* does not move these.                                                    *)
+(* The mode a task of the epic works in is the epic's.                     *)
+DesignMode(i) == IF i = T THEN mode[E] ELSE mode[i]
+(* A session that can close a task the owner accepted: its holder, or the  *)
+(* epic's lead for the epic's task.                                        *)
+SessionAlive(t) == holder[t] # None \/ (t = T /\ holder[E] # None)
+(* The session leads the epic of the task.                                 *)
+EpicLead(s, t) == t = T /\ holder[E] = s
+(* The task has the workflow sign: it is new, or a session has put it on a *)
+(* stage (the first set_stage writes the sign), as the ghost visited       *)
+(* knows.                                                                  *)
+HasSign(t) == t \notin Old \/ visited[t] # {}
+(* The stages a step of item i from a to b passes over, in its cycle.      *)
+PassedOver(i, a, b) == {CycleOf(i)[n] : n \in (Idx(i, a) + 1)..(Idx(i, b) - 1)}
+(* The owner waits: a task on review on a stage, the epic with at_gate.    *)
+OwnerWaits(i) ==
+    IF i \in Tasks THEN status[i] = "review" /\ stage[i] # "none"
+    ELSE atGate # "none"
+
+(* The wait the owner's press is bound to: the key and the entry. *)
+Waiting(i) ==
+    IF i \in Tasks THEN status[i] = "review" /\ stage[i] # "none"
+    ELSE atGate # "none"
+CurrentWait(i) == [key |-> stage[i], since |-> waitSince[i]]
+
+(* The ghost seenOver: the window holds a wait it saw, and an action that  *)
+(* ends a wait by the design's words has come on the item since. Each      *)
+(* such action names the items it ends the wait of, whatever it writes to  *)
+(* the desk; a press clears it together with the wait the window held.     *)
+EndWait(S) ==
+    seenOver' = [i \in Items |-> seenOver[i] \/ (i \in S /\ clicked[i] \in Waits)]
+
+(* The entry a new wait begins with: not the last one, and not the one the *)
+(* window holds.                                                           *)
+NewSince(i) ==
+    CHOOSE n \in 0..2 :
+        /\ n # waitSince[i]
+        /\ clicked[i] \in Waits => n # clicked[i].since
+
+(* The wait the window holds is still on, by the ghosts alone: a session   *)
+(* handed the item over on the stage the window showed, and no action that *)
+(* ends a wait has come on the item since the window saw it. The owner's   *)
+(* press on it is one the desk must take.                                  *)
+HeldWaitOn(i) ==
+    /\ clicked[i] \in Waits
+    /\ ~seenOver[i]
+    /\ handedAt[i] = clicked[i].key
+
+(* The design's rule for set_task review: a task working or on review (a   *)
+(* new wait), by its holder or by the epic's lead while nobody holds it,   *)
+(* on a gate in interactive or on the last stage, or an old task without   *)
+(* the sign; the epic by its lead, without at_gate, on a gate in           *)
+(* interactive or on the last stage.                                       *)
+HandOverRight(s, i) ==
+    IF i \in Tasks
+    THEN /\ holder[i] = s \/ (EpicLead(s, i) /\ holder[i] = None)
+         /\ status[i] \in {"working", "review"}
+         /\ \/ ~HasSign(i)
+            \/ stage[i] = Last
+            \/ stage[i] \in GatesOf(i) /\ DesignMode(i) = "interactive"
+    ELSE /\ holder[E] = s /\ ~OwnerWaits(E)
+         /\ stage[E] \in Gates
+         /\ DesignMode(E) = "interactive" \/ stage[E] = Last
+
+(* The design's rule for set_stage of item i onto k by s: s holds i or     *)
+(* leads its epic while nobody holds it. A step forward passes over        *)
+(* optional stages never entered only, and in interactive no gate but one *)
+(* that holds only once entered (tasks 116, 121); it goes from work (a task working,                                *)
+(* the epic without at_gate) and leaves a gate it entered in interactive   *)
+(* on the owner's acceptance since the entry and the last handing over, or *)
+(* it goes from a task's review at a gate before the last stage on the     *)
+(* owner's word since the handing over (task 65), and then passes over in  *)
+(* interactive the gates the owner's words since the handing over name     *)
+(* (task 127). A step back goes from work or review. On a stage its type   *)
+(* took out of its cycle the task goes on to a stage of the cycle the      *)
+(* session chooses, as on a step back (the design of task 104, "Смена      *)
+(* типа на ходу").                                                          *)
+StepRight(s, i, k) ==
+    /\ holder[i] = s \/ (EpicLead(s, i) /\ holder[i] = None)
+    /\ k \in KeysOf(i) /\ k # stage[i]
+    /\ IF stage[i] \in KeysOf(i) \cup {"none"} /\ Idx(i, k) > Idx(i, stage[i])
+       THEN /\ \A j \in PassedOver(i, stage[i], k) :
+                 /\ j \in Optional /\ j \notin visited[i]
+            /\ \/ /\ IF i \in Tasks THEN status[i] = "working"
+                     ELSE ~OwnerWaits(E)
+                  /\ (stage[i] \in GatesOf(i) /\ stage[i] \in visited[i]
+                      /\ DesignMode(i) = "interactive") => sinceEntry[i]
+                  /\ \A j \in PassedOver(i, stage[i], k) :
+                       j \in Gates \ OnEntry => DesignMode(i) # "interactive"
+               \/ /\ i \in Tasks /\ status[i] = "review"
+                  /\ stage[i] \in GatesOf(i) \ {Last}
+                  /\ word[i] \/ (i = T /\ wordEpic)
+                  /\ \A j \in PassedOver(i, stage[i], k) :
+                       j \in Gates \ OnEntry =>
+                         DesignMode(i) # "interactive" \/ j \in wordNamed[i]
+       ELSE i \in Tasks => status[i] \in {"working", "review"}
+
+----------------------------------------------------------------------------
+(* The desk's write of set_stage *)
+
+MoveTo(i, k) ==
+    LET back == Off(i) \/ Idx(i, k) < Idx(i, stage[i]) IN
+    /\ stage' = [stage EXCEPT ![i] = k]
+    /\ entered' = [entered EXCEPT ![i] = @ \cup {k}]
+    \* Back, only the stages before the target in the whole cycle stay
+    \* skipped: Gone stays when it is behind, where the type may give it back
+    \* with its skip; ahead it would show skipped ahead of the task.
+    /\ skipped' = [skipped EXCEPT ![i] =
+                     IF back THEN @ \cap Before(k)
+                     ELSE @ \cup Between(i, stage[i], k)]
+    /\ accepted' = [accepted EXCEPT ![i] = "none"]
+    /\ visited' = [visited EXCEPT ![i] = @ \cup {k}]
+    /\ handedAt' = [handedAt EXCEPT ![i] = "none"]
+    /\ sinceEntry' = [sinceEntry EXCEPT ![i] = FALSE]
+    /\ passedGate' = [passedGate EXCEPT ![i] = FALSE]
+    \* An entry ends the wait the window holds, apart from the desk's back
+    \* above: that wait was on the stage the item leaves. A step back
+    \* withdraws review and at_gate; a step forward starts from no wait but
+    \* a task's review at a gate the owner's word passes (PassesOnWord).
+    /\ EndWait({i})
+    /\ IF i \in Tasks /\ status[i] = "review"
+       THEN status' = [status EXCEPT ![i] = "working"]   \* review withdrawn
+       ELSE UNCHANGED status
+    /\ atGate' = IF i = E /\ back THEN "none" ELSE atGate
+    /\ UNCHANGED <<holder, mode, waitSince, spoke, spokeEpic, closedBy, cut,
+                   word, wordEpic, closedAs, released, chosen>>
+
+----------------------------------------------------------------------------
+(* Sessions *)
+
+TakeTask(s, i) ==
+    /\ IF i \in Tasks
+       THEN /\ status[i] \notin {"done", "dropped", "deferred"}
+            /\ holder[i] \in {None, s}
+            /\ (holder[i] # s \/ status[i] \in {"open", "returned"})
+            /\ holder' = [holder EXCEPT ![i] = s]
+            /\ status' = [status EXCEPT ![i] =
+                            IF @ \in {"open", "returned"} THEN "working" ELSE @]
+       ELSE /\ holder[E] = None
+            /\ holder' = [holder EXCEPT ![E] = s]
+            /\ UNCHANGED status
+    \* Taking the epic starts its lead anew: a release is behind.
+    /\ released' = IF i = E THEN FALSE ELSE released
+    /\ UNCHANGED <<stage, entered, skipped, cut, accepted, mode, atGate, waitSince,
+                   spoke, spokeEpic, closedBy, pending, clicked, openGhosts,
+                   closedAs, chosen, seenOver>>
+
+SetStageBegin(s, i, k) ==
+    /\ pending[s] = None
+    /\ MayMove(s, i) /\ StageOK(s, i, k)
+    /\ pending' = [pending EXCEPT ![s] =
+                     [op |-> "stage", item |-> i, to |-> k, expecting |-> holder[i]]]
+    /\ UNCHANGED <<deskVars, clicked, ghosts, seenOver>>
+
+SetStageEnd(s) ==
+    /\ pending[s] # None /\ pending[s].op = "stage"
+    /\ pending' = [pending EXCEPT ![s] = None]
+    /\ LET r == pending[s] IN
+         IF holder[r.item] = r.expecting /\ MayMove(s, r.item) /\ StageOK(s, r.item, r.to)
+         THEN MoveTo(r.item, r.to)
+         ELSE UNCHANGED <<deskVars, ghosts, seenOver>>
+    /\ UNCHANGED clicked
+
+(* set_task review: a new entry "ready for review by" (for the epic, "at   *)
+(* gate ... by"); the owner's words and their acceptance before it no      *)
+(* longer count: an acceptance belongs to the wait it was pressed in.      *)
+Review(s, i) ==
+    /\ ReviewOK(s, i)
+    /\ waitSince' = [waitSince EXCEPT ![i] = NewSince(i)]
+    /\ handedAt' = [handedAt EXCEPT ![i] = stage[i]]
+    /\ passedGate' = [passedGate EXCEPT ![i] = FALSE]
+    \* The desk drops accepted ("An acceptance belongs to the wait it was
+    \* pressed in"), and by the design's word the gate holds again.
+    /\ accepted' = [accepted EXCEPT ![i] = "none"]
+    /\ sinceEntry' = [sinceEntry EXCEPT ![i] = FALSE]
+    /\ IF i \in Tasks
+       THEN /\ status' = [status EXCEPT ![i] = "review"]
+            /\ spoke' = IF BugEarlyWord THEN spoke
+                        ELSE [spoke EXCEPT ![i] = FALSE]
+            /\ word' = [word EXCEPT ![i] = FALSE]
+            /\ spokeEpic' = IF i = T /\ ~BugEarlyWord THEN FALSE ELSE spokeEpic
+            /\ wordEpic' = IF i = T THEN FALSE ELSE wordEpic
+            /\ UNCHANGED atGate
+       ELSE /\ atGate' = stage[E]
+            /\ UNCHANGED <<status, spoke, spokeEpic, word, wordEpic>>
+    \* A handing over begins a new wait with a new entry: the one the window
+    \* holds, if any, is over.
+    /\ EndWait({i})
+    /\ UNCHANGED <<stage, entered, skipped, cut, holder, mode, closedBy, pending,
+                   clicked, visited, closedAs, released, chosen>>
+
+DoneBegin(s, t) ==
+    /\ pending[s] = None
+    /\ status[t] \notin {"done", "dropped"}
+    /\ CanClose(s, t)
+    /\ pending' = [pending EXCEPT ![s] =
+                     [op |-> "done", item |-> t, to |-> "none", expecting |-> holder[t]]]
+    /\ UNCHANGED <<deskVars, clicked, ghosts, seenOver>>
+
+DoneEnd(s) ==
+    /\ pending[s] # None /\ pending[s].op = "done"
+    /\ pending' = [pending EXCEPT ![s] = None]
+    /\ LET t == pending[s].item IN
+         IF /\ status[t] \notin {"done", "dropped"}
+            /\ holder[t] = pending[s].expecting /\ CanClose(s, t)
+         THEN /\ status' = [status EXCEPT ![t] = "done"]
+              /\ closedBy' = [closedBy EXCEPT ![t] = "session"]  \* done by ...
+              /\ closedAs' = [closedAs EXCEPT ![t] = "done"]
+              /\ UNCHANGED <<stage, entered, skipped, cut, accepted, holder, mode,
+                             atGate, waitSince, spoke, spokeEpic>>
+              /\ EndWait({t})
+         ELSE UNCHANGED <<deskVars, closedAs, seenOver>>
+    /\ UNCHANGED <<clicked, openGhosts, released, chosen>>
+
+(* set_task open: the session lets the task go; stage and entered stay,    *)
+(* review and accepted go.                                                 *)
+GiveUp(s, t) ==
+    /\ holder[t] = s /\ status[t] \in {"working", "review", "returned"}
+    /\ holder' = [holder EXCEPT ![t] = None]
+    /\ status' = [status EXCEPT ![t] = "open"]
+    /\ accepted' = [accepted EXCEPT ![t] = "none"]
+    \* The design's word for the ghost, apart from what the desk writes: an
+    \* acceptance goes with the task let go, and the gate holds again.
+    /\ sinceEntry' = [sinceEntry EXCEPT ![t] = FALSE]
+    /\ UNCHANGED <<stage, entered, skipped, cut, mode, atGate, waitSince, spoke,
+                   spokeEpic, closedBy, pending, clicked, visited, handedAt,
+                   passedGate, word, wordEpic, closedAs, released, chosen>>
+    /\ EndWait({t})
+
+(* set_task open {epic}: the lead lets the epic go. at_gate goes with the  *)
+(* lead, as on the owner's release: nobody leads the epic on from the     *)
+(* gate. Its tasks stay as they are, the lead's own too (agentStatus of   *)
+(* the desk): only the owner's release lets go of them, and only it sets  *)
+(* the ghost released.                                                    *)
+LetGoEpic(s) ==
+    /\ holder[E] = s
+    /\ holder' = [holder EXCEPT ![E] = None]
+    /\ atGate' = "none"
+    /\ EndWait({E})
+    /\ UNCHANGED <<stage, entered, skipped, cut, accepted, status, mode, waitSince,
+                   spoke, spokeEpic, closedBy, pending, clicked, openGhosts,
+                   closedAs, released, chosen>>
+
+----------------------------------------------------------------------------
+(* The owner *)
+
+(* The window keeps the wait it showed until the owner presses on it. It   *)
+(* reads review and at_gate from the header, the design's OwnerWaits, not  *)
+(* the desk's Waiting: the presses the properties start on come from here. *)
+See(i) ==
+    /\ OwnerWaits(i) /\ clicked[i] \notin Waits
+    /\ clicked' = [clicked EXCEPT ![i] = CurrentWait(i)]
+    /\ UNCHANGED <<deskVars, pending, ghosts, seenOver>>
+
+(* "Accept stage", "Accept" on the last stage: only on the wait the window *)
+(* showed; otherwise tracker_stage_stale and nothing written.              *)
+Accept(i) ==
+    LET on == HeldWaitOn(i)
+        key == clicked[i].key
+    IN
+    /\ clicked[i] \in Waits
+    \* The ghosts of the press, by the design's words and apart from what the
+    \* desk decides below: a press on a wait still on is the owner's
+    \* acceptance of the stage the window showed.
+    /\ sinceEntry' = [sinceEntry EXCEPT ![i] = @ \/ on]
+    \* "Accept stage" lets the item go on: the epic at any gate, a task at an
+    \* intermediate one. "Accept" on a task's last stage leaves it for the
+    \* session to close, or closes it.
+    /\ passedGate' = [passedGate EXCEPT ![i] = @ \/ (on /\ (i = E \/ key # Last))]
+    \* "Accept" on a task's last stage with a session alive is the owner's
+    \* word.
+    /\ word' = IF on /\ i \in Tasks /\ key = Last /\ SessionAlive(i)
+               THEN [word EXCEPT ![i] = TRUE] ELSE word
+    \* A wait on a stage the task's type took out (task 104) is taken too, as
+    \* at an intermediate gate: the stage is not the last.
+    /\ IF Waiting(i) /\ clicked[i] = CurrentWait(i)
+       THEN /\ clicked' = [clicked EXCEPT ![i] = NoClick]
+            /\ accepted' = [accepted EXCEPT ![i] = stage[i]]
+            /\ IF i = E
+               THEN /\ atGate' = "none"
+                    /\ UNCHANGED <<status, spoke, closedBy, closedAs>>
+               ELSE IF stage[i] # Last
+               THEN /\ status' = [status EXCEPT ![i] = "working"]
+                    /\ UNCHANGED <<atGate, spoke, closedBy, closedAs>>
+               ELSE IF Live(i)
+               THEN /\ spoke' = [spoke EXCEPT ![i] = TRUE]
+                    /\ UNCHANGED <<status, atGate, closedBy, closedAs>>
+               ELSE /\ status' = [status EXCEPT ![i] = "done"]
+                    /\ closedBy' = [closedBy EXCEPT ![i] = "owner"]
+                    /\ closedAs' = [closedAs EXCEPT ![i] = "done"]
+                    /\ UNCHANGED <<atGate, spoke>>
+            /\ UNCHANGED <<stage, entered, skipped, cut, holder, mode, waitSince,
+                           spokeEpic>>
+       ELSE /\ clicked' = [clicked EXCEPT ![i] = StaleClick]
+            /\ UNCHANGED <<deskVars, closedAs>>
+    /\ UNCHANGED <<pending, visited, handedAt, wordEpic, released, chosen>>
+    /\ seenOver' = [seenOver EXCEPT ![i] = FALSE]
+
+(* A comment of the owner's or words typed into the holder's console, at   *)
+(* any time the task is open.                                              *)
+Say(t) ==
+    /\ status[t] \notin {"done", "dropped"} /\ ~spoke[t]
+    /\ spoke' = [spoke EXCEPT ![t] = TRUE]
+    /\ word' = [word EXCEPT ![t] = TRUE]
+    /\ UNCHANGED <<stage, entered, skipped, cut, accepted, holder, status, mode,
+                   atGate, waitSince, spokeEpic, closedBy, pending, clicked,
+                   visited, handedAt, sinceEntry, passedGate, closedAs,
+                   released, wordEpic, chosen, seenOver>>
+
+(* Words in the epic's feed: the lead's console. *)
+SayEpic ==
+    /\ status[T] \notin {"done", "dropped"} /\ ~spokeEpic
+    /\ spokeEpic' = TRUE
+    /\ wordEpic' = TRUE
+    /\ UNCHANGED <<stage, entered, skipped, cut, accepted, holder, status, mode,
+                   atGate, waitSince, spoke, closedBy, pending, clicked,
+                   visited, handedAt, sinceEntry, passedGate, closedAs, word,
+                   released, chosen, seenOver>>
+
+(* "Return" to the current stage or one before it, skipped ones too; an    *)
+(* old task without a stage is only returned. It enters the stage. From a  *)
+(* stage the item's cycle lacks, to any stage of the cycle.                *)
+ReturnTo(i, k) ==
+    /\ IF i \in Tasks THEN status[i] \in {"working", "review"} ELSE TRUE
+    /\ IF stage[i] = "none" THEN k = "none"
+       ELSE k \in KeysOf(i) /\ (Off(i) \/ Idx(i, k) <= Idx(i, stage[i]))
+    /\ stage' = [stage EXCEPT ![i] = k]
+    /\ entered' = IF k = "none" THEN entered
+                  ELSE [entered EXCEPT ![i] = @ \cup {k}]
+    /\ skipped' = IF k = "none" THEN skipped
+                  ELSE [skipped EXCEPT ![i] = @ \cap Before(k)]
+    /\ accepted' = [accepted EXCEPT ![i] = "none"]
+    /\ visited' = IF k = "none" THEN visited
+                  ELSE [visited EXCEPT ![i] = @ \cup {k}]
+    /\ handedAt' = [handedAt EXCEPT ![i] = "none"]
+    /\ sinceEntry' = [sinceEntry EXCEPT ![i] = FALSE]
+    /\ passedGate' = [passedGate EXCEPT ![i] = FALSE]
+    /\ EndWait({i})
+    /\ IF i \in Tasks
+       THEN /\ status' = [status EXCEPT ![i] = "returned"]
+            /\ UNCHANGED atGate
+       ELSE /\ atGate' = "none"
+            /\ UNCHANGED status
+    /\ UNCHANGED <<holder, mode, waitSince, spoke, spokeEpic, closedBy, cut,
+                   pending, clicked, word, wordEpic, closedAs, released,
+                   chosen>>
+
+(* done on any stage (closed at stage ...) or dropped. *)
+Close(t) ==
+    /\ status[t] \notin {"done", "dropped"}
+    /\ status' = [status EXCEPT ![t] = "done"]
+    /\ closedBy' = [closedBy EXCEPT ![t] = "owner"]
+    /\ closedAs' = [closedAs EXCEPT ![t] = "done"]
+    /\ UNCHANGED <<stage, entered, skipped, cut, accepted, holder, mode, atGate,
+                   waitSince, spoke, spokeEpic, pending, clicked, openGhosts,
+                   released, chosen>>
+    /\ EndWait({t})
+
+Drop(t) ==
+    /\ status[t] \notin {"done", "dropped"}
+    /\ status' = [status EXCEPT ![t] = "dropped"]
+    /\ closedBy' = [closedBy EXCEPT ![t] = "owner"]
+    /\ closedAs' = [closedAs EXCEPT ![t] = "dropped"]
+    /\ UNCHANGED <<stage, entered, skipped, cut, accepted, holder, mode, atGate,
+                   waitSince, spoke, spokeEpic, pending, clicked, openGhosts,
+                   released, chosen>>
+    /\ EndWait({t})
+
+(* deferred, the owner's: an open task nobody takes (task 76). The desk     *)
+(* lets go of it as on the owner's open: the holder, accepted and the wait *)
+(* go; the stage stays, and the task goes on from it once raised.          *)
+Defer(t) ==
+    /\ status[t] \notin {"done", "dropped", "deferred"}
+    /\ status' = [status EXCEPT ![t] = "deferred"]
+    /\ holder' = [holder EXCEPT ![t] = None]
+    /\ accepted' = [accepted EXCEPT ![t] = "none"]
+    /\ sinceEntry' = [sinceEntry EXCEPT ![t] = FALSE]
+    /\ UNCHANGED <<stage, entered, skipped, cut, mode, atGate, waitSince, spoke,
+                   spokeEpic, closedBy, pending, clicked, visited, handedAt,
+                   passedGate, word, wordEpic, closedAs, released, chosen>>
+    /\ EndWait({t})
+
+(* "Into the plan": the owner raises a deferred task to open. *)
+Undefer(t) ==
+    /\ status[t] = "deferred"
+    /\ status' = [status EXCEPT ![t] = "open"]
+    /\ UNCHANGED <<stage, entered, skipped, cut, accepted, holder, mode, atGate,
+                   waitSince, spoke, spokeEpic, closedBy, pending, clicked,
+                   openGhosts, closedAs, released, chosen, seenOver>>
+
+(* To auto: tasks on review at an intermediate gate go on working (gate    *)
+(* passed: mode auto), the epic leaves at_gate there. Back to interactive  *)
+(* changes nothing at once: gates hold by the mode at the exit.            *)
+Mode(x) ==
+    LET m == IF mode[x] = "interactive" THEN "auto" ELSE "interactive"
+        t == IF x = E THEN T ELSE L
+        \* A stage the task's cycle lacks is no last stage either (task 104).
+        passes == /\ m = "auto" /\ status[t] = "review"
+                  /\ stage[t] \in GatesOf(t) \ {Last} \/ Off(t)
+    IN /\ mode' = [mode EXCEPT ![x] = m]
+       /\ status' = IF passes THEN [status EXCEPT ![t] = "working"] ELSE status
+       /\ atGate' = IF x = E /\ m = "auto" /\ atGate \in Gates \ {Last}
+                    THEN "none" ELSE atGate
+       /\ UNCHANGED <<stage, entered, skipped, cut, accepted, holder, waitSince,
+                      spoke, spokeEpic, closedBy, pending, clicked, openGhosts,
+                      closedAs, released>>
+       \* The owner's switch, by the ghost's own memory of the mode chosen.
+       /\ chosen' = [chosen EXCEPT ![x] =
+                       IF @ = "interactive" THEN "auto" ELSE "interactive"]
+       \* The design's rule once more, apart from what the desk writes above,
+       \* with its own reach (the epic's mode is its task's) and its own
+       \* reading of the switch: the owner turns interactive into auto.
+       /\ EndWait({j \in (IF x = E THEN {T} ELSE {L}) :
+                     /\ mode[x] = "interactive" /\ status[j] = "review"
+                     /\ stage[j] # Last
+                     /\ stage[j] \in Gates \ KeysOf(j) \/ stage[j] \in GatesOf(j)}
+                  \cup (IF x = E /\ mode[x] = "interactive" /\ atGate \in Gates \ {Last}
+                        THEN {E} ELSE {}))
+
+(* release: the epic loses its lead, its task held by the lead too;        *)
+(* working becomes open, at_gate goes. A task another session holds stays  *)
+(* as it is: release(epic:) of the desk lets go of the lead's tasks only.  *)
+(* The owner's press is one thing, what the desk writes on it another.     *)
+Release ==
+    \* The owner releases an epic that has a lead: the design's word, and
+    \* the ghosts of it, apart from the desk's own check below.
+    /\ holder[E] # None
+    /\ released' = TRUE
+    /\ EndWait({E})
+    /\ LET h == holder[E] IN
+       IF h # None
+       THEN /\ holder' = [i \in Items |->
+                            IF i = E \/ (i = T /\ holder[T] = h) THEN None ELSE holder[i]]
+            /\ status' = [status EXCEPT ![T] =
+                            IF holder[T] = h /\ @ = "working" THEN "open" ELSE @]
+            /\ atGate' = "none"
+       ELSE UNCHANGED <<holder, status, atGate>>
+    /\ UNCHANGED <<stage, entered, skipped, cut, accepted, mode, waitSince, spoke,
+                   spokeEpic, closedBy, pending, clicked, openGhosts, closedAs,
+                   chosen>>
+
+(* set_type of the owner's or a session's (task 104): the task goes by its  *)
+(* new type's variant at once. The desk writes the type alone: the stage,  *)
+(* entered, skipped, accepted and the wait stay as they are (the design's  *)
+(* "Смена типа на ходу"). It is no answer to a wait: WaitHasAWayOut asks   *)
+(* the owner's other actions.                                               *)
+Retype(t) ==
+    /\ status[t] \notin {"done", "dropped"}
+    /\ cut' = [cut EXCEPT ![t] = ~@]
+    /\ UNCHANGED <<stage, entered, skipped, accepted, holder, status, mode,
+                   atGate, waitSince, spoke, spokeEpic, closedBy, pending,
+                   clicked, ghosts, seenOver, names>>
+
+----------------------------------------------------------------------------
+
+(* The owner's words on task t name the gates n for a session to pass      *)
+(* over (task 127): «принимаю, проектирование пропускай».                  *)
+Words(t, n) ==
+    /\ Say(t)
+    /\ named' = [named EXCEPT ![t] = @ \cup n]
+    /\ wordNamed' = [wordNamed EXCEPT ![t] = @ \cup n]
+
+(* Words in the epic's feed name gates of its task T, as the task's own. *)
+WordsEpic(n) ==
+    /\ SayEpic
+    /\ named' = [named EXCEPT ![T] = @ \cup n]
+    /\ wordNamed' = [wordNamed EXCEPT ![T] = @ \cup n]
+
+(* set_task review: the words before it name nothing any more, as they     *)
+(* accept nothing (Review).                                                *)
+HandOver(s, i) ==
+    /\ Review(s, i)
+    /\ named' = IF i \in Tasks /\ ~BugEarlyWord THEN [named EXCEPT ![i] = {}] ELSE named
+    /\ wordNamed' = IF i \in Tasks THEN [wordNamed EXCEPT ![i] = {}] ELSE wordNamed
+
+OwnerNext ==
+    \/ /\ \/ \E i \in Items : See(i) \/ Accept(i)
+          \/ \E i \in Items, k \in Keys \cup {"none"} : ReturnTo(i, k)
+          \/ \E t \in Tasks : Close(t) \/ Drop(t)
+          \/ \E t \in Tasks : Defer(t) \/ Undefer(t)
+          \/ \E x \in {L, E} : Mode(x)
+          \/ Release
+       /\ UNCHANGED names
+    \/ \E t \in Tasks, n \in SUBSET Nameable : Words(t, n)
+    \/ \E n \in SUBSET Nameable : WordsEpic(n)
+
+SessionNext ==
+    \/ /\ \/ \E s \in Sessions, i \in Items : TakeTask(s, i)
+          \/ \E s \in Sessions, i \in Items, k \in Keys : SetStageBegin(s, i, k)
+          \/ \E s \in Sessions : SetStageEnd(s) \/ DoneEnd(s)
+          \/ \E s \in Sessions, t \in Tasks : DoneBegin(s, t) \/ GiveUp(s, t)
+          \/ \E s \in Sessions : LetGoEpic(s)
+       /\ UNCHANGED names
+    \/ \E s \in Sessions, i \in Items : HandOver(s, i)
+
+TypeNext == \E t \in Tasks : Retype(t)
+
+Next == OwnerNext \/ SessionNext \/ TypeNext
+
+Spec == Init /\ [][Next]_vars
+
+----------------------------------------------------------------------------
+(* Properties, on the step of an action *)
+
+(* A step forward in the item's cycle, from a stage of it or from none. A  *)
+(* step off a stage the cycle lacks is the session's choice of a stage     *)
+(* (StepRight), no step forward; set_stage does not change the cycle.     *)
+Forward(i) ==
+    /\ stage[i] \in KeysOf(i) \cup {"none"}
+    /\ Idx(i, stage'[i]) > Idx(i, stage[i])
+
+(* A session's write of set_task done for t. *)
+AgentCloses(s, t) ==
+    /\ pending[s] # None /\ pending[s].op = "done" /\ pending[s].item = t
+    /\ pending'[s] = None
+    /\ status[t] # "done" /\ status'[t] = "done"
+
+(* The step is a session's set_stage of task i on the owner's word: the    *)
+(* session holds i or leads its epic, handed i over since the entry on the *)
+(* gate before the last stage it stands on, and the owner spoke since (for *)
+(* the epic's task, also in the epic's feed). The design's words, task 65, *)
+(* by the ghosts.                                                          *)
+OnOwnersWord(i) ==
+    /\ i \in Tasks /\ handedAt[i] = stage[i]
+    /\ stage[i] \in GatesOf(i) /\ stage[i] # Last
+    /\ \E s \in Sessions :
+         /\ pending[s] # None /\ pending[s].op = "stage" /\ pending[s].item = i
+         /\ pending'[s] = None
+         /\ holder[i] = s \/ EpicLead(s, i)
+         /\ word[i] \/ (i = T /\ wordEpic)
+
+(* No step forward leaves a gate the item entered without the owner's      *)
+(* acceptance since the last entry and handing over while interactive,     *)
+(* their Accept stage or their word since the handing over there, and none *)
+(* passes over a stage the item entered: not straight, not through a step  *)
+(* back.                                                                   *)
+GateHeld ==
+    [][\A i \in Items :
+         Forward(i) =>
+           /\ (stage[i] \in GatesOf(i) /\ stage[i] \in visited[i]
+               /\ DesignMode(i) = "interactive") => sinceEntry[i] \/ OnOwnersWord(i)
+           /\ \A j \in PassedOver(i, stage[i], stage'[i]) : j \notin visited[i]]_vars
+
+(* A step forward passes over optional stages the item never entered only, *)
+(* and only such stages come into skipped.                                 *)
+SkipOnlyOptionalUnentered ==
+    [][\A i \in Items :
+         /\ Forward(i) =>
+              \A j \in PassedOver(i, stage[i], stage'[i]) :
+                j \in Optional /\ j \notin visited[i]
+         /\ \A k \in skipped'[i] \ skipped[i] :
+              k \in Optional /\ k \notin visited[i]]_vars
+
+(* In interactive a step forward passes over no gate: the session enters   *)
+(* it, puts there what the owner is to decide and hands over (task 116).   *)
+(* A gate that holds only once entered (OnEntry, the trial) is passed over *)
+(* as an optional stage; entered, it holds as any gate (GateHeld) and is   *)
+(* never passed over again (SkipOnlyOptionalUnentered; task 121). The mode *)
+(* is the one the step meets, as for leaving a gate (GateHeld). Only the   *)
+(* step that leaves a gate on the owner's word (OnOwnersWord) passes over  *)
+(* a gate, one their words since the handing over name (task 127), and     *)
+(* only from the wait: after their Accept stage the task works, and the    *)
+(* names, which the ghost keeps, count no more (the codex review of task   *)
+(* 127).                                                                   *)
+GateNotSkippedInInteractive ==
+    [][\A i \in Items :
+         (Forward(i) /\ DesignMode(i) = "interactive") =>
+           \A j \in PassedOver(i, stage[i], stage'[i]) \cap (Gates \ OnEntry) :
+             OnOwnersWord(i) /\ status[i] = "review" /\ j \in wordNamed[i]]_vars
+
+(* skipped holds stages behind the item's stage only, as the window draws  *)
+(* them: a step forward adds the ones it passes over, a step back and      *)
+(* "Return" take the target and every stage after it away. The window      *)
+(* draws the item's cycle: a skipped stage its type took out is not drawn, *)
+(* and on a stage the cycle lacks nothing is behind or ahead.              *)
+SkippedOnlyBehind ==
+    \A i \in Items :
+        stage[i] \in KeysOf(i) \cup {"none"} =>
+            \A k \in skipped[i] \cap KeysOf(i) : Idx(i, k) < Idx(i, stage[i])
+
+(* A task goes by the cycle without Gone exactly while its type takes Gone *)
+(* out, the epic by the whole cycle: an expectation apart from CycleOf, on *)
+(* which the desk's steps and the properties above both stand (codex       *)
+(* review of task 104, finding 13).                                        *)
+TypeShapesTheCycle ==
+    \A i \in Items : KeysOf(i) = IF i \in Tasks /\ cut[i] THEN Keys \ {Gone} ELSE Keys
+
+(* A session closes a task with the sign on its last stage only. *)
+AgentDoneOnlyAtLast ==
+    [][\A s \in Sessions, t \in Tasks :
+         AgentCloses(s, t) => (HasSign(t) => stage[t] = Last)]_vars
+
+(* A session closes only on review, after the owner's word since the       *)
+(* handing over (for the epic's task, also in the epic's feed), and only  *)
+(* the holder or the epic's lead does: in any mode, old task or new.       *)
+AgentDoneOnlyOnOwnersWord ==
+    [][\A s \in Sessions, t \in Tasks :
+         AgentCloses(s, t) =>
+           /\ status[t] = "review"
+           /\ holder[t] = s \/ EpicLead(s, t)
+           /\ word[t] \/ (t = T /\ wordEpic)]_vars
+
+(* Nothing waiting goes forward, but a task on the owner's word at its     *)
+(* gate (task 65).                                                         *)
+NoForwardOnReview ==
+    [][/\ \A t \in Tasks : status[t] = "review" /\ ~OnOwnersWord(t) => ~Forward(t)
+       /\ atGate # "none" => ~Forward(E)]_vars
+
+(* A task's wait turns into working on its own stage only on the owner's   *)
+(* press ("Accept stage") or a change to auto. A session withdraws review  *)
+(* by a step back, lets the task go or closes it; its take_task (the       *)
+(* design's set_task working), its own refused and another's taking the    *)
+(* holder over, keeps review.                                              *)
+SessionKeepsTheWait ==
+    [][\A t \in Tasks :
+         LET x == IF t = T THEN E ELSE L IN
+         (/\ status[t] = "review" /\ status'[t] = "working"
+          /\ stage'[t] = stage[t])
+           => \/ clicked[t] \in Waits /\ clicked'[t] \in {NoClick, StaleClick}
+              \/ chosen'[x] # chosen[x]]_vars
+
+(* A press on a wait that has ended since the window saw it writes         *)
+(* nothing.                                                                *)
+StaleClickWritesNothing ==
+    [][\A i \in Items :
+         (/\ clicked[i] \in Waits
+          /\ clicked'[i] \in {NoClick, StaleClick}
+          /\ seenOver[i])
+           => UNCHANGED deskVars]_vars
+
+(* The owner waits on a stage only after a handing over on it: a session's *)
+(* set_task review (for the epic, "at gate ... by") since the item last    *)
+(* entered the stage. set_task review is the only way to review and to     *)
+(* at_gate, and a step back withdraws it, so the owner never waits on a    *)
+(* stage nobody handed over on.                                            *)
+WaitOnlyAfterHandingOver ==
+    \A i \in Items :
+        OwnerWaits(i) => /\ handedAt[i] = stage[i]
+                         /\ i = E => atGate = handedAt[E]
+
+(* Acceptance holds in auto too: a mode change passes intermediate gates   *)
+(* only. The task on review on the last stage stays there, the epic keeps  *)
+(* at_gate of the last stage.                                              *)
+ModeKeepsAcceptance ==
+    [][\A x \in {L, E} :
+         mode'[x] # mode[x] =>
+           \A i \in (IF x = E THEN {E, T} ELSE {L}) :
+             OwnerWaits(i) /\ stage[i] = Last => OwnerWaits(i)']_vars
+
+(* The mode is the one the owner chose last: a change of mode writes the   *)
+(* mode the owner switched to, known by the ghost of the switch.           *)
+ModeAsChosen == \A x \in {L, E} : mode[x] = chosen[x]
+
+(* "Accept stage" ends the wait: the task goes on working, the epic loses  *)
+(* at_gate, and the item waits again only after a new handing over. The    *)
+(* ghost passedGate comes with the owner's press on a wait still on,       *)
+(* whatever the desk decides, so a desk that refuses it is seen.           *)
+AcceptEndsTheWait ==
+    \A i \in Items : passedGate[i] => ~OwnerWaits(i)
+
+(* Nobody holds a deferred task: no session takes it, and the owner's      *)
+(* deferral lets go of its holder (task 76).                               *)
+DeferredHeldByNobody ==
+    \A t \in Tasks : status[t] = "deferred" => holder[t] = None
+
+(* A deferred task leaves deferred only for open, done or dropped: the    *)
+(* owner's "Into the plan" or a close. The property sees where it goes,    *)
+(* not whose hand moves it: no other action may, the owner's Return too.   *)
+DeferredLeavesByOwner ==
+    [][\A t \in Tasks :
+         status[t] = "deferred" /\ status'[t] # "deferred" =>
+           status'[t] \in {"open", "done", "dropped"}]_vars
+
+(* A closed task stays closed. done and dropped come from the owner or a   *)
+(* session's done on the owner's word; only the return from the archive    *)
+(* opens a task again, and the model has none.                             *)
+ClosedStaysClosed ==
+    \A t \in Tasks : closedAs[t] # "none" => status[t] = closedAs[t]
+
+(* A session hands over only where the gates hold: on a gate in            *)
+(* interactive, or on the last stage in any mode; in auto, on the last     *)
+(* stage only. Checked on every step that starts a wait.                   *)
+HandOverWhereGatesHold ==
+    [][\A i \in Items :
+         ~OwnerWaits(i) /\ OwnerWaits(i)' =>
+           \/ stage[i] = Last
+           \/ stage[i] \in GatesOf(i) /\ DesignMode(i) = "interactive"]_vars
+
+(* A session hands over (set_task review; for the epic, "at gate ... by")  *)
+(* only what a session holds: a task working or on review again (a new     *)
+(* wait), with its holder or the epic's lead, the epic without at_gate,    *)
+(* with its lead. A new entry of a wait (waitSince) is the desk's write of *)
+(* a handing over.                                                         *)
+HandOverHeld ==
+    [][\A i \in Items :
+         waitSince'[i] # waitSince[i] =>
+           IF i \in Tasks
+           THEN status[i] \in {"working", "review"} /\ SessionAlive(i)
+           ELSE ~OwnerWaits(E) /\ holder[E] # None]_vars
+
+(* Intermediate gates do not hold in auto: no item waits on one while its  *)
+(* mode is auto. A session does not hand over there, and a change to auto  *)
+(* lets the waiting items of its reach go on.                              *)
+AutoNoMiddleWait ==
+    \A i \in Items :
+        DesignMode(i) = "auto" => ~(OwnerWaits(i) /\ stage[i] \in GatesOf(i) \ {Last})
+
+(* Acceptance is one action of the owner's: "Accept" pressed on a task's   *)
+(* last stage, on a wait that has not ended since the window saw it, is    *)
+(* taken; it leaves the task on review where a session alive may close it  *)
+(* at once, and closes it when no session is alive. A press is any step    *)
+(* that turns a held wait into no wait or "stale", whatever the desk       *)
+(* decides; that the wait is still on, and on the last stage, the ghosts   *)
+(* and the window say (HeldWaitOn, the key the window showed). That the    *)
+(* session may close is asked of CanClose: the desk's rights after the     *)
+(* step, as WaitHasAWayOut asks them, not its record of the past.          *)
+AcceptOnTheLastStage ==
+    [][\A t \in Tasks :
+         (/\ HeldWaitOn(t)
+          /\ clicked'[t] \in {NoClick, StaleClick}
+          /\ clicked[t].key = Last)
+           => IF SessionAlive(t)
+              THEN status'[t] = "review" /\ \E s \in Sessions : CanClose(s, t)'
+              ELSE status'[t] = "done"]_vars
+
+(* The owner's release of the epic, known by its ghost and not by what the *)
+(* desk writes: the epic has no lead after; its task held by the lead is   *)
+(* let go too, working becoming open and any other status staying; a task  *)
+(* another session holds stays as it is, as release(epic:) of the desk     *)
+(* touches the lead's tasks only, and of their status working only.        *)
+ReleaseLetsGoOfTheTask ==
+    [][~released /\ released' =>
+         LET h == holder[E] IN
+         /\ holder'[E] = None
+         /\ IF holder[T] = h
+            THEN /\ holder'[T] = None
+                 /\ status[T] = "working" => status'[T] = "open"
+                 /\ status[T] # "working" => status'[T] = status[T]
+            ELSE /\ holder'[T] = holder[T]
+                 /\ status'[T] = status[T]]_vars
+
+(* From every wait some action of the owner's leads, in one step, to a     *)
+(* state where a session can act: it takes or moves the task, or closes it *)
+(* on the owner's word; the epic leaves at_gate.                           *)
+SessionMayAct(t) ==
+    \/ status[t] \in {"open", "returned", "working"}
+    \/ status[t] = "review" /\ \E s \in Sessions : CanClose(s, t)
+
+WaitHasAWayOut ==
+    /\ \A t \in Tasks :
+         status[t] = "review" => ENABLED (OwnerNext /\ SessionMayAct(t)')
+    /\ atGate # "none" => ENABLED (OwnerNext /\ atGate' = "none")
+
+(* The desk refuses no call the design lets a session make: set_task       *)
+(* review where HandOverRight holds, set_stage where StepRight holds. A    *)
+(* desk stricter than the design strands a task as surely as a looser one  *)
+(* lets it through: the session cannot hand over or go on, and nothing     *)
+(* else asks it to.                                                        *)
+RightCallsGoThrough ==
+    \A s \in Sessions :
+        /\ \A i \in Items : HandOverRight(s, i) => ENABLED Review(s, i)
+        /\ pending[s] = None =>
+             \A i \in Items, k \in Keys :
+               StepRight(s, i, k) => ENABLED SetStageBegin(s, i, k)
+
+(* The desk's write of set_stage takes the call the design lets through at *)
+(* the write: the holder the call read still holds the item, and the step  *)
+(* is right by StepRight on the state the write finds.                     *)
+RightStepTaken ==
+    [][\A s \in Sessions :
+         LET r == pending[s] IN
+         (/\ r # None /\ r.op = "stage" /\ pending'[s] = None
+          /\ holder[r.item] = r.expecting /\ StepRight(s, r.item, r.to))
+           => stage'[r.item] = r.to]_vars
+=============================================================================

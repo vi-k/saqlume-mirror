@@ -1,0 +1,6 @@
+# The desk takes an old task on a stage for one without the sign: it hands over and closes anywhere; without the hand-over properties, which catch it first, the sign's own copy HasSign catches the close. Review: round 4.
+in: Signed
+property: AgentDoneOnlyAtLast
+without: HandOverWhereGatesHold AutoNoMiddleWait
+- Signed(t) == t \notin Old \/ stage[t] # "none"
++ Signed(t) == t \notin Old

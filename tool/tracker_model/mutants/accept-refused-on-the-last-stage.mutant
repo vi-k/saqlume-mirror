@@ -1,0 +1,5 @@
+# The desk refuses every right "Accept" on a task's last stage. Review: N-1.
+in: Accept
+property: AcceptOnTheLastStage
+-     /\ IF Waiting(i) /\ clicked[i] = CurrentWait(i)
++     /\ IF Waiting(i) /\ clicked[i] = CurrentWait(i) /\ (i = E \/ stage[i] # Last)

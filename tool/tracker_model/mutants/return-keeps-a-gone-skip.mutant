@@ -1,0 +1,7 @@
+# "Return" keeps a skipped stage the task's type took out even ahead of the target, as
+# the code did before task 104: once the type gives it back, it shows skipped ahead of
+# the task.
+in: ReturnTo
+property: SkippedOnlyBehind
+-                   ELSE [skipped EXCEPT ![i] = @ \cap Before(k)]
++                   ELSE [skipped EXCEPT ![i] = @ \ FromOn(i, k)]

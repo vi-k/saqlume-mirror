@@ -1,0 +1,5 @@
+# A change to auto passes a closed task too and reopens it. Review: o3.
+in: Mode
+property: ClosedStaysClosed
+-         passes == /\ m = "auto" /\ status[t] = "review"
++         passes == /\ m = "auto" /\ status[t] \in {"review", "done"}

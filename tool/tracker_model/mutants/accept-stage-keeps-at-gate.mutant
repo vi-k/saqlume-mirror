@@ -1,0 +1,5 @@
+# "Accept stage" on the epic leaves at_gate. Review: o6.
+in: Accept
+property: AcceptEndsTheWait
+-                THEN /\ atGate' = "none"
++                THEN /\ atGate' = atGate

@@ -1,0 +1,5 @@
+# Accept on the last stage with no live session closes a task with an offer waiting. Task 167.
+in: Accept
+property: ClosedHoldsNoOpenOffer
+-          ELSE /\ NoOpenOffers(t)
++          ELSE /\ TRUE

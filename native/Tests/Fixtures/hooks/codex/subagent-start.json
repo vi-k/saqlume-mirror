@@ -1,0 +1,12 @@
+{
+  "session_id": "codex-subagent-start",
+  "transcript_path": "/private/tmp/SYNTHETIC_TRANSCRIPT_CANARY.jsonl",
+  "cwd": "/Users/example/work/saqlume",
+  "hook_event_name": "SubagentStart",
+  "permission_mode": "acceptEdits",
+  "agent_id": "codex-subagent-1",
+  "agent_type": "reviewer",
+  "prompt": "SYNTHETIC_PROMPT_CANARY",
+  "environment": {"TOKEN": "SYNTHETIC_SECRET_CANARY"},
+  "synthetic_test_canaries": ["SYNTHETIC_TRANSCRIPT_CANARY", "SYNTHETIC_PROMPT_CANARY", "SYNTHETIC_SECRET_CANARY"]
+}

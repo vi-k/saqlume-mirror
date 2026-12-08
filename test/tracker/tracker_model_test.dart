@@ -1,0 +1,532 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:saqlume/tracker/tracker_model.dart';
+
+/// A row of the list as the helper writes one, with the stage keys a task
+/// at work has.
+Map<String, Object?> _row(int number, {Map<String, Object?> more = const {}}) =>
+    {
+      'number': number,
+      'folder': '$number-pay',
+      'is_epic': false,
+      'epic': null,
+      'title': 'Pay',
+      'status': 'review',
+      'order': 1024,
+      'created': '2026-11-19 10:00',
+      'closed': null,
+      'entries': 2,
+      'images': 0,
+      'header_broken': false,
+      'duplicate': false,
+      'session': 'claude a1',
+      'mode': 'interactive',
+      ...more,
+    };
+
+void main() {
+  test('the list read on a cold start carries the workflow and where each '
+      'item stands, without any session asked', () {
+    final list = TrackerList.fromJson({
+      'project': '/Users/owner/dev/app',
+      'exists': true,
+      'revision': 4,
+      'items': [
+        _row(
+          5,
+          more: {
+            'stage': 'build',
+            'entered': ['design', 'build'],
+            'skipped': ['requirements'],
+            'at_gate': null,
+            'marked': true,
+            'wait_since': 3,
+          },
+        ),
+      ],
+      'aliases': <String, Object?>{},
+      'notes': null,
+      'workflow': {
+        'origin': 'standard',
+        'problems': [
+          {
+            'origin': 'project',
+            'path': '/Users/owner/dev/app/.tracker/workflow.md',
+            'line': 1,
+            'message': 'The file has no task cycle.',
+          },
+        ],
+        'cycles': {
+          'task': [
+            {
+              'id': 'requirements',
+              'name': 'Requirements',
+              'gate': true,
+              'optional': true,
+            },
+            {'id': 'build', 'name': 'Build', 'gate': false, 'optional': false},
+          ],
+          'epic': [
+            {'id': 'plan', 'name': 'Plan', 'gate': true, 'optional': false},
+          ],
+        },
+      },
+    });
+
+    final item = list.items.single;
+    expect(item.stage, 'build');
+    expect(item.entered, ['design', 'build']);
+    expect(item.skipped, ['requirements']);
+    expect(item.atGate, isNull);
+    expect(item.marked, isTrue);
+    expect(item.waitSince, 3);
+
+    final workflow = list.workflow!;
+    expect(workflow.origin, 'standard');
+    expect(workflow.problems.single.origin, 'project');
+    expect(
+      workflow.problems.single.path,
+      '/Users/owner/dev/app/.tracker/workflow.md',
+    );
+    expect(workflow.problems.single.line, 1);
+    expect(workflow.problems.single.message, 'The file has no task cycle.');
+    expect(
+      [for (final stage in workflow.cycles.task) stage.id],
+      ['requirements', 'build'],
+    );
+    expect(workflow.cycles.task.first.name, 'Requirements');
+    expect(workflow.cycles.task.first.gate, isTrue);
+    expect(workflow.cycles.task.first.optional, isTrue);
+    expect(workflow.cycles.task.last.gate, isFalse);
+    expect(workflow.cycles.epic.single.id, 'plan');
+    expect(workflow.cycleOf(item)?.map((stage) => stage.id), [
+      'requirements',
+      'build',
+    ]);
+  });
+
+  test('the stage the owner accepted is read, none when the row has none', () {
+    final accepted = TrackerItem.fromJson(
+      _row(5, more: {'stage': 'acceptance', 'accepted': 'acceptance'}),
+    );
+    final none = TrackerItem.fromJson(_row(6, more: {'stage': 'acceptance'}));
+
+    expect(accepted.accepted, 'acceptance');
+    expect(none.accepted, isNull);
+  });
+
+  test('the release fields are read, and default when the row has none', () {
+    final release = TrackerItem.fromJson(
+      _row(7, more: {'is_release': true, 'next': true}),
+    );
+    final task = TrackerItem.fromJson(
+      _row(8, more: {'release': 7, 'found_in': 3}),
+    );
+    final plain = TrackerItem.fromJson(_row(9));
+
+    expect(release.isRelease, isTrue);
+    expect(release.next, isTrue);
+    expect(task.release, 7);
+    expect(task.foundIn, 3);
+    expect(task.isRelease, isFalse);
+    expect(plain.isRelease, isFalse);
+    expect(plain.next, isFalse);
+    expect(plain.release, isNull);
+    expect(plain.foundIn, isNull);
+  });
+
+  test(
+    'an item without the mark but on a stage is in the cycle, as the '
+    'desk takes it; one with neither, or a key of no key\'s shape, is not',
+    () {
+      const workflow = TrackerWorkflowRef(
+        origin: 'standard',
+        cycles: (
+          task: [TrackerStageMark(id: 'build', name: 'Build')],
+          epic: [TrackerStageMark(id: 'plan', name: 'Plan', gate: true)],
+        ),
+      );
+      TrackerItem item(String? stage) => TrackerItem.fromJson(
+        _row(5, more: {'stage': stage, 'marked': false}),
+      );
+
+      expect(workflow.cycleOf(item('build'))?.single.id, 'build');
+      expect(workflow.cycleOf(item(null)), isNull);
+      expect(workflow.cycleOf(item('Build Stage')), isNull);
+    },
+  );
+
+  test('a task goes without the stages its type is not for; an epic and a '
+      'task without a type go by them all (task 104)', () {
+    final workflow = TrackerWorkflowRef.fromJson({
+      'origin': 'standard',
+      'cycles': {
+        'task': [
+          {
+            'id': 'design',
+            'name': 'Design',
+            'except': ['bug', 'idea'],
+          },
+          {'id': 'build', 'name': 'Build'},
+        ],
+        'epic': [
+          {
+            'id': 'plan',
+            'name': 'Plan',
+            'except': ['bug'],
+          },
+        ],
+      },
+    });
+    TrackerItem task(String? type) =>
+        TrackerItem.fromJson(_row(5, more: {'stage': 'build', 'type': type}));
+
+    // An unknown type in except is read as none.
+    expect(workflow.cycles.task.first.except, {TrackerTaskType.bug});
+    expect(workflow.cycleOf(task('bug'))?.map((s) => s.id), ['build']);
+    expect(workflow.cycleOf(task('debt'))?.map((s) => s.id), [
+      'design',
+      'build',
+    ]);
+    expect(workflow.cycleOf(task(null))?.length, 2);
+    final epic = TrackerItem.fromJson(
+      _row(6, more: {'is_epic': true, 'stage': 'plan', 'type': 'bug'}),
+    );
+    expect(workflow.cycleOf(epic)?.single.id, 'plan');
+  });
+
+  test('an answer of a helper from before the stages reads as no stages', () {
+    final list = TrackerList.fromJson({
+      'project': '/Users/owner/dev/app',
+      'exists': true,
+      'revision': 1,
+      'items': [_row(5)],
+      'aliases': <String, Object?>{},
+      'notes': null,
+    });
+    final task = TrackerTask.fromJson({
+      'item': _row(5),
+      'folder': '/Users/owner/dev/app/.tracker/5-pay',
+      'body': '',
+      'entries': <Object?>[],
+      'files': <Object?>[],
+    });
+
+    expect(list.workflow, isNull);
+    final item = list.items.single;
+    expect(item.stage, isNull);
+    expect(item.entered, isEmpty);
+    expect(item.skipped, isEmpty);
+    expect(item.atGate, isNull);
+    expect(item.marked, isFalse);
+    expect(item.waitSince, isNull);
+    expect(task.skipReasons, isEmpty);
+  });
+
+  test('the answer about one task says why each skipped stage was', () {
+    final task = TrackerTask.fromJson({
+      'item': _row(
+        5,
+        more: {
+          'skipped': ['b'],
+        },
+      ),
+      'folder': '/Users/owner/dev/app/.tracker/5-pay',
+      'body': '',
+      'entries': <Object?>[],
+      'files': <Object?>[],
+      'skip_reasons': {'b': 'Not needed at all.', 'c': 7},
+    });
+
+    expect(task.skipReasons, {'b': 'Not needed at all.'});
+  });
+
+  test('the events of a change answer read with what each needs', () {
+    final events = TrackerStageEvent.listOf({
+      'events': [
+        {
+          'id': '1-2',
+          'number': 1,
+          'session': 'claude a1',
+          'text': '[event 1-2] Saqlume: go on.',
+        },
+        // One the window cannot print: no holder, or no text.
+        {'id': '1-3', 'number': 1, 'text': '[event 1-3] Saqlume: lost.'},
+        {'id': '1-4', 'number': 1, 'session': 'claude a1'},
+      ],
+    });
+
+    expect(events, hasLength(1));
+    expect(events.single.id, '1-2');
+    expect(events.single.number, 1);
+    expect(events.single.session, 'claude a1');
+    expect(events.single.text, '[event 1-2] Saqlume: go on.');
+    expect(TrackerStageEvent.listOf({}), isEmpty);
+  });
+
+  test('archive row reads kind, tags, cycle and stage fields', () {
+    final row = TrackerArchiveRow.fromJson({
+      'number': 6,
+      'kind': 'task',
+      'status': 'done',
+      'title': 'Pay',
+      'path': '6-pay',
+      'commit': 'abc1234',
+      'type': 'bug',
+      'tags': ['ui', 'pay'],
+      'cycle': [
+        {'id': 'plan', 'name': 'Plan', 'gate': true},
+        {'id': 'requirements', 'name': 'Requirements', 'optional': true},
+        {'id': 'build', 'name': 'Build'},
+      ],
+      'stage': 'build',
+      'entered': ['plan', 'build'],
+      'skipped': ['requirements'],
+    });
+
+    expect(row.type, TrackerTaskType.bug);
+    expect(row.tags, ['ui', 'pay']);
+    expect(
+      [
+        for (final stage in row.cycle!)
+          (stage.id, stage.name, stage.gate, stage.optional),
+      ],
+      [
+        ('plan', 'Plan', true, false),
+        ('requirements', 'Requirements', false, true),
+        ('build', 'Build', false, false),
+      ],
+    );
+    expect(row.stage, 'build');
+    expect(row.entered, ['plan', 'build']);
+    expect(row.skipped, ['requirements']);
+    // The item a view shows of it keeps them.
+    final item = row.toItem();
+    expect(item.type, TrackerTaskType.bug);
+    expect(item.tags, ['ui', 'pay']);
+    expect(item.stage, 'build');
+    expect(item.entered, ['plan', 'build']);
+    expect(item.skipped, ['requirements']);
+  });
+
+  test('an old archive row has no cycle', () {
+    final old = TrackerArchiveRow.fromJson({
+      'number': 7,
+      'kind': 'task',
+      'status': 'done',
+      'title': 'Old',
+      'path': '7-old',
+      'commit': 'abc1234',
+    });
+    expect(old.cycle, isNull);
+    expect(old.type, isNull);
+    expect(old.tags, isEmpty);
+    expect(old.stage, isNull);
+    expect(old.entered, isEmpty);
+    expect(old.skipped, isEmpty);
+    // A snapshot the helper could not read: a cycle, empty.
+    final unread = TrackerArchiveRow.fromJson({
+      'number': 8,
+      'kind': 'task',
+      'path': '8-lost',
+      'commit': 'abc1234',
+      'cycle': <Object?>[],
+    });
+    expect(unread.cycle, isEmpty);
+  });
+
+  test(
+    'an archive row of a release reads as one, with the release of a task',
+    () {
+      final release = TrackerArchiveRow.fromJson({
+        'number': 5,
+        'kind': 'release',
+        'status': 'closed',
+        'title': 'Hotfix',
+        'epic': null,
+        'release': null,
+        'path': '5-hotfix',
+        'created': '2026-12-01 10:00',
+        'closed': '2026-12-02 10:00',
+        'commit': 'abc1234',
+      });
+      final task = TrackerArchiveRow.fromJson({
+        'number': 6,
+        'kind': 'task',
+        'status': 'done',
+        'title': 'Pay',
+        'epic': null,
+        'release': 5,
+        'path': '6-pay',
+        'commit': 'abc1234',
+      });
+      final old = TrackerArchiveRow.fromJson({
+        'number': 7,
+        'kind': 'task',
+        'status': 'done',
+        'title': 'Old',
+        'path': '7-old',
+        'commit': 'abc1234',
+      });
+
+      expect(release.isRelease, isTrue);
+      expect(release.isEpic, isFalse);
+      expect(release.status, isNull);
+      expect(release.toItem().isRelease, isTrue);
+      expect(task.isRelease, isFalse);
+      expect(task.status, TrackerStatus.done);
+      expect(task.release, 5);
+      expect(task.toItem().release, 5);
+      expect(old.release, isNull);
+    },
+  );
+
+  test('the workflow gives the release cycle and the releases mode', () {
+    final workflow = TrackerWorkflowRef.fromJson({
+      'origin': 'standard',
+      'cycles': {
+        'task': [
+          {'id': 'build', 'name': 'Build'},
+        ],
+        'epic': [
+          {'id': 'plan', 'name': 'Plan'},
+        ],
+        'release': [
+          {'id': 'compose', 'name': 'Compose', 'gate': true},
+          {'id': 'ship', 'name': 'Ship'},
+        ],
+      },
+      'releases': true,
+    });
+    final release = TrackerItem.fromJson(
+      _row(5, more: {'is_release': true, 'marked': true}),
+    );
+    final task = TrackerItem.fromJson(_row(6, more: {'marked': true}));
+    final off = TrackerWorkflowRef.fromJson({'origin': 'standard'});
+
+    expect(workflow.releasesOn, isTrue);
+    expect(workflow.cycle(TrackerCycleKind.release).map((s) => s.id), [
+      'compose',
+      'ship',
+    ]);
+    expect(workflow.cycleOf(release)?.map((s) => s.id), ['compose', 'ship']);
+    expect(workflow.cycleOf(task)?.single.id, 'build');
+    expect(TrackerWorkflowRef.kindOf(release), TrackerCycleKind.release);
+    expect(off.releasesOn, isFalse);
+    expect(off.releaseCycle, isEmpty);
+  });
+
+  test('the open releases come with the next first, then by number', () {
+    final list = TrackerList.fromJson({
+      'project': '/Users/owner/dev/app',
+      'exists': true,
+      'revision': 1,
+      'items': [
+        _row(9, more: {'is_release': true, 'status': null}),
+        _row(4, more: {'is_release': true, 'status': null}),
+        _row(7, more: {'is_release': true, 'status': null, 'next': true}),
+        _row(
+          3,
+          more: {
+            'is_release': true,
+            'status': null,
+            'closed': '2026-12-02 10:00',
+          },
+        ),
+        _row(11, more: {'release': 4, 'status': 'working'}),
+        _row(12, more: {'release': 4, 'status': 'dropped'}),
+        _row(10, more: {'release': 4, 'status': 'review'}),
+        _row(13, more: {'release': 9}),
+        _row(14),
+      ],
+      'aliases': <String, Object?>{},
+      'notes': null,
+      // Done tasks are archived: the summary counts them per release.
+      'archive': {
+        'version': 'v1',
+        'writable': true,
+        'epics': <String, Object?>{},
+        'releases': {'4': 3, 'x': 1},
+      },
+    });
+    final old = TrackerList.fromJson({
+      'project': '/Users/owner/dev/app',
+      'items': <Object?>[],
+      'archive': {'version': 'v1', 'epics': <String, Object?>{}},
+    });
+
+    expect(list.releases().map((r) => r.number), [7, 4, 9]);
+    expect(list.tasksOfRelease(4).map((t) => t.number), [11, 12, 10]);
+    expect(list.releaseCount(4), (done: 3, total: 5));
+    expect(old.releaseCount(4), (done: 0, total: 0));
+    expect(list.releaseCount(7), (done: 0, total: 0));
+    expect(list.tasksOf(null).map((t) => t.number), [11, 12, 10, 13, 14]);
+    expect(list.openCount(), 4);
+  });
+
+  group('the task type and the deferred status (task 76)', () {
+    test('the type reads the three kinds, none for an unknown one', () {
+      expect(TrackerTaskType.fromWire('feature'), TrackerTaskType.feature);
+      expect(TrackerTaskType.fromWire('bug'), TrackerTaskType.bug);
+      expect(TrackerTaskType.fromWire('debt'), TrackerTaskType.debt);
+      expect(TrackerTaskType.fromWire('idea'), isNull);
+      expect(TrackerTaskType.fromWire(null), isNull);
+      expect(TrackerStatus.fromWire('deferred'), TrackerStatus.deferred);
+
+      final list = TrackerList.fromJson({
+        'project': '/Users/owner/dev/app',
+        'items': [
+          _row(1, more: {'type': 'bug'}),
+          _row(2, more: {'type': 'idea'}),
+          _row(3),
+        ],
+      });
+      expect(list.items.map((item) => item.type), [
+        TrackerTaskType.bug,
+        null,
+        null,
+      ]);
+    });
+
+    test('an epic counts no deferred task, a release counts it in its total, '
+        'and the open count leaves it out', () {
+      final list = TrackerList.fromJson({
+        'project': '/Users/owner/dev/app',
+        'items': [
+          _row(1, more: {'is_epic': true, 'status': null}),
+          _row(2, more: {'epic': 1, 'status': 'done'}),
+          _row(3, more: {'epic': 1, 'status': 'deferred'}),
+          _row(4, more: {'epic': 1, 'status': 'open'}),
+          _row(5, more: {'is_release': true, 'status': null}),
+          _row(6, more: {'release': 5, 'status': 'deferred'}),
+          _row(7, more: {'release': 5, 'status': 'done'}),
+          _row(8, more: {'status': 'deferred'}),
+        ],
+      });
+
+      expect(list.epicCount(1), (done: 1, total: 2));
+      expect(list.releaseCount(5), (done: 1, total: 2));
+      expect(list.openCount(), 1);
+      expect(list.deferredCount(), 3);
+      expect(list.deferredTasks().map((t) => t.number), [8, 6, 3]);
+    });
+
+    test('the wire of a type and a deferred new task', () {
+      expect(
+        const TrackerSetType(number: 4, type: TrackerTaskType.debt).toJson(),
+        {'kind': 'set_type', 'number': 4, 'type': 'debt'},
+      );
+      expect(
+        const TrackerAddTask(
+          title: 'Fix',
+          type: TrackerTaskType.bug,
+          deferred: true,
+        ).toJson(),
+        {'kind': 'add_task', 'title': 'Fix', 'type': 'bug', 'deferred': true},
+      );
+      expect(const TrackerAddTask(title: 'Fix').toJson(), {
+        'kind': 'add_task',
+        'title': 'Fix',
+      });
+    });
+  });
+}

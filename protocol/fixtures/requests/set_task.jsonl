@@ -1,0 +1,6 @@
+{"protocol_version":1,"request_id":"req-74","type":"set_task","payload":{"task":14,"status":"review"}}
+{"protocol_version":1,"request_id":"req-76","type":"set_task","payload":{"epic":3,"status":"open"}}
+{"protocol_version":1,"request_id":"req-77","type":"set_task","payload":{"task":14,"status":"done","quote":"#14 принимаю"}}
+{"protocol_version":1,"request_id":"req-102","type":"set_task","payload":{"release":5,"status":"review"}}
+{"protocol_version":1,"request_id":"req-140","type":"set_task","payload":{"task":11,"status":"waiting","waits":[10]}}
+{"protocol_version":1,"request_id":"req-141","type":"set_task","payload":{"task":11,"status":"waiting","waits":[10,12],"quote":"пусть ждёт #10"}}

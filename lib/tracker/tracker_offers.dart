@@ -1,0 +1,564 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../app/app_dialog.dart';
+import '../core/ipc/helper_client.dart';
+import '../l10n/app_localizations.dart';
+import 'tracker_book.dart';
+import 'tracker_model.dart';
+import 'tracker_row_parts.dart' show trackerTasksIn;
+
+// The offers sessions make the owner (task 167): a finding beyond the task a
+// session holds, which the owner decides with a press — a task for later, a
+// fix in this task, or a drop. Until each offer of an item is decided, the
+// item does not close: the window asks for the decisions first, and the
+// helper refuses a close that comes without them (`tracker_offers_open`).
+
+/// An offer as its entry in the feed says it: a note whose first line is
+/// `offer <N> by <session>: <title>`, then `into: <path>` when it is for
+/// another project, a blank line and its [text].
+final class TrackerOffer {
+  const TrackerOffer({
+    required this.number,
+    required this.by,
+    required this.title,
+    required this.text,
+    this.project,
+  });
+
+  /// Its number among the item's offers, counted from 1.
+  final int number;
+
+  /// The session that made it.
+  final String by;
+  final String title;
+  final String text;
+
+  /// The whole path of the project it is for, when another; none for the
+  /// item's own.
+  final String? project;
+}
+
+/// The session's name runs to the first «: », as the helper reads it.
+final _offerHead = RegExp(r'^offer ([0-9]+) by ((?:(?!: ).)+): (.+)$');
+
+/// The offer note [text] makes; none for any other entry's words.
+TrackerOffer? trackerOfferOf(String text) {
+  final lines = text.replaceAll('\r', '').split('\n');
+  final head = _offerHead.firstMatch(lines.first.trimRight());
+  final number = int.tryParse(head?[1] ?? '');
+  if (head == null || number == null) return null;
+  var at = 1;
+  String? project;
+  if (at < lines.length && lines[at].startsWith('into: ')) {
+    final path = lines[at].substring('into: '.length).trim();
+    if (path.isNotEmpty) project = path;
+    at++;
+  }
+  return TrackerOffer(
+    number: number,
+    by: head[2]!,
+    title: head[3]!.trim(),
+    text: lines.skip(at).join('\n').trim(),
+    project: project,
+  );
+}
+
+/// The owner's decision on an offer as its note says it:
+/// `offer <N> decided by the owner: <decision>`, the decision `task #<M>`,
+/// `task #<M> in <path>`, `fix it here` or `dropped`.
+typedef TrackerOfferDecided = ({
+  int offer,
+  TrackerOfferDecision decision,
+  int? task,
+  String? project,
+});
+
+final _offerDecided = RegExp(
+  r'^offer ([0-9]+) decided by the owner: '
+  r'(?:task #([0-9]+)(?: in (/.+))?|(fix it here)|(dropped))$',
+);
+
+/// The decision note [text] makes; none for any other entry's words.
+TrackerOfferDecided? trackerOfferDecidedOf(String text) {
+  final match = _offerDecided.firstMatch(text.trim());
+  final offer = int.tryParse(match?[1] ?? '');
+  if (match == null || offer == null) return null;
+  if (match[2] case final task?) {
+    return (
+      offer: offer,
+      decision: TrackerOfferDecision.task,
+      task: int.tryParse(task),
+      project: match[3],
+    );
+  }
+  return (
+    offer: offer,
+    decision: match[4] != null
+        ? TrackerOfferDecision.fix
+        : TrackerOfferDecision.drop,
+    task: null,
+    project: null,
+  );
+}
+
+/// The first note of a task made of an offer:
+/// `added from offer <N> of #<M> by the owner`, and of an offer of another
+/// project's task `added from offer <N> of #<M> in <path> by the owner`.
+final _addedFromOffer = RegExp(
+  r'^added from offer ([0-9]+) of #([0-9]+)(?: in (/.+))? by the owner$',
+);
+
+/// The offer and the item a task was made of, and the whole path of the
+/// item's project when another, as its first note says it; none for any
+/// other note.
+({int offer, int task, String? project})? trackerAddedFromOfferOf(String text) {
+  final match = _addedFromOffer.firstMatch(text.trim());
+  final offer = int.tryParse(match?[1] ?? '');
+  final task = int.tryParse(match?[2] ?? '');
+  return offer == null || task == null
+      ? null
+      : (offer: offer, task: task, project: match?[3]);
+}
+
+/// The note the helper leaves a task it made of an offer in another
+/// project when the decision then could not be written there:
+/// `offer <N> of #<M> in <path> was not decided: <reason>` (task 167, P3-2
+/// of the review).
+final _offerNotDecided = RegExp(
+  r'^offer ([0-9]+) of #([0-9]+) in (/.+?) was not decided: (.+)$',
+  dotAll: true,
+);
+
+/// The offer, the item, the whole path of its project and the reason of a
+/// decision that was not written, as that note says it; none for any other
+/// note.
+({int offer, int task, String project, String reason})?
+trackerOfferNotDecidedOf(String text) {
+  final match = _offerNotDecided.firstMatch(text.trim());
+  final offer = int.tryParse(match?[1] ?? '');
+  final task = int.tryParse(match?[2] ?? '');
+  if (match == null || offer == null || task == null) return null;
+  return (offer: offer, task: task, project: match[3]!, reason: match[4]!);
+}
+
+/// An offer of an item's feed with where it stands: [TrackerItem.offers]
+/// says it, and an item from a helper that says none stands as its feed has
+/// it, decided once a decision note names it. [decided] is that note.
+typedef TrackerFeedOffer = ({
+  TrackerOffer offer,
+  TrackerOfferState state,
+  TrackerOfferDecided? decided,
+});
+
+/// The owner's decisions on the offers of [task]'s feed, by offer, as its
+/// decision notes say them.
+Map<int, TrackerOfferDecided> trackerOfferDecisionsOf(TrackerTask task) {
+  final decisions = <int, TrackerOfferDecided>{};
+  for (final entry in task.entries) {
+    if (entry.author != 'note') continue;
+    final decided = trackerOfferDecidedOf(entry.text);
+    if (decided != null) decisions[decided.offer] = decided;
+  }
+  return decisions;
+}
+
+/// The offers of [task]'s feed, in their order, and where each stands.
+List<TrackerFeedOffer> trackerOffersOf(TrackerTask task) {
+  final decisions = trackerOfferDecisionsOf(task);
+  return [
+    for (final entry in task.entries)
+      if (entry.author == 'note')
+        if (trackerOfferOf(entry.text) case final offer?)
+          (
+            offer: offer,
+            state: trackerOfferStateOf(task.item, offer.number, decisions),
+            decided: decisions[offer.number],
+          ),
+  ];
+}
+
+/// Where offer [number] of [item] stands: as [TrackerItem.offers] says it;
+/// with none said, as the feed's [decisions] have it.
+TrackerOfferState trackerOfferStateOf(
+  TrackerItem item,
+  int number,
+  Map<int, TrackerOfferDecided> decisions,
+) =>
+    item.offerState(number) ??
+    switch (decisions[number]?.decision) {
+      TrackerOfferDecision.task => TrackerOfferState.task,
+      TrackerOfferDecision.fix => TrackerOfferState.fix,
+      TrackerOfferDecision.drop => TrackerOfferState.drop,
+      null => TrackerOfferState.open,
+    };
+
+/// The items of [list] whose open offers [change] has to wait for, as the
+/// helper refuses it otherwise (`tracker_offers_open`): the task closed as
+/// done or dropped, or accepted on the last stage of its cycle, and an epic
+/// closed with its tasks on review, which close with it. Empty for any
+/// other change, and when none of them has an open offer.
+List<TrackerItem> trackerOffersHolding(TrackerList list, TrackerChange change) {
+  TrackerItem? numbered(int number) => list.items
+      .where((item) => item.number == number && !item.isRelease)
+      .firstOrNull;
+  final List<TrackerItem> closing;
+  switch (change) {
+    case TrackerSetStatus(
+      :final number,
+      status: TrackerStatus.done || TrackerStatus.dropped,
+    ):
+      final item = numbered(number);
+      if (item == null) return const [];
+      closing = item.isEpic
+          ? [
+              item,
+              for (final task in trackerTasksIn(list, item))
+                if (task.status == TrackerStatus.review) task,
+            ]
+          : [item];
+    case TrackerAcceptStage(:final number, :final stage):
+      final item = numbered(number);
+      if (item == null || item.isEpic) return const [];
+      final cycle = list.workflow?.cycleOf(item);
+      if (cycle == null || cycle.isEmpty || cycle.last.id != stage) {
+        return const [];
+      }
+      closing = [item];
+    default:
+      return const [];
+  }
+  return [
+    for (final item in closing)
+      if (item.openOffers.isNotEmpty) item,
+  ];
+}
+
+/// The words a refusal of the tracker is said by: the helper's own, but for
+/// a close refused for its open offers, which the window says in [words]
+/// (task 167).
+String trackerRefusalSaid(AppLocalizations? words, Object error) =>
+    switch (error) {
+      HelperProtocolException(code: 'tracker_offers_open') when words != null =>
+        words.trackerOffersOpenRefused,
+      HelperProtocolException(:final message) => message,
+      _ => '$error',
+    };
+
+/// One open offer the dialog asks of: the item's number, the offer's and
+/// its title, none when the feed did not read.
+typedef TrackerOpenOffer = ({int item, int offer, String? title});
+
+/// What came of the open offers' dialog before a close
+/// ([trackerDecideOffersFirst]).
+enum TrackerOffersFirst {
+  /// Each offer decided, none to be fixed here, or none open: the close
+  /// goes.
+  close,
+
+  /// The owner chose «Fix it here» for one: the close does not go, and the
+  /// task stays for its holder to fix it (codex's review of task 167,
+  /// finding P2-2).
+  fixing,
+
+  /// The owner left the dialog with no fix chosen: nothing goes.
+  left,
+}
+
+/// Before [change] goes to [project]'s tracker in [book]: when it closes an
+/// item with offers open ([trackerOffersHolding]), lists them in a dialog,
+/// each with the owner's decisions — no «Fix it here» for a task dropped —
+/// and answers [TrackerOffersFirst.close] once each is decided,
+/// [TrackerOffersFirst.fixing] once a fix went, however the dialog ended,
+/// and [TrackerOffersFirst.left] when the owner leaves without one. Close at
+/// once for a change no open offer holds. A task «A task for later» made is
+/// opened with [openMade] once the dialog is gone, its project named when it is
+/// another one than [project]'s, as a press under the offer in the feed
+/// opens it (codex review of task 167, round 2, P2-6).
+Future<TrackerOffersFirst> trackerDecideOffersFirst(
+  BuildContext context, {
+  required TrackerBook book,
+  required String project,
+  required TrackerChange change,
+  void Function(int task, String? project)? openMade,
+}) async {
+  final list = book.list(project);
+  if (list == null) return TrackerOffersFirst.close;
+  final holding = trackerOffersHolding(list, change);
+  if (holding.isEmpty) return TrackerOffersFirst.close;
+  return _decideOffersOf(
+    context,
+    book: book,
+    project: project,
+    holding: holding,
+    dropping:
+        change is TrackerSetStatus && change.status == TrackerStatus.dropped,
+    closing: true,
+    openMade: openMade,
+  );
+}
+
+/// The open offers of [item] in [project]'s tracker in [book], decided in
+/// the dialog of a close with no close after it: its offers pill pressed
+/// where its feed has no note of one to go to (codex review of task 167,
+/// round 3, P3-2). A task made is opened with [openMade].
+Future<void> trackerDecideOffersOf(
+  BuildContext context, {
+  required TrackerBook book,
+  required String project,
+  required TrackerItem item,
+  void Function(int task, String? project)? openMade,
+}) async {
+  if (item.openOffers.isEmpty) return;
+  await _decideOffersOf(
+    context,
+    book: book,
+    project: project,
+    holding: [item],
+    dropping: false,
+    closing: false,
+    openMade: openMade,
+  );
+}
+
+Future<TrackerOffersFirst> _decideOffersOf(
+  BuildContext context, {
+  required TrackerBook book,
+  required String project,
+  required List<TrackerItem> holding,
+  required bool dropping,
+  required bool closing,
+  void Function(int task, String? project)? openMade,
+}) async {
+  final words = AppLocalizations.of(context);
+  final open = <TrackerOpenOffer>[];
+  for (final item in holding) {
+    // Their titles are in the item's feed; one that does not read says the
+    // offers by their numbers.
+    final titles = <int, String>{};
+    try {
+      final task = await book.task(project, item.number);
+      for (final offer in trackerOffersOf(task)) {
+        titles[offer.offer.number] = offer.offer.title;
+      }
+    } on Object {
+      // The numbers alone.
+    }
+    for (final offer in item.openOffers) {
+      open.add((item: item.number, offer: offer, title: titles[offer]));
+    }
+  }
+  if (!context.mounted) return TrackerOffersFirst.left;
+  // A fix that went keeps the task, whether the owner then decides the
+  // rest or leaves.
+  var fixing = false;
+  final made = <({int task, String? project})>[];
+  final decided = await showDialog<bool>(
+    context: context,
+    builder: (context) => _OffersDialog(
+      offers: open,
+      dropping: dropping,
+      closing: closing,
+      decide: (offer, decision) async {
+        try {
+          final answer = await book.decideOffer(
+            project,
+            TrackerDecideOffer(
+              number: offer.item,
+              offer: offer.offer,
+              decision: decision,
+            ),
+            words: words,
+          );
+          if (answer case (task: final task?, :final project)) {
+            made.add((task: task, project: project));
+          }
+        } on Object catch (error) {
+          return trackerRefusalSaid(words, error);
+        }
+        if (decision == TrackerOfferDecision.fix) fixing = true;
+        return null;
+      },
+    ),
+  );
+  if (openMade != null) {
+    for (final task in made) {
+      openMade(task.task, task.project);
+    }
+  }
+  if (fixing) return TrackerOffersFirst.fixing;
+  return decided == true ? TrackerOffersFirst.close : TrackerOffersFirst.left;
+}
+
+class _OffersDialog extends StatefulWidget {
+  const _OffersDialog({
+    required this.offers,
+    required this.dropping,
+    required this.closing,
+    required this.decide,
+  });
+
+  final List<TrackerOpenOffer> offers;
+  final bool dropping;
+
+  /// Asked before a close, which goes once each is decided; else the
+  /// offers alone, their notes gone from the feed.
+  final bool closing;
+
+  /// Sends the decision; answers the refusal, or null once it went.
+  final Future<String?> Function(
+    TrackerOpenOffer offer,
+    TrackerOfferDecision decision,
+  )
+  decide;
+
+  @override
+  State<_OffersDialog> createState() => _OffersDialogState();
+}
+
+class _OffersDialogState extends State<_OffersDialog> {
+  /// The decisions that went, and the one on its way, by offer.
+  final _decided = <TrackerOpenOffer, TrackerOfferDecision>{};
+  TrackerOpenOffer? _sending;
+  String? _refused;
+
+  Future<void> _decide(
+    TrackerOpenOffer offer,
+    TrackerOfferDecision decision,
+  ) async {
+    if (_sending != null) return;
+    // Shown decided at once; a refusal takes it back.
+    setState(() {
+      _sending = offer;
+      _decided[offer] = decision;
+      _refused = null;
+    });
+    final refused = await widget.decide(offer, decision);
+    if (!mounted) return;
+    setState(() {
+      _sending = null;
+      if (refused != null) {
+        _decided.remove(offer);
+        _refused = refused;
+      }
+    });
+    if (refused == null && _decided.length == widget.offers.length) {
+      Navigator.of(context).pop(true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final words = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final refused = _refused;
+    final several = widget.offers.map((offer) => offer.item).toSet().length > 1;
+    return AppDialog(
+      key: const ValueKey('tracker-offers-dialog'),
+      title: widget.closing
+          ? words.trackerOffersFirstTitle
+          : words.trackerOffersTitle,
+      actions: [
+        TextButton(
+          autofocus: true,
+          onPressed: () => Navigator.of(context).pop(false),
+          child: Text(words.stopCancel),
+        ),
+      ],
+      children: [
+        Text(
+          widget.closing
+              ? words.trackerOffersFirstBody
+              : words.trackerOffersNoNoteBody,
+        ),
+        for (final offer in widget.offers) ...[
+          const SizedBox(height: 10),
+          Text(
+            [
+              if (several) '#${offer.item}',
+              words.trackerOfferNumber(offer.offer),
+              ?offer.title,
+            ].join(' · '),
+            style: theme.textTheme.bodyMedium,
+          ),
+          const SizedBox(height: 4),
+          switch (_decided[offer]) {
+            final decision? => Text(
+              trackerOfferDecisionWords(words, decision),
+              key: ValueKey(
+                'tracker-offer-dialog-${offer.item}-${offer.offer}-decided',
+              ),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            null => Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              children: [
+                for (final decision in TrackerOfferDecision.values)
+                  if (!widget.dropping || decision != TrackerOfferDecision.fix)
+                    _button(
+                      theme,
+                      ValueKey(
+                        'tracker-offer-dialog-${offer.item}-${offer.offer}-'
+                        '${decision.name}',
+                      ),
+                      trackerOfferPressWords(words, decision),
+                      _sending == null ? () => _decide(offer, decision) : null,
+                    ),
+              ],
+            ),
+          },
+        ],
+        if (refused != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            refused,
+            key: const ValueKey('tracker-offers-refused'),
+            style: TextStyle(color: theme.colorScheme.error),
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// A small outlined button, as the card's stage buttons are.
+  static Widget _button(
+    ThemeData theme,
+    Key key,
+    String label,
+    VoidCallback? onPressed,
+  ) => TextButton(
+    key: key,
+    style: TextButton.styleFrom(
+      minimumSize: Size.zero,
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.compact,
+      side: BorderSide(color: theme.colorScheme.outlineVariant),
+    ),
+    onPressed: onPressed,
+    child: Text(label, style: theme.textTheme.bodySmall),
+  );
+}
+
+/// The words of the owner's press [decision] on an open offer: «Make a
+/// task», «Fix it here», «Drop».
+String trackerOfferPressWords(
+  AppLocalizations words,
+  TrackerOfferDecision decision,
+) => switch (decision) {
+  TrackerOfferDecision.task => words.trackerOfferMakeTask,
+  TrackerOfferDecision.fix => words.trackerOfferFixHere,
+  TrackerOfferDecision.drop => words.trackerOfferDrop,
+};
+
+/// What [decision] says once it is made, with no task's number.
+String trackerOfferDecisionWords(
+  AppLocalizations words,
+  TrackerOfferDecision decision,
+) => switch (decision) {
+  TrackerOfferDecision.task => words.trackerOfferDecidedTaskMade,
+  TrackerOfferDecision.fix => words.trackerOfferDecidedFix,
+  TrackerOfferDecision.drop => words.trackerOfferDecidedDrop,
+};

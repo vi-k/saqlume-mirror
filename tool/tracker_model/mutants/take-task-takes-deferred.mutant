@@ -1,0 +1,5 @@
+# take_task takes a deferred task: a session holds what the owner put off. Task 76.
+in: TakeTask
+property: DeferredHeldByNobody
+-        THEN /\ status[i] \notin {"done", "dropped", "deferred"}
++        THEN /\ status[i] \notin {"done", "dropped"}

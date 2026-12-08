@@ -1,0 +1,7 @@
+# The desk refuses to pass over a gate the owner's words name, on the step that leaves a
+# gate on those words: «принимаю, проектирование пропускай» would hold at design again, and
+# the owner would say it twice. Task 127.
+in: StageOK
+property: RightCallsGoThrough
+-                    /\ j \in Gates \ OnEntry => ModeOf(i) # "interactive" \/ j \in named[i]
++                    /\ j \in Gates \ OnEntry => ModeOf(i) # "interactive"

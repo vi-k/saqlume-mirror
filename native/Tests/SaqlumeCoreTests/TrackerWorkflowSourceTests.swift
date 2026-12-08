@@ -1,0 +1,485 @@
+import Foundation
+import XCTest
+
+@testable import SaqlumeCore
+
+final class TrackerWorkflowSourceTests: XCTestCase {
+    private var root: URL!
+    private var project: URL!
+    private var userFile: URL!
+    private let fm = FileManager.default
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        root = URL(fileURLWithPath: "/private/tmp", isDirectory: true)
+            .appendingPathComponent("wf-" + String(UUID().uuidString.prefix(8).lowercased()))
+        project = root.appendingPathComponent("project", isDirectory: true)
+        userFile = root.appendingPathComponent("Saqlume", isDirectory: true)
+            .appendingPathComponent("workflow.md")
+        try fm.createDirectory(at: project, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? fm.removeItem(at: root)
+        try super.tearDownWithError()
+    }
+
+    private var projectFile: URL {
+        project.appendingPathComponent(".tracker").appendingPathComponent("workflow.md")
+    }
+
+    /// The mark of a copy of the standard as it stands.
+    private static let currentMark =
+        "<!-- saqlume-workflow: \(TrackerWorkflowStandard.version) -->"
+
+    /// A valid workflow whose one task stage is called `name`.
+    private func workflow(
+        _ name: String, version: String? = TrackerWorkflowSourceTests.currentMark
+    ) -> String {
+        (version.map { $0 + "\n" } ?? "") + "# Task\n\n## \(name) {id: only, gate}\nDo it.\n"
+    }
+
+    /// A workflow whose last task stage is not a gate: broken at line 4.
+    private let brokenAtFour = "<!-- saqlume-workflow: 1 -->\n# Task\n\n## Build {id: build}\nDo it.\n"
+
+    /// A workflow without a task cycle: broken at line 1.
+    private let brokenAtOne = "<!-- saqlume-workflow: 1 -->\n# Epic\n\n## Work {id: work}\n"
+
+    private func put(_ text: String, at url: URL) throws {
+        try fm.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: url)
+    }
+
+    private func standard(_ language: AppLanguage.Resolved) throws -> TrackerWorkflow {
+        try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+    }
+
+    private func onlyTaskStageName(_ choice: TrackerWorkflowChoice) -> String? {
+        choice.workflow.cycles[.task]?.stages.first?.name
+    }
+
+    // MARK: - The standard
+
+    func testTheStandardParsesInBothLanguagesWithTheSameIds() throws {
+        let en = try standard(.en)
+        let ru = try standard(.ru)
+        for workflow in [en, ru] {
+            XCTAssertEqual(workflow.version, TrackerWorkflowStandard.version)
+            XCTAssertEqual(workflow.warnings, [])
+            XCTAssertEqual(workflow.releases, .accumulate)
+            XCTAssertTrue(workflow.firstThing.contains("AGENTS.md"))
+            XCTAssertTrue(workflow.firstThing.contains("CLAUDE.md"))
+            for cycle in workflow.cycles.values {
+                for stage in cycle.stages {
+                    XCTAssertFalse(stage.text.isEmpty, "stage \(stage.id) has no text")
+                }
+                for (event, text) in cycle.events {
+                    XCTAssertFalse(text.isEmpty, "event \(event) has no text")
+                }
+            }
+        }
+
+        let task = try XCTUnwrap(en.cycles[.task])
+        XCTAssertEqual(
+            task.stages.map(\.id),
+            ["requirements", "design", "plan", "build", "trial", "review", "verify", "acceptance"])
+        XCTAssertEqual(
+            task.stages.filter(\.gate).map(\.id), ["requirements", "design", "trial", "acceptance"])
+        XCTAssertEqual(task.stages.filter(\.gateOnEntry).map(\.id), ["trial"])
+        XCTAssertEqual(task.stages.filter(\.optional).map(\.id), ["requirements", "design", "plan", "trial"])
+        XCTAssertEqual(Set(task.events.keys), [.returned, .done, .dropped])
+        let epic = try XCTUnwrap(en.cycles[.epic])
+        XCTAssertEqual(epic.stages.map(\.id), ["plan", "work", "summary"])
+        XCTAssertEqual(epic.stages.filter(\.gate).map(\.id), ["plan", "summary"])
+        XCTAssertEqual(epic.stages.filter(\.optional).map(\.id), [])
+        XCTAssertEqual(Set(epic.events.keys), [.done])
+        let release = try XCTUnwrap(en.cycles[.release])
+        XCTAssertEqual(
+            release.stages.map(\.id), ["changes", "version", "verify", "build", "trial", "acceptance", "publish"])
+        XCTAssertEqual(release.stages.filter(\.gate).map(\.id), ["acceptance"])
+        XCTAssertEqual(release.stages.filter(\.optional).map(\.id), ["trial"])
+
+        // Both languages: the same keys, marks and events, their own names.
+        for kind in [TrackerCycleKind.task, .epic, .release] {
+            let english = try XCTUnwrap(en.cycles[kind])
+            let russian = try XCTUnwrap(ru.cycles[kind])
+            XCTAssertEqual(russian.stages.map(\.id), english.stages.map(\.id), "\(kind)")
+            XCTAssertEqual(russian.stages.map(\.gate), english.stages.map(\.gate), "\(kind)")
+            XCTAssertEqual(
+                russian.stages.map(\.optional), english.stages.map(\.optional), "\(kind)")
+            XCTAssertEqual(Set(russian.events.keys), Set(english.events.keys), "\(kind)")
+            XCTAssertNotEqual(russian.stages.map(\.name), english.stages.map(\.name), "\(kind)")
+        }
+        XCTAssertEqual(task.stages.first?.name, "Requirements")
+        XCTAssertEqual(ru.cycles[.task]?.stages.first?.name, "Требования")
+
+        for language in AppLanguage.Resolved.allCases {
+            let text = TrackerWorkflowStandard.text(language)
+            XCTAssertTrue(
+                text.hasPrefix("<!-- saqlume-workflow: \(TrackerWorkflowStandard.version) -->\n"))
+            XCTAssertTrue(text.contains("put_file"), "\(language) names put_file")
+        }
+    }
+
+    func testTheStandardNamesNothingOfSaqlume() {
+        for language in AppLanguage.Resolved.allCases {
+            let text = TrackerWorkflowStandard.text(language)
+            for name in ["show.sh", "check.sh", "docs/records", "handoff", ".git/wip", "scripts/"] {
+                XCTAssertFalse(text.contains(name), "\(language) names \(name)")
+            }
+        }
+    }
+
+    // MARK: - Which one applies
+
+    func testTheProjectFileWinsThenTheUserFileThenTheStandard() throws {
+        try put(workflow("Project"), at: projectFile)
+        try put(workflow("User"), at: userFile)
+        let source = TrackerWorkflowSource(userFile: userFile)
+
+        let fromProject = source.choose(project: project, language: .en)
+        XCTAssertEqual(fromProject.origin, .project)
+        XCTAssertEqual(onlyTaskStageName(fromProject), "Project")
+        XCTAssertEqual(fromProject.files.map(\.origin), [.project, .user, .standard])
+        XCTAssertEqual(fromProject.files.map(\.exists), [true, true, true])
+        XCTAssertEqual(fromProject.files[0].path, projectFile.path)
+        XCTAssertEqual(fromProject.files[1].path, userFile.path)
+        XCTAssertEqual(
+            fromProject.files[2].path,
+            userFile.deletingLastPathComponent().appendingPathComponent("workflow-standard.md").path)
+        let current = TrackerWorkflowStandard.version
+        XCTAssertEqual(fromProject.files.map(\.version), [current, current, current])
+        XCTAssertEqual(fromProject.files.map(\.problem), [nil, nil, nil])
+        XCTAssertFalse(fromProject.standardIsNewer)
+
+        let withoutProject = source.choose(project: nil, language: .en)
+        XCTAssertEqual(withoutProject.origin, .user)
+        XCTAssertEqual(onlyTaskStageName(withoutProject), "User")
+        XCTAssertEqual(withoutProject.files.map(\.origin), [.user, .standard])
+
+        try fm.removeItem(at: projectFile)
+        let fromUser = source.choose(project: project, language: .en)
+        XCTAssertEqual(fromUser.origin, .user)
+        XCTAssertEqual(onlyTaskStageName(fromUser), "User")
+        XCTAssertEqual(fromUser.files.map(\.exists), [false, true, true])
+        XCTAssertEqual(fromUser.files[0].version, nil)
+
+        try fm.removeItem(at: userFile)
+        let fromStandard = source.choose(project: project, language: .en)
+        XCTAssertEqual(fromStandard.origin, .standard)
+        XCTAssertEqual(fromStandard.workflow, try standard(.en))
+        XCTAssertEqual(fromStandard.files.map(\.exists), [false, false, true])
+        XCTAssertFalse(fromStandard.standardIsNewer)
+    }
+
+    func testABrokenProjectFileFallsBackAndSaysWhy() throws {
+        try put(brokenAtFour, at: projectFile)
+        try put(workflow("User"), at: userFile)
+        let source = TrackerWorkflowSource(userFile: userFile)
+
+        let choice = source.choose(project: project, language: .en)
+        XCTAssertEqual(choice.origin, .user)
+        XCTAssertEqual(onlyTaskStageName(choice), "User")
+        XCTAssertTrue(choice.files[0].exists)
+        XCTAssertEqual(
+            choice.files[0].problem,
+            TrackerWorkflowIssue(
+                line: 4, message: "The last stage of the task cycle must be a gate."))
+        XCTAssertEqual(choice.files[1].problem, nil)
+    }
+
+    func testTwoBrokenFilesBothSayWhy() throws {
+        try put(brokenAtFour, at: projectFile)
+        try put(brokenAtOne, at: userFile)
+        let source = TrackerWorkflowSource(userFile: userFile)
+
+        let choice = source.choose(project: project, language: .ru)
+        XCTAssertEqual(choice.origin, .standard)
+        XCTAssertEqual(choice.workflow, try standard(.ru))
+        XCTAssertEqual(choice.files[0].problem?.line, 4)
+        XCTAssertEqual(
+            choice.files[1].problem,
+            TrackerWorkflowIssue(line: 1, message: "The file has no task cycle."))
+        XCTAssertEqual(choice.files[2].problem, nil)
+        XCTAssertFalse(choice.standardIsNewer)
+    }
+
+    func testAnEditIsSeenOnTheNextChoice() throws {
+        try put(workflow("Before"), at: userFile)
+        let source = TrackerWorkflowSource(userFile: userFile)
+        XCTAssertEqual(onlyTaskStageName(source.choose(project: nil, language: .en)), "Before")
+
+        // Written in place: the same inode, another size and time.
+        let handle = try FileHandle(forWritingTo: userFile)
+        try handle.truncate(atOffset: 0)
+        try handle.write(contentsOf: Data(workflow("Edited in place").utf8))
+        try handle.close()
+        XCTAssertEqual(
+            onlyTaskStageName(source.choose(project: nil, language: .en)), "Edited in place")
+
+        // Replaced by an atomic rename: another inode, the same size.
+        let beside = userFile.deletingLastPathComponent().appendingPathComponent("next.md")
+        try put(workflow("Rename in place"), at: beside)
+        XCTAssertEqual(rename(beside.path, userFile.path), 0)
+        XCTAssertEqual(
+            onlyTaskStageName(source.choose(project: nil, language: .en)), "Rename in place")
+    }
+
+    func testTheLanguageIsAValuePerChoice() throws {
+        let source = TrackerWorkflowSource(userFile: userFile)
+        let english = source.choose(project: project, language: .en)
+        let russian = source.choose(project: project, language: .ru)
+        XCTAssertEqual(english.origin, .standard)
+        XCTAssertEqual(onlyTaskStageName(english), "Requirements")
+        XCTAssertEqual(onlyTaskStageName(russian), "Требования")
+        XCTAssertEqual(onlyTaskStageName(source.choose(project: nil, language: .en)), "Requirements")
+    }
+
+    func testACopyOfAnOlderStandardSaysTheStandardIsNewer() throws {
+        let source = TrackerWorkflowSource(userFile: userFile)
+        XCTAssertFalse(source.choose(project: nil, language: .en).standardIsNewer)
+
+        try put(workflow("Old", version: "<!-- saqlume-workflow: 0 -->"), at: userFile)
+        let old = source.choose(project: nil, language: .en)
+        XCTAssertEqual(old.origin, .user)
+        XCTAssertEqual(old.files[0].version, 0)
+        XCTAssertTrue(old.standardIsNewer)
+
+        try put(workflow("Unmarked", version: nil), at: userFile)
+        let unmarked = source.choose(project: nil, language: .en)
+        XCTAssertEqual(unmarked.origin, .user)
+        XCTAssertEqual(unmarked.files[0].version, nil)
+        XCTAssertTrue(unmarked.standardIsNewer)
+
+        try put(workflow("Current"), at: userFile)
+        XCTAssertFalse(source.choose(project: nil, language: .en).standardIsNewer)
+    }
+
+    func testMaterializedStandardIsOverwritten() throws {
+        let source = TrackerWorkflowSource(userFile: userFile)
+        let expected = userFile.deletingLastPathComponent()
+            .appendingPathComponent("workflow-standard.md")
+
+        let english = try source.materializeStandard(.en)
+        XCTAssertEqual(english.path, expected.path)
+        XCTAssertEqual(try String(contentsOf: english, encoding: .utf8), TrackerWorkflowStandard.text(.en))
+
+        try put("edited by hand", at: english)
+        let russian = try source.materializeStandard(.ru)
+        XCTAssertEqual(russian.path, expected.path)
+        XCTAssertEqual(try String(contentsOf: russian, encoding: .utf8), TrackerWorkflowStandard.text(.ru))
+        XCTAssertFalse(fm.fileExists(atPath: userFile.path))
+    }
+
+    // MARK: - Additions
+
+    private static let extendsMark = TrackerWorkflowDocument.extendsMark
+
+    /// An addition whose one section adds `text` to the task stage `heading`.
+    private func addition(_ heading: String = "Only", _ text: String = "More.") -> String {
+        "\(Self.extendsMark)\n# Task\n\n## \(heading)\n\(text)\n"
+    }
+
+    private func stageText(_ choice: TrackerWorkflowChoice, _ id: String) -> String? {
+        choice.workflow.cycles[.task]?.stages.first { $0.id == id }?.text
+    }
+
+    func testAUserOverlayAppliesOverTheStandard() throws {
+        try put(addition("Review", "Look at the diff twice."), at: userFile)
+        let choice = TrackerWorkflowSource(userFile: userFile).choose(project: nil, language: .en)
+
+        XCTAssertEqual(choice.origin, .user)
+        XCTAssertEqual(choice.base, .standard)
+        XCTAssertNil(choice.outdated)
+        XCTAssertFalse(choice.standardIsNewer)
+        XCTAssertTrue(choice.files[0].extends)
+        XCTAssertNil(choice.files[0].version)
+        XCTAssertNil(choice.files[0].problem)
+        XCTAssertTrue(try XCTUnwrap(stageText(choice, "review")).hasSuffix("Look at the diff twice."))
+    }
+
+    func testAProjectOverlayAppliesOverTheUsersFile() throws {
+        try put(workflow("Only"), at: userFile)
+        try put(addition(), at: projectFile)
+        let choice = TrackerWorkflowSource(userFile: userFile)
+            .choose(project: project, language: .en)
+
+        XCTAssertEqual(choice.origin, .project)
+        XCTAssertEqual(choice.base, .user)
+        XCTAssertNil(choice.outdated)
+        XCTAssertEqual(stageText(choice, "only"), "Do it.\n\nMore.")
+        XCTAssertTrue(choice.files[0].extends)
+        XCTAssertFalse(choice.files[1].extends)
+    }
+
+    func testAProjectOverlayOverAnOldCopyNamesTheCopy() throws {
+        try put(workflow("Only", version: "<!-- saqlume-workflow: 0 -->"), at: userFile)
+        try put(addition(), at: projectFile)
+        let choice = TrackerWorkflowSource(userFile: userFile)
+            .choose(project: project, language: .en)
+
+        XCTAssertEqual(choice.origin, .project)
+        XCTAssertEqual(choice.base, .user)
+        XCTAssertEqual(choice.outdated, .user)
+        XCTAssertTrue(choice.standardIsNewer)
+    }
+
+    func testAProjectOverlayFallsToTheStandardWhenTheUsersFileBreaks() throws {
+        try put(brokenAtFour, at: userFile)
+        try put(addition("Review", "Check it."), at: projectFile)
+        let choice = TrackerWorkflowSource(userFile: userFile)
+            .choose(project: project, language: .en)
+
+        XCTAssertEqual(choice.origin, .project)
+        XCTAssertEqual(choice.base, .standard)
+        XCTAssertNil(choice.outdated)
+        XCTAssertEqual(choice.files[1].problem?.line, 4)
+        XCTAssertTrue(try XCTUnwrap(stageText(choice, "review")).hasSuffix("Check it."))
+    }
+
+    func testAProjectAdditionOverAUserAdditionOverTheStandard() throws {
+        try put(addition("Review {id: review}", "User words."), at: userFile)
+        try put(addition("Review {id: review}", "Project words."), at: projectFile)
+        let choice = TrackerWorkflowSource(userFile: userFile)
+            .choose(project: project, language: .en)
+
+        XCTAssertEqual(choice.origin, .project)
+        XCTAssertEqual(choice.base, .user)
+        XCTAssertNil(choice.outdated)
+        let text = try XCTUnwrap(stageText(choice, "review"))
+        XCTAssertTrue(text.hasSuffix("User words.\n\nProject words."), text)
+    }
+
+    func testAProjectAdditionOverABrokenUserAdditionStandsOnTheStandard() throws {
+        try put("\(Self.extendsMark)\n# Task\n\n## Acceptance {drop}\n", at: userFile)
+        try put(addition("Review {id: review}", "Project words."), at: projectFile)
+        let choice = TrackerWorkflowSource(userFile: userFile)
+            .choose(project: project, language: .en)
+
+        XCTAssertEqual(choice.origin, .project)
+        XCTAssertEqual(choice.base, .standard)
+        XCTAssertNil(choice.outdated)
+        XCTAssertNil(choice.files[0].problem)
+        XCTAssertEqual(choice.files[1].problem?.line, 2)
+        let text = try XCTUnwrap(stageText(choice, "review"))
+        XCTAssertTrue(text.hasSuffix("Project words."), text)
+    }
+
+    func testABaseLosingAStageLeavesTheOverlayWarning() throws {
+        try put(workflow("Only"), at: userFile)
+        try put(addition("Review {id: review}"), at: projectFile)
+        let choice = TrackerWorkflowSource(userFile: userFile)
+            .choose(project: project, language: .en)
+
+        XCTAssertEqual(choice.origin, .project)
+        XCTAssertNil(choice.files[0].problem)
+        let warning = try XCTUnwrap(choice.files[0].warnings.first)
+        XCTAssertEqual(warning.line, 4)
+        XCTAssertTrue(
+            warning.message.hasPrefix("The base has no stage review;"), warning.message)
+    }
+
+    func testABrokenCompositionFallsBackAndSaysWhere() throws {
+        // Without the last gate the task cycle breaks a rule of a full file.
+        try put("\(Self.extendsMark)\n# Task\n\n## Acceptance {drop}\n", at: projectFile)
+        let choice = TrackerWorkflowSource(userFile: userFile)
+            .choose(project: project, language: .en)
+
+        XCTAssertEqual(choice.origin, .standard)
+        XCTAssertNil(choice.base)
+        XCTAssertTrue(choice.files[0].exists)
+        XCTAssertTrue(choice.files[0].extends)
+        // The `# Task` heading of the addition.
+        XCTAssertEqual(choice.files[0].problem?.line, 2)
+        XCTAssertEqual(try standard(.en), choice.workflow)
+    }
+
+    // Codex review of task 165, round 4, finding 8: `chooseReading` chooses
+    // as `choose` does while the file's stamp stays, of the parse `choose`
+    // keeps, the text included: a file no longer readable gives the two
+    // one choice.
+    func testChooseReadingKeepsTheParseChooseKeeps() throws {
+        try put(workflow("Only"), at: projectFile)
+        let source = TrackerWorkflowSource(userFile: userFile)
+        XCTAssertEqual(source.choose(project: project, language: .en).origin, .project)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: projectFile.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: projectFile.path) }
+
+        let read = source.chooseReading(project: project, language: .en)
+        XCTAssertEqual(read.choice.origin, source.choose(project: project, language: .en).origin)
+        XCTAssertEqual(read.choice.origin, .project)
+        XCTAssertEqual(read.projectText, workflow("Only"))
+    }
+
+    func testAnEditOfTheBaseIsSeenByTheOverlay() throws {
+        try put(workflow("Only"), at: userFile)
+        try put(addition(), at: projectFile)
+        let source = TrackerWorkflowSource(userFile: userFile)
+        XCTAssertEqual(
+            stageText(source.choose(project: project, language: .en), "only"), "Do it.\n\nMore.")
+
+        try put(
+            "# Task\n\n## Only {id: only, gate}\nChanged by the owner.\n", at: userFile)
+        XCTAssertEqual(
+            stageText(source.choose(project: project, language: .en), "only"),
+            "Changed by the owner.\n\nMore.")
+    }
+
+    func testTheEffectiveWorkflowIsWrittenBesideTheUsersFile() throws {
+        try put(addition("Review", "Look at the diff twice."), at: userFile)
+        let source = TrackerWorkflowSource(userFile: userFile)
+        let expected = userFile.deletingLastPathComponent()
+            .appendingPathComponent("workflow-effective.md")
+
+        let written = try source.materializeEffective(project: nil, language: .en)
+        XCTAssertEqual(written.path, expected.path)
+        let text = try String(contentsOf: written, encoding: .utf8)
+        XCTAssertTrue(text.contains("The workflow outside any project as it applies"))
+        XCTAssertTrue(text.contains("Edits here change nothing."))
+        let reread = try TrackerWorkflow.parse(text).get()
+        XCTAssertEqual(
+            reread.cycles[.task]?.stages.map(\.id),
+            source.choose(project: nil, language: .en).workflow.cycles[.task]?.stages.map(\.id))
+        XCTAssertTrue(
+            try XCTUnwrap(reread.cycles[.task]?.stages.first { $0.id == "review" }).text
+                .hasSuffix("Look at the diff twice."))
+
+        try put("edited by hand", at: written)
+        let again = try source.materializeEffective(project: nil, language: .ru)
+        XCTAssertEqual(again.path, expected.path)
+        let russian = try String(contentsOf: again, encoding: .utf8)
+        XCTAssertTrue(russian.contains("Порядок работы вне проекта, как он действует"))
+        XCTAssertTrue(russian.contains("Правки здесь ничего не меняют."))
+        XCTAssertNoThrow(try TrackerWorkflow.parse(russian).get())
+    }
+
+    /// In a tab of the window one file for every project showed another
+    /// project's order in a tab opened for the first, by a name that said
+    /// neither (task 77): each project's goes to a file of its own, and the
+    /// note names it.
+    func testTheEffectiveWorkflowOfAProjectHasItsOwnFile() throws {
+        try put(addition("Review", "Look at the diff twice."), at: projectFile)
+        let source = TrackerWorkflowSource(userFile: userFile)
+        let folder = userFile.deletingLastPathComponent()
+
+        let written = try source.materializeEffective(project: project, language: .en)
+        XCTAssertEqual(
+            written.path, folder.appendingPathComponent("workflow-effective-project.md").path)
+        let text = try String(contentsOf: written, encoding: .utf8)
+        XCTAssertTrue(
+            text.contains("The workflow of the project at \(project.path) as it applies"))
+        XCTAssertTrue(text.contains("Edits here change nothing."))
+        XCTAssertTrue(
+            try XCTUnwrap(
+                TrackerWorkflow.parse(text).get().cycles[.task]?.stages.first { $0.id == "review" }
+            ).text.hasSuffix("Look at the diff twice."))
+        XCTAssertFalse(
+            fm.fileExists(atPath: folder.appendingPathComponent("workflow-effective.md").path))
+
+        let russian = try String(
+            contentsOf: try source.materializeEffective(project: project, language: .ru),
+            encoding: .utf8)
+        XCTAssertTrue(russian.contains("Порядок работы проекта \(project.path), как он действует"))
+    }
+}

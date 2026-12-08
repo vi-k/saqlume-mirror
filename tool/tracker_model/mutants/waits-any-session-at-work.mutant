@@ -1,0 +1,5 @@
+# Any session sets a task at work to wait, not only its holder: what the one session of the world let pass (the second review of task 135, finding N1). Task 135.
+in: AgentMayWait
+property: OnlyRightWaits
+-     \/ holder[t] = s /\ status[t] = "working"
++     \/ status[t] = "working"

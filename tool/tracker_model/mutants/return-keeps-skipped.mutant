@@ -1,0 +1,6 @@
+# "Return" leaves the target and the stages after it in skipped. Backlog, the stages model's
+# seven rules.
+in: ReturnTo
+property: SkippedOnlyBehind
+-                   ELSE [skipped EXCEPT ![i] = @ \cap Before(k)]
++                   ELSE skipped

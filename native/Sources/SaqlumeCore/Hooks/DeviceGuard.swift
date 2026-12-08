@@ -1,0 +1,424 @@
+import Darwin
+import Dispatch
+import Foundation
+
+/// The helper asked, synchronously, whether a command may touch a phone.
+///
+/// `request` is the payload of `check_device_command`. The answer is the
+/// route's payload, or `nil` for no helper, no answer in time, a refusal or
+/// anything that does not read: each of them lets the command go.
+protocol DeviceGuardLine: Sendable {
+    func verdict(_ request: [String: JSONValue]) -> JSONValue?
+}
+
+/// The guard of the hook bridge: before a Bash command runs, the touches of
+/// phones it makes are read here, the helper is asked whether this session
+/// may make them, and its denial is printed in the form the agent's CLI
+/// reads. A notice the helper left for the session (`LeaseNoticeBox`) rides
+/// along as `additionalContext`, on any Bash call, denied or not.
+///
+/// Only the outcome of the parse leaves the process: what each touch does,
+/// the phone it names, whether it only installs or removes an application,
+/// and that application's id, read here from the build an install names.
+/// The command line, its paths and its arguments go nowhere — not to the
+/// helper, not to a log, not to stderr. Nothing here fails the hook: every
+/// doubt is silence, and silence lets the command go.
+struct DeviceGuard: Sendable {
+    /// How long the agent's command waits for the whole guard, from the start
+    /// of its path in the bridge: the parse, the builds read and the helper's
+    /// own second (`UnixSocketDeviceGuardLine.patience`) together.
+    static let overallPatience: Duration = .milliseconds(1500)
+
+    private let line: any DeviceGuardLine
+    private let environment: [String: String]
+    private let readIdentifier: @Sendable (URL) -> String?
+    private let notices: LeaseNoticeBox?
+    private let summaryNotices: LeaseNoticeBox?
+    private let trackerNotices: LeaseNoticeBox?
+
+    /// `environment` gives the parser `HOME` and `ANDROID_SERIAL`, the only
+    /// names it reads. `readIdentifier` reads the application id of the build
+    /// an install names; the cases make it slow. `notices` is the box the
+    /// helper leaves words for sessions in; nil reads none. `summaryNotices`
+    /// is the box of the reminders of a session's line, taken only by the
+    /// session's own calls: a subagent has no line of its own. `trackerNotices`
+    /// is the box of what the owner did in the tracker, taken the same way.
+    init(
+        line: any DeviceGuardLine,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        readIdentifier: @escaping @Sendable (URL) -> String? = DeviceGuard.identifier(of:),
+        notices: LeaseNoticeBox? = nil,
+        summaryNotices: LeaseNoticeBox? = nil,
+        trackerNotices: LeaseNoticeBox? = nil
+    ) {
+        self.line = line
+        self.environment = environment
+        self.readIdentifier = readIdentifier
+        self.notices = notices
+        self.summaryNotices = summaryNotices
+        self.trackerNotices = trackerNotices
+    }
+
+    /// `answer(vendor:input:)` with the verdict on a thread of its own,
+    /// waited for until `deadline` and no longer. Not all of it is bounded by
+    /// itself — a long line to parse is not; the build is read by a child
+    /// that ends at the deadline (`identifier(of:readBy:by:)`) — so past the
+    /// deadline there is no denial, the command goes, and the worker is left
+    /// behind for the bridge's exit to end. The notice is taken first,
+    /// here, and printed whatever the verdict did: one taken and not printed
+    /// would be lost.
+    func answer(vendor: AgentVendor, input: Data, by deadline: DispatchTime) -> Data? {
+        guard let call = Self.bashCall(vendor: vendor, input: input) else { return nil }
+        let notice = takeNotice(vendor: vendor, call: call)
+        let reason = Box<String>()
+        let done = DispatchSemaphore(value: 0)
+        let guardian = self
+        DispatchQueue.global(qos: .userInitiated).async {
+            reason.set(guardian.deniedReason(vendor: vendor, call: call))
+            done.signal()
+        }
+        let denied = done.wait(timeout: deadline) == .success ? reason.value : nil
+        return Self.output(reason: denied, context: notice)
+    }
+
+    /// The deadline `overallPatience` after `start`.
+    static func deadline(from start: DispatchTime) -> DispatchTime {
+        start + .nanoseconds(nanoseconds(overallPatience))
+    }
+
+    /// What to print for the vendor, or `nil` to print nothing and let the
+    /// command go.
+    func answer(vendor: AgentVendor, input: Data) -> Data? {
+        guard let call = Self.bashCall(vendor: vendor, input: input) else { return nil }
+        let notice = takeNotice(vendor: vendor, call: call)
+        return Self.output(reason: deniedReason(vendor: vendor, call: call), context: notice)
+    }
+
+    /// The call the guard answers: a `Bash` call of a session, from Claude
+    /// Code or Codex.
+    ///
+    /// Claude Code hands PreToolUse four fields read here: the shell tool is
+    /// `Bash`, its command line is the string `tool_input.command`, and the
+    /// session is `session_id`. Codex is read the same way, but for Codex the
+    /// tool's name and the command's shape come only from Saqlume's synthetic
+    /// fixture and have not been checked on a live Codex. Anything else —
+    /// another tool, no session — goes unasked. agy runs every hook inside
+    /// its own loop, and gets no guard.
+    private static func bashCall(vendor: AgentVendor, input: Data) -> ToolCall? {
+        guard vendor != .agy,
+              let call = try? JSONDecoder().decode(ToolCall.self, from: input),
+              call.toolName == "Bash",
+              let sessionID = call.sessionID, !sessionID.isEmpty
+        else { return nil }
+        return call
+    }
+
+    private func takeNotice(vendor: AgentVendor, call: ToolCall) -> String? {
+        guard let sessionID = call.sessionID else { return nil }
+        let lease = notices?.take(vendor: vendor, sessionID: sessionID)
+        let summary = call.agentID == nil ? summaryNotices?.take(vendor: vendor, sessionID: sessionID) : nil
+        let tracker = call.agentID == nil ? trackerNotices?.take(vendor: vendor, sessionID: sessionID) : nil
+        let both = [lease, summary, tracker].compactMap { $0 }
+        return both.isEmpty ? nil : both.joined(separator: "\n\n")
+    }
+
+    /// The helper's reason to deny the call, or `nil` to let it go. A
+    /// command that is not a string goes unasked.
+    private func deniedReason(vendor: AgentVendor, call: ToolCall) -> String? {
+        guard let sessionID = call.sessionID, let command = call.toolInput?.command else { return nil }
+        return deniedReason(vendor: vendor, sessionID: sessionID, command: command, cwd: call.cwd)
+    }
+
+    /// The helper's reason to deny the command, or `nil` to let it go.
+    private func deniedReason(vendor: AgentVendor, sessionID: String, command: String, cwd: String?) -> String? {
+        let directory = cwd.flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0, isDirectory: true) : nil }
+        let touches = DeviceCommandParser.touches(in: command, cwd: directory, environment: environment)
+        guard !touches.isEmpty else { return nil }
+        var sent: [DeviceCommandTouch] = []
+        for touch in touches {
+            let mapped = wireTouch(touch)
+            if !sent.contains(mapped) { sent.append(mapped) }
+        }
+        let request = Self.request(vendor: vendor, sessionID: sessionID, touches: sent)
+        // A question the helper would refuse is not asked: its refusal lets
+        // the command go all the same.
+        guard (try? HelperRouteRequest.decode(kind: .checkDeviceCommand, payload: request)) != nil,
+              case let .object(answer)? = line.verdict(request),
+              case .string("deny")? = answer["verdict"],
+              case let .string(reason)? = answer["reason"], !reason.isEmpty
+        else { return nil }
+        return reason
+    }
+
+    /// A touch as it leaves the bridge: the artifact read for its
+    /// application id and dropped.
+    func wireTouch(_ touch: DeviceTouch) -> DeviceCommandTouch {
+        var app = touch.app
+        if app == nil, let artifact = touch.artifact {
+            app = readIdentifier(artifact)
+        }
+        return DeviceCommandTouch(what: touch.what, device: touch.device, packageOnly: touch.packageOnly, app: app)
+    }
+
+    /// The application id of a build, read only when what it names, past
+    /// its symbolic links, `isPlainArtifact`: a build the agent names by a
+    /// link (`build/latest.apk`) is the build the link points to. A link may
+    /// point anywhere, a mount that stopped answering among it, so the bridge
+    /// has this read by a child (`identifier(of:readBy:by:)`).
+    static func identifier(of artifact: URL) -> String? {
+        let target = artifact.resolvingSymlinksInPath()
+        return isPlainArtifact(target) ? AppIdentifierReader.identifier(of: target) : nil
+    }
+
+    /// Whether `artifact` may be read while the agent waits: an `.apk` or
+    /// `.ipa` that is itself a regular file, or an `.app` that is itself a
+    /// directory with a regular `Info.plist`. What stands at the path is
+    /// taken as it is, a symbolic link as a link (``identifier(of:)``
+    /// follows them first), and a dataless file — a cloud placeholder whose
+    /// bytes would be fetched first — is not read. Anything else is an id
+    /// unknown, which the helper weighs strictly.
+    static func isPlainArtifact(_ artifact: URL) -> Bool {
+        guard let kind = plainKind(artifact.path) else { return false }
+        switch artifact.pathExtension {
+        case "apk", "ipa":
+            return kind == S_IFREG
+        case "app":
+            return kind == S_IFDIR
+                && plainKind(artifact.appendingPathComponent("Info.plist", isDirectory: false).path) == S_IFREG
+        default:
+            return false
+        }
+    }
+
+    /// The type bits of what stands at `path` itself, or `nil` when nothing
+    /// does or it is dataless.
+    private static func plainKind(_ path: String) -> mode_t? {
+        var info = stat()
+        guard lstat(path, &info) == 0, info.st_flags & UInt32(SF_DATALESS) == 0 else { return nil }
+        return info.st_mode & S_IFMT
+    }
+
+    /// The argument that has the bridge read one build's application id and
+    /// print it, and do nothing else: the child ``identifier(of:readBy:by:)``
+    /// starts.
+    static let appIdentifierArgument = "--app-identifier"
+
+    /// The application id of a build, read by a process of its own: `bridge`
+    /// run with ``appIdentifierArgument`` and the build's path.
+    ///
+    /// A build on a mount that stopped answering holds the thread reading it
+    /// in the kernel, where no deadline reaches, and a thread of the bridge
+    /// held there holds the bridge's exit, and the agent's command behind it.
+    /// A child holds only itself. It is given no descriptor of the bridge's:
+    /// its stdin is /dev/null, its stdout this reader's pipe and its stderr
+    /// /dev/null, so one left behind holds none of the agent's pipes open.
+    /// At `deadline` it is killed and not waited for, and the bridge exits
+    /// whether the kernel lets it go or not. No id by `deadline` is an id
+    /// unknown.
+    static func identifier(of artifact: URL, readBy bridge: URL, by deadline: DispatchTime) -> String? {
+        var ends: [Int32] = [-1, -1]
+        guard pipe(&ends) == 0 else { return nil }
+        defer { close(ends[0]) }
+        let child = spawn(bridge, [appIdentifierArgument, artifact.path], stdout: ends[1])
+        close(ends[1])
+        guard let child else { return nil }
+        let (output, ended) = readToEnd(ends[0], by: deadline, limit: 1024)
+        if !ended { kill(child, SIGKILL) }
+        var status: Int32 = 0
+        _ = waitpid(child, &status, WNOHANG)
+        guard ended, let text = String(data: output, encoding: .utf8) else { return nil }
+        let id = text.trimmingCharacters(in: .newlines)
+        return AppIdentifierReader.isAppIdentifier(id) ? id : nil
+    }
+
+    /// `executable` started with `arguments`, stdin from /dev/null, stdout
+    /// to `stdout`, stderr to /dev/null and no other descriptor; nil when it
+    /// could not be.
+    private static func spawn(_ executable: URL, _ arguments: [String], stdout: Int32) -> pid_t? {
+        var actions: posix_spawn_file_actions_t?
+        guard posix_spawn_file_actions_init(&actions) == 0 else { return nil }
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        var attributes: posix_spawnattr_t?
+        guard posix_spawnattr_init(&attributes) == 0 else { return nil }
+        defer { posix_spawnattr_destroy(&attributes) }
+        guard posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0) == 0,
+              posix_spawn_file_actions_adddup2(&actions, stdout, STDOUT_FILENO) == 0,
+              posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0) == 0,
+              posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT)) == 0
+        else { return nil }
+        let argv = ([executable.path] + arguments).map { strdup($0) }
+        defer { argv.forEach { free($0) } }
+        var child: pid_t = 0
+        guard posix_spawn(&child, executable.path, &actions, &attributes, argv + [nil], environ) == 0
+        else { return nil }
+        return child
+    }
+
+    /// What `descriptor` gives until its end or `deadline`, and whether its
+    /// end came: no more than `limit` bytes are read, and more is no end.
+    private static func readToEnd(_ descriptor: Int32, by deadline: DispatchTime, limit: Int) -> (Data, Bool) {
+        var output = Data()
+        var buffer = [UInt8](repeating: 0, count: 512)
+        while output.count <= limit {
+            guard BoundedHookInputReader.waitReadable(descriptor, by: deadline) else { return (output, false) }
+            let count = read(descriptor, &buffer, buffer.count)
+            if count == 0 { return (output, true) }
+            if count < 0 {
+                if errno == EINTR { continue }
+                return (output, false)
+            }
+            output.append(contentsOf: buffer.prefix(count))
+        }
+        return (output, false)
+    }
+
+    static func request(vendor: AgentVendor, sessionID: String, touches: [DeviceCommandTouch]) -> [String: JSONValue] {
+        [
+            "vendor": .string(vendor.rawValue),
+            "session_id": .string(sessionID),
+            "touches": .array(touches.map { touch in
+                .object([
+                    "what": .string(touch.what),
+                    "device": touch.device.map(JSONValue.string) ?? .null,
+                    "package_only": .bool(touch.packageOnly),
+                    "app": touch.app.map(JSONValue.string) ?? .null,
+                ])
+            }),
+        ]
+    }
+
+    /// Claude Code's PreToolUse denial, the reason shown to the model: these
+    /// bytes in this order, the reason a JSON string, and a newline.
+    static func claudeDenial(reason: String) -> Data {
+        output(reason: reason, context: nil) ?? Data()
+    }
+
+    /// The PreToolUse answer, the same bytes for Claude Code and Codex: a
+    /// denial when there is a reason, the notice as `additionalContext` when
+    /// there is one, and nothing when there is neither.
+    ///
+    /// Both take `additionalContext` beside a decision or without one:
+    /// Claude Code 2.1.319, and Codex 0.166, whose schema
+    /// (`PreToolUseHookSpecificOutputWire`) lists it with `permissionDecision`
+    /// optional. Read from the binaries on 2026-11-06.
+    static func output(reason: String?, context: String?) -> Data? {
+        guard reason != nil || context != nil else { return nil }
+        var text = #"{"hookSpecificOutput":{"hookEventName":"PreToolUse""#
+        if let reason {
+            text += #","permissionDecision":"deny","permissionDecisionReason":"#
+            text += jsonString("saqlume: \(reason)")
+        }
+        if let context {
+            text += #","additionalContext":"#
+            text += jsonString(context)
+        }
+        text += "}}\n"
+        return Data(text.utf8)
+    }
+
+    /// Codex's PreToolUse denial, which is Claude's object byte for byte.
+    ///
+    /// Codex 0.166 ships its schema for the hook's output
+    /// (`pre-tool-use.command.output`): `hookSpecificOutput` with
+    /// `hookEventName` `PreToolUse`, `permissionDecision`,
+    /// `permissionDecisionReason`, `additionalContext` and `updatedInput`,
+    /// nothing else allowed beside them. Of the three decisions it takes only
+    /// `deny` — `allow` and `ask` are refused as unsupported — and a `deny`
+    /// only with a reason that is not empty, which it then shows the model as
+    /// «Command blocked by PreToolUse hook: …».
+    static func codexDenial(reason: String) -> Data {
+        claudeDenial(reason: reason)
+    }
+
+    /// `text` as a JSON string (RFC 8259): the quote, the backslash and the
+    /// controls below U+0020 escaped, everything else as it is.
+    static func jsonString(_ text: String) -> String {
+        var out = "\""
+        for scalar in text.unicodeScalars {
+            switch scalar {
+            case "\"": out += "\\\""
+            case "\\": out += "\\\\"
+            case "\n": out += "\\n"
+            case "\r": out += "\\r"
+            case "\t": out += "\\t"
+            case "\u{08}": out += "\\b"
+            case "\u{0C}": out += "\\f"
+            case _ where scalar.value < 0x20:
+                out += "\\u" + String(format: "%04x", scalar.value)
+            default:
+                out.unicodeScalars.append(scalar)
+            }
+        }
+        return out + "\""
+    }
+}
+
+private func nanoseconds(_ duration: Duration) -> Int {
+    let (seconds, attoseconds) = duration.components
+    return Int(seconds) * 1_000_000_000 + Int(attoseconds / 1_000_000_000)
+}
+
+/// The four fields of Claude Code's and Codex's PreToolUse input the guard
+/// reads; the rest of the input is not decoded.
+private struct ToolCall: Decodable {
+    struct ToolInput: Decodable {
+        let command: String?
+    }
+
+    let sessionID: String?
+    let agentID: String?
+    let cwd: String?
+    let toolName: String?
+    let toolInput: ToolInput?
+
+    enum CodingKeys: String, CodingKey {
+        case sessionID = "session_id"
+        case agentID = "agent_id"
+        case cwd
+        case toolName = "tool_name"
+        case toolInput = "tool_input"
+    }
+}
+
+/// The guard's line to the helper's socket: `UnixSocketHelperLine`'s framing,
+/// on a thread of its own, behind one deadline for connecting, writing and
+/// reading together. Past the deadline the answer is not waited for; the
+/// worker is left to its own socket timeouts, and the bridge exits under it.
+struct UnixSocketDeviceGuardLine: DeviceGuardLine {
+    /// How long the agent's command waits for the helper, all told.
+    static let patience: Duration = .seconds(1)
+
+    private let line: UnixSocketHelperLine
+    private let patience: Duration
+
+    init(socketURL: URL, patience: Duration = Self.patience) {
+        line = UnixSocketHelperLine(socketURL: socketURL, client: "saqlume-hook")
+        self.patience = patience
+    }
+
+    func verdict(_ request: [String: JSONValue]) -> JSONValue? {
+        let deadline = DispatchTime.now() + .nanoseconds(nanoseconds(patience))
+        let answer = Box<JSONValue>()
+        let done = DispatchSemaphore(value: 0)
+        let line = line
+        let patience = patience
+        DispatchQueue.global(qos: .userInitiated).async {
+            answer.set(try? line.askBlocking("check_device_command", request, patience: patience))
+            done.signal()
+        }
+        guard done.wait(timeout: deadline) == .success else { return nil }
+        return answer.value
+    }
+}
+
+/// A worker's answer, handed across threads under a lock.
+private final class Box<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Value?
+
+    var value: Value? { lock.withLock { stored } }
+
+    func set(_ value: Value?) {
+        lock.withLock { stored = value }
+    }
+}

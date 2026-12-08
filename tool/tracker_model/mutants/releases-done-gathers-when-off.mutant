@@ -1,0 +1,5 @@
+# With releases off, done still finds or creates the next release.
+in: Done
+property: OffFreezes
+-     /\ IF on /\ marked[t] /\ Unassigned(t)
++     /\ IF marked[t] /\ Unassigned(t)

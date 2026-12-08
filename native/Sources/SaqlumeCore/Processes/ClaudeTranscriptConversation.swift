@@ -1,0 +1,154 @@
+import Foundation
+
+/// The end of a conversation as Claude Code's own transcript holds it, in the
+/// entries the hooks give the helper's book (`SessionConversationBook`): the
+/// owner's messages, the answer that ends each turn, and what the session
+/// says of its work with `set_summary`.
+///
+/// The book keeps a conversation three days after its last message, and a
+/// sleeping job is often older: History over it stood empty till the job was
+/// woken and spoke again. «нужна быстрая загрузка беседы, хотя бы последних
+/// строк, чтобы сразу показать на экране при возобновлении сессии» and «да,
+/// бери старые из журнала claude code» (the owner, 2026-11-27 and
+/// 2026-11-29).
+enum ClaudeTranscriptConversation {
+    /// How much of the end of a transcript is read. Most of a transcript is
+    /// tools and their results: the last 3 MB of a 52 MB one on the owner's
+    /// machine (2026-11-29) held 29 texts of the agent among 95 tool calls.
+    static let tailByteCount = 4 * 1024 * 1024
+
+    /// The entries of the transcript at `url`, from its last
+    /// [tailByteCount] bytes; none, when it cannot be read.
+    static let read: @Sendable (URL) -> [ConversationEntry] = { url in
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return [] }
+        defer { try? handle.close() }
+        guard let size = try? handle.seekToEnd() else { return [] }
+        let start = size > UInt64(tailByteCount) ? size - UInt64(tailByteCount) : 0
+        guard (try? handle.seek(toOffset: start)) != nil, let tail = try? handle.readToEnd() else { return [] }
+        return entries(in: tail, cut: start > 0)
+    }
+
+    /// The entries of the lines of `data`; its first line left out when
+    /// [cut], as the read began inside it.
+    ///
+    /// A turn's answer is the last text the agent wrote before the next
+    /// message came in, as the hook gives the book the last message at the
+    /// turn's end. A notice of a background task or a command ends a turn
+    /// as well and is no prompt. A tool's result and the words Claude Code
+    /// puts in itself (`isMeta`: a skill, a hook's feedback) come inside a
+    /// turn. A subagent's lines are not the conversation's.
+    static func entries(in data: Data, cut: Bool) -> [ConversationEntry] {
+        var lines = data.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: true)
+        if cut, !lines.isEmpty { lines.removeFirst() }
+        var reading = Reading()
+        for line in lines {
+            // The results of tools are most of a transcript and none of the
+            // conversation: not parsed.
+            guard line.firstRange(of: toolResult) == nil || line.firstRange(of: userType) == nil else {
+                continue
+            }
+            guard line.firstRange(of: userType) != nil || line.firstRange(of: assistantType) != nil,
+                  let object = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
+                  object["isSidechain"] as? Bool != true,
+                  let message = object["message"] as? [String: Any],
+                  let at = (object["timestamp"] as? String).flatMap(ProtocolCodec.moment(from:)) else { continue }
+            switch object["type"] as? String {
+            case "user":
+                guard !flagged(object) else { continue }
+                reading.endTurn()
+                guard let text = prompt(message) else { continue }
+                reading.add(.prompt, text, at: at)
+                reading.ways = nil
+            case "assistant" where object["isApiErrorMessage"] as? Bool == true:
+                // The error that ended the turn, Claude Code's words, never
+                // taken for its answer. The turn had none: its `StopFailure`
+                // carries no answer, and the book has the session's words
+                // between its tools no more than its hooks gave them (the
+                // codex review of task 130, 2026-12-06).
+                reading.answer = nil
+                let blocks = message["content"] as? [[String: Any]] ?? []
+                let text = blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
+                    .joined(separator: "\n")
+                reading.add(.failure, text, at: at)
+            case "assistant":
+                reading.read(message["content"] as? [[String: Any]] ?? [], at: at)
+            default:
+                continue
+            }
+        }
+        reading.endTurn()
+        return reading.entries
+    }
+
+    private static let userType = Data(#""type":"user""#.utf8)
+    private static let assistantType = Data(#""type":"assistant""#.utf8)
+    private static let toolResult = Data(#""type":"tool_result""#.utf8)
+
+    /// Whether Claude Code marked the message as its own: words it put in,
+    /// or the summary of the conversation before a compaction.
+    private static func flagged(_ object: [String: Any]) -> Bool {
+        ["isMeta", "isCompactSummary", "isVisibleInTranscriptOnly"].contains { object[$0] as? Bool == true }
+    }
+
+    /// The owner's words of a message, and none for one that starts with a
+    /// tag of Claude Code's own (`<command-name>`, `<task-notification>`).
+    private static func prompt(_ message: [String: Any]) -> String? {
+        let text: String
+        if let words = message["content"] as? String {
+            text = words
+        } else if let blocks = message["content"] as? [[String: Any]] {
+            text = blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
+                .joined(separator: "\n")
+        } else {
+            return nil
+        }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<") else { return nil }
+        return text
+    }
+
+    private struct Reading {
+        var entries: [ConversationEntry] = []
+        /// The last text of the turn so far, and when it was written.
+        var answer: (text: String, at: Date)?
+        /// The ways to go on the session last gave, shown under each answer
+        /// until the owner's next message.
+        var ways: String?
+
+        mutating func read(_ blocks: [[String: Any]], at moment: Date) {
+            for block in blocks {
+                switch block["type"] as? String {
+                case "text":
+                    if let text = block["text"] as? String { answer = (text, moment) }
+                case "tool_use":
+                    guard (block["name"] as? String)?.hasSuffix("__set_summary") == true,
+                          let input = block["input"] as? [String: Any] else { continue }
+                    if let overall = input["overall"] as? String { addUnlessSaid(.task, overall, at: moment) }
+                    if let now = input["now"] as? String { addUnlessSaid(.now, now, at: moment) }
+                    if let suggestions = input["suggestions"] as? [String] {
+                        ways = suggestions.isEmpty ? nil : suggestions.joined(separator: "\n")
+                    }
+                default:
+                    continue
+                }
+            }
+        }
+
+        mutating func endTurn() {
+            guard let said = answer else { return }
+            answer = nil
+            add(.answer, said.text, at: said.at)
+            if let ways { add(.suggestions, ways, at: said.at) }
+        }
+
+        mutating func add(_ kind: ConversationEntryKind, _ text: String, at moment: Date) {
+            guard let text = SessionSummary.answerText(text, keepingQuestions: kind == .prompt) else { return }
+            entries.append(ConversationEntry(kind: kind, text: text, at: moment))
+        }
+
+        mutating func addUnlessSaid(_ kind: ConversationEntryKind, _ text: String, at moment: Date) {
+            guard let text = SessionSummary.answerText(text, keepingQuestions: false) else { return }
+            if entries.last(where: { $0.kind == kind })?.text == text { return }
+            entries.append(ConversationEntry(kind: kind, text: text, at: moment))
+        }
+    }
+}

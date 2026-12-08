@@ -1,0 +1,1777 @@
+import 'package:flutter/rendering.dart' show RenderEditable;
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:saqlume/app/app_controller.dart';
+import 'package:saqlume/app/localization_delegates.dart';
+import 'package:saqlume/console/console_caret.dart';
+import 'package:saqlume/console/console_palette.dart'
+    show consoleTheme, panelGround;
+import 'package:saqlume/console/drawer_colour.dart'
+    show historyPaint, trackerTaskClosedPaint;
+import 'package:saqlume/console/drawer_line.dart' show drawerLineColours;
+import 'package:saqlume/core/ipc/helper_client.dart';
+import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/panel/blocks/agent_marks.dart' show AgentMark;
+import 'package:saqlume/panel/blocks/section_colours.dart'
+    show SectionHue, sectionHueColour;
+import 'package:saqlume/tracker/tracker_book.dart';
+import 'package:saqlume/tracker/tracker_feed.dart' show TrackerActionWord;
+import 'package:saqlume/tracker/tracker_model.dart';
+import 'package:saqlume/tracker/tracker_new_view.dart';
+import 'package:saqlume/tracker/tracker_pill.dart' show trackerPillWords;
+
+import '../support/fake_helper.dart';
+import '../support/hand_ticker.dart';
+import '../support/snapshot_fixtures.dart';
+
+const _project = '/Users/owner/dev/app';
+
+/// The tracker's list at [revision], nothing in it but [items], its
+/// [workflow] and the [archive]'s version when given.
+Map<String, Object?> _list({
+  int revision = 1,
+  List<Map<String, Object?>> items = const [],
+  Map<String, Object?>? workflow,
+  String? archive,
+}) => {
+  'project': _project,
+  'exists': true,
+  'revision': revision,
+  'items': items,
+  'aliases': <String, Object?>{},
+  'notes': null,
+  'workflow': ?workflow,
+  if (archive != null)
+    'archive': {
+      'version': archive,
+      'writable': true,
+      'epics': <String, Object?>{},
+    },
+};
+
+/// Item [number] of the list: a task open, or an epic or a release.
+Map<String, Object?> _row(
+  int number,
+  String title, {
+  bool isEpic = false,
+  bool isRelease = false,
+  bool next = false,
+}) => {
+  'number': number,
+  'folder': '$number-x',
+  'is_epic': isEpic,
+  'is_release': isRelease,
+  'epic': null,
+  'title': title,
+  'status': isEpic || isRelease ? null : 'open',
+  'order': 1024 * number,
+  'created': '2026-11-19T15:40:00+05:00',
+  'closed': null,
+  'entries': 0,
+  'images': 0,
+  'header_broken': false,
+  'duplicate': false,
+  if (isRelease) ...{
+    'marked': true,
+    'stage': 'changes',
+    'entered': ['changes'],
+    'next': next,
+  },
+};
+
+/// A workflow with releases [on].
+Map<String, Object?> _workflow({bool on = true}) => {
+  'origin': 'standard',
+  'problems': <Object?>[],
+  'cycles': {
+    'task': [
+      {'id': 'build', 'name': 'Build'},
+    ],
+    'epic': <Object?>[],
+    'release': [
+      {'id': 'changes', 'name': 'Changes'},
+    ],
+  },
+  'releases': on,
+};
+
+Finder _key(String key) => find.byKey(ValueKey(key));
+
+void main() {
+  late FakeHelper helper;
+  final words = lookupAppLocalizations(const Locale('en'));
+
+  setUp(() => helper = FakeHelper());
+
+  /// A book of [_project], the helper answering its list, [list] when given.
+  Future<TrackerBook> bookOf(
+    WidgetTester tester, {
+    Map<String, Object?>? list,
+  }) async {
+    helper.reply('tracker_list', list ?? _list());
+    final controller = AppController(
+      client: HelperClient(
+        transport: helper,
+        delay: helper.waitBeforeReconnect,
+      ),
+      clock: () => DateTime.parse(fixedCapturedAt),
+      ticker: noTicker,
+    );
+    addTearDown(controller.dispose);
+    final book = TrackerBook(controller);
+    addTearDown(book.dispose);
+    await tester.runAsync(() async {
+      await controller.start();
+      await book.watch(_project);
+      await pumpEventQueue();
+    });
+    return book;
+  }
+
+  /// The tab of [path] over [book], or [instead] in its place; the numbers
+  /// made go to [made], and a press on «close» answers into [closes]
+  /// whether the tab may close ([trackerNewTabMayClose]).
+  Widget app(
+    TrackerBook book,
+    String path, {
+    List<int>? made,
+    List<bool>? closes,
+    Widget? instead,
+    Brightness? brightness,
+  }) => MaterialApp(
+    theme: brightness == null ? null : ThemeData(brightness: brightness),
+    locale: const Locale('en'),
+    localizationsDelegates: localizationDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    home: Material(
+      child: Column(
+        children: [
+          Builder(
+            builder: (context) => TextButton(
+              key: const ValueKey('close'),
+              onPressed: () async {
+                closes?.add(await trackerNewTabMayClose(context, book, path));
+              },
+              child: const Text('close'),
+            ),
+          ),
+          Expanded(
+            child:
+                instead ??
+                TrackerNewView(
+                  key: ValueKey(path),
+                  book: book,
+                  path: path,
+                  onMade: (number) => made?.add(number),
+                ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  /// The change the helper was last asked to make.
+  Map<String, Object?> lastChange() =>
+      helper.requests
+              .lastWhere((request) => request.type == 'tracker_change')
+              .payload['change']!
+          as Map<String, Object?>;
+
+  int changes() =>
+      helper.requests.where((r) => r.type == 'tracker_change').length;
+
+  /// The changes the helper was asked to make, in order.
+  List<Map<String, Object?>> changeList() => [
+    for (final request in helper.requests)
+      if (request.type == 'tracker_change')
+        (request.payload['change']! as Map).cast<String, Object?>(),
+  ];
+
+  /// Return on the keyboard, with Shift when [shift].
+  Future<void> enter(WidgetTester tester, {bool shift = false}) async {
+    if (shift) {
+      await tester.sendKeyDownEvent(
+        LogicalKeyboardKey.shiftLeft,
+        platform: 'macos',
+      );
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter, platform: 'macos');
+    if (shift) {
+      await tester.sendKeyUpEvent(
+        LogicalKeyboardKey.shiftLeft,
+        platform: 'macos',
+      );
+    }
+    await tester.pumpAndSettle();
+  }
+
+  /// Picks [item] of the menu under [anchor].
+  Future<void> pick(WidgetTester tester, String anchor, String item) async {
+    await tester.tap(_key(anchor));
+    await tester.pumpAndSettle();
+    await tester.tap(_key(item));
+    await tester.pumpAndSettle();
+  }
+
+  TrackerActionWord create(WidgetTester tester) =>
+      tester.widget<TrackerActionWord>(_key('tracker-new-create'));
+
+  /// Picks [type] in «Type ▾» (task 160).
+  Future<void> chooseType(WidgetTester tester, String type) async {
+    await tester.tap(_key('tracker-new-type'));
+    await tester.pumpAndSettle();
+    await tester.tap(_key('tracker-new-type-to-$type'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('creates with title and body and becomes the task\'s tab', (
+    tester,
+  ) async {
+    final book = await bookOf(tester);
+    final path = trackerNewTabPath(_project, book.newDraftId());
+    helper.reply('tracker_change', _list(revision: 2)..['made'] = 15);
+    final made = <int>[];
+    await tester.pumpWidget(app(book, path, made: made));
+    await tester.pumpAndSettle();
+
+    expect(find.text(words.trackerNewCreate), findsOneWidget);
+    expect(create(tester).onPressed, isNull, reason: 'no title yet');
+    await tester.enterText(_key('tracker-new-title'), '  Pay by card ');
+    await tester.enterText(
+      _key('tracker-new-body'),
+      'Take cards.\nRefunds too.',
+    );
+    await tester.pump();
+    expect(create(tester).onPressed, isNotNull);
+    await tester.tap(_key('tracker-new-create'));
+    await tester.pumpAndSettle();
+
+    expect(lastChange(), {
+      'kind': 'add_task',
+      'title': 'Pay by card',
+      'body': 'Take cards.\nRefunds too.',
+      'type': 'feature',
+    });
+    expect(made, [15]);
+    expect(book.newDraft(path), isNull);
+    expect(book.hasNewDraftText(path), isFalse);
+  });
+
+  // «Задача заводится по Enter в любом поле или кнопкой «Завести».
+  // Cmd-Enter убрать» (task 160). A field of one line hands its Return to
+  // the app as its action; what needs doing, of many, as a key.
+  for (final field in ['title', 'folder', 'tags', 'body']) {
+    testWidgets('Return in the $field creates as the button does', (
+      tester,
+    ) async {
+      final book = await bookOf(tester);
+      final path = trackerNewTabPath(_project, book.newDraftId());
+      helper.reply('tracker_change', _list(revision: 2)..['made'] = 16);
+      final made = <int>[];
+      await tester.pumpWidget(app(book, path, made: made));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(_key('tracker-new-title'), 'Short');
+      if (field == 'tags') {
+        await tester.tap(_key('tracker-new-tags-edit'));
+        await tester.pumpAndSettle();
+        await tester.enterText(_key('tracker-new-tags'), 'ui');
+      } else {
+        await tester.tap(_key('tracker-new-$field'));
+      }
+      await tester.pump();
+      expect(
+        tester
+            .widget<TextField>(_key('tracker-new-$field'))
+            .focusNode!
+            .hasFocus,
+        isTrue,
+      );
+      if (field == 'body') {
+        await tester.enterText(_key('tracker-new-body'), 'Take cards.');
+        await enter(tester);
+      } else {
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+      }
+      await tester.pumpAndSettle();
+
+      expect(lastChange(), {
+        'kind': 'add_task',
+        'title': 'Short',
+        if (field == 'body') 'body': 'Take cards.',
+        if (field == 'tags') 'tags': ['ui'],
+        'type': 'feature',
+      });
+      expect(made, [16]);
+    });
+  }
+
+  testWidgets('Shift-Return in what needs doing breaks its line, and '
+      'Command-Return creates nothing', (tester) async {
+    final book = await bookOf(tester);
+    final path = trackerNewTabPath(_project, book.newDraftId());
+    helper.reply('tracker_change', _list(revision: 2)..['made'] = 16);
+    await tester.pumpWidget(app(book, path));
+    await tester.pumpAndSettle();
+    await tester.enterText(_key('tracker-new-title'), 'Short');
+    await tester.tap(_key('tracker-new-body'));
+    await tester.enterText(_key('tracker-new-body'), 'one');
+    await tester.pump();
+
+    await enter(tester, shift: true);
+    String body() =>
+        tester.widget<TextField>(_key('tracker-new-body')).controller!.text;
+    expect(body(), 'one\n');
+    await tester.sendKeyDownEvent(
+      LogicalKeyboardKey.metaLeft,
+      platform: 'macos',
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter, platform: 'macos');
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft, platform: 'macos');
+    await tester.pumpAndSettle();
+    expect(changes(), 0);
+    // «Create» says its key: Return alone.
+    expect(find.text('⌘↩'), findsNothing);
+    expect(find.text('↩'), findsOneWidget);
+  });
+
+  testWidgets('Return with no title creates nothing and goes to the title', (
+    tester,
+  ) async {
+    final book = await bookOf(tester);
+    final path = trackerNewTabPath(_project, book.newDraftId());
+    await tester.pumpWidget(app(book, path));
+    await tester.pumpAndSettle();
+    await tester.tap(_key('tracker-new-body'));
+    await tester.enterText(_key('tracker-new-body'), 'Only the words.');
+    await tester.pump();
+    await enter(tester);
+    expect(changes(), 0);
+    expect(
+      tester.widget<TextField>(_key('tracker-new-body')).controller!.text,
+      'Only the words.',
+    );
+    expect(
+      tester.widget<TextField>(_key('tracker-new-title')).focusNode!.hasFocus,
+      isTrue,
+    );
+  });
+
+  testWidgets('create stays disabled while sending', (tester) async {
+    final book = await bookOf(tester);
+    final path = trackerNewTabPath(_project, book.newDraftId());
+    helper
+      ..reply('tracker_change', _list(revision: 2)..['made'] = 15)
+      ..hold('tracker_change');
+    final made = <int>[];
+    await tester.pumpWidget(app(book, path, made: made));
+    await tester.pumpAndSettle();
+    await tester.enterText(_key('tracker-new-title'), 'Pay by card');
+    await tester.tap(_key('tracker-new-tags-edit'));
+    await tester.pumpAndSettle();
+    await tester.enterText(_key('tracker-new-tags'), 'ui');
+    await tester.pump();
+
+    await tester.tap(_key('tracker-new-create'));
+    await tester.pump();
+    expect(create(tester).onPressed, isNull);
+    for (final key in [
+      'tracker-new-title',
+      'tracker-new-folder',
+      'tracker-new-tags',
+      'tracker-new-body',
+    ]) {
+      expect(tester.widget<TextField>(_key(key)).readOnly, isTrue, reason: key);
+    }
+    await tester.tap(_key('tracker-new-create'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter, platform: 'macos');
+    await tester.pump();
+    expect(changes(), 1);
+    expect(made, isEmpty);
+
+    helper.letGo('tracker_change');
+    await tester.pumpAndSettle();
+    expect(changes(), 1);
+    expect(made, [15]);
+  });
+
+  // Codex's review of task 160, round 2: what was given when «Create» was
+  // pressed tells of the task made, though the view is built again with
+  // another while it makes it.
+  testWidgets('the number goes where it was to go when create was pressed', (
+    tester,
+  ) async {
+    final book = await bookOf(tester);
+    final path = trackerNewTabPath(_project, book.newDraftId());
+    helper
+      ..reply('tracker_change', _list(revision: 2)..['made'] = 15)
+      ..hold('tracker_change');
+    final first = <int>[];
+    final second = <int>[];
+    await tester.pumpWidget(app(book, path, made: first));
+    await tester.pumpAndSettle();
+    await tester.enterText(_key('tracker-new-title'), 'Pay by card');
+    await tester.pump();
+    await tester.tap(_key('tracker-new-create'));
+    await tester.pump();
+    await tester.pumpWidget(app(book, path, made: second));
+    await tester.pump();
+
+    helper.letGo('tracker_change');
+    await tester.pumpAndSettle();
+    expect(first, [15]);
+    expect(second, isEmpty);
+  });
+
+  testWidgets('a refusal keeps the draft', (tester) async {
+    final book = await bookOf(tester);
+    final path = trackerNewTabPath(_project, book.newDraftId(), epic: 8);
+    helper.refuse(
+      'tracker_change',
+      code: 'tracker_closed',
+      message: 'Epic 8 is closed.',
+    );
+    final made = <int>[];
+    await tester.pumpWidget(app(book, path, made: made));
+    await tester.pumpAndSettle();
+    await tester.enterText(_key('tracker-new-title'), 'Pay by card');
+    await tester.enterText(_key('tracker-new-body'), 'Take cards.');
+    await tester.pump();
+
+    await tester.tap(_key('tracker-new-create'));
+    await tester.pumpAndSettle();
+
+    expect(made, isEmpty);
+    expect(
+      tester.widget<Text>(_key('tracker-new-problem')).data,
+      'Epic 8 is closed.',
+    );
+    expect(book.newDraft(path), (
+      title: 'Pay by card',
+      body: 'Take cards.',
+      folder: null,
+      tags: '',
+      type: TrackerTaskType.feature,
+      deferred: false,
+      epic: 8,
+      release: null,
+      foundIn: null,
+    ));
+    expect(create(tester).onPressed, isNotNull, reason: 'it may go again');
+    expect(find.text('Pay by card'), findsOneWidget);
+    expect(find.text('Take cards.'), findsOneWidget);
+  });
+
+  testWidgets('closing with text asks', (tester) async {
+    final book = await bookOf(tester);
+    final path = trackerNewTabPath(_project, book.newDraftId());
+    final closes = <bool>[];
+    await tester.pumpWidget(app(book, path, closes: closes));
+    await tester.pumpAndSettle();
+    await tester.enterText(_key('tracker-new-body'), 'Only the words.');
+    await tester.pump();
+    expect(book.hasNewDraftText(path), isTrue);
+
+    await tester.tap(_key('close'));
+    await tester.pumpAndSettle();
+    expect(find.text(words.trackerNewDiscardAsk), findsOneWidget);
+    await tester.tap(find.text(words.stopCancel));
+    await tester.pumpAndSettle();
+    expect(closes, [false]);
+    expect(book.newDraft(path)?.body, 'Only the words.');
+
+    await tester.tap(_key('close'));
+    await tester.pumpAndSettle();
+    await tester.tap(_key('tracker-new-discard'));
+    await tester.pumpAndSettle();
+    expect(closes, [false, true]);
+    expect(book.newDraft(path), isNull);
+  });
+
+  // While «Create» is under way the item will be made whatever the owner
+  // answers: the tab stays, without asking, until the helper answers, and
+  // then becomes the item's.
+  testWidgets('closing while creating keeps the tab', (tester) async {
+    final book = await bookOf(tester);
+    final path = trackerNewTabPath(_project, book.newDraftId());
+    helper
+      ..reply('tracker_change', _list(revision: 2)..['made'] = 15)
+      ..hold('tracker_change');
+    final made = <int>[];
+    final closes = <bool>[];
+    await tester.pumpWidget(app(book, path, made: made, closes: closes));
+    await tester.pumpAndSettle();
+    await tester.enterText(_key('tracker-new-title'), 'Pay by card');
+    await tester.pump();
+    await tester.tap(_key('tracker-new-create'));
+    await tester.pump();
+
+    await tester.tap(_key('close'));
+    await tester.pumpAndSettle();
+    expect(find.text(words.trackerNewDiscardAsk), findsNothing);
+    expect(closes, [false]);
+    expect(trackerNewTabClosesAtOnce(book, path), isFalse);
+
+    helper.letGo('tracker_change');
+    await tester.pumpAndSettle();
+    expect(made, [15]);
+    expect(trackerNewTabClosesAtOnce(book, path), isTrue);
+  });
+
+  testWidgets('closing empty does not ask', (tester) async {
+    final book = await bookOf(tester);
+    final path = trackerNewTabPath(_project, book.newDraftId());
+    final closes = <bool>[];
+    await tester.pumpWidget(app(book, path, closes: closes));
+    await tester.pumpAndSettle();
+    // Spaces alone are no text to lose.
+    await tester.enterText(_key('tracker-new-title'), '   ');
+    await tester.pump();
+
+    await tester.tap(_key('close'));
+    await tester.pumpAndSettle();
+
+    expect(find.text(words.trackerNewDiscardAsk), findsNothing);
+    expect(closes, [true]);
+  });
+
+  testWidgets('the draft survives switching tabs', (tester) async {
+    final book = await bookOf(tester);
+    final path = trackerNewTabPath(_project, book.newDraftId());
+    final other = trackerNewTabPath(_project, book.newDraftId(), isEpic: true);
+    expect(other, isNot(path));
+    await tester.pumpWidget(app(book, path));
+    await tester.pumpAndSettle();
+    await tester.enterText(_key('tracker-new-title'), 'Pay by card');
+    await tester.enterText(_key('tracker-new-body'), 'Take cards.');
+    await tester.pump();
+
+    await tester.pumpWidget(app(book, path, instead: const SizedBox.shrink()));
+    expect(find.byType(TrackerNewView), findsNothing);
+    await tester.pumpWidget(app(book, other));
+    await tester.pumpAndSettle();
+    expect(find.text('Pay by card'), findsNothing);
+    await tester.pumpWidget(app(book, path));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Pay by card'), findsOneWidget);
+    expect(find.text('Take cards.'), findsOneWidget);
+    expect(create(tester).onPressed, isNotNull);
+  });
+
+  testWidgets('from an epic the task goes into it', (tester) async {
+    final book = await bookOf(tester);
+    final path = trackerNewTabPath(_project, book.newDraftId(), epic: 8);
+    helper.reply('tracker_change', _list(revision: 2)..['made'] = 21);
+    final made = <int>[];
+    await tester.pumpWidget(app(book, path, made: made));
+    await tester.pumpAndSettle();
+    await tester.enterText(_key('tracker-new-title'), 'Refunds');
+    await tester.enterText(_key('tracker-new-folder'), 'money-back');
+    await tester.tap(_key('tracker-new-tags-edit'));
+    await tester.pumpAndSettle();
+    await tester.enterText(_key('tracker-new-tags'), 'bank');
+    await tester.pump();
+
+    await tester.tap(_key('tracker-new-create'));
+    await tester.pumpAndSettle();
+
+    // No console of the epic's holder in this window: the helper leaves
+    // the note. The change sent so keeps the folder and the tags.
+    expect(lastChange(), {
+      'kind': 'add_task',
+      'epic': 8,
+      'title': 'Refunds',
+      'slug': 'money-back',
+      'tags': ['bank'],
+      'type': 'feature',
+      'delivered': false,
+    });
+    expect(made, [21]);
+  });
+
+  testWidgets('a new epic takes a body', (tester) async {
+    final book = await bookOf(tester);
+    final path = trackerNewTabPath(_project, book.newDraftId(), isEpic: true);
+    helper.reply('tracker_change', _list(revision: 2)..['made'] = 30);
+    final made = <int>[];
+    await tester.pumpWidget(app(book, path, made: made));
+    await tester.pumpAndSettle();
+    await tester.enterText(_key('tracker-new-title'), 'Payments');
+    await tester.enterText(_key('tracker-new-body'), 'Cards and refunds.');
+    await tester.pump();
+
+    await tester.tap(_key('tracker-new-create'));
+    await tester.pumpAndSettle();
+
+    expect(lastChange(), {
+      'kind': 'add_epic',
+      'title': 'Payments',
+      'body': 'Cards and refunds.',
+    });
+    expect(made, [30]);
+  });
+
+  // «окно новой задачи должно быть похоже на окно задачи», «размер поля
+  // при создании - три строки минимум» (the owner, 2026-12-01, task 50);
+  // «Поле «Что надо сделать» стоит под разделительной полосой и выглядит
+  // как промпт — так, как это поле (запрос задачи) выглядит сейчас в ленте
+  // Задачи» (task 160): a blank line under the rule, as the feed's first
+  // entry stands, ❯ and the words in the colour of the owner's words on
+  // their ground, the ground all the tab's width; «Create» a line under it.
+  testWidgets('what needs doing stands under the rule as the request in a '
+      'task\'s feed, «Create» a line under it', (tester) async {
+    final book = await bookOf(tester);
+    final path = trackerNewTabPath(_project, book.newDraftId());
+    await tester.pumpWidget(app(book, path));
+    await tester.pumpAndSettle();
+
+    final line = tester.getSize(_key('tracker-new-title')).height;
+    Rect at(String key) => tester.getRect(_key(key));
+    final heading = at('tracker-new-heading');
+    expect(at('tracker-new-title').top, heading.top);
+    expect(at('tracker-new-folder').top, closeTo(heading.top + line, 0.01));
+    expect(
+      at('tracker-new-tag-line').top,
+      closeTo(at('tracker-new-folder').top, 0.01),
+    );
+    // Its kind on a line of its own under the folder's, its epic on the
+    // next, as a task's tab has them (task 160): «тип отдельной строкой
+    // над эпиком»; the heading ends there.
+    expect(
+      at('tracker-new-type-line').top,
+      closeTo(heading.top + 2 * line, 0.01),
+    );
+    expect(at('tracker-new-epic').top, closeTo(heading.top + 3 * line, 0.01));
+    expect(heading.bottom, closeTo(heading.top + 4 * line, 0.01));
+    final rule = at('tracker-new-rule');
+    expect(rule.top, closeTo(heading.bottom, 0.01));
+    final body = at('tracker-new-body');
+    expect(body.top, closeTo(rule.bottom + line, 0.01));
+    expect(body.height, closeTo(3 * line, 0.01));
+    // In the column of words, as the folder's name over it.
+    expect(body.left, closeTo(at('tracker-new-folder').left, 0.01));
+    // ❯ in the column of signs, on its first line.
+    final mark = at('tracker-new-mark');
+    expect(mark.left, closeTo(heading.left, 0.01));
+    expect(mark.top, closeTo(body.top, 0.01));
+    expect(tester.widget<Text>(_key('tracker-new-mark')).data, '❯');
+    // The ground, all the tab's width, round the field.
+    final prompt = at('tracker-new-prompt');
+    expect(prompt.left, closeTo(heading.left, 0.01));
+    expect(prompt.right, closeTo(heading.right, 0.01));
+    expect(prompt.top, closeTo(body.top, 0.01));
+    expect(prompt.bottom, closeTo(body.bottom, 0.01));
+    expect(at('tracker-new-create').top, closeTo(prompt.bottom + line, 0.01));
+    expect(find.text(words.trackerTagsAdd), findsOneWidget);
+  });
+
+  for (final brightness in Brightness.values) {
+    testWidgets('what needs doing wears the colours of the request in a '
+        'task\'s feed (${brightness.name})', (tester) async {
+      final book = await bookOf(tester);
+      final path = trackerNewTabPath(_project, book.newDraftId());
+      await tester.pumpWidget(app(book, path, brightness: brightness));
+      await tester.pumpAndSettle();
+      // The owner's words as the feed draws them: History's line's colour
+      // on the side panels' ground (`conversationInks`,
+      // `conversationPageInks`).
+      final said = drawerLineColours(brightness, historyPaint).line;
+      expect(tester.widget<Text>(_key('tracker-new-mark')).style!.color, said);
+      expect(
+        tester.widget<TextField>(_key('tracker-new-body')).style!.color,
+        said,
+      );
+      expect(
+        tester.widget<ColoredBox>(_key('tracker-new-prompt')).color,
+        panelGround(brightness),
+      );
+      // Round it, the feed's ground.
+      expect(
+        tester.widget<ColoredBox>(_key('tracker-new-under')).color,
+        consoleTheme(brightness).background,
+      );
+    });
+  }
+
+  // «следующая строка для названия папки. в начале пустое. но при вводе
+  // названия мы уже можем показывать имя папки без номера» (the owner,
+  // 2026-12-01, task 50).
+  testWidgets('the folder\'s name follows the title till the owner\'s own', (
+    tester,
+  ) async {
+    final book = await bookOf(tester);
+    final path = trackerNewTabPath(_project, book.newDraftId());
+    helper.reply('tracker_change', _list(revision: 2)..['made'] = 15);
+    await tester.pumpWidget(app(book, path));
+    await tester.pumpAndSettle();
+    String folder() =>
+        tester.widget<TextField>(_key('tracker-new-folder')).controller!.text;
+
+    expect(folder(), isEmpty);
+    expect(find.text(words.trackerFolderHint), findsOneWidget);
+    await tester.enterText(_key('tracker-new-title'), 'Pay by card');
+    await tester.pump();
+    expect(folder(), 'pay-by-card');
+    // Following the title, the folder sends nothing: the helper makes the
+    // same name of the title.
+    expect(book.newDraft(path)?.folder, isNull);
+
+    await tester.enterText(_key('tracker-new-folder'), 'Cards Only');
+    await tester.pump();
+    expect(book.newDraft(path)?.folder, 'Cards Only');
+    // Let go, it stands as the slug the helper makes, and the title no
+    // longer moves it.
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(folder(), 'cards-only');
+    await tester.enterText(_key('tracker-new-title'), 'Pay by card or cash');
+    await tester.pump();
+    expect(folder(), 'cards-only');
+    expect(book.newDraft(path)?.folder, 'cards-only');
+
+    await tester.tap(_key('tracker-new-create'));
+    await tester.pumpAndSettle();
+    expect(lastChange(), {
+      'kind': 'add_task',
+      'title': 'Pay by card or cash',
+      'slug': 'cards-only',
+      'type': 'feature',
+    });
+  });
+
+  testWidgets('a folder\'s name emptied follows the title again', (
+    tester,
+  ) async {
+    final book = await bookOf(tester);
+    final path = trackerNewTabPath(_project, book.newDraftId());
+    await tester.pumpWidget(app(book, path));
+    await tester.pumpAndSettle();
+    String folder() =>
+        tester.widget<TextField>(_key('tracker-new-folder')).controller!.text;
+
+    await tester.enterText(_key('tracker-new-title'), 'Pay');
+    await tester.enterText(_key('tracker-new-folder'), 'mine');
+    await tester.enterText(_key('tracker-new-folder'), '');
+    await tester.pump();
+    // Emptied, it stays empty to be written again.
+    expect(folder(), isEmpty);
+    await tester.enterText(_key('tracker-new-title'), 'Pay by card');
+    await tester.pump();
+    expect(folder(), 'pay-by-card');
+
+    // Nothing of it left for a slug: the title's again.
+    await tester.enterText(_key('tracker-new-folder'), '!!!');
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(folder(), 'pay-by-card');
+    expect(book.newDraft(path)?.folder, isNull);
+  });
+
+  // «Tab и Enter переводят к названию папки с возможностью
+  // редактирования», «дальше Tab и Enter переводят к полю "Что надо
+  // сделать"» (the owner, 2026-12-01, task 50); Return creates since task
+  // 160, Tab goes on.
+  testWidgets('Tab goes from the title to the folder, then to the body', (
+    tester,
+  ) async {
+    final book = await bookOf(tester);
+    final path = trackerNewTabPath(_project, book.newDraftId());
+    await tester.pumpWidget(app(book, path));
+    await tester.pumpAndSettle();
+    FocusNode focusOf(String key) =>
+        tester.widget<TextField>(_key(key)).focusNode!;
+
+    expect(focusOf('tracker-new-title').hasFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(focusOf('tracker-new-folder').hasFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(focusOf('tracker-new-body').hasFocus, isTrue);
+  });
+
+  // «теги можно добавить сразу при создании» (the owner, 2026-12-01,
+  // task 50), on a press, as a task's (2026-12-02).
+  testWidgets('tags are added on a press and go with «Create»', (tester) async {
+    final book = await bookOf(tester);
+    final path = trackerNewTabPath(_project, book.newDraftId());
+    helper.reply('tracker_change', _list(revision: 2)..['made'] = 15);
+    await tester.pumpWidget(app(book, path));
+    await tester.pumpAndSettle();
+    await tester.enterText(_key('tracker-new-title'), 'Pay by card');
+    await tester.pump();
+
+    expect(_key('tracker-new-tags'), findsNothing);
+    await tester.tap(_key('tracker-new-tags-edit'));
+    await tester.pumpAndSettle();
+    final field = tester.widget<TextField>(_key('tracker-new-tags'));
+    expect(field.focusNode!.hasFocus, isTrue);
+    await tester.enterText(_key('tracker-new-tags'), ' ui,, db ');
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+
+    // On the line, «edit» after them; Tab went on to the body.
+    expect(_key('tracker-new-tags'), findsNothing);
+    expect(_key('tracker-new-tag-ui'), findsOneWidget);
+    expect(_key('tracker-new-tag-db'), findsOneWidget);
+    expect(find.text(words.trackerActionEdit), findsOneWidget);
+    expect(
+      tester.widget<TextField>(_key('tracker-new-body')).focusNode!.hasFocus,
+      isTrue,
+    );
+    expect(book.newDraft(path)?.tags, 'ui, db');
+
+    // Esc lets an edit go as the tags were.
+    await tester.tap(_key('tracker-new-tags-edit'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(_key('tracker-new-tags')).controller!.text,
+      'ui, db',
+    );
+    await tester.enterText(_key('tracker-new-tags'), 'other');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(_key('tracker-new-tag-ui'), findsOneWidget);
+    expect(_key('tracker-new-tag-other'), findsNothing);
+
+    await tester.tap(_key('tracker-new-create'));
+    await tester.pumpAndSettle();
+    expect(lastChange(), {
+      'kind': 'add_task',
+      'title': 'Pay by card',
+      'tags': ['ui', 'db'],
+      'type': 'feature',
+    });
+  });
+
+  testWidgets('the folder and the tags stay with the draft', (tester) async {
+    final book = await bookOf(tester);
+    final path = trackerNewTabPath(_project, book.newDraftId());
+    final closes = <bool>[];
+    await tester.pumpWidget(app(book, path, closes: closes));
+    await tester.pumpAndSettle();
+    await tester.tap(_key('tracker-new-tags-edit'));
+    await tester.pumpAndSettle();
+    await tester.enterText(_key('tracker-new-tags'), 'ui');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    // Tags alone are words to lose.
+    expect(book.hasNewDraftText(path), isTrue);
+    await tester.enterText(_key('tracker-new-folder'), 'cards');
+    await tester.pump();
+
+    await tester.pumpWidget(app(book, path, instead: const SizedBox.shrink()));
+    await tester.pumpWidget(app(book, path, closes: closes));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(_key('tracker-new-folder')).controller!.text,
+      'cards',
+    );
+    expect(_key('tracker-new-tag-ui'), findsOneWidget);
+    expect(book.newDraft(path), (
+      title: '',
+      body: '',
+      folder: 'cards',
+      tags: 'ui',
+      type: TrackerTaskType.feature,
+      deferred: false,
+      epic: null,
+      release: null,
+      foundIn: null,
+    ));
+
+    await tester.tap(_key('close'));
+    await tester.pumpAndSettle();
+    expect(closes, isEmpty);
+    expect(find.text(words.trackerNewDiscardAsk), findsOneWidget);
+  });
+
+  testWidgets('a new epic has its folder and no tags', (tester) async {
+    final book = await bookOf(tester);
+    final path = trackerNewTabPath(_project, book.newDraftId(), isEpic: true);
+    helper.reply('tracker_change', _list(revision: 2)..['made'] = 30);
+    await tester.pumpWidget(app(book, path));
+    await tester.pumpAndSettle();
+    expect(_key('tracker-new-tag-line'), findsNothing);
+
+    await tester.enterText(_key('tracker-new-title'), 'Payments');
+    await tester.enterText(_key('tracker-new-folder'), 'pay');
+    await tester.pump();
+    await tester.tap(_key('tracker-new-create'));
+    await tester.pumpAndSettle();
+    expect(lastChange(), {
+      'kind': 'add_epic',
+      'title': 'Payments',
+      'slug': 'pay',
+    });
+  });
+
+  // «сейчас при добавлении новой строки в "Что надо сделать" поле не
+  // скроллится» (the owner, 2026-12-01, task 50).
+  testWidgets('what needs doing grows to the room, then scrolls to the end', (
+    tester,
+  ) async {
+    final book = await bookOf(tester);
+    final path = trackerNewTabPath(_project, book.newDraftId());
+    await tester.pumpWidget(app(book, path));
+    await tester.pumpAndSettle();
+    final line = tester.getSize(_key('tracker-new-title')).height;
+
+    await tester.enterText(_key('tracker-new-body'), 'one\ntwo\nthree\nfour');
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSize(_key('tracker-new-body')).height,
+      closeTo(4 * line, 0.01),
+    );
+
+    await tester.enterText(
+      _key('tracker-new-body'),
+      [for (var i = 0; i < 200; i++) 'line $i'].join('\n'),
+    );
+    await tester.pumpAndSettle();
+    // Whole lines, «Create» still in the tab.
+    final body = tester.getSize(_key('tracker-new-body')).height / line;
+    expect(body, closeTo(body.roundToDouble(), 0.01));
+    expect(
+      tester.getBottomLeft(_key('tracker-new-create')).dy,
+      lessThanOrEqualTo(
+        tester.getSize(find.byType(TrackerNewView)).height +
+            tester.getTopLeft(find.byType(TrackerNewView)).dy,
+      ),
+    );
+    final editable = tester
+        .state<EditableTextState>(
+          find.descendant(
+            of: _key('tracker-new-body'),
+            matching: find.byType(EditableText),
+          ),
+        )
+        .renderEditable;
+    expect(editable.offset.pixels, greaterThan(0));
+    final caret = editable.getLocalRectForCaret(editable.selection!.extent);
+    expect(caret.bottom, lessThanOrEqualTo(editable.size.height + 0.01));
+  });
+
+  testWidgets('tags typed and not let go stay with the draft', (tester) async {
+    final book = await bookOf(tester);
+    final path = trackerNewTabPath(_project, book.newDraftId());
+    final closes = <bool>[];
+    await tester.pumpWidget(app(book, path, closes: closes));
+    await tester.pumpAndSettle();
+    await tester.tap(_key('tracker-new-tags-edit'));
+    await tester.pumpAndSettle();
+    await tester.enterText(_key('tracker-new-tags'), 'ui, db');
+    await tester.pump();
+    // Still in their field, they are words to lose.
+    expect(book.hasNewDraftText(path), isTrue);
+
+    // The tab let go with the field open.
+    await tester.pumpWidget(
+      app(book, path, closes: closes, instead: const SizedBox.shrink()),
+    );
+    await tester.pumpWidget(app(book, path, closes: closes));
+    await tester.pumpAndSettle();
+    expect(_key('tracker-new-tag-ui'), findsOneWidget);
+    expect(_key('tracker-new-tag-db'), findsOneWidget);
+
+    await tester.tap(_key('close'));
+    await tester.pumpAndSettle();
+    expect(closes, isEmpty);
+    expect(find.text(words.trackerNewDiscardAsk), findsOneWidget);
+  });
+
+  testWidgets('a folder written as the title\'s follows it again', (
+    tester,
+  ) async {
+    final book = await bookOf(tester);
+    final path = trackerNewTabPath(_project, book.newDraftId());
+    await tester.pumpWidget(app(book, path));
+    await tester.pumpAndSettle();
+    String folder() =>
+        tester.widget<TextField>(_key('tracker-new-folder')).controller!.text;
+
+    await tester.enterText(_key('tracker-new-title'), 'Pay by card');
+    await tester.enterText(_key('tracker-new-folder'), 'Pay by card');
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(folder(), 'pay-by-card');
+    expect(book.newDraft(path)?.folder, isNull);
+
+    await tester.enterText(_key('tracker-new-title'), 'Pay by cash');
+    await tester.pump();
+    expect(folder(), 'pay-by-cash');
+  });
+
+  // The block stands a cell past the last letter: the field must have the
+  // room, as wide as its words or scrolling them.
+  testWidgets('the cursor past the last letter stands whole', (tester) async {
+    final book = await bookOf(tester);
+    final path = trackerNewTabPath(_project, book.newDraftId());
+    await tester.pumpWidget(app(book, path));
+    await tester.pumpAndSettle();
+    RenderEditable editableOf(String key) => tester
+        .state<EditableTextState>(
+          find.descendant(of: _key(key), matching: find.byType(EditableText)),
+        )
+        .renderEditable;
+    void expectWhole(String key) {
+      final editable = editableOf(key);
+      final painter = editable.foregroundPainter! as ConsoleCaretPainter;
+      final block = painter.blockOf(editable)!;
+      expect(editable.selection!.extentOffset, editable.plainText.length);
+      expect(block.letter, isNull);
+      expect(block.rect.left, greaterThanOrEqualTo(-0.01), reason: key);
+      expect(
+        block.rect.right,
+        lessThanOrEqualTo(editable.size.width + 0.01),
+        reason: key,
+      );
+    }
+
+    // The title running past the tab's width, scrolled to its end.
+    await tester.enterText(_key('tracker-new-title'), 'Pay ' * 100);
+    await tester.pumpAndSettle();
+    expectWhole('tracker-new-title');
+
+    // The folder's name, as wide as it is.
+    await tester.enterText(_key('tracker-new-title'), 'Pay by card');
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(_key('tracker-new-folder')).focusNode!.hasFocus,
+      isTrue,
+    );
+    expectWhole('tracker-new-folder');
+  });
+
+  testWidgets(
+    'a tab lower than two lines of what needs doing shows what fits',
+    (tester) async {
+      final book = await bookOf(tester);
+      final path = trackerNewTabPath(_project, book.newDraftId());
+      await tester.pumpWidget(app(book, path));
+      await tester.pumpAndSettle();
+      final line = tester.getSize(_key('tracker-new-title')).height;
+      final body = tester.getRect(_key('tracker-new-body'));
+      final under =
+          tester.getRect(_key('tracker-new-create')).bottom - body.bottom;
+
+      // Room for a line and a half of it.
+      await tester.binding.setSurfaceSize(
+        Size(800, body.top + 1.5 * line + under),
+      );
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(
+        tester.getRect(_key('tracker-new-prompt')).bottom,
+        closeTo(body.top + 1.5 * line, 0.5),
+      );
+      expect(_key('tracker-new-create'), findsOneWidget);
+    },
+  );
+
+  test('draft ids are new in the run, and a draft is kept by its tab', () {
+    final book = TrackerBook(
+      AppController(
+        client: HelperClient(transport: FakeHelper()),
+        ticker: noTicker,
+      ),
+    );
+    addTearDown(book.dispose);
+    final first = book.newDraftId();
+    final second = book.newDraftId();
+    expect([first, second], ['d1', 'd2']);
+    final a = trackerNewTabPath(_project, first);
+    final b = trackerNewTabPath(_project, second, epic: 8);
+
+    book
+      ..keepNewDraft(a, title: 'A', body: '')
+      ..keepNewDraft(b, title: '', body: 'b');
+    expect(book.newDraft(a), (
+      title: 'A',
+      body: '',
+      folder: null,
+      tags: '',
+      type: TrackerTaskType.feature,
+      deferred: false,
+      epic: null,
+      release: null,
+      foundIn: null,
+    ));
+    expect(book.newDraftsWithText, [a, b]);
+
+    book.keepNewDraft(a, title: '', body: '');
+    expect(book.newDraft(a), isNull);
+    // A tab closed takes its draft along, as a comment's.
+    book.keepDraftsOf((tab) => tab == a);
+    expect(book.newDraft(b), isNull);
+
+    book.keepNewDraft(a, title: 'A', body: '');
+    book.dropNewDraft(a);
+    expect(book.newDraft(a), isNull);
+    expect(book.newDraftsWithText, isEmpty);
+  });
+
+  group('the kind of a new task and deferring it (task 76)', () {
+    testWidgets('made with its kind and deferred, both kept in the draft', (
+      tester,
+    ) async {
+      final book = await bookOf(tester);
+      final path = trackerNewTabPath(_project, book.newDraftId());
+      helper.reply('tracker_change', _list(revision: 2)..['made'] = 15);
+      await tester.pumpWidget(app(book, path));
+      await tester.pumpAndSettle();
+      // «ОТКРЫТА» or «ОТЛОЖЕНА» in the heading, a press turns it (task 125).
+      final open = trackerPillWords(words, TrackerStatus.open);
+      final deferred = trackerPillWords(words, TrackerStatus.deferred);
+      expect(
+        find.descendant(
+          of: _key('tracker-new-status'),
+          matching: find.text(open),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byTooltip(words.trackerNewStatusTip('open')), findsOneWidget);
+
+      await tester.enterText(_key('tracker-new-title'), 'Pay by card');
+      await chooseType(tester, 'bug');
+      await tester.tap(_key('tracker-new-status'));
+      await tester.pump();
+      expect(book.newDraft(path)?.type, TrackerTaskType.bug);
+      expect(book.newDraft(path)?.deferred, isTrue);
+      expect(find.text(deferred), findsOneWidget);
+
+      // Away and back: the kind and the pill come back with the words.
+      await tester.pumpWidget(
+        app(book, path, instead: const SizedBox.shrink()),
+      );
+      await tester.pumpWidget(app(book, path));
+      await tester.pumpAndSettle();
+      expect(find.text(deferred), findsOneWidget);
+
+      await tester.tap(_key('tracker-new-create'));
+      await tester.pumpAndSettle();
+      expect(lastChange(), {
+        'kind': 'add_task',
+        'title': 'Pay by card',
+        'type': 'bug',
+        'deferred': true,
+      });
+    });
+
+    // «цвет значков задачи не соответствует тому, что в панели», «это
+    // должны быть цвета из палитры», then «тогда оставляй как сейчас» (the
+    // owner's task 126, 2026-12-05): in either theme each kind's sign in
+    // the palette's colour of its kind and the title in the sky the task's
+    // page gives it once sent, neither brightened on the dark ground nor
+    // brought near it.
+    for (final brightness in Brightness.values) {
+      testWidgets("a new task wears the palette's colours as is in the "
+          '${brightness.name} theme', (tester) async {
+        final book = await bookOf(tester);
+        final path = trackerNewTabPath(_project, book.newDraftId());
+        await tester.pumpWidget(app(book, path, brightness: brightness));
+        await tester.pumpAndSettle();
+        expect(
+          Theme.of(tester.element(_key('tracker-new-title'))).brightness,
+          brightness,
+        );
+        // The sign before the title, and each in the menu of «Type ▾».
+        expect(
+          tester
+              .widget<AgentMark>(
+                find.descendant(
+                  of: _key('tracker-new-sign-feature'),
+                  matching: find.byType(AgentMark),
+                ),
+              )
+              .color,
+          sectionHueColour(SectionHue.sky, brightness),
+        );
+        await tester.tap(_key('tracker-new-type'));
+        await tester.pumpAndSettle();
+        for (final (type, hue) in [
+          ('feature', SectionHue.sky),
+          ('bug', SectionHue.red),
+          ('debt', SectionHue.yellow),
+        ]) {
+          expect(
+            tester
+                .widget<AgentMark>(
+                  find.descendant(
+                    of: _key('tracker-new-type-to-$type'),
+                    matching: find.byType(AgentMark),
+                  ),
+                )
+                .color,
+            sectionHueColour(hue, brightness),
+            reason: type,
+          );
+        }
+        expect(
+          tester.widget<TextField>(_key('tracker-new-title')).style!.color,
+          sectionHueColour(SectionHue.sky, brightness),
+        );
+      });
+    }
+
+    testWidgets('a new task is a feature until another kind is chosen', (
+      tester,
+    ) async {
+      final book = await bookOf(tester);
+      final path = trackerNewTabPath(_project, book.newDraftId());
+      helper.reply('tracker_change', _list(revision: 2)..['made'] = 16);
+      await tester.pumpWidget(app(book, path));
+      await tester.pumpAndSettle();
+      expect(_key('tracker-new-sign-feature'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: _key('tracker-new-type'),
+          matching: find.text(words.trackerTypeOfTask('feature')),
+        ),
+        findsOneWidget,
+      );
+      // The kind it starts with alone is no draft.
+      expect(book.newDraft(path), isNull);
+
+      await tester.enterText(_key('tracker-new-title'), 'Short');
+      await tester.pump();
+      await tester.tap(_key('tracker-new-create'));
+      await tester.pumpAndSettle();
+      expect(lastChange(), {
+        'kind': 'add_task',
+        'title': 'Short',
+        'type': 'feature',
+      });
+    });
+
+    testWidgets('the chosen kind is not to be chosen, the pill turned back', (
+      tester,
+    ) async {
+      final book = await bookOf(tester);
+      final path = trackerNewTabPath(_project, book.newDraftId());
+      helper.reply('tracker_change', _list(revision: 2)..['made'] = 15);
+      await tester.pumpWidget(app(book, path));
+      await tester.pumpAndSettle();
+      bool? chosen(String type) =>
+          tester
+              .widget<MenuItemButton>(_key('tracker-new-type-to-$type'))
+              .onPressed ==
+          null;
+
+      await tester.tap(_key('tracker-new-type'));
+      await tester.pumpAndSettle();
+      expect(chosen('feature'), isTrue);
+      expect(chosen('debt'), isFalse);
+      await tester.tap(_key('tracker-new-type'));
+      await tester.pumpAndSettle();
+      expect(book.newDraft(path), isNull);
+      await tester.enterText(_key('tracker-new-title'), 'Short');
+      await chooseType(tester, 'debt');
+      // The sign before the title turned with it, at once.
+      expect(_key('tracker-new-sign-debt'), findsOneWidget);
+      await tester.tap(_key('tracker-new-type'));
+      await tester.pumpAndSettle();
+      expect(chosen('debt'), isTrue);
+      await tester.tap(_key('tracker-new-type'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('tracker-new-status'));
+      await tester.pump();
+      await tester.tap(_key('tracker-new-status'));
+      await tester.pump();
+      expect(book.newDraft(path)?.type, TrackerTaskType.debt);
+      // Nothing goes to the helper before «Create».
+      expect(changes(), 0);
+      await tester.tap(_key('tracker-new-create'));
+      await tester.pumpAndSettle();
+      expect(lastChange(), {
+        'kind': 'add_task',
+        'title': 'Short',
+        'type': 'debt',
+      });
+    });
+
+    testWidgets('only another kind or the pill alone is a draft too', (
+      tester,
+    ) async {
+      final book = await bookOf(tester);
+      final path = trackerNewTabPath(_project, book.newDraftId());
+      await tester.pumpWidget(app(book, path));
+      await tester.pumpAndSettle();
+      await chooseType(tester, 'bug');
+      expect(book.newDraft(path)?.type, TrackerTaskType.bug);
+      await chooseType(tester, 'feature');
+      expect(book.newDraft(path), isNull);
+      await tester.tap(_key('tracker-new-status'));
+      await tester.pump();
+      expect(book.newDraft(path)?.deferred, isTrue);
+      await tester.tap(_key('tracker-new-status'));
+      await tester.pump();
+      expect(book.newDraft(path), isNull);
+    });
+
+    // «+ в отложенных создаёт отложенную» (the owner's task 125).
+    testWidgets('a draft the Deferred made starts DEFERRED', (tester) async {
+      final book = await bookOf(tester);
+      final path = trackerNewTabPath(_project, book.newDraftId());
+      book.keepNewDraft(path, title: '', body: '', deferred: true);
+      await tester.pumpWidget(app(book, path));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: _key('tracker-new-status'),
+          matching: find.text(trackerPillWords(words, TrackerStatus.deferred)),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byTooltip(words.trackerNewStatusTip('deferred')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a new epic has neither', (tester) async {
+      final book = await bookOf(tester);
+      final path = trackerNewTabPath(_project, book.newDraftId(), isEpic: true);
+      await tester.pumpWidget(app(book, path));
+      await tester.pumpAndSettle();
+      expect(_key('tracker-new-type'), findsNothing);
+      expect(_key('tracker-new-type-line'), findsNothing);
+      expect(_key('tracker-new-sign-feature'), findsNothing);
+      expect(_key('tracker-new-status'), findsNothing);
+    });
+  });
+
+  // «Новая задача — привести в соответствие с окном Задачи» (task 160).
+  group('a new task stands as a task\'s tab (task 160)', () {
+    // «Нижняя разделительная полоса небесная, как в Задаче, а не
+    // оранжевая»: its tab's colour, as a task's tab not held has it.
+    for (final brightness in Brightness.values) {
+      testWidgets('the line under the heading wears a task tab\'s sky '
+          '(${brightness.name})', (tester) async {
+        final book = await bookOf(tester);
+        final path = trackerNewTabPath(_project, book.newDraftId());
+        await tester.pumpWidget(app(book, path, brightness: brightness));
+        await tester.pumpAndSettle();
+        final rule = tester
+            .widget<ColoredBox>(
+              find.descendant(
+                of: _key('tracker-new-rule'),
+                matching: find.byType(ColoredBox),
+              ),
+            )
+            .color;
+        expect(rule, trackerTaskClosedPaint.colour(brightness));
+        expect(rule, isNot(drawerLineColours(brightness, historyPaint).line));
+      });
+    }
+
+    // «Вместо ромбика — значок типа задачи; тип выбирается тем же списком,
+    // что в п. 1».
+    testWidgets('the sign of its kind stands before the title, no diamond', (
+      tester,
+    ) async {
+      final book = await bookOf(tester);
+      final path = trackerNewTabPath(_project, book.newDraftId());
+      await tester.pumpWidget(app(book, path));
+      await tester.pumpAndSettle();
+      expect(find.text('◆'), findsNothing);
+      final sign = tester.getRect(_key('tracker-new-sign-feature'));
+      final title = tester.getRect(_key('tracker-new-title'));
+      expect(sign.right, lessThanOrEqualTo(title.left));
+      expect(sign.center.dy, inInclusiveRange(title.top, title.bottom));
+      // It takes no press: «Type ▾» sets the kind.
+      await tester.tap(_key('tracker-new-sign-feature'));
+      await tester.pumpAndSettle();
+      expect(_key('tracker-new-sign-feature'), findsOneWidget);
+      // «Type ▾» on a line of its own, under the folder's and over the
+      // epic's, in their column: «тип отдельной строкой над эпиком»
+      // (task 160).
+      final type = tester.getRect(_key('tracker-new-type'));
+      final folder = tester.getRect(_key('tracker-new-folder'));
+      final epic = tester.getRect(_key('tracker-new-epic'));
+      expect(type.top, closeTo(folder.bottom, 0.01));
+      expect(type.bottom, closeTo(epic.top, 0.01));
+      expect(type.left, closeTo(epic.left, 0.01));
+      expect(type.left, closeTo(folder.left, 0.01));
+      expect(
+        tester.getRect(_key('tracker-new-tags-edit')).top,
+        closeTo(folder.top, 0.01),
+      );
+      await chooseType(tester, 'bug');
+      expect(_key('tracker-new-sign-bug'), findsOneWidget);
+      expect(find.text(words.trackerTypeOfTask('bug')), findsOneWidget);
+    });
+
+    testWidgets('a new epic has no sign and no diamond, as an epic\'s tab', (
+      tester,
+    ) async {
+      final book = await bookOf(tester);
+      final path = trackerNewTabPath(_project, book.newDraftId(), isEpic: true);
+      await tester.pumpWidget(app(book, path));
+      await tester.pumpAndSettle();
+      expect(find.text('◆'), findsNothing);
+      expect(find.byType(AgentMark), findsNothing);
+    });
+
+    // «Плашка состояния стоит у края, как в Задаче, без сдвига влево».
+    testWidgets('the pill stands at the heading\'s edge', (tester) async {
+      final book = await bookOf(tester);
+      final path = trackerNewTabPath(_project, book.newDraftId());
+      await tester.pumpWidget(app(book, path));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(_key('tracker-new-status')).right,
+        closeTo(tester.getRect(_key('tracker-new-heading')).right, 0.01),
+      );
+    });
+
+    // «Есть выбор эпика и выпуска, как в Задаче (новая задача заводится
+    // сразу в выбранный эпик/выпуск)».
+    testWidgets("the epic is chosen as a task's, and the task is made in it", (
+      tester,
+    ) async {
+      final book = await bookOf(
+        tester,
+        list: _list(
+          items: [
+            _row(8, 'Payments', isEpic: true),
+            _row(9, 'Feeds', isEpic: true),
+          ],
+        ),
+      );
+      final path = trackerNewTabPath(_project, book.newDraftId(), epic: 8);
+      helper.reply('tracker_change', _list(revision: 2)..['made'] = 21);
+      final made = <int>[];
+      await tester.pumpWidget(app(book, path, made: made));
+      await tester.pumpAndSettle();
+      expect(find.text(words.trackerEpicOfTask('#8 Payments')), findsOneWidget);
+      // Under the folder's line, as a task's tab has it.
+      expect(
+        tester.getTopLeft(_key('tracker-new-epic')).dy,
+        greaterThan(tester.getTopLeft(_key('tracker-new-folder')).dy),
+      );
+
+      await pick(tester, 'tracker-new-epic', 'tracker-new-epic-to-9');
+      expect(find.text(words.trackerEpicOfTask('#9 Feeds')), findsOneWidget);
+      expect(book.newDraft(path)?.epic, 9);
+      // Away and back: the epic chosen comes back with the draft.
+      await tester.pumpWidget(
+        app(book, path, instead: const SizedBox.shrink()),
+      );
+      await tester.pumpWidget(app(book, path, made: made));
+      await tester.pumpAndSettle();
+      expect(find.text(words.trackerEpicOfTask('#9 Feeds')), findsOneWidget);
+      // Nothing goes to the helper before «Create».
+      expect(changes(), 0);
+
+      await tester.enterText(_key('tracker-new-title'), 'Refunds');
+      await tester.pump();
+      await tester.tap(_key('tracker-new-create'));
+      await tester.pumpAndSettle();
+      expect(changeList(), [
+        {
+          'kind': 'add_task',
+          'epic': 9,
+          'title': 'Refunds',
+          'type': 'feature',
+          'delivered': false,
+        },
+      ]);
+      expect(made, [21]);
+    });
+
+    testWidgets('a task begun in an epic may be made outside epics', (
+      tester,
+    ) async {
+      final book = await bookOf(
+        tester,
+        list: _list(items: [_row(8, 'Payments', isEpic: true)]),
+      );
+      final path = trackerNewTabPath(_project, book.newDraftId(), epic: 8);
+      helper.reply('tracker_change', _list(revision: 2)..['made'] = 21);
+      await tester.pumpWidget(app(book, path));
+      await tester.pumpAndSettle();
+
+      await pick(tester, 'tracker-new-epic', 'tracker-new-epic-out');
+      expect(find.text(words.trackerEpicOfTaskNone), findsOneWidget);
+      // Outside epics, chosen, is a draft of its own.
+      expect(book.newDraft(path)?.epic, isNull);
+      expect(book.newDraft(path), isNotNull);
+
+      await tester.enterText(_key('tracker-new-title'), 'Refunds');
+      await tester.pump();
+      await tester.tap(_key('tracker-new-create'));
+      await tester.pumpAndSettle();
+      expect(lastChange(), {
+        'kind': 'add_task',
+        'title': 'Refunds',
+        'type': 'feature',
+      });
+    });
+
+    testWidgets('a new epic chooses neither an epic nor a release', (
+      tester,
+    ) async {
+      final book = await bookOf(
+        tester,
+        list: _list(
+          items: [_row(20, 'release', isRelease: true, next: true)],
+          workflow: _workflow(),
+        ),
+      );
+      final path = trackerNewTabPath(_project, book.newDraftId(), isEpic: true);
+      await tester.pumpWidget(app(book, path));
+      await tester.pumpAndSettle();
+      expect(_key('tracker-new-epic'), findsNothing);
+      expect(_key('tracker-new-release'), findsNothing);
+    });
+
+    testWidgets("the release is chosen as a task's, and the task made goes "
+        'into it', (tester) async {
+      final list = _list(
+        items: [
+          _row(20, 'release', isRelease: true, next: true),
+          _row(21, '0.7', isRelease: true),
+        ],
+        workflow: _workflow(),
+      );
+      final book = await bookOf(tester, list: list);
+      final path = trackerNewTabPath(_project, book.newDraftId());
+      helper.reply('tracker_change', {...list, 'revision': 2, 'made': 22});
+      final made = <int>[];
+      await tester.pumpWidget(app(book, path, made: made));
+      await tester.pumpAndSettle();
+      expect(find.text(words.trackerReleaseOfTaskNext), findsOneWidget);
+      expect(
+        tester.getTopLeft(_key('tracker-new-release')).dy,
+        greaterThan(tester.getTopLeft(_key('tracker-new-folder')).dy),
+      );
+
+      await pick(tester, 'tracker-new-release', 'tracker-new-release-to-21');
+      expect(find.text(words.trackerReleaseOfTask('0.7')), findsOneWidget);
+      expect(book.newDraft(path)?.release, 21);
+      // «New release…» makes a release at once, before the task is made:
+      // a draft does not offer it.
+      await tester.tap(_key('tracker-new-release'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<MenuItemButton>(_key('tracker-new-release-new'))
+            .onPressed,
+        isNull,
+      );
+      await tester.tap(_key('tracker-new-release'));
+      await tester.pumpAndSettle();
+      expect(changes(), 0);
+
+      await tester.enterText(_key('tracker-new-title'), 'Login');
+      await tester.pump();
+      await tester.tap(_key('tracker-new-create'));
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      // The helper makes a task in no release: it goes into the one
+      // chosen as soon as it has its number.
+      expect(changeList(), [
+        {'kind': 'add_task', 'title': 'Login', 'type': 'feature'},
+        {'kind': 'move_to_release', 'number': 22, 'release': 21},
+      ]);
+      expect(made, [22]);
+      expect(book.newDraft(path), isNull);
+    });
+
+    testWidgets('a move refused once the task is made is said in the '
+        'tracker, and the tab becomes the task\'s', (tester) async {
+      final list = _list(
+        items: [
+          _row(20, 'release', isRelease: true, next: true),
+          _row(21, '0.7', isRelease: true),
+        ],
+        workflow: _workflow(),
+      );
+      final book = await bookOf(tester, list: list);
+      final path = trackerNewTabPath(_project, book.newDraftId());
+      helper
+        ..reply('tracker_change', {...list, 'revision': 2, 'made': 22})
+        ..refuseIf(
+          'tracker_change',
+          (payload) => (payload['change']! as Map)['kind'] == 'move_to_release',
+          code: 'tracker_closed',
+          message: 'Release 21 is closed.',
+        );
+      final made = <int>[];
+      await tester.pumpWidget(app(book, path, made: made));
+      await tester.pumpAndSettle();
+      await pick(tester, 'tracker-new-release', 'tracker-new-release-to-21');
+      await tester.enterText(_key('tracker-new-title'), 'Login');
+      await tester.pump();
+      await tester.tap(_key('tracker-new-create'));
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(made, [22]);
+      expect(book.problem(_project), 'Release 21 is closed.');
+    });
+
+    // The two are each their own: the release closed meanwhile keeps the
+    // task out of it, not from the release it was found in, and each
+    // refusal is said, the one made after the other not clearing it
+    // (codex's review of task 160, finding 1).
+    for (final both in [false, true]) {
+      testWidgets(
+        both
+            ? 'both refused once the task is made are said in the tracker'
+            : 'a move refused still lets the release it was found in be set',
+        (tester) async {
+          helper.replyBy(
+            'tracker_archive',
+            (payload) => {
+              'version': payload['version'],
+              'rows': [
+                {
+                  'number': 5,
+                  'kind': 'release',
+                  'status': 'closed',
+                  'title': '0.5',
+                  'epic': null,
+                  'release': null,
+                  'path': '5-v',
+                  'created': '2026-11-19T15:40:00+05:00',
+                  'closed': '2026-11-30T14:02:11+05:00',
+                  'commit': 'c0ffee12',
+                },
+              ],
+              'next': null,
+            },
+          );
+          final list = _list(
+            items: [
+              _row(20, 'release', isRelease: true, next: true),
+              _row(21, '0.7', isRelease: true),
+            ],
+            workflow: _workflow(),
+            archive: 'v1',
+          );
+          final book = await bookOf(tester, list: list);
+          final path = trackerNewTabPath(_project, book.newDraftId());
+          helper
+            ..reply('tracker_change', {...list, 'revision': 2, 'made': 22})
+            ..refuseIf(
+              'tracker_change',
+              (payload) =>
+                  (payload['change']! as Map)['kind'] == 'move_to_release',
+              code: 'tracker_closed',
+              message: 'Release 21 is closed.',
+            );
+          if (both) {
+            helper.refuseIf(
+              'tracker_change',
+              (payload) =>
+                  (payload['change']! as Map)['kind'] == 'set_found_in',
+              code: 'tracker_no_such_item',
+              message: 'There is no release 5.',
+            );
+          }
+          final made = <int>[];
+          await tester.pumpWidget(app(book, path, made: made));
+          await tester.runAsync(pumpEventQueue);
+          await tester.pumpAndSettle();
+          await pick(
+            tester,
+            'tracker-new-release',
+            'tracker-new-release-to-21',
+          );
+          await pick(tester, 'tracker-new-found-in', 'tracker-new-found-in-5');
+          await chooseType(tester, 'bug');
+          await tester.enterText(_key('tracker-new-title'), 'Crash');
+          await tester.pump();
+          await tester.tap(_key('tracker-new-create'));
+          await tester.runAsync(pumpEventQueue);
+          await tester.pumpAndSettle();
+          expect(changeList(), [
+            {'kind': 'add_task', 'title': 'Crash', 'type': 'bug'},
+            {'kind': 'move_to_release', 'number': 22, 'release': 21},
+            {'kind': 'set_found_in', 'number': 22, 'release': 5},
+          ]);
+          expect(made, [22]);
+          expect(
+            book.problem(_project),
+            both
+                ? 'Release 21 is closed.\nThere is no release 5.'
+                : 'Release 21 is closed.',
+          );
+          expect(book.newDraft(path), isNull);
+        },
+      );
+    }
+
+    testWidgets("«Found in release ▾» is chosen as a task's, and set once "
+        'the task is made', (tester) async {
+      helper.replyBy(
+        'tracker_archive',
+        (payload) => {
+          'version': payload['version'],
+          'rows': [
+            {
+              'number': 5,
+              'kind': 'release',
+              'status': 'closed',
+              'title': '0.5',
+              'epic': null,
+              'release': null,
+              'path': '5-v',
+              'created': '2026-11-19T15:40:00+05:00',
+              'closed': '2026-11-30T14:02:11+05:00',
+              'commit': 'c0ffee12',
+            },
+          ],
+          'next': null,
+        },
+      );
+      final list = _list(
+        items: [_row(20, 'release', isRelease: true, next: true)],
+        workflow: _workflow(),
+        archive: 'v1',
+      );
+      final book = await bookOf(tester, list: list);
+      final path = trackerNewTabPath(_project, book.newDraftId());
+      helper.reply('tracker_change', {...list, 'revision': 2, 'made': 22});
+      final made = <int>[];
+      await tester.pumpWidget(app(book, path, made: made));
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+
+      await pick(tester, 'tracker-new-found-in', 'tracker-new-found-in-5');
+      expect(find.text(words.trackerReleaseFoundInOf('0.5')), findsOneWidget);
+      expect(book.newDraft(path)?.foundIn, 5);
+
+      await chooseType(tester, 'bug');
+      await tester.enterText(_key('tracker-new-title'), 'Crash');
+      await tester.pump();
+      await tester.tap(_key('tracker-new-create'));
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(changeList(), [
+        {'kind': 'add_task', 'title': 'Crash', 'type': 'bug'},
+        {'kind': 'set_found_in', 'number': 22, 'release': 5},
+      ]);
+      expect(made, [22]);
+    });
+
+    testWidgets('with releases off there is no «Release ▾»', (tester) async {
+      final book = await bookOf(
+        tester,
+        list: _list(
+          items: [_row(20, 'release', isRelease: true, next: true)],
+          workflow: _workflow(on: false),
+        ),
+      );
+      final path = trackerNewTabPath(_project, book.newDraftId());
+      await tester.pumpWidget(app(book, path));
+      await tester.pumpAndSettle();
+      expect(_key('tracker-new-release'), findsNothing);
+    });
+  });
+}

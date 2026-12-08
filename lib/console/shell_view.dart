@@ -1,0 +1,613 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:xterm2/xterm.dart';
+
+import '../app/formatting.dart';
+import '../core/model/agent_session.dart';
+import '../l10n/app_localizations.dart';
+import '../markdown/md_grid_view.dart' show MdGridChosen;
+import 'agent_frame.dart';
+import 'bottom_memory.dart';
+import 'bottom_terminal.dart';
+import 'chosen_ways.dart';
+import 'console_conductor.dart';
+import 'console_file_drop.dart';
+import 'console_file_menu.dart';
+import 'console_font.dart';
+import 'console_keys.dart';
+import 'console_link.dart';
+import 'console_metrics.dart' show consoleCell;
+import 'console_palette.dart';
+import 'console_view.dart'
+    show consoleLinkTextAt, consoleTextAbove, openPlainLink;
+import 'conversation_prompt.dart' show ConversationPromptChose;
+import 'history_list.dart';
+import 'history_slot.dart';
+import 'picker_card.dart' show PickerCard;
+import 'project_history.dart';
+import 'sent_prompts.dart';
+import 'session_words.dart' show WordsLetGoOnDrag, WordsSelection;
+import 'shell_place.dart' show ShellKind, shellKindOf;
+import 'shell_terminal.dart';
+
+/// A terminal of the window with no agent in the centre: its shell's screen
+/// from edge to edge, or the line in its place when the shell did not start.
+///
+/// The shell starts after the first frame that sized it, in the folder the
+/// terminal keeps. One that exits closes the terminal, which is the
+/// conductor's to do: this view only goes with it. Keys go as in a console,
+/// Shift-Return at the prompt being Return. Command-Up at the prompt opens
+/// the history of the project the shell stands in now, as in a bottom
+/// terminal.
+///
+/// While codex is in it ([codex]) its [AgentFrame] stands round it, as round
+/// a console: the project's terminal under it, codex having what Claude Code
+/// has. Codex gone, the terminal under it stays while its shell runs a
+/// command ([ConsoleConductor.bottomOutlivesCodex]).
+final class ShellView extends StatefulWidget {
+  const ShellView({
+    super.key,
+    required this.terminal,
+    required this.links,
+    required this.codex,
+    required this.conductor,
+    required this.bottoms,
+    this.beside = const [],
+    this.session,
+    this.takesKeys = false,
+  });
+
+  final ShellTerminal terminal;
+
+  /// The agent's row, whose words about its work stand under it
+  /// ([AgentFrame.session]).
+  final AgentSession? session;
+  final ConsoleLinks links;
+
+  /// Whether codex is in it now: see `runsCodex` of the centre.
+  final bool codex;
+
+  final ConsoleConductor conductor;
+  final BottomMemory bottoms;
+
+  /// The bottoms of the window's other sessions, by the ids [BottomMemory]
+  /// keeps them by: where a drag of this one's strip shows their lines.
+  /// Only those the owner watches and that are not unloaded: «выгруженные
+  /// и неотслеживаемые не учитывай» (the owner, 2026-12-02).
+  final Iterable<String> beside;
+
+  /// Whether the terminal takes the keys once it is up, whatever had them
+  /// in the window before, as a console's: the centre's terminal in place
+  /// of one that had them.
+  final bool takesKeys;
+
+  @override
+  State<ShellView> createState() => _ShellViewState();
+}
+
+final class _ShellViewState extends State<ShellView> {
+  final _focus = FocusNode(debugLabel: 'terminal');
+
+  /// The words chosen in the field under the shell ([SessionWordsField]),
+  /// as a console's ([WordsSelection]).
+  late final _words = WordsSelection(
+    onChosen: () {
+      widget.terminal.shell.controller.clearSelection();
+      _page?.letGo();
+    },
+  );
+
+  /// What History's page over the terminal has chosen
+  /// ([HistorySlot.chosen]), copied with Command-C here as a console of
+  /// Claude Code copies it: «почини и то, что в бэклог ушло» (the owner,
+  /// 2026-12-03). Chosen there, the shell's and the field's let go, as
+  /// either chosen lets it go.
+  MdGridChosen? _page;
+
+  /// Takes [page] as the page over the terminal, from the drawer's slot.
+  void _pageIs(MdGridChosen? page) {
+    if (identical(page, _page)) return;
+    _page?.removeListener(_pageChosen);
+    _page = page?..addListener(_pageChosen);
+  }
+
+  void _pageChosen() {
+    widget.terminal.shell.controller.clearSelection();
+    _words.letGo();
+  }
+
+  /// The shell's words chosen: the field's and the page's let go.
+  void _ownChosen() {
+    if (widget.terminal.shell.controller.selection == null) return;
+    _words.letGo();
+    _page?.letGo();
+  }
+
+  /// The menu of the right button on a link to a file.
+  final _fileMenu = ConsoleFileMenuController();
+  late var _keys = _keysOf(widget.terminal.shell);
+
+  /// The project's history over the terminal, while it is shown.
+  ({String project, List<HistoryEntry> entries, bool up})? _history;
+  final _historyList = GlobalKey<HistoryListState>();
+
+  /// The shell's input, the list's filter under Command-Up.
+  final _input = ValueNotifier('');
+
+  /// The keys whose press the list took under Command-Up: their release is
+  /// the list's too, after it closed on them.
+  final _listPressed = <PhysicalKeyboardKey>{};
+
+  ConsoleKeyRouter _keysOf(BottomTerminal shell) => ConsoleKeyRouter(
+    kitty: () => shell.terminal.kittyKeyboardMode != 0,
+    send: (bytes) => shell.terminal.onOutput?.call(bytes),
+    // Another shell keeps no book: Command-Up opens nothing there.
+    search: shellKindOf(shell.shell) == ShellKind.other ? null : _searchByKey,
+    atPrompt: () => shell.atPrompt,
+    reveal: () => unawaited(widget.links.reveal(shell.standsIn)),
+    // The terminal codex runs in has its History over it; a shell with no
+    // agent has none to ask, and the key is the menu bar's.
+    finds: true,
+    chosen: () => shell.controller.selection != null,
+    commandC: (event) => tellCommandC(shell.terminal, event),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    widget.terminal.shell.terminal.addListener(_followShell);
+    widget.terminal.shell.controller.addListener(_ownChosen);
+    _startAfterFrame();
+    if (widget.takesKeys) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _focus.hasFocus || PickerCard.holdsKeys()) return;
+        _focus.requestFocus();
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(ShellView old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.terminal, widget.terminal)) {
+      old.terminal.shell.terminal.removeListener(_followShell);
+      if (_history != null) old.terminal.shell.followInput(false);
+      _history = null;
+      widget.terminal.shell.terminal.addListener(_followShell);
+      old.terminal.shell.controller.removeListener(_ownChosen);
+      widget.terminal.shell.controller.addListener(_ownChosen);
+      _keys = _keysOf(widget.terminal.shell);
+      _startAfterFrame();
+    }
+    // Codex's prompts sent before its row had a thread go with it to the
+    // thread's place, whether or not History is open, and the one waiting
+    // for its Return with them. The same terminal under another row is the
+    // same codex: a thread's row giving way to its process's (the fifth
+    // review of 2026-12-06).
+    if ((old.session, widget.session) case (final was?, final now?)
+        when widget.codex &&
+            (was.id == now.id || identical(old.terminal, widget.terminal))) {
+      final (from, to) = (sentKeyOf(was), sentKeyOf(now));
+      if (from == sentKeyOfRow(was)) {
+        sentPrompts.move(from, to);
+        if (widget.terminal.taskNote case final _Sent note
+            when note.key == from) {
+          note.key = to;
+        }
+      } else if (from != to) {
+        // Another thread before the Return: the words waiting in the
+        // composer go to the one shown now (the fourth review of
+        // 2026-12-06).
+        if (widget.terminal.taskNote case final _Sent note
+            when note.key == from && widget.terminal.taskWaits) {
+          note.moveTo(to);
+        }
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_offeredFor case final was?) {
+      chosenWays.withdrawPrompt(was, _prompt);
+    }
+    widget.terminal.shell.terminal.removeListener(_followShell);
+    widget.terminal.shell.controller.removeListener(_ownChosen);
+    _pageIs(null);
+    if (_history != null) widget.terminal.shell.followInput(false);
+    _input.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  /// After every change of the screen: the list under Command-Up follows
+  /// the input and goes when there is none.
+  void _followShell() {
+    if (!mounted || _history == null) return;
+    switch (widget.terminal.shell.input) {
+      case final input?:
+        _input.value = input;
+      case null:
+        _closeHistory();
+    }
+  }
+
+  /// Command-Up or Command-Down from the router: at the prompt the list opens
+  /// by the cursor, on the arrow's side where it fits, the book of the folder
+  /// the shell stands in now; elsewhere it is the menu bar's. Open, the list
+  /// takes it as ↑ or ↓.
+  bool _searchByKey(bool up) {
+    final shell = widget.terminal.shell;
+    final input = shell.input;
+    if (input == null) return false;
+    final folder = widget.terminal.folder;
+    final project = projectOf(folder);
+    _input.value = input;
+    setState(
+      () => _history = (
+        project: project.substring(project.lastIndexOf('/') + 1),
+        entries: historyFrom(
+          shell.history.read(folder),
+          folder,
+          home: shell.home,
+        ),
+        up: up,
+      ),
+    );
+    // fish's screen holds its suggestion after the line: it is asked.
+    shell.followInput(true);
+    return true;
+  }
+
+  void _closeHistory() {
+    if (_history == null) return;
+    widget.terminal.shell.followInput(false);
+    setState(() => _history = null);
+    _focus.requestFocus();
+  }
+
+  /// [command] in the line's place: the list is only open while the shell
+  /// is at its prompt.
+  void _chosen(String command) {
+    _closeHistory();
+    final shell = widget.terminal.shell;
+    if (shell.atPrompt) shell.replaceInput(command);
+  }
+
+  /// ↑, ↓, Return and Escape are the list's while Command-Up shows it, the
+  /// rest the router's.
+  KeyEventResult _key(FocusNode node, KeyEvent event) {
+    if (_words.copyOn(event) case final copied?) return copied;
+    if (_page?.copyOn(event) case final copied?) return copied;
+    if (event is KeyUpEvent && _listPressed.remove(event.physicalKey)) {
+      return KeyEventResult.handled;
+    }
+    if (_history != null) {
+      final list = _historyList.currentState;
+      if (list != null && list.takeKey(event) == KeyEventResult.handled) {
+        if (event is KeyDownEvent) _listPressed.add(event.physicalKey);
+        return KeyEventResult.handled;
+      }
+    }
+    return _keys.onKeyEvent(node, event);
+  }
+
+  /// After the frame that lays the terminal out at its grid: its shell
+  /// starts. A terminal shown in the centre is one the owner is in, and one
+  /// asleep since the window's start wakes with it.
+  void _startAfterFrame() {
+    final terminal = widget.terminal;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !identical(terminal, widget.terminal)) return;
+      if (terminal.shell.state is BottomIdle) _start();
+    });
+  }
+
+  void _start() {
+    final shell = widget.terminal.shell;
+    final words = AppLocalizations.of(context)!;
+    unawaited(
+      shell.start(
+        folder: widget.terminal.startsIn,
+        columns: shell.terminal.viewWidth,
+        rows: shell.terminal.viewHeight,
+        hints: (
+          none: words.terminalRevealHint,
+          empty: words.terminalHistoryHint,
+          kept: words.terminalHistoryKeptHint,
+        ),
+        restored: (kept, {required thisRun}) => thisRun
+            ? words.terminalKeptThisRun(formatDayAndTime(words, kept))
+            : words.terminalRestored(formatDayAndTime(words, kept)),
+      ),
+    );
+    _focus.requestFocus();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _offer();
+    // Read, not depended on, as a console reads it ([ConsoleView]).
+    _pageIs(context.getInheritedWidgetOfExactType<HistorySlot>()?.chosen);
+    final theme = consoleTheme(Theme.of(context).brightness);
+    final words = AppLocalizations.of(context)!;
+    final terminal = widget.terminal;
+    final shell = terminal.shell;
+    return ListenableBuilder(
+      listenable: shell,
+      builder: (context, _) => _copies(
+        AgentFrame(
+          owner: terminal,
+          job: widget.codex || widget.conductor.bottomOutlivesCodex(terminal)
+              ? terminal.id
+              : null,
+          folder: terminal.folder,
+          bottomOf: () => widget.conductor.terminalBottomOf(terminal),
+          existingBottom: () =>
+              widget.conductor.existingTerminalBottomOf(terminal),
+          mainFocus: _focus,
+          conductor: widget.conductor,
+          links: widget.links,
+          bottoms: widget.bottoms,
+          beside: widget.beside,
+          session: widget.session,
+          words: _words,
+          onSuggestion: widget.codex ? _suggest : null,
+          child: _shellOf(theme, words),
+        ),
+      ),
+    );
+  }
+
+  /// Round [frame]: keys out of the shell in it — History's own prompt
+  /// over the whole agent — copy with Command-C what the summary or the
+  /// page has chosen, as the shell's do ([_key]); the prompt's own choice
+  /// lets theirs go ([ConversationPromptChose]).
+  Widget _copies(Widget frame) => NotificationListener<ConversationPromptChose>(
+    onNotification: (_) {
+      widget.terminal.shell.controller.clearSelection();
+      _words.letGo();
+      _page?.letGo();
+      return true;
+    },
+    child: Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (_, event) =>
+          _words.copyOn(event) ??
+          _page?.copyOn(event) ??
+          KeyEventResult.ignored,
+      child: frame,
+    ),
+  );
+
+  /// The session whose prompts History's own field hands this terminal
+  /// ([chosenWays]): codex's alone.
+  String? _offeredFor;
+
+  void _offer() {
+    final id = widget.codex ? widget.session?.id : null;
+    if (id == _offeredFor) return;
+    if (_offeredFor case final was?) {
+      chosenWays.withdrawPrompt(was, _prompt);
+    }
+    _offeredFor = id;
+    if (id != null) chosenWays.offerPrompt(id, _prompt);
+  }
+
+  /// A prompt written in History's own field over the whole terminal, sent
+  /// to codex's composer as a task is ([ShellTerminal.sendTask]): pasted
+  /// at once or refused, never dropped later. The keys stay in the field.
+  bool _prompt(String text, {required void Function() onDropped}) =>
+      _send(text);
+
+  /// [text] sent to codex's composer ([ShellTerminal.sendTask]) and, once
+  /// taken, told [sentPrompts]: History shows it before codex's hook
+  /// brings it (the owner's task 99). Codex sends with it what stood in its
+  /// composer, and the hook brings that too: what still waits for its
+  /// Return ([ShellTerminal.taskText]), whoever pasted it, goes with it as
+  /// one, and History's prompt of it is said again as the whole.
+  bool _send(String text) {
+    final terminal = widget.terminal;
+    final key = switch (widget.session) {
+      final session? when widget.codex => sentKeyOf(session),
+      _ => null,
+    };
+    // Told under another thread, the words waiting go with this one to the
+    // thread shown now: the Return sends them there.
+    if (terminal.taskNote case final _Sent note when note.key != key) {
+      note.unsend();
+      terminal.taskNote = null;
+    }
+    // What was told of the words waiting is told the whole by the terminal
+    // ([TaskNote.grew]).
+    final joins = terminal.taskWaits && terminal.taskNote != null;
+    if (!terminal.sendTask(text)) return false;
+    if (key != null && !joins) {
+      terminal.taskNote = _Sent(key)..grew(terminal.taskText);
+    }
+    return true;
+  }
+
+  /// One of codex's suggestions on the strip, sent
+  /// ([ShellTerminal.sendTask]) or with [send] false only put into its
+  /// composer ([ShellTerminal.putTask]), as in a console; the keys go to
+  /// the terminal.
+  void _suggest(String text, {required bool send}) {
+    if (widget.session case final session?) {
+      chosenWays.choose(session.id, text, list: session.summary?.suggestionsAt);
+    }
+    final terminal = widget.terminal;
+    if (send ? _send(text) : terminal.putTask(text)) {
+      _focus.requestFocus();
+    }
+  }
+
+  /// The shell's screen, or the line in its place when it did not start.
+  Widget _shellOf(TerminalTheme theme, AppLocalizations words) {
+    final shell = widget.terminal.shell;
+    return switch (shell.state) {
+      BottomFailed() => BottomFailedLine(
+        theme: theme,
+        says: words.bottomTerminalFailed(shell.shell),
+        again: words.consoleTryAgain,
+        onAgain: _start,
+      ),
+      _ => LayoutBuilder(
+        builder: (context, constraints) => Stack(
+          children: [
+            _terminalView(theme),
+            if (_history case final history?) ...[
+              // A press anywhere else lets the list go.
+              Positioned.fill(
+                child: GestureDetector(
+                  key: const Key('history-outside'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _closeHistory,
+                ),
+              ),
+              _placedHistory(history, constraints.biggest),
+            ],
+          ],
+        ),
+      ),
+    };
+  }
+
+  /// How high the list may grow, room allowing, and its distance from the
+  /// edges: as over a bottom terminal.
+  static const _historyHeight = 320.0;
+  static const _historyMargin = 8.0;
+
+  /// The list by its anchor in [area], the row of the shell's cursor.
+  Widget _placedHistory(
+    ({String project, List<HistoryEntry> entries, bool up}) history,
+    Size area,
+  ) {
+    final terminal = widget.terminal.shell.terminal;
+    final row = consoleCell(style: ConsoleFont.of(context)).height;
+    final anchor = Rect.fromLTWH(
+      0,
+      terminal.buffer.cursorY * row,
+      area.width,
+      row,
+    );
+    final text = HistoryList.sizeFor(
+      entries: history.entries,
+      project: history.project,
+      words: AppLocalizations.of(context)!,
+      now: DateTime.now(),
+      base: Theme.of(context).textTheme.bodyMedium ?? const TextStyle(),
+      textScaler: MediaQuery.textScalerOf(context),
+    );
+    final placed = placeHistory(
+      anchor: anchor,
+      area: area,
+      wanted: Size(text.width, math.min(text.height, _historyHeight)),
+      up: history.up,
+      margin: _historyMargin,
+    );
+    return Positioned.fromRect(
+      rect: placed.rect,
+      child: HistoryList(
+        key: _historyList,
+        project: history.project,
+        entries: history.entries,
+        filter: _input,
+        upward: placed.upward,
+        canPasteLines: terminal.bracketedPasteMode,
+        onChoose: _chosen,
+        onClose: _closeHistory,
+      ),
+    );
+  }
+
+  Widget _terminalView(TerminalTheme theme) {
+    final shell = widget.terminal.shell;
+    final folder = widget.terminal.folder;
+    return ConsoleFileDrop(
+      folder: () => widget.terminal.folder,
+      onPaste: (text) {
+        shell.terminal.paste(text);
+        _focus.requestFocus();
+      },
+      child: ConsoleFileMenu(
+        links: widget.links,
+        controller: _fileMenu,
+        child: WordsLetGoOnDrag(
+          selection: _words,
+          alsoLetGo: () => _page?.letGo(),
+          child: TerminalView(
+            key: const Key('shell-terminal'),
+            shell.terminal,
+            controller: shell.controller,
+            theme: theme,
+            textStyle: ConsoleFont.of(context),
+            focusNode: _focus,
+            autofocus: true,
+            hardwareKeyboardOnly: false,
+            onKeyEvent: _key,
+            onHyperlinkTap: (uri) => unawaited(
+              widget.links.open(uri, folder: widget.terminal.folder),
+            ),
+            onTapUp: (details, cell) => openPlainLink(
+              widget.links,
+              shell.terminal,
+              cell,
+              folder: widget.terminal.folder,
+              menu: _fileMenu,
+              position: details.globalPosition,
+            ),
+            onContextPress: (cell, position) => _fileMenu.offer(
+              consoleLinkTextAt(
+                widget.links,
+                shell.terminal,
+                cell,
+                folder: folder,
+              ),
+              position,
+              folder: folder,
+              above: consoleTextAbove(shell.terminal, cell),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A prompt sent to codex as [sentPrompts] keeps it, under [key], till its
+/// Return: told the whole each time more is pasted after it
+/// ([ShellTerminal.taskNote]).
+final class _Sent implements TaskNote {
+  _Sent(this.key);
+
+  /// Where it is kept: the row's place until the row has a thread.
+  String key;
+  SentPrompt? _sent;
+
+  @override
+  void grew(String whole) {
+    unsend();
+    _sent = sentPrompts.add(key, whole);
+  }
+
+  @override
+  void unsent() => unsend();
+
+  void unsend() {
+    if (_sent case final sent?) sentPrompts.drop(key, sent);
+    _sent = null;
+  }
+
+  /// Kept under [to] from now on, what it told taken there.
+  void moveTo(String to) {
+    final text = _sent?.text;
+    unsend();
+    key = to;
+    if (text != null) _sent = sentPrompts.add(to, text);
+  }
+}

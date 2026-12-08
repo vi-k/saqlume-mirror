@@ -1,0 +1,5 @@
+# A session sets any open task to wait, its epic's or not, led or not: what the codex review of task 135 (finding M5) passed through the model. Task 135.
+in: AgentMayWait
+property: OnlyRightWaits
+-     \/ t \in EpicTasks /\ lead = s /\ holder[t] = None /\ status[t] = "open"
++     \/ status[t] = "open"

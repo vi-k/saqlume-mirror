@@ -1,0 +1,6 @@
+# A change of mode lets the waiting tasks go on but keeps the mode. Backlog, the stages model's
+# seven rules.
+in: Mode
+property: ModeAsChosen
+-     IN /\ mode' = [mode EXCEPT ![x] = m]
++     IN /\ mode' = mode

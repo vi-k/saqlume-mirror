@@ -1,0 +1,5 @@
+# Lifting a wait starts the task over from no stage. Task 135.
+in: Lift
+property: WaitKeepsStage
+-     /\ UNCHANGED <<holder, lead, stage, spoke, woke, word, closedAs>>
++     /\ stage' = [stage EXCEPT ![t] = 0] /\ UNCHANGED <<holder, lead, spoke, woke, word, closedAs>>

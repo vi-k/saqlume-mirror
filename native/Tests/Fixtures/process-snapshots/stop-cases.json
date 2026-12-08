@@ -1,0 +1,139 @@
+{
+  "cases": [
+    {
+      "name": "valid-safe-multiple-groups",
+      "root": {"pid": 100, "startTime": 1000, "uid": 501},
+      "callerProcessGroupID": 90,
+      "processes": [
+        {"pid": 100, "ppid": 50, "startTime": 1000, "uid": 501, "processGroupID": 10, "role": "agentSession", "residentBytes": 100},
+        {"pid": 101, "ppid": 100, "startTime": 1001, "uid": 501, "processGroupID": 10, "role": "ordinary", "residentBytes": 50},
+        {"pid": 102, "ppid": 100, "startTime": 1002, "uid": 501, "processGroupID": 11, "role": "ordinary", "residentBytes": 25},
+        {"pid": 103, "ppid": 101, "startTime": 1003, "uid": 501, "processGroupID": 10, "role": "ordinary", "residentBytes": 10}
+      ],
+      "expectedLeafToRootPIDs": [103, 101, 102, 100],
+      "expectedExcludedReasons": []
+    },
+    {
+      "name": "other-uid",
+      "root": {"pid": 100, "startTime": 1000, "uid": 501},
+      "callerProcessGroupID": 90,
+      "processes": [
+        {"pid": 100, "ppid": 50, "startTime": 1000, "uid": 501, "processGroupID": 10, "role": "agentSession", "residentBytes": 1},
+        {"pid": 101, "ppid": 100, "startTime": 1001, "uid": 502, "processGroupID": 10, "role": "ordinary", "residentBytes": 1}
+      ],
+      "expectedLeafToRootPIDs": [100],
+      "expectedExcludedReasons": ["otherUID"]
+    },
+    {
+      "name": "duplicate-pid-and-reused-identity",
+      "root": {"pid": 100, "startTime": 1000, "uid": 501},
+      "callerProcessGroupID": 90,
+      "processes": [
+        {"pid": 100, "ppid": 50, "startTime": 1000, "uid": 501, "processGroupID": 10, "role": "agentSession", "residentBytes": 1},
+        {"pid": 101, "ppid": 100, "startTime": 1001, "uid": 501, "processGroupID": 10, "role": "ordinary", "residentBytes": 1},
+        {"pid": 101, "ppid": 100, "startTime": 2001, "uid": 501, "processGroupID": 10, "role": "ordinary", "residentBytes": 1}
+      ],
+      "expectedLeafToRootPIDs": [100],
+      "expectedExcludedReasons": ["ambiguousPID", "ambiguousPID"]
+    },
+    {
+      "name": "duplicate-exact-identity",
+      "root": {"pid": 100, "startTime": 1000, "uid": 501},
+      "callerProcessGroupID": 90,
+      "processes": [
+        {"pid": 100, "ppid": 50, "startTime": 1000, "uid": 501, "processGroupID": 10, "role": "agentSession", "residentBytes": 1},
+        {"pid": 101, "ppid": 100, "startTime": 1001, "uid": 501, "processGroupID": 10, "role": "ordinary", "residentBytes": 1},
+        {"pid": 101, "ppid": 100, "startTime": 1001, "uid": 501, "processGroupID": 10, "role": "ordinary", "residentBytes": 1}
+      ],
+      "expectedLeafToRootPIDs": [100],
+      "expectedExcludedReasons": ["ambiguousIdentity", "ambiguousIdentity"]
+    },
+    {
+      "name": "missing-root",
+      "root": {"pid": 100, "startTime": 1000, "uid": 501},
+      "callerProcessGroupID": 90,
+      "processes": [
+        {"pid": 101, "ppid": 100, "startTime": 1001, "uid": 501, "processGroupID": 10, "role": "ordinary", "residentBytes": 1}
+      ],
+      "expectedRejection": "missingRoot"
+    },
+    {
+      "name": "cycle",
+      "root": {"pid": 100, "startTime": 1000, "uid": 501},
+      "callerProcessGroupID": 90,
+      "processes": [
+        {"pid": 100, "ppid": 101, "startTime": 1000, "uid": 501, "processGroupID": 10, "role": "agentSession", "residentBytes": 1},
+        {"pid": 101, "ppid": 100, "startTime": 1000, "uid": 501, "processGroupID": 10, "role": "ordinary", "residentBytes": 1}
+      ],
+      "expectedRejection": "cycle"
+    },
+    {
+      "name": "launchd-pid-one",
+      "root": {"pid": 1, "startTime": 1, "uid": 501},
+      "callerProcessGroupID": 90,
+      "processes": [
+        {"pid": 1, "ppid": 0, "startTime": 1, "uid": 501, "processGroupID": 1, "role": "launchd", "residentBytes": 1}
+      ],
+      "expectedRejection": "reservedPID"
+    },
+    {
+      "name": "protected-saqlume-roles",
+      "root": {"pid": 100, "startTime": 1000, "uid": 501},
+      "callerProcessGroupID": 90,
+      "processes": [
+        {"pid": 100, "ppid": 50, "startTime": 1000, "uid": 501, "processGroupID": 10, "role": "agentSession", "residentBytes": 1},
+        {"pid": 101, "ppid": 100, "startTime": 1001, "uid": 501, "processGroupID": 10, "role": "saqlumeHelper", "residentBytes": 1},
+        {"pid": 102, "ppid": 100, "startTime": 1002, "uid": 501, "processGroupID": 10, "role": "saqlumeUI", "residentBytes": 1},
+        {"pid": 103, "ppid": 100, "startTime": 1003, "uid": 501, "processGroupID": 10, "role": "saqlumeHook", "residentBytes": 1}
+      ],
+      "expectedLeafToRootPIDs": [100],
+      "expectedExcludedReasons": ["protectedRole", "protectedRole", "protectedRole"]
+    },
+    {
+      "name": "explicit-protected-and-external-terminal",
+      "root": {"pid": 100, "startTime": 1000, "uid": 501},
+      "callerProcessGroupID": 90,
+      "protectedPIDs": [101],
+      "processes": [
+        {"pid": 100, "ppid": 50, "startTime": 1000, "uid": 501, "processGroupID": 10, "role": "agentSession", "residentBytes": 1},
+        {"pid": 101, "ppid": 100, "startTime": 1001, "uid": 501, "processGroupID": 10, "role": "ordinary", "residentBytes": 1},
+        {"pid": 102, "ppid": 100, "startTime": 1002, "uid": 501, "processGroupID": 10, "role": "externalTerminal", "residentBytes": 1}
+      ],
+      "expectedLeafToRootPIDs": [100],
+      "expectedExcludedReasons": ["explicitlyProtected", "externalProcess"]
+    },
+    {
+      "name": "invalid-process-group",
+      "root": {"pid": 100, "startTime": 1000, "uid": 501},
+      "callerProcessGroupID": 90,
+      "processes": [
+        {"pid": 100, "ppid": 50, "startTime": 1000, "uid": 501, "processGroupID": 10, "role": "agentSession", "residentBytes": 1},
+        {"pid": 101, "ppid": 100, "startTime": 1001, "uid": 501, "processGroupID": 0, "role": "ordinary", "residentBytes": 1}
+      ],
+      "expectedLeafToRootPIDs": [100],
+      "expectedExcludedReasons": ["invalidProcessGroup"]
+    },
+    {
+      "name": "unsafe-group-membership",
+      "root": {"pid": 100, "startTime": 1000, "uid": 501},
+      "callerProcessGroupID": 90,
+      "processes": [
+        {"pid": 100, "ppid": 50, "startTime": 1000, "uid": 501, "processGroupID": 10, "role": "agentSession", "residentBytes": 1},
+        {"pid": 101, "ppid": 100, "startTime": 1001, "uid": 501, "processGroupID": 10, "role": "ordinary", "residentBytes": 1},
+        {"pid": 200, "ppid": 50, "startTime": 900, "uid": 501, "processGroupID": 10, "role": "ordinary", "residentBytes": 1}
+      ],
+      "expectedLeafToRootPIDs": [101, 100],
+      "expectedIndividualInterruptPIDs": [101, 100]
+    },
+    {
+      "name": "changed-ancestry",
+      "root": {"pid": 100, "startTime": 1000, "uid": 501},
+      "callerProcessGroupID": 90,
+      "processes": [
+        {"pid": 100, "ppid": 50, "startTime": 1000, "uid": 501, "processGroupID": 10, "role": "agentSession", "residentBytes": 1},
+        {"pid": 101, "ppid": 999, "startTime": 1001, "uid": 501, "processGroupID": 10, "role": "ordinary", "residentBytes": 1}
+      ],
+      "expectedLeafToRootPIDs": [100]
+    }
+  ]
+}

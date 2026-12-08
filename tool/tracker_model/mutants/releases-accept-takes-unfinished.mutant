@@ -1,0 +1,5 @@
+# "Accept stage" on the release's gate takes a release with a task not done (tracker_release_unfinished missing).
+in: Accept
+property: UnfinishedHoldsTheRelease
+-     /\ IF \A t \in Members(r) : done[t]
++     /\ IF TRUE

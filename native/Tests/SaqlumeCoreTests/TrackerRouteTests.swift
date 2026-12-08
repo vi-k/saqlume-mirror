@@ -1,0 +1,11807 @@
+import Foundation
+import XCTest
+@testable import SaqlumeCore
+
+/// The window's three tracker routes and the revisions the snapshot carries,
+/// end to end through a running daemon.
+final class TrackerRouteTests: XCTestCase {
+    override class func tearDown() {
+        TrackerPreparedCopy.removeAll()
+        super.tearDown()
+    }
+
+    func testListOfAProjectWithoutTracker() async throws {
+        let (fixture, running) = try await Self.start()
+        defer { fixture.remove() }
+        let project = try Self.project(in: fixture)
+
+        let answer = try await running.daemon.handle(
+            try Self.list(project), context: Self.windowCaller
+        )
+
+        XCTAssertEqual(answer.type, "tracker")
+        XCTAssertEqual(answer.payload["project"], .string(project))
+        XCTAssertEqual(answer.payload["exists"], .bool(false))
+        XCTAssertEqual(answer.payload["revision"], .number(0))
+        XCTAssertEqual(answer.payload["items"], .array([]))
+        XCTAssertEqual(answer.payload["aliases"], .object([:]))
+        XCTAssertEqual(answer.payload["notes"], .null)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.tracker"))
+        await running.runtime.shutdown()
+    }
+
+    /// The tracker's own history: a git inside `.tracker` from its making,
+    /// and every change after is a commit there with what it did.
+    func testEveryChangeIsCommitted() async throws {
+        guard let git = TrackerHistory.git() else { throw XCTSkip("no git on this machine") }
+        let (fixture, running) = try await Self.start()
+        defer { fixture.remove() }
+        let project = try Self.project(in: fixture)
+        let created = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("create")]), context: Self.windowCaller)
+        XCTAssertEqual(created.payload["git"], .string("ok"))
+        XCTAssertNil(created.payload["history"])
+        XCTAssertTrue(TrackerHistory.hasCommits(project + "/.tracker"))
+
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("add_task"), "title": .string("First")]),
+            context: Self.windowCaller)
+        // Committed before the answer.
+        XCTAssertEqual(
+            Self.subjects(git: git, in: project + "/.tracker"), ["Add task: First", "Start the tracker's history"])
+
+        // The window's «keep history» is gone: the helper keeps it itself.
+        XCTAssertThrowsError(
+            try Self.change(project, ["kind": .string("keep_history")]))
+
+        // A removed item is named in its commit: the history is where it is
+        // found again.
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("remove"), "number": .number(1)]),
+            context: Self.windowCaller)
+        XCTAssertEqual(
+            Self.subjects(git: git, in: project + "/.tracker").first, "Remove #1: First")
+        await running.runtime.shutdown()
+    }
+
+    private static func subjects(git: String, in folder: String) -> [String] {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: git)
+        process.arguments = ["log", "--format=%s"]
+        process.currentDirectoryURL = URL(fileURLWithPath: folder)
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return [] }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
+    }
+
+    func testCreateThenAddTaskAppearsInListAndSnapshot() async throws {
+        let (fixture, running) = try await Self.start()
+        defer { fixture.remove() }
+        let project = try Self.project(in: fixture)
+        await running.daemon.runSamplingCycle()
+
+        let empty = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+        let created = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("create")]), context: Self.windowCaller
+        )
+        XCTAssertEqual(created.type, "tracker")
+        XCTAssertEqual(created.payload["exists"], .bool(true))
+        XCTAssertGreaterThan(try Self.revision(created), try Self.revision(empty))
+
+        let added = try await running.daemon.handle(
+            try Self.change(project, [
+                "kind": .string("add_task"), "title": .string("Fix the login"),
+                "body": .string("It forgets the email."),
+            ]),
+            context: Self.windowCaller
+        )
+        XCTAssertGreaterThan(try Self.revision(added), try Self.revision(created))
+        let item = try XCTUnwrap(try Self.items(added).first)
+        XCTAssertEqual(item["number"], .number(1))
+        XCTAssertEqual(item["title"], .string("Fix the login"))
+        XCTAssertEqual(item["status"], .string("open"))
+        XCTAssertEqual(item["is_epic"], .bool(false))
+
+        let listed = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+        XCTAssertEqual(try Self.items(listed), try Self.items(added))
+        XCTAssertEqual(try Self.revision(listed), try Self.revision(added))
+
+        let expected = [SnapshotTracker(project: project, revision: try Self.revision(added))]
+        let published = await DaemonFixture.poll {
+            await running.daemon.shared.snapshot()?.trackers == expected
+        }
+        let seen = await running.daemon.shared.snapshot()?.trackers
+        XCTAssertTrue(published, "\(String(describing: seen))")
+        // A sampling cycle keeps them.
+        await running.daemon.runSamplingCycle()
+        let kept = await running.daemon.shared.snapshot()?.trackers
+        XCTAssertEqual(kept, expected)
+        await running.runtime.shutdown()
+    }
+
+    func testChangeFromASessionIsRefused() async throws {
+        let (fixture, running) = try await Self.start()
+        defer { fixture.remove() }
+        let project = try Self.project(in: fixture)
+
+        for caller in [Self.sessionCaller, RequestContext.unknown] {
+            do {
+                _ = try await running.daemon.handle(
+                    try Self.change(project, ["kind": .string("create")]), context: caller
+                )
+                XCTFail("a change from \(caller) went")
+            } catch let failure as any HelperRouteFailure {
+                XCTAssertEqual(failure.routeFailureCode, "owner_only")
+            }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.tracker"))
+        await running.runtime.shutdown()
+    }
+
+    /// The window's reading routes make a desk with a watch: no one else
+    /// asks them. A session reads by `describe_tracker`, which keeps nothing.
+    func testWindowReadsFromASessionAreRefused() async throws {
+        let (fixture, running) = try await Self.start()
+        defer { fixture.remove() }
+        let project = try Self.project(in: fixture)
+        let task = try HelperRouteRequest.decode(
+            kind: .trackerTask, payload: ["project": .string(project), "number": .number(1)]
+        )
+
+        for caller in [Self.sessionCaller, RequestContext.unknown] {
+            for request in [try Self.list(project), task] {
+                do {
+                    _ = try await running.daemon.handle(request, context: caller)
+                    XCTFail("\(request) from \(caller) went")
+                } catch let failure as any HelperRouteFailure {
+                    XCTAssertEqual(failure.routeFailureCode, "owner_only")
+                }
+            }
+        }
+        let desks = await running.daemon.trackerState.desks
+        XCTAssertTrue(desks.isEmpty, "\(desks.keys)")
+        await running.runtime.shutdown()
+    }
+
+    func testWorktreePathMeansTheMainCopy() async throws {
+        let (fixture, running) = try await Self.start()
+        defer { fixture.remove() }
+        let project = try Self.project(in: fixture)
+        let worktree = project + "/.claude/worktrees/w"
+        let own = project + "/.git/worktrees/w"
+        try FileManager.default.createDirectory(atPath: own, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: worktree, withIntermediateDirectories: true)
+        try "../..\n".write(toFile: own + "/commondir", atomically: true, encoding: .utf8)
+        try "gitdir: \(own)\n".write(toFile: worktree + "/.git", atomically: true, encoding: .utf8)
+
+        let created = try await running.daemon.handle(
+            try Self.change(worktree, ["kind": .string("create")]), context: Self.windowCaller
+        )
+
+        XCTAssertEqual(created.payload["project"], .string(project))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: project + "/.tracker/notes.md"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: worktree + "/.tracker"))
+        let listed = try await running.daemon.handle(try Self.list(project + "/"), context: Self.windowCaller)
+        XCTAssertEqual(listed.payload["project"], .string(project))
+        XCTAssertEqual(listed.payload["exists"], .bool(true))
+        await running.runtime.shutdown()
+    }
+
+    func testOutsideEditBumpsRevision() async throws {
+        let (fixture, running) = try await Self.start()
+        defer { fixture.remove() }
+        let project = try Self.project(in: fixture)
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("create")]), context: Self.windowCaller
+        )
+        let added = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("add_task"), "title": .string("Fix the login")]),
+            context: Self.windowCaller
+        )
+        await running.daemon.runSamplingCycle()
+        let before = try Self.revision(added)
+        let folder = try XCTUnwrap(try Self.items(added).first?["folder"]?.text)
+        let file = project + "/.tracker/" + folder + "/task.md"
+
+        let text = try String(contentsOfFile: file, encoding: .utf8)
+        try text.replacingOccurrences(of: "title: Fix the login", with: "title: Fix the login page")
+            .write(toFile: file, atomically: true, encoding: .utf8)
+
+        // Not the first new revision: the scan may come between the file
+        // Foundation writes first (`task.md.sb-…`) and its rename, and the
+        // folder's names changed then, its title not yet.
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let moved = await DaemonFixture.poll(timeout: 5) {
+            let revision = await running.daemon.shared.snapshot()?.trackers.first?.revision ?? 0
+            let title = await desk.index().items.first?.title
+            return revision > before && title == "Fix the login page"
+        }
+        XCTAssertTrue(moved, "no new revision with the new title in the snapshot within five seconds")
+        let listed = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+        XCTAssertEqual(try Self.items(listed).first?["title"], .string("Fix the login page"))
+        await running.runtime.shutdown()
+        let watches = await running.daemon.trackerState.watches
+        XCTAssertTrue(watches.isEmpty, "a watch outlived the helper")
+    }
+
+    /// The hourly sweep runs on the helper's clock: a link left by a rename
+    /// goes a day after its task closed.
+    func testTheSweepRemovesTheLinksOfATaskClosedADayAgo() async throws {
+        let (fixture, running) = try await Self.start()
+        defer { fixture.remove() }
+        let project = try Self.project(in: fixture)
+        // A closed task goes into the archive with its links; what stays
+        // closed in its place is an epic closed outside while a task of it
+        // is open.
+        for change: [String: JSONValue] in [
+            ["kind": .string("create")],
+            ["kind": .string("add_epic"), "title": .string("Payments")],
+            ["kind": .string("add_task"), "title": .string("Refunds"), "epic": .number(1)],
+            ["kind": .string("rename_folder"), "number": .number(1), "slug": .string("pay")],
+        ] {
+            _ = try await running.daemon.handle(try Self.change(project, change), context: Self.windowCaller)
+        }
+        let closed = TrackerDesk.stamp(fixture.clock.now(), zone: .current)
+        try Data("---\ntitle: Payments\nclosed: \(closed)\n---\n".utf8)
+            .write(to: URL(fileURLWithPath: project + "/.tracker/1-pay/epic.md"))
+        let link = project + "/.tracker/1-payments"
+        XCTAssertNotNil(try? FileManager.default.destinationOfSymbolicLink(atPath: link))
+
+        await running.daemon.sweepTrackerAliases()
+        XCTAssertNotNil(try? FileManager.default.destinationOfSymbolicLink(atPath: link), "swept too early")
+        fixture.clock.advance(by: TrackerDesk.aliasLifetime + 60)
+        await running.daemon.sweepTrackerAliases()
+
+        XCTAssertNil(try? FileManager.default.destinationOfSymbolicLink(atPath: link))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: project + "/.tracker/1-pay/epic.md"))
+        await running.runtime.shutdown()
+    }
+
+    func testTaskAnswersEntriesAndFiles() async throws {
+        let (fixture, running) = try await Self.start()
+        defer { fixture.remove() }
+        let project = try Self.project(in: fixture)
+        let picture = fixture.root.appendingPathComponent("paste.png").path
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: URL(fileURLWithPath: picture))
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("create")]), context: Self.windowCaller
+        )
+        _ = try await running.daemon.handle(
+            try Self.change(project, [
+                "kind": .string("add_task"), "title": .string("Fix the login"),
+                "body": .string("It forgets the email."),
+            ]),
+            context: Self.windowCaller
+        )
+        _ = try await running.daemon.handle(
+            try Self.change(project, [
+                "kind": .string("comment"), "number": .number(1), "text": .string("Still there."),
+                "images": .array([.string(picture)]),
+            ]),
+            context: Self.windowCaller
+        )
+
+        // Links are not files of the folder, not even one to a file: the
+        // window would read outside the folder through it.
+        let secret = fixture.root.appendingPathComponent("secret.txt").path
+        try "outside".write(toFile: secret, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(
+            atPath: project + "/.tracker/1-fix-the-login/notes.txt", withDestinationPath: secret
+        )
+        // Nor is the file an atomic write puts beside one before its rename.
+        try "x".write(
+            toFile: project + "/.tracker/1-fix-the-login/img-1.png.sb-dbecb6a4-02CwLa", atomically: false,
+            encoding: .utf8)
+
+        let answer = try await running.daemon.handle(
+            try HelperRouteRequest.decode(
+                kind: .trackerTask, payload: ["project": .string(project), "number": .number(1)]
+            ),
+            context: Self.windowCaller
+        )
+
+        XCTAssertEqual(answer.type, "tracker_task")
+        guard case let .object(item)? = answer.payload["item"] else {
+            return XCTFail("no item: \(answer.payload)")
+        }
+        XCTAssertEqual(item["number"], .number(1))
+        XCTAssertEqual(answer.payload["folder"], .string(project + "/.tracker/1-fix-the-login"))
+        // As `TrackerFormat` reads the file: lines and their ends as written.
+        XCTAssertEqual(answer.payload["body"], .string("It forgets the email.\n"))
+        guard case let .array(entries)? = answer.payload["entries"] else {
+            return XCTFail("no entries: \(answer.payload)")
+        }
+        let authors = entries.compactMap { entry -> String? in
+            guard case let .object(fields) = entry else { return nil }
+            return fields["author"]?.text
+        }
+        XCTAssertEqual(authors, ["note", "owner"])
+        guard case let .object(last)? = entries.last else { return XCTFail("no last entry") }
+        XCTAssertEqual(last["text"], .string("Still there.\n\n![](img-1.png)\n"))
+        XCTAssertNotNil(last["at"]?.text)
+        XCTAssertEqual(answer.payload["files"], .array([.string("img-1.png")]))
+
+        let missing = await Self.failureCode {
+            try await running.daemon.handle(
+                try HelperRouteRequest.decode(
+                    kind: .trackerTask, payload: ["project": .string(project), "number": .number(9)]
+                ),
+                context: Self.windowCaller
+            )
+        }
+        XCTAssertEqual(missing, "tracker_no_such_item")
+        await running.runtime.shutdown()
+    }
+
+    func testRefusalCodesReachTheWire() async throws {
+        let (fixture, running) = try await Self.start()
+        defer { fixture.remove() }
+        let project = try Self.project(in: fixture)
+        let router = RequestRouter(runtimeHandler: running.daemon)
+        let window = Self.windowCaller
+
+        func ask(_ type: String, _ payload: [String: JSONValue]) async -> ResponseEnvelope {
+            await router.handle(
+                RequestEnvelope(requestID: "req-1", type: type, payload: payload), context: window
+            )
+        }
+        func change(_ fields: [String: JSONValue]) async -> ResponseEnvelope {
+            await ask("tracker_change", ["project": .string(project), "change": .object(fields)])
+        }
+
+        let missing = await change(["kind": .string("set_status"), "number": .number(1), "status": .string("done")])
+        XCTAssertEqual(missing.error?.code, "tracker_missing")
+        let created = await change(["kind": .string("create")])
+        XCTAssertNil(created.error)
+        let added = await change(["kind": .string("add_task"), "title": .string("Fix the login")])
+        XCTAssertNil(added.error)
+        let file = project + "/.tracker/1-fix-the-login/task.md"
+        try "no header here\n".write(toFile: file, atomically: true, encoding: .utf8)
+
+        let broken = await change([
+            "kind": .string("set_status"), "number": .number(1), "status": .string("done"),
+        ])
+        XCTAssertEqual(broken.error?.code, "tracker_header_broken")
+        // The journal names the case, not only the type.
+        XCTAssertEqual(
+            LiveHelperDaemon.diagnosticReason(for: TrackerRefusal.headerBroken(1)), "tracker_header_broken"
+        )
+        XCTAssertEqual(LiveHelperDaemon.diagnosticReason(for: TrackerRouteRefusal.ownerOnly), "owner_only")
+        XCTAssertTrue(broken.error?.message.contains("comments still go through") == true)
+        XCTAssertEqual(try String(contentsOfFile: file, encoding: .utf8), "no header here\n")
+
+        try FileManager.default.createDirectory(
+            atPath: project + "/.tracker/1-twin", withIntermediateDirectories: false
+        )
+        try "---\ntitle: Twin\nstatus: open\n---\n".write(
+            toFile: project + "/.tracker/1-twin/task.md", atomically: true, encoding: .utf8
+        )
+        let duplicate = await change(["kind": .string("edit"), "number": .number(1), "title": .string("One")])
+        XCTAssertEqual(duplicate.error?.code, "tracker_duplicate")
+
+        let unknownKind = await change(["kind": .string("explode")])
+        XCTAssertEqual(unknownKind.error?.code, "invalid_request")
+        let unknownField = await change(["kind": .string("create"), "force": .bool(true)])
+        XCTAssertEqual(unknownField.error?.code, "invalid_request")
+        let badStatus = await change(["kind": .string("set_status"), "number": .number(1), "status": .string("late")])
+        XCTAssertEqual(badStatus.error?.code, "invalid_request")
+        // delete_file takes its two keys and no other (codex review
+        // 2026-11-30, finding 15).
+        for spoilt: [String: JSONValue] in [
+            ["kind": .string("delete_file"), "number": .number(1), "name": .string("a.md"), "spare": .bool(true)],
+            ["kind": .string("delete_file"), "number": .number(1)],
+            ["kind": .string("delete_file"), "name": .string("a.md")],
+            ["kind": .string("delete_file"), "number": .number(1), "name": .number(2)],
+            ["kind": .string("delete_file"), "number": .number(1), "name": .string("a\nb.md")],
+            // 2^63 is above `Int.max`, though `Double(Int.max)` rounds to it.
+            ["kind": .string("delete_file"), "number": .number(9_223_372_036_854_775_808), "name": .string("a.md")],
+        ] {
+            let refused = await change(spoilt)
+            XCTAssertEqual(refused.error?.code, "invalid_request", "\(spoilt)")
+        }
+        let relative = await ask("tracker_list", ["project": .string("dev/app")])
+        XCTAssertEqual(relative.error?.code, "invalid_request")
+        // Outside git a folder keeps its own tracker; the home folder and
+        // the root of the disk keep none.
+        let outside = await ask("tracker_list", ["project": .string(fixture.root.path)])
+        XCTAssertNil(outside.error)
+        XCTAssertEqual(outside.payload?["exists"], .bool(false))
+        let home = await ask(
+            "tracker_list",
+            ["project": .string(FileManager.default.homeDirectoryForCurrentUser.path)])
+        XCTAssertEqual(home.error?.code, "invalid_request")
+        let root = await ask("tracker_list", ["project": .string("/")])
+        XCTAssertEqual(root.error?.code, "invalid_request")
+        let fromSession = await router.handle(
+            RequestEnvelope(
+                requestID: "req-2", type: "tracker_change",
+                payload: ["project": .string(project), "change": .object(["kind": .string("create")])]
+            ),
+            context: Self.sessionCaller
+        )
+        XCTAssertEqual(fromSession.error?.code, "owner_only")
+        await running.runtime.shutdown()
+
+        // The six refusals of the stages, from a session's routes and the
+        // window's.
+        let staged = try Self.projectPath()
+        defer { Self.removeProject(staged) }
+        let (stagedFixture, stagedRunning) = try await Self.start(agentCwd: staged)
+        defer { stagedFixture.remove() }
+        try await Self.trackerWithATask(staged, stagedRunning)
+        await stagedRunning.daemon.runSamplingCycle()
+        let stagedRouter = RequestRouter(runtimeHandler: stagedRunning.daemon)
+        func session(_ type: String, _ payload: [String: JSONValue]) async -> ResponseEnvelope {
+            await stagedRouter.handle(
+                RequestEnvelope(requestID: "req-3", type: type, payload: payload), context: Self.sessionCaller)
+        }
+        func owner(_ fields: [String: JSONValue]) async -> ResponseEnvelope {
+            await stagedRouter.handle(
+                RequestEnvelope(
+                    requestID: "req-4", type: "tracker_change",
+                    payload: ["project": .string(staged), "change": .object(fields)]),
+                context: window)
+        }
+        let skip: JSONValue = .string("A one-line fix.")
+
+        let free = await session("set_stage", ["task": .number(1), "stage": .string("build"), "skip": skip])
+        XCTAssertEqual(free.error?.code, "tracker_not_held")
+        let took = await session("take_task", ["task": .number(1)])
+        XCTAssertNil(took.error)
+        let early = await session("set_task", ["task": .number(1), "status": .string("review")])
+        XCTAssertEqual(early.error?.code, "tracker_gate")
+        let unknown = await session("set_stage", ["task": .number(1), "stage": .string("nope")])
+        XCTAssertEqual(unknown.error?.code, "tracker_no_such_stage")
+        let leap = await session("set_stage", ["task": .number(1), "stage": .string("verify")])
+        XCTAssertEqual(leap.error?.code, "tracker_stage_skip")
+        // In interactive a reason passes no gate (task 116).
+        let overGates = await session("set_stage", ["task": .number(1), "stage": .string("build"), "skip": skip])
+        XCTAssertEqual(overGates.error?.code, "tracker_gate_skip")
+        let moved = await session("set_stage", ["task": .number(1), "stage": .string("requirements")])
+        XCTAssertNil(moved.error)
+        XCTAssertEqual(moved.type, "tracker_stage")
+        let notLast = await session("set_task", ["task": .number(1), "status": .string("done")])
+        XCTAssertEqual(notLast.error?.code, "tracker_stage_not_last")
+        // The owner's words pass a gate through the route with quote, and
+        // without it they are refused (the codex review of task 65,
+        // finding 6).
+        let waits = await session("set_task", ["task": .number(1), "status": .string("review")])
+        XCTAssertNil(waits.error)
+        let said = await owner([
+            "kind": .string("comment"), "number": .number(1), "text": .string("Требования принимаю"),
+        ])
+        XCTAssertNil(said.error)
+        let unquoted = await session("set_stage", ["task": .number(1), "stage": .string("design")])
+        XCTAssertEqual(unquoted.error?.code, "tracker_quote")
+        let quoted = await session("set_stage", [
+            "task": .number(1), "stage": .string("design"), "quote": .string("требования принимаю"),
+        ])
+        XCTAssertNil(quoted.error)
+        XCTAssertEqual(quoted.payload?["status"], .string("working"))
+        let epic = await owner(["kind": .string("add_epic"), "title": .string("Payments")])
+        XCTAssertNil(epic.error)
+        // The window asked about task 1 on review in the epic; it has none.
+        let stale = await owner([
+            "kind": .string("set_status"), "number": .number(2), "status": .string("done"),
+            "seen": .array([.number(1)]),
+        ])
+        XCTAssertEqual(stale.error?.code, "tracker_stage_stale")
+        await stagedRunning.runtime.shutdown()
+    }
+
+    /// The first question about a project sweeps at once: a helper restarted
+    /// more often than hourly still clears the links of a task closed long ago.
+    func testTheFirstQuestionSweepsTheLinksOfATaskClosedLongAgo() async throws {
+        let (fixture, running) = try await Self.start()
+        defer { fixture.remove() }
+        let project = try Self.project(in: fixture)
+        // Written two days before the helper's now, by a desk of its own.
+        let past = fixture.clock.now().addingTimeInterval(-2 * TrackerDesk.aliasLifetime)
+        let earlier = TrackerDesk(project: project, clock: { past }, zone: .current)
+        // An epic closed outside while a task of it is open stays in its
+        // place: a closed task would go into the archive with its links.
+        for change: TrackerChange in [
+            .create,
+            .addEpic(title: "Payments", after: nil),
+            .addTask(epic: 1, title: "Refunds", body: nil, after: nil),
+            .renameFolder(number: 1, slug: "pay"),
+        ] {
+            _ = try await earlier.apply(change)
+        }
+        try Data("---\ntitle: Payments\nclosed: \(TrackerDesk.stamp(past, zone: .current))\n---\n".utf8)
+            .write(to: URL(fileURLWithPath: project + "/.tracker/1-pay/epic.md"))
+        await earlier.rescan()
+        let link = project + "/.tracker/1-payments"
+        XCTAssertNotNil(try? FileManager.default.destinationOfSymbolicLink(atPath: link))
+
+        _ = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+
+        let swept = await DaemonFixture.poll {
+            (try? FileManager.default.destinationOfSymbolicLink(atPath: link)) == nil
+        }
+        XCTAssertTrue(swept, "the link of an epic closed two days ago is still there")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: project + "/.tracker/1-pay/epic.md"))
+        await running.runtime.shutdown()
+    }
+
+    /// Every `kind` of `tracker_change` has its line in the fixture, read into
+    /// the change it names.
+    func testEveryChangeKindHasAFixtureLine() throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("protocol/fixtures/requests/tracker_change.jsonl")
+        let lines = try String(contentsOf: url, encoding: .utf8).split(separator: "\n")
+        var changes: [TrackerChange] = []
+        var undelivered: [Int] = []
+        var typed: [Int: LeaseHolder] = [:]
+        for line in lines {
+            let request = try ProtocolCodec.decodeRequest(Data(line.utf8))
+            // The window sends it until it learns that the helper keeps
+            // the history itself; the helper refuses it.
+            if case let .object(change)? = request.payload["change"], change["kind"] == .string("keep_history") {
+                XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .trackerChange, payload: request.payload))
+                continue
+            }
+            guard case let .trackerChange(project, change, delivered, typing) =
+                try HelperRouteRequest.decode(kind: .trackerChange, payload: request.payload)
+            else { return XCTFail("not a change: \(line)") }
+            XCTAssertEqual(project, "/Users/owner/dev/app")
+            if !delivered { undelivered.append(changes.count) }
+            if let typing { typed[changes.count] = typing }
+            changes.append(change)
+        }
+        // The two lines that say `delivered: false`; the rest say nothing.
+        XCTAssertEqual(undelivered, [changes.count - 21, changes.count - 18])
+        // The last names the session the window types into.
+        XCTAssertEqual(typed, [
+            changes.count - 1: .session(vendor: .claude, sessionID: "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b"),
+        ])
+        XCTAssertEqual(changes, [
+            .create,
+            .addTask(epic: 3, title: "Fix the login form", body: "It forgets the email.", after: 12),
+            .addEpic(title: "Payments", body: "Cards and refunds.", after: 3),
+            .addTask(
+                epic: nil, title: "Fix the login form", body: nil, after: nil, slug: "login-form",
+                tags: ["auth", "ios"]),
+            .addEpic(title: "Payments", after: nil, slug: "cards"),
+            .edit(number: 14, title: "Fix the login form on iOS", body: "It forgets the email on iOS."),
+            .setStatus(number: 14, status: .review),
+            .comment(
+                number: 14, text: "Still there after the update.",
+                images: ["/private/var/folders/xy/T/saqlume-paste-1.png"],
+                files: ["/Users/owner/Desktop/notes.md"]
+            ),
+            .place(number: 14, epic: nil, after: 2),
+            .renameFolder(number: 14, slug: "login-form"),
+            .importTodo(
+                epics: [TrackerImportEpic(title: "Payments", tasks: [
+                    TrackerImportTask(title: "Refunds", body: "From the bank's side."),
+                    TrackerImportTask(title: "Receipts", body: nil),
+                ])],
+                tasks: [TrackerImportTask(title: "Update the README", body: nil)]
+            ),
+            .deleteEntry(number: 14, entry: 2, at: "2026-11-20 12:30", author: "owner"),
+            .deleteFile(number: 14, name: "plan.md"),
+            .reply(
+                number: 14, text: "Yes, that one.", images: [], entry: 1, at: "2026-11-20 12:30",
+                author: "session app"),
+            .editEntry(
+                number: 14, entry: 2, at: "2026-11-20 12:30", author: "owner",
+                text: "Fixed the typo.", keep: ["img-1.png"],
+                images: ["/Users/owner/Desktop/shot.png"], files: ["/Users/owner/Desktop/log.txt"]),
+            .remove(number: 14, withTasks: false),
+            .remove(number: 3, withTasks: true),
+            .setTags(number: 14, tags: ["ui", "login"]),
+            .setType(number: 14, type: .bug),
+            .setStatus(number: 14, status: .deferred),
+            .addTask(
+                epic: 3, title: "Tidy the parser", body: nil, after: nil, tags: ["parser"], type: .debt,
+                deferred: true),
+            .reopen(number: 12),
+            .forget(number: 8, withTasks: true),
+            .setMode(number: 3, mode: .auto),
+            .letGo(epic: 3),
+            .releaseHolder(holder: "claude 4b1f9a2c-0000"),
+            .comment(number: 3, text: "Start with the refunds.", images: []),
+            .acceptStage(number: 14, stage: "design", since: 3, workflow: nil),
+            .returnToStage(number: 14, stage: "requirements", text: "Ask the owner first.", workflow: nil),
+            .setStatus(number: 3, status: .done, seen: [14, 15]),
+            .newRelease(title: "Hotfix 0.5.1"),
+            .moveToRelease(number: 14, release: .number(5)),
+            .moveToRelease(number: 14, release: .next),
+            .moveToRelease(number: 14, release: .none),
+            .setFoundIn(number: 14, release: 5),
+            .setFoundIn(number: 14, release: nil),
+            .acceptStage(number: 5, stage: "acceptance", since: 2, composition: [12, 15], workflow: nil),
+            .retitleRelease(number: 5, title: "0.6.0"),
+            .setWaits(number: 11, waits: [10]),
+            .lookedAt(number: 11),
+            // The owner's press under an offer (task 167).
+            .decideOffer(number: 167, offer: 1, decision: .task),
+            .decideOffer(number: 167, offer: 2, decision: .fix),
+            .decideOffer(number: 167, offer: 3, decision: .drop),
+            .comment(number: 14, text: "Refunds first.", images: []),
+        ])
+    }
+
+    /// decide_offer takes a decision of three and no other key: the task
+    /// and the project the helper names itself (task 167).
+    func testADecisionIsStrictlyRead() throws {
+        func decide(_ fields: [String: JSONValue]) throws -> HelperRouteRequest {
+            try Self.change("/Users/owner/dev/app", fields.merging(["kind": .string("decide_offer")]) { $1 })
+        }
+        let good: [String: JSONValue] = ["number": .number(167), "offer": .number(1), "decision": .string("task")]
+        guard case let .trackerChange(_, change, delivered, _) = try decide(good) else { return XCTFail() }
+        XCTAssertEqual(change, .decideOffer(number: 167, offer: 1, decision: .task))
+        XCTAssertTrue(delivered)
+        guard case let .trackerChange(_, _, undelivered, _) =
+            try decide(good.merging(["delivered": .bool(false)]) { $1 })
+        else { return XCTFail() }
+        XCTAssertFalse(undelivered)
+        for bad in [
+            good.merging(["decision": .string("open")]) { $1 },
+            good.merging(["decision": .string("later")]) { $1 },
+            good.merging(["offer": .number(0)]) { $1 },
+            good.merging(["task": .number(3)]) { $1 },
+            good.merging(["project": .string("/Users/owner/dev/lib")]) { $1 },
+            good.filter { $0.key != "offer" },
+            good.filter { $0.key != "decision" },
+        ] {
+            XCTAssertThrowsError(try decide(bad), "\(bad)")
+        }
+    }
+
+    /// The owner's answer to a stop at a stage's limit (task 72).
+    func testAStageLimitPressIsRead() throws {
+        func press(_ change: [String: JSONValue]) throws -> HelperRouteRequest {
+            try HelperRouteRequest.decode(
+                kind: .trackerChange, payload: ["project": .string("/Users/owner/dev/app"), "change": .object(change)])
+        }
+        let good: [String: JSONValue] = [
+            "kind": .string("stage_limit"), "number": .number(3), "stage": .string("review"),
+            "since": .number(2), "action": .string("one_more"),
+        ]
+        guard case let .trackerChange(_, change, _, _) = try press(good) else { return XCTFail("not a change") }
+        XCTAssertEqual(change, .stageLimit(number: 3, stage: "review", since: 2, action: .oneMore))
+        var bad = good
+        bad["action"] = .string("later")
+        XCTAssertThrowsError(try press(bad))
+        bad = good
+        bad["extra"] = .number(1)
+        XCTAssertThrowsError(try press(bad))
+        bad = good
+        bad["since"] = nil
+        XCTAssertThrowsError(try press(bad))
+    }
+
+    /// reason goes with review of a task alone (task 72).
+    func testAReasonIsStrictlyRead() throws {
+        func task(_ payload: [String: JSONValue]) throws -> HelperRouteRequest {
+            try HelperRouteRequest.decode(kind: .setTask, payload: payload)
+        }
+        XCTAssertEqual(
+            try task(["task": .number(2), "status": .string("review"), "reason": .string("stuck")]),
+            .setTask(.task(2), status: .review, reason: "stuck"))
+        XCTAssertThrowsError(try task(["task": .number(2), "status": .string("working"), "reason": .string("x")]))
+        XCTAssertThrowsError(try task(["epic": .number(2), "status": .string("review"), "reason": .string("x")]))
+        XCTAssertThrowsError(
+            try task([
+                "task": .number(2), "status": .string("review"),
+                "reason": .string(String(repeating: "x", count: 501)),
+            ]))
+    }
+
+    /// waits goes with waiting, waiting with waits, on a task alone (task
+    /// 135); set_waits and looked_at take no other key.
+    func testAWaitIsStrictlyRead() throws {
+        func task(_ payload: [String: JSONValue]) throws -> HelperRouteRequest {
+            try HelperRouteRequest.decode(kind: .setTask, payload: payload)
+        }
+        XCTAssertNoThrow(try task(["task": .number(2), "status": .string("waiting"), "waits": .array([.number(1)])]))
+        XCTAssertThrowsError(try task(["task": .number(2), "status": .string("waiting")]))
+        XCTAssertThrowsError(try task(["task": .number(2), "status": .string("open"), "waits": .array([.number(1)])]))
+        XCTAssertThrowsError(try task(["epic": .number(2), "status": .string("waiting"), "waits": .array([.number(1)])]))
+        XCTAssertThrowsError(try task(["task": .number(2), "status": .string("waiting"), "waits": .string("1")]))
+        XCTAssertThrowsError(try task([
+            "task": .number(2), "status": .string("waiting"), "waits": .array((1...101).map { .number(Double($0)) }),
+        ]))
+        let project = "/Users/owner/dev/app"
+        XCTAssertThrowsError(try Self.change(project, ["kind": .string("set_waits"), "number": .number(1)]))
+        XCTAssertThrowsError(try Self.change(project, [
+            "kind": .string("looked_at"), "number": .number(1), "waits": .array([]),
+        ]))
+    }
+
+    /// A comment takes 64 pictures, as the window counts them: 17 were
+    /// refused as a payload not read (the owner's word of 2026-11-20:
+    /// «подними до 64 и пусть окно само говорит про предел»).
+    func testACommentTakesSixtyFourPictures() throws {
+        func comment(_ count: Int) throws -> HelperRouteRequest {
+            try HelperRouteRequest.decode(kind: .trackerChange, payload: [
+                "project": .string("/Users/owner/dev/app"),
+                "change": .object([
+                    "kind": .string("comment"),
+                    "number": .number(14),
+                    "text": .string(""),
+                    "images": .array((0..<count).map { .string("/tmp/saqlume-paste-\($0).png") }),
+                ]),
+            ])
+        }
+        guard case let .trackerChange(_, .comment(_, _, images, _), _, _) = try comment(64) else {
+            return XCTFail("not a comment")
+        }
+        XCTAssertEqual(images.count, 64)
+        XCTAssertThrowsError(try comment(65))
+    }
+
+    /// Files of a comment come by their whole paths, as pictures do, 64 at
+    /// most; an edit takes them only with words to put them after.
+    func testCommentFilesAreWholePathsAndAnEditTakesThemWithWords() throws {
+        func change(_ fields: [String: JSONValue]) throws -> HelperRouteRequest {
+            try HelperRouteRequest.decode(kind: .trackerChange, payload: [
+                "project": .string("/Users/owner/dev/app"), "change": .object(fields),
+            ])
+        }
+        let comment: [String: JSONValue] = [
+            "kind": .string("comment"), "number": .number(14), "text": .string(""),
+        ]
+        guard
+            case let .trackerChange(_, .comment(_, _, _, files), _, _) = try change(
+                comment.merging(["files": .array([.string("/Users/owner/notes.md")])]) { $1 })
+        else { return XCTFail("not a comment") }
+        XCTAssertEqual(files, ["/Users/owner/notes.md"])
+        XCTAssertThrowsError(
+            try change(comment.merging(["files": .array([.string("notes.md")])]) { $1 }))
+        XCTAssertThrowsError(
+            try change(
+                comment.merging([
+                    "files": .array((0..<65).map { .string("/tmp/f-\($0).txt") })
+                ]) { $1 }))
+
+        let edit: [String: JSONValue] = [
+            "kind": .string("edit_entry"), "number": .number(14), "entry": .number(1),
+            "at": .string("2026-11-20 12:30"), "author": .string("owner"),
+            "files": .array([.string("/Users/owner/notes.md")]),
+        ]
+        XCTAssertThrowsError(try change(edit))
+        guard
+            case let .trackerChange(_, .editEntry(_, _, _, _, text, _, _, files), _, _) = try change(
+                edit.merging(["text": .string("Now")]) { $1 })
+        else { return XCTFail("not an edit") }
+        XCTAssertEqual(text, "Now")
+        XCTAssertEqual(files, ["/Users/owner/notes.md"])
+    }
+
+    // MARK: - describe_tracker
+
+    func testDescribeTrackerFromASessionInAWorktree() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let worktree = project + "/.claude/worktrees/w"
+        let (fixture, running) = try await Self.start(agentCwd: worktree)
+        defer { fixture.remove() }
+        let own = project + "/.git/worktrees/w"
+        try FileManager.default.createDirectory(atPath: own, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: worktree, withIntermediateDirectories: true)
+        try "../..\n".write(toFile: own + "/commondir", atomically: true, encoding: .utf8)
+        try "gitdir: \(own)\n".write(toFile: worktree + "/.git", atomically: true, encoding: .utf8)
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("create")]), context: Self.windowCaller
+        )
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("add_epic"), "title": .string("Payments")]),
+            context: Self.windowCaller
+        )
+        _ = try await running.daemon.handle(
+            try Self.change(project, [
+                "kind": .string("add_task"), "epic": .number(1), "title": .string("Refunds"),
+                "body": .string("From the bank."),
+            ]),
+            context: Self.windowCaller
+        )
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("add_task"), "title": .string("Fix the login")]),
+            context: Self.windowCaller
+        )
+        await running.daemon.runSamplingCycle()
+
+        let overview = try await running.daemon.handle(
+            try Self.describe([:]), context: Self.sessionCaller
+        )
+
+        XCTAssertEqual(overview.type, "tracker_overview")
+        XCTAssertEqual(overview.payload["exists"], .bool(true))
+        XCTAssertEqual(overview.payload["project"], .string(project))
+        XCTAssertEqual(overview.payload["notes"], .string(project + "/.tracker/notes.md"))
+        guard case let .array(items)? = overview.payload["items"] else {
+            return XCTFail("no items: \(overview.payload)")
+        }
+        XCTAssertEqual(
+            items.compactMap { item -> String? in
+                guard case let .object(fields) = item, case let .number(number)? = fields["number"],
+                      case let .string(title)? = fields["title"] else { return nil }
+                return "\(Int(number)) \(title)"
+            },
+            ["1 Payments", "2 Refunds", "3 Fix the login"]
+        )
+        guard case let .object(second) = items[1] else { return XCTFail("not an object") }
+        XCTAssertEqual(second["epic"], .number(1))
+        XCTAssertEqual(second["is_epic"], .bool(false))
+        XCTAssertEqual(second["status"], .string("open"))
+        XCTAssertEqual(second["closed"], .null)
+
+        let epic = try await running.daemon.handle(
+            try Self.describe(["epic": .number(1)]), context: Self.sessionCaller
+        )
+        XCTAssertEqual(epic.type, "tracker_epic")
+        guard case let .array(tasks)? = epic.payload["tasks"] else {
+            return XCTFail("no tasks: \(epic.payload)")
+        }
+        XCTAssertEqual(tasks.count, 1)
+        XCTAssertEqual(epic.payload["notes"], .string(project + "/.tracker/notes.md"))
+        // How a lead works the MCP server adds, not the helper (task 56).
+        XCTAssertNil(epic.payload["lead"])
+        let asTask = try await running.daemon.handle(
+            try Self.describe(["task": .number(2)]), context: Self.sessionCaller
+        )
+        XCTAssertEqual(asTask.payload["notes"], .string(project + "/.tracker/notes.md"))
+        do {
+            _ = try await running.daemon.handle(
+                try Self.describe(["task": .number(1)]), context: Self.sessionCaller
+            )
+            XCTFail("an epic was read as a task")
+        } catch let failure as any HelperRouteFailure {
+            XCTAssertTrue(failure.routeFailureMessage.contains("epic"), failure.routeFailureMessage)
+            XCTAssertTrue(failure.routeFailureMessage.contains("`epic`"), failure.routeFailureMessage)
+        }
+        // The epic's own feed: the note that made it, not its task's.
+        guard case let .array(entries)? = epic.payload["entries"] else {
+            return XCTFail("no entries: \(epic.payload)")
+        }
+        XCTAssertEqual(entries.count, 1)
+
+        for (arguments, code) in [
+            (["epic": JSONValue.number(2)], "tracker_not_an_epic"),
+            (["epic": .number(9)], "tracker_no_such_item"),
+            (["task": .number(1)], "tracker_no_such_item"),
+            (["task": .number(9)], "tracker_no_such_item"),
+        ] {
+            let failed = await Self.failureCode {
+                try await running.daemon.handle(try Self.describe(arguments), context: Self.sessionCaller)
+            }
+            XCTAssertEqual(failed, code, "\(arguments)")
+        }
+        XCTAssertThrowsError(try Self.describe(["epic": .number(1), "task": .number(2)]))
+        await running.runtime.shutdown()
+    }
+
+    func testDescribeTrackerWithoutTracker() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        await running.daemon.runSamplingCycle()
+
+        let answer = try await running.daemon.handle(try Self.describe([:]), context: Self.sessionCaller)
+
+        XCTAssertEqual(answer.payload["exists"], .bool(false))
+        let asked = try await running.daemon.handle(
+            try Self.describe(["task": .number(1)]), context: Self.sessionCaller
+        )
+        XCTAssertEqual(asked.payload["exists"], .bool(false))
+        XCTAssertEqual(asked.payload["notes"], .null)
+        XCTAssertEqual(answer.payload["notes"], .null)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.tracker"))
+        await running.runtime.shutdown()
+    }
+
+    func testDescribeTrackerTask() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("create")]), context: Self.windowCaller
+        )
+        _ = try await running.daemon.handle(
+            try Self.change(project, [
+                "kind": .string("add_task"), "title": .string("Fix the login"),
+                "body": .string("It forgets the email."),
+            ]),
+            context: Self.windowCaller
+        )
+        _ = try await running.daemon.handle(
+            try Self.change(project, [
+                "kind": .string("comment"), "number": .number(1), "text": .string("Still there."),
+            ]),
+            context: Self.windowCaller
+        )
+        await running.daemon.runSamplingCycle()
+
+        let described = try await running.daemon.handle(
+            try Self.describe(["task": .number(1)]), context: Self.sessionCaller
+        )
+        let window = try await running.daemon.handle(
+            try HelperRouteRequest.decode(
+                kind: .trackerTask, payload: ["project": .string(project), "number": .number(1)]
+            ),
+            context: Self.windowCaller
+        )
+
+        XCTAssertEqual(described.type, "tracker_task")
+        // The session read the owner's comment: the file and both answers
+        // say so, and the window marks it.
+        XCTAssertEqual(described.payload["read"], .number(2))
+        XCTAssertTrue(
+            (try String(contentsOfFile: project + "/.tracker/1-fix-the-login/task.md", encoding: .utf8))
+                .contains("\nread: 2\n"))
+        // The window's answer does not carry the notes; the agent's does.
+        XCTAssertNil(window.payload["notes"])
+        XCTAssertEqual(described.payload["notes"], .string(project + "/.tracker/notes.md"))
+        // The owner's comment no session had read comes new; the window's
+        // answer, read after it, has no such mark.
+        XCTAssertEqual(Self.newEntries(described), ["Still there."])
+        var withoutNotes = Self.withoutNew(described).payload
+        withoutNotes["notes"] = nil
+        // Both say the stages; only the agent's says the texts a session
+        // reads, and only the window's why a stage was skipped.
+        XCTAssertEqual(withoutNotes["workflow"], .string("standard"))
+        XCTAssertEqual(window.payload["workflow"], .string("standard"))
+        for key in ["stage_text", "first_thing"] {
+            withoutNotes[key] = nil
+        }
+        var windowPayload = window.payload
+        XCTAssertEqual(windowPayload["skip_reasons"], .object([:]))
+        windowPayload["skip_reasons"] = nil
+        XCTAssertEqual(withoutNotes, windowPayload)
+        await running.runtime.shutdown()
+    }
+
+    /// The owner's entries no session had read before this reading come
+    /// with new: true, so that a session told of a comment finds it among
+    /// the history (live probe 2026-11-23: a Codex took «проверка» for
+    /// history); a reading after that has none new.
+    func testDescribeTrackerSaysWhichOfTheOwnersEntriesAreNew() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        for change: [String: JSONValue] in [
+            ["kind": .string("create")],
+            ["kind": .string("add_task"), "title": .string("Fix the login"), "body": .string("Body")],
+            ["kind": .string("comment"), "number": .number(1), "text": .string("First")],
+        ] {
+            _ = try await running.daemon.handle(
+                try Self.change(project, change), context: Self.windowCaller)
+        }
+        await running.daemon.runSamplingCycle()
+        func read() async throws -> [String] {
+            Self.newEntries(try await running.daemon.handle(
+                try Self.describe(["task": .number(1)]), context: Self.sessionCaller))
+        }
+
+        var new = try await read()
+        XCTAssertEqual(new, ["First"])
+        new = try await read()
+        XCTAssertEqual(new, [])
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("comment"), "number": .number(1), "text": .string("Second")]),
+            context: Self.windowCaller)
+        new = try await read()
+        XCTAssertEqual(new, ["Second"])
+        await running.runtime.shutdown()
+    }
+
+    /// The texts of the entries of `answer` marked new.
+    static func newEntries(_ answer: HelperRouteResponse) -> [String] {
+        guard case let .array(entries)? = answer.payload["entries"] else { return [] }
+        return entries.compactMap { entry in
+            guard case let .object(fields) = entry, fields["new"] == .bool(true),
+                  case let .string(text)? = fields["text"] else { return nil }
+            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+
+    /// `answer` with no entry marked new.
+    static func withoutNew(_ answer: HelperRouteResponse) -> HelperRouteResponse {
+        var payload = answer.payload
+        if case let .array(entries)? = payload["entries"] {
+            payload["entries"] = .array(entries.map { entry in
+                guard case var .object(fields) = entry else { return entry }
+                fields["new"] = nil
+                return .object(fields)
+            })
+        }
+        return HelperRouteResponse(type: answer.type, payload: payload)
+    }
+
+    /// The session reads which entries the owner changed since its last
+    /// reading, once: the reading counts them read again.
+    func testDescribeTrackerSaysWhichEntriesWereEdited() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        for change: [String: JSONValue] in [
+            ["kind": .string("create")],
+            ["kind": .string("add_task"), "title": .string("Fix the login"), "body": .string("Body")],
+            ["kind": .string("comment"), "number": .number(1), "text": .string("First")],
+            ["kind": .string("comment"), "number": .number(1), "text": .string("Second")],
+        ] {
+            _ = try await running.daemon.handle(
+                try Self.change(project, change), context: Self.windowCaller)
+        }
+        await running.daemon.runSamplingCycle()
+
+        func edited() async throws -> [Bool] {
+            let answer = try await running.daemon.handle(
+                try Self.describe(["task": .number(1)]), context: Self.sessionCaller)
+            guard case let .array(entries)? = answer.payload["entries"] else {
+                XCTFail("no entries: \(answer.payload)")
+                return []
+            }
+            return entries.map { entry in
+                guard case let .object(fields) = entry else { return false }
+                return fields["edited"] == .bool(true)
+            }
+        }
+        var seen = try await edited()
+        XCTAssertEqual(seen, [false, false, false])
+
+        let file = project + "/.tracker/1-fix-the-login/task.md"
+        let first = TrackerFormat.parse(try String(contentsOfFile: file, encoding: .utf8)).entries[1]
+        _ = try await running.daemon.handle(
+            try Self.change(project, [
+                "kind": .string("edit_entry"), "number": .number(1), "entry": .number(1),
+                "at": .string(first.at), "author": .string(first.author),
+                "text": .string("First, changed"),
+            ]),
+            context: Self.windowCaller)
+        // The window's reading counts nothing: the mark is the session's.
+        let window = try await running.daemon.handle(
+            try HelperRouteRequest.decode(
+                kind: .trackerTask, payload: ["project": .string(project), "number": .number(1)]),
+            context: Self.windowCaller)
+        guard case let .array(shown)? = window.payload["entries"],
+            case let .object(changed) = shown[1]
+        else { return XCTFail("no entries: \(window.payload)") }
+        XCTAssertEqual(changed["edited"], .bool(true))
+
+        seen = try await edited()
+        XCTAssertEqual(seen, [false, true, false])
+        seen = try await edited()
+        XCTAssertEqual(seen, [false, false, false])
+        await running.runtime.shutdown()
+    }
+
+    /// A session reading the tracker starts no watch: a watch is the
+    /// window's. The list is read through the project's one desk, which
+    /// readies the tracker and is kept for the sessions' later writes,
+    /// without a watch.
+    func testDescribeTrackerStartsNoWatch() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let earlier = TrackerDesk(project: project, clock: { Self.now }, zone: .current)
+        _ = try await earlier.apply(.create)
+        _ = try await earlier.apply(.addTask(epic: nil, title: "Fix the login", body: "Body", after: nil))
+        await running.daemon.runSamplingCycle()
+
+        let overview = try await running.daemon.handle(try Self.describe([:]), context: Self.sessionCaller)
+        let listed = await running.daemon.trackerState.desks
+        XCTAssertEqual(Array(listed.keys), [project])
+        let task = try await running.daemon.handle(
+            try Self.describe(["task": .number(1)]), context: Self.sessionCaller
+        )
+
+        XCTAssertEqual(overview.payload["exists"], .bool(true))
+        XCTAssertEqual(task.type, "tracker_task")
+        let state = await running.daemon.trackerState
+        XCTAssertEqual(Array(state.desks.keys), [project])
+        XCTAssertTrue(state.watches.isEmpty)
+        XCTAssertTrue(state.feeds.isEmpty)
+        XCTAssertTrue(state.revisions.isEmpty)
+        await running.runtime.shutdown()
+    }
+
+    /// A session's first reading readies an old tracker as the window's
+    /// does: its history, `.last-number` and `archive.jsonl`.
+    func testDescribeTrackerPreparesTheTracker() async throws {
+        guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let tracker = project + "/.tracker"
+        try FileManager.default.createDirectory(atPath: tracker + "/4-old", withIntermediateDirectories: true)
+        try "".write(toFile: tracker + "/notes.md", atomically: true, encoding: .utf8)
+        try "---\ntitle: Old\nstatus: open\norder: 1024\n---\n"
+            .write(toFile: tracker + "/4-old/task.md", atomically: true, encoding: .utf8)
+        await running.daemon.runSamplingCycle()
+
+        let overview = try await running.daemon.handle(try Self.describe([:]), context: Self.sessionCaller)
+
+        XCTAssertEqual(overview.payload["exists"], .bool(true))
+        XCTAssertTrue(TrackerHistory.hasCommits(tracker))
+        XCTAssertEqual(try String(contentsOfFile: tracker + "/.last-number", encoding: .utf8), "4\n")
+        XCTAssertEqual(try String(contentsOfFile: tracker + "/archive.jsonl", encoding: .utf8), "")
+        XCTAssertTrue(try TrackerHistory.isClean(tracker, path: "."))
+        await running.runtime.shutdown()
+    }
+
+    func testDescribeTrackerRefusesANumberTwoFoldersShare() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        for folder in ["1-first", "1-second"] {
+            try FileManager.default.createDirectory(
+                atPath: project + "/.tracker/" + folder, withIntermediateDirectories: true
+            )
+            try "---\ntitle: \(folder)\n---\n".write(
+                toFile: project + "/.tracker/" + folder + "/task.md", atomically: true, encoding: .utf8
+            )
+        }
+        await running.daemon.runSamplingCycle()
+
+        let failed = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.describe(["task": .number(1)]), context: Self.sessionCaller
+            )
+        }
+
+        XCTAssertEqual(failed, "tracker_duplicate")
+        await running.runtime.shutdown()
+    }
+
+    /// A `task.md` that is a link to a file outside `.tracker/` is not read.
+    func testDescribeTrackerDoesNotFollowALinkedTaskFile() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let folder = project + "/.tracker/1-linked"
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        let secret = project + "/secret.txt"
+        try "---\ntitle: Secret title\n---\nTOP SECRET\n".write(
+            toFile: secret, atomically: true, encoding: .utf8
+        )
+        try FileManager.default.createSymbolicLink(atPath: folder + "/task.md", withDestinationPath: secret)
+        await running.daemon.runSamplingCycle()
+
+        let answer = try await running.daemon.handle(
+            try Self.describe(["task": .number(1)]), context: Self.sessionCaller
+        )
+
+        XCTAssertEqual(answer.payload["body"], .string(""))
+        XCTAssertEqual(answer.payload["entries"], .array([]))
+        XCTAssertFalse("\(answer.payload)".contains("TOP SECRET"))
+        XCTAssertFalse("\(answer.payload)".contains("Secret title"))
+        await running.runtime.shutdown()
+    }
+
+    func testDescribeTrackerNamesAThread() {
+        XCTAssertTrue(HelperRouteKind.describeTracker.namesAThread)
+    }
+
+    // MARK: - A session's writes
+
+    /// Every agent route has its lines in the fixtures, each read into the
+    /// request it names.
+    func testEveryAgentRouteHasAFixtureLine() throws {
+        var read: [HelperRouteRequest] = []
+        for kind in Self.agentRoutes {
+            for line in try Self.fixtureLines(kind.rawValue) {
+                let request = try ProtocolCodec.decodeRequest(Data(line.utf8))
+                XCTAssertEqual(request.type, kind.rawValue)
+                read.append(try HelperRouteRequest.decode(kind: kind, payload: request.payload))
+            }
+        }
+        XCTAssertEqual(read, [
+            .postTask(.task(14), text: "Fixed: the form keeps the email now."),
+            .postTask(.epic(3), text: "Refunds and receipts are split into two tasks."),
+            .postTask(.release(5), text: "The version is 0.6.0."),
+            .takeTask(.task(14), slug: nil),
+            .takeTask(.task(14), slug: "login-form"),
+            .takeTask(.epic(3), slug: nil),
+            .setTask(.task(14), status: .review),
+            .setTask(.epic(3), status: .open),
+            .setTask(.task(14), status: .done, quote: "#14 принимаю"),
+            .setTask(.release(5), status: .review),
+            .setTask(.task(11), status: .waiting, waits: [10]),
+            .setTask(.task(11), status: .waiting, quote: "пусть ждёт #10", waits: [10, 12]),
+            .setStage(.task(14), stage: "build", skip: nil),
+            .setStage(.task(14), stage: "build", skip: "A one-line fix needs no plan."),
+            .setStage(.epic(3), stage: "work", skip: nil),
+            .setStage(
+                .task(14), stage: "build", skip: "A one-line fix needs no plan.", quote: "#14 дизайн принимаю"),
+            .setStage(.release(5), stage: "version", skip: nil),
+            .addTask(epic: nil, title: "Fix the logout", text: nil, slug: nil),
+            .addTask(epic: 3, title: "Refunds", text: nil, slug: nil),
+            .addTask(epic: nil, title: "Fix the logout", text: "It keeps the session.", slug: nil),
+            .addTask(epic: nil, title: "Fix the logout", text: nil, slug: "logout"),
+            .addTask(
+                epic: 3, title: "Tidy the parser", text: nil, slug: nil, type: .debt, tags: ["parser"],
+                deferred: true),
+            // Into another project's tracker (task 93).
+            .addTask(
+                epic: nil, title: "Saqlume loses the tab", text: "Seen from another project.", slug: nil,
+                type: .bug, project: "/Users/owner/dev/saqlume"),
+            // Deferred on the owner's words (task 167).
+            .addTask(
+                epic: nil, title: "Tidy the parser", text: nil, slug: nil, deferred: true,
+                quote: "заведи отложенную на парсер"),
+            .putFile(.task(14), name: "report.md", source: .copy(path: "/Users/owner/dev/app/report.md")),
+            .putFile(.epic(3), name: "plan.md", source: .text("# Plan\n")),
+            // A session that still sends the old `note` flag is not refused.
+            .putFile(.task(14), name: "report.md", source: .copy(path: "/Users/owner/dev/app/report.md")),
+            .putFile(.release(5), name: "notes.txt", source: .text("What is new in 0.6.0.\n")),
+            .putFile(
+                .task(96), name: "trace.log", source: .copy(path: "/Users/owner/dev/app/trace.log"),
+                project: "/Users/owner/dev/saqlume"),
+            .takeRelease(release: 5),
+            .setRelease(release: 5, edit: .title("0.6.0")),
+            .setRelease(release: 5, edit: .close),
+            .setType(task: 14, type: .bug),
+            .addEpic(title: "Payments", text: nil, slug: nil),
+            .addEpic(title: "Payments", text: "Refunds and receipts.", slug: "payments"),
+            .moveTask(task: 14, epic: 3, after: nil),
+            .moveTask(task: 14, epic: 3, after: 12),
+            .moveTask(task: 14, epic: nil, after: nil),
+            // An offer to the owner (task 167).
+            .offerTask(
+                .task(14), title: "The export drops the time zone",
+                text: "Seen while fixing the login form: not this task's work, and the reports show the wrong hour."),
+            .offerTask(
+                .epic(3), title: "flutter_svg draws the arrow upside down",
+                text: "A bug of the library, not of the app.", project: "/Users/owner/dev/flutter_svg"),
+        ])
+    }
+
+    /// What the helper reads off a payload before any desk sees it.
+    func testABadAgentPayloadIsRefused() throws {
+        let long = String(repeating: "a", count: 20_001)
+        let bad: [(HelperRouteKind, [String: JSONValue])] = [
+            (.postTask, ["task": .number(1), "text": .string("")]),
+            (.postTask, ["task": .number(1), "text": .string(" \n\t ")]),
+            (.postTask, ["task": .number(1), "text": .string(long)]),
+            (.postTask, ["text": .string("Done.")]),
+            (.postTask, ["task": .number(1), "epic": .number(2), "text": .string("Done.")]),
+            (.postTask, ["task": .number(0), "text": .string("Done.")]),
+            (.postTask, ["task": .number(1), "text": .string("Done."), "author": .string("owner")]),
+            (.takeTask, [:]),
+            (.takeTask, ["task": .number(1.5)]),
+            (.setTask, ["task": .number(1)]),
+            (.setTask, ["task": .number(1), "status": .string("finished")]),
+            (.setStage, ["task": .number(1)]),
+            (.setStage, ["stage": .string("build")]),
+            (.setStage, ["task": .number(1), "epic": .number(2), "stage": .string("build")]),
+            (.setStage, ["task": .number(1), "stage": .string("")]),
+            (.setStage, ["task": .number(1), "stage": .string("bu\nild")]),
+            (.setStage, ["task": .number(1), "stage": .string(String(repeating: "a", count: 65))]),
+            (.setStage, ["task": .number(1), "stage": .number(3)]),
+            (.setStage, ["task": .number(1), "stage": .string("build"), "skip": .number(1)]),
+            (.setStage, ["task": .number(1), "stage": .string("build"), "skip": .string("a\u{0}b")]),
+            (.setStage, [
+                "task": .number(1), "stage": .string("build"), "skip": .string(String(repeating: "a", count: 8_193)),
+            ]),
+            (.setStage, ["task": .number(1), "stage": .string("build"), "force": .bool(true)]),
+            (.addTask, ["title": .string("  ")]),
+            (.addTask, [:]),
+            (.addTask, ["title": .string("X"), "deferred": .bool(true), "quote": .number(1)]),
+            (.offerTask, ["task": .number(1), "title": .string("X")]),
+            (.offerTask, ["task": .number(1), "title": .string("X"), "text": .string(" \n ")]),
+            (.offerTask, ["task": .number(1), "title": .string(" "), "text": .string("Why.")]),
+            (.offerTask, ["title": .string("X"), "text": .string("Why.")]),
+            (.offerTask, ["release": .number(1), "title": .string("X"), "text": .string("Why.")]),
+            (.offerTask, ["task": .number(1), "epic": .number(2), "title": .string("X"), "text": .string("Why.")]),
+            (.offerTask, ["task": .number(1), "title": .string("X"), "text": .string("Why."), "deferred": .bool(true)]),
+            (.putFile, ["task": .number(1), "name": .string("a.txt")]),
+            (.putFile, [
+                "task": .number(1), "name": .string("a.txt"), "path": .string("/a"), "text": .string("b"),
+            ]),
+            (.putFile, ["task": .number(1), "name": .string("a.txt"), "path": .string("a/b.txt")]),
+            (.setType, ["task": .number(1)]),
+            (.setType, ["type": .string("bug")]),
+            (.setType, ["task": .number(1), "type": .string("idea")]),
+            (.setType, ["task": .number(1), "type": .null]),
+            (.setType, ["epic": .number(1), "type": .string("bug")]),
+            (.addEpic, [:]),
+            (.addEpic, ["title": .string(" ")]),
+            (.addEpic, ["title": .string("Payments"), "epic": .number(1)]),
+            (.moveTask, ["task": .number(1)]),
+            (.moveTask, ["task": .number(1), "epic": .null]),
+            (.moveTask, ["task": .number(1), "epic": .number(-1)]),
+            (.moveTask, ["epic": .number(3)]),
+            (.moveTask, ["task": .number(1), "epic": .number(3), "after": .number(0)]),
+        ]
+        for (kind, payload) in bad {
+            XCTAssertThrowsError(try HelperRouteRequest.decode(kind: kind, payload: payload), "\(kind) \(payload)")
+        }
+        // 20 000 characters after trimming, not bytes: Cyrillic is two each.
+        let cyrillic = String(repeating: "я", count: 20_000)
+        XCTAssertEqual(
+            try HelperRouteRequest.decode(
+                kind: .postTask, payload: ["task": .number(1), "text": .string("\n" + cyrillic + "\n")]
+            ),
+            .postTask(.task(1), text: cyrillic)
+        )
+    }
+
+    func testAgentRoutesNameAThreadAndLeaveTheLine() {
+        for kind in Self.agentRoutes {
+            XCTAssertTrue(kind.namesAThread, kind.rawValue)
+            XCTAssertTrue(kind.leavesTheLine, kind.rawValue)
+            XCTAssertFalse(kind.acceptsUnknownFields, kind.rawValue)
+        }
+    }
+
+    /// A session in a worktree writes into the main checkout's tracker, and
+    /// the window's desk moves, so the open task is read again.
+    func testASessionInAWorktreeAnswersInTheMainTracker() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let worktree = try Self.worktree(in: project)
+        let (fixture, running) = try await Self.start(agentCwd: worktree)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        // The feed would publish the revision too, a moment later: without
+        // it, only the route's own word can move it.
+        await running.daemon.trackerState.feeds[project]?.cancel()
+        await Task.yield()
+        let revisions = await running.daemon.trackerState.revisions
+        let before = try XCTUnwrap(revisions[project])
+
+        let answer = try await running.daemon.handle(
+            try Self.agent(.postTask, ["task": .number(1), "text": .string("  Fixed it.\n")]),
+            context: Self.sessionCaller
+        )
+
+        XCTAssertEqual(answer.type, "tracker_posted")
+        XCTAssertEqual(answer.payload["number"], .number(1))
+        let folder = try XCTUnwrap(answer.payload["folder"]?.text)
+        XCTAssertTrue(folder.hasPrefix(project + "/.tracker/1-"), folder)
+        XCTAssertEqual(answer.payload["entries"], .number(2))
+        let doc = TrackerFormat.parse(try String(contentsOfFile: folder + "/task.md", encoding: .utf8))
+        XCTAssertEqual(doc.entries.count, 2)
+        XCTAssertEqual(doc.entries.last?.author, "session tracker")
+        XCTAssertEqual(doc.entries.last?.text.trimmingCharacters(in: .whitespacesAndNewlines), "Fixed it.")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: worktree + "/.tracker"))
+        let later = await running.daemon.trackerState.revisions
+        let after = try XCTUnwrap(later[project])
+        XCTAssertGreaterThan(after, before)
+        await running.runtime.shutdown()
+    }
+
+    /// The author is one line `TrackerFormat.parse` reads back: the
+    /// session's vendor and id when it has no name, and a name with a line
+    /// break or a `·` made one line without it.
+    func testASessionWithoutANameSignsWithItsVendorAndId() async throws {
+        for (name, author) in [(nil, "session claude 019a1b2c"), ("a·b\nc", "session a b c")] as [(String?, String)] {
+            let project = try Self.projectPath()
+            defer { Self.removeProject(project) }
+            let (fixture, running) = try await Self.start(agentCwd: project, name: name)
+            defer { fixture.remove() }
+            // No window desk: the write goes through one made for it.
+            let earlier = TrackerDesk(project: project, clock: { Self.now }, zone: .current)
+            _ = try await earlier.apply(.create)
+            _ = try await earlier.apply(.addTask(epic: nil, title: "Fix the login", body: nil, after: nil))
+            await running.daemon.runSamplingCycle()
+
+            let answer = try await running.daemon.handle(
+                try Self.agent(.postTask, ["task": .number(1), "text": .string("Done.")]),
+                context: Self.sessionCaller
+            )
+
+            let folder = try XCTUnwrap(answer.payload["folder"]?.text)
+            let text = try String(contentsOfFile: folder + "/task.md", encoding: .utf8)
+            let doc = TrackerFormat.parse(text)
+            XCTAssertEqual(doc.entries.count, 2, text)
+            XCTAssertEqual(doc.entries.last?.author, author, text)
+            XCTAssertEqual(doc.entries.last?.text.trimmingCharacters(in: .whitespacesAndNewlines), "Done.")
+            XCTAssertTrue(text.contains(" · \(author)\n"), text)
+            // The sessions' desk, without the window's watch.
+            let state = await running.daemon.trackerState
+            XCTAssertEqual(Array(state.desks.keys), [project])
+            XCTAssertTrue(state.watches.isEmpty)
+            XCTAssertTrue(state.revisions.isEmpty)
+            await running.runtime.shutdown()
+        }
+    }
+
+    /// A name is cut to a hundred characters, so the owner's answer, edit
+    /// or deletion can name the entry: the window's request takes an author
+    /// of at most 1 024 bytes. Characters of many scalars are cut sooner.
+    func testALongSessionNameIsCut() throws {
+        let long = String(repeating: "x", count: 150)
+        let name = LiveHelperDaemon.trackerAuthorName(long, vendor: .claude, sessionID: Self.claudeSession)
+        XCTAssertEqual(name, String(repeating: "x", count: 100))
+        let heavy = String(repeating: "e" + String(repeating: "\u{301}", count: 20), count: 100)
+        let cut = LiveHelperDaemon.trackerAuthorName(heavy, vendor: .claude, sessionID: Self.claudeSession)
+        XCTAssertFalse(cut.isEmpty)
+        XCTAssertLessThanOrEqual(("session " + cut).utf8.count, 1_024)
+        XCTAssertTrue(heavy.hasPrefix(cut))
+        // A cut that ends on a space leaves none behind.
+        let spaced = String(repeating: "x", count: 99) + " yy"
+        XCTAssertEqual(
+            LiveHelperDaemon.trackerAuthorName(spaced, vendor: .claude, sessionID: Self.claudeSession),
+            String(repeating: "x", count: 99)
+        )
+        // The window's request names such an entry.
+        for author in [name, cut] {
+            XCTAssertNoThrow(try Self.change("/private/tmp/app", [
+                "kind": .string("delete_entry"), "number": .number(1), "entry": .number(0),
+                "at": .string("2026-11-21 10:00"), "author": .string("session " + author),
+            ]))
+        }
+    }
+
+    /// A task a live session holds is refused to another; one whose holder
+    /// is gone goes to the caller.
+    func testTheSecondTakerIsRefusedAndADeadHolderIsTakenOver() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, codexThread: Self.codexThread)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("add_task"), "title": .string("Fix the logout")]),
+            context: Self.windowCaller
+        )
+        await running.daemon.runSamplingCycle()
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let live = TrackerAgent(holder: "codex \(Self.codexThread)", author: "session other")
+        let dead = TrackerAgent(holder: "claude dead-id", author: "session gone")
+        _ = try await desk.apply(.agentStatus(number: 1, by: live, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(.agentStatus(number: 2, by: dead, status: .working, slug: nil, expecting: nil))
+        let registry = await running.daemon.sessionRegistry
+        XCTAssertTrue(LiveHelperDaemon.isLive(.session(vendor: .codex, sessionID: Self.codexThread), in: registry))
+
+        for request in [
+            try Self.agent(.takeTask, ["task": .number(1)]),
+            try Self.agent(.setTask, ["task": .number(1), "status": .string("review")]),
+            try Self.agent(.setTask, ["task": .number(1), "status": .string("open")]),
+        ] {
+            let failed = await Self.failureCode {
+                try await running.daemon.handle(request, context: Self.sessionCaller)
+            }
+            XCTAssertEqual(failed, "tracker_taken", "\(request)")
+        }
+        let still = try await desk.holder(of: 1)
+        XCTAssertEqual(still, "codex \(Self.codexThread)")
+
+        let taken = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(2), "slug": .string("logout")]),
+            context: Self.sessionCaller
+        )
+
+        XCTAssertEqual(taken.type, "tracker_task_status")
+        XCTAssertEqual(taken.payload["number"], .number(2))
+        XCTAssertEqual(taken.payload["status"], .string("working"))
+        XCTAssertEqual(taken.payload["folder"], .string(project + "/.tracker/2-logout"))
+        let holder = try await desk.holder(of: 2)
+        XCTAssertEqual(holder, "claude \(Self.claudeSession)")
+        let doc = TrackerFormat.parse(
+            try String(contentsOfFile: project + "/.tracker/2-logout/task.md", encoding: .utf8)
+        )
+        XCTAssertEqual(doc.entries.last?.author, "note")
+        XCTAssertEqual(doc.entries.last?.text.trimmingCharacters(in: .newlines), "taken by tracker")
+
+        // Its own task: review keeps it, open lets it go.
+        try await Self.unmark(2, project, running)
+        let review = try await running.daemon.handle(
+            try Self.agent(.setTask, ["task": .number(2), "status": .string("review")]),
+            context: Self.sessionCaller
+        )
+        XCTAssertEqual(review.payload["status"], .string("review"))
+        let kept = try await desk.holder(of: 2)
+        XCTAssertEqual(kept, "claude \(Self.claudeSession)")
+        _ = try await running.daemon.handle(
+            try Self.agent(.setTask, ["task": .number(2), "status": .string("open")]),
+            context: Self.sessionCaller
+        )
+        let released = try await desk.holder(of: 2)
+        XCTAssertNil(released)
+        await running.runtime.shutdown()
+    }
+
+    private static let subagentThread = "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a88"
+    private static let subagentScript = process(
+        pid: 4_243, parentPID: 4_242, path: "/usr/bin/python3", basename: "python3"
+    )
+
+    /// A codex subagent is a thread of its own, but the tracker knows only
+    /// the lead's: its writes are the lead's, and the task the lead holds is
+    /// not taken from it. A thread that is no one's child is still refused.
+    func testACodexSubagentWritesAsItsLead() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(
+            agentCwd: project, codexThread: Self.codexThread, subagent: true)
+        defer { fixture.remove() }
+        fixture.codexThreads.set(records: [
+            Self.subagentThread: .init(
+                cwd: project, isTopLevel: false, parent: Self.codexThread),
+            Self.codexThread: .init(cwd: project, isTopLevel: true),
+        ])
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let lead = TrackerAgent(holder: "codex \(Self.codexThread)", author: "session other")
+        try await Self.unmark(1, project, running)
+        _ = try await desk.apply(.agentStatus(number: 1, by: lead, status: .working, slug: nil, expecting: nil))
+        let sub = RequestContext(callerIdentity: Self.subagentScript.identity)
+            .naming(thread: Self.subagentThread)
+
+        let reviewed = try await running.daemon.handle(
+            try Self.agent(.setTask, ["task": .number(1), "status": .string("review")]), context: sub)
+
+        XCTAssertEqual(reviewed.payload["status"], .string("review"))
+        let holder = try await desk.holder(of: 1)
+        XCTAssertEqual(holder, "codex \(Self.codexThread)")
+
+        // The same thread, with the table naming no parent, is a stranger.
+        fixture.codexThreads.set(records: [Self.subagentThread: .init(cwd: project, isTopLevel: true)])
+        let refused = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.agent(.setTask, ["task": .number(1), "status": .string("open")]), context: sub)
+        }
+        XCTAssertEqual(refused, "tracker_taken")
+        await running.runtime.shutdown()
+    }
+
+    /// The root is found through at most eight links; a thread the table has
+    /// no row for, an unreadable table and a cycle of parents stop the walk
+    /// where it stands.
+    func testTheRootThreadWalkStopsWhereItShould() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        func record(_ parent: String?) -> CodexThreadTable.Record {
+            .init(cwd: project, isTopLevel: parent == nil, parent: parent)
+        }
+        // t0 -> t1 -> ... -> t12.
+        var chain: [String: CodexThreadTable.Record] = [:]
+        for index in 0..<12 { chain["t\(index)"] = record("t\(index + 1)") }
+        chain["t12"] = record(nil)
+        fixture.codexThreads.set(records: chain)
+        XCTAssertEqual(running.daemon.trackerRootThread("t4"), "t12")
+        XCTAssertEqual(running.daemon.trackerRootThread("t0"), "t8")
+
+        fixture.codexThreads.set(records: ["a": record("b"), "b": record("a")])
+        let cycled = running.daemon.trackerRootThread("a")
+        XCTAssertTrue(["a", "b"].contains(cycled), cycled)
+
+        fixture.codexThreads.set(records: ["a": record("gone")])
+        XCTAssertEqual(running.daemon.trackerRootThread("a"), "gone")
+        XCTAssertEqual(running.daemon.trackerRootThread("nobody"), "nobody")
+        fixture.codexThreads.set(records: nil)
+        XCTAssertEqual(running.daemon.trackerRootThread("a"), "a")
+        await running.runtime.shutdown()
+    }
+
+    /// `/clear` gives the same Claude Code process another session id: what
+    /// the old one held in the tracker, a task and an epic, is the new one's,
+    /// and what another session holds stays where it is.
+    func testClearHandsTheTrackerToTheNewSession() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, second: true)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("add_epic"), "title": .string("Auth")]),
+            context: Self.windowCaller)
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("add_task"), "title": .string("Fix the logout")]),
+            context: Self.windowCaller)
+        await running.daemon.runSamplingCycle()
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let index = await desk.index()
+        let epic = try XCTUnwrap(index.items.first { $0.isEpic }?.number)
+        let other = try XCTUnwrap(index.items.first { $0.title == "Fix the logout" }?.number)
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller)
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["epic": .number(Double(epic))]), context: Self.sessionCaller)
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(Double(other))]), context: Self.secondCaller)
+        let before = await desk.revision
+
+        let cleared = "9d1c0e2b-7a6f-4b3e-8d2c-1f0e9a8b7c6d"
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: "tracker", reportedState: nil, sessionID: cleared),
+            pid: 4_141)
+        await running.daemon.runSamplingCycle()
+
+        let first = try await desk.holder(of: 1)
+        let lead = try await desk.holder(of: epic)
+        let second = try await desk.holder(of: other)
+        XCTAssertEqual(first, "claude \(cleared)")
+        XCTAssertEqual(lead, "claude \(cleared)")
+        XCTAssertEqual(second, "claude \(Self.secondSession)")
+        let after = await desk.revision
+        XCTAssertGreaterThan(after, before)
+        await running.runtime.shutdown()
+    }
+
+    /// The tracker follows `/clear` from the old id to the new one only while
+    /// the old id names no session: the old conversation resumed in another
+    /// process takes a task for itself, not for the session that cleared.
+    func testAnIdHandedOnAndResumedElsewhereHoldsForItself() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, second: true)
+        defer { fixture.remove() }
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: "second", reportedState: nil, sessionID: nil),
+            pid: Self.secondAgent.identity.pid)
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let cleared = "9d1c0e2b-7a6f-4b3e-8d2c-1f0e9a8b7c6d"
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: "tracker", reportedState: nil, sessionID: cleared),
+            pid: 4_141)
+        await running.daemon.runSamplingCycle()
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: "second", reportedState: nil, sessionID: Self.claudeSession),
+            pid: Self.secondAgent.identity.pid)
+        await running.daemon.runSamplingCycle()
+
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(1)]), context: Self.secondCaller)
+
+        let holder = try await desk.holder(of: 1)
+        XCTAssertEqual(holder, "claude \(Self.claudeSession)")
+        await running.runtime.shutdown()
+    }
+
+    /// A note waits under the id the session had when it was left, and
+    /// `/clear` gives the session another: the cycle that hands it the task
+    /// hands it the note too. A note told to the old id after that, an event
+    /// the window did not print and the helper tells once its patience is
+    /// over, goes to the new id as well. The session's calls name only the
+    /// new id: under the old one nobody reads it (tool/event_model, world
+    /// clear).
+    func testANoteToAnIdTheSessionClearedFromGoesToItsNewId() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller)
+        let old = "claude \(Self.claudeSession)"
+        await running.daemon.tellTrackerEvents([
+            TrackerStageEvent(id: "1-1", number: 1, session: old, text: "[event 1-1] returned"),
+        ])
+
+        let cleared = "9d1c0e2b-7a6f-4b3e-8d2c-1f0e9a8b7c6d"
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: "tracker", reportedState: nil, sessionID: cleared),
+            pid: 4_141)
+        await running.daemon.runSamplingCycle()
+        await running.daemon.tellTrackerEvents([
+            TrackerStageEvent(id: "1-2", number: 1, session: old, text: "[event 1-2] mode auto"),
+        ])
+
+        let waiting = await Self.notice(running, session: cleared)
+        XCTAssertEqual(waiting, "[event 1-1] returned\n\n[event 1-2] mode auto")
+        let left = await Self.notice(running)
+        XCTAssertNil(left)
+        await running.runtime.shutdown()
+    }
+
+    /// Within the cycle that sees `/clear`, between the registry hearing the
+    /// new id and the tracker following it, the old id is still live: the
+    /// session asking for its own epic under its new id is that holder, not
+    /// another one, and takes it; another session is still refused
+    /// (tool/tracker_model, NoOwnRefusal).
+    func testTheNewIdTakesItsOwnEpicBeforeTheTrackerFollowsIt() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, second: true)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("add_epic"), "title": .string("Auth")]),
+            context: Self.windowCaller)
+        await running.daemon.runSamplingCycle()
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let index = await desk.index()
+        let epic = try XCTUnwrap(index.items.first { $0.isEpic }?.number)
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["epic": .number(Double(epic))]), context: Self.sessionCaller)
+        let cleared = "9d1c0e2b-7a6f-4b3e-8d2c-1f0e9a8b7c6d"
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: "tracker", reportedState: nil, sessionID: cleared),
+            pid: 4_141)
+
+        let registry = await running.daemon.sessionRegistry
+        let gate = fixture.claudeJobs.holdNextListing()
+        let cycle = Task { await running.daemon.runSamplingCycle() }
+        await withCheckedContinuation { listing in
+            DispatchQueue.global().async {
+                gate.entered.wait()
+                listing.resume()
+            }
+        }
+        let named = { registry.sessionsAndShape().sessions.contains { $0.agentSessionID == cleared } }
+        for _ in 0..<400 where !named() { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(named())
+        let stranger = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.agent(.takeTask, ["epic": .number(Double(epic))]), context: Self.secondCaller)
+        }
+        let own = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.agent(.takeTask, ["epic": .number(Double(epic))]), context: Self.sessionCaller)
+        }
+        let during = try await desk.holder(of: epic)
+        gate.open.signal()
+        await cycle.value
+
+        XCTAssertEqual(stranger, "tracker_taken")
+        XCTAssertNil(own)
+        XCTAssertEqual(during, "claude \(cleared)")
+        let after = try await desk.holder(of: epic)
+        XCTAssertEqual(after, "claude \(cleared)")
+        await running.runtime.shutdown()
+    }
+
+    /// Within the cycle that sees `/clear`, the session moving a task into
+    /// the epic it leads under its old id hears no note of its own move;
+    /// the task's holder does (task 106, review finding 3).
+    func testTheMoverUnderItsNewIdHearsNothingOfItsMove() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, second: true)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("add_epic"), "title": .string("Auth")]),
+            context: Self.windowCaller)
+        await running.daemon.runSamplingCycle()
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let index = await desk.index()
+        let epic = try XCTUnwrap(index.items.first { $0.isEpic }?.number)
+        let task = try XCTUnwrap(index.items.first { !$0.isEpic }?.number)
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["epic": .number(Double(epic))]), context: Self.sessionCaller)
+        let second = TrackerAgent(holder: "claude \(Self.secondSession)", author: "session second")
+        _ = try await desk.apply(.agentStatus(number: task, by: second, status: .working, slug: nil, expecting: nil))
+        let cleared = "9d1c0e2b-7a6f-4b3e-8d2c-1f0e9a8b7c6e"
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: "tracker", reportedState: nil, sessionID: cleared),
+            pid: 4_141)
+
+        let registry = await running.daemon.sessionRegistry
+        let gate = fixture.claudeJobs.holdNextListing()
+        defer { gate.open.signal() }
+        let cycle = Task { await running.daemon.runSamplingCycle() }
+        let entered = await withCheckedContinuation { listing in
+            DispatchQueue.global().async {
+                listing.resume(returning: gate.entered.wait(timeout: .now() + 5) == .success)
+            }
+        }
+        guard entered else { return XCTFail("the cycle did not list the jobs") }
+        let named = { registry.sessionsAndShape().sessions.contains { $0.agentSessionID == cleared } }
+        for _ in 0..<400 where !named() { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(named())
+        let lead = try await desk.holder(of: epic)
+        XCTAssertEqual(lead, "claude \(Self.claudeSession)", "the tracker has not followed yet")
+        _ = try await Self.move(task, into: epic, running)
+        gate.open.signal()
+        await cycle.value
+
+        let toHolder = await Self.notice(running, session: Self.secondSession)
+        let toOld = await Self.notice(running)
+        let toNew = await Self.notice(running, session: cleared)
+        XCTAssertEqual(toHolder, "Saqlume: session tracker moved task \(task) \"Fix the login\" into epic \(epic) \"Auth\".")
+        XCTAssertNil(toOld)
+        XCTAssertNil(toNew)
+        await running.runtime.shutdown()
+    }
+
+    /// The owner's words to the session that leads an epic go into the
+    /// epic's feed, read; a line the window typed, a command, and another
+    /// session's words do not. Words to a session that holds a task go into
+    /// the task's feed.
+    func testTheOwnersPromptsToTheLeadGoIntoItsEpic() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, second: true)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("add_epic"), "title": .string("Auth")]),
+            context: Self.windowCaller)
+        await running.daemon.runSamplingCycle()
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let index = await desk.index()
+        let epic = try XCTUnwrap(index.items.first { $0.isEpic }?.number)
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["epic": .number(Double(epic))]), context: Self.sessionCaller)
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(1)]), context: Self.secondCaller)
+        func say(_ prompt: String, _ session: String) async throws {
+            _ = try await running.daemon.handle(.hookEvent(HookEvent(
+                vendor: .claude, event: "UserPromptSubmit", sessionID: session,
+                cwdBasename: "project", timestamp: Self.now, prompt: prompt
+            )), context: .unknown)
+        }
+        let before = try await desk.task(epic).entries.count
+
+        try await say("<pasted_content id=\"1\">\nсделай шапку\n</pasted_content id=\"1\">", Self.claudeSession)
+
+        var view = try await desk.task(epic)
+        XCTAssertEqual(view.entries.count, before + 1)
+        XCTAssertEqual(view.entries.last?.author, "owner")
+        XCTAssertEqual(view.entries.last?.text, "сделай шапку\n")
+        XCTAssertEqual(view.read, view.entries.count)
+
+        // The lines the window types, as `TrackerBook` marks them.
+        for prompt in [
+            "Saqlume: The owner commented on task 1 “Login”. Read the comment with describe_tracker, task 1.",
+            "Saqlume: Владелец прокомментировал задачу 1 «Login». Прочти комментарий через describe_tracker, task 1.",
+            // An event the window prints (task 7 of the stages plan).
+            "[event 1-2] Saqlume: the owner accepted stage \"Requirements\" of task 1 \"Login\": go on "
+                + "to the next stage with set_stage.",
+            "/clear", "/review now", "!ls",
+        ] {
+            try await say(prompt, Self.claudeSession)
+        }
+        try await say("это задаче", Self.secondSession)
+        view = try await desk.task(epic)
+        XCTAssertEqual(view.entries.count, before + 1)
+
+        // A path is words, not a command.
+        try await say("/Users/owner/plan.md — вот план", Self.claudeSession)
+        view = try await desk.task(epic)
+        XCTAssertEqual(view.entries.count, before + 2)
+        XCTAssertEqual(view.entries.last?.text, "/Users/owner/plan.md — вот план\n")
+        let task = try await desk.task(1)
+        XCTAssertEqual(task.entries.last?.author, "owner")
+        XCTAssertEqual(task.entries.last?.text, "это задаче\n")
+        XCTAssertFalse(task.entries.contains { $0.text.contains("вот план") })
+        await running.runtime.shutdown()
+    }
+
+    /// The owner's words naming a task of an epic that another session
+    /// holds, typed into the lead's console or commented on the epic, stay
+    /// in the epic's feed, where they count for the task, and the task's
+    /// live holder is told to read them there; they go into no feed of the
+    /// lead's own task either. Words naming no task tell nobody (task 63).
+    func testTheOwnersWordsInAnEpicNamingATaskTellItsHolder() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, second: true)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("add_epic"), "title": .string("Auth")]),
+            context: Self.windowCaller)
+        await running.daemon.runSamplingCycle()
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let opened = await desk.index()
+        let epic = try XCTUnwrap(opened.items.first { $0.isEpic }?.number)
+        _ = try await desk.apply(.place(number: 1, epic: epic, after: nil))
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["epic": .number(Double(epic))]), context: Self.sessionCaller)
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(1)]), context: Self.secondCaller)
+        _ = await Self.notice(running, session: Self.secondSession)
+        // A task of the lead's own outside the epic.
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("add_task"), "title": .string("Other")]),
+            context: Self.windowCaller)
+        let added = await desk.index()
+        let own = try XCTUnwrap(added.items.first { $0.title == "Other" }?.number)
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(Double(own))]), context: Self.sessionCaller)
+        let before = try await desk.task(1).entries.count
+        let ownBefore = try await desk.task(own).entries.count
+
+        _ = try await running.daemon.handle(.hookEvent(HookEvent(
+            vendor: .claude, event: "UserPromptSubmit", sessionID: Self.claudeSession,
+            cwdBasename: "project", timestamp: Self.now, prompt: "#1 принимаю"
+        )), context: .unknown)
+
+        let view = try await desk.task(epic)
+        XCTAssertEqual(view.entries.last?.text, "#1 принимаю\n")
+        let feed = try await desk.task(1).entries.count
+        XCTAssertEqual(feed, before, "no copy in the task's feed")
+        let ownFeed = try await desk.task(own).entries.count
+        XCTAssertEqual(ownFeed, ownBefore, "words naming a task of the epic are no word on the lead's own")
+        var note = await Self.notice(running, session: Self.secondSession)
+        XCTAssertEqual(
+            note, "Saqlume: the owner named task 1 \"Fix the login\" in words to the lead of epic \(epic). "
+                + "Read it with describe_tracker, epic \(epic).")
+
+        try await Self.owner(project, running, [
+            "kind": .string("comment"), "number": .number(Double(epic)), "text": .string("#1 годится"),
+        ])
+        note = await Self.notice(running, session: Self.secondSession)
+        XCTAssertEqual(
+            note, "Saqlume: the owner named task 1 \"Fix the login\" in a comment on epic \(epic). "
+                + "Read it with describe_tracker, epic \(epic).")
+
+        try await Self.owner(project, running, [
+            "kind": .string("comment"), "number": .number(Double(epic)), "text": .string("Годится."),
+        ])
+        note = await Self.notice(running, session: Self.secondSession)
+        XCTAssertNil(note, "words naming no task")
+
+        // On review, the epic's one task has the words naming none, and its
+        // holder hears so (the codex review of task 65, finding 3).
+        try await Self.unmark(1, project, running)
+        let handed = try await running.daemon.handle(
+            try Self.agent(.setTask, ["task": .number(1), "status": .string("review")]),
+            context: Self.secondCaller)
+        XCTAssertEqual(handed.payload["status"], .string("review"))
+        _ = await Self.notice(running, session: Self.secondSession)
+        try await Self.owner(project, running, [
+            "kind": .string("comment"), "number": .number(Double(epic)), "text": .string("Годится."),
+        ])
+        note = await Self.notice(running, session: Self.secondSession)
+        XCTAssertEqual(
+            note, "Saqlume: the owner's words in a comment on epic \(epic), naming no task, are said to "
+                + "task 1 \"Fix the login\", the epic's one task on review. "
+                + "Read it with describe_tracker, epic \(epic).")
+        await running.runtime.shutdown()
+    }
+
+    /// «#1 и #3 принимаю» in the console of a session that holds tasks 1, 2
+    /// and 3 for review goes into the feeds of 1 and 3, and the session
+    /// closes those two; 2 stays the owner's to close. Words that name none
+    /// of its tasks go into all of them, a task of an epic another session
+    /// leads among them. A task of an epic the session leads has the words
+    /// in the epic's feed, not its own, and words naming it go into none of
+    /// the others. Task 58.
+    func testTheOwnersApprovalInTheConsoleLetsTheSessionCloseTheTasksItNames() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        for title in ["Fix the logout", "Fix the signup"] {
+            try await Self.owner(project, running, ["kind": .string("add_task"), "title": .string(title)])
+        }
+        for (epic, task) in [("Auth", "Receipts"), ("Billing", "Invoices")] {
+            try await Self.owner(project, running, ["kind": .string("add_epic"), "title": .string(epic)], delivered: nil)
+            let index = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+            let number = try Self.items(index).count
+            try await Self.owner(
+                project, running,
+                ["kind": .string("add_task"), "title": .string(task), "epic": .number(Double(number))])
+        }
+        await running.daemon.runSamplingCycle()
+        for number in [1, 2, 3, 5, 7] { try await Self.unmark(number, project, running) }
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let titles = await desk.index().items.sorted { $0.number < $1.number }.map { "\($0.number) \($0.title)" }
+        XCTAssertEqual(titles, ["1 Fix the login", "2 Fix the logout", "3 Fix the signup", "4 Auth",
+                                "5 Receipts", "6 Billing", "7 Invoices"])
+        for target in [["task": JSONValue.number(1)], ["task": .number(2)], ["task": .number(3)],
+                       ["epic": .number(4)], ["task": .number(5)], ["task": .number(7)]] {
+            _ = try await running.daemon.handle(try Self.agent(.takeTask, target), context: Self.sessionCaller)
+        }
+        func say(_ prompt: String) async throws {
+            _ = try await running.daemon.handle(.hookEvent(HookEvent(
+                vendor: .claude, event: "UserPromptSubmit", sessionID: Self.claudeSession,
+                cwdBasename: "project", timestamp: Self.now, prompt: prompt
+            )), context: .unknown)
+        }
+        func owners(_ number: Int) async throws -> [String] {
+            try await desk.task(number).entries.filter { $0.author == "owner" }.map(\.text)
+        }
+
+        // Words that name no task it holds go into every one of them.
+        try await say("посмотри, как сделано в #9")
+        let look = "посмотри, как сделано в #9\n"
+        for number in [1, 2, 3, 4, 7] {
+            let said = try await owners(number)
+            XCTAssertEqual(said, [look], "#\(number)")
+        }
+        let untold = try await owners(5)
+        XCTAssertEqual(untold, [], "a task of the epic it leads")
+
+        for number in [1, 2, 3, 5] {
+            _ = try await running.daemon.handle(
+                try Self.agent(.setTask, ["task": .number(Double(number)), "status": .string("review")]),
+                context: Self.sessionCaller)
+        }
+        try await say("C#2 потом, а #1 и #3 принимаю, видно на [Image #2]")
+
+        let words = "C#2 потом, а #1 и #3 принимаю, видно на [Image #2]\n"
+        for number in [1, 3, 4] {
+            let said = try await owners(number)
+            XCTAssertEqual(said, [look, words], "#\(number)")
+        }
+        for number in [2, 7] {
+            let said = try await owners(number)
+            XCTAssertEqual(said, [look], "#\(number)")
+        }
+        for number in [1, 3] {
+            let closed = try await running.daemon.handle(
+                try Self.agent(.setTask, [
+                    "task": .number(Double(number)), "status": .string("done"),
+                    "quote": .string("#1 и #3 принимаю"),
+                ]),
+                context: Self.sessionCaller)
+            XCTAssertEqual(closed.payload["status"], .string("done"), "#\(number)")
+        }
+        let refused = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.agent(.setTask, ["task": .number(2), "status": .string("done")]),
+                context: Self.sessionCaller)
+        }
+        XCTAssertEqual(refused, "owner_only")
+
+        // Words on a task of the epic it leads are no word on the others.
+        try await say("#5 принимаю")
+        let epic = try await owners(4)
+        XCTAssertEqual(epic.last, "#5 принимаю\n")
+        for number in [2, 5, 7] {
+            let said = try await owners(number)
+            XCTAssertFalse(said.contains("#5 принимаю\n"), "#\(number)")
+        }
+        await running.runtime.shutdown()
+    }
+
+    /// The task numbers in the owner's words, as the window links them.
+    func testTheOwnersWordsNameTasksAsTheWindowLinksThem() {
+        func named(_ words: String) -> Set<Int> { TrackerDesk.namedTasks(in: words) }
+        XCTAssertEqual(named("#48 принимаю"), [48])
+        XCTAssertEqual(named("(#45), #46. и «#47»"), [45, 46, 47])
+        XCTAssertEqual(named("C#2, #48abc, /#3, ##4, &#5, #045, #0"), [])
+        XCTAssertEqual(named("принимаю, видно на [Image #1]"), [])
+        XCTAssertEqual(named("в `git show #12` и ```\n#13\n``` нет номера"), [])
+        XCTAssertEqual(named("#1234567890"), [])
+        XCTAssertEqual(named("#123456789"), [123_456_789])
+    }
+
+    /// A Codex subagent's thread is told its task by its lead: those are
+    /// not the owner's words, and the lead's epic does not get them. The
+    /// lead's own thread does.
+    func testACodexSubagentsPromptStaysOutOfTheLeadsEpic() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(
+            agentCwd: project, codexThread: Self.codexThread, subagent: true)
+        defer { fixture.remove() }
+        fixture.codexThreads.set(records: [
+            Self.subagentThread: .init(
+                cwd: project, isTopLevel: false, parent: Self.codexThread),
+            Self.codexThread: .init(cwd: project, isTopLevel: true),
+        ])
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        _ = try await desk.apply(.addEpic(title: "Auth", after: nil))
+        let index = await desk.index()
+        let epic = try XCTUnwrap(index.items.first { $0.isEpic }?.number)
+        let lead = TrackerAgent(holder: "codex \(Self.codexThread)", author: "session lead")
+        _ = try await desk.apply(.agentStatus(number: epic, by: lead, status: .working, slug: nil, expecting: nil))
+        func say(_ prompt: String, _ thread: String) async throws {
+            _ = try await running.daemon.handle(.hookEvent(HookEvent(
+                vendor: .codex, event: "UserPromptSubmit", sessionID: thread,
+                cwdBasename: "project", timestamp: Self.now, prompt: prompt
+            )), context: .unknown)
+        }
+        let before = try await desk.task(epic).entries.count
+
+        try await say("Проверь вход по паролю", Self.subagentThread)
+        try await say("сделай шапку", Self.codexThread)
+
+        let view = try await desk.task(epic)
+        XCTAssertEqual(view.entries.count, before + 1)
+        XCTAssertEqual(view.entries.last?.text, "сделай шапку\n")
+        await running.runtime.shutdown()
+    }
+
+    /// A helper that has no desk for the lead's project yet, as after its
+    /// restart, finds it by the session's folder.
+    func testTheOwnersPromptFindsTheLeadsProjectByItsFolder() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let earlier = TrackerDesk(project: project, clock: { Self.now }, zone: .current)
+        _ = try await earlier.apply(.create)
+        _ = try await earlier.apply(.addEpic(title: "Auth", after: nil))
+        _ = try await earlier.apply(.agentStatus(
+            number: 1, by: TrackerAgent(holder: "claude \(Self.claudeSession)", author: "session tracker"),
+            status: .working, slug: nil, expecting: nil))
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        await running.daemon.runSamplingCycle()
+        let known = await running.daemon.trackerState.desks
+        XCTAssertNil(known[project])
+
+        _ = try await running.daemon.handle(.hookEvent(HookEvent(
+            vendor: .claude, event: "UserPromptSubmit", sessionID: Self.claudeSession,
+            cwdBasename: "project", timestamp: Self.now, prompt: "сделай шапку"
+        )), context: .unknown)
+
+        let view = try await earlier.task(1)
+        XCTAssertEqual(view.entries.last?.author, "owner")
+        XCTAssertEqual(view.entries.last?.text, "сделай шапку\n")
+        await running.runtime.shutdown()
+    }
+
+    /// Two sessions write at once into a project the window has not opened:
+    /// one desk serves both, so one take wins and the other is refused, and
+    /// both posts land.
+    func testTwoSessionsAtOnceShareOneDesk() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, second: true)
+        defer { fixture.remove() }
+        let earlier = TrackerDesk(project: project, clock: { Self.now }, zone: .current)
+        _ = try await earlier.apply(.create)
+        let rounds = 8
+        for number in 1...rounds {
+            _ = try await earlier.apply(.addTask(epic: nil, title: "Task \(number)", body: nil, after: nil))
+        }
+        await running.daemon.runSamplingCycle()
+        let daemon = running.daemon
+
+        for number in 1...rounds {
+            let take = try Self.agent(.takeTask, ["task": .number(Double(number))])
+            async let first = Self.failureCode { try await daemon.handle(take, context: Self.sessionCaller) }
+            async let second = Self.failureCode { try await daemon.handle(take, context: Self.secondCaller) }
+            let codes = await [first, second]
+            XCTAssertEqual(codes.filter { $0 == nil }.count, 1, "task \(number): \(codes)")
+            XCTAssertEqual(codes.filter { $0 == "tracker_taken" }.count, 1, "task \(number): \(codes)")
+
+            let post = try Self.agent(.postTask, ["task": .number(Double(number)), "text": .string("Here.")])
+            async let one = Self.failureCode { try await daemon.handle(post, context: Self.sessionCaller) }
+            async let two = Self.failureCode { try await daemon.handle(post, context: Self.secondCaller) }
+            let posted = await [one, two]
+            XCTAssertEqual(posted, [nil, nil], "task \(number)")
+            let folder = try XCTUnwrap(
+                try FileManager.default.contentsOfDirectory(atPath: project + "/.tracker")
+                    .first { $0.hasPrefix("\(number)-") }
+            )
+            let doc = TrackerFormat.parse(
+                try String(contentsOfFile: project + "/.tracker/" + folder + "/task.md", encoding: .utf8)
+            )
+            // created, taken by the winner, and the two posts.
+            XCTAssertEqual(doc.entries.count, 4, "task \(number): \(doc.entries.map(\.author))")
+            XCTAssertEqual(
+                Set(doc.entries.suffix(2).map(\.author)), ["session tracker", "session second"], "task \(number)"
+            )
+        }
+        let state = await running.daemon.trackerState
+        XCTAssertEqual(state.desks.count, 1)
+        XCTAssertTrue(state.watches.isEmpty)
+        XCTAssertTrue(state.revisions.isEmpty)
+        await running.runtime.shutdown()
+    }
+
+    /// The owner hands over a task a live session holds by setting it open,
+    /// as the `taken` refusal tells the other session to ask; the owner's
+    /// other statuses leave the holder in place.
+    func testTheOwnerHandsOverAHeldTaskBySettingItOpen() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, second: true)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        let take = try Self.agent(.takeTask, ["task": .number(1)])
+        _ = try await running.daemon.handle(take, context: Self.sessionCaller)
+        func owner(_ status: String) async throws {
+            _ = try await running.daemon.handle(
+                try Self.change(project, ["kind": .string("set_status"), "number": .number(1), "status": .string(status)]),
+                context: Self.windowCaller
+            )
+        }
+
+        try await owner("review")
+        XCTAssertEqual(TrackerFormat.parse(try Self.taskFile(project)).session, "claude \(Self.claudeSession)")
+        let refused = await Self.failureCode { try await running.daemon.handle(take, context: Self.secondCaller) }
+        XCTAssertEqual(refused, "tracker_taken")
+
+        try await owner("open")
+        XCTAssertNil(TrackerFormat.parse(try Self.taskFile(project)).session)
+        let taken = await Self.failureCode { try await running.daemon.handle(take, context: Self.secondCaller) }
+        XCTAssertNil(taken)
+        XCTAssertEqual(TrackerFormat.parse(try Self.taskFile(project)).session, "claude \(Self.secondSession)")
+        await running.runtime.shutdown()
+    }
+
+    /// The window's first question takes the desk the sessions made: the
+    /// same actor, now with a watch and a feed, read anew, so an edit made
+    /// while nothing watched is in the window's list.
+    func testTheWindowTakesTheDeskTheSessionsMade() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let outside = TrackerDesk(project: project, clock: { Self.now }, zone: .current)
+        _ = try await outside.apply(.create)
+        _ = try await outside.apply(.addTask(epic: nil, title: "Fix the login", body: nil, after: nil))
+        await running.daemon.runSamplingCycle()
+        _ = try await running.daemon.handle(
+            try Self.agent(.postTask, ["task": .number(1), "text": .string("On it.")]), context: Self.sessionCaller
+        )
+        let before = await running.daemon.trackerState
+        let made = try XCTUnwrap(before.desks[project])
+        XCTAssertNil(before.watches[project])
+        _ = try await outside.apply(.addTask(epic: nil, title: "Fix the logout", body: nil, after: nil))
+
+        let listed = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+
+        let state = await running.daemon.trackerState
+        XCTAssertTrue(state.desks[project] === made)
+        XCTAssertNotNil(state.watches[project])
+        XCTAssertNotNil(state.feeds[project])
+        XCTAssertEqual(try Self.items(listed).count, 2)
+        let revision = try Self.revision(listed)
+        let deskRevision = await made.revision
+        XCTAssertEqual(revision, deskRevision)
+        XCTAssertGreaterThan(revision, 0)
+        await running.runtime.shutdown()
+    }
+
+    /// A file is copied only from inside the project, `.tracker/` aside;
+    /// a link is followed only as far as the project.
+    func testPutFileCopiesOnlyFromTheProject() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let worktree = try Self.worktree(in: project)
+        let (fixture, running) = try await Self.start(agentCwd: worktree)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        let outside = (project as NSString).deletingLastPathComponent + "/outside.txt"
+        try "outside\n".write(toFile: outside, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(atPath: project + "/out-link.txt", withDestinationPath: outside)
+        let inside = worktree + "/report.txt"
+        try "the report\n".write(toFile: inside, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(atPath: project + "/in-link.txt", withDestinationPath: inside)
+        let wip = project + "/.git/wip"
+        try FileManager.default.createDirectory(atPath: wip, withIntermediateDirectories: true)
+        try "a log\n".write(toFile: wip + "/2026-11-21-run.log", atomically: true, encoding: .utf8)
+        let folder = try XCTUnwrap(
+            try FileManager.default.contentsOfDirectory(atPath: project + "/.tracker").first { $0.hasPrefix("1-") }
+        )
+        let task = project + "/.tracker/" + folder
+
+        for (path, name, code) in [
+            (outside, "outside.txt", "tracker_file_outside"),
+            (project + "/out-link.txt", "out-link.txt", "tracker_file_outside"),
+            (project + "/.tracker/notes.md", "notes.txt", "tracker_file_outside"),
+            (task + "/task.md", "copy.md", "tracker_file_outside"),
+            (project + "/missing.txt", "missing.txt", "tracker_not_a_file"),
+            (worktree, "worktree", "tracker_not_a_file"),
+            (inside, "../x", "tracker_bad_file_name"),
+            (inside, "task.md", "tracker_bad_file_name"),
+            (inside, "img-3.png", "tracker_bad_file_name"),
+        ] {
+            let failed = await Self.failureCode {
+                try await running.daemon.handle(
+                    try Self.agent(.putFile, ["task": .number(1), "name": .string(name), "path": .string(path)]),
+                    context: Self.sessionCaller
+                )
+            }
+            XCTAssertEqual(failed, code, path)
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: task), ["task.md"])
+        // A path that leads nowhere is said to be so, not a folder or a
+        // link, and the path is not said back.
+        XCTAssertThrowsError(try LiveHelperDaemon.projectFile(project + "/missing.txt", in: project)) { error in
+            let message = (error as? TrackerRefusal)?.routeFailureMessage ?? "\(error)"
+            XCTAssertTrue(message.hasPrefix("No such file"), message)
+            XCTAssertFalse(message.contains("missing.txt"), message)
+        }
+
+        for (path, name, content) in [
+            (inside, "report.txt", "the report\n"),
+            (project + "/in-link.txt", "linked.txt", "the report\n"),
+            (wip + "/2026-11-21-run.log", "run.log", "a log\n"),
+        ] {
+            let answer = try await running.daemon.handle(
+                try Self.agent(.putFile, ["task": .number(1), "name": .string(name), "path": .string(path)]),
+                context: Self.sessionCaller
+            )
+            XCTAssertEqual(answer.type, "tracker_file_put")
+            XCTAssertEqual(answer.payload["number"], .number(1))
+            XCTAssertEqual(answer.payload["path"], .string(task + "/" + name))
+            XCTAssertEqual(try String(contentsOfFile: task + "/" + name, encoding: .utf8), content)
+        }
+
+        let text = try await running.daemon.handle(
+            try Self.agent(.putFile, [
+                "task": .number(1), "name": .string("report.txt"), "text": .string("again\n"), "note": .bool(false),
+            ]),
+            context: Self.sessionCaller
+        )
+        // The session's own file is written over, and the feed says so even
+        // when an old session asks it not to.
+        XCTAssertEqual(text.payload["path"], .string(task + "/report.txt"))
+        XCTAssertEqual(try String(contentsOfFile: task + "/report.txt", encoding: .utf8), "again\n")
+        let doc = TrackerFormat.parse(try String(contentsOfFile: task + "/task.md", encoding: .utf8))
+        XCTAssertEqual(doc.entries.last?.author, "note")
+        XCTAssertEqual(doc.entries.last?.text.trimmingCharacters(in: .newlines), "file report.txt by tracker")
+        await running.runtime.shutdown()
+    }
+
+    func testWritesOutsideASessionAreRefused() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+
+        for request in try Self.everyWrite() {
+            let failed = await Self.failureCode {
+                try await running.daemon.handle(request, context: Self.windowCaller)
+            }
+            XCTAssertEqual(failed, "not_in_a_session", "\(request)")
+        }
+        let doc = TrackerFormat.parse(try Self.taskFile(project))
+        XCTAssertEqual(doc.entries.count, 1)
+        await running.runtime.shutdown()
+    }
+
+    /// A thread on Codex's shared server that no window and no row shows is
+    /// a session the lease can name, but its folder is the server's, which
+    /// may be another project: none of the writes goes there, nor a reading
+    /// (codex review 2026-12-01, finding 13).
+    func testAThreadNoWindowShowsWritesNowhere() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let server = Self.process(
+            pid: 4_500, parentPID: 1, path: "/usr/bin/node", basename: "node", cwd: project
+        )
+        let mcp = Self.process(
+            pid: 4_501, parentPID: 4_500, path: "/usr/bin/saqlume-mcp", basename: "saqlume-mcp", cwd: project
+        )
+        let fixture = try DaemonFixture(
+            settings: Settings(sleepMode: .off, monitoringEnabled: true),
+            processes: [[Self.window, server, mcp]]
+        )
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        let registry = await running.daemon.sessionRegistry
+        registry.replace(with: registry.sessionsAndShape().sessions, shape: ProcessTreeShape(
+            detached: [server.identity], threadServers: [server.identity]
+        ))
+        let thread = RequestContext(callerIdentity: mcp.identity).naming(thread: Self.codexThread)
+        let before = try FileManager.default.contentsOfDirectory(atPath: project + "/.tracker").sorted()
+        let file = try Self.taskFile(project)
+
+        for request in try Self.everyWrite() {
+            let failed = await Self.failureCode {
+                try await running.daemon.handle(request, context: thread)
+            }
+            XCTAssertEqual(failed, "not_in_a_session", "\(request)")
+        }
+        XCTAssertEqual(try Self.taskFile(project), file)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: project + "/.tracker").sorted(), before)
+        // Reading is refused the same way.
+        let read = await Self.failureCode {
+            try await running.daemon.handle(try Self.describe([:]), context: thread)
+        }
+        XCTAssertEqual(read, "not_in_a_session")
+        await running.runtime.shutdown()
+    }
+
+    /// `claude -p` started from a session's shell after the last cycle, its
+    /// MCP server under it: the session above is not its own. It is told to
+    /// ask again, and the next cycle names its folder. On 2026-11-21 the
+    /// probes' first `describe_tracker` read the outer session's project.
+    func testAnAgentStartedSinceTheLastCycleIsToldToAskAgain() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let sandbox = try Self.projectPath()
+        defer { Self.removeProject(sandbox) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        let outer = try XCTUnwrap(fixture.processProvider.snapshot().first { $0.basename == "claude" })
+        let shell = Self.process(
+            pid: 4_150, parentPID: outer.identity.pid, path: "/bin/zsh", basename: "zsh", cwd: sandbox
+        )
+        let inner = Self.process(
+            pid: 4_151, parentPID: 4_150, path: "/private/home/.local/share/claude/versions/2.1.300",
+            basename: "claude", cwd: sandbox
+        )
+        let mcp = Self.process(
+            pid: 4_152, parentPID: 4_151, path: "/usr/bin/saqlume-mcp", basename: "saqlume-mcp", cwd: sandbox
+        )
+        fixture.processProvider.list(try fixture.processProvider.snapshot() + [shell, inner, mcp])
+        let nested = RequestContext(callerIdentity: mcp.identity)
+        let file = try Self.taskFile(project)
+
+        for request in try Self.everyWrite() + [Self.describe([:])] {
+            let failed = await Self.failureCode {
+                try await running.daemon.handle(request, context: nested)
+            }
+            XCTAssertEqual(failed, "runtime_stage_unavailable", "\(request)")
+        }
+        XCTAssertEqual(try Self.taskFile(project), file)
+
+        await running.daemon.runSamplingCycle()
+        let read = try await running.daemon.handle(try Self.describe([:]), context: nested)
+        XCTAssertEqual(read.payload["project"], .string(sandbox))
+        await running.runtime.shutdown()
+    }
+
+    /// done, dropped and returned are the owner's; a closed task is in the
+    /// archive, where no session writes.
+    func testTheOwnersStatusesComeBackOwnerOnly() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        try await Self.unmark(1, project, running)
+
+        for status in ["done", "dropped", "returned"] {
+            let failed = await Self.failureCode {
+                try await running.daemon.handle(
+                    try Self.agent(.setTask, ["task": .number(1), "status": .string(status)]),
+                    context: Self.sessionCaller
+                )
+            }
+            XCTAssertEqual(failed, "owner_only", status)
+        }
+        XCTAssertEqual(TrackerFormat.parse(try Self.taskFile(project)).status, .open)
+
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("set_status"), "number": .number(1), "status": .string("done")]),
+            context: Self.windowCaller
+        )
+        // Closed, the task went into the archive: every write of a session
+        // is refused there.
+        for request in [
+            try Self.agent(.takeTask, ["task": .number(1)]),
+            try Self.agent(.setTask, ["task": .number(1), "status": .string("review")]),
+            try Self.agent(.postTask, ["task": .number(1), "text": .string("A note after.")]),
+        ] {
+            let failed = await Self.failureCode {
+                try await running.daemon.handle(request, context: Self.sessionCaller)
+            }
+            XCTAssertEqual(failed, "tracker_archived", "\(request)")
+        }
+        await running.runtime.shutdown()
+    }
+
+    /// The new task is the newest number, in its epic's folder; a task and
+    /// an epic are not taken for each other.
+    func testAddTaskAnswersTheNewNumber() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("create")]), context: Self.windowCaller
+        )
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("add_epic"), "title": .string("Payments")]),
+            context: Self.windowCaller
+        )
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("add_task"), "epic": .number(1), "title": .string("Refunds")]),
+            context: Self.windowCaller
+        )
+        await running.daemon.runSamplingCycle()
+
+        let answer = try await running.daemon.handle(
+            try Self.agent(.addTask, [
+                "epic": .number(1), "title": .string("Receipts"), "text": .string("For every refund."),
+            ]),
+            context: Self.sessionCaller
+        )
+
+        XCTAssertEqual(answer.type, "tracker_added")
+        XCTAssertEqual(answer.payload["number"], .number(3))
+        let folder = try XCTUnwrap(answer.payload["folder"]?.text)
+        XCTAssertTrue(folder.hasPrefix(project + "/.tracker/1-payments/3-"), folder)
+        let doc = TrackerFormat.parse(try String(contentsOfFile: folder + "/task.md", encoding: .utf8))
+        XCTAssertEqual(doc.entries.first?.author, "note")
+        XCTAssertEqual(doc.entries.first?.text.trimmingCharacters(in: .newlines), "added by tracker")
+
+        for (request, code) in [
+            (try Self.agent(.takeTask, ["task": .number(1)]), "tracker_no_such_item"),
+            (try Self.agent(.setTask, ["task": .number(1), "status": .string("working")]), "tracker_no_such_item"),
+            (try Self.agent(.postTask, ["task": .number(1), "text": .string("Hi.")]), "tracker_no_such_item"),
+            (try Self.agent(.postTask, ["epic": .number(3), "text": .string("Hi.")]), "tracker_not_an_epic"),
+            (try Self.agent(.postTask, ["task": .number(9), "text": .string("Hi.")]), "tracker_no_such_item"),
+        ] {
+            let failed = await Self.failureCode {
+                try await running.daemon.handle(request, context: Self.sessionCaller)
+            }
+            XCTAssertEqual(failed, code, "\(request)")
+        }
+        let onEpic = try await running.daemon.handle(
+            try Self.agent(.postTask, ["epic": .number(1), "text": .string("Split in two.")]),
+            context: Self.sessionCaller
+        )
+        XCTAssertEqual(onEpic.payload["number"], .number(1))
+        await running.runtime.shutdown()
+    }
+
+    func testWithoutATrackerTheWritesSaySo() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        await running.daemon.runSamplingCycle()
+
+        for request in try Self.everyWrite() {
+            let failed = await Self.failureCode {
+                try await running.daemon.handle(request, context: Self.sessionCaller)
+            }
+            XCTAssertEqual(failed, "tracker_missing", "\(request)")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.tracker"))
+        await running.runtime.shutdown()
+    }
+
+    // MARK: - Epics and moves by a session (task 106)
+
+    /// A tracker made from the window with epic 1 "Payments" and its task 2
+    /// "Refunds", epic 3 "Receipts" and task 4 "Login" outside the epics;
+    /// the project's desk.
+    private static func twoEpics(_ project: String, _ running: RunningDaemon) async throws -> TrackerDesk {
+        let desk = try await epicWithATask(project, running)
+        for fields: [String: JSONValue] in [
+            ["kind": .string("add_epic"), "title": .string("Receipts")],
+            ["kind": .string("add_task"), "title": .string("Login")],
+        ] {
+            _ = try await running.daemon.handle(try change(project, fields), context: windowCaller)
+        }
+        return desk
+    }
+
+    /// The feed of the item with [number], as its file reads now.
+    private static func feed(_ number: Int, _ desk: TrackerDesk, _ project: String) async throws -> [TrackerEntry] {
+        await desk.rescan()
+        let index = await desk.index()
+        let item = try XCTUnwrap(index.item(number))
+        let file = project + "/.tracker/" + item.folder + (item.isEpic ? "/epic.md" : "/task.md")
+        return TrackerFormat.parse(try String(contentsOfFile: file, encoding: .utf8)).entries
+    }
+
+    private static func move(
+        _ task: Int, into epic: Int, after: Int? = nil, _ running: RunningDaemon,
+        as caller: RequestContext = sessionCaller
+    ) async throws -> HelperRouteResponse {
+        var payload: [String: JSONValue] = ["task": .number(Double(task)), "epic": .number(Double(epic))]
+        if let after { payload["after"] = .number(Double(after)) }
+        return try await running.daemon.handle(try agent(.moveTask, payload), context: caller)
+    }
+
+    func testAddEpicPutsItLastWithItsNote() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.twoEpics(project, running)
+        await running.daemon.runSamplingCycle()
+
+        let answer = try await running.daemon.handle(
+            try Self.agent(.addEpic, ["title": .string("Search"), "text": .string("Find anything.")]),
+            context: Self.sessionCaller
+        )
+
+        XCTAssertEqual(answer.type, "tracker_epic_added")
+        XCTAssertEqual(answer.payload["number"], .number(5))
+        XCTAssertEqual(answer.payload["folder"], .string(project + "/.tracker/5-search"))
+        let index = await desk.index()
+        let epic = try XCTUnwrap(index.item(5))
+        XCTAssertTrue(epic.isEpic)
+        XCTAssertNil(epic.session, "adding it does not make the session its lead")
+        let epics = index.items.filter(\.isEpic).sorted { $0.order < $1.order }.map(\.number)
+        XCTAssertEqual(epics, [1, 3, 5])
+        let feed = try await Self.feed(5, desk, project)
+        XCTAssertEqual(feed.first?.author, "note")
+        XCTAssertEqual(feed.first?.text.trimmingCharacters(in: .newlines), "added by tracker")
+        await running.runtime.shutdown()
+    }
+
+    /// Into an epic, from one into another, along it, out of the epics: the
+    /// task stands where it is asked, and only a change of epic is noted.
+    func testMoveTaskMovesEveryWayAndNotesAChangeOfEpic() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.twoEpics(project, running)
+        await running.daemon.runSamplingCycle()
+        func last(_ number: Int) async throws -> String? {
+            try await Self.feed(number, desk, project).last.map {
+                $0.author + ": " + $0.text.trimmingCharacters(in: .newlines)
+            }
+        }
+        func tasks(of epic: Int?) async -> [Int] {
+            await desk.index().items.filter { !$0.isEpic && !$0.isRelease && $0.epic == epic }
+                .sorted { $0.order < $1.order }.map(\.number)
+        }
+
+        let into = try await Self.move(4, into: 3, running)
+        XCTAssertEqual(into.type, "tracker_moved")
+        XCTAssertEqual(into.payload["epic"], .number(3))
+        let folder = try XCTUnwrap(into.payload["folder"]?.text)
+        XCTAssertTrue(folder.hasPrefix(project + "/.tracker/3-receipts/4-"), folder)
+        let intoNote = try await last(4)
+        XCTAssertEqual(intoNote, "note: moved into epic 3 by tracker")
+
+        _ = try await Self.move(2, into: 3, running)
+        let between = await tasks(of: 3)
+        XCTAssertEqual(between, [4, 2], "last without after")
+        let betweenNote = try await last(2)
+        XCTAssertEqual(betweenNote, "note: moved from epic 1 into epic 3 by tracker")
+
+        let entries = try await Self.feed(4, desk, project).count
+        _ = try await Self.move(4, into: 3, after: 2, running)
+        let along = await tasks(of: 3)
+        XCTAssertEqual(along, [2, 4])
+        let after = try await Self.feed(4, desk, project).count
+        XCTAssertEqual(after, entries, "a move along the epic is no note")
+
+        let out = try await Self.move(4, into: 0, running)
+        XCTAssertEqual(out.payload["epic"], .null)
+        let top = await tasks(of: nil)
+        XCTAssertEqual(top, [4])
+        let outNote = try await last(4)
+        XCTAssertEqual(outNote, "note: moved out of epic 3 by tracker")
+
+        // Into another place right after a task there.
+        _ = try await Self.move(2, into: 0, after: 4, running)
+        let afterTop = await tasks(of: nil)
+        XCTAssertEqual(afterTop, [4, 2])
+        let afterNote = try await last(2)
+        XCTAssertEqual(afterNote, "note: moved out of epic 3 by tracker")
+        await running.runtime.shutdown()
+    }
+
+    func testMoveTaskRefusesWhatTheWindowWouldNotCarry() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.twoEpics(project, running)
+        for fields: [String: JSONValue] in [
+            ["kind": .string("add_task"), "title": .string("Dark mode")],
+            ["kind": .string("set_status"), "number": .number(5), "status": .string("deferred")],
+            ["kind": .string("add_task"), "title": .string("Old login")],
+            ["kind": .string("set_status"), "number": .number(6), "status": .string("dropped")],
+            ["kind": .string("add_epic"), "title": .string("Done epic")],
+        ] {
+            _ = try await running.daemon.handle(try Self.change(project, fields), context: Self.windowCaller)
+        }
+        // Closed, task 6 and epic 7 (by hand) go into the archive: no
+        // closed item stays live for a move.
+        let index = await desk.index()
+        for (number, from, to) in [(7, "closed:\n", "closed: 2026-12-04T10:00:00+05:00\n")] {
+            let item = try XCTUnwrap(index.item(number))
+            let path = project + "/.tracker/" + item.folder + (item.isEpic ? "/epic.md" : "/task.md")
+            let text = try String(contentsOfFile: path, encoding: .utf8)
+            XCTAssertTrue(text.contains(from), text)
+            try text.replacingOccurrences(of: from, with: to).write(toFile: path, atomically: false, encoding: .utf8)
+        }
+        await desk.rescan()
+        await running.daemon.runSamplingCycle()
+
+        for (task, epic, after, code) in [
+            (9, 3, nil, "tracker_no_such_item"),
+            (1, 3, nil, "tracker_no_such_item"),
+            (4, 2, nil, "tracker_not_an_epic"),
+            (4, 9, nil, "tracker_no_such_item"),
+            (4, 3, 2, "tracker_after_elsewhere"),
+            (2, 0, 1, "tracker_after_elsewhere"),
+            (2, 3, 2, "tracker_after_elsewhere"),
+            (5, 3, nil, "tracker_deferred"),
+            (6, 3, nil, "tracker_archived"),
+            (4, 7, nil, "tracker_archived"),
+        ] as [(Int, Int, Int?, String)] {
+            let failed = await Self.failureCode { try await Self.move(task, into: epic, after: after, running) }
+            XCTAssertEqual(failed, code, "move \(task) into \(epic) after \(String(describing: after))")
+        }
+        // Nothing moved.
+        let still = await desk.index()
+        XCTAssertNil(still.item(4)?.epic)
+        XCTAssertEqual(still.item(2)?.epic, 1)
+        // A move onto its own place after itself changes nothing and is no refusal.
+        let same = try await Self.move(2, into: 1, after: 2, running)
+        XCTAssertEqual(same.payload["epic"], .number(1))
+        // A task whose header is broken is not carried.
+        let login = try XCTUnwrap(still.item(4))
+        try "no header here\n".write(
+            toFile: project + "/.tracker/" + login.folder + "/task.md", atomically: true, encoding: .utf8)
+        let broken = await Self.failureCode { try await Self.move(4, into: 3, running) }
+        XCTAssertEqual(broken, "tracker_header_broken")
+        // A number two folders share is not carried either.
+        try FileManager.default.createDirectory(
+            atPath: project + "/.tracker/2-twin", withIntermediateDirectories: true)
+        try "---\ntitle: Twin\n---\n".write(
+            toFile: project + "/.tracker/2-twin/task.md", atomically: true, encoding: .utf8)
+        let twin = await Self.failureCode { try await Self.move(2, into: 3, running) }
+        XCTAssertEqual(twin, "tracker_duplicate")
+        await running.runtime.shutdown()
+    }
+
+    /// The owner deleted the session that held a task of an epic (task 193):
+    /// the epic's live lead hears the task is free; the deleted one nothing.
+    func testTheLeadHearsOfATaskItsDeletedHolderLetGo() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, codexThread: Self.codexThread, second: true)
+        defer { fixture.remove() }
+        let desk = try await Self.twoEpics(project, running)
+        await running.daemon.runSamplingCycle()
+        let second = TrackerAgent(holder: "claude \(Self.secondSession)", author: "session second")
+        _ = try await desk.apply(.agentStatus(number: 2, by: second, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(.agentStatus(number: 1, by: Self.leadAgent, status: .working, slug: nil, expecting: nil))
+
+        try await Self.owner(
+            project, running,
+            ["kind": .string("release_holder"), "holder": .string("claude \(Self.secondSession)")],
+            delivered: nil)
+
+        let toLead = await Self.notice(running)
+        let toDeleted = await Self.notice(running, session: Self.secondSession)
+        XCTAssertEqual(
+            toLead,
+            "Saqlume: the owner deleted the session that held task 2 \"Refunds\": it is open, "
+                + "take it with take_task to go on.")
+        XCTAssertNil(toDeleted)
+
+        // A release git did not commit stands on the disk: the lead hears
+        // of it all the same.
+        _ = try await desk.apply(.agentStatus(number: 2, by: second, status: .working, slug: nil, expecting: nil))
+        let lock = project + "/.tracker/.git/index.lock"
+        XCTAssertTrue(FileManager.default.createFile(atPath: lock, contents: Data()))
+        defer { try? FileManager.default.removeItem(atPath: lock) }
+        let refused = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.change(
+                    project,
+                    ["kind": .string("release_holder"), "holder": .string("claude \(Self.secondSession)")]),
+                context: Self.windowCaller)
+        }
+        XCTAssertEqual(refused, "tracker_git_failed")
+        let stands = await desk.index().item(2)?.session
+        XCTAssertNil(stands, "the release stands on the disk")
+        let toLeadAgain = await Self.notice(running)
+        XCTAssertEqual(toLeadAgain, toLead)
+        await running.runtime.shutdown()
+    }
+
+    /// A task another live session holds moves all the same; its holder and
+    /// the live leads of both epics hear of it, the session that moved it
+    /// never. The owner's move from the window says the same.
+    func testAMoveTellsTheHolderAndBothLeads() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, codexThread: Self.codexThread, second: true)
+        defer { fixture.remove() }
+        let desk = try await Self.twoEpics(project, running)
+        await running.daemon.runSamplingCycle()
+        let second = TrackerAgent(holder: "claude \(Self.secondSession)", author: "session second")
+        let codex = TrackerAgent(holder: "codex \(Self.codexThread)", author: "session other")
+        _ = try await desk.apply(.agentStatus(number: 2, by: second, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(.agentStatus(number: 1, by: Self.leadAgent, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(.agentStatus(number: 3, by: codex, status: .working, slug: nil, expecting: nil))
+        func codexNote() async -> String? {
+            await running.daemon.trackerNoticeBox?.take(vendor: .codex, sessionID: Self.codexThread)
+        }
+
+        _ = try await Self.move(2, into: 3, running)
+
+        let toHolder = await Self.notice(running, session: Self.secondSession)
+        let toLeadIn = await codexNote()
+        let toMover = await Self.notice(running)
+        let said = "Saqlume: session tracker moved task 2 \"Refunds\" from epic 1 \"Payments\" into epic 3 \"Receipts\"."
+        XCTAssertEqual(toHolder, said)
+        XCTAssertEqual(toLeadIn, said)
+        XCTAssertNil(toMover, "the lead of the epic it left moved it itself")
+        let held = try await desk.holder(of: 2)
+        XCTAssertEqual(held, "claude \(Self.secondSession)", "the move keeps the holder")
+
+        // The owner's move back: the lead of epic 1 hears it too now.
+        try await Self.owner(project, running, ["kind": .string("place"), "number": .number(2), "epic": .number(1)], delivered: nil)
+        let back = "Saqlume: the owner moved task 2 \"Refunds\" from epic 3 \"Receipts\" into epic 1 \"Payments\"."
+        let holderBack = await Self.notice(running, session: Self.secondSession)
+        let leadLeft = await codexNote()
+        let leadCame = await Self.notice(running)
+        XCTAssertEqual(holderBack, back)
+        XCTAssertEqual(leadLeft, back)
+        XCTAssertEqual(leadCame, back)
+
+        // Along its epic: nobody's work changes, nobody hears.
+        try await Self.owner(
+            project, running, ["kind": .string("place"), "number": .number(2), "epic": .number(1)], delivered: nil)
+        let quiet = await Self.notice(running, session: Self.secondSession)
+        let quietLead = await Self.notice(running)
+        let quietCodex = await codexNote()
+        XCTAssertNil(quiet)
+        XCTAssertNil(quietLead)
+        XCTAssertNil(quietCodex)
+
+        // Out of the epics: the holder and the lead of the epic it left.
+        try await Self.owner(
+            project, running, ["kind": .string("place"), "number": .number(2), "epic": .null], delivered: nil)
+        let outText = "Saqlume: the owner moved task 2 \"Refunds\" out of epic 1 \"Payments\"."
+        let outHolder = await Self.notice(running, session: Self.secondSession)
+        let outLead = await Self.notice(running)
+        let outCodex = await codexNote()
+        XCTAssertEqual(outHolder, outText)
+        XCTAssertEqual(outLead, outText)
+        XCTAssertNil(outCodex)
+
+        // Into an epic, held by its lead: one note, not two.
+        _ = try await desk.apply(.agentStatus(number: 4, by: codex, status: .working, slug: nil, expecting: nil))
+        try await Self.owner(
+            project, running, ["kind": .string("place"), "number": .number(4), "epic": .number(3)], delivered: nil)
+        let intoCodex = await codexNote()
+        let intoAgain = await codexNote()
+        let intoLead = await Self.notice(running)
+        XCTAssertEqual(intoCodex, "Saqlume: the owner moved task 4 \"Login\" into epic 3 \"Receipts\".")
+        XCTAssertNil(intoAgain)
+        XCTAssertNil(intoLead)
+        await running.runtime.shutdown()
+    }
+
+    /// A move git did not commit stands on the disk, as the events of the
+    /// stages do: the holder and the leads hear of it all the same, the
+    /// session's and the owner's alike.
+    func testAMoveGitRefusedIsToldAllTheSame() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, codexThread: Self.codexThread, second: true)
+        defer { fixture.remove() }
+        let desk = try await Self.twoEpics(project, running)
+        await running.daemon.runSamplingCycle()
+        let second = TrackerAgent(holder: "claude \(Self.secondSession)", author: "session second")
+        let codex = TrackerAgent(holder: "codex \(Self.codexThread)", author: "session other")
+        _ = try await desk.apply(.agentStatus(number: 2, by: second, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(.agentStatus(number: 1, by: Self.leadAgent, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(.agentStatus(number: 3, by: codex, status: .working, slug: nil, expecting: nil))
+        func codexNote() async -> String? {
+            await running.daemon.trackerNoticeBox?.take(vendor: .codex, sessionID: Self.codexThread)
+        }
+        let lock = project + "/.tracker/.git/index.lock"
+        XCTAssertTrue(FileManager.default.createFile(atPath: lock, contents: Data()))
+        defer { try? FileManager.default.removeItem(atPath: lock) }
+
+        let refused = await Self.failureCode { try await Self.move(2, into: 3, running) }
+
+        XCTAssertEqual(refused, "tracker_git_failed")
+        let stands = await desk.index().item(2)?.epic
+        XCTAssertEqual(stands, 3, "the move stands on the disk")
+        let said = "Saqlume: session tracker moved task 2 \"Refunds\" from epic 1 \"Payments\" into epic 3 \"Receipts\"."
+        let toHolder = await Self.notice(running, session: Self.secondSession)
+        let toLeadIn = await codexNote()
+        let toMover = await Self.notice(running)
+        XCTAssertEqual(toHolder, said)
+        XCTAssertEqual(toLeadIn, said)
+        XCTAssertNil(toMover)
+
+        // The owner's move back, refused by git as well.
+        let back = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.change(project, ["kind": .string("place"), "number": .number(2), "epic": .number(1)]),
+                context: Self.windowCaller)
+        }
+        XCTAssertEqual(back, "tracker_git_failed")
+        let backText = "Saqlume: the owner moved task 2 \"Refunds\" from epic 3 \"Receipts\" into epic 1 \"Payments\"."
+        let holderBack = await Self.notice(running, session: Self.secondSession)
+        let leadLeft = await codexNote()
+        let leadCame = await Self.notice(running)
+        XCTAssertEqual(holderBack, backText)
+        XCTAssertEqual(leadLeft, backText)
+        XCTAssertEqual(leadCame, backText)
+        await running.runtime.shutdown()
+    }
+
+    /// A move made outside that the watch has not brought yet is not the
+    /// owner's: the owner's own move refused after it tells nobody of it
+    /// (codex review 2026-12-06, finding 1).
+    func testARefusedMoveTellsNoMoveMadeOutside() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, second: true)
+        defer { fixture.remove() }
+        let desk = try await Self.twoEpics(project, running)
+        await running.daemon.runSamplingCycle()
+        let second = TrackerAgent(holder: "claude \(Self.secondSession)", author: "session second")
+        _ = try await desk.apply(.agentStatus(number: 2, by: second, status: .working, slug: nil, expecting: nil))
+        let idx = await desk.index()
+        let from = try XCTUnwrap(idx.item(2)?.folder)
+        let target = try XCTUnwrap(idx.item(3)?.folder)
+        let root = project + "/.tracker/"
+        let to = root + target + "/" + (from as NSString).lastPathComponent
+        let watch = await running.daemon.trackerState.watches[project]
+        watch?.stop()
+        await running.daemon.setBeforeOwnersChange {
+            do { try FileManager.default.moveItem(atPath: root + from, toPath: to) }
+            catch { XCTFail(String(describing: error)) }
+        }
+        let code = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.change(project, ["kind": .string("place"), "number": .number(2), "epic": .number(999)]),
+                context: Self.windowCaller)
+        }
+        XCTAssertEqual(code, "tracker_no_such_item")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: to + "/task.md"))
+        let note = await Self.notice(running, session: Self.secondSession)
+        XCTAssertNil(note)
+        await running.runtime.shutdown()
+    }
+
+    /// A move whose folder went and whose order did not is told by what
+    /// stands on the disk, though the route refuses it.
+    func testAMoveWrittenInPartIsToldByTheDisk() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, second: true)
+        defer { fixture.remove() }
+        let desk = try await Self.twoEpics(project, running)
+        await running.daemon.runSamplingCycle()
+        let second = TrackerAgent(holder: "claude \(Self.secondSession)", author: "session second")
+        _ = try await desk.apply(.agentStatus(number: 2, by: second, status: .working, slug: nil, expecting: nil))
+        let idx = await desk.index()
+        let from = try XCTUnwrap(idx.item(2)?.folder)
+        let target = try XCTUnwrap(idx.item(3)?.folder)
+        let root = project + "/.tracker/"
+        let to = root + target + "/" + (from as NSString).lastPathComponent
+        await desk.setHooks(TrackerDesk.Hooks(afterMove: { _, _ in
+            XCTAssertEqual(chmod(to, 0o555), 0)
+        }))
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: to) }
+        let code = await Self.failureCode { try await Self.move(2, into: 3, running) }
+        XCTAssertEqual(code, "tracker_write_failed")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: to + "/task.md"))
+        let doc = try String(contentsOfFile: to + "/task.md", encoding: .utf8)
+        XCTAssertFalse(doc.contains("moved from epic"))
+        let note = await Self.notice(running, session: Self.secondSession)
+        XCTAssertEqual(note, "Saqlume: session tracker moved task 2 \"Refunds\" from epic 1 \"Payments\" into epic 3 \"Receipts\".")
+        await running.runtime.shutdown()
+    }
+
+    /// A session that holds the task under its new id and leads the epic
+    /// under its old one, in the cycle that hands it on, hears of the move
+    /// once (codex review 2026-12-06, finding 2).
+    func testOneSessionByTwoIdsHearsOneNoteOfAMove() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.twoEpics(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["epic": .number(3)]), context: Self.sessionCaller)
+        let cleared = "9d1c0e2b-7a6f-4b3e-8d2c-1f0e9a8b7c6e"
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: "tracker", reportedState: nil, sessionID: cleared), pid: 4_141)
+        let registry = await running.daemon.sessionRegistry
+        let gate = fixture.claudeJobs.holdNextListing()
+        let cycle = Task { await running.daemon.runSamplingCycle() }
+        defer { gate.open.signal() }
+        await withCheckedContinuation { listing in
+            DispatchQueue.global().async { gate.entered.wait(); listing.resume() }
+        }
+        let named = { registry.sessionsAndShape().sessions.contains { $0.agentSessionID == cleared } }
+        for _ in 0..<400 where !named() { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(named())
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(2)]), context: Self.sessionCaller)
+        let oldLead = try await desk.holder(of: 3)
+        let newHolder = try await desk.holder(of: 2)
+        XCTAssertEqual(oldLead, "claude \(Self.claudeSession)")
+        XCTAssertEqual(newHolder, "claude \(cleared)")
+        let lock = project + "/.tracker/.git/index.lock"
+        XCTAssertTrue(FileManager.default.createFile(atPath: lock, contents: Data()))
+        defer { try? FileManager.default.removeItem(atPath: lock) }
+        let code = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.change(project, ["kind": .string("place"), "number": .number(2), "epic": .number(3)]),
+                context: Self.windowCaller)
+        }
+        XCTAssertEqual(code, "tracker_git_failed")
+        gate.open.signal()
+        await cycle.value
+        let note = await Self.notice(running, session: cleared)
+        XCTAssertEqual(note, "Saqlume: the owner moved task 2 \"Refunds\" from epic 1 \"Payments\" into epic 3 \"Receipts\".")
+        await running.runtime.shutdown()
+    }
+
+    /// The session that moves a task under its old id, handed on to its new
+    /// one while the call goes on, hears nothing of its own move (codex
+    /// review 2026-12-06, finding 3).
+    func testTheMoverHandedOnDuringItsCallHearsNothingOfItsMove() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.twoEpics(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["epic": .number(3)]), context: Self.sessionCaller)
+        let cleared = "9d1c0e2b-7a6f-4b3e-8d2c-1f0e9a8b7c6e"
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: "tracker", reportedState: nil, sessionID: cleared), pid: 4_141)
+        let first = fixture.processProvider.holdNextScan()
+        let daemon = running.daemon
+        let caller = Self.sessionCaller
+        let moving = Task { try await daemon.moveTask(2, epic: 3, after: nil, context: caller) }
+        defer { first.open.signal() }
+        let identity = await Self.entered(first.entered)
+        guard identity else { return XCTFail("identity scan did not enter") }
+        let second = fixture.processProvider.holdNextScan()
+        defer { second.open.signal() }
+        first.open.signal()
+        let folder = await Self.entered(second.entered)
+        guard folder else { return XCTFail("folder scan did not enter") }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 12) { second.open.signal() }
+        await running.daemon.runSamplingCycle()
+        let lead = try await desk.holder(of: 3)
+        XCTAssertEqual(lead, "claude \(cleared)")
+        let lock = project + "/.tracker/.git/index.lock"
+        XCTAssertTrue(FileManager.default.createFile(atPath: lock, contents: Data()))
+        defer { try? FileManager.default.removeItem(atPath: lock) }
+        second.open.signal()
+        let code = await Self.failureCode { try await moving.value }
+        XCTAssertEqual(code, "tracker_git_failed")
+        let heard = await Self.notice(running, session: cleared)
+        XCTAssertNil(heard)
+        await running.runtime.shutdown()
+    }
+
+    /// The owner's move between the session's reading of the desk and its
+    /// own move is the owner's to tell: the session's, into the epic the
+    /// task already stands in, tells nothing (session epics review
+    /// 2026-12-04, finding 1; codex review 2026-12-06, mutation 3).
+    func testAMoveIsToldByTheListTheDeskReadWithIt() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, second: true)
+        defer { fixture.remove() }
+        let desk = try await Self.twoEpics(project, running)
+        await running.daemon.runSamplingCycle()
+        let second = TrackerAgent(holder: "claude \(Self.secondSession)", author: "session second")
+        _ = try await desk.apply(.agentStatus(number: 2, by: second, status: .working, slug: nil, expecting: nil))
+        let daemon = running.daemon
+        let caller = Self.windowCaller
+        let place = try Self.change(project, ["kind": .string("place"), "number": .number(2), "epic": .number(3)])
+        await daemon.setBeforeAgentWrite {
+            await daemon.setBeforeAgentWrite(nil)
+            do { _ = try await daemon.handle(place, context: caller) } catch { XCTFail(String(describing: error)) }
+        }
+        _ = try await Self.move(2, into: 3, running)
+        let note = await Self.notice(running, session: Self.secondSession)
+        XCTAssertEqual(
+            note, "Saqlume: the owner moved task 2 \"Refunds\" from epic 1 \"Payments\" into epic 3 \"Receipts\".")
+        await running.runtime.shutdown()
+    }
+
+    /// Whether [semaphore] was signalled within five seconds.
+    private static func entered(_ semaphore: DispatchSemaphore) async -> Bool {
+        await withCheckedContinuation { entered in
+            DispatchQueue.global().async {
+                entered.resume(returning: semaphore.wait(timeout: .now() + 5) == .success)
+            }
+        }
+    }
+
+    /// A holder that is gone hears nothing of a move; the live leads of
+    /// both epics do.
+    func testAMoveTellsTheLeadsAndNotAHolderGone() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, codexThread: Self.codexThread)
+        defer { fixture.remove() }
+        let desk = try await Self.twoEpics(project, running)
+        await running.daemon.runSamplingCycle()
+        let goneSession = "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a99"
+        let gone = TrackerAgent(holder: "claude \(goneSession)", author: "session gone")
+        let codex = TrackerAgent(holder: "codex \(Self.codexThread)", author: "session other")
+        _ = try await desk.apply(.agentStatus(number: 2, by: gone, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(.agentStatus(number: 1, by: Self.leadAgent, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(.agentStatus(number: 3, by: codex, status: .working, slug: nil, expecting: nil))
+
+        try await Self.owner(project, running, ["kind": .string("place"), "number": .number(2), "epic": .number(3)], delivered: nil)
+
+        let said = "Saqlume: the owner moved task 2 \"Refunds\" from epic 1 \"Payments\" into epic 3 \"Receipts\"."
+        let toGone = await Self.notice(running, session: goneSession)
+        let leadLeft = await Self.notice(running)
+        let leadCame = await running.daemon.trackerNoticeBox?.take(vendor: .codex, sessionID: Self.codexThread)
+        XCTAssertNil(toGone)
+        XCTAssertEqual(leadLeft, said)
+        XCTAssertEqual(leadCame, said)
+        await running.runtime.shutdown()
+    }
+
+    /// The lead closes a task two of its epic's tasks wait on: its own
+    /// change ends both waits, and it hears of each, the first in its
+    /// answer and the second as a note (the codex review of task 135,
+    /// finding 1).
+    func testTheLeadClosingTheTaskWaitedOnHearsTheWaitEnd() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        _ = try await desk.apply(.addTask(epic: 1, title: "Receipts", body: nil, after: nil))
+        let made = try await desk.apply(.addTask(epic: nil, title: "Address", body: nil, after: nil))
+        // A task from before the stages: the case is not about its gates.
+        let file = project + "/.tracker/" + (try XCTUnwrap(made.item(4)?.folder)) + "/task.md"
+        let text = try String(contentsOfFile: file, encoding: .utf8)
+        try text.replacingOccurrences(of: "workflow: 1\n", with: "").write(
+            toFile: file, atomically: false, encoding: .utf8)
+        await running.daemon.runSamplingCycle()
+        let lead = Self.leadAgent
+        _ = try await desk.apply(.agentStatus(number: 1, by: lead, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(.setWaits(number: 2, waits: [4]))
+        _ = try await desk.apply(.setWaits(number: 3, waits: [4]))
+        _ = try await desk.apply(.agentStatus(number: 4, by: lead, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(.agentStatus(number: 4, by: lead, status: .review, slug: nil, expecting: nil))
+        _ = try await desk.apply(.ownerSaid(number: 4, holder: lead.holder, text: "Принято."))
+
+        let done = await RequestRouter(runtimeHandler: running.daemon).handle(
+            RequestEnvelope(
+                requestID: "req-135", type: "set_task",
+                payload: ["task": .number(4), "status": .string("done"), "quote": .string("принято")]),
+            context: Self.sessionCaller)
+
+        XCTAssertNil(done.error)
+        let after = await desk.index()
+        XCTAssertEqual(after.item(2)?.status, .open)
+        XCTAssertEqual(after.item(3)?.status, .open)
+        let end = "closed. It is open, nobody holds it: take it with take_task to go on."
+        XCTAssertEqual(
+            done.payload?["event_text"],
+            .string("[event 2-1] Saqlume: task 2 \"Refunds\" no longer waits: #4 \(end)"))
+        let note = await Self.notice(running)
+        XCTAssertEqual(note, "[event 3-1] Saqlume: task 3 \"Receipts\" no longer waits: #4 \(end)")
+        await running.runtime.shutdown()
+    }
+
+    // MARK: - An epic's lead, and what the owner's changes tell a session
+
+    private static let leadAgent = TrackerAgent(holder: "claude \(claudeSession)", author: "session tracker")
+
+    /// A tracker made from the window with epic 1 "Payments" and its task 2
+    /// "Refunds"; the project's desk.
+    private static func epicWithATask(_ project: String, _ running: RunningDaemon) async throws -> TrackerDesk {
+        try await prepared(project, running, [
+            ["kind": .string("create")],
+            ["kind": .string("add_epic"), "title": .string("Payments")],
+            ["kind": .string("add_task"), "title": .string("Refunds"), "epic": .number(1)],
+        ])
+        let desks = await running.daemon.trackerState.desks
+        return try XCTUnwrap(desks[project])
+    }
+
+    /// The note the session `claude` has waiting, taken.
+    private static func notice(_ running: RunningDaemon, session: String = claudeSession) async -> String? {
+        await running.daemon.trackerNoticeBox?.take(vendor: .claude, sessionID: session)
+    }
+
+    /// The owner types [words] into the console of the session `claude`, as
+    /// its `UserPromptSubmit` hook brings them: what a deferred task, and
+    /// one into another project, is added on (task 167).
+    private static func ownerAsked(
+        _ running: RunningDaemon, _ words: String, session: String = claudeSession
+    ) async throws {
+        _ = try await running.daemon.handle(.hookEvent(HookEvent(
+            vendor: .claude, event: "UserPromptSubmit", sessionID: session,
+            cwdBasename: "project", timestamp: now, prompt: words
+        )), context: .unknown)
+    }
+
+    private static func owner(
+        _ project: String, _ running: RunningDaemon, _ fields: [String: JSONValue], delivered: Bool? = false
+    ) async throws {
+        var fields = fields
+        if let delivered { fields["delivered"] = .bool(delivered) }
+        _ = try await running.daemon.handle(try change(project, fields), context: windowCaller)
+    }
+
+    /// The owner's change sent as the window sends one it is to type into
+    /// the console of `typing`; the helper's answer.
+    private static func owner(
+        _ project: String, _ running: RunningDaemon, _ fields: [String: JSONValue], typing: String
+    ) async throws -> HelperRouteResponse {
+        let request = try HelperRouteRequest.decode(
+            kind: .trackerChange,
+            payload: ["project": .string(project), "change": .object(fields), "typing": .string(typing)]
+        )
+        return try await running.daemon.handle(request, context: windowCaller)
+    }
+
+    func testTakeTaskOnAnEpicMakesTheCallerTheLead() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+
+        let taken = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["epic": .number(1)]), context: Self.sessionCaller
+        )
+
+        XCTAssertEqual(taken.type, "tracker_task_status")
+        XCTAssertEqual(taken.payload["number"], .number(1))
+        XCTAssertEqual(taken.payload["status"], .string("working"))
+        let lead = try await desk.holder(of: 1)
+        XCTAssertEqual(lead, "claude \(Self.claudeSession)")
+        // Its own epic: open lets it go.
+        _ = try await running.daemon.handle(
+            try Self.agent(.setTask, ["epic": .number(1), "status": .string("open")]), context: Self.sessionCaller
+        )
+        let gone = try await desk.holder(of: 1)
+        XCTAssertNil(gone)
+        await running.runtime.shutdown()
+    }
+
+    func testTakeTaskOnAnEpicALiveLeadHoldsIsTaken() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, second: true)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await desk.apply(.agentStatus(
+            number: 1, by: Self.leadAgent, status: .working, slug: nil, expecting: nil
+        ))
+
+        for request in [
+            try Self.agent(.takeTask, ["epic": .number(1)]),
+            try Self.agent(.setTask, ["epic": .number(1), "status": .string("open")]),
+        ] {
+            let failed = await Self.failureCode {
+                try await running.daemon.handle(request, context: Self.secondCaller)
+            }
+            XCTAssertEqual(failed, "tracker_taken", "\(request)")
+        }
+        let lead = try await desk.holder(of: 1)
+        XCTAssertEqual(lead, "claude \(Self.claudeSession)")
+        // An epic is not a task, nor a task an epic.
+        let wrong = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.agent(.takeTask, ["task": .number(1)]), context: Self.secondCaller
+            )
+        }
+        XCTAssertEqual(wrong, "tracker_no_such_item")
+        let other = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.agent(.takeTask, ["epic": .number(2)]), context: Self.secondCaller
+            )
+        }
+        XCTAssertEqual(other, "tracker_not_an_epic")
+        await running.runtime.shutdown()
+    }
+
+    func testTakeTaskOnAnEpicWhoseLeadIsGoneGoesToTheCaller() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        let gone = TrackerAgent(holder: "claude dead-id", author: "session gone")
+        _ = try await desk.apply(.agentStatus(number: 1, by: gone, status: .working, slug: nil, expecting: nil))
+
+        let taken = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.agent(.takeTask, ["epic": .number(1)]), context: Self.sessionCaller
+            )
+        }
+
+        XCTAssertNil(taken)
+        let lead = try await desk.holder(of: 1)
+        XCTAssertEqual(lead, "claude \(Self.claudeSession)")
+        await running.runtime.shutdown()
+    }
+
+    /// The owner wrote while a session was starting for the epic: the window
+    /// had no console to type into, and the lead gone has no note. The
+    /// session that takes it is told how many of the owner's entries no
+    /// session has read, to read them with describe_tracker (live probe
+    /// 2026-11-23: a Codex read «проверка» in the feed and took it for
+    /// history).
+    func testTakeTaskSaysHowManyOfTheOwnersEntriesAreUnread() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        try await Self.owner(project, running, [
+            "kind": .string("comment"), "number": .number(1), "text": .string("Answered before"),
+        ])
+        let gone = TrackerAgent(holder: "claude dead-id", author: "session gone")
+        _ = try await desk.apply(.agentStatus(number: 1, by: gone, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(.post(number: 1, by: gone, text: "My plan"))
+        // The gone session read what was there then.
+        let read = try await desk.task(1).entries.count
+        _ = try await desk.apply(.markRead(number: 1, entries: read))
+        for text in ["Wait for me", "And check the refunds"] {
+            try await Self.owner(project, running, [
+                "kind": .string("comment"), "number": .number(1), "text": .string(text),
+            ])
+        }
+
+        let taken = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["epic": .number(1)]), context: Self.sessionCaller
+        )
+
+        XCTAssertEqual(taken.payload["owner_unread"], .number(2))
+        XCTAssertNil(taken.payload["owner_words"])
+        // A task taken with nothing new from the owner says nothing of it.
+        let task = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(2)]), context: Self.sessionCaller
+        )
+        XCTAssertNil(task.payload["owner_unread"])
+        await running.runtime.shutdown()
+    }
+
+    func testDescribeTrackerAndTheWindowsListSayTheTags() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        _ = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        try await Self.owner(
+            project, running,
+            ["kind": .string("set_tags"), "number": .number(2), "tags": .array([.string("ui"), .string("Pay")])],
+            delivered: nil)
+
+        let overview = try await running.daemon.handle(try Self.describe([:]), context: Self.sessionCaller)
+        guard case let .array(items)? = overview.payload["items"], items.count == 2,
+              case let .object(epic) = items[0], case let .object(task) = items[1]
+        else { return XCTFail("no items: \(overview.payload)") }
+        XCTAssertNil(epic["tags"])
+        XCTAssertEqual(task["tags"], .array([.string("ui"), .string("Pay")]))
+
+        let rows = try Self.items(
+            try await running.daemon.handle(try Self.list(project), context: Self.windowCaller))
+        XCTAssertEqual(rows.first?["tags"], .array([]))
+        XCTAssertEqual(rows.last?["tags"], .array([.string("ui"), .string("Pay")]))
+        await running.runtime.shutdown()
+    }
+
+    /// The stamp a tab reads its task again by (task 159) is the window's
+    /// list's alone: a session's answers, of the list or of one task, and
+    /// the window's answer about one task go without it.
+    func testOnlyTheWindowsListCarriesTheStamps() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        _ = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+
+        let rows = try Self.items(
+            try await running.daemon.handle(try Self.list(project), context: Self.windowCaller))
+        XCTAssertEqual(rows.count, 2)
+        for row in rows {
+            guard case let .string(stamp)? = row["stamp"] else { return XCTFail("no stamp: \(row)") }
+            XCTAssertFalse(stamp.isEmpty)
+        }
+
+        let overview = try await running.daemon.handle(try Self.describe([:]), context: Self.sessionCaller)
+        guard case let .array(items)? = overview.payload["items"] else {
+            return XCTFail("no items: \(overview.payload)")
+        }
+        for case let .object(item) in items { XCTAssertNil(item["stamp"]) }
+        let described = try await running.daemon.handle(
+            try Self.describe(["task": .number(2)]), context: Self.sessionCaller)
+        guard case let .object(item)? = described.payload["item"] else {
+            return XCTFail("no item: \(described.payload)")
+        }
+        XCTAssertNil(item["stamp"])
+        let window = try await running.daemon.handle(
+            try HelperRouteRequest.decode(
+                kind: .trackerTask, payload: ["project": .string(project), "number": .number(2)]),
+            context: Self.windowCaller)
+        guard case let .object(shown)? = window.payload["item"] else {
+            return XCTFail("no item: \(window.payload)")
+        }
+        XCTAssertNil(shown["stamp"])
+        await running.runtime.shutdown()
+    }
+
+    func testSetTagsTakesNoDeliveredAndNoTextForAList() throws {
+        func decode(_ change: [String: JSONValue]) throws -> HelperRouteRequest {
+            try HelperRouteRequest.decode(kind: .trackerChange, payload: [
+                "project": .string("/Users/owner/dev/app"), "change": .object(change),
+            ])
+        }
+        let base: [String: JSONValue] = ["kind": .string("set_tags"), "number": .number(2)]
+        XCTAssertThrowsError(try decode(base.merging(["tags": .string("ui")]) { $1 }))
+        XCTAssertThrowsError(try decode(base.merging(["tags": .array([.number(1)])]) { $1 }))
+        XCTAssertThrowsError(try decode(base))
+        let tagged = base.merging(["tags": .array([.string("ui")])]) { $1 }
+        XCTAssertNoThrow(try decode(tagged))
+        XCTAssertThrowsError(try decode(tagged.merging(["delivered": .bool(true)]) { $1 }))
+        XCTAssertThrowsError(try decode(tagged.merging(["text": .string("ui")]) { $1 }))
+        XCTAssertThrowsError(
+            try decode(base.merging(["tags": .array(Array(repeating: .string("t"), count: 65))]) { $1 }))
+        XCTAssertThrowsError(try decode(base.merging(["tags": .array([.string("a\u{0}b")])]) { $1 }))
+        guard case let .trackerChange(_, change, _, _) = try decode(base.merging(["tags": .array([])]) { $1 })
+        else { return XCTFail("not a change") }
+        XCTAssertEqual(change, .setTags(number: 2, tags: []))
+    }
+
+    // Task 76: the overview leaves the deferred out and says how many; the
+    // epic's answer lists them; the parameter `deferred` searches them.
+    func testDescribeTrackerKeepsTheDeferredApart() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        _ = try await Self.epicWithATask(project, running)
+        try await Self.owner(
+            project, running,
+            ["kind": .string("add_task"), "title": .string("Receipts"), "type": .string("bug"),
+             "deferred": .bool(true)],
+            delivered: nil)
+        try await Self.owner(
+            project, running,
+            ["kind": .string("set_status"), "number": .number(2), "status": .string("deferred")])
+        await running.daemon.runSamplingCycle()
+
+        let overview = try await running.daemon.handle(try Self.describe([:]), context: Self.sessionCaller)
+        guard case let .array(items)? = overview.payload["items"] else {
+            return XCTFail("no items: \(overview.payload)")
+        }
+        XCTAssertEqual(items.compactMap { $0.field("number") }, [.number(1)])
+        XCTAssertEqual(overview.payload["deferred"], .number(2))
+
+        let epic = try await running.daemon.handle(try Self.describe(["epic": .number(1)]), context: Self.sessionCaller)
+        guard case let .array(tasks)? = epic.payload["tasks"], case let .object(first)? = tasks.first else {
+            return XCTFail("no tasks: \(epic.payload)")
+        }
+        XCTAssertEqual(first["status"], .string("deferred"))
+
+        let search = try await running.daemon.handle(
+            try Self.describe(["deferred": .string("")]), context: Self.sessionCaller)
+        XCTAssertEqual(search.type, "tracker_deferred_search")
+        guard case let .array(rows)? = search.payload["rows"], case let .object(newest)? = rows.first else {
+            return XCTFail("no rows: \(search.payload)")
+        }
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(newest["number"], .number(3))
+        XCTAssertEqual(newest["type"], .string("bug"))
+        XCTAssertNotNil(search.payload["notes"])
+
+        let words = try await running.daemon.handle(
+            try Self.describe(["deferred": .string("refund")]), context: Self.sessionCaller)
+        guard case let .array(found)? = words.payload["rows"] else { return XCTFail("\(words.payload)") }
+        XCTAssertEqual(found.compactMap { $0.field("number") }, [.number(2)])
+        await running.runtime.shutdown()
+    }
+
+    func testDescribeTrackerTakesOneOfFive() {
+        XCTAssertNoThrow(try Self.describe(["deferred": .string("ui")]))
+        XCTAssertThrowsError(try Self.describe(["deferred": .string("ui"), "task": .number(2)]))
+        XCTAssertThrowsError(try Self.describe(["deferred": .string("ui"), "archive": .string("")]))
+        XCTAssertThrowsError(try Self.describe(["deferred": .number(1)]))
+    }
+
+    func testSetTypeTakesATypeOrNull() throws {
+        func decode(_ change: [String: JSONValue]) throws -> HelperRouteRequest {
+            try HelperRouteRequest.decode(kind: .trackerChange, payload: [
+                "project": .string("/Users/owner/dev/app"), "change": .object(change),
+            ])
+        }
+        let base: [String: JSONValue] = ["kind": .string("set_type"), "number": .number(2)]
+        XCTAssertThrowsError(try decode(base))
+        XCTAssertThrowsError(try decode(base.merging(["type": .string("idea")]) { $1 }))
+        XCTAssertThrowsError(try decode(base.merging(["type": .number(1)]) { $1 }))
+        XCTAssertThrowsError(
+            try decode(base.merging(["type": .string("bug"), "delivered": .bool(true)]) { $1 }))
+        guard case let .trackerChange(_, typed, _, _) = try decode(base.merging(["type": .string("bug")]) { $1 }),
+              case let .trackerChange(_, cleared, _, _) = try decode(base.merging(["type": .null]) { $1 })
+        else { return XCTFail("not a change") }
+        XCTAssertEqual(typed, .setType(number: 2, type: .bug))
+        XCTAssertEqual(cleared, .setType(number: 2, type: nil))
+    }
+
+    func testTheWindowsAddTaskTakesTypeAndDeferred() throws {
+        let decoded = try HelperRouteRequest.decode(kind: .trackerChange, payload: [
+            "project": .string("/Users/owner/dev/app"),
+            "change": .object([
+                "kind": .string("add_task"), "title": .string("T"), "type": .string("feature"),
+                "deferred": .bool(true),
+            ]),
+        ])
+        guard case let .trackerChange(_, change, _, _) = decoded else { return XCTFail("not a change") }
+        XCTAssertEqual(
+            change, .addTask(epic: nil, title: "T", body: nil, after: nil, type: .feature, deferred: true))
+        XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .trackerChange, payload: [
+            "project": .string("/Users/owner/dev/app"),
+            "change": .object(["kind": .string("add_task"), "title": .string("T"), "type": .string("idea")]),
+        ]))
+    }
+
+    func testASessionAddsADeferredTypedTaggedTask() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        _ = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+
+        try await Self.ownerAsked(running, "отложи задачу на чеки")
+        let answer = try await running.daemon.handle(
+            try Self.agent(.addTask, [
+                "title": .string("Receipts"), "type": .string("debt"),
+                "tags": .array([.string("files")]), "deferred": .bool(true),
+                "quote": .string("отложи задачу на чеки"),
+            ]),
+            context: Self.sessionCaller
+        )
+
+        let folder = try XCTUnwrap(answer.payload["folder"]?.text)
+        let doc = TrackerFormat.parse(try String(contentsOfFile: folder + "/task.md", encoding: .utf8))
+        XCTAssertEqual(doc.status, .deferred)
+        XCTAssertEqual(doc.taskType, .debt)
+        XCTAssertEqual(doc.tags, ["files"])
+        let number = try XCTUnwrap(answer.payload["number"])
+        let take = await Self.failureCode {
+            try await running.daemon.handle(try Self.agent(.takeTask, ["task": number]), context: Self.sessionCaller)
+        }
+        XCTAssertEqual(take, "tracker_deferred")
+        let wrong = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.agent(.addTask, ["title": .string("X"), "type": .string("idea")]),
+                context: Self.sessionCaller)
+        }
+        XCTAssertNotNil(wrong)
+        await running.runtime.shutdown()
+    }
+
+    /// `set_type` (the owner, 2026-12-04: «делай инструмент для сессий»):
+    /// a session sets the kind of a live task, held by it or not, and the
+    /// feed says nothing; the same kind again is no change. An epic, a task
+    /// in the archive and a number of none refuse.
+    func testASessionSetsTheKindOfALiveTask() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        _ = try await Self.epicWithATask(project, running)
+        try await Self.owner(project, running, ["kind": .string("add_task"), "title": .string("Old")])
+        try await Self.owner(project, running, [
+            "kind": .string("set_status"), "number": .number(3), "status": .string("done"),
+        ])
+        await running.daemon.runSamplingCycle()
+
+        let answer = try await running.daemon.handle(
+            try Self.agent(.setType, ["task": .number(2), "type": .string("bug")]), context: Self.sessionCaller)
+
+        XCTAssertEqual(answer.type, "tracker_type_set")
+        XCTAssertEqual(answer.payload["number"], .number(2))
+        XCTAssertEqual(answer.payload["type"], .string("bug"))
+        let folder = try XCTUnwrap(answer.payload["folder"]?.text)
+        let doc = TrackerFormat.parse(try String(contentsOfFile: folder + "/task.md", encoding: .utf8))
+        XCTAssertEqual(doc.taskType, .bug)
+        XCTAssertTrue(doc.entries.allSatisfy { !$0.author.hasPrefix("session") })
+
+        let again = try await running.daemon.handle(
+            try Self.agent(.setType, ["task": .number(2), "type": .string("bug")]), context: Self.sessionCaller)
+        XCTAssertEqual(again.payload["type"], .string("bug"))
+
+        for (number, code) in [(1, "tracker_no_such_item"), (3, "tracker_archived"), (99, "tracker_no_such_item")] {
+            let failed = await Self.failureCode {
+                try await running.daemon.handle(
+                    try Self.agent(.setType, ["task": .number(Double(number)), "type": .string("debt")]),
+                    context: Self.sessionCaller)
+            }
+            XCTAssertEqual(failed, code, "#\(number)")
+        }
+        await running.runtime.shutdown()
+    }
+
+    /// `set_request` (task 155): a session gives a task and an epic a new
+    /// request; the feed notes who, why and the line diff, and the same
+    /// request again writes nothing.
+    func testASessionEditsARequestAndTheFeedSaysWhatChanged() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        try await Self.owner(project, running, [
+            "kind": .string("edit"), "number": .number(2),
+            "body": .string("Refund a card.\n\nOnly in the app.\n"),
+        ], delivered: nil)
+        await running.daemon.runSamplingCycle()
+
+        let answer = try await running.daemon.handle(
+            try Self.agent(.setRequest, [
+                "task": .number(2), "text": .string("Refund a card.\n\nIn the app and on the site.\n"),
+                "reason": .string("the owner's word\nin the epic"),
+            ]),
+            context: Self.sessionCaller)
+
+        XCTAssertEqual(answer.type, "tracker_request_set")
+        XCTAssertEqual(answer.payload["number"], .number(2))
+        XCTAssertEqual(answer.payload["changed"], .bool(true))
+        let folder = try XCTUnwrap(answer.payload["folder"]?.text)
+        let doc = TrackerFormat.parse(try String(contentsOfFile: folder + "/task.md", encoding: .utf8))
+        XCTAssertEqual(
+            doc.body.trimmingCharacters(in: .newlines), "Refund a card.\n\nIn the app and on the site.")
+        XCTAssertEqual(doc.entries.last?.author, "note")
+        XCTAssertEqual(
+            doc.entries.last?.text.trimmingCharacters(in: .newlines),
+            "request edited by tracker: the owner's word in the epic\n"
+                + "  Refund a card.\n\n- Only in the app.\n+ In the app and on the site.")
+        XCTAssertNil(doc.session, "editing the request does not take the task")
+
+        let entries = doc.entries.count
+        let again = try await running.daemon.handle(
+            try Self.agent(.setRequest, [
+                "task": .number(2), "text": .string("Refund a card.\n\nIn the app and on the site."),
+                "reason": .string("again"),
+            ]),
+            context: Self.sessionCaller)
+        XCTAssertEqual(again.payload["changed"], .bool(false))
+        let after = try await Self.feed(2, desk, project).count
+        XCTAssertEqual(after, entries, "the same request again is no note")
+
+        // An epic's request, which had none.
+        let epic = try await running.daemon.handle(
+            try Self.agent(.setRequest, [
+                "epic": .number(1), "text": .string("Payments of every kind."), "reason": .string("why"),
+            ]),
+            context: Self.sessionCaller)
+        XCTAssertEqual(epic.payload["changed"], .bool(true))
+        let epicNote = try await Self.feed(1, desk, project).last?.text.trimmingCharacters(in: .newlines)
+        XCTAssertEqual(epicNote, "request edited by tracker: why\n+ Payments of every kind.")
+        await running.runtime.shutdown()
+    }
+
+    /// `changed` is the desk's word for this call: another edit to the same
+    /// text that got in first leaves this one nothing to write. The blank
+    /// lines around a request are none of it, so they change nothing (codex
+    /// review of task 155, findings 2, 5 and 6).
+    func testSetRequestChangedIsTheDesksWordAndBlankEdgesAreNothing() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        let daemon = running.daemon
+        @Sendable func edit(_ text: String, _ reason: String = "why") async throws -> HelperRouteResponse {
+            try await daemon.handle(
+                try Self.agent(.setRequest, [
+                    "task": .number(2), "text": .string(text), "reason": .string(reason),
+                ]),
+                context: Self.sessionCaller)
+        }
+        let first = try await Self.feed(2, desk, project).count
+        await daemon.setBeforeAgentWrite {
+            await daemon.setBeforeAgentWrite(nil)
+            do { _ = try await edit("After", "the other") } catch { XCTFail(String(describing: error)) }
+        }
+        let late = try await edit("After", "this one")
+        XCTAssertEqual(late.payload["changed"], .bool(false), "the other's edit is not this call's")
+        let feed = try await Self.feed(2, desk, project)
+        XCTAssertEqual(feed.count, first + 1)
+        XCTAssertTrue(feed.last?.text.hasPrefix("request edited by tracker: the other") == true)
+
+        let blank = try await edit("\nAfter\n\n")
+        XCTAssertEqual(blank.payload["changed"], .bool(false), "blank lines around it are none of it")
+        let twice = try await edit("Later\n\n")
+        XCTAssertEqual(twice.payload["changed"], .bool(true))
+        let again = try await edit("Later\n\n")
+        XCTAssertEqual(again.payload["changed"], .bool(false))
+        let doc = try await Self.feed(2, desk, project)
+        XCTAssertEqual(doc.count, first + 2)
+        XCTAssertEqual(
+            doc.last?.text.trimmingCharacters(in: .newlines), "request edited by tracker: why\n- After\n+ Later")
+
+        // A line that reads as an entry heading is kept off it as written;
+        // the same request again is the request it already is (codex review
+        // of task 164, second round, finding 1).
+        let heading = "Later\n## 2026-12-07 10:26:53 +05:00 · Анна"
+        let headed = try await edit(heading)
+        XCTAssertEqual(headed.payload["changed"], .bool(true))
+        let same = try await edit(heading)
+        XCTAssertEqual(same.payload["changed"], .bool(false), "the same request with a heading line")
+        let last = try await Self.feed(2, desk, project)
+        XCTAssertEqual(last.count, first + 3)
+        await running.runtime.shutdown()
+    }
+
+    /// A live session that takes the task between the route's check of its
+    /// holder and the desk's write keeps it: the desk checks the holder
+    /// again under its lock (codex review of task 155, mutation 1).
+    func testSetRequestRefusesATaskTakenWhileItWasOnItsWay() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, codexThread: Self.codexThread)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        let daemon = running.daemon
+        let live = TrackerAgent(holder: "codex \(Self.codexThread)", author: "session other")
+        await daemon.setBeforeAgentWrite {
+            await daemon.setBeforeAgentWrite(nil)
+            do {
+                _ = try await desk.apply(.agentStatus(number: 2, by: live, status: .working, slug: nil, expecting: nil))
+            } catch { XCTFail(String(describing: error)) }
+        }
+        let failed = await Self.failureCode {
+            try await daemon.handle(
+                try Self.agent(.setRequest, [
+                    "task": .number(2), "text": .string("New."), "reason": .string("why"),
+                ]),
+                context: Self.sessionCaller)
+        }
+        XCTAssertEqual(failed, "tracker_taken")
+        let feed = try await Self.feed(2, desk, project).map(\.text)
+        XCTAssertFalse(feed.contains { $0.hasPrefix("request edited") })
+        await running.runtime.shutdown()
+    }
+
+    /// A picture an edit of the request named in a line that went is not
+    /// shown: its line is drawn as words. The file is deleted (codex review
+    /// of task 155, finding 3).
+    func testAPictureOnlyAnEditNoteNamesIsNotShown() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        let agent = TrackerAgent(holder: "claude dead-id", author: "session gone")
+        _ = try await desk.apply(.agentEditRequest(
+            number: 2, by: agent, text: "See ![](img-1.png)", reason: "a picture", expecting: nil))
+        let index = await desk.index()
+        let folder = project + "/.tracker/" + (try XCTUnwrap(index.item(2))).folder
+        FileManager.default.createFile(atPath: folder + "/img-1.png", contents: Data([1]))
+        _ = try await desk.apply(.agentEditRequest(
+            number: 2, by: agent, text: "No picture", reason: "gone", expecting: nil))
+        let note = try await Self.feed(2, desk, project).last?.text ?? ""
+        XCTAssertTrue(note.contains("- See ![](img-1.png)"), note)
+        _ = try await desk.apply(.deleteFile(number: 2, name: "img-1.png"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder + "/img-1.png"))
+        await running.runtime.shutdown()
+    }
+
+    /// `set_request` leaves a task another live session holds to it; one
+    /// whose holder is gone, a deferred one and the caller's own are edited.
+    /// A closed one, a release, an empty request and a long reason refuse.
+    func testSetRequestRefusesAnotherLiveSessionsTaskAndWhatIsClosed() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, codexThread: Self.codexThread)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        for fields: [String: JSONValue] in [
+            ["kind": .string("add_task"), "title": .string("Logout")],
+            ["kind": .string("add_task"), "title": .string("Dark mode")],
+            ["kind": .string("set_status"), "number": .number(4), "status": .string("deferred")],
+            ["kind": .string("add_task"), "title": .string("Old login")],
+            ["kind": .string("set_status"), "number": .number(5), "status": .string("done")],
+        ] {
+            try await Self.owner(project, running, fields)
+        }
+        await running.daemon.runSamplingCycle()
+        let live = TrackerAgent(holder: "codex \(Self.codexThread)", author: "session other")
+        let dead = TrackerAgent(holder: "claude dead-id", author: "session gone")
+        _ = try await desk.apply(.agentStatus(number: 2, by: live, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(.agentStatus(number: 3, by: dead, status: .working, slug: nil, expecting: nil))
+        func edit(_ target: [String: JSONValue], text: String = "New.", reason: String = "why") throws
+            -> HelperRouteRequest
+        {
+            try Self.agent(.setRequest, target.merging(["text": .string(text), "reason": .string(reason)]) { $1 })
+        }
+
+        for (number, code) in [(2, "tracker_taken"), (5, "tracker_archived"), (99, "tracker_no_such_item")] {
+            let failed = await Self.failureCode {
+                try await running.daemon.handle(try edit(["task": .number(Double(number))]), context: Self.sessionCaller)
+            }
+            XCTAssertEqual(failed, code, "#\(number)")
+        }
+        let asEpic = await Self.failureCode {
+            try await running.daemon.handle(try edit(["epic": .number(2)]), context: Self.sessionCaller)
+        }
+        XCTAssertEqual(asEpic, "tracker_not_an_epic")
+        let untouched = try await Self.feed(2, desk, project).map(\.text)
+        XCTAssertFalse(untouched.contains { $0.hasPrefix("request edited") })
+
+        for number in [3, 4] {
+            let answer = try await running.daemon.handle(
+                try edit(["task": .number(Double(number))]), context: Self.sessionCaller)
+            XCTAssertEqual(answer.payload["changed"], .bool(true), "#\(number)")
+        }
+        let holder = try await desk.holder(of: 3)
+        XCTAssertEqual(holder, "claude dead-id", "editing the request does not take the task over")
+        let deferred = await desk.index().item(4)?.status
+        XCTAssertEqual(deferred, .deferred)
+
+        XCTAssertThrowsError(try edit(["release": .number(1)]))
+        XCTAssertThrowsError(try edit(["task": .number(3), "epic": .number(1)]))
+        XCTAssertThrowsError(try edit([:]))
+        XCTAssertThrowsError(try edit(["task": .number(3)], text: " \n\n "))
+        XCTAssertThrowsError(try edit(["task": .number(3)], reason: " \n "))
+        XCTAssertThrowsError(try edit(["task": .number(3)], reason: String(repeating: "a", count: 501)))
+        XCTAssertNoThrow(try edit(["task": .number(3)], reason: String(repeating: "a", count: 500)))
+        await running.runtime.shutdown()
+    }
+
+    /// The note of an edit keeps both requests, line by line.
+    func testTheNoteOfARequestEditIsALineDiff() {
+        XCTAssertEqual(
+            TrackerDesk.requestEditNote(by: "s", reason: "r", from: "", to: "One\n\nTwo\n"),
+            "request edited by s: r\n+ One\n+\n+ Two")
+        XCTAssertEqual(
+            TrackerDesk.requestEditNote(by: "s", reason: "r", from: "\nA\n\nB\r\nC\n\n", to: "A\nB\nD\n"),
+            "request edited by s: r\n  A\n-\n  B\n- C\n+ D")
+    }
+
+    /// `add_task` with no `type`: a feature (the owner, 2026-12-04, task 82).
+    func testASessionsTaskWithoutAKindIsAFeature() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        _ = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+
+        let answer = try await running.daemon.handle(
+            try Self.agent(.addTask, ["title": .string("Receipts")]),
+            context: Self.sessionCaller
+        )
+
+        let folder = try XCTUnwrap(answer.payload["folder"]?.text)
+        let doc = TrackerFormat.parse(try String(contentsOfFile: folder + "/task.md", encoding: .utf8))
+        XCTAssertEqual(doc.taskType, .feature)
+        XCTAssertEqual(doc.status, .open)
+        await running.runtime.shutdown()
+    }
+
+    func testDescribeTrackerSaysTheLeadAndTheMode() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        try await Self.owner(project, running, ["kind": .string("set_mode"), "number": .number(1), "mode": .string("auto")])
+        _ = try await desk.apply(.agentStatus(
+            number: 1, by: Self.leadAgent, status: .working, slug: nil, expecting: nil
+        ))
+
+        let epic = try await running.daemon.handle(try Self.describe(["epic": .number(1)]), context: Self.sessionCaller)
+        XCTAssertEqual(epic.type, "tracker_epic")
+        XCTAssertEqual(epic.payload["session"], .string("claude \(Self.claudeSession)"))
+        XCTAssertEqual(epic.payload["mode"], .string("auto"))
+        guard case let .array(tasks)? = epic.payload["tasks"], case let .object(first)? = tasks.first else {
+            return XCTFail("no tasks: \(epic.payload)")
+        }
+        // A task of the epic works in the epic's mode, whatever its own
+        // header says: the session reads the mode the desk goes by (the
+        // whole-branch review of the stages plan, I3).
+        XCTAssertEqual(first["session"], .null)
+        XCTAssertEqual(first["mode"], .string("auto"))
+
+        let task = try await running.daemon.handle(try Self.describe(["task": .number(2)]), context: Self.sessionCaller)
+        XCTAssertEqual(task.payload["session"], .null)
+        XCTAssertEqual(task.payload["mode"], .string("auto"))
+        guard case let .object(item)? = task.payload["item"] else {
+            return XCTFail("no item: \(task.payload)")
+        }
+        XCTAssertEqual(item["mode"], .string("auto"))
+
+        let overview = try await running.daemon.handle(try Self.describe([:]), context: Self.sessionCaller)
+        guard case let .array(items)? = overview.payload["items"], case let .object(head)? = items.first else {
+            return XCTFail("no items: \(overview.payload)")
+        }
+        XCTAssertEqual(head["session"], .string("claude \(Self.claudeSession)"))
+        XCTAssertEqual(head["mode"], .string("auto"))
+
+        // The window's list says the same, with a null where nobody holds;
+        // its task of the epic says the mode it works in, the epic's (task 7
+        // of the stages plan: the window draws its gates by it).
+        let listed = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+        let rows = try Self.items(listed)
+        XCTAssertEqual(rows.first?["session"], .string("claude \(Self.claudeSession)"))
+        XCTAssertEqual(rows.first?["mode"], .string("auto"))
+        XCTAssertEqual(rows.last?["session"], .null)
+        XCTAssertEqual(rows.last?["mode"], .string("auto"))
+        let window = try await running.daemon.handle(
+            try HelperRouteRequest.decode(
+                kind: .trackerTask, payload: ["project": .string(project), "number": .number(2)]
+            ),
+            context: Self.windowCaller
+        )
+        XCTAssertEqual(window.payload["session"], .null)
+        XCTAssertEqual(window.payload["mode"], .string("auto"))
+        await running.runtime.shutdown()
+    }
+
+    func testAnUndeliveredCommentLeavesTheHolderANote() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller
+        )
+
+        try await Self.owner(project, running, [
+            "kind": .string("comment"), "number": .number(1), "text": .string("Look at the form."),
+        ])
+
+        let note = await Self.notice(running)
+        XCTAssertEqual(
+            note, "Saqlume: the owner commented on task 1 \"Fix the login\". Read it with describe_tracker, task 1.")
+        // Taken once: the next command finds none.
+        let again = await Self.notice(running)
+        XCTAssertNil(again)
+
+        // A comment with a picture is told the same: the reading names it.
+        let picture = project + "/shot.png"
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: URL(fileURLWithPath: picture))
+        try await Self.owner(project, running, [
+            "kind": .string("comment"), "number": .number(1), "text": .string("See."),
+            "images": .array([.string(picture)]),
+        ])
+        let withPicture = await Self.notice(running)
+        XCTAssertEqual(
+            withPicture, "Saqlume: the owner commented on task 1 \"Fix the login\". Read it with describe_tracker, task 1.")
+        await running.runtime.shutdown()
+    }
+
+    /// A session takes the task while the helper goes to apply the owner's
+    /// comment: the comment is for it. The helper read the holder apart
+    /// from the change, found none, and the session never heard the comment
+    /// (tool/delivery_model, world desk).
+    func testATaskTakenJustBeforeTheOwnersCommentLeavesItsHolderANote() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        let daemon = running.daemon
+        await daemon.setBeforeOwnersChange {
+            _ = try? await daemon.handle(try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller)
+        }
+
+        try await Self.owner(project, running, [
+            "kind": .string("comment"), "number": .number(1), "text": .string("Look at the form."),
+        ])
+
+        XCTAssertEqual(TrackerFormat.parse(try Self.taskFile(project)).session, "claude \(Self.claudeSession)")
+        let note = await Self.notice(running)
+        XCTAssertEqual(
+            note, "Saqlume: the owner commented on task 1 \"Fix the login\". Read it with describe_tracker, task 1.")
+        await running.runtime.shutdown()
+    }
+
+    /// Two long comments the session has not taken yet both fit the box:
+    /// a note carries none of a comment's words.
+    func testTwoLongCommentsBothFitTheBox() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller
+        )
+
+        for letter in ["я", "ю"] {
+            try await Self.owner(project, running, [
+                "kind": .string("comment"), "number": .number(1),
+                "text": .string(String(repeating: letter, count: 40_000)),
+            ])
+        }
+
+        let taken = await Self.notice(running)
+        let told = "Saqlume: the owner commented on task 1 \"Fix the login\". Read it with describe_tracker, task 1."
+        XCTAssertEqual(try XCTUnwrap(taken).components(separatedBy: "\n\n"), [told, told])
+        await running.runtime.shutdown()
+    }
+
+    /// Setting the mode an epic already has writes nothing, so tells nothing.
+    func testASameModeLeavesNoNote() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await desk.apply(.agentStatus(
+            number: 1, by: Self.leadAgent, status: .working, slug: nil, expecting: nil
+        ))
+
+        try await Self.owner(project, running, [
+            "kind": .string("set_mode"), "number": .number(1), "mode": .string("interactive"),
+        ])
+
+        let note = await Self.notice(running)
+        XCTAssertNil(note)
+        await running.runtime.shutdown()
+    }
+
+    func testADeliveredCommentLeavesNoNote() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller
+        )
+        let comment: [String: JSONValue] = [
+            "kind": .string("comment"), "number": .number(1), "text": .string("Look at the form."),
+        ]
+
+        try await Self.owner(project, running, comment, delivered: true)
+        // An old window says nothing, which is delivered.
+        try await Self.owner(project, running, comment, delivered: nil)
+
+        let note = await Self.notice(running)
+        XCTAssertNil(note)
+        await running.runtime.shutdown()
+    }
+
+    func testNoNoteForAGoneHolder() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let gone = TrackerAgent(holder: "claude dead-id", author: "session gone")
+        _ = try await desk.apply(.agentStatus(number: 1, by: gone, status: .working, slug: nil, expecting: nil))
+
+        try await Self.owner(project, running, [
+            "kind": .string("comment"), "number": .number(1), "text": .string("Anyone?"),
+        ])
+
+        let note = await Self.notice(running, session: "dead-id")
+        XCTAssertNil(note)
+        let live = await Self.notice(running)
+        XCTAssertNil(live)
+        // The feed keeps it all the same.
+        XCTAssertTrue(try Self.taskFile(project).contains("Anyone?"))
+        await running.runtime.shutdown()
+    }
+
+    func testACommentOnAnUnheldTaskOfAnEpicGoesToItsLead() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        let comment: [String: JSONValue] = [
+            "kind": .string("comment"), "number": .number(2), "text": .string("Refunds first."),
+        ]
+
+        // No lead yet: nobody to tell.
+        try await Self.owner(project, running, comment)
+        let before = await Self.notice(running)
+        XCTAssertNil(before)
+
+        _ = try await desk.apply(.agentStatus(
+            number: 1, by: Self.leadAgent, status: .working, slug: nil, expecting: nil
+        ))
+        try await Self.owner(project, running, comment)
+
+        let note = await Self.notice(running)
+        XCTAssertEqual(
+            note, "Saqlume: the owner commented on task 2 \"Refunds\". Read it with describe_tracker, task 2.")
+        await running.runtime.shutdown()
+    }
+
+    /// The window would type the owner's word on a task into its epic's lead,
+    /// seeing no row of the task's holder; the helper knows the holder live,
+    /// leaves it the note and names it in the answer, and the window types
+    /// nothing (the window and the helper judged a session's life apart:
+    /// the report on the sessions' epics, 2026-11-21).
+    func testWordsTheWindowWouldTypeToTheLeadGoToTheLiveHolder() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, second: true)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await desk.apply(.agentStatus(
+            number: 1, by: Self.leadAgent, status: .working, slug: nil, expecting: nil
+        ))
+        let second = TrackerAgent(holder: "claude \(Self.secondSession)", author: "session second")
+        _ = try await desk.apply(.agentStatus(number: 2, by: second, status: .working, slug: nil, expecting: nil))
+
+        let answer = try await Self.owner(project, running, [
+            "kind": .string("comment"), "number": .number(2), "text": .string("Refunds first."),
+        ], typing: "claude \(Self.claudeSession)")
+
+        XCTAssertEqual(answer.payload["recipient"], .string("claude \(Self.secondSession)"))
+        let held = await Self.notice(running, session: Self.secondSession)
+        XCTAssertEqual(
+            held, "Saqlume: the owner commented on task 2 \"Refunds\". Read it with describe_tracker, task 2.")
+        let lead = await Self.notice(running)
+        XCTAssertNil(lead)
+        await running.runtime.shutdown()
+    }
+
+    /// The session whose console the window types into is live for the
+    /// helper: one its registry has not heard of yet takes the word, and its
+    /// epic's live lead is left no note.
+    func testTheSessionTheWindowTypesIntoIsLiveToTheHelper() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await desk.apply(.agentStatus(
+            number: 1, by: Self.leadAgent, status: .working, slug: nil, expecting: nil
+        ))
+        let fresh = TrackerAgent(holder: "claude fresh-id", author: "session fresh")
+        _ = try await desk.apply(.agentStatus(number: 2, by: fresh, status: .working, slug: nil, expecting: nil))
+        let comment: [String: JSONValue] = [
+            "kind": .string("comment"), "number": .number(2), "text": .string("Refunds first."),
+        ]
+
+        let toHolder = try await Self.owner(project, running, comment, typing: "claude fresh-id")
+        // The window typing into the lead, the holder dead to both: one
+        // judgment, no note.
+        let toLead = try await Self.owner(project, running, comment, typing: "claude \(Self.claudeSession)")
+
+        XCTAssertNil(toHolder.payload["recipient"])
+        XCTAssertNil(toLead.payload["recipient"])
+        let lead = await Self.notice(running)
+        XCTAssertNil(lead)
+        let holder = await Self.notice(running, session: "fresh-id")
+        XCTAssertNil(holder)
+        await running.runtime.shutdown()
+    }
+
+    // Task 76: the lead hears of a task of its epic put off, and of one
+    // put back in the plan.
+    func testTheOwnersDeferralIsTold() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        try Self.withoutReleases(project)
+        await running.daemon.runSamplingCycle()
+        _ = try await desk.apply(.agentStatus(
+            number: 1, by: Self.leadAgent, status: .working, slug: nil, expecting: nil
+        ))
+
+        try await Self.owner(project, running, [
+            "kind": .string("set_status"), "number": .number(2), "status": .string("deferred"),
+        ])
+        let deferred = await Self.notice(running)
+        XCTAssertEqual(deferred, "Saqlume: the owner deferred task 2 \"Refunds\".")
+        try await Self.owner(project, running, [
+            "kind": .string("set_status"), "number": .number(2), "status": .string("open"),
+        ])
+        let back = await Self.notice(running)
+        XCTAssertEqual(back, "Saqlume: the owner put task 2 \"Refunds\" back in the plan.")
+        await running.runtime.shutdown()
+    }
+
+    // Task 76: the session holding a task hears it put off, and holds it
+    // no more (review of task 76, finding 8 of the helper's side).
+    func testTheHolderHearsTheOwnerDeferredItsTask() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        try Self.withoutReleases(project)
+        await running.daemon.runSamplingCycle()
+        _ = try await desk.apply(.agentStatus(
+            number: 2, by: Self.leadAgent, status: .working, slug: nil, expecting: nil
+        ))
+
+        try await Self.owner(project, running, [
+            "kind": .string("set_status"), "number": .number(2), "status": .string("deferred"),
+        ])
+
+        let told = await Self.notice(running)
+        XCTAssertEqual(told, "Saqlume: the owner deferred task 2 \"Refunds\".")
+        let holder = try await desk.holder(of: 2)
+        XCTAssertNil(holder)
+        await running.runtime.shutdown()
+    }
+
+    func testStatusModeReleaseAndAddedTaskAreTold() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        try Self.withoutReleases(project)
+        await running.daemon.runSamplingCycle()
+        _ = try await desk.apply(.agentStatus(
+            number: 1, by: Self.leadAgent, status: .working, slug: nil, expecting: nil
+        ))
+
+        try await Self.owner(project, running, [
+            "kind": .string("set_status"), "number": .number(2), "status": .string("done"),
+        ])
+        let done = await Self.notice(running)
+        XCTAssertEqual(done, "Saqlume: the owner closed task 2 \"Refunds\".")
+
+        try await Self.owner(project, running, [
+            "kind": .string("set_mode"), "number": .number(1), "mode": .string("auto"),
+        ])
+        let auto = await Self.notice(running)
+        // By the gates, as the window says it (`trackerToldMode`): «on its
+        // own» alone hid that the last gate holds in either mode (review of
+        // task 78, finding 1).
+        XCTAssertEqual(
+            auto,
+            "Saqlume: the owner set epic 1 \"Payments\" to auto mode: pass the gates in between "
+                + "on your own, wait for the owner's word at the last.")
+        try await Self.owner(project, running, [
+            "kind": .string("set_mode"), "number": .number(1), "mode": .string("interactive"),
+        ])
+        let interactive = await Self.notice(running)
+        XCTAssertEqual(
+            interactive,
+            "Saqlume: the owner set epic 1 \"Payments\" to interactive mode: wait for the owner's word "
+                + "at every gate you enter.")
+
+        try await Self.owner(project, running, [
+            "kind": .string("add_task"), "title": .string("Receipts"), "epic": .number(1),
+        ])
+        let added = await Self.notice(running)
+        XCTAssertEqual(added, "Saqlume: the owner added task 3 \"Receipts\" to epic 1.")
+        // A task added outside an epic concerns no session.
+        try await Self.owner(project, running, ["kind": .string("add_task"), "title": .string("Loose")])
+        let loose = await Self.notice(running)
+        XCTAssertNil(loose)
+
+        try await Self.owner(project, running, ["kind": .string("release"), "epic": .number(1)])
+        let released = await Self.notice(running)
+        XCTAssertEqual(
+            released, "Saqlume: the owner released epic 1 \"Payments\": stop working on it and its tasks."
+        )
+        let lead = try await desk.holder(of: 1)
+        XCTAssertNil(lead)
+
+        // Taken again, the epic closes once its last task is dropped; both
+        // go into the archive and the lead still hears of them.
+        _ = try await desk.apply(.agentStatus(
+            number: 1, by: Self.leadAgent, status: .working, slug: nil, expecting: nil
+        ))
+        // A task brought back from the archive into the epic is the lead's
+        // to hear of; it comes back with no holder of its own.
+        try await Self.owner(project, running, ["kind": .string("reopen"), "number": .number(2)])
+        let reopened = await Self.notice(running)
+        XCTAssertEqual(reopened, "Saqlume: the owner reopened task 2 \"Refunds\".")
+        try await Self.owner(project, running, [
+            "kind": .string("set_status"), "number": .number(2), "status": .string("dropped"),
+        ])
+        let droppedAgain = await Self.notice(running)
+        XCTAssertEqual(droppedAgain, "Saqlume: the owner dropped task 2 \"Refunds\".")
+        try await Self.owner(project, running, [
+            "kind": .string("set_status"), "number": .number(3), "status": .string("dropped"),
+        ])
+        let dropped = await Self.notice(running)
+        XCTAssertEqual(dropped, "Saqlume: the owner dropped task 3 \"Receipts\".")
+        try await Self.owner(project, running, [
+            "kind": .string("set_status"), "number": .number(1), "status": .string("done"),
+        ])
+        let closedEpic = await Self.notice(running)
+        // Closing is an event of the stages: told once, with the clean-up.
+        XCTAssertTrue(closedEpic?.hasPrefix(
+            "[event 1-1] Saqlume: the owner closed epic 1 \"Payments\".") ?? false, closedEpic ?? "")
+        XCTAssertTrue(closedEpic?.contains("Clean up after yourself") ?? false, closedEpic ?? "")
+        await running.runtime.shutdown()
+    }
+
+    /// A removed item is told to the session it had, from the list before:
+    /// its feed is gone with it.
+    func testARemoveIsToldToTheHolderItHad() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await desk.apply(.agentStatus(
+            number: 1, by: Self.leadAgent, status: .working, slug: nil, expecting: nil
+        ))
+
+        try await Self.owner(project, running, ["kind": .string("remove"), "number": .number(2)])
+        let task = await Self.notice(running)
+        XCTAssertEqual(task, "Saqlume: the owner deleted task 2 \"Refunds\": stop working on it.")
+
+        try await Self.owner(project, running, [
+            "kind": .string("add_task"), "title": .string("Receipts"), "epic": .number(1),
+        ])
+        _ = await Self.notice(running)
+        try await Self.owner(project, running, [
+            "kind": .string("remove"), "number": .number(1), "with_tasks": .bool(false),
+        ])
+        let heading = await Self.notice(running)
+        XCTAssertEqual(
+            heading,
+            "Saqlume: the owner deleted epic 1 \"Payments\"; its tasks stay, out of the epic: "
+                + "stop working on the epic."
+        )
+        let loose = await desk.index().item(3)
+        XCTAssertEqual(loose?.epic, nil)
+
+        try await Self.owner(
+            project, running, ["kind": .string("add_epic"), "title": .string("Cards")], delivered: nil)
+        _ = try await desk.apply(.agentStatus(
+            number: 4, by: Self.leadAgent, status: .working, slug: nil, expecting: nil
+        ))
+        try await Self.owner(project, running, [
+            "kind": .string("remove"), "number": .number(4), "with_tasks": .bool(true),
+        ])
+        let all = await Self.notice(running)
+        XCTAssertEqual(
+            all, "Saqlume: the owner deleted epic 4 \"Cards\" with its tasks: stop working on them."
+        )
+
+        // Typed by the window: no note.
+        _ = try await desk.apply(.agentStatus(
+            number: 3, by: Self.leadAgent, status: .working, slug: nil, expecting: nil
+        ))
+        try await Self.owner(project, running, ["kind": .string("remove"), "number": .number(3)], delivered: nil)
+        let typed = await Self.notice(running)
+        XCTAssertNil(typed)
+        let left = await desk.index().items
+        XCTAssertEqual(left, [])
+        await running.runtime.shutdown()
+    }
+
+    func testARefusedChangeLeavesNoNote() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller
+        )
+
+        // A task that is not there, and a release of a task, not an epic.
+        for fields: [String: JSONValue] in [
+            ["kind": .string("comment"), "number": .number(9), "text": .string("Hello.")],
+            ["kind": .string("set_status"), "number": .number(9), "status": .string("done")],
+            ["kind": .string("release"), "epic": .number(1)],
+            // An entry that is not as the window saw it.
+            [
+                "kind": .string("comment"), "number": .number(1), "text": .string("Yes."),
+                "reply": .object([
+                    "entry": .number(0), "at": .string("1999-01-01 00:00"), "author": .string("owner"),
+                ]),
+            ],
+        ] {
+            let failed = await Self.failureCode {
+                try await Self.owner(project, running, fields)
+                return HelperRouteResponse(type: "ok", payload: [:])
+            }
+            XCTAssertNotNil(failed, "\(fields)")
+        }
+
+        let note = await Self.notice(running)
+        XCTAssertNil(note)
+        await running.runtime.shutdown()
+    }
+
+    func testDecodesReopenAndForget() throws {
+        let project = "/Users/owner/dev/app"
+        func read(_ fields: [String: JSONValue]) throws -> TrackerChange {
+            guard case let .trackerChange(_, change, _, _) = try Self.change(project, fields) else {
+                throw NoRevision()
+            }
+            return change
+        }
+        XCTAssertEqual(try read(["kind": .string("reopen"), "number": .number(12)]), .reopen(number: 12))
+        XCTAssertEqual(
+            try read(["kind": .string("reopen"), "number": .number(12), "delivered": .bool(false)]),
+            .reopen(number: 12))
+        XCTAssertEqual(
+            try read(["kind": .string("forget"), "number": .number(8), "with_tasks": .bool(true)]),
+            .forget(number: 8, withTasks: true))
+        XCTAssertEqual(
+            try read(["kind": .string("forget"), "number": .number(8)]), .forget(number: 8, withTasks: false))
+        XCTAssertThrowsError(try read(["kind": .string("reopen")]))
+        XCTAssertThrowsError(try read(["kind": .string("reopen"), "number": .number(0)]))
+        XCTAssertThrowsError(try read(["kind": .string("reopen"), "number": .number(1), "epic": .number(1)]))
+        XCTAssertThrowsError(try read(["kind": .string("forget"), "number": .string("8")]))
+        XCTAssertThrowsError(try read([
+            "kind": .string("forget"), "number": .number(8), "with_tasks": .string("yes"),
+        ]))
+        XCTAssertThrowsError(try read([
+            "kind": .string("forget"), "number": .number(8), "delivered": .bool(false),
+        ]))
+        XCTAssertEqual(TrackerChange.reopen(number: 12).summary, "Reopen task 12")
+        XCTAssertEqual(TrackerChange.forget(number: 12, withTasks: true).summary, "Forget task 12")
+    }
+
+    func testTheNewChangesAreStrictlyRead() throws {
+        let project = "/Users/owner/dev/app"
+        func read(_ fields: [String: JSONValue]) throws -> HelperRouteRequest {
+            try Self.change(project, fields)
+        }
+        XCTAssertThrowsError(try read(["kind": .string("set_mode"), "number": .number(1), "mode": .string("x")]))
+        XCTAssertThrowsError(try read(["kind": .string("set_mode"), "number": .number(1)]))
+        XCTAssertThrowsError(try read([
+            "kind": .string("set_mode"), "number": .number(1), "mode": .string("auto"), "who": .string("me"),
+        ]))
+        XCTAssertThrowsError(try read(["kind": .string("release"), "epic": .number(1), "number": .number(1)]))
+        // Task 193: a removed session's holder, as a header names it.
+        XCTAssertNoThrow(try read(["kind": .string("release_holder"), "holder": .string("claude 4b1f-9a")]))
+        XCTAssertNoThrow(try read(["kind": .string("release_holder"), "holder": .string("codex 019a-77")]))
+        for holder in ["claude", "claude ", "agy x", "claude a b", "claude a\nb", ""] {
+            XCTAssertThrowsError(
+                try read(["kind": .string("release_holder"), "holder": .string(holder)]), holder)
+        }
+        XCTAssertThrowsError(try read(["kind": .string("release_holder")]))
+        XCTAssertThrowsError(try read([
+            "kind": .string("release_holder"), "holder": .string("claude a"), "epic": .number(1),
+        ]))
+        XCTAssertNoThrow(try read(["kind": .string("remove"), "number": .number(1)]))
+        XCTAssertNoThrow(try read([
+            "kind": .string("remove"), "number": .number(1), "with_tasks": .bool(true),
+            "delivered": .bool(false),
+        ]))
+        XCTAssertThrowsError(try read(["kind": .string("remove"), "number": .number(1), "epic": .number(1)]))
+        XCTAssertThrowsError(try read([
+            "kind": .string("remove"), "number": .number(1), "with_tasks": .string("yes"),
+        ]))
+        XCTAssertThrowsError(try read(["kind": .string("remove")]))
+        XCTAssertThrowsError(try read([
+            "kind": .string("release"), "epic": .number(1), "delivered": .string("no"),
+        ]))
+        XCTAssertThrowsError(try read([
+            "kind": .string("edit"), "number": .number(1), "delivered": .bool(false),
+        ]))
+        XCTAssertNoThrow(try read([
+            "kind": .string("set_status"), "number": .number(1), "status": .string("done"),
+            "delivered": .bool(false),
+        ]))
+        XCTAssertNoThrow(try read([
+            "kind": .string("add_task"), "title": .string("A"), "delivered": .bool(false),
+        ]))
+        // `take_task` and `set_task` name an epic or a task, never both.
+        XCTAssertThrowsError(try Self.agent(.takeTask, ["task": .number(1), "epic": .number(2)]))
+        XCTAssertThrowsError(try Self.agent(.setTask, ["epic": .number(2)]))
+        XCTAssertThrowsError(try Self.agent(.setTask, [
+            "task": .number(1), "epic": .number(2), "status": .string("open"),
+        ]))
+    }
+
+    /// `typing` names the session the window types the words into as a
+    /// task's header names its holder; anything else is refused.
+    func testTypingNamesASession() throws {
+        func read(_ typing: JSONValue) throws -> LeaseHolder? {
+            let request = try HelperRouteRequest.decode(kind: .trackerChange, payload: [
+                "project": .string("/Users/owner/dev/app"),
+                "change": .object(["kind": .string("comment"), "number": .number(1), "text": .string("A")]),
+                "typing": typing,
+            ])
+            guard case let .trackerChange(_, _, _, typing) = request else { throw NoRevision() }
+            return typing
+        }
+        XCTAssertEqual(
+            try read(.string("codex 019a1b2c")), .session(vendor: .codex, sessionID: "019a1b2c"))
+        XCTAssertEqual(try read(.string("claude abc")), .session(vendor: .claude, sessionID: "abc"))
+        XCTAssertThrowsError(try read(.string("claude")))
+        XCTAssertThrowsError(try read(.string("someone abc")))
+        XCTAssertThrowsError(try read(.number(1)))
+        XCTAssertThrowsError(try read(.null))
+        guard case let .trackerChange(_, _, _, none) = try Self.change("/Users/owner/dev/app", [
+            "kind": .string("comment"), "number": .number(1), "text": .string("A"),
+        ]) else { throw NoRevision() }
+        XCTAssertNil(none)
+    }
+
+    // MARK: - Who is live, in the snapshot
+
+    /// The snapshot names the sessions the helper calls live as `isLive`
+    /// judges a holder, but for an id a cycle under way hands on: a session
+    /// by the id its agent gave it, in lower case, a Codex thread a window
+    /// or a row of its own shows, and one two windows show, which only its
+    /// row names.
+    func testTheSnapshotNamesTheSessionsTheHelperCallsLive() throws {
+        let process = ProcessIdentity(pid: 4_100, startTime: 1, uid: 501)
+        func session(_ id: String, _ agentID: String?, _ vendor: AgentVendor) -> TrackedAgentSession {
+            TrackedAgentSession(
+                id: id, agentSessionID: agentID, vendor: vendor, rootIdentity: process,
+                state: .waitingInput, stateSource: .hook, cwdBasename: "p", lastSeenAt: Date()
+            )
+        }
+        let sessions = [
+            session("claude-row", "Claude-A", .claude),
+            session("claude-unnamed", nil, .claude),
+            session("agy-row", "agy-1", .agy),
+        ]
+        let shape = ProcessTreeShape(
+            rootByThread: ["thread-root": process],
+            rowByThread: ["thread-row": ProcessIdentity(pid: 0, startTime: 1, uid: 501)]
+        )
+        let rows = [AgentSession(
+            id: "codex-window", vendor: .codex, state: "working", cwdBasename: "p",
+            startedAt: Date(), pid: 4_242, threadId: "Thread-Two"
+        )]
+
+        let live = LiveHelperDaemon.liveHolders(sessions: sessions, shape: shape, rows: rows)
+
+        XCTAssertEqual(live, [
+            "agy agy-1", "claude claude-a", "codex thread-root", "codex thread-row", "codex thread-two",
+        ])
+        for holder in [
+            "claude Claude-A", "agy agy-1", "codex thread-root", "codex thread-row", "codex THREAD-TWO",
+            "claude gone", "codex gone", "codex claude-a", "claude thread-root",
+        ] {
+            let parsed = try XCTUnwrap(LiveHelperDaemon.trackerHolder(holder))
+            XCTAssertEqual(
+                live.contains(holder.lowercased()),
+                LiveHelperDaemon.isLive(parsed, sessions: sessions, shape: shape, rows: rows, goingOn: { _ in false }),
+                holder
+            )
+        }
+    }
+
+    /// A stage's clock runs while its holder is busy (task 72): at work, with
+    /// subagents or a job under it, or busy by its processor; a session
+    /// waiting for the owner, idle or gone is not. A Codex thread is busy by
+    /// the session its window belongs to, or by its row.
+    func testTheBusyHoldersAreTheSessionsAtWork() {
+        func session(_ id: String, _ agentID: String?, _ state: AgentSessionState, pid: Int32) -> TrackedAgentSession {
+            TrackedAgentSession(
+                id: id, agentSessionID: agentID, vendor: .claude,
+                rootIdentity: ProcessIdentity(pid: pid, startTime: 1, uid: 501),
+                state: state, stateSource: .hook, cwdBasename: "p", lastSeenAt: Date()
+            )
+        }
+        let sessions = [
+            session("a", "A", .working, pid: 1), session("b", "B", .backgroundJob, pid: 2),
+            session("c", "C", .runningSubagents, pid: 3), session("d", "D", .activeInferred, pid: 4),
+            session("e", "E", .waitingInput, pid: 5), session("f", "F", .waitingPermission, pid: 6),
+            session("g", "G", .idleInferred, pid: 7), session("h", "H", .ended, pid: 8),
+            session("i", "I", .possiblyStuck, pid: 9), session("j", nil, .working, pid: 10),
+        ]
+        let shape = ProcessTreeShape(
+            rootByThread: [
+                "thread-busy": ProcessIdentity(pid: 1, startTime: 1, uid: 501),
+                "thread-idle": ProcessIdentity(pid: 5, startTime: 1, uid: 501),
+            ],
+            rowByThread: [:]
+        )
+        let rows = [
+            AgentSession(
+                id: "w1", vendor: .codex, state: "working", cwdBasename: "p", startedAt: Date(), pid: 11,
+                threadId: "Row-Busy"),
+            AgentSession(
+                id: "w2", vendor: .codex, state: "waitingInput", cwdBasename: "p", startedAt: Date(), pid: 12,
+                threadId: "row-idle"),
+        ]
+        XCTAssertEqual(
+            LiveHelperDaemon.busyHolders(sessions: sessions, shape: shape, rows: rows),
+            ["claude a", "claude b", "claude c", "claude d", "codex thread-busy", "codex row-busy"])
+    }
+
+    /// A cycle publishes who is live beside its rows, and so does a snapshot
+    /// published again between cycles, as a tracker's revision publishes it:
+    /// the window judges a holder by the last it got.
+    func testEverySnapshotCarriesTheSessionsTheHelperCallsLive() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, codexThread: Self.codexThread)
+        defer { fixture.remove() }
+        await running.daemon.runSamplingCycle()
+        let expected = ["claude \(Self.claudeSession)", "codex \(Self.codexThread)"]
+        let cycled = await running.daemon.shared.snapshot()
+        XCTAssertEqual(cycled?.liveSessions, expected)
+
+        try await Self.trackerWithATask(project, running)
+        let republished = await running.daemon.shared.snapshot()
+        XCTAssertEqual(republished?.trackers.map(\.project), [project], "published again")
+        XCTAssertEqual(republished?.liveSessions, expected)
+
+        let live = await running.daemon.socket?.router
+        let router = try XCTUnwrap(live)
+        let request = try RequestEnvelope(requestID: "snapshot-1", type: "get_snapshot", payload: [:])
+        let answer = await router.handle(request)
+        let payload = try XCTUnwrap(answer.payload)
+        XCTAssertEqual(payload["live_sessions"], .array(expected.map { .string($0) }))
+        XCTAssertEqual(try Snapshot(payload: payload).liveSessions, expected)
+        await running.runtime.shutdown()
+    }
+
+    // MARK: - The archive on the window's wire
+
+    /// The list says what the desk found of git, and of the archive its
+    /// version and, per epic, how many archived tasks are done and dropped;
+    /// `history` is gone.
+    func testListCarriesArchiveVersionAndEpicCounts() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+
+        let none = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+        XCTAssertEqual(none.payload["git"], .string("ok"))
+        XCTAssertNil(none.payload["history"])
+        XCTAssertEqual(none.payload["archive"], .object([
+            "version": .null, "writable": .bool(true), "epics": .object([:]),
+            "releases": .object([:]),
+        ]))
+
+        let desk = try await Self.epicWithATask(project, running)
+        try Self.withoutReleases(project)
+        try await Self.owner(
+            project, running, ["kind": .string("add_task"), "title": .string("Receipts"), "epic": .number(1)])
+        try await Self.owner(project, running, ["kind": .string("add_task"), "title": .string("Loose")])
+        for (number, status) in [(2, "done"), (3, "dropped"), (4, "done")] {
+            try await Self.owner(project, running, [
+                "kind": .string("set_status"), "number": .number(Double(number)), "status": .string(status),
+            ])
+        }
+
+        let listed = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+        let archived = await desk.index().archive
+        let version = try XCTUnwrap(archived?.version)
+        XCTAssertEqual(listed.payload["git"], .string("ok"))
+        XCTAssertNil(listed.payload["history"])
+        // A loose task counts for no epic.
+        XCTAssertEqual(listed.payload["archive"], .object([
+            "version": .string(version), "writable": .bool(true),
+            "epics": .object(["1": .object(["done": .number(1), "dropped": .number(1)])]),
+            "releases": .object([:]),
+        ]))
+        XCTAssertEqual(try Self.items(listed).map { $0["number"] }, [.number(1)])
+        await running.runtime.shutdown()
+    }
+
+    /// A task done while releases accumulate is archived into the next
+    /// release: the list says, per release, how many archived tasks it has.
+    func testListCarriesArchivedTaskCountsPerRelease() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try await Self.owner(project, running, ["kind": .string("add_task"), "title": .string("Second")])
+        for number in [1, 2] {
+            try await Self.owner(project, running, [
+                "kind": .string("set_status"), "number": .number(Double(number)), "status": .string("done"),
+            ])
+        }
+
+        let listed = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+        let release = try XCTUnwrap(try Self.items(listed).first { $0["is_release"] == .bool(true) })
+        guard case let .number(number)? = release["number"] else { return XCTFail("no number: \(release)") }
+        guard case let .object(archive)? = listed.payload["archive"] else { return XCTFail("no archive") }
+        XCTAssertEqual(archive["releases"], .object([String(Int(number)): .number(2)]), "\(archive)")
+        await running.runtime.shutdown()
+    }
+
+    func testListSaysGitIsMissing() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        let locate = TrackerHistory.locate
+        defer {
+            TrackerHistory.locate = locate
+            TrackerHistory.foundGit.withLock { $0 = nil }
+        }
+        TrackerHistory.locate = { nil }
+        TrackerHistory.foundGit.withLock { $0 = nil }
+
+        let listed = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+
+        XCTAssertEqual(listed.payload["git"], .string("missing"))
+        XCTAssertEqual(listed.payload["exists"], .bool(true))
+        XCTAssertEqual(try Self.items(listed).count, 1)
+        await running.runtime.shutdown()
+    }
+
+    func testArchivePagesStopAt500Rows() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        _ = try await running.daemon.handle(try Self.change(project, ["kind": .string("create")]), context: Self.windowCaller)
+        let rows = (1...600).map { Self.archiveRow($0, title: "Task \($0)") }
+        try Self.writeArchive(project, rows)
+
+        let first = try await running.daemon.handle(try Self.archive(project), context: Self.windowCaller)
+        XCTAssertEqual(first.type, "tracker_archive")
+        let version = TrackerArchive(rows: rows).version
+        XCTAssertEqual(first.payload["version"], .string(version))
+        XCTAssertNil(first.payload["stale"])
+        let firstRows = Self.archiveRows(first)
+        XCTAssertEqual(firstRows.count, 500)
+        XCTAssertEqual(first.payload["next"], .string("500"))
+        // Undated rows: by number, newest first; each one as the file has it.
+        XCTAssertEqual(firstRows.first, try Self.fileLine(project, number: 600))
+        XCTAssertEqual(firstRows.last?["number"], .number(101))
+
+        let second = try await running.daemon.handle(
+            try Self.archive(project, ["version": .string(version), "cursor": .string("500")]),
+            context: Self.windowCaller)
+        let secondRows = Self.archiveRows(second)
+        XCTAssertEqual(secondRows.count, 100)
+        XCTAssertEqual(second.payload["next"], .null)
+        XCTAssertEqual(
+            (firstRows + secondRows).compactMap { $0["number"] }, (1...600).reversed().map { .number(Double($0)) })
+
+        // A cursor past the end is an empty page.
+        let past = try await running.daemon.handle(
+            try Self.archive(project, ["cursor": .string("900")]), context: Self.windowCaller)
+        XCTAssertEqual(Self.archiveRows(past).count, 0)
+        XCTAssertEqual(past.payload["next"], .null)
+        await running.runtime.shutdown()
+    }
+
+    /// Long titles cut a page before 500 rows: the whole answer stays under
+    /// 512 KiB, a line the window reads.
+    func testArchivePageStaysUnder512KiB() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        _ = try await running.daemon.handle(try Self.change(project, ["kind": .string("create")]), context: Self.windowCaller)
+        let title = String(repeating: "ж/", count: 500)
+        try Self.writeArchive(project, (1...600).map { Self.archiveRow($0, title: title) })
+        let router = RequestRouter(runtimeHandler: running.daemon)
+
+        var cursor: String?
+        var seen: [Int] = []
+        var pages = 0
+        repeat {
+            var payload: [String: JSONValue] = ["project": .string(project)]
+            if let cursor { payload["cursor"] = .string(cursor) }
+            let answer = await router.handle(
+                RequestEnvelope(requestID: "req-1", type: "tracker_archive", payload: payload),
+                context: Self.windowCaller)
+            XCTAssertNil(answer.error)
+            let bytes = try ProtocolCodec.encodeResponse(answer).count
+            XCTAssertLessThanOrEqual(bytes, 512 * 1_024)
+            let rows = Self.archiveRows(HelperRouteResponse(type: answer.type, payload: answer.payload ?? [:]))
+            XCTAssertGreaterThan(rows.count, 0)
+            XCTAssertLessThan(rows.count, 500)
+            seen += rows.compactMap { row in
+                guard case let .number(number)? = row["number"] else { return nil }
+                return Int(number)
+            }
+            switch answer.payload?["next"] {
+            case let .string(next)?: cursor = next
+            default: cursor = nil
+            }
+            pages += 1
+        } while cursor != nil && pages < 10
+        XCTAssertGreaterThan(pages, 1)
+        XCTAssertEqual(seen, Array((1...600).reversed()))
+        await running.runtime.shutdown()
+    }
+
+    /// A page asked for a version the index no longer has says so, with the
+    /// one it has, and no rows: the window reads again from the start.
+    func testArchiveVersionChangeIsStale() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try await Self.owner(project, running, ["kind": .string("add_task"), "title": .string("Second")])
+        try await Self.owner(
+            project, running, ["kind": .string("set_status"), "number": .number(1), "status": .string("done")])
+        let first = try await running.daemon.handle(try Self.archive(project), context: Self.windowCaller)
+        let old = try XCTUnwrap(first.payload["version"])
+        XCTAssertEqual(Self.archiveRows(first).count, 1)
+
+        let same = try await running.daemon.handle(
+            try Self.archive(project, ["version": old]), context: Self.windowCaller)
+        XCTAssertNil(same.payload["stale"])
+        XCTAssertEqual(Self.archiveRows(same).count, 1)
+
+        try await Self.owner(
+            project, running, ["kind": .string("set_status"), "number": .number(2), "status": .string("dropped")])
+        let stale = try await running.daemon.handle(
+            try Self.archive(project, ["version": old, "cursor": .string("0")]), context: Self.windowCaller)
+
+        XCTAssertEqual(stale.type, "tracker_archive")
+        XCTAssertEqual(stale.payload["stale"], .bool(true))
+        XCTAssertNotEqual(stale.payload["version"], old)
+        let listed = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+        guard case let .object(archive)? = listed.payload["archive"] else { return XCTFail("no archive") }
+        XCTAssertEqual(stale.payload["version"], archive["version"])
+        XCTAssertEqual(stale.payload["rows"], .array([]))
+        XCTAssertEqual(stale.payload["next"], .null)
+        await running.runtime.shutdown()
+    }
+
+    func testArchiveQueryAndNumber() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        _ = try await running.daemon.handle(try Self.change(project, ["kind": .string("create")]), context: Self.windowCaller)
+        try Self.writeArchive(project, [
+            Self.archiveRow(1, title: "Mini map", closed: "2026-11-01T10:00:00+05:00"),
+            Self.archiveRow(2, title: "Map legend", closed: "2026-11-02T10:00:00+05:00"),
+            Self.archiveRow(3, title: "Other", closed: "2026-11-03T10:00:00+05:00"),
+        ])
+        func numbers(_ payload: [String: JSONValue]) async throws -> [JSONValue?] {
+            let answer = try await running.daemon.handle(
+                try Self.archive(project, payload), context: Self.windowCaller)
+            XCTAssertEqual(answer.payload["next"], .null)
+            return Self.archiveRows(answer).map { $0["number"] }
+        }
+
+        let all = try await numbers([:])
+        XCTAssertEqual(all, [.number(3), .number(2), .number(1)])
+        let map = try await numbers(["query": .string("MAP")])
+        XCTAssertEqual(map, [.number(2), .number(1)])
+        let hash = try await numbers(["query": .string("#3")])
+        XCTAssertEqual(hash, [.number(3)])
+        let two = try await numbers(["number": .number(2)])
+        XCTAssertEqual(two, [.number(2)])
+        let none = try await numbers(["number": .number(9)])
+        XCTAssertEqual(none, [])
+
+        // A number is one row: no search and no cursor beside it.
+        XCTAssertThrowsError(try Self.archive(project, ["number": .number(2), "query": .string("map")]))
+        XCTAssertThrowsError(try Self.archive(project, ["number": .number(2), "cursor": .string("0")]))
+        XCTAssertThrowsError(try Self.archive(project, ["cursor": .string("-1")]))
+        XCTAssertThrowsError(try Self.archive(project, ["cursor": .number(1)]))
+        XCTAssertThrowsError(try Self.archive(project, ["version": .string("not a hash")]))
+        XCTAssertThrowsError(try Self.archive(project, ["limit": .number(5)]))
+        XCTAssertNoThrow(try Self.archive(project, ["version": .null, "query": .null, "cursor": .null]))
+
+        // The owner's alone, as the list is.
+        for request in [try Self.archive(project), try Self.archivedTask(project, 1)] {
+            let refused = await Self.failureCode {
+                try await running.daemon.handle(request, context: Self.sessionCaller)
+            }
+            XCTAssertEqual(refused, "owner_only")
+        }
+        await running.runtime.shutdown()
+    }
+
+    /// Task 82: the page gives the window and sessions the row's kind,
+    /// tags and stages; an old row has none of the keys.
+    func testTheArchivePageCarriesTheNewKeys() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        _ = try await running.daemon.handle(try Self.change(project, ["kind": .string("create")]), context: Self.windowCaller)
+        var new = Self.archiveRow(2, title: "New")
+        new.type = .bug
+        new.tags = ["ui"]
+        new.cycle = [TrackerArchiveStage(id: "build", name: "Build", gate: false, optional: false)]
+        new.stage = "build"
+        new.entered = ["build"]
+        new.skipped = ["plan"]
+        try Self.writeArchive(project, [Self.archiveRow(1, title: "Old"), new])
+
+        let answer = try await running.daemon.handle(try Self.archive(project, [:]), context: Self.windowCaller)
+
+        let rows = Self.archiveRows(answer)
+        let newRow = try XCTUnwrap(rows.first { $0["number"] == .number(2) })
+        XCTAssertEqual(newRow["type"], .string("bug"))
+        XCTAssertEqual(newRow["tags"], .array([.string("ui")]))
+        XCTAssertEqual(
+            newRow["cycle"],
+            .array([.object([
+                "id": .string("build"), "name": .string("Build"), "gate": .bool(false), "optional": .bool(false),
+            ])]))
+        XCTAssertEqual(newRow["stage"], .string("build"))
+        XCTAssertEqual(newRow["entered"], .array([.string("build")]))
+        XCTAssertEqual(newRow["skipped"], .array([.string("plan")]))
+        let oldRow = try XCTUnwrap(rows.first { $0["number"] == .number(1) })
+        for key in ["type", "tags", "cycle", "stage", "entered", "skipped"] {
+            XCTAssertNil(oldRow[key], key)
+        }
+        await running.runtime.shutdown()
+    }
+
+    /// Task 82: the window's list answers with the index as it is; the old
+    /// rows are filled after it, without the answer waiting, and the
+    /// archive comes with a new version.
+    func testTheListDoesNotWaitForTheFill() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try await Self.owner(project, running, [
+            "kind": .string("set_status"), "number": .number(1), "status": .string("done"),
+        ])
+        let file = project + "/.tracker/" + TrackerArchive.fileName
+        let full = try XCTUnwrap(TrackerArchive.parse(try Data(contentsOf: URL(fileURLWithPath: file))))
+        let old = TrackerArchive(
+            rows: full.rows.map { row in
+                TrackerArchiveRow(
+                    number: row.number, kind: row.kind, status: row.status, title: row.title, epic: row.epic,
+                    release: row.release, path: row.path, created: row.created, closed: row.closed,
+                    commit: row.commit)
+            })
+        try old.rendered().write(to: URL(fileURLWithPath: file))
+
+        let listed = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+
+        guard case let .object(archive)? = listed.payload["archive"] else { return XCTFail("no archive") }
+        XCTAssertEqual(archive["version"], .string(old.version))
+        var version = JSONValue.string(old.version)
+        for _ in 0..<100 where version == .string(old.version) {
+            try await Task.sleep(for: .milliseconds(50))
+            version = try await running.daemon.handle(try Self.archive(project, [:]), context: Self.windowCaller)
+                .payload["version"] ?? .null
+        }
+        XCTAssertEqual(version, .string(full.version))
+        let filled = try await running.daemon.handle(try Self.archive(project, ["number": .number(1)]), context: Self.windowCaller)
+        XCTAssertEqual(Self.archiveRows(filled).first?["type"], .string("feature"))
+        await running.runtime.shutdown()
+    }
+
+    func testArchivedTaskAnswersSnapshotPath() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try await Self.owner(
+            project, running,
+            ["kind": .string("comment"), "number": .number(1), "text": .string("Seen on iOS.")], delivered: nil)
+        try await Self.owner(
+            project, running, ["kind": .string("set_status"), "number": .number(1), "status": .string("done")])
+        let desks = await running.daemon.trackerState.desks
+        let index = try await XCTUnwrap(desks[project]).index()
+        let row = try XCTUnwrap(index.archive?.row(1))
+
+        let answer = try await running.daemon.handle(try Self.archivedTask(project, 1), context: Self.windowCaller)
+
+        XCTAssertEqual(answer.type, "tracker_task")
+        XCTAssertEqual(answer.payload["archived"], .bool(true))
+        XCTAssertNil(answer.payload["lost"])
+        XCTAssertNil(answer.payload["tasks"])
+        guard case let .object(fields)? = answer.payload["row"] else { return XCTFail("no row") }
+        XCTAssertEqual(fields["number"], .number(1))
+        XCTAssertEqual(fields["status"], .string("done"))
+        XCTAssertEqual(fields["commit"], .string(row.commit))
+        let folder = try XCTUnwrap(answer.payload["folder"]?.text)
+        XCTAssertFalse(folder.hasPrefix(project), folder)
+        XCTAssertTrue(folder.hasSuffix("/\(row.number)-\(row.commit)/" + row.path), folder)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder + "/task.md"))
+        XCTAssertEqual(answer.payload["body"], .string(""))
+        guard case let .array(entries)? = answer.payload["entries"] else { return XCTFail("no entries") }
+        XCTAssertTrue(entries.contains { entry in
+            guard case let .object(fields) = entry else { return false }
+            return fields["text"]?.text?.contains("Seen on iOS.") == true
+        })
+        guard case let .object(item)? = answer.payload["item"] else { return XCTFail("no item") }
+        XCTAssertEqual(item["number"], .number(1))
+        XCTAssertEqual(item["title"], .string("Fix the login"))
+        XCTAssertEqual(item["status"], .string("done"))
+        XCTAssertEqual(item["is_epic"], .bool(false))
+        XCTAssertEqual(answer.payload["session"], .null)
+
+        // A live item, or none, is not in the archive.
+        try await Self.owner(project, running, ["kind": .string("add_task"), "title": .string("Live")])
+        for number in [2, 9] {
+            let refused = await Self.failureCode {
+                try await running.daemon.handle(try Self.archivedTask(project, number), context: Self.windowCaller)
+            }
+            XCTAssertEqual(refused, "tracker_no_such_item")
+        }
+        await running.runtime.shutdown()
+    }
+
+    /// An archived epic lists the rows of its archived tasks, and its files
+    /// without their folders.
+    func testArchivedEpicListsItsTasks() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        _ = try await Self.epicWithATask(project, running)
+        try await Self.owner(
+            project, running, ["kind": .string("add_task"), "title": .string("Receipts"), "epic": .number(1)])
+        for (number, status) in [(2, "done"), (3, "dropped"), (1, "done")] {
+            try await Self.owner(project, running, [
+                "kind": .string("set_status"), "number": .number(Double(number)), "status": .string(status),
+            ])
+        }
+
+        let answer = try await running.daemon.handle(try Self.archivedTask(project, 1), context: Self.windowCaller)
+
+        XCTAssertEqual(answer.payload["archived"], .bool(true))
+        guard case let .object(item)? = answer.payload["item"] else { return XCTFail("no item") }
+        XCTAssertEqual(item["is_epic"], .bool(true))
+        XCTAssertEqual(item["title"], .string("Payments"))
+        guard case let .array(tasks)? = answer.payload["tasks"] else { return XCTFail("no tasks") }
+        let rows = tasks.compactMap { task -> [String: JSONValue]? in
+            guard case let .object(fields) = task else { return nil }
+            return fields
+        }
+        XCTAssertEqual(rows.map { $0["number"] }, [.number(2), .number(3)])
+        XCTAssertEqual(rows.map { $0["status"] }, [.string("done"), .string("dropped")])
+        XCTAssertEqual(rows.map { $0["epic"] }, [.number(1), .number(1)])
+        let folder = try XCTUnwrap(answer.payload["folder"]?.text)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder + "/epic.md"))
+        XCTAssertEqual(answer.payload["files"], .array([]))
+        await running.runtime.shutdown()
+    }
+
+    /// The stage figures count live tasks and archived ones, the newest
+    /// first, for the owner alone; an archived feed is read once (task 102).
+    func testStageStatsCountLiveAndArchivedTasks() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try await Self.owner(project, running, ["kind": .string("add_task"), "title": .string("Fix the logout")])
+        await running.daemon.runSamplingCycle()
+        for number in [1, 2] {
+            let task: JSONValue = .number(Double(number))
+            _ = try await running.daemon.handle(try Self.agent(.takeTask, ["task": task]), context: Self.sessionCaller)
+            _ = try await running.daemon.handle(
+                try Self.agent(.setStage, ["task": task, "stage": .string("requirements")]),
+                context: Self.sessionCaller)
+        }
+        try await Self.owner(
+            project, running, ["kind": .string("set_status"), "number": .number(1), "status": .string("done")])
+        let desks = await running.daemon.trackerState.desks
+        let index = try await XCTUnwrap(desks[project]).index()
+        XCTAssertNotNil(index.archive?.row(1))
+        func stats(_ fields: [String: JSONValue]) throws -> HelperRouteRequest {
+            try HelperRouteRequest.decode(
+                kind: .trackerStageStats, payload: fields.merging(["project": .string(project)]) { $1 })
+        }
+
+        let all = try await running.daemon.handle(try stats(["last": .null]), context: Self.windowCaller)
+
+        XCTAssertEqual(all.type, "tracker_stage_stats")
+        XCTAssertEqual(all.payload["taken"], .number(2))
+        XCTAssertEqual(all.payload["total"], .number(2))
+        guard case let .array(stages)? = all.payload["stages"],
+            case let .object(first)? = stages.first
+        else { return XCTFail("no stages") }
+        XCTAssertEqual(first["stage"], .string("requirements"))
+        XCTAssertEqual(first["name"], .string("Requirements"))
+        XCTAssertEqual(first["gate"], .bool(true))
+        XCTAssertEqual(first["passed"], .number(2))
+        // The archived one the owner closed on it, not its last stage: the
+        // gate nobody judged (codex review of task 102, finding 1); the
+        // live one is on it.
+        XCTAssertEqual(first["decided"], .number(0))
+        XCTAssertEqual(first["first_time"], .number(0))
+        XCTAssertEqual(first["hint"], .null)
+        XCTAssertEqual(first["skips"], .array([]))
+        let feeds = await running.daemon.trackerState.archivedFeeds
+        XCTAssertEqual(feeds.count, 1)
+        // Its reading waits on the history: the socket's next line does not
+        // wait on it (finding 5).
+        XCTAssertTrue(HelperRouteKind.trackerStageStats.leavesTheLine)
+
+        let one = try await running.daemon.handle(try stats(["last": .number(1)]), context: Self.windowCaller)
+        XCTAssertEqual(one.payload["taken"], .number(1))
+        let bugs = try await running.daemon.handle(
+            try stats(["last": .null, "type": .string("bug")]), context: Self.windowCaller)
+        XCTAssertEqual(bugs.payload["taken"], .number(0))
+
+        let refused = await Self.failureCode {
+            try await running.daemon.handle(try stats(["last": .null]), context: Self.sessionCaller)
+        }
+        XCTAssertEqual(refused, "owner_only")
+        await running.runtime.shutdown()
+    }
+
+    /// The paths an archived snapshot was read at, for a test that counts them.
+    private final class Reads: @unchecked Sendable {
+        private let lock = NSLock()
+        private var all: [String] = []
+        func add(_ path: String) { lock.withLock { all.append(path) } }
+        var paths: [String] { lock.withLock { all } }
+    }
+
+    /// Two tasks taken to their first stage and closed: two archived rows.
+    private static func twoArchivedTasks(
+        _ project: String, _ running: RunningDaemon, type: String? = nil
+    ) async throws {
+        try await Self.trackerWithATask(project, running)
+        var second: [String: JSONValue] = ["kind": .string("add_task"), "title": .string("Fix the logout")]
+        if let type { second["type"] = .string(type) }
+        try await Self.owner(project, running, second)
+        await running.daemon.runSamplingCycle()
+        for number in [1, 2] {
+            let task: JSONValue = .number(Double(number))
+            _ = try await running.daemon.handle(try Self.agent(.takeTask, ["task": task]), context: Self.sessionCaller)
+            _ = try await running.daemon.handle(
+                try Self.agent(.setStage, ["task": task, "stage": .string("requirements")]),
+                context: Self.sessionCaller)
+        }
+        for number in [1, 2] {
+            try await Self.owner(project, running, [
+                "kind": .string("set_status"), "number": .number(Double(number)), "status": .string("done"),
+            ])
+        }
+    }
+
+    private static func stageStats(_ project: String, _ fields: [String: JSONValue] = [:]) throws
+        -> HelperRouteRequest
+    {
+        try HelperRouteRequest.decode(
+            kind: .trackerStageStats,
+            payload: ["project": .string(project), "last": .null].merging(fields) { $1 })
+    }
+
+    /// Task 165: a second asking while the first still reads the archive
+    /// waits on that reading: each archived feed is read once.
+    func testTwoStageStatsAskingsReadAnArchivedFeedOnce() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.twoArchivedTasks(project, running)
+        let reads = Reads()
+        await running.daemon.setArchivedShow { root, revision, path in
+            if path.hasSuffix("/task.md") {
+                reads.add(path)
+                Thread.sleep(forTimeInterval: 0.3)
+            }
+            return TrackerHistory.shown(root, revision: revision, path: path)
+        }
+        let daemon = running.daemon
+        let request = try Self.stageStats(project)
+
+        async let first = daemon.handle(request, context: Self.windowCaller)
+        async let second = daemon.handle(request, context: Self.windowCaller)
+        let answers = try await [first, second]
+
+        XCTAssertEqual(answers.map { $0.payload["taken"] }, [.number(2), .number(2)])
+        XCTAssertEqual(reads.paths.count, 2, "\(reads.paths)")
+        XCTAssertEqual(Set(reads.paths).count, 2)
+        _ = try await daemon.handle(request, context: Self.windowCaller)
+        XCTAssertEqual(reads.paths.count, 2)
+        await running.runtime.shutdown()
+    }
+
+    /// Task 165: an archived task whose snapshot the history lacks is read
+    /// once, and the figures say how many they could not read. A path its
+    /// commit lacks stands lost however the history moves; a commit the
+    /// history lacks, as of a shallow clone, is read again on every asking
+    /// (codex review of task 165, round 3, findings 3 and 4).
+    func testALostSnapshotIsCountedAndNotReadAgain() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.twoArchivedTasks(project, running)
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        var rows = try await desk.index().archive?.rows ?? []
+        let commit = try XCTUnwrap(rows.first?.commit)
+        rows.append(TrackerArchiveRow(
+            number: 9, kind: .task, status: .done, title: "Lost", epic: nil, path: "9-task",
+            created: nil, closed: nil, commit: commit))
+        for number in [10, 11] {
+            rows.append(TrackerArchiveRow(
+                number: number, kind: .task, status: .done, title: "Unread", epic: nil, path: "\(number)-task",
+                created: nil, closed: nil, commit: String(repeating: "f", count: 40)))
+        }
+        try Self.writeArchive(project, rows)
+        let reads = Reads()
+        await running.daemon.setArchivedShow { root, revision, path in
+            if path.hasSuffix("/task.md") { reads.add(path) }
+            return TrackerHistory.shown(root, revision: revision, path: path)
+        }
+        let daemon = running.daemon
+        func count(_ prefix: String) -> Int { reads.paths.filter { $0.hasPrefix(prefix) }.count }
+        // The commit the history lacks is asked once a reading, not once a
+        // file (codex review of task 165, round 4, finding 4).
+        func absent() -> Int { count("10-task/") + count("11-task/") }
+
+        let first = try await daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        XCTAssertEqual(first.payload["unread"], .number(3))
+        XCTAssertEqual(first.payload["taken"], .number(2))
+        XCTAssertEqual(count("9-task/"), 1)
+        XCTAssertEqual(absent(), 1)
+        let again = try await daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        XCTAssertEqual(again.payload["unread"], .number(3))
+        XCTAssertEqual(count("9-task/"), 1, "not read again")
+        XCTAssertEqual(absent(), 2, "read again")
+
+        // A write moves the history on: the lost one stays lost.
+        try await Self.owner(project, running, ["kind": .string("add_task"), "title": .string("Later")])
+        let moved = try await daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        XCTAssertEqual(moved.payload["unread"], .number(3))
+        XCTAssertEqual(count("9-task/"), 1)
+        XCTAssertEqual(reads.paths.count, 6, "the others stay read: \(reads.paths)")
+        await running.runtime.shutdown()
+    }
+
+    /// Task 165: an old archive row without its type takes it from the
+    /// snapshot's header the figures read anyway: the filter by type counts
+    /// it before the index is filled.
+    func testAnArchivedRowWithoutATypeTakesItFromTheSnapshot() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.twoArchivedTasks(project, running, type: "bug")
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let rows = try await desk.index().archive?.rows ?? []
+        XCTAssertEqual(rows.first { $0.number == 2 }?.type, .bug)
+        XCTAssertNotNil(rows.first { $0.number == 2 }?.cycle, "a row with its cycle is not filled again")
+        try Self.writeArchive(project, rows.map {
+            var row = $0
+            row.type = nil
+            return row
+        })
+
+        let bugs = try await running.daemon.handle(
+            try Self.stageStats(project, ["type": .string("bug")]), context: Self.windowCaller)
+
+        XCTAssertEqual(bugs.payload["taken"], .number(1))
+        await running.runtime.shutdown()
+    }
+
+    /// A reading of a snapshot held until the test lets it go.
+    private final class Hold: @unchecked Sendable {
+        private let lock = NSLock()
+        private let gate = DispatchSemaphore(value: 0)
+        private var began = false
+        private var used = false
+        /// Whether this call is the one held: the first, once.
+        func take() -> Bool {
+            lock.withLock {
+                if used { return false }
+                used = true
+                return true
+            }
+        }
+        func wait() {
+            lock.withLock { began = true }
+            gate.wait()
+        }
+        var hasBegun: Bool { lock.withLock { began } }
+        func letGo() { gate.signal() }
+    }
+
+    private static func untilBegun(_ hold: Hold) async throws {
+        for _ in 0..<500 where !hold.hasBegun { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertTrue(hold.hasBegun, "the held reading began")
+    }
+
+    /// An archived epic, 50, and its archived task, 51, returned from the
+    /// trial to build with the words the epic's feed said to it, `words`
+    /// of the epic's commit: as the tests' `show` gives them.
+    private static func archivedTaskOfAnEpic(_ project: String, epicCommit: String) throws {
+        try writeArchive(project, [
+            TrackerArchiveRow(
+                number: 50, kind: .epic, status: .closed, title: "Epic", epic: nil, path: "50-epic",
+                created: nil, closed: nil, commit: epicCommit),
+            TrackerArchiveRow(
+                number: 51, kind: .task, status: .done, title: "Task", epic: 50, path: "50-epic/51-task",
+                created: nil, closed: nil, commit: String(repeating: "c", count: 40)),
+        ])
+    }
+
+    private static func epicWordsShow(_ root: String, _ revision: String, _ path: String) -> TrackerHistory.Shown {
+        if path.hasSuffix("/task.md") {
+            return .file(Data("""
+                ---
+                title: Task
+                type: bug
+                ---
+                Body.
+
+                ## 2026-12-05 10:00 · note
+                stage build by s
+
+                ## 2026-12-05 10:20 · note
+                stage trial by s
+
+                ## 2026-12-05 10:30 · note
+                returned to stage build by owner
+
+                """.utf8))
+        }
+        let words = revision.hasPrefix("b") ? "note b" : "note a"
+        return .file(Data("---\ntitle: Epic\n---\nBody.\n\n## 2026-12-05 10:30 · owner\n#51 \(words)\n".utf8))
+    }
+
+    private static func buildWords(_ project: String, _ running: RunningDaemon) async throws -> [JSONValue?] {
+        let build = try await stageFigures(project, running, "build")
+        guard case let .array(comments)? = build["comments"] else { return [] }
+        return comments.map { comment in
+            if case let .object(fields) = comment { fields["words"] } else { nil }
+        }
+    }
+
+    /// Codex review of task 165, round 3, finding 1: an archived task's
+    /// way takes its epic's words from the snapshot the epic's row names
+    /// now, not from the one an earlier asking read.
+    func testAnArchivedTasksEpicWordsAreOfItsRowsSnapshot() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.twoArchivedTasks(project, running)
+        let reads = Reads()
+        await running.daemon.setArchivedShow { root, revision, path in
+            reads.add(path)
+            return Self.epicWordsShow(root, revision, path)
+        }
+        try Self.archivedTaskOfAnEpic(project, epicCommit: String(repeating: "a", count: 40))
+        let first = try await Self.buildWords(project, running)
+        XCTAssertEqual(first, [.string("#51 note a")])
+
+        try Self.archivedTaskOfAnEpic(project, epicCommit: String(repeating: "b", count: 40))
+        let second = try await Self.buildWords(project, running)
+        XCTAssertEqual(second, [.string("#51 note b")])
+        XCTAssertEqual(reads.paths.filter { $0.hasSuffix("/task.md") }.count, 1, "the task's read once")
+        await running.runtime.shutdown()
+    }
+
+    /// Codex review of task 165, round 3, finding 2: git failing to give an
+    /// archived task's epic leaves the task unread this asking, not read
+    /// without the owner's words; the next asking reads the epic again.
+    func testAnEpicGitFailedToGiveLeavesItsTaskUnread() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.twoArchivedTasks(project, running)
+        let failed = Hold()
+        await running.daemon.setArchivedShow { root, revision, path in
+            if path.hasSuffix("/epic.md"), failed.take() { return .failed }
+            return Self.epicWordsShow(root, revision, path)
+        }
+        try Self.archivedTaskOfAnEpic(project, epicCommit: String(repeating: "a", count: 40))
+        let daemon = running.daemon
+
+        let once = try await daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        XCTAssertEqual(once.payload["unread"], .number(1))
+        let words = try await Self.buildWords(project, running)
+        XCTAssertEqual(words, [.string("#51 note a")])
+        let again = try await daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        XCTAssertEqual(again.payload["unread"], .number(0))
+        await running.runtime.shutdown()
+    }
+
+    /// Codex review of task 165, round 5, finding 3: an archived task of an
+    /// epic neither the list nor the archive has is unread, its way not
+    /// whole.
+    func testAnEpicNoneHasLeavesItsTaskUnread() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.twoArchivedTasks(project, running)
+        await running.daemon.setArchivedShow { root, revision, path in Self.epicWordsShow(root, revision, path) }
+        try Self.writeArchive(project, [
+            TrackerArchiveRow(
+                number: 51, kind: .task, status: .done, title: "Task", epic: 50, path: "50-epic/51-task",
+                created: nil, closed: nil, commit: String(repeating: "c", count: 40))
+        ])
+
+        let answer = try await running.daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        XCTAssertEqual(answer.payload["unread"], .number(1))
+        XCTAssertEqual(answer.payload["taken"], .number(0))
+        await running.runtime.shutdown()
+    }
+
+    /// Codex review of task 165, round 5, finding 3: an archived task of a
+    /// live epic whose file cannot be read is unread, its way not whole;
+    /// the file readable again, it is taken.
+    func testALiveEpicUnreadLeavesItsArchivedTaskUnread() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.twoArchivedTasks(project, running)
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("add_epic"), "title": .string("Auth")]),
+            context: Self.windowCaller)
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let items = await desk.index().items
+        let epic = try XCTUnwrap(items.first { $0.isEpic })
+        await running.daemon.setArchivedShow { root, revision, path in Self.epicWordsShow(root, revision, path) }
+        try Self.writeArchive(project, [
+            TrackerArchiveRow(
+                number: 51, kind: .task, status: .done, title: "Task", epic: epic.number, path: "51-task",
+                created: nil, closed: nil, commit: String(repeating: "c", count: 40))
+        ])
+        let file = project + "/" + TrackerScan.folderName + "/" + epic.folder + "/epic.md"
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file) }
+        let daemon = running.daemon
+
+        let unread = try await daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        XCTAssertEqual(unread.payload["unread"], .number(1))
+        XCTAssertEqual(unread.payload["taken"], .number(0))
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file)
+        let read = try await daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        XCTAssertEqual(read.payload["unread"], .number(0))
+        XCTAssertEqual(read.payload["taken"], .number(1))
+        await running.runtime.shutdown()
+    }
+
+    /// Codex review of task 165, round 5, finding 7: the epic's words
+    /// `addressed` gives to no task (0) are kept for none.
+    func testAnEpicsWordsToNoTaskAreKeptForNone() {
+        let epic = TrackerFormat.parse("""
+            ---
+            title: Эпик
+            addressed: 0=0,1=2
+            ---
+            Body.
+
+            ## 2026-12-05 10:00 · owner
+            принимаю
+
+            ## 2026-12-05 10:05 · owner
+            дизайн принимаю
+
+            """)
+
+        let words = LiveHelperDaemon.epicWords(epic)
+
+        XCTAssertEqual(words.keys.sorted(), [2])
+        XCTAssertEqual(words[2]?.map { $0.text.trimmingCharacters(in: .newlines) }, ["дизайн принимаю"])
+    }
+
+    /// Codex review of task 165, round 5, finding 1: git failing one file of
+    /// a commit the history has leaves the commit's other files read.
+    func testOneFileGitFailedLeavesItsCommitsOthersRead() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.twoArchivedTasks(project, running)
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let rows = try await desk.index().archive?.rows ?? []
+        let commit = try XCTUnwrap(rows.first?.commit)
+        await running.daemon.setArchivedShow { root, revision, path in
+            path.hasPrefix("1-lost/") ? .failed : Self.epicWordsShow(root, revision, path)
+        }
+        try Self.writeArchive(project, ["1-lost", "2-read"].enumerated().map { place, path in
+            TrackerArchiveRow(
+                number: place + 1, kind: .task, status: .done, title: "Task", epic: nil, path: path,
+                created: nil, closed: nil, commit: commit)
+        })
+
+        let answer = try await running.daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        XCTAssertEqual(answer.payload["unread"], .number(1))
+        XCTAssertEqual(answer.payload["taken"], .number(1))
+        await running.runtime.shutdown()
+    }
+
+    /// Codex review of task 165, round 5, finding 6: what is kept of an
+    /// archived task's snapshot is of its number: a row whose number is put
+    /// right reads its snapshot again for it.
+    func testARowsNumberPutRightReadsItsSnapshotAgain() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.twoArchivedTasks(project, running)
+        let reads = Reads()
+        await running.daemon.setArchivedShow { root, revision, path in
+            reads.add(path)
+            return Self.epicWordsShow(root, revision, path)
+        }
+        func row(_ number: Int) -> TrackerArchiveRow {
+            TrackerArchiveRow(
+                number: number, kind: .task, status: .done, title: "Task", epic: nil, path: "2-task",
+                created: nil, closed: nil, commit: String(repeating: "c", count: 40))
+        }
+        try Self.writeArchive(project, [row(1)])
+        _ = try await running.daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        XCTAssertEqual(reads.paths.count, 1)
+        try Self.writeArchive(project, [row(2)])
+        _ = try await running.daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        XCTAssertEqual(reads.paths.count, 2, "read again for its right number")
+        await running.runtime.shutdown()
+    }
+
+    /// Codex review of task 165, round 4, findings 2 and 6: an archived
+    /// task whose epic's snapshot the history lacks is unread, its way not
+    /// whole, and counted by the type its own snapshot says.
+    func testAnEpicTheHistoryLacksLeavesItsTaskUnread() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.twoArchivedTasks(project, running)
+        await running.daemon.setArchivedShow { root, revision, path in
+            if path.hasSuffix("/epic.md") { return .missing }
+            return Self.epicWordsShow(root, revision, path)
+        }
+        try Self.archivedTaskOfAnEpic(project, epicCommit: String(repeating: "a", count: 40))
+        let daemon = running.daemon
+        func answer(_ fields: [String: JSONValue]) async throws -> [String: JSONValue] {
+            try await daemon.handle(try Self.stageStats(project, fields), context: Self.windowCaller).payload
+        }
+
+        let all = try await answer([:])
+        XCTAssertEqual(all["unread"], .number(1))
+        XCTAssertEqual(all["taken"], .number(0))
+        let bugs = try await answer(["type": .string("bug")])
+        XCTAssertEqual(bugs["unread"], .number(1))
+        let features = try await answer(["type": .string("feature")])
+        XCTAssertEqual(features["unread"], .number(0))
+        await running.runtime.shutdown()
+    }
+
+    /// Codex review of task 165, round 4, finding 1: an asking with the
+    /// archive read sorts no epic's words out again for every task: three
+    /// hundred tasks of one epic with three hundred words answer at once.
+    func testAWarmAskingOfAManyTaskEpicIsQuick() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.twoArchivedTasks(project, running)
+        let tasks = 300
+        var rows = [
+            TrackerArchiveRow(
+                number: 500, kind: .epic, status: .closed, title: "Epic", epic: nil, path: "500-epic",
+                created: nil, closed: nil, commit: String(repeating: "a", count: 40))
+        ]
+        for number in 1...tasks {
+            rows.append(TrackerArchiveRow(
+                number: 500 + number, kind: .task, status: .done, title: "Task", epic: 500,
+                path: "500-epic/\(500 + number)-task", created: nil, closed: nil,
+                commit: String(repeating: "c", count: 40)))
+        }
+        try Self.writeArchive(project, rows)
+        let words = (1...tasks).map { "## 2026-12-05 10:30 · owner\n#\(500 + $0) note\n" }.joined(separator: "\n")
+        let epic = Data("---\ntitle: Epic\n---\nBody.\n\n\(words)".utf8)
+        await running.daemon.setArchivedShow { root, revision, path in
+            path.hasSuffix("/epic.md") ? .file(epic) : Self.epicWordsShow(root, revision, path)
+        }
+        let daemon = running.daemon
+        let request = try Self.stageStats(project, ["last": .number(10)])
+        _ = try await daemon.handle(request, context: Self.windowCaller)
+
+        let began = Date()
+        let warm = try await daemon.handle(request, context: Self.windowCaller)
+        XCTAssertEqual(warm.payload["taken"], .number(10))
+        XCTAssertLessThan(Date().timeIntervalSince(began), 3, "a warm asking")
+        await running.runtime.shutdown()
+    }
+
+    /// Codex review of task 165, round 3, finding 7: an asking while a
+    /// reading is under way waits on it, whatever the history's head has
+    /// become: a snapshot reads the same at any head.
+    func testAReadingUnderWayIsWaitedOnAtAnyHead() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.twoArchivedTasks(project, running)
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let rows = try await desk.index().archive?.rows ?? []
+        let first = try XCTUnwrap(rows.first { $0.number == 1 })
+        try Self.writeArchive(project, [first])
+        let hold = Hold()
+        let reads = Reads()
+        await running.daemon.setArchivedShow { root, revision, path in
+            if path.hasSuffix("/task.md") { reads.add(path) }
+            if path.hasPrefix(first.path + "/"), hold.take() { hold.wait() }
+            return TrackerHistory.shown(root, revision: revision, path: path)
+        }
+        let daemon = running.daemon
+        async let held = daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        try await Self.untilBegun(hold)
+        try await Self.owner(project, running, ["kind": .string("add_task"), "title": .string("Later")])
+        try Self.writeArchive(project, [first])
+
+        async let next = daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        hold.letGo()
+        let answers = try await [held, next]
+        XCTAssertEqual(answers.map { $0.payload["taken"] }, [.number(1), .number(1)])
+        XCTAssertEqual(reads.paths.filter { $0.hasPrefix(first.path + "/") }.count, 1, "\(reads.paths)")
+        await running.runtime.shutdown()
+    }
+
+    /// Codex review of task 165, round 2, finding 5: git failing once is
+    /// no missing snapshot: the next asking reads it again.
+    func testAFailureOfGitIsReadAgain() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.twoArchivedTasks(project, running)
+        let failed = Hold()
+        await running.daemon.setArchivedShow { root, revision, path in
+            if path.hasSuffix("/task.md"), failed.take() { return .failed }
+            return TrackerHistory.shown(root, revision: revision, path: path)
+        }
+        let daemon = running.daemon
+        let once = try await daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        XCTAssertEqual(once.payload["unread"], .number(1))
+        let again = try await daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        XCTAssertEqual(again.payload["unread"], .number(0))
+        XCTAssertEqual(again.payload["taken"], .number(2))
+        await running.runtime.shutdown()
+    }
+
+    /// The history answers a file it has, and says it lacks one its commit
+    /// lacks; a commit or a tree it does not have is a failure, the file
+    /// had once the tree is back (codex review of task 165, round 2,
+    /// finding 5; round 3, findings 3 and 4).
+    func testTheHistoryTellsAMissFromAFile() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.twoArchivedTasks(project, running)
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let rows = try await desk.index().archive?.rows ?? []
+        let row = try XCTUnwrap(rows.first)
+        let root = await desk.root
+        guard case .file = TrackerHistory.shown(root, revision: row.commit, path: row.path + "/task.md") else {
+            return XCTFail("no file")
+        }
+        XCTAssertEqual(TrackerHistory.shown(root, revision: row.commit, path: row.path + "/nope.md"), .missing)
+        XCTAssertEqual(TrackerHistory.shown(root, revision: row.commit, path: "9-task/task.md"), .missing)
+        XCTAssertEqual(
+            TrackerHistory.shown(root, revision: String(repeating: "f", count: 40), path: row.path + "/task.md"),
+            .failed)
+        XCTAssertEqual(TrackerHistory.shown("/nonexistent-\(UUID())", revision: "HEAD", path: "x"), .failed)
+        // The task's folder's tree lost from the history, and back.
+        let tree = TrackerHistory.run(["rev-parse", "\(row.commit):\(row.path)"], root: root)
+        let hash = String(decoding: tree.output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertEqual(tree.status, 0)
+        let object = root + "/.git/objects/" + hash.prefix(2) + "/" + hash.dropFirst(2)
+        try FileManager.default.moveItem(atPath: object, toPath: object + ".away")
+        XCTAssertEqual(TrackerHistory.shown(root, revision: row.commit, path: row.path + "/task.md"), .failed)
+        XCTAssertEqual(TrackerHistory.shown(root, revision: row.commit, path: "9-task/task.md"), .missing)
+        try FileManager.default.moveItem(atPath: object + ".away", toPath: object)
+        guard case .file = TrackerHistory.shown(root, revision: row.commit, path: row.path + "/task.md") else {
+            return XCTFail("no file once the tree is back")
+        }
+        // A name is taken literally; a folder is no file (codex review of
+        // task 165, round 4, finding 3).
+        XCTAssertEqual(TrackerHistory.shown(root, revision: row.commit, path: "*/task.md"), .missing)
+        XCTAssertEqual(TrackerHistory.shown(root, revision: row.commit, path: row.path), .missing)
+        // A commit put in another's place leaves the history's own (round
+        // 4, finding 5).
+        let other = try XCTUnwrap(rows.first { $0.commit != row.commit })
+        let own = TrackerHistory.shown(root, revision: row.commit, path: row.path + "/task.md")
+        XCTAssertEqual(TrackerHistory.run(["replace", row.commit, other.commit], root: root).status, 0)
+        let plain = TrackerHistory.run(["show", "\(row.commit):\(row.path)/task.md"], root: root)
+        XCTAssertNotEqual(plain.status == 0 ? .file(plain.output) : .failed, own, "the replacement is in place")
+        XCTAssertEqual(TrackerHistory.shown(root, revision: row.commit, path: row.path + "/task.md"), own)
+        // The path as an archive row may spell it (round 5, finding 5).
+        XCTAssertEqual(TrackerHistory.shown(root, revision: row.commit, path: "./" + row.path + "//task.md"), own)
+
+        // A blob lost from the history fails its file alone: another file
+        // of the commit is read (round 5, finding 1).
+        let listed = TrackerHistory.run(
+            ["--no-replace-objects", "ls-tree", "-r", "-z", "--full-name", row.commit], root: root)
+        let files = listed.output.split(separator: 0).compactMap { record -> (blob: String, path: String)? in
+            let line = String(decoding: record, as: UTF8.self)
+            guard let tab = line.firstIndex(of: "\t") else { return nil }
+            let fields = line[..<tab].split(separator: " ")
+            guard fields.count == 3, fields[1] == "blob" else { return nil }
+            return (String(fields[2]), String(line[line.index(after: tab)...]))
+        }
+        let task = try XCTUnwrap(files.first { $0.path == row.path + "/task.md" })
+        let sibling = try XCTUnwrap(files.first { $0.blob != task.blob }, "\(files.map(\.path))")
+        let blobFile = root + "/.git/objects/" + task.blob.prefix(2) + "/" + task.blob.dropFirst(2)
+        try FileManager.default.moveItem(atPath: blobFile, toPath: blobFile + ".away")
+        let both = TrackerHistory.shownAll(root, revision: row.commit, paths: [task.path, sibling.path])
+        XCTAssertEqual(both[task.path], .failed)
+        guard case .file = both[sibling.path] else { return XCTFail("the sibling unread: \(String(describing: both))") }
+        try FileManager.default.moveItem(atPath: blobFile + ".away", toPath: blobFile)
+
+        // A blob put in another's place leaves the history's own (round 5,
+        // finding 9).
+        XCTAssertEqual(TrackerHistory.run(["replace", task.blob, sibling.blob], root: root).status, 0)
+        XCTAssertEqual(TrackerHistory.shown(root, revision: row.commit, path: task.path), own)
+
+        // A thousand files of a commit are a few runs of git, not one or
+        // two a file (round 5, finding 2).
+        let many = (1...1000).map { "\($0)-gone/task.md" } + [task.path]
+        // Runs, not seconds: how long they take depends on how busy the Mac
+        // is.
+        let before = TrackerHistory.runs.withLock { $0[root, default: 0] }
+        let all = TrackerHistory.shownAll(root, revision: row.commit, paths: many)
+        // Four `ls-tree` of 256 paths and one `cat-file --batch`.
+        XCTAssertLessThanOrEqual(
+            TrackerHistory.runs.withLock { $0[root, default: 0] } - before, 10, "a thousand files at once")
+        XCTAssertEqual(all.count, many.count)
+        XCTAssertEqual(all["1-gone/task.md"], .missing)
+        XCTAssertEqual(all[task.path], own)
+        await running.runtime.shutdown()
+    }
+
+    /// Review of task 165, round 6, finding 1: a tree the history lacks
+    /// fails only the files under it, and finding them takes a few runs of
+    /// git, not one a file, on every reading. Runs are counted, not
+    /// seconds: under a busy Mac's load a reading took 2 of the 3 seconds
+    /// it once was given.
+    func testALostTreeFailsItsFilesQuickly() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lost-tree-\(UUID())").path
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        var paths: [String] = []
+        for folder in ["a", "b"] {
+            for number in 1...600 {
+                let path = "\(folder)/\(number)/task.md"
+                try FileManager.default.createDirectory(
+                    atPath: root + "/\(folder)/\(number)", withIntermediateDirectories: true)
+                try Data("\(path)\n".utf8).write(to: URL(fileURLWithPath: root + "/" + path))
+                paths.append(path)
+            }
+        }
+        let identity = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "gc.auto=0"]
+        XCTAssertEqual(TrackerHistory.run(identity + ["init", "-q"], root: root).status, 0)
+        XCTAssertEqual(TrackerHistory.run(identity + ["add", "-A"], root: root).status, 0)
+        XCTAssertEqual(TrackerHistory.run(identity + ["commit", "-qm", "all"], root: root).status, 0)
+        let head = TrackerHistory.run(["rev-parse", "HEAD"], root: root)
+        let commit = String(decoding: head.output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        func away(_ tree: String) throws -> () throws -> Void {
+            let asked = TrackerHistory.run(["rev-parse", "\(commit)^{tree}" + (tree.isEmpty ? "" : ":\(tree)")], root: root)
+            let hash = String(decoding: asked.output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            XCTAssertEqual(asked.status, 0)
+            let object = root + "/.git/objects/" + hash.prefix(2) + "/" + hash.dropFirst(2)
+            try FileManager.default.moveItem(atPath: object, toPath: object + ".away")
+            return { try FileManager.default.moveItem(atPath: object + ".away", toPath: object) }
+        }
+        func read(_ lost: String, _ check: ([String: TrackerHistory.Shown]) -> Void) throws {
+            let back = try away(lost)
+            for _ in 1...2 {
+                let before = TrackerHistory.runs.withLock { $0[root, default: 0] }
+                let all = TrackerHistory.shownAll(root, revision: commit, paths: paths)
+                // 31 runs with `a/7` lost, 29 with `b`, 15 with the root's
+                // tree; one a file, as before, was thousands.
+                let ran = TrackerHistory.runs.withLock { $0[root, default: 0] } - before
+                XCTAssertLessThanOrEqual(ran, 64, "\(lost.isEmpty ? "the root's tree" : lost) lost")
+                XCTAssertEqual(all.count, paths.count)
+                check(all)
+            }
+            try back()
+        }
+        func isFile(_ shown: TrackerHistory.Shown?) -> Bool {
+            if case .file = shown { return true }
+            return false
+        }
+        try read("a/7") { all in
+            XCTAssertEqual(all["a/7/task.md"], .failed)
+            XCTAssertEqual(all.values.filter { $0 == .failed }.count, 1)
+            XCTAssertTrue(isFile(all["a/8/task.md"]))
+            XCTAssertTrue(isFile(all["b/7/task.md"]))
+        }
+        try read("b") { all in
+            XCTAssertEqual(paths.filter { $0.hasPrefix("b/") }.map { all[$0] }, Array(repeating: .failed, count: 600))
+            XCTAssertTrue(paths.filter { $0.hasPrefix("a/") }.allSatisfy { isFile(all[$0]) })
+        }
+        try read("") { all in
+            XCTAssertTrue(all.values.allSatisfy { $0 == .failed })
+        }
+    }
+
+    /// Codex review of task 165, finding 3: two projects with an archived
+    /// row of the same commit and path read it each from its own history:
+    /// one missing it leaves the other's read.
+    func testAnotherProjectsMissIsNotThisOnes() async throws {
+        let project = try Self.projectPath()
+        let other = try Self.projectPath()
+        defer {
+            Self.removeProject(project)
+            Self.removeProject(other)
+        }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.twoArchivedTasks(project, running)
+        try await Self.trackerWithATask(other, running)
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let rows = try await desk.index().archive?.rows ?? []
+        let first = try XCTUnwrap(rows.first { $0.number == 1 })
+        // The other project's archive names the same snapshot; its history
+        // lacks it.
+        try Self.writeArchive(other, [first])
+        let hold = Hold()
+        await running.daemon.setArchivedShow { root, revision, path in
+            if root.contains(URL(fileURLWithPath: other).lastPathComponent), hold.take() {
+                hold.wait()
+            }
+            return TrackerHistory.shown(root, revision: revision, path: path)
+        }
+        let daemon = running.daemon
+        async let held = daemon.handle(try Self.stageStats(other), context: Self.windowCaller)
+        try await Self.untilBegun(hold)
+
+        async let mine = daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        // Mine does not wait on the other's reading: let the other go only
+        // after a while, and mine has its answer by then or right after.
+        try await Task.sleep(nanoseconds: 300_000_000)
+        hold.letGo()
+        let answer = try await mine
+        XCTAssertEqual(answer.payload["unread"], .number(0))
+        XCTAssertEqual(answer.payload["taken"], .number(2))
+        _ = try await held
+        // Mine read, theirs still lacks it: the feed mine read is not
+        // theirs (codex review of task 165, round 2, finding 2).
+        let again = try await daemon.handle(try Self.stageStats(other), context: Self.windowCaller)
+        XCTAssertEqual(again.payload["unread"], .number(1))
+        XCTAssertEqual(again.payload["taken"], .number(0))
+        await running.runtime.shutdown()
+    }
+
+    /// Codex review of task 165, finding 4: the lost are counted of the
+    /// choice: not of another type their row says, nor closed before the
+    /// oldest of the newest taken.
+    func testTheUnreadAreOfTheChoice() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.twoArchivedTasks(project, running)
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        var rows = try await desk.index().archive?.rows ?? []
+        func lost(_ number: Int, type: TrackerTaskType?, closed: String?) -> TrackerArchiveRow {
+            var row = TrackerArchiveRow(
+                number: number, kind: .task, status: .done, title: "Lost", epic: nil, path: "\(number)-task",
+                created: nil, closed: closed, commit: String(repeating: "f", count: 40))
+            row.type = type
+            return row
+        }
+        rows += [
+            // As the desk writes `closed` (codex review of task 165, round
+            // 2, finding 3).
+            lost(7, type: .bug, closed: TrackerDesk.stamp(Date(timeIntervalSince1970: 1_577_854_800), zone: .current)),
+            lost(8, type: .bug, closed: "2999-01-01 10:00"),
+            lost(9, type: nil, closed: nil),
+        ]
+        try Self.writeArchive(project, rows)
+        let daemon = running.daemon
+        func unread(_ fields: [String: JSONValue]) async throws -> JSONValue? {
+            try await daemon.handle(try Self.stageStats(project, fields), context: Self.windowCaller).payload["unread"]
+        }
+
+        try await XCTAssertEqualAsync(try await unread([:]), .number(3))
+        // Not a bug: 9, whose type no row says.
+        try await XCTAssertEqualAsync(try await unread(["type": .string("feature")]), .number(1))
+        try await XCTAssertEqualAsync(try await unread(["type": .string("bug")]), .number(3))
+        // The newest one taken: 7, closed in 2020, would not have been.
+        try await XCTAssertEqualAsync(try await unread(["last": .number(1)]), .number(2))
+        // The newest ten, two taken: all would have been.
+        try await XCTAssertEqualAsync(try await unread(["last": .number(10)]), .number(3))
+        await running.runtime.shutdown()
+    }
+
+    private func XCTAssertEqualAsync(
+        _ value: @autoclosure () async throws -> JSONValue?, _ expected: JSONValue,
+        file: StaticString = #filePath, line: UInt = #line
+    ) async throws {
+        let got = try await value()
+        XCTAssertEqual(got, expected, file: file, line: line)
+    }
+
+    /// Codex review of task 165, finding 6: the project's workflow file
+    /// changed while the archive is read gives the figures of one reading
+    /// of it, the stages and the rules alike.
+    func testAWorkflowEditedWhileReadingShowsWhole() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.twoArchivedTasks(project, running)
+        let path = project + "/.tracker/" + TrackerDesk.workflowFile
+        let standard = TrackerWorkflowStandard.text(.en)
+        let named = standard.replacingOccurrences(of: "## Build {id: build}", with: "## Making {id: build}")
+        XCTAssertNotEqual(named, standard, "the standard has a Build stage")
+        try named.write(toFile: path, atomically: true, encoding: .utf8)
+        let hold = Hold()
+        await running.daemon.setArchivedShow { root, revision, path in
+            if path.hasSuffix("/task.md"), hold.take() { hold.wait() }
+            return TrackerHistory.shown(root, revision: revision, path: path)
+        }
+        let daemon = running.daemon
+        async let held = daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        try await Self.untilBegun(hold)
+        // Back to the standard's names, with a rule under Build.
+        let ruled = standard.replacingOccurrences(
+            of: "## Trial {",
+            with: "### Owner's notes\n\n- Ask first. <!-- rule #1 2026-12-07 10:00, added 2026-12-07 10:00 -->\n\n## Trial {")
+        XCTAssertNotEqual(ruled, standard)
+        try ruled.write(toFile: path, atomically: true, encoding: .utf8)
+        let ruledChoice = await running.daemon.trackerWorkflow(project: project)
+        XCTAssertEqual(ruledChoice.origin, .project, "\(ruledChoice.files)")
+        if let build = ruledChoice.workflow.cycles[.task]?.stages.first(where: { $0.id == "build" }) {
+            XCTAssertEqual(TrackerWorkflowNotes.marks(in: ruled, stage: build).rules.map(\.text), ["Ask first."])
+        }
+        hold.letGo()
+        let answer = try await held
+        guard case let .array(stages)? = answer.payload["stages"],
+            case let .object(build)? = stages.first(where: {
+                if case let .object(fields) = $0 { fields["stage"] == .string("build") } else { false }
+            })
+        else { return XCTFail("no build: \(answer.payload)") }
+        // The rule and the name of one file.
+        if case let .array(rules)? = build["rules"], !rules.isEmpty {
+            XCTAssertEqual(build["name"], .string("Build"))
+        } else {
+            XCTAssertEqual(build["name"], .string("Making"))
+        }
+        await running.runtime.shutdown()
+    }
+
+    /// Codex review of task 102, finding 11: an archived task's steps are
+    /// read by the order its row keeps, not today's.
+    func testAnArchivedSampleReadsByItsRowsOrder() throws {
+        guard case let .success(workflow) = TrackerWorkflow.parse(TrackerWorkflowStandard.text(.en)),
+            let cycle = workflow.cycles[.task]
+        else { return XCTFail("the standard workflow does not parse") }
+        let old = ["requirements", "design", "plan", "build", "verify", "trial", "review", "acceptance"]
+        var row = Self.archiveRow(3, title: "Old")
+        row.cycle = old.map { TrackerArchiveStage(id: $0, name: $0, gate: false, optional: false) }
+        let entries = ["stage build by s", "stage verify by s", "stage trial by s"].enumerated().map {
+            TrackerEntry(at: "2026-12-05 10:0\($0.offset)", author: "note", text: $0.element)
+        }
+        let zone = TimeZone(identifier: "UTC")!
+
+        let sample = LiveHelperDaemon.archivedSample(row, entries: entries, cycle: cycle, zone: zone)
+
+        XCTAssertEqual(sample.journey.returns, [])
+        // Today's order has the trial before the check: a step back.
+        row.cycle = nil
+        let today = LiveHelperDaemon.archivedSample(row, entries: entries, cycle: cycle, zone: zone)
+        XCTAssertEqual(today.journey.returns.map(\.to), ["trial"])
+    }
+
+    /// Codex review of task 102, finding 6: a task's way hears the owner's
+    /// words said to it in its epic's feed, and not those its own feed says
+    /// to another task, as the desk does (`ownersWords`).
+    func testAStageFeedHearsTheEpicsWordsSaidToTheTask() {
+        let feed = TrackerFormat.parse("""
+            ---
+            title: a
+            addressed: 3=9
+            ---
+            Body.
+
+            ## 2026-12-05 09:55 · note
+            stage design by s
+
+            ## 2026-12-05 10:00 · note
+            ready for review by s
+
+            ## 2026-12-05 10:02 · owner
+            #104 принимаю
+
+            ## 2026-12-05 10:03 · owner
+            это не тебе
+
+            ## 2026-12-05 10:30 · note
+            stage plan by s
+
+            """)
+        let epic = TrackerFormat.parse("""
+            ---
+            title: Эпик
+            addressed: 1=2
+            ---
+            Body.
+
+            ## 2026-12-05 10:00 · owner
+            #3 потом
+
+            ## 2026-12-05 10:05 · owner
+            дизайн принимаю
+
+            """)
+
+        let entries = LiveHelperDaemon.stageFeed(of: 2, feed: feed, epic: epic, zone: .current)
+
+        XCTAssertEqual(entries.map { $0.text.trimmingCharacters(in: .newlines) }, [
+            "stage design by s", "ready for review by s", "дизайн принимаю", "stage plan by s",
+        ])
+        let journey = TrackerStageJourney.read(entries, cycle: nil, zone: TimeZone(identifier: "UTC")!)
+        XCTAssertEqual(journey.visits[0].waited, 5 * 60)
+        // Words from before `addressed` in its own feed were said to it.
+        let old = TrackerFormat.parse("---\ntitle: a\n---\nBody.\n\n## 2026-12-05 10:02 · owner\nда\n")
+        XCTAssertEqual(LiveHelperDaemon.stageFeed(of: 2, feed: old, epic: nil, zone: .current).map { $0.text.trimmingCharacters(in: .newlines) }, ["да"])
+        // The two feeds' times written in different zones go by the moment
+        // each names, not by how it reads (review of task 163).
+        let east = TrackerFormat.parse(
+            "---\ntitle: a\n---\nBody.\n\n## 2026-12-05 10:00 +00:00 · note\nA\n\n## 2026-12-05 10:30 +00:00 · note\nC\n")
+        let west = TrackerFormat.parse("---\ntitle: Эпик\n---\nBody.\n\n## 2026-12-05 13:20 +03:00 · owner\n#2 B\n")
+        XCTAssertEqual(
+            LiveHelperDaemon.stageFeed(of: 2, feed: east, epic: west, zone: .current).map {
+                $0.text.trimmingCharacters(in: .newlines)
+            },
+            ["A", "#2 B", "C"])
+    }
+
+    /// Task 164: of one minute, the epic's words come after a handing over
+    /// the owner answers and before the task's step they move it by.
+    func testAnEpicsWordsOfAMinuteGoBeforeTheStepTheyAskFor() {
+        let feed = TrackerFormat.parse("""
+            ---
+            title: a
+            ---
+            Body.
+
+            ## 2026-12-05 10:00 +05:00 · note
+            stage build by s
+
+            ## 2026-12-05 10:10 +05:00 · note
+            stage trial by s
+
+            ## 2026-12-05 10:20 +05:00 · session s
+            Готово.
+
+            ## 2026-12-05 10:20 +05:00 · note
+            ready for review by s
+
+            ## 2026-12-05 10:30 +05:00 · note
+            stage build by s
+
+            ## 2026-12-05 10:30 +05:00 · note
+            taken by s
+
+            """)
+        let epic = TrackerFormat.parse("""
+            ---
+            title: Эпик
+            ---
+            Body.
+
+            ## 2026-12-05 10:20 +05:00 · owner
+            #2 посмотрю
+
+            ## 2026-12-05 10:30 +05:00 · owner
+            #2 переделай
+
+            """)
+        let zone = TimeZone(identifier: "UTC")!
+        let entries = LiveHelperDaemon.stageFeed(of: 2, feed: feed, epic: epic, zone: zone)
+        XCTAssertEqual(entries.map { $0.text.trimmingCharacters(in: .newlines) }, [
+            "stage build by s", "stage trial by s", "Готово.", "ready for review by s", "#2 посмотрю",
+            "#2 переделай", "stage build by s", "taken by s",
+        ])
+        let cycle: TrackerCycle = {
+            guard case let .success(workflow) = TrackerWorkflow.parse(TrackerWorkflowStandard.text(.en)),
+                let cycle = workflow.cycles[.task]
+            else { fatalError("the standard workflow does not parse") }
+            return cycle
+        }()
+        let journey = TrackerStageJourney.read(entries, cycle: cycle, zone: zone)
+        XCTAssertEqual(journey.returns.map(\.words), [["#2 посмотрю", "#2 переделай"]])
+        XCTAssertEqual(journey.visits[1].waits.first?.end, .word)
+    }
+
+    /// Task 164: a time with its seconds orders the two feeds within a
+    /// minute by them.
+    func testAnEpicsWordsGoByTheirSeconds() {
+        let feed = TrackerFormat.parse(
+            "---\ntitle: a\n---\nBody.\n\n## 2026-12-05 10:20:10 +05:00 · note\nA\n\n## 2026-12-05 10:20:40 +05:00 · note\nC\n")
+        let epic = TrackerFormat.parse(
+            "---\ntitle: Эпик\n---\nBody.\n\n## 2026-12-05 08:20:30 +03:00 · owner\n#2 B\n")
+        XCTAssertEqual(
+            LiveHelperDaemon.stageFeed(of: 2, feed: feed, epic: epic, zone: .current).map {
+                $0.text.trimmingCharacters(in: .newlines)
+            },
+            ["A", "#2 B", "C"])
+    }
+
+    private static let standardTaskCycle: TrackerCycle = {
+        guard case let .success(workflow) = TrackerWorkflow.parse(TrackerWorkflowStandard.text(.en)),
+            let cycle = workflow.cycles[.task]
+        else { fatalError("the standard workflow does not parse") }
+        return cycle
+    }()
+
+    /// Review of task 164, finding 1: a task not waiting that enters a
+    /// stage and hands it over in one minute is answered by the epic's
+    /// words of that minute after its handing over, not before the stage.
+    func testAnEpicsWordsOfAMinuteAnswerAHandingOverOfIt() {
+        let feed = TrackerFormat.parse("""
+            ---
+            title: a
+            ---
+            Body.
+
+            ## 2026-12-05 10:00 +00:00 · note
+            stage build by s
+
+            ## 2026-12-05 10:20 +00:00 · note
+            stage trial by s
+
+            ## 2026-12-05 10:20 +00:00 · note
+            ready for review by s
+
+            ## 2026-12-05 10:40:07 +00:00 · note
+            stage build by s
+
+            """)
+        let epic = TrackerFormat.parse(
+            "---\ntitle: Эпик\n---\nBody.\n\n## 2026-12-05 10:20 +00:00 · owner\n#2 переделай\n")
+        let zone = TimeZone(identifier: "UTC")!
+        let entries = LiveHelperDaemon.stageFeed(of: 2, feed: feed, epic: epic, zone: zone)
+        XCTAssertEqual(entries.map { $0.text.trimmingCharacters(in: .newlines) }, [
+            "stage build by s", "stage trial by s", "ready for review by s", "#2 переделай", "stage build by s",
+        ])
+        let journey = TrackerStageJourney.read(entries, cycle: Self.standardTaskCycle, zone: zone)
+        XCTAssertEqual(journey.returns.map(\.words), [["#2 переделай"]])
+        XCTAssertEqual(journey.visits[1].waits.first?.end, .word)
+    }
+
+    /// Review of task 164, finding 4 and its mutations: a task waiting for
+    /// the owner hears the epic's words of a minute before its step of it,
+    /// a withdrawal or a return by the owner as much as a stage entered.
+    func testAnEpicsWordsOfAMinuteComeBeforeAWithdrawalOrAReturn() {
+        for step in ["review withdrawn by s", "returned to stage build by owner"] {
+            let feed = TrackerFormat.parse("""
+                ---
+                title: a
+                ---
+                Body.
+
+                ## 2026-12-05 10:00 +00:00 · note
+                stage build by s
+
+                ## 2026-12-05 10:10 +00:00 · note
+                stage trial by s
+
+                ## 2026-12-05 10:15 +00:00 · note
+                ready for review by s
+
+                ## 2026-12-05 10:20 +00:00 · note
+                \(step)
+
+                ## 2026-12-05 10:20 +00:00 · note
+                stage build by s
+
+                """)
+            let epic = TrackerFormat.parse(
+                "---\ntitle: Эпик\n---\nBody.\n\n## 2026-12-05 10:20 +00:00 · owner\n#2 переделай\n")
+            let zone = TimeZone(identifier: "UTC")!
+            let entries = LiveHelperDaemon.stageFeed(of: 2, feed: feed, epic: epic, zone: zone)
+            XCTAssertEqual(entries.map { $0.text.trimmingCharacters(in: .newlines) }, [
+                "stage build by s", "stage trial by s", "ready for review by s", "#2 переделай", step,
+                "stage build by s",
+            ], step)
+            let journey = TrackerStageJourney.read(entries, cycle: Self.standardTaskCycle, zone: zone)
+            XCTAssertEqual(journey.returns.map(\.words), [["#2 переделай"]], step)
+            XCTAssertEqual(journey.visits[1].waits.first?.end, .word, step)
+        }
+    }
+
+    /// A row whose commit the history no longer has answers that its
+    /// snapshot is lost, with the row.
+    func testArchivedTaskWithLostCommit() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        _ = try await running.daemon.handle(try Self.change(project, ["kind": .string("create")]), context: Self.windowCaller)
+        try Self.writeArchive(project, [Self.archiveRow(7, title: "Gone")])
+
+        let answer = try await running.daemon.handle(try Self.archivedTask(project, 7), context: Self.windowCaller)
+
+        XCTAssertEqual(answer.type, "tracker_task")
+        XCTAssertEqual(answer.payload["archived"], .bool(true))
+        XCTAssertEqual(answer.payload["lost"], .bool(true))
+        XCTAssertNil(answer.payload["folder"])
+        XCTAssertEqual(answer.payload["row"], try Self.fileLine(project, number: 7).map(JSONValue.object))
+        await running.runtime.shutdown()
+    }
+
+    /// A change that adds says the number it gave out; one that archives
+    /// says which numbers went.
+    func testAddTaskAnswersMade() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        func change(_ fields: [String: JSONValue]) async throws -> HelperRouteResponse {
+            try await running.daemon.handle(try Self.change(project, fields), context: Self.windowCaller)
+        }
+        let created = try await change(["kind": .string("create")])
+        XCTAssertNil(created.payload["made"])
+        let task = try await change(["kind": .string("add_task"), "title": .string("First")])
+        XCTAssertEqual(task.payload["made"], .number(1))
+        let epic = try await change(["kind": .string("add_epic"), "title": .string("Payments")])
+        XCTAssertEqual(epic.payload["made"], .number(2))
+        let inEpic = try await change(["kind": .string("add_task"), "title": .string("Refunds"), "epic": .number(2)])
+        XCTAssertEqual(inEpic.payload["made"], .number(3))
+        XCTAssertNil(inEpic.payload["archived"])
+
+        let edited = try await change(["kind": .string("edit"), "number": .number(1), "title": .string("One")])
+        XCTAssertNil(edited.payload["made"])
+        XCTAssertNil(edited.payload["archived"])
+        let review = try await change([
+            "kind": .string("set_status"), "number": .number(3), "status": .string("review"),
+        ])
+        XCTAssertNil(review.payload["archived"])
+        // The epic takes its task on review with it.
+        let closed = try await change(["kind": .string("set_status"), "number": .number(2), "status": .string("done")])
+        XCTAssertEqual(closed.payload["archived"], .array([.number(2), .number(3)]))
+        XCTAssertNil(closed.payload["made"])
+        await running.runtime.shutdown()
+    }
+
+    /// «New release…» says the number the release got, as an added task
+    /// does: the window moves the task into it next.
+    func testNewReleaseAnswersMade() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        func change(_ fields: [String: JSONValue]) async throws -> HelperRouteResponse {
+            try await running.daemon.handle(try Self.change(project, fields), context: Self.windowCaller)
+        }
+        _ = try await change(["kind": .string("create")])
+        _ = try await change(["kind": .string("add_task"), "title": .string("First")])
+
+        let made = try await change(["kind": .string("new_release"), "title": .string("Hotfix 0.5.1")])
+
+        XCTAssertEqual(made.payload["made"], .number(2))
+        let moved = try await change([
+            "kind": .string("move_to_release"), "number": .number(1), "release": .number(2),
+        ])
+        XCTAssertNil(moved.payload["made"])
+        await running.runtime.shutdown()
+    }
+
+    func testAddEpicTakesABody() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        _ = try await running.daemon.handle(try Self.change(project, ["kind": .string("create")]), context: Self.windowCaller)
+
+        let added = try await running.daemon.handle(
+            try Self.change(project, [
+                "kind": .string("add_epic"), "title": .string("Payments"), "body": .string("Cards and refunds."),
+            ]),
+            context: Self.windowCaller)
+        XCTAssertEqual(added.payload["made"], .number(1))
+        let read = try await running.daemon.handle(
+            try HelperRouteRequest.decode(
+                kind: .trackerTask, payload: ["project": .string(project), "number": .number(1)]),
+            context: Self.windowCaller)
+        XCTAssertEqual(read.payload["body"]?.text?.trimmingCharacters(in: .newlines), "Cards and refunds.")
+
+        guard case let .trackerChange(_, change, _, _) = try Self.change(project, [
+            "kind": .string("add_epic"), "title": .string("Cards"), "body": .null,
+        ]) else { return XCTFail("not a change") }
+        XCTAssertEqual(change, .addEpic(title: "Cards", body: nil, after: nil))
+        XCTAssertThrowsError(try Self.change(project, [
+            "kind": .string("add_epic"), "title": .string("Cards"), "body": .number(1),
+        ]))
+        await running.runtime.shutdown()
+    }
+
+    /// The owner closes a task a live session holds: the task leaves the
+    /// list for the archive, and the session still hears of it by its title.
+    func testOwnerClosingNotesTheHolder() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try Self.withoutReleases(project)
+        await running.daemon.runSamplingCycle()
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller)
+
+        let closed = try await running.daemon.handle(
+            try Self.change(project, [
+                "kind": .string("set_status"), "number": .number(1), "status": .string("done"),
+                "delivered": .bool(false),
+            ]),
+            context: Self.windowCaller)
+
+        XCTAssertEqual(try Self.items(closed).count, 0)
+        XCTAssertEqual(closed.payload["archived"], .array([.number(1)]))
+        let note = await Self.notice(running)
+        // Closing is an event of the stages: told once, with the clean-up.
+        XCTAssertTrue(note?.hasPrefix(
+            "[event 1-1] Saqlume: the owner closed task 1 \"Fix the login\".") ?? false, note ?? "")
+        XCTAssertTrue(note?.contains("Clean up after yourself") ?? false, note ?? "")
+        await running.runtime.shutdown()
+    }
+
+    /// The window's two archive routes read their fixture lines, the shapes
+    /// the window sends.
+    func testArchiveRoutesReadTheirFixtureLines() throws {
+        var pages: [TrackerArchivePage] = []
+        for line in try Self.fixtureLines("tracker_archive") {
+            let request = try ProtocolCodec.decodeRequest(Data(line.utf8))
+            guard case let .trackerArchive(project, page) =
+                try HelperRouteRequest.decode(kind: .trackerArchive, payload: request.payload)
+            else { return XCTFail("not an archive page: \(line)") }
+            XCTAssertEqual(project, "/Users/owner/dev/app")
+            pages.append(page)
+        }
+        let version = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+        XCTAssertEqual(pages, [
+            TrackerArchivePage(),
+            TrackerArchivePage(version: version, cursor: 500, query: "login"),
+            TrackerArchivePage(version: version, number: 12),
+        ])
+        let lines = try Self.fixtureLines("tracker_archived_task")
+        XCTAssertEqual(lines.count, 1)
+        let request = try ProtocolCodec.decodeRequest(Data(lines[0].utf8))
+        XCTAssertEqual(
+            try HelperRouteRequest.decode(kind: .trackerArchivedTask, payload: request.payload),
+            .trackerArchivedTask(project: "/Users/owner/dev/app", number: 12))
+    }
+
+    private static func archive(
+        _ project: String, _ fields: [String: JSONValue] = [:]
+    ) throws -> HelperRouteRequest {
+        try HelperRouteRequest.decode(
+            kind: .trackerArchive, payload: fields.merging(["project": .string(project)]) { $1 })
+    }
+
+    private static func archivedTask(_ project: String, _ number: Int) throws -> HelperRouteRequest {
+        try HelperRouteRequest.decode(
+            kind: .trackerArchivedTask, payload: ["project": .string(project), "number": .number(Double(number))])
+    }
+
+    private static func archiveRow(_ number: Int, title: String, closed: String? = nil) -> TrackerArchiveRow {
+        TrackerArchiveRow(
+            number: number, kind: .task, status: .done, title: title, epic: nil, path: "\(number)-task",
+            created: nil, closed: closed, commit: String(repeating: "0123456789", count: 4))
+    }
+
+    /// Puts `rows` into the index file as the helper writes it; the desk
+    /// reads it at the next question.
+    private static func writeArchive(_ project: String, _ rows: [TrackerArchiveRow]) throws {
+        try TrackerArchive(rows: rows).rendered().write(
+            to: URL(fileURLWithPath: project + "/.tracker/" + TrackerArchive.fileName))
+    }
+
+    /// The row `number` as the index file holds it, read as JSON.
+    private static func fileLine(_ project: String, number: Int) throws -> [String: JSONValue]? {
+        let text = try String(contentsOfFile: project + "/.tracker/" + TrackerArchive.fileName, encoding: .utf8)
+        for line in text.split(separator: "\n") {
+            let value = try JSONDecoder().decode(JSONValue.self, from: Data(line.utf8))
+            if case let .object(fields) = value, fields["number"] == .number(Double(number)) { return fields }
+        }
+        return nil
+    }
+
+    private static func archiveRows(_ answer: HelperRouteResponse) -> [[String: JSONValue]] {
+        guard case let .array(rows)? = answer.payload["rows"] else { return [] }
+        return rows.compactMap { row in
+            guard case let .object(fields) = row else { return nil }
+            return fields
+        }
+    }
+
+    // MARK: - Sessions and the archive
+
+    /// A session finds closed items in the archive by title or number:
+    /// the index's rows, newest first, with where the notes are.
+    func testDescribeArchiveSearch() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        for title in ["Fix the logout", "Payments page"] {
+            try await Self.owner(project, running, ["kind": .string("add_task"), "title": .string(title)])
+        }
+        for (number, status) in [(1, "done"), (2, "dropped")] {
+            try await Self.owner(project, running, [
+                "kind": .string("set_status"), "number": .number(Double(number)), "status": .string(status),
+            ])
+        }
+        await running.daemon.runSamplingCycle()
+
+        let all = try await running.daemon.handle(
+            try Self.describe(["archive": .string("")]), context: Self.sessionCaller)
+
+        XCTAssertEqual(all.type, "tracker_archive_search")
+        XCTAssertEqual(Set(all.payload.keys), ["rows", "notes"])
+        XCTAssertEqual(all.payload["notes"], .string(project + "/.tracker/notes.md"))
+        // Closed in the same second: the higher number first.
+        XCTAssertEqual(Self.archiveRows(all).map { $0["number"] }, [.number(2), .number(1)])
+        XCTAssertEqual(Self.archiveRows(all).last, try Self.fileLine(project, number: 1))
+        for (query, numbers) in [("LOGOUT", [2]), ("#1", [1]), ("1", [1]), ("payments", []), ("3", [])] {
+            let found = try await running.daemon.handle(
+                try Self.describe(["archive": .string(query)]), context: Self.sessionCaller)
+            XCTAssertEqual(
+                Self.archiveRows(found).map { $0["number"] }, numbers.map { .number(Double($0)) }, query)
+        }
+        await running.runtime.shutdown()
+    }
+
+    /// At most 50 rows, the newest.
+    func testDescribeArchiveSearchKeepsTheNewest50() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        _ = try await running.daemon.handle(try Self.change(project, ["kind": .string("create")]), context: Self.windowCaller)
+        try Self.writeArchive(project, (1...60).map { number in
+            // Number 1 closed last of all; the rest undated.
+            Self.archiveRow(number, title: "Task \(number)", closed: number == 1 ? "2026-11-30T10:00:00+00:00" : nil)
+        })
+        await running.daemon.runSamplingCycle()
+
+        let found = try await running.daemon.handle(
+            try Self.describe(["archive": .string("task")]), context: Self.sessionCaller)
+
+        XCTAssertEqual(
+            Self.archiveRows(found).map { $0["number"] },
+            ([1] + (12...60).reversed()).map { .number(Double($0)) })
+        await running.runtime.shutdown()
+    }
+
+    /// An archived task or epic reads from its snapshot, marked archived,
+    /// with no reading marks: nobody answers there, and the archive is not
+    /// written.
+    func testDescribeArchivedTaskHasNoMarks() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try Self.withoutReleases(project)
+        try await Self.owner(
+            project, running,
+            ["kind": .string("comment"), "number": .number(1), "text": .string("Seen on iOS.")], delivered: nil)
+        try await Self.owner(
+            project, running, ["kind": .string("set_status"), "number": .number(1), "status": .string("done")])
+        try await Self.owner(
+            project, running, ["kind": .string("add_epic"), "title": .string("Payments")], delivered: nil)
+        try await Self.owner(
+            project, running, ["kind": .string("add_task"), "title": .string("Refunds"), "epic": .number(2)])
+        for number in [3, 2] {
+            try await Self.owner(project, running, [
+                "kind": .string("set_status"), "number": .number(Double(number)), "status": .string("done"),
+            ])
+        }
+        await running.daemon.runSamplingCycle()
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let archive = await desk.index().archive
+
+        let task = try await running.daemon.handle(try Self.describe(["task": .number(1)]), context: Self.sessionCaller)
+
+        XCTAssertEqual(task.type, "tracker_task")
+        XCTAssertEqual(task.payload["archived"], .bool(true))
+        XCTAssertNil(task.payload["read"])
+        XCTAssertEqual(task.payload["notes"], .string(project + "/.tracker/notes.md"))
+        guard case let .array(entries)? = task.payload["entries"] else { return XCTFail("no entries") }
+        let texts = entries.compactMap { entry -> String? in
+            guard case let .object(fields) = entry else { return nil }
+            XCTAssertNil(fields["new"])
+            XCTAssertNil(fields["edited"])
+            return fields["text"]?.text
+        }
+        XCTAssertTrue(texts.contains { $0.contains("Seen on iOS.") }, "\(texts)")
+        guard case let .object(item)? = task.payload["item"] else { return XCTFail("no item") }
+        XCTAssertEqual(item["title"], .string("Fix the login"))
+        XCTAssertEqual(item["status"], .string("done"))
+        // Reading it wrote nothing: the index and the history are as they were.
+        let after = await desk.index().archive
+        XCTAssertEqual(after, archive)
+
+        let epic = try await running.daemon.handle(try Self.describe(["epic": .number(2)]), context: Self.sessionCaller)
+        XCTAssertEqual(epic.type, "tracker_epic")
+        XCTAssertEqual(epic.payload["archived"], .bool(true))
+        XCTAssertNil(epic.payload["read"])
+        XCTAssertEqual(epic.payload["tasks"], .array([.object(try XCTUnwrap(Self.fileLine(project, number: 3)))]))
+
+        // An archived epic is not a task, nor an archived task an epic.
+        for (arguments, code) in [
+            (["task": JSONValue.number(2)], "tracker_no_such_item"),
+            (["epic": .number(1)], "tracker_not_an_epic"),
+        ] {
+            let failed = await Self.failureCode {
+                try await running.daemon.handle(try Self.describe(arguments), context: Self.sessionCaller)
+            }
+            XCTAssertEqual(failed, code, "\(arguments)")
+        }
+        await running.runtime.shutdown()
+    }
+
+    /// Two of task, epic and archive are refused before any desk sees them.
+    func testDescribeRejectsTwoTargets() throws {
+        for payload: [String: JSONValue] in [
+            ["task": .number(1), "archive": .string("login")],
+            ["epic": .number(1), "archive": .string("login")],
+            ["epic": .number(1), "task": .number(2)],
+            ["epic": .number(1), "task": .number(2), "archive": .string("")],
+            ["archive": .number(1)],
+            ["archive": .string("a\u{0}b")],
+            ["archive": .string(String(repeating: "a", count: 1_025))],
+            ["release": .number(5), "epic": .number(1)],
+            ["release": .number(5), "archive": .string("")],
+            ["release": .number(0)],
+        ] {
+            XCTAssertThrowsError(try Self.describe(payload), "\(payload)") { error in
+                XCTAssertEqual(error as? HelperRouteValidationError, .invalidPayload, "\(payload)")
+            }
+        }
+        XCTAssertEqual(
+            try Self.describe(["archive": .string("login")]), .describeTracker(epic: nil, task: nil, archive: "login"))
+        let read = try Self.fixtureLines("describe_tracker").map { line in
+            try HelperRouteRequest.decode(
+                kind: .describeTracker, payload: try ProtocolCodec.decodeRequest(Data(line.utf8)).payload)
+        }
+        XCTAssertEqual(read, [
+            .describeTracker(epic: nil, task: nil, archive: nil),
+            .describeTracker(epic: 3, task: nil, archive: nil),
+            .describeTracker(epic: nil, task: 14, archive: nil),
+            .describeTracker(epic: nil, task: nil, archive: "login"),
+            .describeTracker(epic: nil, task: nil, archive: nil, release: 5),
+            .describeTracker(epic: nil, task: nil, archive: nil, deferred: "parser"),
+        ])
+    }
+
+    /// Only the owner brings an item back from the archive: a session's
+    /// write to one is refused as archived, and a number nobody has as
+    /// before.
+    func testWritesToArchivedAreRefused() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try Self.withoutReleases(project)
+        try await Self.owner(
+            project, running, ["kind": .string("add_epic"), "title": .string("Payments")], delivered: nil)
+        for number in [1, 2] {
+            try await Self.owner(project, running, [
+                "kind": .string("set_status"), "number": .number(Double(number)), "status": .string("done"),
+            ])
+        }
+        await running.daemon.runSamplingCycle()
+
+        func writes(task: Int, epic: Int) throws -> [HelperRouteRequest] {
+            [
+                try Self.agent(.postTask, ["task": .number(Double(task)), "text": .string("Done.")]),
+                try Self.agent(.postTask, ["epic": .number(Double(epic)), "text": .string("Done.")]),
+                try Self.agent(.takeTask, ["task": .number(Double(task))]),
+                try Self.agent(.takeTask, ["epic": .number(Double(epic))]),
+                try Self.agent(.setTask, ["task": .number(Double(task)), "status": .string("review")]),
+                try Self.agent(.setTask, ["epic": .number(Double(epic)), "status": .string("open")]),
+                try Self.agent(.setStage, ["task": .number(Double(task)), "stage": .string("build")]),
+                try Self.agent(.setStage, ["epic": .number(Double(epic)), "stage": .string("work")]),
+                try Self.agent(.putFile, [
+                    "task": .number(Double(task)), "name": .string("a.txt"), "text": .string("a"),
+                ]),
+                try Self.agent(.addTask, ["epic": .number(Double(epic)), "title": .string("Receipts")]),
+            ]
+        }
+        for request in try writes(task: 1, epic: 2) {
+            do {
+                _ = try await running.daemon.handle(request, context: Self.sessionCaller)
+                XCTFail("went through: \(request)")
+            } catch let failure as any HelperRouteFailure {
+                XCTAssertEqual(failure.routeFailureCode, "tracker_archived", "\(request)")
+                XCTAssertTrue(failure.routeFailureMessage.contains("archive"), failure.routeFailureMessage)
+            }
+        }
+        for request in try writes(task: 9, epic: 8) {
+            let failed = await Self.failureCode {
+                try await running.daemon.handle(request, context: Self.sessionCaller)
+            }
+            XCTAssertEqual(failed, "tracker_no_such_item", "\(request)")
+        }
+        // Nothing came back, and nothing new was made.
+        let listed = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+        XCTAssertEqual(try Self.items(listed).count, 0)
+        await running.runtime.shutdown()
+    }
+
+    /// A lead on its own closes its epic's last task: the close went
+    /// through, so the answer is a success that says the task is archived,
+    /// not that there is no such task.
+    /// The lead closing its task on the owner's word after the review hears
+    /// that the task went into the archive.
+    func testALeadClosingOnTheOwnersWordGetsArchivedAnswer() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        try await Self.unmark(2, project, running)
+        for target in [["epic": JSONValue.number(1)], ["task": .number(2)]] {
+            _ = try await running.daemon.handle(try Self.agent(.takeTask, target), context: Self.sessionCaller)
+        }
+        _ = try await running.daemon.handle(
+            try Self.agent(.setTask, ["task": .number(2), "status": .string("review")]), context: Self.sessionCaller)
+        try await Self.owner(
+            project, running,
+            ["kind": .string("comment"), "number": .number(2), "text": .string("Принято.")], delivered: true)
+        let before = await desk.index()
+        let folder = try XCTUnwrap(before.item(2)?.folder)
+
+        let closed = try await running.daemon.handle(
+            try Self.agent(.setTask, ["task": .number(2), "status": .string("done"), "quote": .string("Принято.")]),
+            context: Self.sessionCaller)
+
+        XCTAssertEqual(closed.type, "tracker_task_status")
+        XCTAssertEqual(closed.payload["number"], .number(2))
+        XCTAssertEqual(closed.payload["status"], .string("done"))
+        XCTAssertEqual(closed.payload["archived"], .bool(true))
+        // The folder went into the archive: the answer names none.
+        XCTAssertNil(closed.payload["folder"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.tracker/" + folder))
+        let index = await desk.index()
+        XCTAssertNil(index.item(2))
+        XCTAssertEqual(index.archive?.row(2)?.status, .done)
+        // A write that archives nothing says nothing of it.
+        let review = try await running.daemon.handle(
+            try Self.agent(.setTask, ["epic": .number(1), "status": .string("open")]), context: Self.sessionCaller)
+        XCTAssertNil(review.payload["archived"])
+        XCTAssertNotNil(review.payload["folder"])
+        await running.runtime.shutdown()
+    }
+
+    /// The list a session reads has only what is open: closed items are in
+    /// the archive.
+    func testOverviewListsOnlyOpen() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        _ = try await Self.epicWithATask(project, running)
+        try Self.withoutReleases(project)
+        try await Self.owner(project, running, ["kind": .string("add_task"), "title": .string("Loose")])
+        try await Self.owner(
+            project, running, ["kind": .string("add_epic"), "title": .string("Done epic")], delivered: nil)
+        for (number, status) in [(2, "dropped"), (3, "done"), (4, "done")] {
+            try await Self.owner(project, running, [
+                "kind": .string("set_status"), "number": .number(Double(number)), "status": .string(status),
+            ])
+        }
+        await running.daemon.runSamplingCycle()
+
+        let overview = try await running.daemon.handle(try Self.describe([:]), context: Self.sessionCaller)
+
+        XCTAssertEqual(overview.type, "tracker_overview")
+        XCTAssertEqual(try Self.items(overview).map { $0["number"] }, [.number(1)])
+        XCTAssertEqual(try Self.items(overview).first?["closed"], .null)
+        await running.runtime.shutdown()
+    }
+
+    // MARK: - Another project (task 93)
+
+    /// A task given another project's path goes into that project's
+    /// tracker, deferred whatever the session says, its feed naming the
+    /// session and the project it came from; the session's own tracker
+    /// gets nothing.
+    func testAddTaskIntoAnotherProjectLandsDeferred() async throws {
+        let own = try Self.projectPath()
+        defer { Self.removeProject(own) }
+        let other = try Self.projectPath()
+        defer { Self.removeProject(other) }
+        try FileManager.default.createDirectory(atPath: other + "/lib", withIntermediateDirectories: true)
+        let (fixture, running) = try await Self.start(agentCwd: own)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(own, running)
+        _ = try await running.daemon.handle(try Self.change(other, ["kind": .string("create")]), context: Self.windowCaller)
+        _ = try await running.daemon.handle(
+            try Self.change(other, ["kind": .string("add_epic"), "title": .string("Payments")]),
+            context: Self.windowCaller
+        )
+        await running.daemon.runSamplingCycle()
+        let ownBefore = try FileManager.default.contentsOfDirectory(atPath: own + "/.tracker").sorted()
+        try await Self.ownerAsked(running, "заведи им задачи")
+
+        let answer = try await running.daemon.handle(
+            try Self.agent(.addTask, [
+                "project": .string(other + "/lib"), "title": .string("Saqlume loses the tab"),
+                "text": .string("Seen from another project."), "type": .string("bug"), "deferred": .bool(false),
+                "quote": .string("заведи им задачи"),
+            ]),
+            context: Self.sessionCaller
+        )
+
+        XCTAssertEqual(answer.type, "tracker_added")
+        XCTAssertEqual(answer.payload["number"], .number(2))
+        XCTAssertEqual(answer.payload["project"], .string(other))
+        XCTAssertEqual(answer.payload["deferred"], .bool(true))
+        let folder = try XCTUnwrap(answer.payload["folder"]?.text)
+        XCTAssertTrue(folder.hasPrefix(other + "/.tracker/2-"), folder)
+        let doc = TrackerFormat.parse(try String(contentsOfFile: folder + "/task.md", encoding: .utf8))
+        XCTAssertEqual(doc.status, .deferred)
+        XCTAssertEqual(doc.taskType, .bug)
+        XCTAssertEqual(doc.value("added_by"), "claude \(Self.claudeSession)")
+        XCTAssertEqual(doc.entries.first?.author, "note")
+        XCTAssertEqual(
+            doc.entries.first?.text.trimmingCharacters(in: .newlines),
+            "added from \(own) by tracker on the owner's word: заведи им задачи")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: own + "/.tracker").sorted(), ownBefore)
+
+        // Into an epic of that project, by the project's own folder.
+        let inEpic = try await running.daemon.handle(
+            try Self.agent(.addTask, [
+                "project": .string(other), "epic": .number(1), "title": .string("Receipts"),
+                "quote": .string("заведи им задачи"),
+            ]),
+            context: Self.sessionCaller
+        )
+        let epicFolder = try XCTUnwrap(inEpic.payload["folder"]?.text)
+        XCTAssertTrue(epicFolder.hasPrefix(other + "/.tracker/1-payments/3-"), epicFolder)
+        let missingEpic = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.agent(.addTask, ["project": .string(other), "epic": .number(9), "title": .string("X")]),
+                context: Self.sessionCaller
+            )
+        }
+        XCTAssertEqual(missingEpic, "tracker_no_such_item")
+        await running.runtime.shutdown()
+    }
+
+    /// A path into the session's own project, its worktree too, is the
+    /// ordinary `add_task`: the session's `deferred` stands, and the feed
+    /// starts as it always did.
+    func testAddTaskByTheOwnProjectsPathIsOrdinary() async throws {
+        let own = try Self.projectPath()
+        defer { Self.removeProject(own) }
+        let worktree = try Self.worktree(in: own)
+        let (fixture, running) = try await Self.start(agentCwd: worktree)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(own, running)
+        await running.daemon.runSamplingCycle()
+
+        for path in [own, worktree] {
+            let answer = try await running.daemon.handle(
+                try Self.agent(.addTask, ["project": .string(path), "title": .string("Fix the logout")]),
+                context: Self.sessionCaller
+            )
+            XCTAssertEqual(answer.payload["project"], .string(own), path)
+            XCTAssertEqual(answer.payload["deferred"], .bool(false), path)
+            let folder = try XCTUnwrap(answer.payload["folder"]?.text)
+            XCTAssertTrue(folder.hasPrefix(own + "/.tracker/"), folder)
+            let doc = TrackerFormat.parse(try String(contentsOfFile: folder + "/task.md", encoding: .utf8))
+            XCTAssertEqual(doc.status, .open, path)
+            XCTAssertNil(doc.value("added_by"), path)
+            XCTAssertEqual(doc.entries.first?.text.trimmingCharacters(in: .newlines), "added by tracker", path)
+        }
+        await running.runtime.shutdown()
+    }
+
+    /// A path that names no project, and a project without a tracker, are
+    /// refused, and no tracker is started there.
+    func testAddTaskIntoAnotherProjectRefusesWhatIsNoTracker() async throws {
+        let own = try Self.projectPath()
+        defer { Self.removeProject(own) }
+        let other = try Self.projectPath()
+        defer { Self.removeProject(other) }
+        try "x\n".write(toFile: other + "/README", atomically: true, encoding: .utf8)
+        let (fixture, running) = try await Self.start(agentCwd: own)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(own, running)
+        await running.daemon.runSamplingCycle()
+
+        for (path, code) in [
+            ("app", "tracker_not_a_project"),
+            (other + "/README", "tracker_not_a_project"),
+            (other + "/missing", "tracker_not_a_project"),
+            (FileManager.default.homeDirectoryForCurrentUser.path, "tracker_not_a_project"),
+            ("/", "tracker_not_a_project"),
+            (other, "tracker_missing"),
+        ] {
+            for request in [
+                try Self.agent(.addTask, ["project": .string(path), "title": .string("X")]),
+                try Self.agent(.putFile, [
+                    "project": .string(path), "task": .number(1), "name": .string("a.txt"), "text": .string("a"),
+                ]),
+            ] {
+                let failed = await Self.failureCode {
+                    try await running.daemon.handle(request, context: Self.sessionCaller)
+                }
+                XCTAssertEqual(failed, code, "\(request)")
+            }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: other + "/.tracker"))
+        await running.runtime.shutdown()
+    }
+
+    /// A session puts a file into a task it added to another project, from
+    /// its own project or as text; into another task, an epic, or from that
+    /// project's folder, it does not. Another session does not either.
+    func testPutFileIntoAnotherProjectOnlyIntoItsOwnTask() async throws {
+        let own = try Self.projectPath()
+        defer { Self.removeProject(own) }
+        let other = try Self.projectPath()
+        defer { Self.removeProject(other) }
+        let (fixture, running) = try await Self.start(agentCwd: own, second: true)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(other, running)
+        _ = try await running.daemon.handle(
+            try Self.change(other, ["kind": .string("add_epic"), "title": .string("Payments")]),
+            context: Self.windowCaller
+        )
+        await running.daemon.runSamplingCycle()
+        try await Self.ownerAsked(running, "заведи им задачу")
+        let added = try await running.daemon.handle(
+            try Self.agent(.addTask, [
+                "project": .string(other), "title": .string("Saqlume loses the tab"),
+                "quote": .string("заведи им задачу"),
+            ]),
+            context: Self.sessionCaller
+        )
+        XCTAssertEqual(added.payload["number"], .number(3))
+        let task = try XCTUnwrap(added.payload["folder"]?.text)
+        let report = own + "/report.txt"
+        try "the report\n".write(toFile: report, atomically: true, encoding: .utf8)
+        let theirs = other + "/theirs.txt"
+        try "theirs\n".write(toFile: theirs, atomically: true, encoding: .utf8)
+
+        let copied = try await running.daemon.handle(
+            try Self.agent(.putFile, [
+                "project": .string(other), "task": .number(3), "name": .string("report.txt"), "path": .string(report),
+            ]),
+            context: Self.sessionCaller
+        )
+        XCTAssertEqual(copied.type, "tracker_file_put")
+        XCTAssertEqual(copied.payload["path"], .string(task + "/report.txt"))
+        XCTAssertEqual(try String(contentsOfFile: task + "/report.txt", encoding: .utf8), "the report\n")
+        let written = try await running.daemon.handle(
+            try Self.agent(.putFile, [
+                "project": .string(other), "task": .number(3), "name": .string("log.txt"), "text": .string("a log\n"),
+            ]),
+            context: Self.sessionCaller
+        )
+        XCTAssertEqual(written.payload["path"], .string(task + "/log.txt"))
+        let doc = TrackerFormat.parse(try String(contentsOfFile: task + "/task.md", encoding: .utf8))
+        XCTAssertEqual(doc.entries.last?.text.trimmingCharacters(in: .newlines), "file log.txt by tracker")
+
+        let tracker = other + "/.tracker"
+        let items = try FileManager.default.subpathsOfDirectory(atPath: tracker).filter { !$0.hasPrefix(".git") }
+        let before = try FileManager.default.contentsOfDirectory(atPath: task).sorted()
+        // Another task, the epic asked for as either kind, a number that is
+        // nothing: one refusal for all, which tells nothing of that tracker.
+        for (payload, caller, code) in [
+            (["task": .number(3), "path": .string(theirs)], Self.sessionCaller, "tracker_file_outside"),
+            (["task": .number(1), "text": .string("x")], Self.sessionCaller, "tracker_not_yours"),
+            (["epic": .number(2), "text": .string("x")], Self.sessionCaller, "tracker_not_yours"),
+            (["task": .number(2), "text": .string("x")], Self.sessionCaller, "tracker_not_yours"),
+            (["task": .number(9), "text": .string("x")], Self.sessionCaller, "tracker_not_yours"),
+            (["task": .number(3), "text": .string("x")], Self.secondCaller, "tracker_not_yours"),
+        ] as [([String: JSONValue], RequestContext, String)] {
+            let failed = await Self.failureCode {
+                try await running.daemon.handle(
+                    try Self.agent(
+                        .putFile,
+                        payload.merging(["project": .string(other), "name": .string("x.txt")]) { $1 }),
+                    context: caller
+                )
+            }
+            XCTAssertEqual(failed, code, "\(payload)")
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: task).sorted(), before)
+        XCTAssertEqual(
+            try FileManager.default.subpathsOfDirectory(atPath: tracker).filter { !$0.hasPrefix(".git") }, items)
+        await running.runtime.shutdown()
+    }
+
+    /// `put_file` by the session's own project's path is the ordinary one:
+    /// into any task of its tracker, whoever added it.
+    func testPutFileByTheOwnProjectsPathIsOrdinary() async throws {
+        let own = try Self.projectPath()
+        defer { Self.removeProject(own) }
+        let (fixture, running) = try await Self.start(agentCwd: own)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(own, running)
+        await running.daemon.runSamplingCycle()
+
+        let put = try await running.daemon.handle(
+            try Self.agent(.putFile, [
+                "project": .string(own), "task": .number(1), "name": .string("a.txt"), "text": .string("a"),
+            ]),
+            context: Self.sessionCaller
+        )
+
+        XCTAssertEqual(put.type, "tracker_file_put")
+        let path = try XCTUnwrap(put.payload["path"]?.text)
+        XCTAssertTrue(path.hasPrefix(own + "/.tracker/1-"), path)
+        await running.runtime.shutdown()
+    }
+
+    /// A path is resolved before it is weighed: a link to another project
+    /// leads into its tracker, a link to the session's own project is the
+    /// ordinary write, and a link to the home folder names no project.
+    func testAnotherProjectIsNamedThroughLinks() async throws {
+        let own = try Self.projectPath()
+        defer { Self.removeProject(own) }
+        let other = try Self.projectPath()
+        defer { Self.removeProject(other) }
+        let links = (other as NSString).deletingLastPathComponent
+        try FileManager.default.createSymbolicLink(atPath: links + "/other", withDestinationPath: other)
+        try FileManager.default.createSymbolicLink(
+            atPath: links + "/home", withDestinationPath: FileManager.default.homeDirectoryForCurrentUser.path)
+        let (fixture, running) = try await Self.start(agentCwd: own)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(own, running)
+        try await Self.trackerWithATask(other, running)
+        await running.daemon.runSamplingCycle()
+
+        try await Self.ownerAsked(running, "заведи им задачу")
+        let there = try await running.daemon.handle(
+            try Self.agent(.addTask, [
+                "project": .string(links + "/other"), "title": .string("X"), "quote": .string("заведи им задачу"),
+            ]),
+            context: Self.sessionCaller
+        )
+        XCTAssertEqual(there.payload["project"], .string(other))
+        XCTAssertEqual(there.payload["deferred"], .bool(true))
+        // /tmp is a link to /private/tmp.
+        let ownByLink = "/tmp" + own.dropFirst("/private/tmp".count)
+        let here = try await running.daemon.handle(
+            try Self.agent(.addTask, ["project": .string(ownByLink), "title": .string("Y")]),
+            context: Self.sessionCaller
+        )
+        XCTAssertEqual(here.payload["project"], .string(own))
+        XCTAssertEqual(here.payload["deferred"], .bool(false))
+        let folder = try XCTUnwrap(here.payload["folder"]?.text)
+        let doc = TrackerFormat.parse(try String(contentsOfFile: folder + "/task.md", encoding: .utf8))
+        XCTAssertEqual(doc.entries.first?.text.trimmingCharacters(in: .newlines), "added by tracker")
+        let home = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.agent(.addTask, ["project": .string(links + "/home"), "title": .string("Z")]),
+                context: Self.sessionCaller
+            )
+        }
+        XCTAssertEqual(home, "tracker_not_a_project")
+        await running.runtime.shutdown()
+    }
+
+    /// A session in no project, here in the home folder, adds to another
+    /// project from its folder; a file it puts there is text, for it has
+    /// no project to copy one from.
+    func testASessionInNoProjectAddsFromItsFolder() async throws {
+        let other = try Self.projectPath()
+        defer { Self.removeProject(other) }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let (fixture, running) = try await Self.start(agentCwd: home)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(other, running)
+        await running.daemon.runSamplingCycle()
+
+        try await Self.ownerAsked(running, "заведи им задачу")
+        let added = try await running.daemon.handle(
+            try Self.agent(.addTask, [
+                "project": .string(other), "title": .string("X"), "quote": .string("заведи им задачу"),
+            ]),
+            context: Self.sessionCaller
+        )
+        let folder = try XCTUnwrap(added.payload["folder"]?.text)
+        let doc = TrackerFormat.parse(try String(contentsOfFile: folder + "/task.md", encoding: .utf8))
+        XCTAssertEqual(
+            doc.entries.first?.text.trimmingCharacters(in: .newlines),
+            "added from \(home) by tracker on the owner's word: заведи им задачу")
+        let copied = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.agent(.putFile, [
+                    "project": .string(other), "task": .number(2), "name": .string("a.txt"),
+                    "path": .string(home + "/.zshrc"),
+                ]),
+                context: Self.sessionCaller
+            )
+        }
+        XCTAssertEqual(copied, "tracker_file_outside")
+        let written = try await running.daemon.handle(
+            try Self.agent(.putFile, [
+                "project": .string(other), "task": .number(2), "name": .string("a.txt"), "text": .string("a"),
+            ]),
+            context: Self.sessionCaller
+        )
+        XCTAssertEqual(written.payload["path"], .string(folder + "/a.txt"))
+        await running.runtime.shutdown()
+    }
+
+    /// A Codex thread whose folder Saqlume does not know writes into no
+    /// other project either: it cannot tell where it comes from, nor whether
+    /// the path is its own project.
+    func testAThreadNoWindowShowsAddsToNoOtherProject() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let other = try Self.projectPath()
+        defer { Self.removeProject(other) }
+        let server = Self.process(
+            pid: 4_500, parentPID: 1, path: "/usr/bin/node", basename: "node", cwd: project
+        )
+        let mcp = Self.process(
+            pid: 4_501, parentPID: 4_500, path: "/usr/bin/saqlume-mcp", basename: "saqlume-mcp", cwd: project
+        )
+        let fixture = try DaemonFixture(
+            settings: Settings(sleepMode: .off, monitoringEnabled: true),
+            processes: [[Self.window, server, mcp]]
+        )
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        try await Self.trackerWithATask(other, running)
+        await running.daemon.runSamplingCycle()
+        let registry = await running.daemon.sessionRegistry
+        registry.replace(with: registry.sessionsAndShape().sessions, shape: ProcessTreeShape(
+            detached: [server.identity], threadServers: [server.identity]
+        ))
+        let thread = RequestContext(callerIdentity: mcp.identity).naming(thread: Self.codexThread)
+        let before = try FileManager.default.contentsOfDirectory(atPath: other + "/.tracker").sorted()
+
+        for request in [
+            try Self.agent(.addTask, ["project": .string(other), "title": .string("X")]),
+            try Self.agent(.putFile, [
+                "project": .string(other), "task": .number(1), "name": .string("a.txt"), "text": .string("a"),
+            ]),
+        ] {
+            let failed = await Self.failureCode {
+                try await running.daemon.handle(request, context: thread)
+            }
+            XCTAssertEqual(failed, "not_in_a_session", "\(request)")
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: other + "/.tracker").sorted(), before)
+        await running.runtime.shutdown()
+    }
+
+    // MARK: - Support
+
+    private static let now = Date(timeIntervalSince1970: 2_000_000_000)
+    private static let window = process(
+        pid: 7_171, parentPID: 1, path: DaemonFixture.windowPath, basename: "saqlume"
+    )
+    private static let agent = process(
+        pid: 4_141, parentPID: 1, path: "/opt/homebrew/bin/claude", basename: "claude"
+    )
+    private static let script = process(
+        pid: 4_142, parentPID: 4_141, path: "/usr/bin/python3", basename: "python3"
+    )
+    private static let windowCaller = RequestContext(callerIdentity: window.identity)
+    private static let sessionCaller = RequestContext(callerIdentity: script.identity)
+
+    /// The id of the agent's session in `start(agentCwd:)`.
+    private static let claudeSession = "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b"
+    /// A Codex thread another live session runs, when a test asks for one.
+    private static let codexThread = "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a77"
+    /// A second Claude Code session, `second`, when a test asks for one.
+    private static let secondSession = "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a66"
+    private static let secondAgent = process(
+        pid: 4_343, parentPID: 1, path: "/private/home/.local/share/claude/versions/2.1.300", basename: "claude"
+    )
+    private static let secondScript = process(
+        pid: 4_344, parentPID: 4_343, path: "/usr/bin/python3", basename: "python3"
+    )
+    private static let secondCaller = RequestContext(callerIdentity: secondScript.identity)
+
+    /// As `start`, with the agent standing in `agentCwd` under `name`, and a
+    /// live Codex session of thread `codexThread` beside it when given, and
+    /// the session `second` in the same folder when asked.
+    private static func start(
+        agentCwd: String, name: String? = "tracker", codexThread: String? = nil, second: Bool = false,
+        subagent: Bool = false, languages: [String] = ["en-US"], eventPatience: Duration = .zero,
+        timeZone: TimeZone? = nil
+    ) async throws -> (DaemonFixture, RunningDaemon) {
+        let moved = process(
+            pid: 4_141, parentPID: 1, path: "/private/home/.local/share/claude/versions/2.1.300",
+            basename: "claude", cwd: agentCwd
+        )
+        let codex = process(
+            pid: 4_242, parentPID: 1,
+            path: "/opt/homebrew/lib/node_modules/@openai/codex/vendor/aarch64-apple-darwin/bin/codex",
+            basename: "codex", cwd: agentCwd
+        )
+        let fixture = try DaemonFixture(
+            settings: Settings(sleepMode: .off, monitoringEnabled: true),
+            processes: [
+                [window, moved, script] + (codexThread == nil ? [] : [codex])
+                    + (subagent ? [subagentScript] : [])
+                    + (second ? [process(
+                        pid: 4_343, parentPID: 1, path: "/private/home/.local/share/claude/versions/2.1.300",
+                        basename: "claude", cwd: agentCwd
+                    ), secondScript] : []),
+            ],
+            preferredLanguages: languages
+        )
+        fixture.sessionMetadataByPID = [
+            moved.identity.pid: AgentSessionMetadata(name: name, reportedState: nil, sessionID: claudeSession),
+        ]
+        if second {
+            fixture.sessionMetadataByPID[secondAgent.identity.pid] = AgentSessionMetadata(
+                name: "second", reportedState: nil, sessionID: secondSession
+            )
+        }
+        if let codexThread {
+            fixture.sessionMetadataByPID[codex.identity.pid] = AgentSessionMetadata(
+                name: "other", reportedState: nil, sessionID: codexThread
+            )
+        }
+        fixture.trackerEventPatience = eventPatience
+        if let timeZone { fixture.timeZone = timeZone }
+        return (fixture, try await fixture.start())
+    }
+
+    /// A worktree `w` of `project`, as git lays one out.
+    private static func worktree(in project: String) throws -> String {
+        let worktree = project + "/.claude/worktrees/w"
+        let own = project + "/.git/worktrees/w"
+        try FileManager.default.createDirectory(atPath: own, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: worktree, withIntermediateDirectories: true)
+        try "../..\n".write(toFile: own + "/commondir", atomically: true, encoding: .utf8)
+        try "gitdir: \(own)\n".write(toFile: worktree + "/.git", atomically: true, encoding: .utf8)
+        return worktree
+    }
+
+    /// A tracker made from the window, with task 1 in it.
+    private static func trackerWithATask(_ project: String, _ running: RunningDaemon) async throws {
+        try await prepared(project, running, [
+            ["kind": .string("create")],
+            ["kind": .string("add_task"), "title": .string("Fix the login")],
+        ])
+    }
+
+    /// The owner's `changes`, made from the window in `project`, which has
+    /// no tracker yet. The first case to make them at a moment of the clock
+    /// makes them and keeps the tracker; a later one copies it and lists it
+    /// from the window, which opens the desk with its watch and its feed as
+    /// the changes would have. Each change cost a commit, and the commits
+    /// were most of these cases' time (2026-12-04).
+    private static func prepared(
+        _ project: String, _ running: RunningDaemon, _ changes: [[String: JSONValue]]
+    ) async throws {
+        let now = await running.daemon.dependencies.clock()
+        let key = "\(changes) \(now.timeIntervalSince1970)"
+        if try await TrackerPreparedCopy.copy(key, into: project) {
+            _ = try await running.daemon.handle(try list(project), context: windowCaller)
+            // At once, as after a change: the window reads the snapshot next.
+            let desks = await running.daemon.trackerState.desks
+            let desk = try XCTUnwrap(desks[project])
+            await running.daemon.noteTrackerRevision(project: project, revision: await desk.revision)
+            return
+        }
+        for fields in changes {
+            _ = try await running.daemon.handle(try change(project, fields), context: windowCaller)
+        }
+        try TrackerPreparedCopy.keep(key, from: project)
+    }
+
+    /// Takes the stage mark off task [number]: a task from before the
+    /// stages, which hands over and closes by the rules these cases are
+    /// about. The stages have their own cases in TrackerStagesTests.
+    private static func unmark(_ number: Int, _ project: String, _ running: RunningDaemon) async throws {
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let index = await desk.index()
+        let folder = try XCTUnwrap(index.item(number)?.folder)
+        let path = project + "/.tracker/" + folder + "/task.md"
+        let text = try String(contentsOfFile: path, encoding: .utf8)
+        try text.replacingOccurrences(of: "workflow: 1\n", with: "")
+            .write(toFile: path, atomically: false, encoding: .utf8)
+        await desk.rescan()
+    }
+
+    /// The `task.md` of task 1, the only top-level task.
+    private static func taskFile(_ project: String) throws -> String {
+        let folder = try XCTUnwrap(
+            try FileManager.default.contentsOfDirectory(atPath: project + "/.tracker").first { $0.hasPrefix("1-") }
+        )
+        return try String(contentsOfFile: project + "/.tracker/" + folder + "/task.md", encoding: .utf8)
+    }
+
+    /// The twelve routes a session writes through.
+    private static let agentRoutes: [HelperRouteKind] = [
+        .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile, .takeRelease, .setRelease, .setType,
+        .addEpic, .moveTask, .offerTask,
+    ]
+
+    private static func agent(_ kind: HelperRouteKind, _ payload: [String: JSONValue]) throws -> HelperRouteRequest {
+        try HelperRouteRequest.decode(kind: kind, payload: payload)
+    }
+
+    /// One write of each route, each on task 1.
+    private static func everyWrite() throws -> [HelperRouteRequest] {
+        [
+            try agent(.postTask, ["task": .number(1), "text": .string("Done.")]),
+            try agent(.takeTask, ["task": .number(1)]),
+            try agent(.setTask, ["task": .number(1), "status": .string("review")]),
+            try agent(.setStage, ["task": .number(1), "stage": .string("build")]),
+            try agent(.addTask, ["title": .string("Fix the logout")]),
+            try agent(.putFile, ["task": .number(1), "name": .string("a.txt"), "text": .string("a")]),
+            try agent(.setType, ["task": .number(1), "type": .string("bug")]),
+            try agent(.addEpic, ["title": .string("Payments")]),
+            try agent(.moveTask, ["task": .number(1), "epic": .number(0)]),
+        ]
+    }
+
+    private static func fixtureLines(_ route: String) throws -> [String] {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("protocol/fixtures/requests/\(route).jsonl")
+        return try String(contentsOf: url, encoding: .utf8).split(separator: "\n").map(String.init)
+    }
+
+    /// A git checkout in a folder of its own: the agent's folder is known
+    /// before the fixture, so the fixture's cannot hold it.
+    private static func projectPath() throws -> String {
+        let project = "/private/tmp/df-" + UUID().uuidString.prefix(8).lowercased() + "/app"
+        try FileManager.default.createDirectory(atPath: project + "/.git", withIntermediateDirectories: true)
+        return project
+    }
+
+    private static func removeProject(_ project: String) {
+        try? FileManager.default.removeItem(atPath: (project as NSString).deletingLastPathComponent)
+    }
+
+    private static func describe(_ payload: [String: JSONValue]) throws -> HelperRouteRequest {
+        try HelperRouteRequest.decode(kind: .describeTracker, payload: payload)
+    }
+
+    private static func start() async throws -> (DaemonFixture, RunningDaemon) {
+        let fixture = try DaemonFixture(
+            settings: Settings(sleepMode: .off, monitoringEnabled: true),
+            processes: [[window, agent, script]]
+        )
+        return (fixture, try await fixture.start())
+    }
+
+    /// A git checkout under the fixture's folder.
+    private static func project(in fixture: DaemonFixture) throws -> String {
+        let project = fixture.root.appendingPathComponent("app").path
+        try FileManager.default.createDirectory(
+            atPath: project + "/.git", withIntermediateDirectories: true
+        )
+        return project
+    }
+
+    private static func list(_ project: String) throws -> HelperRouteRequest {
+        try HelperRouteRequest.decode(kind: .trackerList, payload: ["project": .string(project)])
+    }
+
+    private static func change(_ project: String, _ change: [String: JSONValue]) throws -> HelperRouteRequest {
+        try HelperRouteRequest.decode(
+            kind: .trackerChange, payload: ["project": .string(project), "change": .object(change)]
+        )
+    }
+
+    private static func revision(_ answer: HelperRouteResponse) throws -> Int {
+        guard case let .number(revision)? = answer.payload["revision"] else {
+            throw NoRevision()
+        }
+        return Int(revision)
+    }
+
+    private static func items(_ answer: HelperRouteResponse) throws -> [[String: JSONValue]] {
+        guard case let .array(items)? = answer.payload["items"] else { return [] }
+        return items.compactMap { item in
+            guard case let .object(fields) = item else { return nil }
+            return fields
+        }
+    }
+
+    private static func process(
+        pid: Int32, parentPID: Int32, path: String, basename: String, cwd: String = "/private/project"
+    ) -> ProcessSnapshot {
+        ProcessSnapshot(
+            identity: ProcessIdentity(
+                pid: pid,
+                startTime: UInt64(now.addingTimeInterval(-600).timeIntervalSince1970 * 1_000_000),
+                uid: getuid()
+            ),
+            parentPID: parentPID,
+            resolvedExecutablePath: path,
+            cwd: cwd,
+            cpuPercent: MachineCPUShare(percent: 0),
+            residentBytes: 1_024,
+            basename: basename
+        )
+    }
+
+    private static func failureCode(
+        _ body: () async throws -> HelperRouteResponse
+    ) async -> String? {
+        do {
+            _ = try await body()
+            return nil
+        } catch {
+            return (error as? any HelperRouteFailure)?.routeFailureCode ?? "\(error)"
+        }
+    }
+}
+
+private struct NoRevision: Error {}
+
+private extension JSONValue {
+    var text: String? {
+        guard case let .string(text) = self else { return nil }
+        return text
+    }
+
+    func field(_ key: String) -> JSONValue? {
+        guard case let .object(fields) = self else { return nil }
+        return fields[key]
+    }
+}
+
+// Codex review 2026-12-01, findings 13 and 17.
+extension TrackerRouteTests {
+    /// A thread no window shows reads no tracker either: its folder is the
+    /// shared server's, which may be another project's, and the first
+    /// reading would ready that tracker, its history begun and its closed
+    /// folders taken into the archive.
+    func testAThreadNoWindowShowsReadsNoTracker() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let folder = project + "/.tracker/1-old"
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        try "---\ntitle: Old\nstatus: done\norder: 1024\n---\n".write(
+            toFile: folder + "/task.md", atomically: true, encoding: .utf8)
+        let server = Self.process(
+            pid: 4_500, parentPID: 1, path: "/usr/bin/node", basename: "node", cwd: project
+        )
+        let mcp = Self.process(
+            pid: 4_501, parentPID: 4_500, path: "/usr/bin/saqlume-mcp", basename: "saqlume-mcp", cwd: project
+        )
+        let fixture = try DaemonFixture(
+            settings: Settings(sleepMode: .off, monitoringEnabled: true),
+            processes: [[Self.window, server, mcp]]
+        )
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        let registry = await running.daemon.sessionRegistry
+        registry.replace(with: registry.sessionsAndShape().sessions, shape: ProcessTreeShape(
+            detached: [server.identity], threadServers: [server.identity]
+        ))
+        let thread = RequestContext(callerIdentity: mcp.identity).naming(thread: Self.codexThread)
+        let before = try FileManager.default.contentsOfDirectory(atPath: project + "/.tracker").sorted()
+
+        for payload: [String: JSONValue] in [[:], ["task": .number(1)], ["archive": .string("old")]] {
+            let failed = await Self.failureCode {
+                try await running.daemon.handle(try Self.describe(payload), context: thread)
+            }
+            XCTAssertEqual(failed, "not_in_a_session", "\(payload)")
+        }
+
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: project + "/.tracker").sorted(), before)
+        let desks = await running.daemon.trackerState.desks
+        XCTAssertNil(desks[project])
+        await running.runtime.shutdown()
+    }
+
+    /// Whether `answer` goes into one line the window takes.
+    private static func fitsALine(_ answer: HelperRouteResponse) throws -> Bool {
+        let envelope = try ResponseEnvelope(requestID: "req-1", type: answer.type, payload: answer.payload)
+        return try ProtocolCodec.encodeResponse(envelope).count + 1 <= 1_048_576
+    }
+
+    /// An archived epic with more archived tasks than a line holds lists the
+    /// first of them, as many as fit, and says the list is cut; to the
+    /// window and to a session alike.
+    func testAnArchivedEpicWithTooManyTasksIsCut() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        for number in [2, 1] {
+            try await Self.owner(project, running, [
+                "kind": .string("set_status"), "number": .number(Double(number)), "status": .string("done"),
+            ])
+        }
+        let read = await desk.index().archive
+        let archive = try XCTUnwrap(read)
+        let epic = try XCTUnwrap(archive.row(1))
+        let title = String(repeating: "t", count: 300)
+        let many = (100..<3_600).map { number in
+            TrackerArchiveRow(
+                number: number, kind: .task, status: .done, title: title, epic: 1,
+                path: "1-payments/\(number)-t", created: nil, closed: nil, commit: epic.commit)
+        }
+        try Self.writeArchive(project, archive.rows + many)
+        await running.daemon.runSamplingCycle()
+
+        let window = try await running.daemon.handle(try Self.archivedTask(project, 1), context: Self.windowCaller)
+        let session = try await running.daemon.handle(
+            try Self.describe(["epic": .number(1)]), context: Self.sessionCaller)
+
+        for answer in [window, session] {
+            XCTAssertTrue(try Self.fitsALine(answer), answer.type)
+            XCTAssertEqual(answer.payload["tasks_truncated"], .bool(true))
+            guard case let .array(tasks)? = answer.payload["tasks"] else { return XCTFail("no tasks") }
+            XCTAssertGreaterThan(tasks.count, 100)
+            XCTAssertLessThan(tasks.count, 3_501)
+            guard case let .object(first)? = tasks.first else { return XCTFail("no first task") }
+            XCTAssertEqual(first["number"], .number(2))
+        }
+        await running.runtime.shutdown()
+    }
+
+    /// An archived task whose feed alone is longer than a line is refused
+    /// with a reason that fits one.
+    func testAnArchivedTaskTooLongForALineIsRefused() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        for _ in 0..<3 {
+            try await Self.owner(project, running, [
+                "kind": .string("comment"), "number": .number(1),
+                "text": .string(String(repeating: "a", count: 360_000)),
+            ], delivered: nil)
+        }
+        try await Self.owner(
+            project, running, ["kind": .string("set_status"), "number": .number(1), "status": .string("done")])
+        await running.daemon.runSamplingCycle()
+
+        let window = await Self.failureCode {
+            try await running.daemon.handle(try Self.archivedTask(project, 1), context: Self.windowCaller)
+        }
+        let session = await Self.failureCode {
+            try await running.daemon.handle(try Self.describe(["task": .number(1)]), context: Self.sessionCaller)
+        }
+
+        XCTAssertEqual(window, "tracker_answer_too_large")
+        XCTAssertEqual(session, "tracker_answer_too_large")
+        await running.runtime.shutdown()
+    }
+}
+
+// Task 6 of the stages plan: set_stage, and the stage in the answers of the
+// session's tools (`docs/records/2026-11-30-tracker-stages-design.md`).
+extension TrackerRouteTests {
+    private static let standard = TrackerWorkflowChoice.standard(.en).workflow
+
+    /// A project's own workflow: two task stages, the last a gate, and texts
+    /// the cases can find.
+    private static let projectWorkflow = """
+        Look first.
+
+        # Task
+
+        ## Look {id: look}
+        LOOK-ONE
+
+        ## Ship {id: ship, gate}
+        SHIP-TEXT
+
+        ## Returned {on: returned}
+        PROJECT-RETURNED
+
+        ## Done {on: done}
+        PROJECT-DONE
+
+        # Epic
+
+        ## Lead {id: lead, gate}
+        LEAD-TEXT
+
+        """
+
+    /// Switches the project's releases off: its own workflow is the
+    /// standard one with `{releases: none}`. The cases about the archive
+    /// and the owner's closing close tasks so, without a release taking a
+    /// number and a row of the list; the releases have their own cases in
+    /// TrackerReleasesTests.
+    private static func withoutReleases(_ project: String) throws {
+        let text = TrackerWorkflowStandard.text(.en)
+            .replacingOccurrences(of: "{releases: accumulate}", with: "{releases: none}")
+        try writeWorkflow(text, into: project)
+    }
+
+    private static func writeWorkflow(_ text: String, into project: String) throws {
+        try FileManager.default.createDirectory(atPath: project + "/.tracker", withIntermediateDirectories: true)
+        try text.write(toFile: project + "/.tracker/workflow.md", atomically: true, encoding: .utf8)
+    }
+
+    /// The stages of an answer, each as `<id> <state>`.
+    private static func marks(_ answer: HelperRouteResponse) -> [String] {
+        guard case let .array(stages)? = answer.payload["stages"] else { return [] }
+        return stages.compactMap { stage in
+            guard case let .object(fields) = stage, let id = fields["id"]?.text,
+                  let state = fields["state"]?.text else { return nil }
+            return id + " " + state
+        }
+    }
+
+    /// The text of stage [key] of the standard's cycle [kind], as an answer
+    /// carries it.
+    private static func stageText(_ kind: TrackerCycleKind, _ key: String) -> String {
+        (standard.cycles[kind]?.stage(key)?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func ask(
+        _ running: RunningDaemon, _ kind: HelperRouteKind, _ payload: [String: JSONValue],
+        as caller: RequestContext = sessionCaller
+    ) async throws -> HelperRouteResponse {
+        try await running.daemon.handle(try agent(kind, payload), context: caller)
+    }
+
+    private static let taskStages = [
+        "requirements", "design", "plan", "build", "trial", "review", "verify", "acceptance",
+    ]
+
+    func testSetStageMovesAndAnswersTheStagesText() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        // In auto: in interactive no reason passes a gate (task 116).
+        try await Self.owner(project, running, ["kind": .string("set_mode"), "number": .number(1), "mode": .string("auto")])
+        _ = try await Self.ask(running, .takeTask, ["task": .number(1)])
+
+        let moved = try await Self.ask(running, .setStage, [
+            "task": .number(1), "stage": .string("build"), "skip": .string("A one-line fix."),
+        ])
+
+        XCTAssertEqual(moved.type, "tracker_stage")
+        XCTAssertEqual(moved.payload["number"], .number(1))
+        XCTAssertEqual(moved.payload["status"], .string("working"))
+        XCTAssertEqual(moved.payload["stage"], .string("build"))
+        XCTAssertEqual(moved.payload["workflow"], .string("standard"))
+        XCTAssertEqual(moved.payload["stage_text"], .string(Self.stageText(.task, "build")))
+        XCTAssertNil(moved.payload["first_thing"])
+        XCTAssertEqual(Self.marks(moved), [
+            "requirements skipped", "design skipped", "plan skipped", "build current",
+            "trial ahead", "review ahead", "verify ahead", "acceptance ahead",
+        ])
+        guard case let .array(stages)? = moved.payload["stages"], case let .object(first)? = stages.first else {
+            return XCTFail("no stages: \(moved.payload)")
+        }
+        XCTAssertEqual(first["name"], .string("Requirements"))
+        XCTAssertEqual(first["gate"], .bool(true))
+        XCTAssertEqual(first["optional"], .bool(true))
+        // Only a gate that holds once entered says so (task 121).
+        XCTAssertNil(first["gate_entered"])
+        let trial = stages.compactMap { stage -> [String: JSONValue]? in
+            guard case let .object(fields) = stage, fields["id"] == .string("trial") else { return nil }
+            return fields
+        }.first
+        XCTAssertEqual(trial?["gate"], .bool(true))
+        XCTAssertEqual(trial?["gate_entered"], .bool(true))
+        let file = try Self.taskFile(project)
+        XCTAssertTrue(file.contains("stage: build\n"), file)
+        XCTAssertTrue(file.contains("stage build by tracker"), file)
+
+        let on = try await Self.ask(running, .setStage, ["task": .number(1), "stage": .string("trial")])
+
+        XCTAssertEqual(Array(Self.marks(on).prefix(5)), [
+            "requirements skipped", "design skipped", "plan skipped", "build passed", "trial current",
+        ])
+        XCTAssertEqual(on.payload["stage_text"], .string(Self.stageText(.task, "trial")))
+        await running.runtime.shutdown()
+    }
+
+    /// set_stage moves what the caller holds: a free task is taken first.
+    func testSetStageOnAFreeTaskSaysTakeItFirst() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        let before = try Self.taskFile(project)
+
+        let failed = await Self.failureCode {
+            try await Self.ask(running, .setStage, [
+                "task": .number(1), "stage": .string("build"), "skip": .string("A one-line fix."),
+            ])
+        }
+
+        XCTAssertEqual(failed, "tracker_not_held")
+        XCTAssertEqual(try Self.taskFile(project), before)
+        XCTAssertTrue(SaqlumeTools.advice(for: "tracker_not_held")?.contains("take_task") == true)
+        await running.runtime.shutdown()
+    }
+
+    /// take_task puts no stage: the session reads the workflow's first thing
+    /// and the stages, and chooses its first stage itself, a task and an
+    /// epic alike.
+    func testTakeTaskWithoutAStageAnswersTheFirstThing() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        _ = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+
+        let epic = try await Self.ask(running, .takeTask, ["epic": .number(1)])
+        let task = try await Self.ask(running, .takeTask, ["task": .number(2)])
+        let read = try await Self.ask(running, .describeTracker, ["epic": .number(1)])
+
+        let first = Self.standard.firstThing.trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertFalse(first.isEmpty)
+        for (answer, ids) in [
+            (epic, ["plan", "work", "summary"]), (task, Self.taskStages), (read, ["plan", "work", "summary"]),
+        ] {
+            XCTAssertEqual(answer.payload["first_thing"], .string(first), answer.type)
+            XCTAssertEqual(answer.payload["stage"], .null, answer.type)
+            XCTAssertEqual(answer.payload["stage_text"], .null, answer.type)
+            XCTAssertEqual(answer.payload["workflow"], .string("standard"), answer.type)
+            XCTAssertEqual(Self.marks(answer), ids.map { $0 + " ahead" }, answer.type)
+        }
+        XCTAssertFalse(try String(
+            contentsOfFile: project + "/.tracker/1-payments/2-refunds/task.md", encoding: .utf8
+        ).contains("stage:"))
+        await running.runtime.shutdown()
+    }
+
+    /// A session after /clear, or a new holder, goes on where the task is:
+    /// take_task and describe_tracker answer the current stage's text.
+    func testTakeTaskWithAStageAnswersItsText() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        // In auto: in interactive no reason passes a gate (task 116).
+        try await Self.owner(project, running, ["kind": .string("set_mode"), "number": .number(1), "mode": .string("auto")])
+        _ = try await Self.ask(running, .takeTask, ["task": .number(1)])
+        _ = try await Self.ask(running, .setStage, [
+            "task": .number(1), "stage": .string("build"), "skip": .string("A one-line fix."),
+        ])
+        _ = try await Self.ask(running, .setTask, ["task": .number(1), "status": .string("open")])
+
+        let taken = try await Self.ask(running, .takeTask, ["task": .number(1)])
+        let read = try await Self.ask(running, .describeTracker, ["task": .number(1)])
+
+        for answer in [taken, read] {
+            XCTAssertEqual(answer.payload["stage"], .string("build"), answer.type)
+            XCTAssertEqual(answer.payload["stage_text"], .string(Self.stageText(.task, "build")), answer.type)
+            XCTAssertNil(answer.payload["first_thing"], answer.type)
+            XCTAssertEqual(answer.payload["workflow"], .string("standard"), answer.type)
+            XCTAssertEqual(Self.marks(answer)[3], "build current", answer.type)
+        }
+        await running.runtime.shutdown()
+    }
+
+    /// A session with no window open on the project goes by the project's
+    /// own workflow, read through the daemon's one source.
+    func testAWindowlessSessionGetsTheProjectWorkflow() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let folder = project + "/.tracker/1-look"
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        try "---\ntitle: Look\nstatus: open\norder: 1024\nworkflow: 1\n---\n".write(
+            toFile: folder + "/task.md", atomically: true, encoding: .utf8)
+        try Self.writeWorkflow(Self.projectWorkflow, into: project)
+        await running.daemon.runSamplingCycle()
+
+        let taken = try await Self.ask(running, .takeTask, ["task": .number(1)])
+        let moved = try await Self.ask(running, .setStage, ["task": .number(1), "stage": .string("look")])
+        let read = try await Self.ask(running, .describeTracker, ["task": .number(1)])
+
+        XCTAssertEqual(taken.payload["workflow"], .string("project"))
+        XCTAssertEqual(taken.payload["first_thing"], .string("Look first."))
+        XCTAssertEqual(Self.marks(taken), ["look ahead", "ship ahead"])
+        XCTAssertEqual(moved.payload["stage_text"], .string("LOOK-ONE"))
+        XCTAssertEqual(read.payload["workflow"], .string("project"))
+        XCTAssertEqual(read.payload["stage_text"], .string("LOOK-ONE"))
+        let watches = await running.daemon.trackerState.watches
+        XCTAssertNil(watches[project])
+        await running.runtime.shutdown()
+    }
+
+    /// The workflow is read anew on every call: an edit applies at once, and
+    /// a stage added before the current one is missed, not passed.
+    func testAnEditedProjectWorkflowAppliesOnTheNextCall() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try Self.writeWorkflow(Self.projectWorkflow, into: project)
+        await running.daemon.runSamplingCycle()
+        _ = try await Self.ask(running, .takeTask, ["task": .number(1)])
+        let first = try await Self.ask(running, .setStage, ["task": .number(1), "stage": .string("look")])
+        XCTAssertEqual(first.payload["stage_text"], .string("LOOK-ONE"))
+
+        try Self.writeWorkflow(
+            Self.projectWorkflow
+                .replacingOccurrences(of: "LOOK-ONE", with: "LOOK-TWO, edited")
+                .replacingOccurrences(of: "## Look {id: look}", with: "## Prep {id: prep}\nPREP\n\n## Look {id: look}"),
+            into: project)
+        let read = try await Self.ask(running, .describeTracker, ["task": .number(1)])
+
+        XCTAssertEqual(read.payload["stage_text"], .string("LOOK-TWO, edited"))
+        XCTAssertEqual(Self.marks(read), ["prep missed", "look current", "ship ahead"])
+        await running.runtime.shutdown()
+    }
+
+    /// The session that closes its own task on the owner's word hears the
+    /// cycle's text of done in the answer, and finds no note of it after.
+    func testOwnDoneAnswersTheEventText() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try Self.writeWorkflow(Self.projectWorkflow, into: project)
+        await running.daemon.runSamplingCycle()
+        _ = try await Self.ask(running, .takeTask, ["task": .number(1)])
+        for stage in ["look", "ship"] {
+            _ = try await Self.ask(running, .setStage, ["task": .number(1), "stage": .string(stage)])
+        }
+        _ = try await Self.ask(running, .setTask, ["task": .number(1), "status": .string("review")])
+        try await Self.owner(
+            project, running, ["kind": .string("comment"), "number": .number(1), "text": .string("Принято.")],
+            delivered: true)
+        _ = await Self.notice(running)
+
+        let closed = try await Self.ask(
+            running, .setTask, ["task": .number(1), "status": .string("done"), "quote": .string("Принято.")])
+
+        XCTAssertEqual(closed.payload["status"], .string("done"))
+        XCTAssertEqual(closed.payload["archived"], .bool(true))
+        let text = try XCTUnwrap(closed.payload["event_text"]?.text)
+        XCTAssertTrue(text.hasPrefix("[event 1-"), text)
+        XCTAssertTrue(text.contains("PROJECT-DONE"), text)
+        let left = await Self.notice(running)
+        XCTAssertNil(left)
+        await running.runtime.shutdown()
+    }
+
+    /// A stage the edited file no longer has: the answer has no text for it,
+    /// and says what to do instead, set_stage onto any stage of the new cycle
+    /// (the design's "Файл сменили посреди работы").
+    func testAStageTheFileNoLongerHasPointsToTheNewCycle() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try Self.writeWorkflow(Self.projectWorkflow, into: project)
+        await running.daemon.runSamplingCycle()
+        _ = try await Self.ask(running, .takeTask, ["task": .number(1)])
+        _ = try await Self.ask(running, .setStage, ["task": .number(1), "stage": .string("look")])
+
+        try Self.writeWorkflow(
+            Self.projectWorkflow.replacingOccurrences(of: "## Look {id: look}", with: "## Check {id: check}"),
+            into: project)
+        let read = try await Self.ask(running, .describeTracker, ["task": .number(1)])
+
+        XCTAssertEqual(read.payload["stage"], .string("look"))
+        XCTAssertEqual(read.payload["stage_text"], .null)
+        let pointer = try XCTUnwrap(read.payload["first_thing"]?.text)
+        XCTAssertTrue(pointer.hasPrefix("Stage look is no longer in the workflow: set_stage"), pointer)
+        XCTAssertTrue(pointer.contains("Look first."), pointer)
+        let moved = try await Self.ask(running, .setStage, ["task": .number(1), "stage": .string("check")])
+        XCTAssertEqual(moved.payload["stage"], .string("check"))
+        XCTAssertNil(moved.payload["first_thing"])
+        await running.runtime.shutdown()
+    }
+
+    /// The owner's Accept on the last stage, pressed in the window, is the
+    /// word the holder closes on: its set_task done closes the task and
+    /// answers the text of done.
+    func testAnAcceptInTheWindowLetsTheHolderClose() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try Self.writeWorkflow(Self.projectWorkflow, into: project)
+        await running.daemon.runSamplingCycle()
+        _ = try await Self.ask(running, .takeTask, ["task": .number(1)])
+        for stage in ["look", "ship"] {
+            _ = try await Self.ask(running, .setStage, ["task": .number(1), "stage": .string(stage)])
+        }
+        _ = try await Self.ask(running, .setTask, ["task": .number(1), "status": .string("review")])
+        let file = project + "/.tracker/1-fix-the-login/task.md"
+        let wait = TrackerFormat.parse(try String(contentsOfFile: file, encoding: .utf8)).wait
+
+        _ = try await running.daemon.trackerChange(
+            project: project, change: .acceptStage(number: 1, stage: "ship", since: wait, workflow: nil),
+            context: Self.windowCaller)
+        let told = await Self.notice(running)
+        let closed = try await Self.ask(running, .setTask, ["task": .number(1), "status": .string("done")])
+
+        let accept = try XCTUnwrap(told)
+        XCTAssertTrue(accept.hasPrefix("[event 1-"), accept)
+        XCTAssertEqual(closed.payload["status"], .string("done"))
+        XCTAssertEqual(closed.payload["archived"], .bool(true))
+        let text = try XCTUnwrap(closed.payload["event_text"]?.text)
+        XCTAssertTrue(text.hasPrefix("[event 1-"), text)
+        XCTAssertNotEqual(text.prefix(while: { $0 != "]" }), accept.prefix(while: { $0 != "]" }))
+        XCTAssertTrue(text.contains("PROJECT-DONE"), text)
+        await running.runtime.shutdown()
+    }
+
+    /// git refusing the commit of the owner's change leaves it on the disk,
+    /// where it stands: the holder hears its event all the same (ruling 28).
+    func testAnEventOfAChangeGitRefusedIsTold() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try Self.writeWorkflow(Self.projectWorkflow, into: project)
+        await running.daemon.runSamplingCycle()
+        _ = try await Self.ask(running, .takeTask, ["task": .number(1)])
+        for stage in ["look", "ship"] {
+            _ = try await Self.ask(running, .setStage, ["task": .number(1), "stage": .string(stage)])
+        }
+        let lock = project + "/.tracker/.git/index.lock"
+        XCTAssertTrue(FileManager.default.createFile(atPath: lock, contents: Data()))
+        defer { try? FileManager.default.removeItem(atPath: lock) }
+
+        let refused = await Self.failureCode {
+            try await running.daemon.trackerChange(
+                project: project, change: .returnToStage(number: 1, stage: "look", text: nil, workflow: nil),
+                context: Self.windowCaller)
+        }
+        let told = await Self.notice(running)
+
+        XCTAssertNotNil(refused)
+        XCTAssertTrue(told?.contains("PROJECT-RETURNED") ?? false, told ?? "")
+        await running.runtime.shutdown()
+    }
+
+    /// The lead moves a task of its epic only when no other live session
+    /// holds it: the daemon checks the holder first, and passes the one it
+    /// found gone to the desk (ruling 25).
+    func testALeadMovesNoTaskAnotherLiveSessionHolds() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, second: true)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        // In auto: in interactive no reason passes a gate (task 116).
+        try await Self.owner(project, running, ["kind": .string("set_mode"), "number": .number(1), "mode": .string("auto")])
+        _ = try await Self.ask(running, .takeTask, ["epic": .number(1)])
+        _ = try await Self.ask(running, .takeTask, ["task": .number(2)], as: Self.secondCaller)
+        let move: [String: JSONValue] = [
+            "task": .number(2), "stage": .string("build"), "skip": .string("A one-line fix."),
+        ]
+
+        let taken = await Self.failureCode { try await Self.ask(running, .setStage, move) }
+
+        XCTAssertEqual(taken, "tracker_taken")
+        let held = try await desk.holder(of: 2)
+        XCTAssertEqual(held, "claude \(Self.secondSession)")
+
+        let gone = TrackerAgent(holder: "claude dead-id", author: "session gone")
+        _ = try await desk.apply(.agentStatus(
+            number: 2, by: gone, status: .working, slug: nil, expecting: "claude \(Self.secondSession)"))
+        let moved = try await Self.ask(running, .setStage, move)
+
+        XCTAssertEqual(moved.type, "tracker_stage")
+        XCTAssertEqual(moved.payload["stage"], .string("build"))
+        let still = try await desk.holder(of: 2)
+        XCTAssertEqual(still, "claude dead-id")
+        await running.runtime.shutdown()
+    }
+
+    /// The owner closing a task that lives by the stages is told to its live
+    /// holder once: the event with the cycle's text, not the old note too
+    /// (ruling 19).
+    func testTheOwnerClosingAMarkedTaskIsToldOnce() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        // In auto: in interactive no reason passes a gate (task 116).
+        try await Self.owner(project, running, ["kind": .string("set_mode"), "number": .number(1), "mode": .string("auto")])
+        _ = try await Self.ask(running, .takeTask, ["task": .number(1)])
+        _ = try await Self.ask(running, .setStage, [
+            "task": .number(1), "stage": .string("build"), "skip": .string("A one-line fix."),
+        ])
+
+        try await Self.owner(
+            project, running, ["kind": .string("set_status"), "number": .number(1), "status": .string("done")])
+
+        let note = await Self.notice(running)
+        let told = try XCTUnwrap(note)
+        XCTAssertEqual(told.components(separatedBy: "the owner closed").count - 1, 1, told)
+        XCTAssertTrue(told.contains("[event 1-"), told)
+        let done = (Self.standard.cycles[.task]?.events[.done] ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertTrue(told.contains(done), told)
+        await running.runtime.shutdown()
+    }
+
+    /// The owner's changes from the window go by the workflow that applies
+    /// to the project, not the standard (ruling 20).
+    func testTheOwnersChangesGoByTheProjectWorkflow() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try Self.writeWorkflow(Self.projectWorkflow, into: project)
+        await running.daemon.runSamplingCycle()
+        _ = try await Self.ask(running, .takeTask, ["task": .number(1)])
+        _ = try await Self.ask(running, .setStage, ["task": .number(1), "stage": .string("look")])
+
+        try await Self.owner(
+            project, running, ["kind": .string("set_status"), "number": .number(1), "status": .string("returned")])
+
+        let note = await Self.notice(running)
+        let told = try XCTUnwrap(note)
+        XCTAssertTrue(told.contains("PROJECT-RETURNED"), told)
+        await running.runtime.shutdown()
+    }
+
+    /// A holder gone when the owner returns the task hears nothing: the
+    /// cycle's text goes into the feed, for the next session to read
+    /// (ruling 18).
+    func testADeadHoldersEventGoesIntoTheFeed() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        // In auto: in interactive no reason passes a gate (task 116).
+        try await Self.owner(project, running, ["kind": .string("set_mode"), "number": .number(1), "mode": .string("auto")])
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let gone = TrackerAgent(holder: "claude dead-id", author: "session gone")
+        _ = try await desk.apply(.agentStatus(number: 1, by: gone, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(.agentStage(
+            number: 1, by: gone, stage: "build", skip: "A one-line fix.",
+            workflow: TrackerWorkflowChoice.standard(.en)))
+
+        try await Self.owner(
+            project, running, ["kind": .string("set_status"), "number": .number(1), "status": .string("returned")])
+
+        let returned = (Self.standard.cycles[.task]?.events[.returned] ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertFalse(returned.isEmpty)
+        let file = try Self.taskFile(project)
+        XCTAssertTrue(file.contains(returned), file)
+        let left = await Self.notice(running)
+        XCTAssertNil(left)
+        await running.runtime.shutdown()
+    }
+
+    /// The standard comes in the language the owner reads.
+    func testTheStandardWorkflowIsInTheOwnersLanguage() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, languages: ["ru-RU"])
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+
+        let taken = try await Self.ask(running, .takeTask, ["task": .number(1)])
+
+        guard case let .array(stages)? = taken.payload["stages"], case let .object(first)? = stages.first else {
+            return XCTFail("no stages: \(taken.payload)")
+        }
+        XCTAssertEqual(first["name"], .string("Требования"))
+        let russian = TrackerWorkflowChoice.standard(.ru).workflow.firstThing
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertEqual(taken.payload["first_thing"], .string(russian))
+        await running.runtime.shutdown()
+    }
+}
+
+// Task 7 of the stages plan: what the window reads of the stages, the
+// owner's two presses, and the events the window prints into the holder's
+// console (`docs/records/2026-11-30-tracker-stages-design.md`, «Окно»,
+// «События», «Доставка»).
+extension TrackerRouteTests {
+    /// The holder as the header names the case's session.
+    private static let holder = "claude \(claudeSession)"
+
+    /// A workflow with one optional stage between two others, the last a
+    /// gate as a task cycle's must be: a stage skipped, stepped back past
+    /// and skipped again.
+    private static let skippingWorkflow = """
+        Pick a stage.
+
+        # Task
+
+        ## Alpha {id: a}
+        A-TEXT
+
+        ## Beta {id: b, optional}
+        B-TEXT
+
+        ## Gamma {id: c, gate}
+        C-TEXT
+
+        # Epic
+
+        ## Lead {id: lead}
+        LEAD-TEXT
+
+        """
+
+    /// The events of an answer, each as its fields.
+    private static func events(_ answer: HelperRouteResponse) -> [[String: JSONValue]] {
+        guard case let .array(events)? = answer.payload["events"] else { return [] }
+        return events.compactMap { event in
+            guard case let .object(fields) = event else { return nil }
+            return fields
+        }
+    }
+
+    /// Task 1 held by the case's session on the standard's first gate,
+    /// handed over: waiting for the owner. Answers its `wait` number.
+    private static func waitingAtTheFirstGate(_ project: String, _ running: RunningDaemon) async throws -> Int {
+        try await trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await ask(running, .takeTask, ["task": .number(1)])
+        _ = try await ask(running, .setStage, ["task": .number(1), "stage": .string("requirements")])
+        let review = try await ask(running, .setTask, ["task": .number(1), "status": .string("review")])
+        XCTAssertEqual(review.payload["status"], .string("review"))
+        return try XCTUnwrap(TrackerFormat.parse(try taskFile(project)).waitSince)
+    }
+
+    private static func accept(_ project: String, stage: String, since: Int) throws -> HelperRouteRequest {
+        try change(project, [
+            "kind": .string("accept_stage"), "number": .number(1), "stage": .string(stage),
+            "since": .number(Double(since)),
+        ])
+    }
+
+    private static func seenWord(_ project: String, _ ids: [String]) throws -> HelperRouteRequest {
+        try HelperRouteRequest.decode(
+            kind: .trackerEventsSeen,
+            payload: ["project": .string(project), "ids": .array(ids.map(JSONValue.string))])
+    }
+
+    /// The list says the workflow that applies once, beside the rows: the
+    /// cycles' stages with their names and marks, where it comes from and
+    /// why a file was passed over. Each row says where its item stands, and
+    /// a task of an epic works in the epic's mode.
+    func testTheListCarriesTheWorkflowOnce() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        _ = try await Self.epicWithATask(project, running)
+        try Self.writeWorkflow("Nothing here.\n", into: project)
+        await running.daemon.runSamplingCycle()
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("set_mode"), "number": .number(1), "mode": .string("auto")]),
+            context: Self.windowCaller)
+        _ = try await Self.ask(running, .takeTask, ["task": .number(2)])
+        _ = try await Self.ask(running, .setStage, [
+            "task": .number(2), "stage": .string("build"), "skip": .string("A one-line fix."),
+        ])
+
+        let listed = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+
+        guard case let .object(workflow)? = listed.payload["workflow"],
+              case let .object(cycles)? = workflow["cycles"],
+              case let .array(task)? = cycles["task"], case let .array(epic)? = cycles["epic"]
+        else { return XCTFail("no workflow: \(listed.payload)") }
+        // The project's file does not parse: the standard applies, and the
+        // list says why.
+        XCTAssertEqual(workflow["origin"], .string("standard"))
+        guard case let .array(problems)? = workflow["problems"], case let .object(problem)? = problems.first
+        else { return XCTFail("no problems: \(workflow)") }
+        XCTAssertEqual(problems.count, 1)
+        XCTAssertEqual(problem["origin"], .string("project"))
+        XCTAssertEqual(problem["path"], .string(project + "/.tracker/workflow.md"))
+        XCTAssertEqual(problem["line"], .number(1))
+        XCTAssertEqual(problem["message"], .string("The file has no task cycle."))
+        XCTAssertEqual(task.compactMap { stage -> String? in
+            guard case let .object(fields) = stage else { return nil }
+            return fields["id"]?.text
+        }, Self.taskStages)
+        XCTAssertEqual(task.first, .object([
+            "id": .string("requirements"), "name": .string("Requirements"), "gate": .bool(true),
+            "optional": .bool(true),
+        ]))
+        // The window's copy of the workflow marks the trial too (task 121's
+        // review).
+        XCTAssertEqual(task.first {
+            if case let .object(fields) = $0 { return fields["id"] == .string("trial") }
+            return false
+        }, .object([
+            "id": .string("trial"), "name": .string("Trial"), "gate": .bool(true),
+            "optional": .bool(true), "gate_entered": .bool(true),
+        ]))
+        XCTAssertEqual(epic.count, Self.standard.cycles[.epic]?.stages.count)
+        // Keys and names, never the texts the sessions read.
+        XCTAssertNil(workflow["first_thing"])
+        let rows = try Self.items(listed)
+        for row in rows {
+            XCTAssertNil(row["stages"])
+            XCTAssertNil(row["workflow"])
+            XCTAssertNil(row["stage_text"])
+        }
+        let lead = try XCTUnwrap(rows.first { $0["number"] == .number(1) })
+        let held = try XCTUnwrap(rows.first { $0["number"] == .number(2) })
+        XCTAssertEqual(lead["mode"], .string("auto"))
+        XCTAssertEqual(held["mode"], .string("auto"))
+        XCTAssertEqual(held["stage"], .string("build"))
+        XCTAssertEqual(held["entered"], .array([.string("build")]))
+        XCTAssertEqual(held["skipped"], .array(["requirements", "design", "plan"].map(JSONValue.string)))
+        XCTAssertEqual(held["session"], .string(Self.holder))
+        // A new item, at work and not waiting for the owner.
+        XCTAssertEqual(held["marked"], .bool(true))
+        XCTAssertNil(held["wait_since"])
+        await running.runtime.shutdown()
+    }
+
+    /// The list's workflow carries the release cycle's stages and whether
+    /// releases accumulate: the standard has both, a file with
+    /// `{releases: none}` says none.
+    func testTheListCarriesTheReleaseCycleAndMode() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+
+        func workflow() async throws -> [String: JSONValue] {
+            let listed = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+            guard case let .object(workflow)? = listed.payload["workflow"] else {
+                XCTFail("no workflow: \(listed.payload)")
+                return [:]
+            }
+            return workflow
+        }
+        let standard = try await workflow()
+        guard case let .object(cycles)? = standard["cycles"], case let .array(release)? = cycles["release"]
+        else { return XCTFail("no release cycle: \(standard)") }
+        XCTAssertEqual(release.count, Self.standard.cycles[.release]?.stages.count)
+        XCTAssertFalse(release.isEmpty)
+        XCTAssertEqual(standard["releases"], .bool(true))
+
+        try Self.withoutReleases(project)
+        await running.daemon.runSamplingCycle()
+        let off = try await workflow()
+        XCTAssertEqual(off["releases"], .bool(false))
+        await running.runtime.shutdown()
+    }
+
+    /// The window's answer about one task says why each stage it skips was
+    /// skipped: the latest reason of each, as a stage skipped again after
+    /// a step back has a new one. It says the stages as the list does,
+    /// without the texts the sessions read.
+    func testTheTaskAnswerCarriesTheLatestSkipReason() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try Self.writeWorkflow(Self.skippingWorkflow, into: project)
+        await running.daemon.runSamplingCycle()
+        _ = try await Self.ask(running, .takeTask, ["task": .number(1)])
+        let steps: [(String, String?)] = [
+            ("a", nil), ("c", "Not needed yet."), ("a", nil), ("c", "Not needed at all."),
+        ]
+        for (stage, skip) in steps {
+            var payload: [String: JSONValue] = ["task": .number(1), "stage": .string(stage)]
+            if let skip { payload["skip"] = .string(skip) }
+            _ = try await Self.ask(running, .setStage, payload)
+        }
+
+        let window = try await running.daemon.handle(
+            try HelperRouteRequest.decode(
+                kind: .trackerTask, payload: ["project": .string(project), "number": .number(1)]),
+            context: Self.windowCaller)
+
+        XCTAssertEqual(window.payload["skip_reasons"], .object(["b": .string("Not needed at all.")]))
+        XCTAssertEqual(Self.marks(window), ["a passed", "b skipped", "c current"])
+        XCTAssertEqual(window.payload["stage"], .string("c"))
+        XCTAssertEqual(window.payload["workflow"], .string("project"))
+        XCTAssertNil(window.payload["stage_text"])
+        XCTAssertNil(window.payload["first_thing"])
+        await running.runtime.shutdown()
+    }
+
+    /// The owner's "Accept stage", as the window sends it: `since` is the
+    /// `wait_since` of the item's row in the list, the holder hears to go
+    /// on, and a press from a wait gone by writes nothing. With no patience
+    /// the helper tells the event itself and gives the window none.
+    func testAcceptStageIsToldToTheHolder() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let inTheFile = try await Self.waitingAtTheFirstGate(project, running)
+        let listed = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+        let row = try XCTUnwrap(try Self.items(listed).first { $0["number"] == .number(1) })
+        XCTAssertEqual(row["marked"], .bool(true))
+        guard case let .number(since)? = row["wait_since"] else {
+            return XCTFail("no wait_since in the row: \(row)")
+        }
+        let wait = Int(since)
+        XCTAssertEqual(wait, inTheFile)
+
+        let stale = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.accept(project, stage: "requirements", since: wait + 1), context: Self.windowCaller)
+        }
+        let silent = await Self.notice(running)
+        let accepted = try await running.daemon.handle(
+            try Self.accept(project, stage: "requirements", since: wait), context: Self.windowCaller)
+
+        XCTAssertEqual(stale, "tracker_stage_stale")
+        XCTAssertNil(silent)
+        XCTAssertEqual(accepted.type, "tracker")
+        XCTAssertNil(accepted.payload["events"])
+        let note = await Self.notice(running)
+        let told = try XCTUnwrap(note)
+        XCTAssertTrue(told.hasPrefix("[event 1-"), told)
+        XCTAssertTrue(told.contains("Saqlume: the owner accepted stage \"Requirements\""), told)
+        XCTAssertTrue(told.contains("go on to the next stage"), told)
+        let file = try Self.taskFile(project)
+        XCTAssertTrue(file.contains("\nstatus: working\n"), file)
+        XCTAssertTrue(file.contains("stage requirements accepted by owner"), file)
+        // The row says the acceptance, where there is one: the window shows a
+        // task accepted on its last stage as waiting for its session (the
+        // whole-branch review of the stages plan, I1).
+        XCTAssertNil(row["accepted"])
+        let after = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+        let rowAfter = try XCTUnwrap(try Self.items(after).first { $0["number"] == .number(1) })
+        XCTAssertEqual(rowAfter["accepted"], .string("requirements"))
+        await running.runtime.shutdown()
+    }
+
+    /// "Accept" on the last stage of a task a Codex thread holds, which no
+    /// tracked session is but a row of the snapshot shows: the desk calls
+    /// it live, as the lease and the window do, so the task stays on review
+    /// for the thread to close, and `heard` names the thread on the row
+    /// (the review of the stages branch 2026-12-02, M6). Taken for gone, it
+    /// was closed under the thread's hands.
+    func testAcceptOnTheLastStageCountsACodexThreadOnlyARowShows() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let index = await desk.index()
+        let folder = try XCTUnwrap(index.item(1)?.folder)
+        let path = project + "/.tracker/" + folder + "/task.md"
+        let text = try String(contentsOfFile: path, encoding: .utf8)
+        XCTAssertTrue(text.contains("status: open\n"), text)
+        try text.replacingOccurrences(
+            of: "status: open\n",
+            with: "status: review\nsession: codex thread-row\nstage: acceptance\nentered: acceptance\nwait: 1\n"
+        ).write(toFile: path, atomically: false, encoding: .utf8)
+        await desk.rescan()
+        let row = AgentSession(
+            id: "codex-row", vendor: .codex, state: "working", cwdBasename: "p",
+            startedAt: Date(timeIntervalSince1970: 1_777_000_000), pid: 4_545, threadId: "thread-row")
+        await running.daemon.shared.set(snapshot: Snapshot(
+            capturedAt: Date(timeIntervalSince1970: 1_777_000_000),
+            host: try HostSample(
+                capturedAt: Date(timeIntervalSince1970: 1_777_000_000),
+                cpuPercent: MachineCPUShare(percent: 1), memoryUsedBytes: 1, memoryTotalBytes: 2),
+            agents: [row], incidents: [], settings: Settings(sleepMode: .off, monitoringEnabled: true),
+            trackerWorkflowMark: 0))
+
+        _ = try await running.daemon.handle(
+            try Self.accept(project, stage: "acceptance", since: 1), context: Self.windowCaller)
+
+        let task = TrackerFormat.parse(try String(contentsOfFile: path, encoding: .utf8))
+        XCTAssertEqual(task.status, .review, "the thread closes it")
+        XCTAssertEqual(task.accepted, "acceptance")
+        XCTAssertEqual(task.heard, "codex thread-row")
+        let listed = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+        let item = try XCTUnwrap(try Self.items(listed).first { $0["number"] == .number(1) })
+        XCTAssertEqual(item["heard"], .string("codex thread-row"))
+        await running.runtime.shutdown()
+    }
+
+    /// The answer to the owner's change carries its events, for the window
+    /// to print into the holder's console: each with its id, its item, the
+    /// holder and the text.
+    func testEventsComeBackInTheChangeAnswer() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, eventPatience: .seconds(60))
+        defer { fixture.remove() }
+        let wait = try await Self.waitingAtTheFirstGate(project, running)
+
+        let accepted = try await running.daemon.handle(
+            try Self.accept(project, stage: "requirements", since: wait), context: Self.windowCaller)
+        let returned = try await running.daemon.handle(
+            try Self.change(project, [
+                "kind": .string("return_to_stage"), "number": .number(1), "stage": .string("requirements"),
+                "text": .string("Ask the owner first."),
+            ]),
+            context: Self.windowCaller)
+
+        let first = Self.events(accepted)
+        XCTAssertEqual(first.count, 1)
+        let id = try XCTUnwrap(first.first?["id"]?.text)
+        XCTAssertTrue(id.hasPrefix("1-"), id)
+        XCTAssertEqual(first.first?["number"], .number(1))
+        XCTAssertEqual(first.first?["session"], .string(Self.holder))
+        XCTAssertTrue(first.first?["text"]?.text?.hasPrefix("[event \(id)] Saqlume: the owner accepted") ?? false)
+        let second = Self.events(returned)
+        XCTAssertEqual(second.count, 1)
+        XCTAssertNotEqual(second.first?["id"], first.first?["id"])
+        XCTAssertTrue(second.first?["text"]?.text?.contains("with a comment") ?? false)
+        // A change with no events says none.
+        let commented = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("comment"), "number": .number(1), "text": .string("Hi.")]),
+            context: Self.windowCaller)
+        XCTAssertNil(commented.payload["events"])
+        await running.runtime.shutdown()
+    }
+
+    /// An event the window did not say it printed is told by the helper
+    /// once its patience is over: the session takes it on its next call.
+    func testAnUnseenEventIsToldOnTheNextCall() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, eventPatience: .milliseconds(300))
+        defer { fixture.remove() }
+        let wait = try await Self.waitingAtTheFirstGate(project, running)
+
+        _ = try await running.daemon.handle(
+            try Self.accept(project, stage: "requirements", since: wait), context: Self.windowCaller)
+        let early = await Self.notice(running)
+
+        XCTAssertNil(early, "told before the window had its time")
+        var told: String?
+        let came = await DaemonFixture.poll {
+            told = await Self.notice(running)
+            return told != nil
+        }
+        XCTAssertTrue(came, "the unseen event was never told")
+        XCTAssertTrue(told?.hasPrefix("[event 1-") ?? false, told ?? "")
+        await running.runtime.shutdown()
+    }
+
+    /// An event the window printed and said so of is not told again; only
+    /// the owner's window says so.
+    func testASeenEventIsNotToldAgain() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, eventPatience: .milliseconds(300))
+        defer { fixture.remove() }
+        let wait = try await Self.waitingAtTheFirstGate(project, running)
+        let accepted = try await running.daemon.handle(
+            try Self.accept(project, stage: "requirements", since: wait), context: Self.windowCaller)
+        let id = try XCTUnwrap(Self.events(accepted).first?["id"]?.text)
+
+        let foreign = await Self.failureCode {
+            try await running.daemon.handle(try Self.seenWord(project, [id]), context: Self.sessionCaller)
+        }
+        let seen = try await running.daemon.handle(try Self.seenWord(project, [id]), context: Self.windowCaller)
+        try await Task.sleep(for: .milliseconds(900))
+
+        XCTAssertEqual(foreign, "owner_only")
+        XCTAssertEqual(seen.type, "tracker_events_seen")
+        let left = await Self.notice(running)
+        XCTAssertNil(left, left ?? "")
+        await running.runtime.shutdown()
+    }
+
+    // Tasks 178 and 180: the note of the owner's words the window types
+    // into the holder's console is held like an event, until the window says
+    // the text went with Enter or did not (tool/delivery_model, `held`).
+
+    private static let refundsNote =
+        "Saqlume: the owner commented on task 2 \"Refunds\". Read it with describe_tracker, task 2."
+
+    /// Task 2 of epic 1 held by the session `claude`, and the owner's
+    /// comment on it the window types into that session's console; the
+    /// helper's answer.
+    private static func typedComment(_ project: String, _ running: RunningDaemon) async throws -> HelperRouteResponse {
+        let desk = try await epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await desk.apply(.agentStatus(number: 2, by: leadAgent, status: .working, slug: nil, expecting: nil))
+        return try await owner(project, running, [
+            "kind": .string("comment"), "number": .number(2), "text": .string("Refunds first."),
+        ], typing: holder)
+    }
+
+    private static func missedWord(_ project: String, _ ids: [String]) throws -> HelperRouteRequest {
+        try HelperRouteRequest.decode(
+            kind: .trackerEventsMissed,
+            payload: ["project": .string(project), "ids": .array(ids.map(JSONValue.string))])
+    }
+
+    /// The word of a typed comment, its id and session, as the answer
+    /// carries it.
+    private static func word(_ answer: HelperRouteResponse) throws -> (id: String, session: String) {
+        guard case let .object(word)? = answer.payload["word"] else {
+            return try XCTUnwrap(nil, "no word in \(answer.payload)")
+        }
+        return (try XCTUnwrap(word["id"]?.text), try XCTUnwrap(word["session"]?.text))
+    }
+
+    /// The window types the owner's comment into the holder's console and
+    /// says nothing after: the holder hears it as a note once the patience
+    /// is over, and not before.
+    func testATypedWordTheWindowSaysNothingOfIsToldAfterThePatience() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, eventPatience: .milliseconds(300))
+        defer { fixture.remove() }
+
+        let answer = try await Self.typedComment(project, running)
+        let word = try Self.word(answer)
+        let early = await Self.notice(running)
+
+        XCTAssertEqual(word.session, Self.holder)
+        XCTAssertTrue(word.id.hasPrefix("0-"), word.id)
+        XCTAssertNil(answer.payload["recipient"])
+        XCTAssertNil(early, "told before the window had its time")
+        var told: String?
+        let came = await DaemonFixture.poll {
+            told = await Self.notice(running)
+            return told != nil
+        }
+        XCTAssertTrue(came, "the held word was never told")
+        XCTAssertEqual(told, Self.refundsNote)
+        await running.runtime.shutdown()
+    }
+
+    /// The window says the typed comment went with Enter: the holder is
+    /// left no note of it.
+    func testATypedWordTheWindowSawGoIsNotNoted() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, eventPatience: .milliseconds(300))
+        defer { fixture.remove() }
+
+        let word = try Self.word(try await Self.typedComment(project, running))
+        _ = try await running.daemon.handle(try Self.seenWord(project, [word.id]), context: Self.windowCaller)
+        try await Task.sleep(for: .milliseconds(900))
+
+        let left = await Self.notice(running)
+        XCTAssertNil(left, left ?? "")
+        await running.runtime.shutdown()
+    }
+
+    /// The window says the typed comment did not go: the holder hears it as
+    /// a note at once, long before the patience is over, and once. Only the
+    /// owner's window says so.
+    func testATypedWordTheWindowMissedIsNotedAtOnce() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, eventPatience: .seconds(60))
+        defer { fixture.remove() }
+
+        let word = try Self.word(try await Self.typedComment(project, running))
+        let foreign = await Self.failureCode {
+            try await running.daemon.handle(try Self.missedWord(project, [word.id]), context: Self.sessionCaller)
+        }
+        let early = await Self.notice(running)
+        let missed = try await running.daemon.handle(
+            try Self.missedWord(project, [word.id]), context: Self.windowCaller)
+        let told = await Self.notice(running)
+        // Said twice, or seen after: nothing more.
+        _ = try await running.daemon.handle(try Self.missedWord(project, [word.id]), context: Self.windowCaller)
+        _ = try await running.daemon.handle(try Self.seenWord(project, [word.id]), context: Self.windowCaller)
+        let again = await Self.notice(running)
+
+        XCTAssertEqual(foreign, "owner_only")
+        XCTAssertNil(early, early ?? "")
+        XCTAssertEqual(missed.type, "tracker_events_missed")
+        XCTAssertEqual(told, Self.refundsNote)
+        XCTAssertNil(again, again ?? "")
+        await running.runtime.shutdown()
+    }
+
+    /// The box does not take the note when the patience is over: the helper
+    /// holds it still and tells it once the box takes notes again (the
+    /// first review of tasks 178 and 180).
+    func testAHeldWordTheBoxDidNotTakeIsToldLater() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, eventPatience: .milliseconds(300))
+        defer { fixture.remove() }
+        let noticeBox = await running.daemon.trackerNoticeBox
+        let box = try XCTUnwrap(noticeBox).directory.path
+        try FileManager.default.createDirectory(atPath: box, withIntermediateDirectories: true)
+        XCTAssertEqual(chmod(box, 0o555), 0)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: box) }
+
+        _ = try Self.word(try await Self.typedComment(project, running))
+        try await Task.sleep(for: .milliseconds(700))
+        let refused = await Self.notice(running)
+        XCTAssertEqual(chmod(box, 0o755), 0)
+        var told: String?
+        let came = await DaemonFixture.poll {
+            told = await Self.notice(running)
+            return told != nil
+        }
+
+        XCTAssertNil(refused, refused ?? "")
+        XCTAssertTrue(came, "the note the box refused was never told")
+        XCTAssertEqual(told, Self.refundsNote)
+        await running.runtime.shutdown()
+    }
+
+    /// With no patience the helper holds no word: the answer carries none,
+    /// and the window types alone, as before.
+    func testNoPatienceHoldsNoWord() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+
+        let answer = try await Self.typedComment(project, running)
+        let note = await Self.notice(running)
+
+        XCTAssertNil(answer.payload["word"])
+        XCTAssertNil(note, note ?? "")
+        await running.runtime.shutdown()
+    }
+
+    /// The window's word that it did not get events or words to their
+    /// holders reads its fixture line, and nothing else.
+    func testTheEventsMissedFixtureReads() throws {
+        let lines = try Self.fixtureLines("tracker_events_missed")
+        XCTAssertEqual(lines.count, 1)
+        let request = try ProtocolCodec.decodeRequest(Data(lines[0].utf8))
+        XCTAssertEqual(
+            try HelperRouteRequest.decode(kind: .trackerEventsMissed, payload: request.payload),
+            .trackerEventsMissed(project: "/Users/owner/dev/app", ids: ["0-1765100000001", "3-1"]))
+        let app = JSONValue.string("/Users/owner/dev/app")
+        for bad: [String: JSONValue] in [
+            ["project": app],
+            ["project": app, "ids": .array([.string("0")])],
+            ["project": app, "ids": .array([.string("0-x")])],
+            ["project": app, "ids": .array([]), "more": .bool(true)],
+            ["ids": .array([.string("0-1")])],
+        ] {
+            XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .trackerEventsMissed, payload: bad), "\(bad)")
+        }
+    }
+
+    /// The owner sets a task waiting at a gate to work on its own: the
+    /// holder hears once, the event and not the old note besides.
+    func testModeToAutoAtAGateTellsToGoOn() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, eventPatience: .milliseconds(300))
+        defer { fixture.remove() }
+        _ = try await Self.waitingAtTheFirstGate(project, running)
+
+        let auto = try await running.daemon.handle(
+            try Self.change(project, [
+                "kind": .string("set_mode"), "number": .number(1), "mode": .string("auto"),
+                "delivered": .bool(false),
+            ]),
+            context: Self.windowCaller)
+
+        XCTAssertEqual(Self.events(auto).map { $0["session"] }, [.string(Self.holder)])
+        // The window says nothing of it: the helper tells it once its
+        // patience is over.
+        var note: String?
+        let came = await DaemonFixture.poll {
+            note = await Self.notice(running)
+            return note != nil
+        }
+        XCTAssertTrue(came, "the event was never told")
+        let told = try XCTUnwrap(note)
+        XCTAssertEqual(told.components(separatedBy: "Saqlume:").count - 1, 1, told)
+        XCTAssertTrue(told.hasPrefix("[event 1-"), told)
+        XCTAssertTrue(told.contains("go on to the next stage"), told)
+        let file = try Self.taskFile(project)
+        XCTAssertTrue(file.contains("gate requirements passed: mode auto"), file)
+        await running.runtime.shutdown()
+    }
+
+    /// The window's word that it printed events reads its fixture line, and
+    /// nothing else.
+    func testTheEventsSeenFixtureReads() throws {
+        let lines = try Self.fixtureLines("tracker_events_seen")
+        XCTAssertEqual(lines.count, 1)
+        let request = try ProtocolCodec.decodeRequest(Data(lines[0].utf8))
+        XCTAssertEqual(
+            try HelperRouteRequest.decode(kind: .trackerEventsSeen, payload: request.payload),
+            .trackerEventsSeen(project: "/Users/owner/dev/app", ids: ["14-3", "3-1"]))
+        let app = JSONValue.string("/Users/owner/dev/app")
+        for bad: [String: JSONValue] in [
+            ["project": app],
+            ["project": app, "ids": .array([.string("14")])],
+            ["project": app, "ids": .array([.string("14-x")])],
+            ["project": app, "ids": .array([.number(14)])],
+            ["project": app, "ids": .string("14-3")],
+            ["project": app, "ids": .array([]), "more": .bool(true)],
+            ["ids": .array([.string("14-3")])],
+        ] {
+            XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .trackerEventsSeen, payload: bad), "\(bad)")
+        }
+    }
+}
+
+// Task 9 of the stages plan: the workflow files from the window, the
+// Settings card's and the tracker's ⋯ (`tracker_workflow`;
+// `docs/records/2026-11-30-tracker-stages-design.md`, «Файл порядка работы»,
+// «Окно», «Helper и инструменты»).
+extension TrackerRouteTests {
+    private static func workflow(
+        _ running: RunningDaemon, _ payload: [String: JSONValue], as caller: RequestContext = windowCaller
+    ) async throws -> HelperRouteResponse {
+        try await running.daemon.handle(
+            try HelperRouteRequest.decode(kind: .trackerWorkflow, payload: payload), context: caller)
+    }
+
+    /// The owner's own workflow file, in the helper's folder.
+    private static func userWorkflow(_ fixture: DaemonFixture) -> String {
+        fixture.root.appendingPathComponent("workflow.md").path
+    }
+
+    private static func standardCopy(_ fixture: DaemonFixture) -> String {
+        fixture.root.appendingPathComponent("workflow-standard.md").path
+    }
+
+    /// The files of a `tracker_workflow` answer, by origin.
+    private static func workflowFiles(_ answer: HelperRouteResponse) -> [String: [String: JSONValue]] {
+        guard case let .array(files)? = answer.payload["files"] else { return [:] }
+        var found: [String: [String: JSONValue]] = [:]
+        for file in files {
+            guard case let .object(fields) = file, let origin = fields["origin"]?.text else { continue }
+            found[origin] = fields
+        }
+        return found
+    }
+
+    private static func workflowOrigins(_ answer: HelperRouteResponse) -> [String] {
+        guard case let .array(files)? = answer.payload["files"] else { return [] }
+        return files.compactMap { file in
+            guard case let .object(fields) = file else { return nil }
+            return fields["origin"]?.text
+        }
+    }
+
+    private static func read(_ path: String) -> String? {
+        try? String(contentsOfFile: path, encoding: .utf8)
+    }
+
+    private static func projectWorkflow(_ project: String) -> String {
+        project + "/.tracker/workflow.md"
+    }
+
+    /// Without a project the answer names the owner's file and the
+    /// standard: which applies, each file's version and why one is passed
+    /// over, and whether the standard is newer than the copy that applies.
+    func testDescribeWithoutAProjectNamesTheUsersFileAndTheStandard() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+
+        let plain = try await Self.workflow(running, ["action": .string("describe")])
+        XCTAssertEqual(plain.type, "tracker_workflow")
+        XCTAssertEqual(plain.payload["origin"], .string("standard"))
+        XCTAssertEqual(plain.payload["standard_is_newer"], .bool(false))
+        XCTAssertNil(plain.payload["path"])
+        XCTAssertEqual(Self.workflowOrigins(plain), ["user", "standard"])
+        XCTAssertEqual(Self.workflowFiles(plain)["user"], [
+            "origin": .string("user"), "path": .string(Self.userWorkflow(fixture)), "exists": .bool(false),
+            "version": .null, "problem": .null, "warnings": .array([]), "extends": .bool(false),
+        ])
+        XCTAssertEqual(Self.workflowFiles(plain)["standard"], [
+            "origin": .string("standard"), "path": .string(Self.standardCopy(fixture)), "exists": .bool(true),
+            "version": .number(Double(TrackerWorkflowStandard.version)), "problem": .null,
+            "warnings": .array([]), "extends": .bool(false),
+        ])
+        // Nothing is written by a look.
+        XCTAssertFalse(FileManager.default.fileExists(atPath: Self.standardCopy(fixture)))
+
+        // The owner's own, with no version: it applies, and the standard is
+        // newer than it.
+        try Self.skippingWorkflow.write(toFile: Self.userWorkflow(fixture), atomically: true, encoding: .utf8)
+        let own = try await Self.workflow(running, ["action": .string("describe")])
+        XCTAssertEqual(own.payload["origin"], .string("user"))
+        XCTAssertEqual(own.payload["standard_is_newer"], .bool(true))
+        XCTAssertEqual(Self.workflowFiles(own)["user"]?["exists"], .bool(true))
+        XCTAssertEqual(Self.workflowFiles(own)["user"]?["version"], .null)
+
+        // Broken: passed over, with its line.
+        try "Nothing here.\n".write(toFile: Self.userWorkflow(fixture), atomically: true, encoding: .utf8)
+        let broken = try await Self.workflow(running, ["action": .string("describe")])
+        XCTAssertEqual(broken.payload["origin"], .string("standard"))
+        XCTAssertEqual(broken.payload["standard_is_newer"], .bool(false))
+        XCTAssertEqual(
+            Self.workflowFiles(broken)["user"]?["problem"],
+            .object(["line": .number(1), "message": .string("The file has no task cycle.")]))
+        await running.runtime.shutdown()
+    }
+
+    /// With a project its file comes first, as the search goes.
+    func testDescribeWithAProjectNamesItsFileFirst() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try Self.writeWorkflow(Self.skippingWorkflow, into: project)
+        try FileManager.default.createDirectory(atPath: project + "/src", withIntermediateDirectories: true)
+
+        let answer = try await Self.workflow(
+            running, ["action": .string("describe"), "project": .string(project + "/src")])
+
+        XCTAssertEqual(Self.workflowOrigins(answer), ["project", "user", "standard"])
+        XCTAssertEqual(answer.payload["origin"], .string("project"))
+        XCTAssertEqual(Self.workflowFiles(answer)["project"]?["path"], .string(Self.projectWorkflow(project)))
+        await running.runtime.shutdown()
+    }
+
+    /// «Посмотреть» writes the standard in the app's language beside the
+    /// owner's file, over whatever is there, and answers where.
+    func testShowStandardWritesTheStandardInTheAppsLanguage() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, languages: ["ru-RU"])
+        defer { fixture.remove() }
+        try FileManager.default.createDirectory(
+            at: fixture.root, withIntermediateDirectories: true)
+        try "old".write(toFile: Self.standardCopy(fixture), atomically: true, encoding: .utf8)
+
+        let shown = try await Self.workflow(running, ["action": .string("show_standard")])
+
+        XCTAssertEqual(shown.payload["path"], .string(Self.standardCopy(fixture)))
+        XCTAssertEqual(Self.read(Self.standardCopy(fixture)), TrackerWorkflowStandard.text(.ru))
+        // A look changes nothing that applies.
+        XCTAssertEqual(shown.payload["origin"], .string("standard"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: Self.userWorkflow(fixture)))
+        await running.runtime.shutdown()
+    }
+
+    /// «Изменить» makes the owner's file an addition over the standard when
+    /// there is none, and never writes over one.
+    func testEditUserWritesAnAdditionOnceAndNeverOverwrites() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+
+        let made = try await Self.workflow(running, ["action": .string("edit_user")])
+        XCTAssertEqual(made.payload["path"], .string(Self.userWorkflow(fixture)))
+        let written = try XCTUnwrap(Self.read(Self.userWorkflow(fixture)))
+        XCTAssertEqual(
+            written,
+            TrackerWorkflowMarkdown.overlayTemplate(
+                over: TrackerWorkflowChoice.standard(.en).workflow, forProject: false, language: .en))
+        XCTAssertTrue(written.hasPrefix(TrackerWorkflowDocument.extendsMark))
+        XCTAssertEqual(made.payload["origin"], .string("user"))
+        XCTAssertEqual(made.payload["base"], .string("standard"))
+        XCTAssertEqual(made.payload["outdated"], .null)
+        XCTAssertEqual(made.payload["standard_is_newer"], .bool(false))
+        XCTAssertEqual(Self.workflowFiles(made)["user"]?["extends"], .bool(true))
+
+        try Self.skippingWorkflow.write(toFile: Self.userWorkflow(fixture), atomically: true, encoding: .utf8)
+        let again = try await Self.workflow(running, ["action": .string("edit_user")])
+        XCTAssertEqual(again.payload["path"], .string(Self.userWorkflow(fixture)))
+        XCTAssertEqual(Self.read(Self.userWorkflow(fixture)), Self.skippingWorkflow)
+        XCTAssertEqual(Self.workflowFiles(again)["user"]?["extends"], .bool(false))
+        await running.runtime.shutdown()
+    }
+
+    /// «Сделать полную копию» writes the full standard, once.
+    func testCopyUserWritesTheFullStandardOnce() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+
+        let made = try await Self.workflow(running, ["action": .string("copy_user")])
+        XCTAssertEqual(made.payload["path"], .string(Self.userWorkflow(fixture)))
+        XCTAssertEqual(Self.read(Self.userWorkflow(fixture)), TrackerWorkflowStandard.text(.en))
+        XCTAssertEqual(made.payload["origin"], .string("user"))
+        XCTAssertEqual(made.payload["base"], .null)
+
+        let again = await Self.failureCode {
+            try await Self.workflow(running, ["action": .string("copy_user")])
+        }
+        XCTAssertEqual(again, "tracker_exists")
+        XCTAssertEqual(Self.read(Self.userWorkflow(fixture)), TrackerWorkflowStandard.text(.en))
+        await running.runtime.shutdown()
+    }
+
+    /// An addition for the project lies over the owner's workflow, and is
+    /// committed as one.
+    func testExtendProjectWritesAnAdditionOverTheOwnersWorkflow() async throws {
+        guard let git = TrackerHistory.git() else { throw XCTSkip("no git on this machine") }
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try Self.skippingWorkflow.write(toFile: Self.userWorkflow(fixture), atomically: true, encoding: .utf8)
+        let owners = try TrackerWorkflow.parse(Self.skippingWorkflow).get()
+
+        let made = try await Self.workflow(
+            running, ["action": .string("extend_project"), "project": .string(project)])
+        XCTAssertEqual(made.payload["path"], .string(Self.projectWorkflow(project)))
+        XCTAssertEqual(
+            Self.read(Self.projectWorkflow(project)),
+            TrackerWorkflowMarkdown.overlayTemplate(over: owners, forProject: true, language: .en))
+        XCTAssertEqual(made.payload["origin"], .string("project"))
+        XCTAssertEqual(made.payload["base"], .string("user"))
+        XCTAssertEqual(Self.workflowFiles(made)["project"]?["extends"], .bool(true))
+        XCTAssertEqual(
+            Self.subjects(git: git, in: project + "/.tracker").first, "Extend the workflow in the project")
+
+        let twice = await Self.failureCode {
+            try await Self.workflow(
+                running, ["action": .string("extend_project"), "project": .string(project)])
+        }
+        XCTAssertEqual(twice, "tracker_exists")
+        await running.runtime.shutdown()
+    }
+
+    /// A copy for the project of an owner's addition is the workflow as it
+    /// applies, not the addition: the project's file lies over nothing, and
+    /// the owner's paragraph is in it once.
+    func testCopyToProjectOfAnAdditionWritesTheWorkflowAsItApplies() async throws {
+        guard let git = TrackerHistory.git() else { throw XCTSkip("no git on this machine") }
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        let paragraph = "Check the release notes too."
+        try "\(TrackerWorkflowDocument.extendsMark)\n# Task\n\n## Review {id: review}\n\(paragraph)\n"
+            .write(toFile: Self.userWorkflow(fixture), atomically: true, encoding: .utf8)
+
+        let copied = try await Self.workflow(
+            running, ["action": .string("copy_to_project"), "project": .string(project)])
+        let text = try XCTUnwrap(Self.read(Self.projectWorkflow(project)))
+        XCTAssertFalse(text.contains(TrackerWorkflowDocument.extendsMark))
+        XCTAssertEqual(text.components(separatedBy: paragraph).count - 1, 1)
+        XCTAssertEqual(copied.payload["origin"], .string("project"))
+        XCTAssertEqual(copied.payload["base"], .null)
+        XCTAssertEqual(Self.workflowFiles(copied)["project"]?["extends"], .bool(false))
+        XCTAssertEqual(
+            Self.subjects(git: git, in: project + "/.tracker").first, "Copy the workflow into the project")
+        await running.runtime.shutdown()
+    }
+
+    /// «Показать, что действует» writes the composed order beside the owner's
+    /// file, with or without a project: a project's to a file of its own
+    /// (task 77).
+    func testShowEffectiveWritesTheWorkflowThatApplies() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let effective = fixture.root.appendingPathComponent("workflow-effective.md").path
+        let paragraph = "Check the release notes too."
+        try "\(TrackerWorkflowDocument.extendsMark)\n# Task\n\n## Review {id: review}\n\(paragraph)\n"
+            .write(toFile: Self.userWorkflow(fixture), atomically: true, encoding: .utf8)
+
+        let plain = try await Self.workflow(running, ["action": .string("show_effective")])
+        XCTAssertEqual(plain.payload["path"], .string(effective))
+        XCTAssertTrue(try XCTUnwrap(Self.read(effective)).contains(paragraph))
+        XCTAssertEqual(plain.payload["base"], .string("standard"))
+
+        let own = fixture.root.appendingPathComponent(
+            "workflow-effective-\(URL(fileURLWithPath: project).lastPathComponent).md"
+        ).path
+        let within = try await Self.workflow(
+            running, ["action": .string("show_effective"), "project": .string(project)])
+        XCTAssertEqual(within.payload["path"], .string(own))
+        XCTAssertTrue(try XCTUnwrap(Self.read(own)).contains(paragraph))
+        XCTAssertTrue(try XCTUnwrap(Self.read(own)).contains(project))
+        XCTAssertEqual(Self.workflowOrigins(within), ["project", "user", "standard"])
+        await running.runtime.shutdown()
+    }
+
+    /// «Вернуть стандартный» deletes the owner's file; none is no fault.
+    func testResetUserRemovesTheUsersFile() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try Self.skippingWorkflow.write(toFile: Self.userWorkflow(fixture), atomically: true, encoding: .utf8)
+
+        let reset = try await Self.workflow(running, ["action": .string("reset_user")])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: Self.userWorkflow(fixture)))
+        XCTAssertEqual(reset.payload["origin"], .string("standard"))
+
+        let again = try await Self.workflow(running, ["action": .string("reset_user")])
+        XCTAssertEqual(again.payload["origin"], .string("standard"))
+        await running.runtime.shutdown()
+    }
+
+    /// «Сделать копию для проекта» writes what applies now into
+    /// `.tracker/workflow.md` by a commit of the tracker, never over a file
+    /// there; «Вернуться к общему» deletes it by a commit. Saqlume's own
+    /// write is never committed as an edit from outside (coupling after the
+    /// archive, ruling 16).
+    func testCopyToProjectAndBackGoThroughTheTrackersHistory() async throws {
+        guard let git = TrackerHistory.git() else { throw XCTSkip("no git on this machine") }
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try Self.skippingWorkflow.write(toFile: Self.userWorkflow(fixture), atomically: true, encoding: .utf8)
+        let tracker = project + "/.tracker"
+
+        let copied = try await Self.workflow(
+            running, ["action": .string("copy_to_project"), "project": .string(project)])
+        XCTAssertEqual(copied.payload["path"], .string(Self.projectWorkflow(project)))
+        XCTAssertEqual(copied.payload["origin"], .string("project"))
+        XCTAssertEqual(Self.read(Self.projectWorkflow(project)), Self.skippingWorkflow)
+        XCTAssertEqual(Self.subjects(git: git, in: tracker).first, "Copy the workflow into the project")
+        // The desk reads the folder again: its own write is no edit from
+        // outside.
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        await desk.rescan()
+        XCTAssertFalse(Self.subjects(git: git, in: tracker).contains("Changed outside saqlume"))
+        let listed = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+        guard case let .object(reference)? = listed.payload["workflow"] else {
+            return XCTFail("no workflow: \(listed.payload)")
+        }
+        XCTAssertEqual(reference["origin"], .string("project"))
+
+        // A second copy finds the file there and leaves it.
+        try ("Edited.\n" + Self.skippingWorkflow)
+            .write(toFile: Self.projectWorkflow(project), atomically: true, encoding: .utf8)
+        await desk.rescan()
+        let count = Self.subjects(git: git, in: tracker).count
+        let twice = await Self.failureCode {
+            try await Self.workflow(running, ["action": .string("copy_to_project"), "project": .string(project)])
+        }
+        XCTAssertEqual(twice, "tracker_exists")
+        XCTAssertEqual(Self.read(Self.projectWorkflow(project)), "Edited.\n" + Self.skippingWorkflow)
+        XCTAssertEqual(Self.subjects(git: git, in: tracker).count, count)
+
+        let forgotten = try await Self.workflow(
+            running, ["action": .string("forget_project"), "project": .string(project)])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: Self.projectWorkflow(project)))
+        XCTAssertEqual(forgotten.payload["origin"], .string("user"))
+        XCTAssertEqual(Self.subjects(git: git, in: tracker).first, "Forget the project's workflow")
+        await desk.rescan()
+        XCTAssertEqual(
+            Self.subjects(git: git, in: tracker).filter { $0 == "Changed outside saqlume" }.count, 1,
+            "only the owner's edit by hand is an edit from outside")
+
+        // With no file of the owner's, the copy is the standard in the app's
+        // language.
+        _ = try await Self.workflow(running, ["action": .string("reset_user")])
+        _ = try await Self.workflow(running, ["action": .string("copy_to_project"), "project": .string(project)])
+        XCTAssertEqual(Self.read(Self.projectWorkflow(project)), TrackerWorkflowStandard.text(.en))
+        await running.runtime.shutdown()
+    }
+
+    /// A project without a tracker has nowhere to keep a copy: refused, and
+    /// no `.tracker` is made.
+    func testCopyToProjectWithoutATrackerIsRefused() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+
+        for payload: [String: JSONValue] in [
+            ["action": .string("copy_to_project"), "project": .string(project)],
+            ["action": .string("forget_project"), "project": .string(project)],
+            ["action": .string("replace_with_standard"), "scope": .string("project"), "project": .string(project)],
+        ] {
+            let code = await Self.failureCode { try await Self.workflow(running, payload) }
+            XCTAssertEqual(code, "tracker_missing", "\(payload)")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.tracker"))
+        await running.runtime.shutdown()
+    }
+
+    /// «Заменить на стандартный» writes the standard over the owner's file
+    /// and over the project's, the latter by a commit of the tracker.
+    func testReplaceWithStandardRewritesTheUsersAndTheProjectsFile() async throws {
+        guard let git = TrackerHistory.git() else { throw XCTSkip("no git on this machine") }
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, languages: ["ru-RU"])
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try Self.skippingWorkflow.write(toFile: Self.userWorkflow(fixture), atomically: true, encoding: .utf8)
+        _ = try await Self.workflow(running, ["action": .string("copy_to_project"), "project": .string(project)])
+        // The owner's file keeps its mode when written over, as the desk's
+        // files do.
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o600], ofItemAtPath: Self.userWorkflow(fixture))
+
+        // From the ⋯ dialog: the project names what the answer describes,
+        // and only the owner's file is written (fix round 1).
+        let user = try await Self.workflow(running, [
+            "action": .string("replace_with_standard"), "scope": .string("user"),
+            "project": .string(project),
+        ])
+        XCTAssertEqual(user.payload["path"], .string(Self.userWorkflow(fixture)))
+        XCTAssertEqual(user.payload["origin"], .string("project"))
+        XCTAssertEqual(Self.workflowOrigins(user), ["project", "user", "standard"])
+        XCTAssertEqual(Self.read(Self.userWorkflow(fixture)), TrackerWorkflowStandard.text(.ru))
+        XCTAssertEqual(Self.read(Self.projectWorkflow(project)), Self.skippingWorkflow)
+        let mode = try FileManager.default.attributesOfItem(atPath: Self.userWorkflow(fixture))[.posixPermissions]
+        XCTAssertEqual((mode as? NSNumber)?.intValue, 0o600)
+        let shown = try await Self.workflow(
+            running, ["action": .string("show_standard"), "project": .string(project)])
+        XCTAssertEqual(shown.payload["path"], .string(Self.standardCopy(fixture)))
+        XCTAssertEqual(Self.workflowOrigins(shown), ["project", "user", "standard"])
+
+        let own = try await Self.workflow(running, [
+            "action": .string("replace_with_standard"), "scope": .string("project"),
+            "project": .string(project),
+        ])
+        XCTAssertEqual(own.payload["path"], .string(Self.projectWorkflow(project)))
+        XCTAssertEqual(own.payload["standard_is_newer"], .bool(false))
+        XCTAssertEqual(Self.read(Self.projectWorkflow(project)), TrackerWorkflowStandard.text(.ru))
+        let tracker = project + "/.tracker"
+        XCTAssertEqual(
+            Self.subjects(git: git, in: tracker).first, "Replace the project's workflow with the standard")
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        await desk.rescan()
+        XCTAssertFalse(Self.subjects(git: git, in: tracker).contains("Changed outside saqlume"))
+        await running.runtime.shutdown()
+    }
+
+    /// A link where a workflow file goes is not written through, the
+    /// owner's or the project's.
+    func testAReplaceRefusesALinkInTheFilesPlace() async throws {
+        guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        let target = (project as NSString).deletingLastPathComponent + "/elsewhere.md"
+        try Self.skippingWorkflow.write(toFile: target, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(atPath: Self.userWorkflow(fixture), withDestinationPath: target)
+        try FileManager.default.createSymbolicLink(
+            atPath: Self.projectWorkflow(project), withDestinationPath: target)
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        await desk.rescan()
+
+        let user = await Self.failureCode {
+            try await Self.workflow(running, ["action": .string("replace_with_standard"), "scope": .string("user")])
+        }
+        let own = await Self.failureCode {
+            try await Self.workflow(running, [
+                "action": .string("replace_with_standard"), "scope": .string("project"),
+                "project": .string(project),
+            ])
+        }
+
+        XCTAssertEqual(user, "tracker_not_a_file")
+        XCTAssertEqual(own, "tracker_not_a_file")
+        XCTAssertEqual(Self.read(target), Self.skippingWorkflow)
+        for link in [Self.userWorkflow(fixture), Self.projectWorkflow(project)] {
+            XCTAssertEqual(try? FileManager.default.destinationOfSymbolicLink(atPath: link), target)
+        }
+        await running.runtime.shutdown()
+    }
+
+    /// Only the owner's window looks at or changes the workflow files.
+    func testTheWorkflowRouteIsTheOwnersAlone() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        let payloads: [[String: JSONValue]] = [
+            ["action": .string("describe")],
+            ["action": .string("show_standard")],
+            ["action": .string("edit_user")],
+            ["action": .string("reset_user")],
+            ["action": .string("copy_to_project"), "project": .string(project)],
+            ["action": .string("forget_project"), "project": .string(project)],
+            ["action": .string("replace_with_standard"), "scope": .string("user")],
+            ["action": .string("replace_with_standard"), "scope": .string("project"), "project": .string(project)],
+        ]
+        for caller in [Self.sessionCaller, RequestContext.unknown] {
+            for payload in payloads {
+                let code = await Self.failureCode { try await Self.workflow(running, payload, as: caller) }
+                XCTAssertEqual(code, "owner_only", "\(payload)")
+            }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: Self.userWorkflow(fixture)))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: Self.standardCopy(fixture)))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: Self.projectWorkflow(project)))
+        await running.runtime.shutdown()
+    }
+
+    /// The owner's file changed outside, or the app's language, is a new
+    /// revision of every tracker the window reads: its list carries the
+    /// workflow again (the stale reference of the ledger, task 9).
+    func testAChangeOfTheUsersFileOrTheLanguageIsANewRevision() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        func revision() async -> Int? {
+            await running.daemon.shared.snapshot()?.trackers.first { $0.project == project }?.revision
+        }
+        func firstStage() async throws -> JSONValue? {
+            let listed = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+            guard case let .object(reference)? = listed.payload["workflow"],
+                  case let .object(cycles)? = reference["cycles"],
+                  case let .array(task)? = cycles["task"], case let .object(first)? = task.first
+            else { return nil }
+            return first["name"]
+        }
+        func mark() async -> Int {
+            await running.daemon.shared.snapshot()?.trackerWorkflowMark ?? -1
+        }
+        _ = try await firstStage()
+        await running.daemon.runSamplingCycle()
+        await running.daemon.runSamplingCycle()
+        let first = await revision()
+        let before = try XCTUnwrap(first)
+        let markBefore = await mark()
+
+        try Self.skippingWorkflow.write(toFile: Self.userWorkflow(fixture), atomically: true, encoding: .utf8)
+        await running.daemon.runSamplingCycle()
+        let grew = await DaemonFixture.poll { (await revision() ?? 0) > before }
+        XCTAssertTrue(grew, "the owner's file changed and the revision stayed")
+        // The mark the Settings card and the ⋯ dialog read again by.
+        let marked = await mark()
+        XCTAssertGreaterThan(marked, markBefore, "the owner's file changed and the mark stayed")
+        let own = try await firstStage()
+        XCTAssertEqual(own, .string("Alpha"))
+        let ownRevision = await revision()
+        let afterOwn = try XCTUnwrap(ownRevision)
+
+        // The window's own press needs no sampling cycle.
+        _ = try await Self.workflow(running, ["action": .string("reset_user")])
+        let reset = await DaemonFixture.poll { (await revision() ?? 0) > afterOwn }
+        XCTAssertTrue(reset, "the owner's file went and the revision stayed")
+        let english = try await firstStage()
+        XCTAssertEqual(english, .string("Requirements"))
+        let resetRevision = await revision()
+        let afterReset = try XCTUnwrap(resetRevision)
+
+        _ = try await running.daemon.handle(
+            .updateSettings(Settings(sleepMode: .off, monitoringEnabled: true, language: .ru)),
+            context: Self.windowCaller)
+        let spoken = await DaemonFixture.poll { (await revision() ?? 0) > afterReset }
+        XCTAssertTrue(spoken, "the language changed and the revision stayed")
+        let russian = try await firstStage()
+        XCTAssertEqual(russian, .string("Требования"))
+        let spokenMark = await DaemonFixture.poll { await mark() > marked }
+        XCTAssertTrue(spokenMark, "the language changed and the mark stayed")
+        await running.runtime.shutdown()
+    }
+
+    /// The project's workflow is a link to a file outside its tracker, where
+    /// no watch hears it: an edit of that file is a new revision on the next
+    /// sampling cycle, and the list carries the workflow again (review
+    /// 2026-12-02, M8).
+    func testAnEditOfTheFileTheProjectsWorkflowLeadsToIsANewRevision() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        func revision() async -> Int? {
+            await running.daemon.shared.snapshot()?.trackers.first { $0.project == project }?.revision
+        }
+        func firstStage() async throws -> JSONValue? {
+            let listed = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+            guard case let .object(reference)? = listed.payload["workflow"],
+                  case let .object(cycles)? = reference["cycles"],
+                  case let .array(task)? = cycles["task"], case let .object(first)? = task.first
+            else { return nil }
+            return first["name"]
+        }
+        _ = try await firstStage()
+        await running.daemon.runSamplingCycle()
+        let started = await revision()
+        let initial = try XCTUnwrap(started)
+
+        let outside = (project as NSString).deletingLastPathComponent + "/shared-workflow.md"
+        try Self.skippingWorkflow.write(toFile: outside, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(
+            atPath: Self.projectWorkflow(project), withDestinationPath: outside)
+        let linked = await DaemonFixture.poll { (await revision() ?? 0) > initial }
+        XCTAssertTrue(linked, "the link came and the revision stayed")
+        let alpha = try await firstStage()
+        XCTAssertEqual(alpha, .string("Alpha"))
+        await running.daemon.runSamplingCycle()
+        await running.daemon.runSamplingCycle()
+        let settled = await revision()
+        let before = try XCTUnwrap(settled)
+
+        let renamed = Self.skippingWorkflow.replacingOccurrences(of: "## Alpha", with: "## Delta")
+        try renamed.write(toFile: outside, atomically: true, encoding: .utf8)
+        await running.daemon.runSamplingCycle()
+        let grew = await DaemonFixture.poll { (await revision() ?? 0) > before }
+        XCTAssertTrue(grew, "the file the link leads to changed and the revision stayed")
+        let delta = try await firstStage()
+        XCTAssertEqual(delta, .string("Delta"))
+        await running.runtime.shutdown()
+    }
+
+    /// The mark moves with the owner's file where no tracker is read at
+    /// all: the Settings card has no list to wait for (fix round 1).
+    func testTheWorkflowMarkMovesWithoutATracker() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        func mark() async -> Int {
+            await running.daemon.shared.snapshot()?.trackerWorkflowMark ?? -1
+        }
+        await running.daemon.runSamplingCycle()
+        await running.daemon.runSamplingCycle()
+        let before = await mark()
+        XCTAssertGreaterThanOrEqual(before, 0)
+
+        try Self.skippingWorkflow.write(toFile: Self.userWorkflow(fixture), atomically: true, encoding: .utf8)
+        await running.daemon.runSamplingCycle()
+        let moved = await DaemonFixture.poll { await mark() > before }
+        XCTAssertTrue(moved, "the owner's file changed and the mark stayed")
+        await running.runtime.shutdown()
+    }
+
+    /// Every snapshot the helper builds carries the mark: a lease's
+    /// republish does not take it back to zero (fix round 2).
+    func testALeaseRepublishKeepsTheWorkflowMark() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        func mark() async -> Int {
+            await running.daemon.shared.snapshot()?.trackerWorkflowMark ?? -1
+        }
+        await running.daemon.runSamplingCycle()
+        await running.daemon.runSamplingCycle()
+        try Self.skippingWorkflow.write(toFile: Self.userWorkflow(fixture), atomically: true, encoding: .utf8)
+        await running.daemon.runSamplingCycle()
+        let marked = await mark()
+        XCTAssertGreaterThan(marked, 0)
+
+        await running.daemon.republishDeviceLeases()
+
+        let kept = await mark()
+        XCTAssertEqual(kept, marked, "a lease's republish took the mark back")
+        await running.runtime.shutdown()
+    }
+
+    /// A change of the language publishes one snapshot, with the new
+    /// settings and the new mark: none before it with the old settings
+    /// (fix round 2).
+    func testALanguageChangePublishesTheMarkWithTheNewSettings() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        await running.daemon.runSamplingCycle()
+        await running.daemon.runSamplingCycle()
+        let shared = await running.daemon.shared
+        let before = try XCTUnwrap(shared.numberedSnapshot())
+
+        _ = try await running.daemon.handle(
+            .updateSettings(Settings(sleepMode: .off, monitoringEnabled: true, language: .ru)),
+            context: Self.windowCaller)
+
+        let after = try XCTUnwrap(shared.numberedSnapshot())
+        XCTAssertEqual(after.generation, before.generation + 1, "a snapshot went out before the new settings")
+        XCTAssertEqual(after.snapshot.settings.language, .ru)
+        XCTAssertGreaterThan(after.snapshot.trackerWorkflowMark, before.snapshot.trackerWorkflowMark)
+        await running.runtime.shutdown()
+    }
+
+    /// Every line of the fixture reads into the request it names; a payload
+    /// that says too much or too little is refused before any file is
+    /// looked at.
+    func testTheWorkflowFixtureReads() throws {
+        let app = "/Users/owner/dev/app"
+        let requests = try Self.fixtureLines("tracker_workflow").map { line in
+            let request = try ProtocolCodec.decodeRequest(Data(line.utf8))
+            return try HelperRouteRequest.decode(kind: .trackerWorkflow, payload: request.payload)
+        }
+        XCTAssertEqual(requests, [
+            .trackerWorkflow(project: nil, action: .describe),
+            .trackerWorkflow(project: app, action: .describe),
+            .trackerWorkflow(project: nil, action: .showStandard),
+            .trackerWorkflow(project: nil, action: .editUser),
+            .trackerWorkflow(project: nil, action: .resetUser),
+            .trackerWorkflow(project: app, action: .copyToProject),
+            .trackerWorkflow(project: app, action: .forgetProject),
+            .trackerWorkflow(project: nil, action: .replaceWithStandard(.user)),
+            .trackerWorkflow(project: app, action: .replaceWithStandard(.project)),
+            // The ⋯ dialog's presses over the owner's file and the standard
+            // name the project its answer describes (fix round 1).
+            .trackerWorkflow(project: app, action: .showStandard),
+            .trackerWorkflow(project: app, action: .replaceWithStandard(.user)),
+            .trackerWorkflow(project: nil, action: .copyUser),
+            .trackerWorkflow(project: app, action: .extendProject),
+            .trackerWorkflow(project: nil, action: .showEffective),
+            .trackerWorkflow(project: app, action: .showEffective),
+            // A stage's notes (task 103).
+            .trackerWorkflow(
+                project: app,
+                action: .stageNote(
+                    .add, stage: "build", key: .init(task: 125, at: "2026-12-05 10:20"),
+                    text: "Dialog buttons go on the right.")),
+            .trackerWorkflow(
+                project: app,
+                action: .stageNote(.drop, stage: "build", key: .init(task: 125, at: "2026-12-05 10:20"), text: nil)),
+            .trackerWorkflow(
+                project: app,
+                action: .stageNote(
+                    .dismiss, stage: "build", key: .init(task: 131, at: "2026-12-06 09:02"), text: nil)),
+        ])
+        // A project as the answer's context is taken by every action.
+        for name in ["edit_user", "reset_user"] {
+            XCTAssertEqual(
+                try HelperRouteRequest.decode(
+                    kind: .trackerWorkflow, payload: ["action": .string(name), "project": .string(app)]),
+                .trackerWorkflow(project: app, action: name == "edit_user" ? .editUser : .resetUser))
+        }
+        for bad: [String: JSONValue] in [
+            [:],
+            ["action": .string("open")],
+            ["action": .number(1)],
+            ["action": .string("describe"), "colour": .string("red")],
+            ["action": .string("describe"), "scope": .string("user")],
+            ["action": .string("show_standard"), "project": .string("app")],
+            ["action": .string("copy_to_project")],
+            ["action": .string("forget_project")],
+            ["action": .string("extend_project")],
+            ["action": .string("copy_user"), "scope": .string("user")],
+            ["action": .string("copy_to_project"), "project": .string("app")],
+            ["action": .string("replace_with_standard")],
+            ["action": .string("replace_with_standard"), "scope": .string("both")],
+            ["action": .string("replace_with_standard"), "scope": .string("project")],
+        ] + Self.badStageNotes(app) {
+            XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .trackerWorkflow, payload: bad), "\(bad)")
+        }
+        XCTAssertFalse(HelperRouteKind.trackerWorkflow.namesAThread)
+        XCTAssertFalse(HelperRouteKind.trackerWorkflow.acceptsUnknownFields)
+    }
+}
+
+// A Codex window's `/new`, as the tracker model has it (tool/tracker_model,
+// worlds codex and codex_rules, 2026-12-02).
+extension TrackerRouteTests {
+    private static let codexPath =
+        "/opt/homebrew/lib/node_modules/@openai/codex/vendor/aarch64-apple-darwin/bin/codex"
+    private static let oldThread = "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a10"
+    private static let newThread = "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a20"
+    private static let codexWindow = process(pid: 4_242, parentPID: 1, path: codexPath, basename: "codex")
+    private static let codexServer = process(pid: 4_646, parentPID: 1, path: codexPath, basename: "codex")
+    private static let codexTools = process(
+        pid: 4_647, parentPID: 4_646, path: "/usr/bin/saqlume-mcp", basename: "saqlume-mcp")
+
+    /// The cycle that sees a Codex window on its new thread alone hands the
+    /// window's epic on to it; until it has, the old thread is still live,
+    /// as an old id is after `/clear`: another session asking for the epic
+    /// in between is refused (tool/tracker_model, codex_rules, rule 4).
+    func testACodexWindowsEpicIsNotFreeWhileTheCycleHandsItToTheNewThread() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running, epic) = try await Self.startOntoTheSharedServer(project, hooks: false)
+        defer { fixture.remove() }
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        // `/new`: a cycle sees the new thread before Codex writes it down.
+        fixture.sessionMetadataNow.set(loaded: [
+            Self.loaded(Self.oldThread, project, ago: 300),
+            LoadedAgentThread(id: Self.newThread, cwd: nil, loadedAt: Self.now.addingTimeInterval(-30), name: nil),
+        ])
+        await running.daemon.runSamplingCycle()
+        fixture.sessionMetadataNow.set(loaded: [
+            Self.loaded(Self.oldThread, project, ago: 300), Self.loaded(Self.newThread, project, ago: 30),
+        ])
+
+        let registry = await running.daemon.sessionRegistry
+        let gate = fixture.claudeJobs.holdNextListing()
+        let cycle = Task { await running.daemon.runSamplingCycle() }
+        await withCheckedContinuation { listing in
+            DispatchQueue.global().async {
+                gate.entered.wait()
+                listing.resume()
+            }
+        }
+        let moved = { registry.sessionsAndShape().shape.rootByThread[Self.newThread] != nil }
+        for _ in 0..<400 where !moved() { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(moved())
+        XCTAssertNil(registry.sessionsAndShape().shape.rootByThread[Self.oldThread])
+        let stranger = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.agent(.takeTask, ["epic": .number(Double(epic))]), context: Self.sessionCaller)
+        }
+        let during = try await desk.holder(of: epic)
+        gate.open.signal()
+        await cycle.value
+
+        XCTAssertEqual(stranger, "tracker_taken")
+        XCTAssertEqual(during, "codex \(Self.oldThread)")
+        let after = try await desk.holder(of: epic)
+        XCTAssertEqual(after, "codex \(Self.newThread)")
+        await running.runtime.shutdown()
+    }
+
+    /// The window's hooks keep it on the old thread after `/new` until an
+    /// event of the new one comes: the cycle sees the window on both threads
+    /// and hands nothing on. The new thread asking for the epic the old one
+    /// holds is the same window, not another session, and takes it;
+    /// another session is still refused (tool/tracker_model, codex, rule 3).
+    func testACodexWindowOnBothThreadsAfterNewTakesItsOwnEpic() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running, epic) = try await Self.startOntoTheSharedServer(project, hooks: true)
+        defer { fixture.remove() }
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        fixture.sessionMetadataNow.set(loaded: [
+            Self.loaded(Self.oldThread, project, ago: 300), Self.loaded(Self.newThread, project, ago: 30),
+        ])
+        await running.daemon.runSamplingCycle()
+        let shape = await running.daemon.sessionRegistry.sessionsAndShape().shape
+        XCTAssertEqual(
+            Set(shape.rootByThread.filter { $0.value == Self.codexWindow.identity }.keys),
+            [Self.oldThread, Self.newThread])
+
+        let stranger = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.agent(.takeTask, ["epic": .number(Double(epic))]), context: Self.sessionCaller)
+        }
+        let own = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.agent(.takeTask, ["epic": .number(Double(epic))]),
+                context: Self.codexCaller(Self.newThread))
+        }
+
+        XCTAssertEqual(stranger, "tracker_taken")
+        XCTAssertNil(own)
+        let holder = try await desk.holder(of: epic)
+        XCTAssertEqual(holder, "codex \(Self.newThread)")
+        await running.runtime.shutdown()
+    }
+
+    /// A Codex window on both threads after `/new` moving a task into the
+    /// epic its old thread leads hears no note of its own move, by either
+    /// thread; the task's holder does (task 106, review finding 3).
+    func testACodexWindowOnBothThreadsHearsNothingOfItsMove() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running, epic) = try await Self.startOntoTheSharedServer(project, hooks: true)
+        defer { fixture.remove() }
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let index = await desk.index()
+        let task = try XCTUnwrap(index.items.first { !$0.isEpic }?.number)
+        _ = try await desk.apply(.agentStatus(number: task, by: Self.leadAgent, status: .working, slug: nil, expecting: nil))
+        fixture.sessionMetadataNow.set(loaded: [
+            Self.loaded(Self.oldThread, project, ago: 300), Self.loaded(Self.newThread, project, ago: 30),
+        ])
+        await running.daemon.runSamplingCycle()
+        let shape = await running.daemon.sessionRegistry.sessionsAndShape().shape
+        XCTAssertEqual(
+            Set(shape.rootByThread.filter { $0.value == Self.codexWindow.identity }.keys),
+            [Self.oldThread, Self.newThread])
+
+        _ = try await Self.move(task, into: epic, running, as: Self.codexCaller(Self.newThread))
+
+        let toHolder = await Self.notice(running)
+        let toOld = await running.daemon.trackerNoticeBox?.take(vendor: .codex, sessionID: Self.oldThread)
+        let toNew = await running.daemon.trackerNoticeBox?.take(vendor: .codex, sessionID: Self.newThread)
+        XCTAssertTrue(
+            toHolder?.hasSuffix(" moved task \(task) \"Fix the login\" into epic \(epic) \"Auth\".") == true,
+            String(describing: toHolder))
+        XCTAssertEqual(toHolder?.components(separatedBy: "Saqlume: ").count, 2, "one note")
+        XCTAssertNil(toOld)
+        XCTAssertNil(toNew)
+        await running.runtime.shutdown()
+    }
+
+    /// A call of [thread] through the MCP server the shared server started
+    /// for it.
+    private static func codexCaller(_ thread: String) -> RequestContext {
+        RequestContext(callerIdentity: codexTools.identity).naming(thread: thread)
+    }
+
+    /// A thread of the shared server, written down in [project], loaded
+    /// [ago] seconds before now.
+    private static func loaded(_ thread: String, _ project: String, ago: TimeInterval) -> LoadedAgentThread {
+        LoadedAgentThread(id: thread, cwd: project, loadedAt: now.addingTimeInterval(-ago), name: nil)
+    }
+
+    /// Codex window `codexWindow`, onto Codex's shared server, in [project]
+    /// on `oldThread`, beside the Claude Code session of `start(agentCwd:)`,
+    /// with the tracker of `trackerWithATask` and an epic `oldThread` holds;
+    /// one cycle run. With [hooks], an event of `oldThread` bound the window
+    /// to it at its first turn.
+    private static func startOntoTheSharedServer(
+        _ project: String, hooks: Bool
+    ) async throws -> (DaemonFixture, RunningDaemon, Int) {
+        let claude = process(
+            pid: 4_141, parentPID: 1, path: "/private/home/.local/share/claude/versions/2.1.300",
+            basename: "claude", cwd: project)
+        let codex = process(pid: 4_242, parentPID: 1, path: codexPath, basename: "codex", cwd: project)
+        let fixture = try DaemonFixture(
+            settings: Settings(sleepMode: .off, monitoringEnabled: true),
+            processes: [[window, claude, script, codex, codexServer, codexTools]]
+        )
+        fixture.sessionMetadataByPID = [
+            claude.identity.pid: AgentSessionMetadata(name: "tracker", reportedState: nil, sessionID: claudeSession),
+        ]
+        fixture.argumentClassifier = CodexSharedServerAt(pid: codexServer.identity.pid)
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: nil, reportedState: nil, sessionIDs: [], sessionsKeptElsewhere: true),
+            pid: codex.identity.pid)
+        fixture.sessionMetadataNow.set(loaded: [loaded(oldThread, project, ago: 300)])
+        let running = try await fixture.start()
+        try await trackerWithATask(project, running)
+        _ = try await running.daemon.handle(
+            try change(project, ["kind": .string("add_epic"), "title": .string("Auth")]), context: windowCaller)
+        if hooks {
+            _ = try await running.daemon.handle(.hookEvent(HookEvent(
+                vendor: .codex, event: "UserPromptSubmit", sessionID: oldThread,
+                cwdBasename: (project as NSString).lastPathComponent, timestamp: now
+            )), context: .unknown)
+        }
+        await running.daemon.runSamplingCycle()
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let index = await desk.index()
+        let epic = try XCTUnwrap(index.items.first { $0.isEpic }?.number)
+        _ = try await running.daemon.handle(
+            try agent(.takeTask, ["epic": .number(Double(epic))]), context: codexCaller(oldThread))
+        let holder = try await desk.holder(of: epic)
+        XCTAssertEqual(holder, "codex \(oldThread)")
+        if hooks {
+            let named = await running.daemon.sessionRegistry.sessionsAndShape().sessions
+                .first { $0.rootIdentity == codexWindow.identity }?.agentSessionID
+            XCTAssertEqual(named, oldThread, "the event bound the window")
+        }
+        return (fixture, running, epic)
+    }
+}
+
+// A session leads a release: take_release, set_release and the release
+// targets of the other tools (`docs/records/2026-11-30-tracker-stages-design.md`,
+// «Цикл выпуска»; task 5 of the releases plan).
+extension TrackerRouteTests {
+    /// The stages of the standard's release cycle.
+    private static let releaseStages = ["changes", "version", "verify", "build", "trial", "acceptance", "publish"]
+
+    /// Tasks 1 "a" and 2 "b", with their requests, done from the window into
+    /// release 3, the next one; the project's desk.
+    private static func releaseWithTwoTasks(
+        _ project: String, _ running: RunningDaemon
+    ) async throws -> TrackerDesk {
+        for fields: [String: JSONValue] in [
+            ["kind": .string("create")],
+            ["kind": .string("add_task"), "title": .string("a"), "body": .string("Request A")],
+            ["kind": .string("add_task"), "title": .string("b"), "body": .string("Request B")],
+            ["kind": .string("set_status"), "number": .number(1), "status": .string("done")],
+            ["kind": .string("set_status"), "number": .number(2), "status": .string("done")],
+        ] {
+            try await owner(project, running, fields, delivered: nil)
+        }
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let index = await desk.index()
+        XCTAssertEqual(index.items.filter(\.isRelease).map(\.number), [3])
+        return desk
+    }
+
+    /// The `release.md` of release 3, as the disk has it.
+    private static func releaseFile(_ project: String, _ number: Int = 3) throws -> TrackerDocument {
+        TrackerFormat.parse(try String(
+            contentsOfFile: project + "/.tracker/\(number)-release/release.md", encoding: .utf8))
+    }
+
+    private static func notes(_ doc: TrackerDocument) -> [String] {
+        doc.entries.filter { $0.author == "note" }.map { $0.text.trimmingCharacters(in: .newlines) }
+    }
+
+    /// The lead walks release 3 to its acceptance gate and waits there; the
+    /// owner accepts the composition [composition].
+    private static func walkToPublish(
+        _ project: String, _ running: RunningDaemon, _ desk: TrackerDesk, composition: [Int]
+    ) async throws {
+        for key in ["changes", "version", "verify", "build"] {
+            _ = try await ask(running, .setStage, ["release": .number(3), "stage": .string(key)])
+        }
+        _ = try await ask(running, .setStage, [
+            "release": .number(3), "stage": .string("acceptance"), "skip": .string("Nothing to run."),
+        ])
+        _ = try await ask(running, .setTask, ["release": .number(3), "status": .string("review")])
+        await desk.rescan()
+        let waiting = await desk.index().item(3)?.waitSince
+        let since = try XCTUnwrap(waiting)
+        try await owner(project, running, [
+            "kind": .string("accept_stage"), "number": .number(3), "stage": .string("acceptance"),
+            "since": .number(Double(since)), "composition": .array(composition.map { .number(Double($0)) }),
+        ], delivered: nil)
+        _ = try await ask(running, .setStage, ["release": .number(3), "stage": .string("publish")])
+    }
+
+    /// take_release makes the caller the release's lead, as take_task makes
+    /// an epic's, and answers what to do first and the stages of `# Release`.
+    func testTakeReleaseMakesTheLead() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, second: true)
+        defer { fixture.remove() }
+        let desk = try await Self.releaseWithTwoTasks(project, running)
+        await running.daemon.runSamplingCycle()
+
+        let taken = try await Self.ask(running, .takeRelease, ["release": .number(3)])
+
+        XCTAssertEqual(taken.payload["number"], .number(3))
+        let lead = try await desk.holder(of: 3)
+        XCTAssertEqual(lead, "claude \(Self.claudeSession)")
+        XCTAssertEqual(Self.notes(try Self.releaseFile(project)).last, "led by tracker")
+        let first = Self.standard.firstThing.trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertEqual(taken.payload["first_thing"], .string(first))
+        XCTAssertEqual(taken.payload["stage"], .null)
+        XCTAssertEqual(taken.payload["workflow"], .string("standard"))
+        XCTAssertEqual(Self.marks(taken), Self.releaseStages.map { $0 + " ahead" })
+
+        // Moved on, the release's stages and texts come back, as a task's do.
+        let moved = try await Self.ask(running, .setStage, ["release": .number(3), "stage": .string("changes")])
+        XCTAssertEqual(moved.payload["stage"], .string("changes"))
+        XCTAssertEqual(moved.payload["stage_text"], .string(Self.stageText(.release, "changes")))
+        XCTAssertEqual(Array(Self.marks(moved).prefix(2)), ["changes current", "version ahead"])
+        let read = try await Self.ask(running, .describeTracker, ["release": .number(3)])
+        XCTAssertEqual(read.payload["stage_text"], .string(Self.stageText(.release, "changes")))
+        XCTAssertEqual(Self.marks(read), Self.marks(moved))
+
+        // Another live session does not take it over, as with an epic.
+        let other = await Self.failureCode {
+            try await Self.ask(running, .takeRelease, ["release": .number(3)], as: Self.secondCaller)
+        }
+        XCTAssertEqual(other, "tracker_taken")
+        let still = try await desk.holder(of: 3)
+        XCTAssertEqual(still, "claude \(Self.claudeSession)")
+        await running.runtime.shutdown()
+    }
+
+    /// set_release {title}: the lead names the release, and the feed says so.
+    func testSetReleaseTitle() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        _ = try await Self.releaseWithTwoTasks(project, running)
+        await running.daemon.runSamplingCycle()
+        let before = try Self.releaseFile(project)
+
+        let free = await Self.failureCode {
+            try await Self.ask(running, .setRelease, ["release": .number(3), "title": .string("0.6.0")])
+        }
+
+        XCTAssertEqual(free, "tracker_not_held")
+        XCTAssertEqual(try Self.releaseFile(project), before)
+
+        _ = try await Self.ask(running, .takeRelease, ["release": .number(3)])
+        let named = try await Self.ask(running, .setRelease, ["release": .number(3), "title": .string(" 0.6.0 ")])
+
+        XCTAssertEqual(named.payload["number"], .number(3))
+        XCTAssertEqual(named.payload["title"], .string("0.6.0"))
+        let release = try Self.releaseFile(project)
+        XCTAssertEqual(release.value("title"), "0.6.0")
+        XCTAssertEqual(Self.notes(release).last, "title 0.6.0 by tracker")
+        let listed = try await Self.ask(running, .describeTracker, [:])
+        let row = try Self.items(listed).first { $0["number"] == .number(3) }
+        XCTAssertEqual(row?["title"], .string("0.6.0"))
+        XCTAssertEqual(row?["is_release"], .bool(true))
+        await running.runtime.shutdown()
+    }
+
+    /// set_release {closed: true} on the last stage closes the release into
+    /// the archive; before it, tracker_stage_not_last.
+    func testSetReleaseClosedOnTheLastStage() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.releaseWithTwoTasks(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await Self.ask(running, .takeRelease, ["release": .number(3)])
+        _ = try await Self.ask(running, .setStage, ["release": .number(3), "stage": .string("changes")])
+
+        let early = await Self.failureCode {
+            try await Self.ask(running, .setRelease, ["release": .number(3), "closed": .bool(true)])
+        }
+
+        XCTAssertEqual(early, "tracker_stage_not_last")
+        XCTAssertNil(try Self.releaseFile(project).value("closed").flatMap { $0.isEmpty ? nil : $0 })
+
+        try await Self.walkToPublish(project, running, desk, composition: [1, 2])
+        let closed = try await Self.ask(running, .setRelease, ["release": .number(3), "closed": .bool(true)])
+
+        XCTAssertEqual(closed.payload["number"], .number(3))
+        XCTAssertEqual(closed.payload["archived"], .bool(true))
+        XCTAssertNil(closed.payload["folder"])
+        let index = await desk.index()
+        XCTAssertNil(index.item(3))
+        XCTAssertEqual(index.archive?.row(3)?.kind, .release)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.tracker/3-release"))
+        await running.runtime.shutdown()
+    }
+
+    /// set_release takes exactly one of title and closed: both, neither, a
+    /// closed that is not true, or a title that is empty, too long or on two
+    /// lines are refused as the payload is read.
+    func testSetReleaseTakesOneOfTitleAndClosed() throws {
+        let release: [String: JSONValue] = ["release": .number(3)]
+        let bad: [(HelperRouteKind, [String: JSONValue])] = [
+            (.setRelease, release),
+            (.setRelease, release.merging(["title": .string("0.6.0"), "closed": .bool(true)]) { $1 }),
+            (.setRelease, release.merging(["closed": .bool(false)]) { $1 }),
+            (.setRelease, release.merging(["closed": .string("true")]) { $1 }),
+            (.setRelease, release.merging(["title": .string("")]) { $1 }),
+            (.setRelease, release.merging(["title": .string("   ")]) { $1 }),
+            (.setRelease, release.merging(["title": .string(String(repeating: "a", count: 61))]) { $1 }),
+            (.setRelease, release.merging(["title": .string("0.6\n0")]) { $1 }),
+            (.setRelease, release.merging(["title": .number(6)]) { $1 }),
+            (.setRelease, release.merging(["title": .string("0.6.0"), "task": .number(1)]) { $1 }),
+            (.setRelease, ["title": .string("0.6.0")]),
+            (.setRelease, ["release": .number(0), "title": .string("0.6.0")]),
+            (.takeRelease, [:]),
+            (.takeRelease, ["task": .number(3)]),
+            (.takeRelease, ["release": .number(3), "slug": .string("x")]),
+            // A release is taken with take_release, not take_task.
+            (.takeTask, ["release": .number(3)]),
+            (.setStage, ["task": .number(1), "release": .number(3), "stage": .string("version")]),
+            (.addTask, ["release": .number(3), "title": .string("a")]),
+            // A release is handed over at a gate and nothing else.
+            (.setTask, ["release": .number(3), "status": .string("working")]),
+            (.setTask, ["release": .number(3), "status": .string("done")]),
+            (.setTask, ["release": .number(3), "status": .string("open")]),
+        ]
+        for (kind, payload) in bad {
+            XCTAssertThrowsError(try HelperRouteRequest.decode(kind: kind, payload: payload), "\(kind) \(payload)") {
+                XCTAssertEqual($0 as? HelperRouteValidationError, .invalidPayload, "\(kind) \(payload)")
+            }
+        }
+        XCTAssertEqual(
+            try HelperRouteRequest.decode(
+                kind: .setRelease,
+                payload: release.merging(["title": .string(String(repeating: "я", count: 60))]) { $1 }),
+            .setRelease(release: 3, edit: .title(String(repeating: "я", count: 60))))
+        XCTAssertEqual(
+            try HelperRouteRequest.decode(kind: .setRelease, payload: release.merging(["closed": .bool(true)]) { $1 }),
+            .setRelease(release: 3, edit: .close))
+    }
+
+    /// describe_tracker {release} lists its tasks with their requests, the
+    /// live ones and the archived; a closed release lists what it shipped,
+    /// its `## Composition`, whatever became of the tasks since.
+    func testDescribeAReleaseListsItsTasks() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.releaseWithTwoTasks(project, running)
+        try await Self.owner(project, running, [
+            "kind": .string("add_task"), "title": .string("c"), "body": .string("Request C"),
+        ], delivered: nil)
+        try await Self.owner(project, running, [
+            "kind": .string("move_to_release"), "number": .number(4), "release": .number(3),
+        ], delivered: nil)
+        await running.daemon.runSamplingCycle()
+
+        let open = try await Self.ask(running, .describeTracker, ["release": .number(3)])
+
+        XCTAssertEqual(open.type, "tracker_release")
+        XCTAssertEqual(open.payload["notes"], .string(project + "/.tracker/notes.md"))
+        XCTAssertNil(open.payload["archived"])
+        XCTAssertNil(open.payload["releases_off"])
+        XCTAssertEqual(Self.tasks(open), [
+            [.number(1), .string("a"), .string("done"), .bool(true), .string("Request A")],
+            [.number(2), .string("b"), .string("done"), .bool(true), .string("Request B")],
+            [.number(4), .string("c"), .string("open"), .bool(false), .string("Request C")],
+        ])
+
+        try await Self.owner(project, running, [
+            "kind": .string("set_status"), "number": .number(4), "status": .string("done"),
+        ], delivered: nil)
+        _ = try await Self.ask(running, .takeRelease, ["release": .number(3)])
+        try await Self.walkToPublish(project, running, desk, composition: [1, 2, 4])
+        _ = try await Self.ask(running, .setRelease, ["release": .number(3), "closed": .bool(true)])
+        // Task 1 comes back from the archive: the closed release still
+        // lists it, by its composition.
+        try await Self.owner(project, running, ["kind": .string("reopen"), "number": .number(1)], delivered: nil)
+
+        let closed = try await Self.ask(running, .describeTracker, ["release": .number(3)])
+
+        XCTAssertEqual(closed.type, "tracker_release")
+        XCTAssertEqual(closed.payload["archived"], .bool(true))
+        XCTAssertEqual(Self.tasks(closed).map { Array($0.prefix(2)) + [$0[4]] }, [
+            [.number(1), .string("a"), .string("Request A")],
+            [.number(2), .string("b"), .string("Request B")],
+            [.number(4), .string("c"), .string("Request C")],
+        ])
+        XCTAssertEqual(Self.tasks(closed).first?[3], .bool(false))
+        XCTAssertEqual(Self.tasks(closed).last?[3], .bool(true))
+        await running.runtime.shutdown()
+    }
+
+    /// The `tasks` of a release's answer, each as its number, title, status,
+    /// archived and request.
+    private static func tasks(_ answer: HelperRouteResponse) -> [[JSONValue]] {
+        guard case let .array(tasks)? = answer.payload["tasks"] else { return [] }
+        return tasks.compactMap { task in
+            guard case let .object(fields) = task else { return nil }
+            return ["number", "title", "status", "archived", "request"].map { fields[$0] ?? .null }
+        }
+    }
+
+    /// A release named as a task or an epic, or a task named as a release,
+    /// is no such item: the tools of the one never change the other.
+    func testAReleaseNumberAsATaskIsRefused() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.releaseWithTwoTasks(project, running)
+        try await Self.owner(project, running, ["kind": .string("add_task"), "title": .string("c")], delivered: nil)
+        try await Self.owner(project, running, ["kind": .string("add_epic"), "title": .string("E")], delivered: nil)
+        await running.daemon.runSamplingCycle()
+        let before = try Self.releaseFile(project)
+
+        for (kind, payload): (HelperRouteKind, [String: JSONValue]) in [
+            (.takeTask, ["task": .number(3)]),
+            (.takeTask, ["epic": .number(3)]),
+            (.setTask, ["task": .number(3), "status": .string("review")]),
+            (.setStage, ["task": .number(3), "stage": .string("changes")]),
+            (.setStage, ["epic": .number(3), "stage": .string("changes")]),
+            (.postTask, ["task": .number(3), "text": .string("Hello.")]),
+            (.putFile, ["epic": .number(3), "name": .string("a.txt"), "text": .string("a")]),
+            (.describeTracker, ["task": .number(3)]),
+            (.describeTracker, ["epic": .number(3)]),
+            // A task or an epic named as a release.
+            (.takeRelease, ["release": .number(4)]),
+            (.takeRelease, ["release": .number(5)]),
+            (.setRelease, ["release": .number(4), "title": .string("0.6.0")]),
+            (.setStage, ["release": .number(4), "stage": .string("build")]),
+            (.postTask, ["release": .number(5), "text": .string("Hello.")]),
+            (.describeTracker, ["release": .number(4)]),
+            (.describeTracker, ["release": .number(5)]),
+            // An archived task, read as a release.
+            (.describeTracker, ["release": .number(1)]),
+        ] {
+            let failed = await Self.failureCode { try await Self.ask(running, kind, payload) }
+            XCTAssertEqual(failed, "tracker_no_such_item", "\(kind) \(payload)")
+        }
+        XCTAssertEqual(try Self.releaseFile(project), before)
+        let holder = try await desk.holder(of: 4)
+        XCTAssertNil(holder)
+        await running.runtime.shutdown()
+    }
+
+    /// Releases switched off freeze a release: its tools are refused
+    /// tracker_releases_off, as the desk refuses them, and it still reads.
+    func testAFrozenReleaseRefusesTheSessionsTools() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        _ = try await Self.releaseWithTwoTasks(project, running)
+        try Self.withoutReleases(project)
+        await running.daemon.runSamplingCycle()
+        let before = try Self.releaseFile(project)
+
+        for (kind, payload): (HelperRouteKind, [String: JSONValue]) in [
+            (.takeRelease, ["release": .number(3)]),
+            (.setRelease, ["release": .number(3), "title": .string("0.6.0")]),
+            (.setRelease, ["release": .number(3), "closed": .bool(true)]),
+            (.setStage, ["release": .number(3), "stage": .string("changes")]),
+            (.setTask, ["release": .number(3), "status": .string("review")]),
+        ] {
+            let failed = await Self.failureCode { try await Self.ask(running, kind, payload) }
+            XCTAssertEqual(failed, "tracker_releases_off", "\(kind) \(payload)")
+        }
+        XCTAssertEqual(try Self.releaseFile(project), before)
+        let read = try await Self.ask(running, .describeTracker, ["release": .number(3)])
+        XCTAssertEqual(read.type, "tracker_release")
+        // The MCP server tells it no lead's rules: take_release would refuse.
+        XCTAssertEqual(read.payload["releases_off"], .bool(true))
+        XCTAssertEqual(Self.tasks(read).map { $0[0] }, [.number(1), .number(2)])
+        await running.runtime.shutdown()
+    }
+
+    /// The owner's window titles an open release (`retitle_release`) and
+    /// deletes one with no task (`remove`); one with tasks stays. The route
+    /// gives both the project's workflow: releases off, both are refused
+    /// tracker_releases_off (final review, finding 1).
+    func testTheOwnerTitlesAndRemovesARelease() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        _ = try await Self.releaseWithTwoTasks(project, running)
+        func owner(_ fields: [String: JSONValue]) async -> String? {
+            await Self.failureCode {
+                try await running.daemon.handle(try Self.change(project, fields), context: Self.windowCaller)
+            }
+        }
+
+        var failed = await owner(["kind": .string("retitle_release"), "number": .number(3), "title": .string("0.6.0")])
+        XCTAssertNil(failed)
+        let titled = try Self.releaseFile(project)
+        XCTAssertEqual(titled.title, "0.6.0")
+        XCTAssertEqual(Self.notes(titled).last, "title 0.6.0 by owner")
+        failed = await owner(["kind": .string("remove"), "number": .number(3)])
+        XCTAssertEqual(failed, "tracker_release_has_tasks")
+        failed = await owner(["kind": .string("new_release"), "title": .string("Hotfix")])
+        XCTAssertNil(failed)
+
+        try Self.withoutReleases(project)
+        await running.daemon.runSamplingCycle()
+        failed = await owner(["kind": .string("remove"), "number": .number(4)])
+        XCTAssertEqual(failed, "tracker_releases_off")
+        failed = await owner(["kind": .string("retitle_release"), "number": .number(4), "title": .string("0.5.1")])
+        XCTAssertEqual(failed, "tracker_releases_off")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: project + "/.tracker/4-hotfix/release.md"))
+
+        try FileManager.default.removeItem(atPath: project + "/.tracker/workflow.md")
+        await running.daemon.runSamplingCycle()
+        failed = await owner(["kind": .string("remove"), "number": .number(4)])
+        XCTAssertNil(failed)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.tracker/4-hotfix"))
+        await running.runtime.shutdown()
+    }
+}
+
+/// The process started as Codex's shared server, and every other one a
+/// session, as `codex app-server` and the rest read.
+private struct CodexSharedServerAt: EphemeralArgumentClassifying {
+    let pid: Int32
+
+    func classify(identity: ProcessIdentity, resolvedExecutablePath: String) throws -> EphemeralArgumentVerdict? {
+        EphemeralArgumentVerdict(vendor: nil, invocation: identity.pid == pid ? .sharedServer : .session)
+    }
+}
+
+// A stage's notes from the owner's words before returns (task 103).
+extension TrackerRouteTests {
+    /// Presses on a stage's notes the decoding refuses: no project, a bad
+    /// stage key, task or time, a rule with no text, a text where none goes.
+    fileprivate static func badStageNotes(_ app: String) -> [[String: JSONValue]] {
+        let good: [String: JSONValue] = [
+            "action": .string("dismiss_return"), "project": .string(app), "stage": .string("build"),
+            "task": .number(1), "at": .string("2026-12-05 10:20"),
+        ]
+        return [
+            good.filter { $0.key != "project" },
+            good.merging(["stage": .string("Build")]) { $1 },
+            good.merging(["task": .number(0)]) { $1 },
+            good.merging(["task": .number(1.5)]) { $1 },
+            good.merging(["at": .string("2026-12-05")]) { $1 },
+            good.merging(["at": .string("2026-02-31 10:20")]) { $1 },
+            good.merging(["at": .string("2026-12-05 10:20:00")]) { $1 },
+            // Of a mark's length, but not as a mark writes it (review of
+            // task 103, finding 12).
+            good.merging(["at": .string("2026:12:05-10-20")]) { $1 },
+            good.merging(["at": .string("2026-12-05T10:20")]) { $1 },
+            good.merging(["text": .string("words")]) { $1 },
+            good.merging(["action": .string("add_stage_note")]) { $1 },
+            good.merging(["action": .string("add_stage_note"), "text": .number(1)]) { $1 },
+            good.filter { $0.key != "at" },
+            ["action": .string("describe"), "stage": .string("build")],
+        ]
+    }
+
+    private static func stageFigures(
+        _ project: String, _ running: RunningDaemon, _ stage: String
+    ) async throws -> [String: JSONValue] {
+        let answer = try await running.daemon.handle(
+            try HelperRouteRequest.decode(
+                kind: .trackerStageStats, payload: ["project": .string(project), "last": .null]),
+            context: windowCaller)
+        guard case let .array(stages)? = answer.payload["stages"],
+            case let .object(found)? = stages.first(where: {
+                if case let .object(fields) = $0 { fields["stage"] == .string(stage) } else { false }
+            })
+        else {
+            XCTFail("no stage \(stage)")
+            return [:]
+        }
+        return found
+    }
+
+    /// The owner's words before a return are offered as a comment; made a
+    /// rule, it goes into the project's addition, made from the template,
+    /// is committed, reaches the stage's text and is offered no more; taken
+    /// out, it stays let go.
+    // Review of task 162, finding 1 (Important): a project's workflow file
+    // that begins with a byte order mark takes a rule: the desk compares the
+    // very bytes the route read, the mark included, and refused every press.
+    // Task 163: a rule's time is written in the zone the feed's times are,
+    // the desk's, not the machine's: the figures read both alike. The
+    // return of the rule's minute is seen, so not after it; a second return
+    // of a minute is named by its number.
+    func testARulesTimeIsTheFeedsAndAReturnHasItsNumber() async throws {
+        guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        // No machine runs the tests in this zone: +14 hours.
+        let zone = TimeZone(identifier: "Pacific/Kiritimati")!
+        let (fixture, running) = try await Self.start(agentCwd: project, timeZone: zone)
+        defer { fixture.remove() }
+        let wait = try await Self.waitingAtTheFirstGate(project, running)
+        _ = try await running.daemon.handle(
+            try Self.accept(project, stage: "requirements", since: wait), context: Self.windowCaller)
+        _ = try await Self.ask(running, .setStage, ["task": .number(1), "stage": .string("design")])
+        _ = try await running.daemon.handle(
+            try Self.change(project, [
+                "kind": .string("return_to_stage"), "number": .number(1), "stage": .string("requirements"),
+                "text": .string("Ask the owner first."),
+            ]),
+            context: Self.windowCaller)
+        let figures = try await Self.stageFigures(project, running, "requirements")
+        guard case let .array(comments)? = figures["comments"], case let .object(comment)? = comments.first,
+            let at = comment["at"]?.text
+        else { return XCTFail("no comment: \(figures)") }
+        XCTAssertEqual(comment["nth"], .number(1))
+        XCTAssertEqual(at, TrackerWorkflowNotes.stamp(fixture.clock.now(), zone: zone))
+
+        func note(_ action: String, _ extra: [String: JSONValue]) async throws -> HelperRouteResponse {
+            try await Self.workflow(
+                running,
+                [
+                    "action": .string(action), "project": .string(project), "stage": .string("requirements"),
+                    "task": .number(1), "at": .string(at),
+                ].merging(extra) { $1 })
+        }
+        _ = try await note("add_stage_note", ["text": .string("Ask the owner first.")])
+        _ = try await note("dismiss_return", ["nth": .number(2)])
+        let file = try XCTUnwrap(Self.read(Self.projectWorkflow(project)))
+        XCTAssertTrue(file.contains("- Ask the owner first. <!-- rule #1 \(at), added \(at), seen #1 -->"), file)
+        XCTAssertTrue(file.contains("<!-- dismissed #1 \(at)/2 -->"), file)
+        let after = try await Self.stageFigures(project, running, "requirements")
+        guard case let .array(rules)? = after["rules"], case let .object(rule)? = rules.first else {
+            return XCTFail("no rule: \(after)")
+        }
+        XCTAssertEqual(rule["returns_after"], .number(0), "\(after)")
+
+        for nth: JSONValue in [.number(0), .number(1.5), .string("2")] {
+            let refused = await Self.failureCode { try await note("dismiss_return", ["nth": nth]) }
+            XCTAssertEqual(refused, "invalidPayload", "\(nth)")
+        }
+    }
+
+    // Review of task 163, finding 4: a task returned twice in a minute and
+    // closed in it before the rule of its first return is written. Its
+    // second return is in the archive, which the rule looks into: seen, so
+    // not after it.
+    func testARuleSeesTheReturnsOfATaskClosedInItsMinute() async throws {
+        guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let wait = try await Self.waitingAtTheFirstGate(project, running)
+        _ = try await running.daemon.handle(
+            try Self.accept(project, stage: "requirements", since: wait), context: Self.windowCaller)
+        _ = try await Self.ask(running, .setStage, ["task": .number(1), "stage": .string("design")])
+        for words in ["Ask the owner first.", "Ask again."] {
+            // A task returned is not returned again before it is back at work.
+            _ = try await running.daemon.handle(
+                try Self.change(project, ["kind": .string("set_status"), "number": .number(1), "status": .string("review")]),
+                context: Self.windowCaller)
+            _ = try await running.daemon.handle(
+                try Self.change(project, [
+                    "kind": .string("return_to_stage"), "number": .number(1), "stage": .string("requirements"),
+                    "text": .string(words),
+                ]),
+                context: Self.windowCaller)
+        }
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("set_status"), "number": .number(1), "status": .string("done")]),
+            context: Self.windowCaller)
+        let figures = try await Self.stageFigures(project, running, "requirements")
+        guard case let .array(comments)? = figures["comments"],
+            let first = comments.lazy.compactMap({ one -> [String: JSONValue]? in
+                if case let .object(comment) = one, comment["nth"] == .number(1) { comment } else { nil }
+            }).first,
+            let at = first["at"]?.text
+        else { return XCTFail("no comment: \(figures)") }
+        XCTAssertEqual(comments.count, 2, "\(figures)")
+        // The snapshot's file put in another's place by `refs/replace`: the
+        // rule reads the history's own, as the figures do (codex review of
+        // task 165, round 5, finding 4).
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let root = await desk.root
+        let rows = await desk.index().archive?.rows ?? []
+        let row = try XCTUnwrap(rows.first { $0.number == 1 })
+        let listed = TrackerHistory.run(["ls-tree", "-r", "-z", row.commit], root: root)
+        let blobs = listed.output.split(separator: 0).map { record -> (blob: String, path: String) in
+            let line = String(decoding: record, as: UTF8.self)
+            let tab = line.firstIndex(of: "\t") ?? line.endIndex
+            let fields = line[..<tab].split(separator: " ")
+            let name = tab < line.endIndex ? String(line[line.index(after: tab)...]) : ""
+            return (fields.count == 3 ? String(fields[2]) : "", name)
+        }
+        let own = try XCTUnwrap(blobs.first { $0.path == row.path + "/task.md" })
+        let other = try XCTUnwrap(blobs.first { $0.blob != own.blob && !$0.path.hasSuffix("/task.md") })
+        XCTAssertEqual(TrackerHistory.run(["replace", own.blob, other.blob], root: root).status, 0)
+        _ = try await Self.workflow(
+            running,
+            [
+                "action": .string("add_stage_note"), "project": .string(project), "stage": .string("requirements"),
+                "task": .number(1), "at": .string(at), "text": .string("Ask the owner first."),
+            ])
+        let file = try XCTUnwrap(Self.read(Self.projectWorkflow(project)))
+        XCTAssertTrue(file.contains(", seen #1 #1/2 -->"), file)
+        let after = try await Self.stageFigures(project, running, "requirements")
+        guard case let .array(rules)? = after["rules"], case let .object(rule)? = rules.first else {
+            return XCTFail("no rule: \(after)")
+        }
+        XCTAssertEqual(rule["returns_after"], .number(0), "\(after)")
+    }
+
+    // Review of task 163, finding 5: a return let go before task 163 in the
+    // hour an autumn clock change repeats was named by the minute the
+    // figures read it as, the minute before it; it is offered no more.
+    func testAReturnLetGoBeforeTheOffsetsStaysLetGo() async throws {
+        guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let zone = TimeZone(identifier: "America/New_York")!
+        let (fixture, running) = try await Self.start(agentCwd: project, timeZone: zone)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        let task = try Self.taskFile(project)
+        let old = "\n## 2026-11-01 01:50 · note\nstage requirements by s\n"
+            + "\n## 2026-11-01 01:52 · note\nstage design by s\n"
+            + "\n## 2026-11-01 01:55 · note\nstage build by s\n"
+            + "\n## 2026-11-01 01:05 · owner\nfix it\n"
+            + "\n## 2026-11-01 01:05 · note\nreturned to stage design by owner\n"
+        let folder = try XCTUnwrap(
+            try FileManager.default.contentsOfDirectory(atPath: project + "/.tracker").first { $0.hasPrefix("1-") })
+        // The feed's own entries go: they are of the fixture's clock, later.
+        let head = try XCTUnwrap(task.components(separatedBy: "\n## ").first)
+        try (head + "\n" + old).write(
+            toFile: project + "/.tracker/" + folder + "/task.md", atomically: true, encoding: .utf8)
+        func letGo(_ at: String) throws {
+            let marks = TrackerWorkflowDocument.extendsMark
+                + "\n\n# Task\n\n## Design {id: design}\n\n### Owner's notes\n<!-- dismissed #1 \(at) -->\n"
+            try marks.write(toFile: Self.projectWorkflow(project), atomically: true, encoding: .utf8)
+        }
+        try letGo("2026-11-01 00:55")
+        await running.daemon.runSamplingCycle()
+        var figures = try await Self.stageFigures(project, running, "design")
+        guard case let .array(comments)? = figures["comments"], case let .object(comment)? = comments.first else {
+            return XCTFail("no comment: \(figures)")
+        }
+        XCTAssertEqual(comment["at"], .string("2026-11-01 01:05"))
+        try letGo("2026-11-01 01:55")
+        figures = try await Self.stageFigures(project, running, "design")
+        XCTAssertEqual(figures["comments"], .array([]), "\(figures)")
+    }
+
+    // Task 163: the figures read the feed in the desk's zone, which wrote
+    // it. A wait across the night the desk's clocks go forward is two
+    // minutes, not the hour and two a zone without the change would read.
+    func testTheFiguresReadTheFeedInTheDesksZone() async throws {
+        guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        // A zone with its own change of clocks, at a quarter to the hour: no
+        // machine running the tests shares it.
+        let zone = TimeZone(identifier: "Pacific/Chatham")!
+        let (fixture, running) = try await Self.start(agentCwd: project, timeZone: zone)
+        defer { fixture.remove() }
+        let now = fixture.clock.now()
+        let change = try XCTUnwrap(zone.nextDaylightSavingTimeTransition(after: now))
+        XCTAssertFalse(zone.isDaylightSavingTime(for: now))
+        fixture.clock.advance(by: change.timeIntervalSince(now) - 60)
+        let wait = try await Self.waitingAtTheFirstGate(project, running)
+        fixture.clock.advance(by: 120)
+        _ = try await running.daemon.handle(
+            try Self.accept(project, stage: "requirements", since: wait), context: Self.windowCaller)
+        let figures = try await Self.stageFigures(project, running, "requirements")
+        guard case let .object(waited)? = figures["waited"] else { return XCTFail("no wait: \(figures)") }
+        XCTAssertEqual(waited["longest"], .number(120), "\(figures)")
+    }
+
+    // Task 163: the autumn's hour comes twice, and a feed's time with its
+    // offset tells the two apart: a wait handed over in the first and
+    // accepted in the second is half an hour, not none.
+    func testAWaitOverTheRepeatedHourIsItsTime() async throws {
+        guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let zone = TimeZone(identifier: "Pacific/Chatham")!
+        let (fixture, running) = try await Self.start(agentCwd: project, timeZone: zone)
+        defer { fixture.remove() }
+        let now = fixture.clock.now()
+        let spring = try XCTUnwrap(zone.nextDaylightSavingTimeTransition(after: now))
+        let autumn = try XCTUnwrap(zone.nextDaylightSavingTimeTransition(after: spring))
+        XCTAssertTrue(zone.isDaylightSavingTime(for: autumn - 1))
+        fixture.clock.advance(by: autumn.timeIntervalSince(now) - 600)
+        let wait = try await Self.waitingAtTheFirstGate(project, running)
+        fixture.clock.advance(by: 1800)
+        _ = try await running.daemon.handle(
+            try Self.accept(project, stage: "requirements", since: wait), context: Self.windowCaller)
+        let figures = try await Self.stageFigures(project, running, "requirements")
+        guard case let .object(waited)? = figures["waited"] else { return XCTFail("no wait: \(figures)") }
+        XCTAssertEqual(waited["longest"], .number(1800), "\(figures)")
+    }
+
+    func testAWorkflowWithAByteOrderMarkTakesARule() async throws {
+        guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let wait = try await Self.waitingAtTheFirstGate(project, running)
+        _ = try await running.daemon.handle(
+            try Self.accept(project, stage: "requirements", since: wait), context: Self.windowCaller)
+        _ = try await Self.ask(running, .setStage, ["task": .number(1), "stage": .string("design")])
+        _ = try await running.daemon.handle(
+            try Self.change(project, [
+                "kind": .string("return_to_stage"), "number": .number(1), "stage": .string("requirements"),
+                "text": .string("Ask the owner first."),
+            ]),
+            context: Self.windowCaller)
+        let figures = try await Self.stageFigures(project, running, "requirements")
+        guard case let .array(comments)? = figures["comments"], case let .object(comment)? = comments.first,
+            let at = comment["at"]?.text
+        else { return XCTFail("no comment: \(figures)") }
+        try (Data([0xEF, 0xBB, 0xBF]) + Data((TrackerWorkflowDocument.extendsMark + "\n").utf8))
+            .write(to: URL(fileURLWithPath: Self.projectWorkflow(project)))
+
+        _ = try await Self.workflow(
+            running,
+            [
+                "action": .string("add_stage_note"), "project": .string(project), "stage": .string("requirements"),
+                "task": .number(1), "at": .string(at), "text": .string("Ask the owner first."),
+            ])
+
+        let file = try XCTUnwrap(Self.read(Self.projectWorkflow(project)))
+        XCTAssertTrue(file.contains("- Ask the owner first. <!-- rule #1 \(at), added "), file)
+    }
+
+    func testAReturnsWordsBecomeARuleOfTheStage() async throws {
+        guard let git = TrackerHistory.git() else { throw XCTSkip("no git on this machine") }
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let wait = try await Self.waitingAtTheFirstGate(project, running)
+        _ = try await running.daemon.handle(
+            try Self.accept(project, stage: "requirements", since: wait), context: Self.windowCaller)
+        _ = try await Self.ask(running, .setStage, ["task": .number(1), "stage": .string("design")])
+        _ = try await running.daemon.handle(
+            try Self.change(project, [
+                "kind": .string("return_to_stage"), "number": .number(1), "stage": .string("requirements"),
+                "text": .string("Ask the owner first."),
+            ]),
+            context: Self.windowCaller)
+
+        let before = try await Self.stageFigures(project, running, "requirements")
+        guard case let .array(comments)? = before["comments"], comments.count == 1,
+            case let .object(comment) = comments[0], let at = comment["at"]?.text
+        else { return XCTFail("no comment: \(before)") }
+        XCTAssertEqual(comment["task"], .number(1))
+        XCTAssertEqual(comment["from"], .string("design"))
+        XCTAssertEqual(comment["words"], .string("Ask the owner first."))
+        XCTAssertEqual(before["rules"], .array([]))
+        XCTAssertNil(Self.read(Self.projectWorkflow(project)))
+
+        func note(_ action: String, _ extra: [String: JSONValue] = [:]) async throws -> HelperRouteResponse {
+            try await Self.workflow(
+                running,
+                [
+                    "action": .string(action), "project": .string(project), "stage": .string("requirements"),
+                    "task": .number(1), "at": .string(at),
+                ].merging(extra) { $1 })
+        }
+        let added = try await note("add_stage_note", ["text": .string("Ask the owner\nbefore guessing.")])
+        XCTAssertEqual(added.payload["path"], .string(Self.projectWorkflow(project)))
+        XCTAssertEqual(added.payload["origin"], .string("project"))
+        let file = try XCTUnwrap(Self.read(Self.projectWorkflow(project)))
+        XCTAssertTrue(file.hasPrefix(TrackerWorkflowDocument.extendsMark), file)
+        XCTAssertTrue(file.contains("### Owner's notes\n- Ask the owner before guessing. <!-- rule #1 \(at), added "))
+        XCTAssertEqual(
+            Self.subjects(git: git, in: project + "/.tracker").first, "Rule of stage requirements from #1")
+        let text = await running.daemon.trackerWorkflow(project: project).workflow.cycles[.task]?
+            .stage("requirements")?.text
+        XCTAssertTrue(text?.hasSuffix("### Owner's notes\n- Ask the owner before guessing.") ?? false, "\(text ?? "")")
+
+        let after = try await Self.stageFigures(project, running, "requirements")
+        XCTAssertEqual(after["comments"], .array([]))
+        guard case let .array(rules)? = after["rules"], case let .object(rule)? = rules.first else {
+            return XCTFail("no rule: \(after)")
+        }
+        XCTAssertEqual(rule["text"], .string("Ask the owner before guessing."))
+        XCTAssertEqual(rule["task"], .number(1))
+        XCTAssertEqual(rule["at"], .string(at))
+        XCTAssertEqual(rule["returns_after"], .number(0), "\(after)")
+
+        let again = await Self.failureCode { try await note("add_stage_note", ["text": .string("Again.")]) }
+        XCTAssertEqual(again, "tracker_workflow_changed")
+        let bad = await Self.failureCode { try await note("add_stage_note", ["text": .string("a <!-- b")]) }
+        XCTAssertEqual(bad, "tracker_bad_note")
+        let session = await Self.failureCode {
+            try await Self.workflow(
+                running,
+                [
+                    "action": .string("dismiss_return"), "project": .string(project),
+                    "stage": .string("requirements"), "task": .number(1), "at": .string(at),
+                ], as: Self.sessionCaller)
+        }
+        XCTAssertEqual(session, "owner_only")
+
+        _ = try await note("drop_stage_note")
+        let dropped = try await Self.stageFigures(project, running, "requirements")
+        XCTAssertEqual(dropped["rules"], .array([]))
+        XCTAssertEqual(dropped["comments"], .array([]))
+        XCTAssertFalse(Self.read(Self.projectWorkflow(project))?.contains("Owner's notes") ?? true)
+        XCTAssertEqual(
+            Self.subjects(git: git, in: project + "/.tracker").first,
+            "Drop the rule of stage requirements from #1")
+        await running.runtime.shutdown()
+    }
+
+    /// A project file that does not apply takes no note: it would reach no
+    /// session.
+    func testABrokenProjectWorkflowTakesNoNote() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        let broken = TrackerWorkflowDocument.extendsMark + "\n\n# Task\n\n## Build {id: Not A Key}\n"
+        try broken.write(toFile: Self.projectWorkflow(project), atomically: true, encoding: .utf8)
+        let refused = await Self.failureCode {
+            try await Self.workflow(
+                running,
+                [
+                    "action": .string("dismiss_return"), "project": .string(project), "stage": .string("build"),
+                    "task": .number(1), "at": .string("2026-12-05 10:20"),
+                ])
+        }
+        XCTAssertEqual(refused, "tracker_workflow_broken")
+        XCTAssertEqual(Self.read(Self.projectWorkflow(project)), broken)
+        await running.runtime.shutdown()
+    }
+
+    /// Review of task 103, finding 4: the rules of a project file that does
+    /// not apply reach no session, and the figures show none.
+    func testABrokenProjectWorkflowShowsNoRules() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        let rule = "- old <!-- rule #1 2026-12-01 09:00, added 2026-12-02 10:00 -->\n"
+        let applies = TrackerWorkflowDocument.extendsMark + "\n\n# Task\n\n## Build {id: build}\n\n### Owner's notes\n" + rule
+        try applies.write(toFile: Self.projectWorkflow(project), atomically: true, encoding: .utf8)
+        let shown = try await Self.stageFigures(project, running, "build")
+        guard case let .array(rules)? = shown["rules"] else { return XCTFail("no rules: \(shown)") }
+        XCTAssertEqual(rules.count, 1)
+        let broken = applies.replacingOccurrences(of: "{id: build}", with: "{id: Not A Key}")
+        try broken.write(toFile: Self.projectWorkflow(project), atomically: true, encoding: .utf8)
+        let hidden = try await Self.stageFigures(project, running, "build")
+        XCTAssertEqual(hidden["rules"], .array([]))
+        await running.runtime.shutdown()
+    }
+
+    /// Finding 17: a project file there but not text takes no note, and
+    /// none is made in its place.
+    func testAProjectWorkflowNotReadTakesNoNote() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        let bytes = Data([0xFF, 0xFE, 0x00, 0xC3])
+        try bytes.write(to: URL(fileURLWithPath: Self.projectWorkflow(project)))
+        let refused = await Self.failureCode {
+            try await Self.workflow(
+                running,
+                [
+                    "action": .string("dismiss_return"), "project": .string(project), "stage": .string("build"),
+                    "task": .number(1), "at": .string("2026-12-05 10:20"),
+                ])
+        }
+        XCTAssertEqual(refused, "tracker_workflow_broken")
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: Self.projectWorkflow(project))), bytes)
+        await running.runtime.shutdown()
+    }
+}
+
+// MARK: - Offers to the owner (task 167)
+
+extension TrackerRouteTests {
+    /// offer_task through the helper: the holder offers, the answer names
+    /// the offer and the open ones, set_task review and describe_tracker
+    /// carry them; the owner's "a task for later" of an offer into another
+    /// project makes the task there first, and the answer names it apart
+    /// from the list's own project; one into this project makes it here.
+    func testASessionOffersAndTheOwnerDecides() async throws {
+        let own = try Self.projectPath()
+        defer { Self.removeProject(own) }
+        let other = try Self.projectPath()
+        defer { Self.removeProject(other) }
+        let bare = try Self.projectPath()
+        defer { Self.removeProject(bare) }
+        let (fixture, running) = try await Self.start(agentCwd: own)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(own, running)
+        try await Self.trackerWithATask(other, running)
+        try await Self.unmark(1, own, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller)
+
+        let offered = try await running.daemon.handle(
+            try Self.agent(.offerTask, [
+                "task": .number(1), "title": .string("Lib flips the arrow"),
+                "text": .string("A bug of the library."), "project": .string(other),
+            ]),
+            context: Self.sessionCaller)
+        XCTAssertEqual(offered.type, "tracker_offered")
+        XCTAssertEqual(offered.payload["number"], .number(1))
+        XCTAssertEqual(offered.payload["offer"], .number(1))
+        XCTAssertEqual(offered.payload["open_offers"], .array([.number(1)]))
+        // This project's own path is no other project.
+        let here = try await running.daemon.handle(
+            try Self.agent(.offerTask, [
+                "task": .number(1), "title": .string("Export drops the zone"),
+                "text": .string("Not this task's work."), "project": .string(own),
+            ]),
+            context: Self.sessionCaller)
+        XCTAssertEqual(here.payload["open_offers"], .array([.number(1), .number(2)]))
+        let nowhere = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.agent(.offerTask, [
+                    "task": .number(1), "title": .string("X"), "text": .string("Y."), "project": .string(bare),
+                ]),
+                context: Self.sessionCaller)
+        }
+        XCTAssertEqual(nowhere, "tracker_missing")
+
+        let review = try await running.daemon.handle(
+            try Self.agent(.setTask, ["task": .number(1), "status": .string("review")]), context: Self.sessionCaller)
+        XCTAssertEqual(review.payload["open_offers"], .array([
+            .object(["number": .number(1), "title": .string("Lib flips the arrow")]),
+            .object(["number": .number(2), "title": .string("Export drops the zone")]),
+        ]))
+        let described = try await running.daemon.handle(
+            try Self.describe(["task": .number(1)]), context: Self.sessionCaller)
+        XCTAssertEqual(described.payload["offers"], .array([
+            .object([
+                "number": .number(1), "title": .string("Lib flips the arrow"), "state": .string("open"),
+                "by": .string("tracker"), "project": .string(other),
+            ]),
+            .object([
+                "number": .number(2), "title": .string("Export drops the zone"), "state": .string("open"),
+                "by": .string("tracker"),
+            ]),
+        ]))
+
+        let there = try await running.daemon.handle(
+            try Self.change(own, [
+                "kind": .string("decide_offer"), "number": .number(1), "offer": .number(1),
+                "decision": .string("task"),
+            ]),
+            context: Self.windowCaller)
+        XCTAssertEqual(there.payload["task"], .number(2))
+        XCTAssertEqual(there.payload["task_project"], .string(other))
+        XCTAssertEqual(there.payload["project"], .string(own), "the list's own project stays")
+        let desks = await running.daemon.trackerState.desks
+        let theirs = try XCTUnwrap(desks[other])
+        let made = try await theirs.task(2)
+        XCTAssertEqual(made.item.status, .deferred)
+        XCTAssertEqual(made.item.title, "Lib flips the arrow")
+        XCTAssertEqual(
+            made.entries.first?.text.trimmingCharacters(in: .newlines),
+            "added from offer 1 of #1 in \(own) by the owner")
+
+        let mine = try await running.daemon.handle(
+            try Self.change(own, [
+                "kind": .string("decide_offer"), "number": .number(1), "offer": .number(2),
+                "decision": .string("task"),
+            ]),
+            context: Self.windowCaller)
+        XCTAssertEqual(mine.payload["task"], .number(2))
+        XCTAssertNil(mine.payload["task_project"])
+        let decided = try await running.daemon.handle(
+            try Self.describe(["task": .number(1)]), context: Self.sessionCaller)
+        guard case let .array(offers)? = decided.payload["offers"] else { return XCTFail("no offers") }
+        XCTAssertEqual(offers.map { $0.field("state") }, [.string("task"), .string("task")])
+        XCTAssertEqual(offers.map { $0.field("task") }, [.number(2), .number(2)])
+        let again = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.change(own, [
+                    "kind": .string("decide_offer"), "number": .number(1), "offer": .number(1),
+                    "decision": .string("drop"),
+                ]),
+                context: Self.windowCaller)
+        }
+        XCTAssertEqual(again, "tracker_offer_decided")
+        await running.runtime.shutdown()
+    }
+
+    /// The holder of task 1 of [project], `claude`, at work on it with
+    /// offer 1 "Lib flips the arrow" into [into], or into this project when
+    /// nil; its box emptied.
+    private static func heldWithAnOffer(
+        _ project: String, into: String?, _ running: RunningDaemon
+    ) async throws {
+        try await trackerWithATask(project, running)
+        try await unmark(1, project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await running.daemon.handle(try agent(.takeTask, ["task": .number(1)]), context: sessionCaller)
+        var fields: [String: JSONValue] = [
+            "task": .number(1), "title": .string("Lib flips the arrow"), "text": .string("A bug of the library."),
+        ]
+        if let into { fields["project"] = .string(into) }
+        _ = try await running.daemon.handle(try agent(.offerTask, fields), context: sessionCaller)
+        _ = await notice(running)
+    }
+
+    /// «Fix it here» sent as the window sends it, with no `delivered`: the
+    /// window types no decision into a console, so the helper leaves the
+    /// holder its note, else the session would close the task with the
+    /// finding unfixed (codex review of task 167, P1-1).
+    func testFixItHereReachesTheHolder() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.heldWithAnOffer(project, into: nil, running)
+
+        // The window typed nothing, its console busy: the helper's note.
+        try await Self.owner(
+            project, running,
+            ["kind": .string("decide_offer"), "number": .number(1), "offer": .number(1), "decision": .string("fix")],
+            delivered: false)
+
+        let told = await Self.notice(running)
+        XCTAssertEqual(told, Self.decided("task 1 \"Fix the login\"", "fix it in this task before you hand it over."))
+        await running.runtime.shutdown()
+    }
+
+    /// A fix the window typed into the holder's console, which wakes it
+    /// waiting, leaves no second word of it in the notes (task 167, the
+    /// trial of the review's fixes: a note alone woke no session).
+    func testFixItHereTypedLeavesNoNote() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.heldWithAnOffer(project, into: nil, running)
+
+        _ = try await Self.owner(
+            project, running,
+            ["kind": .string("decide_offer"), "number": .number(1), "offer": .number(1), "decision": .string("fix")],
+            typing: "claude \(Self.claudeSession)")
+
+        let told = await Self.notice(running)
+        XCTAssertNil(told)
+        await running.runtime.shutdown()
+    }
+
+    /// take_task answers the item's offers and where each stands, as
+    /// describe_tracker does: a session taking a task hears of a fix the
+    /// owner wants in it (codex review of task 167, round 2, P2-5).
+    func testTakeTaskAnswersTheOffersAndTheirStates() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.heldWithAnOffer(project, into: nil, running)
+        _ = try await Self.owner(
+            project, running,
+            ["kind": .string("decide_offer"), "number": .number(1), "offer": .number(1), "decision": .string("fix")],
+            typing: "claude \(Self.claudeSession)")
+
+        let taken = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller)
+        XCTAssertEqual(taken.payload["offers"], .array([
+            .object([
+                "number": .number(1), "title": .string("Lib flips the arrow"), "state": .string("fix"),
+                "by": .string("tracker"),
+            ]),
+        ]))
+        XCTAssertNil(taken.payload["open_offers"])
+        await running.runtime.shutdown()
+    }
+
+    /// A fix git did not commit stands on the disk: the window, refused,
+    /// types nothing, and a press again is refused as decided, so the
+    /// helper tells the holder (codex review of task 167, round 2, P2-4).
+    func testAFixGitDidNotCommitReachesTheHolder() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.heldWithAnOffer(project, into: nil, running)
+        let lock = project + "/.tracker/.git/index.lock"
+        XCTAssertTrue(FileManager.default.createFile(atPath: lock, contents: Data()))
+        defer { try? FileManager.default.removeItem(atPath: lock) }
+        let fix: [String: JSONValue] = [
+            "kind": .string("decide_offer"), "number": .number(1), "offer": .number(1), "decision": .string("fix"),
+        ]
+
+        let code = await Self.failureCode {
+            try await Self.owner(project, running, fix, typing: "claude \(Self.claudeSession)")
+        }
+        XCTAssertEqual(code, "tracker_git_failed")
+        let told = await Self.notice(running)
+        XCTAssertEqual(told, Self.decided("task 1 \"Fix the login\"", "fix it in this task before you hand it over."))
+        let again = await Self.failureCode {
+            try await Self.owner(project, running, fix, typing: "claude \(Self.claudeSession)")
+        }
+        XCTAssertEqual(again, "tracker_offer_decided")
+        let none = await Self.notice(running)
+        XCTAssertNil(none, "the holder hears of it once")
+        await running.runtime.shutdown()
+    }
+
+    /// A task for later git did not commit keeps the task it made: the
+    /// decision stands on the disk naming it, the holder hears of that very
+    /// task once, and a press again makes none (codex review of task 181).
+    func testATaskForLaterGitDidNotCommitKeepsItsTask() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.heldWithAnOffer(project, into: nil, running)
+        let lock = project + "/.tracker/.git/index.lock"
+        XCTAssertTrue(FileManager.default.createFile(atPath: lock, contents: Data()))
+        defer { try? FileManager.default.removeItem(atPath: lock) }
+        let later: [String: JSONValue] = [
+            "kind": .string("decide_offer"), "number": .number(1), "offer": .number(1), "decision": .string("task"),
+        ]
+
+        let code = await Self.failureCode {
+            try await Self.owner(project, running, later, typing: "claude \(Self.claudeSession)")
+        }
+        XCTAssertEqual(code, "tracker_git_failed")
+        let told = await Self.notice(running)
+        XCTAssertEqual(
+            told,
+            Self.decided(
+                "task 1 \"Fix the login\"",
+                "a task for later, #2. Nothing to do here: it no longer holds the task open."))
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let made = try await desk.task(2)
+        XCTAssertEqual(made.item.status, .deferred, "the task the decision names stands")
+        let again = await Self.failureCode {
+            try await Self.owner(project, running, later, typing: "claude \(Self.claudeSession)")
+        }
+        XCTAssertEqual(again, "tracker_offer_decided")
+        let none = await Self.notice(running)
+        XCTAssertNil(none, "the holder hears of it once")
+        await running.runtime.shutdown()
+    }
+
+    /// A task for later whose decision could not be written leaves no task
+    /// behind: the offer stays open, and a press again makes one task, at
+    /// the next number, the one taken skipped (codex review of task 181,
+    /// round 2).
+    func testATaskForLaterNotWrittenLeavesNoTask() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.heldWithAnOffer(project, into: nil, running)
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let folder = try await desk.task(1).folder
+        XCTAssertEqual(chmod(folder, 0o555), 0)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder) }
+        let later: [String: JSONValue] = [
+            "kind": .string("decide_offer"), "number": .number(1), "offer": .number(1), "decision": .string("task"),
+        ]
+
+        let code = await Self.failureCode {
+            try await Self.owner(project, running, later, typing: "claude \(Self.claudeSession)")
+        }
+
+        XCTAssertEqual(code, "tracker_write_failed")
+        let lost = await desk.index().item(2)
+        XCTAssertNil(lost, "the task its decision does not name is taken back")
+        XCTAssertEqual(chmod(folder, 0o755), 0)
+        let answer = try await Self.owner(project, running, later, typing: "claude \(Self.claudeSession)")
+        XCTAssertEqual(answer.payload["task"], .number(3))
+        let index = await desk.index()
+        XCTAssertEqual(index.items.filter { $0.status == .deferred }.map(\.number), [3])
+        await running.runtime.shutdown()
+    }
+
+    /// A task for later whose item's folder was renamed while the desk made
+    /// the task: the decision is not written, and the task is taken back
+    /// all the same (codex review of task 181, round 3).
+    func testATaskForLaterWhoseItemMovedLeavesNoTask() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.heldWithAnOffer(project, into: nil, running)
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let source = try await desk.task(1).folder
+        let renamed = (source as NSString).deletingLastPathComponent + "/1-renamed"
+        await desk.setHooks(TrackerDesk.Hooks(beforeCommit: { _, folder in
+            guard !source.hasSuffix("/" + folder), FileManager.default.fileExists(atPath: source) else { return }
+            try? FileManager.default.moveItem(atPath: source, toPath: renamed)
+        }))
+        let later: [String: JSONValue] = [
+            "kind": .string("decide_offer"), "number": .number(1), "offer": .number(1), "decision": .string("task"),
+        ]
+
+        let code = await Self.failureCode {
+            try await Self.owner(project, running, later, typing: "claude \(Self.claudeSession)")
+        }
+
+        XCTAssertEqual(code, "tracker_write_failed")
+        await desk.setHooks(TrackerDesk.Hooks())
+        let lost = await desk.index().item(2)
+        XCTAssertNil(lost, "the task its decision does not name is taken back")
+        let answer = try await Self.owner(project, running, later, typing: "claude \(Self.claudeSession)")
+        XCTAssertEqual(answer.payload["task"], .number(3))
+        let index = await desk.index()
+        XCTAssertEqual(index.items.filter { $0.status == .deferred }.map(\.number), [3])
+        await running.runtime.shutdown()
+    }
+
+    /// A task for later whose decision was written, the waking of a task
+    /// waiting after it failing: the decision and the task it names stay
+    /// together (codex review of task 181, rounds 3 and 4).
+    func testATaskForLaterWhoseWakingFailedKeepsItsTask() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.heldWithAnOffer(project, into: nil, running)
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        _ = try await desk.apply(.addTask(epic: nil, title: "Waits", body: nil, after: nil))
+        _ = try await desk.apply(.addTask(epic: nil, title: "Waited for", body: nil, after: nil))
+        _ = try await desk.apply(.setWaits(number: 2, waits: [3]))
+        let waiting = try await desk.task(2).folder
+        let waitedFor = try await desk.task(3).folder
+        let decided = try await desk.task(1).folder
+        await desk.setHooks(TrackerDesk.Hooks(beforeCommit: { _, folder in
+            // The new task's file comes first: the task waited for goes,
+            // and the waiting one cannot be written.
+            guard !decided.hasSuffix("/" + folder), !waiting.hasSuffix("/" + folder),
+                  FileManager.default.fileExists(atPath: waitedFor)
+            else { return }
+            try? FileManager.default.removeItem(atPath: waitedFor)
+            chmod(waiting, 0o555)
+        }))
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: waiting) }
+        let later: [String: JSONValue] = [
+            "kind": .string("decide_offer"), "number": .number(1), "offer": .number(1), "decision": .string("task"),
+        ]
+
+        let code = await Self.failureCode {
+            try await Self.owner(project, running, later, typing: "claude \(Self.claudeSession)")
+        }
+
+        XCTAssertEqual(code, "tracker_write_failed")
+        await desk.setHooks(TrackerDesk.Hooks())
+        XCTAssertEqual(chmod(waiting, 0o755), 0)
+        let made = try await desk.task(4)
+        XCTAssertEqual(made.item.status, .deferred)
+        let again = await Self.failureCode {
+            try await Self.owner(project, running, later, typing: "claude \(Self.claudeSession)")
+        }
+        XCTAssertEqual(again, "tracker_offer_decided")
+        await running.runtime.shutdown()
+    }
+
+    /// A decision is told to whoever holds the item once it is decided: the
+    /// holder let go of it while the desk wrote, and the epic's lead hears
+    /// it, named for the window (codex review of task 181, round 2).
+    func testADecisionGoesToTheLeadWhenTheHolderLetGoMeanwhile() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await desk.apply(.agentStatus(
+            number: 1, by: Self.leadAgent, status: .working, slug: nil, expecting: nil
+        ))
+        let fresh = TrackerAgent(holder: "claude fresh-id", author: "session fresh")
+        _ = try await desk.apply(.agentStatus(number: 2, by: fresh, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(.agentOffer(number: 2, by: fresh, title: "Receipts", text: "Not this task's."))
+        _ = await Self.notice(running)
+        let card = try await desk.task(2).folder + "/task.md"
+        let source = try await desk.task(2).folder
+        await desk.setHooks(TrackerDesk.Hooks(beforeCommit: { _, folder in
+            // The new task's file comes first: the holder lets go of the
+            // task then, from outside.
+            guard !source.hasSuffix("/" + folder),
+                  let text = try? String(contentsOfFile: card, encoding: .utf8),
+                  text.contains("session: claude fresh-id")
+            else { return }
+            let freed = text.split(separator: "\n", omittingEmptySubsequences: false)
+                .filter { !$0.hasPrefix("session: ") }.joined(separator: "\n")
+            try? freed.write(toFile: card, atomically: true, encoding: .utf8)
+        }))
+
+        let answer = try await Self.owner(
+            project, running,
+            ["kind": .string("decide_offer"), "number": .number(2), "offer": .number(1), "decision": .string("task")],
+            typing: "claude fresh-id")
+
+        let freed = try await desk.task(2).item.session
+        XCTAssertNil(freed, "the holder let go of it")
+        XCTAssertEqual(answer.payload["recipient"], .string("claude \(Self.claudeSession)"))
+        let lead = await Self.notice(running)
+        XCTAssertEqual(
+            lead,
+            "Saqlume: the owner decided offer 1 of task 2 \"Refunds\": "
+                + "a task for later, #3. Nothing to do here: it no longer holds the task open.")
+        let holder = await Self.notice(running, session: "fresh-id")
+        XCTAssertNil(holder)
+        await running.runtime.shutdown()
+    }
+
+    /// A drop git did not commit reaches the holder the window types into,
+    /// one the helper's registry has not heard of yet, and not the epic's
+    /// lead (codex review of task 181).
+    func testADropGitDidNotCommitReachesTheHolderTheWindowTypesInto() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await desk.apply(.agentStatus(
+            number: 1, by: Self.leadAgent, status: .working, slug: nil, expecting: nil
+        ))
+        let fresh = TrackerAgent(holder: "claude fresh-id", author: "session fresh")
+        _ = try await desk.apply(.agentStatus(number: 2, by: fresh, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(.agentOffer(number: 2, by: fresh, title: "Receipts", text: "Not this task's."))
+        _ = await Self.notice(running)
+        let lock = project + "/.tracker/.git/index.lock"
+        XCTAssertTrue(FileManager.default.createFile(atPath: lock, contents: Data()))
+        defer { try? FileManager.default.removeItem(atPath: lock) }
+
+        let code = await Self.failureCode {
+            try await Self.owner(
+                project, running,
+                [
+                    "kind": .string("decide_offer"), "number": .number(2), "offer": .number(1),
+                    "decision": .string("drop"),
+                ],
+                typing: "claude fresh-id")
+        }
+
+        XCTAssertEqual(code, "tracker_git_failed")
+        let holder = await Self.notice(running, session: "fresh-id")
+        XCTAssertEqual(
+            holder,
+            "Saqlume: the owner decided offer 1 of task 2 \"Refunds\": "
+                + "dropped. Nothing to do here: it no longer holds the task open.")
+        let lead = await Self.notice(running)
+        XCTAssertNil(lead)
+        await running.runtime.shutdown()
+    }
+
+    /// A fix of an epic's own offer is said of the epic, to its lead (codex
+    /// review of task 167, round 2, P3-1).
+    func testFixItHereOnAnEpicSaysTheEpic() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        _ = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["epic": .number(1)]), context: Self.sessionCaller)
+        _ = try await running.daemon.handle(
+            try Self.agent(.offerTask, [
+                "epic": .number(1), "title": .string("Receipts round"), "text": .string("Not this epic's work."),
+            ]),
+            context: Self.sessionCaller)
+        _ = await Self.notice(running)
+
+        try await Self.owner(
+            project, running,
+            ["kind": .string("decide_offer"), "number": .number(1), "offer": .number(1), "decision": .string("fix")],
+            delivered: false)
+
+        let told = await Self.notice(running)
+        XCTAssertEqual(told, Self.decided("epic 1 \"Payments\"", "fix it in this epic before you hand it over."))
+        await running.runtime.shutdown()
+    }
+
+    /// A fix sent as a window from before fix was typed sends it, naming no
+    /// console and saying nothing of delivery, still reaches the holder as
+    /// the helper's note (codex review of task 167, round 2, P2-3).
+    func testFixItHereFromAnOlderWindowLeavesTheNote() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.heldWithAnOffer(project, into: nil, running)
+
+        try await Self.owner(
+            project, running,
+            ["kind": .string("decide_offer"), "number": .number(1), "offer": .number(1), "decision": .string("fix")],
+            delivered: nil)
+
+        let told = await Self.notice(running)
+        XCTAssertEqual(told, Self.decided("task 1 \"Fix the login\"", "fix it in this task before you hand it over."))
+        await running.runtime.shutdown()
+    }
+
+    /// The note the holder of [item] hears of the owner's decision on its
+    /// offer 1: [what] (task 181).
+    private static func decided(_ item: String, _ what: String) -> String {
+        "Saqlume: the owner decided offer 1 of \(item): \(what)"
+    }
+
+    /// «A task for later» reaches the holder with the task it made: the
+    /// session would else answer from the offers it heard of when it handed
+    /// the task over, and tell the owner the task cannot close (task 181).
+    func testATaskForLaterReachesTheHolder() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.heldWithAnOffer(project, into: nil, running)
+
+        try await Self.owner(
+            project, running,
+            ["kind": .string("decide_offer"), "number": .number(1), "offer": .number(1), "decision": .string("task")],
+            delivered: false)
+
+        let told = await Self.notice(running)
+        XCTAssertEqual(
+            told,
+            Self.decided(
+                "task 1 \"Fix the login\"",
+                "a task for later, #2. Nothing to do here: it no longer holds the task open."))
+        await running.runtime.shutdown()
+    }
+
+    /// A task for later made in another project is named with that project
+    /// (task 181).
+    func testATaskForLaterInAnotherProjectNamesIt() async throws {
+        let own = try Self.projectPath()
+        defer { Self.removeProject(own) }
+        let other = try Self.projectPath()
+        defer { Self.removeProject(other) }
+        let (fixture, running) = try await Self.start(agentCwd: own)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(other, running)
+        try await Self.heldWithAnOffer(own, into: other, running)
+
+        try await Self.owner(
+            own, running,
+            ["kind": .string("decide_offer"), "number": .number(1), "offer": .number(1), "decision": .string("task")],
+            delivered: false)
+
+        let told = await Self.notice(running)
+        XCTAssertEqual(
+            told,
+            Self.decided(
+                "task 1 \"Fix the login\"",
+                "a task for later, #2 in \(other). Nothing to do here: it no longer holds the task open."))
+        await running.runtime.shutdown()
+    }
+
+    /// A drop reaches the holder: nothing is left to do of it (task 181).
+    func testADropReachesTheHolder() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.heldWithAnOffer(project, into: nil, running)
+
+        try await Self.owner(
+            project, running,
+            ["kind": .string("decide_offer"), "number": .number(1), "offer": .number(1), "decision": .string("drop")],
+            delivered: false)
+
+        let told = await Self.notice(running)
+        XCTAssertEqual(
+            told,
+            Self.decided("task 1 \"Fix the login\"", "dropped. Nothing to do here: it no longer holds the task open."))
+        await running.runtime.shutdown()
+    }
+
+    /// The answer to a decision says whether its holder got the note: one
+    /// the helper does not know yet got none, and the window, told so,
+    /// types it into the holder it sees (codex review of task 181, round 3).
+    func testADecisionsAnswerSaysWhetherItsNoteWasLeft() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        let fresh = TrackerAgent(holder: "claude fresh-id", author: "session fresh")
+        _ = try await desk.apply(.agentStatus(number: 2, by: fresh, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(.agentOffer(number: 2, by: fresh, title: "Receipts", text: "Not this task's."))
+        _ = try await desk.apply(.agentOffer(number: 2, by: fresh, title: "Refunds UI", text: "Later."))
+        _ = try await desk.apply(.agentStatus(
+            number: 1, by: Self.leadAgent, status: .working, slug: nil, expecting: nil
+        ))
+        func decide(_ offer: Int) async throws -> HelperRouteResponse {
+            try await running.daemon.handle(
+                try Self.change(project, [
+                    "kind": .string("decide_offer"), "number": .number(2), "offer": .number(Double(offer)),
+                    "decision": .string("drop"), "delivered": .bool(false),
+                ]),
+                context: Self.windowCaller)
+        }
+
+        // The holder unknown to the helper, the epic's lead live: the lead.
+        let toLead = try await decide(1)
+        XCTAssertEqual(toLead.payload["noted"], .bool(true))
+        let lead = await Self.notice(running)
+        XCTAssertNotNil(lead)
+        // Nobody the helper knows: no note, and the answer says so.
+        _ = try await desk.apply(.agentStatus(
+            number: 1, by: Self.leadAgent, status: .open, slug: nil, expecting: nil
+        ))
+        let toNobody = try await decide(2)
+        XCTAssertEqual(toNobody.payload["noted"], .bool(false))
+        let none = await Self.notice(running, session: "fresh-id")
+        XCTAssertNil(none)
+        await running.runtime.shutdown()
+    }
+
+    /// A decision's note the box would not take is no note: the answer says
+    /// none was left and names no recipient (codex review of task 181,
+    /// round 4).
+    func testADecisionsNoteTheBoxRefusedIsNotSaidLeft() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.heldWithAnOffer(project, into: nil, running)
+        let noticeBox = await running.daemon.trackerNoticeBox
+        let box = try XCTUnwrap(noticeBox).directory.path
+        try FileManager.default.createDirectory(atPath: box, withIntermediateDirectories: true)
+        XCTAssertEqual(chmod(box, 0o555), 0)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: box) }
+
+        let answer = try await running.daemon.handle(
+            try Self.change(project, [
+                "kind": .string("decide_offer"), "number": .number(1), "offer": .number(1),
+                "decision": .string("fix"), "delivered": .bool(false),
+            ]),
+            context: Self.windowCaller)
+
+        XCTAssertEqual(answer.payload["noted"], .bool(false))
+        XCTAssertNil(answer.payload["recipient"])
+        await running.runtime.shutdown()
+    }
+
+    /// A decision's note for the task's holder the box would not take, the
+    /// window typing into the epic's lead: the answer names the holder it
+    /// was for, and no recipient (codex review of task 181, round 5).
+    func testADecisionsNoteTheBoxRefusedNamesItsHolder() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, second: true)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await desk.apply(.agentStatus(
+            number: 1, by: Self.leadAgent, status: .working, slug: nil, expecting: nil
+        ))
+        let second = TrackerAgent(holder: "claude \(Self.secondSession)", author: "session second")
+        _ = try await desk.apply(.agentStatus(number: 2, by: second, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(.agentOffer(number: 2, by: second, title: "Receipts", text: "Not this task's."))
+        _ = await Self.notice(running, session: Self.secondSession)
+        let noticeBox = await running.daemon.trackerNoticeBox
+        let box = try XCTUnwrap(noticeBox).directory.path
+        try FileManager.default.createDirectory(atPath: box, withIntermediateDirectories: true)
+        XCTAssertEqual(chmod(box, 0o555), 0)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: box) }
+
+        let answer = try await Self.owner(
+            project, running,
+            ["kind": .string("decide_offer"), "number": .number(2), "offer": .number(1), "decision": .string("fix")],
+            typing: "claude \(Self.claudeSession)")
+
+        XCTAssertEqual(answer.payload["noted"], .bool(false))
+        XCTAssertNil(answer.payload["recipient"])
+        XCTAssertEqual(answer.payload["note_for"], .string("claude \(Self.secondSession)"))
+
+        // The holder went on after `/clear` before the desk heard of it: the
+        // answer names the id the note was for now (round 6).
+        await running.daemon.handNotices(vendor: .claude, from: Self.secondSession, to: "cleared-id")
+        _ = try await desk.apply(.agentOffer(number: 2, by: second, title: "Refunds UI", text: "Later."))
+        let afterClear = try await Self.owner(
+            project, running,
+            ["kind": .string("decide_offer"), "number": .number(2), "offer": .number(2), "decision": .string("fix")],
+            typing: "claude \(Self.claudeSession)")
+        XCTAssertEqual(afterClear.payload["note_for"], .string("claude cleared-id"))
+        await running.runtime.shutdown()
+    }
+
+    /// A drop the window typed into the holder's console leaves no second
+    /// word of it in the notes (task 181).
+    func testADropTypedLeavesNoNote() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.heldWithAnOffer(project, into: nil, running)
+
+        _ = try await Self.owner(
+            project, running,
+            ["kind": .string("decide_offer"), "number": .number(1), "offer": .number(1), "decision": .string("drop")],
+            typing: "claude \(Self.claudeSession)")
+
+        let told = await Self.notice(running)
+        XCTAssertNil(told)
+        await running.runtime.shutdown()
+    }
+
+    /// A task for later the window typed into the holder's console leaves
+    /// no second word of it in the notes (codex review of task 181).
+    func testATaskForLaterTypedLeavesNoNote() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.heldWithAnOffer(project, into: nil, running)
+
+        let answer = try await Self.owner(
+            project, running,
+            ["kind": .string("decide_offer"), "number": .number(1), "offer": .number(1), "decision": .string("task")],
+            typing: "claude \(Self.claudeSession)")
+
+        XCTAssertEqual(answer.payload["task"], .number(2))
+        let told = await Self.notice(running)
+        XCTAssertNil(told)
+        await running.runtime.shutdown()
+    }
+
+    /// A drop sent as a window from before every decision was typed sends
+    /// it, naming no console and saying nothing of delivery, reaches the
+    /// holder as the helper's note (task 181).
+    func testADropFromAnOlderWindowLeavesTheNote() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.heldWithAnOffer(project, into: nil, running)
+
+        try await Self.owner(
+            project, running,
+            ["kind": .string("decide_offer"), "number": .number(1), "offer": .number(1), "decision": .string("drop")],
+            delivered: nil)
+
+        let told = await Self.notice(running)
+        XCTAssertEqual(
+            told,
+            Self.decided("task 1 \"Fix the login\"", "dropped. Nothing to do here: it no longer holds the task open."))
+        await running.runtime.shutdown()
+    }
+
+    /// A task for later of an epic's own offer is said of the epic, to its
+    /// lead (task 181).
+    func testATaskForLaterOnAnEpicSaysTheEpic() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        _ = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["epic": .number(1)]), context: Self.sessionCaller)
+        _ = try await running.daemon.handle(
+            try Self.agent(.offerTask, [
+                "epic": .number(1), "title": .string("Receipts round"), "text": .string("Not this epic's work."),
+            ]),
+            context: Self.sessionCaller)
+        _ = await Self.notice(running)
+
+        try await Self.owner(
+            project, running,
+            ["kind": .string("decide_offer"), "number": .number(1), "offer": .number(1), "decision": .string("task")],
+            delivered: false)
+
+        let told = await Self.notice(running)
+        XCTAssertEqual(
+            told,
+            Self.decided(
+                "epic 1 \"Payments\"", "a task for later, #3. Nothing to do here: it no longer holds the epic open."))
+        await running.runtime.shutdown()
+    }
+
+    /// A second press on an offer while the first decides it is refused as
+    /// decided, and makes no second task in the other project (codex review
+    /// of task 167, P3-2).
+    func testASecondDecisionMeanwhileIsRefused() async throws {
+        let own = try Self.projectPath()
+        defer { Self.removeProject(own) }
+        let other = try Self.projectPath()
+        defer { Self.removeProject(other) }
+        let (fixture, running) = try await Self.start(agentCwd: own)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(other, running)
+        try await Self.heldWithAnOffer(own, into: other, running)
+        let daemon = running.daemon
+        let second = Recorded()
+        await daemon.setBeforeOwnersChange {
+            await daemon.setBeforeOwnersChange(nil)
+            let code = await Self.failureCode {
+                try await daemon.handle(
+                    try Self.change(own, [
+                        "kind": .string("decide_offer"), "number": .number(1), "offer": .number(1),
+                        "decision": .string("drop"),
+                    ]),
+                    context: Self.windowCaller)
+            }
+            await second.set(code)
+        }
+
+        let first = try await daemon.handle(
+            try Self.change(own, [
+                "kind": .string("decide_offer"), "number": .number(1), "offer": .number(1),
+                "decision": .string("task"),
+            ]),
+            context: Self.windowCaller)
+
+        let refused = await second.value
+        XCTAssertEqual(refused, "tracker_offer_decided")
+        XCTAssertEqual(first.payload["task"], .number(2))
+        let desks = await daemon.trackerState.desks
+        let theirs = try XCTUnwrap(desks[other])
+        let index = await theirs.index()
+        XCTAssertEqual(index.items.map(\.number), [1, 2], "one task made there")
+        let mine = try XCTUnwrap(desks[own])
+        let view = try await mine.task(1)
+        XCTAssertEqual(TrackerFormat.parse(try Self.taskFile(own)).offers, [1: .task])
+        XCTAssertEqual(
+            view.entries.last?.text.trimmingCharacters(in: .whitespacesAndNewlines),
+            "offer 1 decided by the owner: task #2 in \(other)")
+        // Free again once the first is done: the next press meets the
+        // decision itself.
+        let after = await Self.failureCode {
+            try await daemon.handle(
+                try Self.change(own, [
+                    "kind": .string("decide_offer"), "number": .number(1), "offer": .number(1),
+                    "decision": .string("drop"),
+                ]),
+                context: Self.windowCaller)
+        }
+        XCTAssertEqual(after, "tracker_offer_decided")
+        let decidingOffers = await daemon.trackerState.decidingOffers
+        XCTAssertTrue(decidingOffers.isEmpty)
+        await running.runtime.shutdown()
+    }
+
+    /// The task another project got of an offer whose decision here was
+    /// then refused says so in its feed: no task stands there without a
+    /// word of why nothing names it (codex review of task 167, P3-2).
+    func testATaskMadeElsewhereHearsItsDecisionWasRefused() async throws {
+        let own = try Self.projectPath()
+        defer { Self.removeProject(own) }
+        let other = try Self.projectPath()
+        defer { Self.removeProject(other) }
+        let (fixture, running) = try await Self.start(agentCwd: own)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(other, running)
+        try await Self.heldWithAnOffer(own, into: other, running)
+        let daemon = running.daemon
+        let desks = await daemon.trackerState.desks
+        let mine = try XCTUnwrap(desks[own])
+        // The offer is dropped meanwhile by a way the lock does not hold,
+        // as a delete of its note drops it: the decision here is refused.
+        await daemon.setAfterOfferedTask {
+            await daemon.setAfterOfferedTask(nil)
+            do { _ = try await mine.apply(.decideOffer(number: 1, offer: 1, decision: .drop)) }
+            catch { XCTFail(String(describing: error)) }
+        }
+
+        let refused = await Self.failureCode {
+            try await daemon.handle(
+                try Self.change(own, [
+                    "kind": .string("decide_offer"), "number": .number(1), "offer": .number(1),
+                    "decision": .string("task"),
+                ]),
+                context: Self.windowCaller)
+        }
+
+        XCTAssertEqual(refused, "tracker_offer_decided")
+        let theirs = try XCTUnwrap(desks[other])
+        let made = try await theirs.task(2)
+        XCTAssertEqual(
+            made.entries.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) },
+            [
+                "added from offer 1 of #1 in \(own) by the owner",
+                "offer 1 of #1 in \(own) was not decided: Offer 1 of item 1 is decided already: "
+                    + "the owner's decision stands.",
+            ])
+        await running.runtime.shutdown()
+    }
+}
+
+/// What a step of a test's hook got, for the case to read after.
+private actor Recorded {
+    private(set) var value: String?
+    func set(_ value: String?) { self.value = value }
+}
+
+// MARK: A close event while a session goes by two ids (task 173)
+
+extension TrackerRouteTests {
+    /// Task 173, codex review finding 1: the session leads epic 3 under its
+    /// old id and takes task 2 under the new one while the cycle has named
+    /// the new id and the desk not followed yet. The owner drops task 2, and
+    /// the event names the epic: one session by two ids.
+    func testACloseEventNamesWorkHeldUnderTheOldIdOfAClearedSession() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.twoEpics(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["epic": .number(3)]), context: Self.sessionCaller)
+        let cleared = "9d1c0e2b-7a6f-4b3e-8d2c-1f0e9a8b7c6e"
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: "tracker", reportedState: nil, sessionID: cleared), pid: 4_141)
+        let registry = await running.daemon.sessionRegistry
+        let gate = fixture.claudeJobs.holdNextListing()
+        let cycle = Task { await running.daemon.runSamplingCycle() }
+        defer { gate.open.signal() }
+        await withCheckedContinuation { listing in
+            DispatchQueue.global().async { gate.entered.wait(); listing.resume() }
+        }
+        let named = { registry.sessionsAndShape().sessions.contains { $0.agentSessionID == cleared } }
+        for _ in 0..<400 where !named() { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(named())
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(2)]), context: Self.sessionCaller)
+        let oldLead = try await desk.holder(of: 3)
+        let newHolder = try await desk.holder(of: 2)
+        XCTAssertEqual(oldLead, "claude \(Self.claudeSession)")
+        XCTAssertEqual(newHolder, "claude \(cleared)")
+        // describe_tracker marks both as the caller's, whichever id each
+        // was written by (codex review round 2).
+        let mine6 = try await Self.yours(running)
+        XCTAssertEqual(mine6, [2, 3])
+
+        _ = try await running.daemon.trackerChange(
+            project: project, change: .setStatus(number: 2, status: .dropped), context: Self.windowCaller)
+        let events = await desk.lastEvents
+        gate.open.signal()
+        await cycle.value
+        let event = try XCTUnwrap(events.first { $0.number == 2 })
+        XCTAssertEqual(event.session, "claude \(cleared)")
+        XCTAssertTrue(event.text.contains("You still have other work here: epic 3 \"Receipts\"."), event.text)
+        await running.runtime.shutdown()
+    }
+
+    /// Task 173, codex review, a finding older than it: a `/clear` handed
+    /// on while `set_task done` was on its way leaves the event addressed to
+    /// the new id, and the answer still carries it as `event_text`.
+    func testSetTaskDoneAnswersWithItsEventAcrossAHandOver() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try Self.writeWorkflow(Self.projectWorkflow, into: project)
+        await running.daemon.runSamplingCycle()
+        _ = try await Self.ask(running, .takeTask, ["task": .number(1)])
+        for stage in ["look", "ship"] {
+            _ = try await Self.ask(running, .setStage, ["task": .number(1), "stage": .string(stage)])
+        }
+        _ = try await Self.ask(running, .setTask, ["task": .number(1), "status": .string("review")])
+        let file = project + "/.tracker/1-fix-the-login/task.md"
+        let wait = TrackerFormat.parse(try String(contentsOfFile: file, encoding: .utf8)).wait
+        _ = try await running.daemon.trackerChange(
+            project: project, change: .acceptStage(number: 1, stage: "ship", since: wait, workflow: nil),
+            context: Self.windowCaller)
+        _ = await Self.notice(running)
+
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let daemon = running.daemon
+        let cleared = "9d1c0e2b-7a6f-4b3e-8d2c-1f0e9a8b7c6e"
+        await daemon.setBeforeAgentWrite {
+            await daemon.setBeforeAgentWrite(nil)
+            fixture.sessionMetadataNow.set(
+                AgentSessionMetadata(name: "tracker", reportedState: nil, sessionID: cleared), pid: 4_141)
+            await daemon.runSamplingCycle()
+        }
+        let closed = try await Self.ask(running, .setTask, ["task": .number(1), "status": .string("done")])
+        XCTAssertEqual(closed.payload["archived"], .bool(true))
+        let events = await desk.lastEvents
+        XCTAssertEqual(events.first?.session, "claude \(cleared)")
+        XCTAssertTrue(
+            closed.payload["event_text"]?.text?.contains("PROJECT-DONE") == true,
+            "payload \(closed.payload); events \(events)")
+        await running.runtime.shutdown()
+    }
+}
+
+extension TrackerRouteTests {
+    /// The numbers `describe_tracker` marks `yours` for the session caller.
+    fileprivate static func yours(_ running: RunningDaemon) async throws -> [Int] {
+        let list = try await running.daemon.handle(try describe([:]), context: sessionCaller)
+        guard case let .array(items)? = list.payload["items"] else { return [] }
+        return items.compactMap { row -> Int? in
+            guard case let .object(fields) = row, fields["yours"] == .bool(true),
+                case let .number(number)? = fields["number"]
+            else { return nil }
+            return Int(number)
+        }.sorted()
+    }
+
+    /// Task 173: the list marks the caller's own open work, and no other
+    /// session's, nor a task the owner let go.
+    func testDescribeTrackerMarksTheCallersOwnWork() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.twoEpics(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await Self.ask(running, .takeTask, ["task": .number(2)])
+        _ = try await Self.ask(running, .takeTask, ["epic": .number(3)])
+        _ = try await Self.ask(running, .takeTask, ["task": .number(4)])
+        let mine9 = try await Self.yours(running)
+        XCTAssertEqual(mine9, [2, 3, 4])
+        _ = try await running.daemon.trackerChange(
+            project: project, change: .setStatus(number: 4, status: .open), context: Self.windowCaller)
+        let mine6 = try await Self.yours(running)
+        XCTAssertEqual(mine6, [2, 3])
+        _ = try await running.daemon.trackerChange(
+            project: project, change: .setStatus(number: 2, status: .dropped), context: Self.windowCaller)
+        let mine3 = try await Self.yours(running)
+        XCTAssertEqual(mine3, [3])
+        _ = desk
+        await running.runtime.shutdown()
+    }
+
+    /// Task 173, codex review round 2: the event goes to the old id while
+    /// the epic is taken under the new one the cycle names; it is named all
+    /// the same (`goesOn` the other way round).
+    func testACloseEventToTheOldIdNamesWorkTakenUnderTheNewOne() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.twoEpics(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await Self.ask(running, .takeTask, ["task": .number(2)])
+        let cleared = "9d1c0e2b-7a6f-4b3e-8d2c-1f0e9a8b7c6e"
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: "tracker", reportedState: nil, sessionID: cleared), pid: 4_141)
+        let registry = await running.daemon.sessionRegistry
+        let gate = fixture.claudeJobs.holdNextListing()
+        let cycle = Task { await running.daemon.runSamplingCycle() }
+        defer { gate.open.signal() }
+        let entered = await Self.entered(gate.entered)
+        XCTAssertTrue(entered)
+        for _ in 0..<400 where registry.goesOn(Self.claudeSession) != cleared {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(registry.goesOn(Self.claudeSession), cleared)
+        _ = try await Self.ask(running, .takeTask, ["epic": .number(3)])
+        _ = try await running.daemon.trackerChange(
+            project: project, change: .setStatus(number: 2, status: .dropped), context: Self.windowCaller)
+        let events = await desk.lastEvents
+        gate.open.signal()
+        await cycle.value
+        let event = try XCTUnwrap(events.first)
+        XCTAssertEqual(event.session, "claude \(Self.claudeSession)")
+        XCTAssertTrue(event.text.contains("You still have other work here: epic 3 \"Receipts\"."), event.text)
+        await running.runtime.shutdown()
+    }
+
+    /// Task 173, codex review round 2: a Codex window's old and new threads
+    /// after `/new` are one session's work (`onOneWindow`); another window's
+    /// thread is not.
+    func testACloseEventJoinsTheThreadsOfOneCodexWindowOnly() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running, epic) = try await Self.startOntoTheSharedServer(project, hooks: true)
+        defer { fixture.remove() }
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("add_task"), "title": .string("Stranger Work")]),
+            context: Self.windowCaller)
+        _ = try await Self.ask(running, .takeTask, ["task": .number(3)])
+        fixture.sessionMetadataNow.set(loaded: [
+            Self.loaded(Self.oldThread, project, ago: 300), Self.loaded(Self.newThread, project, ago: 30),
+        ])
+        await running.daemon.runSamplingCycle()
+        _ = try await Self.ask(running, .takeTask, ["task": .number(1)], as: Self.codexCaller(Self.newThread))
+        _ = try await running.daemon.trackerChange(
+            project: project, change: .setStatus(number: 1, status: .dropped), context: Self.windowCaller)
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let events = await desk.lastEvents
+        let event = try XCTUnwrap(events.first { $0.number == 1 })
+        XCTAssertEqual(event.session, "codex \(Self.newThread)")
+        XCTAssertTrue(event.text.contains("You still have other work here: epic \(epic) \"Auth\"."), event.text)
+        XCTAssertFalse(event.text.contains("Stranger Work"), event.text)
+
+        let registry = LiveStopSessionRegistry()
+        registry.replace(
+            with: [],
+            shape: ProcessTreeShape(
+                rootByThread: ["a": Self.codexWindow.identity, "b": Self.secondAgent.identity]))
+        XCTAssertFalse(LiveHelperDaemon.trackerSameSession("codex a", "codex b", in: registry))
+        await running.runtime.shutdown()
+    }
+}
+
+extension TrackerRouteTests {
+    // Task 173, codex review round 3: who the list is for, and one moment.
+    private static func marked(_ rows: [[String: JSONValue]]) -> [Int] {
+        rows.compactMap { row in
+            guard row["yours"] == .bool(true), case let .number(n)? = row["number"] else { return nil }
+            return Int(n)
+        }.sorted()
+    }
+
+    func testDescribeTrackerNamesTheCallerOnlyWhenItKnowsIt() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let owner = Self.process(pid: 7171, parentPID: 1, path: DaemonFixture.windowPath, basename: "saqlume", cwd: project)
+        let outside = Self.process(pid: 5001, parentPID: 1, path: "/bin/zsh", basename: "zsh", cwd: project)
+        let agent = Self.process(pid: 4141, parentPID: 1, path: "/private/home/.local/share/claude/versions/2.1.300", basename: "claude", cwd: project)
+        let script = Self.process(pid: 4142, parentPID: 4141, path: "/usr/bin/python3", basename: "python3", cwd: project)
+        let fixture = try DaemonFixture(settings: Settings(sleepMode: .off, monitoringEnabled: true), processes: [[owner, outside, agent, script]])
+        defer { fixture.remove() }
+        fixture.sessionMetadataByPID = [4141: AgentSessionMetadata(name: "tracker", reportedState: nil, sessionID: Self.claudeSession)]
+        let running = try await fixture.start()
+        _ = try await Self.releaseWithTwoTasks(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await Self.ask(running, .takeRelease, ["release": .number(3)])
+        try await Self.owner(project, running, ["kind": .string("add_epic"), "title": .string("Epic")], delivered: nil)
+        try await Self.owner(project, running, ["kind": .string("add_task"), "epic": .number(4), "title": .string("Child")], delivered: nil)
+        _ = try await Self.ask(running, .takeTask, ["epic": .number(4)])
+        try await Self.owner(project, running, ["kind": .string("set_status"), "number": .number(5), "status": .string("working")], delivered: nil)
+        let leadStep = try await Self.ask(running, .setStage, ["task": .number(5), "stage": .string("requirements")])
+        XCTAssertEqual(leadStep.payload["stage"], .string("requirements"))
+        for (who, context, expected) in [("lead", Self.sessionCaller, [3, 4]), ("window", Self.windowCaller, []), ("outside", RequestContext(callerIdentity: outside.identity), [])] {
+            let overview = try await running.daemon.handle(try Self.describe([:]), context: context)
+            let rows = try Self.items(overview)
+            XCTAssertEqual(overview.type, "tracker_overview")
+            XCTAssertEqual(rows.count, 3)
+            XCTAssertEqual(Self.marked(rows), expected)
+            if expected.isEmpty { XCTAssertTrue(rows.allSatisfy { $0["yours"] == nil }) }
+            XCTAssertEqual(overview.payload["you"], who == "lead" ? .string("claude \(Self.claudeSession)") : nil)
+        }
+        _ = try await running.daemon.handle(.updateSettings(Settings(sleepMode: .off, monitoringEnabled: false)), context: Self.windowCaller)
+        let off = try await running.daemon.handle(try Self.describe([:]), context: Self.sessionCaller)
+        let rows = try Self.items(off)
+        let held = rows.filter { $0["session"] == .string("claude \(Self.claudeSession)") }
+        XCTAssertEqual(held.count, 2)
+        XCTAssertEqual(Self.marked(rows), [])
+        XCTAssertNil(off.payload["you"])
+        await running.runtime.shutdown()
+    }
+
+    func testDescribeTrackerMarksTheListItShows() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.twoEpics(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await Self.ask(running, .takeTask, ["task": .number(2)])
+        let first = fixture.processProvider.holdNextScan()
+        let daemon = running.daemon
+        let context = Self.sessionCaller
+        let request = try Self.describe([:])
+        let reading = Task { try await daemon.handle(request, context: context) }
+        defer { first.open.signal() }
+        guard await Self.entered(first.entered) else { return XCTFail("folder scan missing") }
+        let second = fixture.processProvider.holdNextScan()
+        defer { second.open.signal() }
+        first.open.signal()
+        guard await Self.entered(second.entered) else { return XCTFail("identity scan missing") }
+        let held = TrackerAgent(holder: "claude \(Self.claudeSession)", author: "session tracker")
+        _ = try await desk.apply(.addTask(epic: nil, title: "New", body: nil, after: nil))
+        _ = try await desk.apply(.agentStatus(number: 5, by: held, status: .working, slug: nil, expecting: nil))
+        let both = await desk.listing(for: held.holder).mine
+        XCTAssertEqual(both, [2, 5])
+        _ = try await desk.apply(.setStatus(number: 2, status: .open))
+        second.open.signal()
+        let rows = try Self.items(await reading.value)
+        XCTAssertEqual(Self.marked(rows), [5])
+        for row in rows where row["yours"] == .bool(true) {
+            XCTAssertEqual(row["session"], .string(held.holder))
+        }
+        await running.runtime.shutdown()
+    }
+
+    func testATakeDuringDescribeTrackerLeavesItsRowWhole() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        let daemon = running.daemon
+        let caller = Self.sessionCaller
+        let arrived = DispatchSemaphore(value: 0)
+        let resume = DispatchSemaphore(value: 0)
+        defer { resume.signal() }
+        await daemon.setBeforeAgentWrite {
+            arrived.signal()
+            await withCheckedContinuation { cont in
+                DispatchQueue.global().async { resume.wait(); cont.resume() }
+            }
+        }
+        let take = try Self.agent(.takeTask, ["task": .number(1)])
+        let writer = Task { try await daemon.handle(take, context: caller) }
+        guard await Self.entered(arrived) else { return XCTFail("take_task didn't reach desk") }
+        let first = fixture.processProvider.holdNextScan()
+        let overview = try Self.describe([:])
+        let reader = Task { try await daemon.handle(overview, context: caller) }
+        defer { first.open.signal() }
+        guard await Self.entered(first.entered) else { return XCTFail("no first scan") }
+        let second = fixture.processProvider.holdNextScan()
+        defer { second.open.signal() }
+        first.open.signal()
+        guard await Self.entered(second.entered) else { return XCTFail("no second scan") }
+        resume.signal()
+        _ = try await writer.value
+        second.open.signal()
+        let result = try await reader.value
+        let row = try XCTUnwrap(Self.items(result).first)
+        XCTAssertFalse(row["yours"] == .bool(true) && row["session"] == .null)
+        await running.runtime.shutdown()
+    }
+}
+
+// A stage's clock through the helper (task 72): the seam the product ships
+// with, the sampling cycle, the session registry and the desk together.
+extension TrackerRouteTests {
+    /// A session at work on a stage of a minute runs its time out within a
+    /// few cycles of the helper's, a minute apart: the trial of 2026-12-07
+    /// saw no second counted in 200 seconds of work.
+    func testTheHelpersCyclesRunAStagesTimeOut() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try """
+            <!-- saqlume-workflow: extends -->
+
+            # Task
+
+            ## Requirements {id: requirements, rounds: 2, limit: 1m}
+            """.write(toFile: project + "/.tracker/workflow.md", atomically: true, encoding: .utf8)
+        await running.daemon.runSamplingCycle()
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller)
+        _ = try await running.daemon.handle(
+            try Self.agent(.setStage, ["task": .number(1), "stage": .string("requirements")]),
+            context: Self.sessionCaller)
+        _ = try await running.daemon.handle(.hookEvent(HookEvent(
+            vendor: .claude, event: "UserPromptSubmit", sessionID: Self.claudeSession,
+            cwdBasename: (project as NSString).lastPathComponent, timestamp: fixture.clock.now()
+        )), context: .unknown)
+        for _ in 0..<4 {
+            await running.daemon.runSamplingCycle()
+            fixture.clock.advance(by: 61)
+        }
+        let state = await running.daemon.sessionRegistry.sessionsAndShape().sessions
+            .map { "\($0.agentSessionID ?? "-") \($0.state)" }
+        let text = try Self.taskFile(project)
+        XCTAssertTrue(text.contains("over: requirements time"), "\(state)\n\(text)")
+        await running.runtime.shutdown()
+    }
+
+    /// The helper's own loop takes the cycle the cases take: its first pass
+    /// ticks the stages' clocks and looks at the owner's workflow file. The
+    /// loop had steps of its own beside `runSamplingCycle`, the clocks and
+    /// the look were in the cases' cycle alone, and the trial of 2026-12-07
+    /// counted no second of a stage's time.
+    func testTheHelpersOwnLoopTicksTheStagesClocks() async throws {
+        let (fixture, running) = try await Self.start()
+        defer { fixture.remove() }
+        let clock = await running.daemon.trackerState.stageClock
+        let stamp = await running.daemon.trackerState.workflowStamp
+        XCTAssertNotNil(clock, "the loop's pass ticked the stages' clocks")
+        XCTAssertNotNil(stamp, "the loop's pass looked at the owner's workflow file")
+        await running.runtime.shutdown()
+    }
+
+    /// The minute's tick reads no desk with nothing to count: the desk's
+    /// index in memory says so. It scanned every loaded tracker twice a
+    /// minute (the codex review of task 72, finding 7).
+    /// A desk a session made has no watch till the window opens it: the
+    /// minute's tick reads it anew, or an edit from outside goes unseen by
+    /// its clock (the codex review of task 72, round 2).
+    func testATickReadsADeskNoWindowWatches() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let maker = TrackerDesk(project: project, clock: { Date() }, zone: .current, isLive: { _ in true })
+        _ = try await maker.apply(.create)
+        let desk = try await running.daemon.sessionTrackerDesk(project: project)
+        await desk.rescan()
+        let scans = await desk.scans
+        fixture.clock.advance(by: 61)
+        await running.daemon.tickTrackerStageClocks()
+        let after = await desk.scans
+        XCTAssertGreaterThan(after, scans)
+        await running.runtime.shutdown()
+    }
+
+    func testATickWithNothingDueScansNoDesk() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks.values.first)
+        let scans = await desk.scans
+        fixture.clock.advance(by: 61)
+        let before = await running.daemon.trackerState.stageClock
+        await running.daemon.tickTrackerStageClocks()
+        let ticked = await running.daemon.trackerState.stageClock
+        XCTAssertNotEqual(ticked, before, "the clocks ticked")
+        let after = await desk.scans
+        XCTAssertEqual(after, scans)
+        await running.runtime.shutdown()
+    }
+}

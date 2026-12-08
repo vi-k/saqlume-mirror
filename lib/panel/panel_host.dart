@@ -1,0 +1,564 @@
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+
+import '../app/app_controller.dart';
+import '../app/dashboard_section.dart';
+import '../console/console_conductor.dart';
+import '../console/console_launch.dart';
+import '../console/console_link.dart';
+import '../console/job_login.dart';
+import '../console/job_removal.dart';
+import '../console/shell_terminal.dart';
+import '../core/native/native_control.dart';
+import '../launch/launch_login.dart';
+import '../launch/new_session_rules.dart';
+import '../tracker/tracker_holding.dart';
+import '../window/code_editors.dart';
+
+/// What a side of the window asks of whatever holds it.
+///
+/// Until the window there were two engines, and the panel asked the host to
+/// tell the other one which section to open. One window has one engine: the
+/// section is the controller's to open, the consoles are the conductor's, and
+/// only what lies outside Flutter — a terminal's window — still goes to the
+/// host. An interface rather than the class itself so a case can watch the
+/// presses.
+abstract interface class PanelHost {
+  /// Opens a page in the centre, at this place in it when the block has one:
+  /// the owner pressed what they were looking at, and the top of a long page
+  /// is not it. [folder] and [session] say what «New tag…» on a session's
+  /// row was pressed for, [incident] the incident a row of the Incidents
+  /// block was.
+  void openSection(
+    DashboardSection section, {
+    DashboardAnchor? anchor,
+    String? folder,
+    String? session,
+    String? incident,
+  });
+
+  /// Brings the terminal window showing this tty forward. True when the host
+  /// landed in its application at least.
+  ///
+  /// [job] is the job of Claude Code the row has, when it has one: the
+  /// terminal a row names can have gone to another conversation since.
+  /// [typing] is typed into a codex the window's own terminal shows, once
+  /// its composer is on the screen: with no Enter, or sent when [send].
+  /// [onDropped] is called once if [typing] never reaches the session: no
+  /// console or terminal of the window types it, or the console gives it up.
+  Future<bool> activateTerminal(
+    String tty, {
+    String? job,
+    String? typing,
+    bool send = false,
+    void Function()? onDropped,
+  });
+
+  /// Whether a console of the app's runs on [tty] and shows another job
+  /// than [job]: the terminal a row of [job] names went to that console while
+  /// the helper was down. Such a row asks as one with no terminal does, see
+  /// `asksBeforeShowing`.
+  bool showsAnotherJob(String tty, String job);
+
+  /// Opens a background job of Claude Code in the app's console, and types
+  /// [typing] into it once its prompt is up: with no Enter, or sent when
+  /// [send]. [onDropped] is called once if [typing] is never typed.
+  Future<bool> openConsole(
+    String jobId, {
+    String? typing,
+    bool send = false,
+    void Function()? onDropped,
+  });
+
+  /// Closes the console when it shows this terminal.
+  Future<bool> closeConsole(String tty);
+
+  /// Closes the console that shows this job, when one does: the job works on
+  /// with no terminal. True when one closed.
+  Future<bool> closeConsoleShowing(String jobId);
+
+  /// What the bottom terminal under the console on [tty] runs, asked now:
+  /// what closing that console would end. Empty when nothing runs, or there
+  /// is no such console.
+  Future<List<String>> busyCommandsOn(String tty);
+
+  /// What the bottom terminal under the console showing [jobId] runs, asked
+  /// now: what «Сделать чужой» would end. Empty when nothing runs, or no
+  /// console shows the job.
+  Future<List<String>> busyCommandsShowing(String jobId);
+
+  /// «Удалить» on a row of a job: Claude Code deletes the job, and stops it
+  /// first when it is at work.
+  Future<JobRemoval> removeJob(String jobId);
+
+  /// The window's trackers, for the questions that take a session away to
+  /// name what it holds, and for «Удалить» to let that go (task 193); none
+  /// where there are none.
+  TrackerHolding? get trackerHolding;
+
+  /// «Выгрузить» on a row at work: Claude Code stops the job and keeps its
+  /// conversation.
+  Future<JobUnload> unloadJob(String jobId);
+
+  /// «Удалить» on the row of a codex thread no window shows: codex deletes
+  /// the thread for good.
+  Future<JobRemoval> removeThread(String threadId);
+
+  /// The logins «Сменить вход» offers: the ones the new session dialog
+  /// offers, hidden ones left out.
+  List<LaunchLogin> get shownLogins;
+
+  /// «Сменить вход» in the card of an unloaded row: the job is moved to
+  /// [login] and left unloaded — it wakes under that login when the owner
+  /// wakes it. The owner's word of 2026-10-28, «на выгруженной сессии пусть
+  /// кнопка только меняет акаунт, но не запускает сессию».
+  Future<JobLoginChange> moveJobUnder(String jobId, LaunchLogin login);
+
+  /// «Перезапустить под другим входом» in the card of a row whose job has its
+  /// process and whose turn is over: Claude Code unloads the job, it is moved
+  /// to [login], and its console opens on it anew. A job Claude Code did not
+  /// unload is left as it was; one unloaded is woken whatever came of the
+  /// move.
+  Future<JobLoginChange> restartJobUnder(String jobId, LaunchLogin login);
+
+  /// «+»: a new session, from the picker or from a row like it. The window
+  /// asks the folder, the login and the name.
+  void newSession(NewSessionStart start);
+
+  /// The button beside «+»: a terminal with no agent, in the folder the
+  /// centre shows, shown in the centre.
+  void newTerminal();
+
+  /// A press on a terminal's row: it comes into the centre.
+  void showTerminal(String id);
+
+  /// What the shell of the terminal [id] runs, asked now: what closing it
+  /// would end. Empty when nothing runs, or there is no such terminal.
+  Future<List<String>> busyCommandsOfTerminal(String id);
+
+  /// Whether the terminal [id] holds output of the owner's that closing it
+  /// loses: anything was run in it, or it has the screen of the last run.
+  bool terminalKeepsOutput(String id);
+
+  /// «×» on a terminal's row: it goes, and its shell with it.
+  void closeTerminal(String id);
+
+  /// «New terminal from this folder» in a terminal's card: another terminal in the
+  /// folder the shell of [id] stands in, shown in the centre.
+  void newTerminalBeside(String id);
+
+  /// «Show in Finder» in a terminal's card: the folder the shell of [id]
+  /// stands in, in a window of the Finder.
+  void revealTerminal(String id);
+
+  /// The terminal on a section's heading: a terminal in [folder], absolute
+  /// or from `~`, shown in the centre. A folder of another shape opens
+  /// nothing.
+  void newTerminalIn(String folder);
+
+  /// «Show in Finder» in a session's card and on a section's heading:
+  /// [folder], absolute or from `~`, in a window of the Finder.
+  void revealFolder(String folder);
+
+  /// A page of the web in the browser: a commit's page on GitHub, from its
+  /// card in the Git block.
+  void openAddress(Uri address);
+
+  /// The code editors this Mac has and the one to open with: whether a
+  /// session's card has the </> button, and what its tooltip names.
+  CodeEditors get codeEditors;
+
+  /// </> in a session's card: [folder], absolute or from `~`, in a code
+  /// editor — the one the owner chose, or the one he picks now in a dialog
+  /// over [context].
+  Future<void> openInEditor(BuildContext context, String folder);
+
+  /// A press on the row of a codex conversation no window shows: a new
+  /// terminal in [folder], absolute or from `~`, running
+  /// `codex resume <thread>`, shown in the centre. A thread of another shape
+  /// opens nothing: it reaches a command line.
+  void resumeThread(String folder, String thread);
+}
+
+/// The window's own: pages by the controller, consoles by the conductor, a
+/// new session by the window, the rest by the host.
+final class WindowPanelHost implements PanelHost {
+  WindowPanelHost(
+    this._controller,
+    this._consoles, [
+    this._native = const NativeControl(),
+    this._newSession = _startsNothing,
+    this._newTerminal = _opensNothing,
+    this._opener = const SystemLinkOpener(),
+    this._logins = _noLogins,
+    this._codeEditors,
+    this._trackerHolding,
+  ]);
+
+  final AppController _controller;
+  final ConsoleConductor _consoles;
+  final NativeControl _native;
+  final void Function(NewSessionStart start) _newSession;
+  final void Function() _newTerminal;
+  final LinkOpener _opener;
+  final List<LaunchLogin> Function() _logins;
+  final CodeEditors? _codeEditors;
+  final TrackerHolding? _trackerHolding;
+
+  @override
+  TrackerHolding? get trackerHolding => _trackerHolding;
+
+  @override
+  CodeEditors get codeEditors => _codeEditors ?? CodeEditors.none;
+
+  @override
+  Future<void> openInEditor(BuildContext context, String folder) async {
+    final path = absoluteFolder(folder, home: _consoles.home);
+    if (path != null) await codeEditors.open(context, path);
+  }
+
+  @override
+  void newSession(NewSessionStart start) => _newSession(start);
+
+  @override
+  void newTerminal() => _newTerminal();
+
+  @override
+  void showTerminal(String id) {
+    if (_consoles.terminal(id) != null) _controller.showTerminal(id);
+  }
+
+  @override
+  Future<List<String>> busyCommandsOfTerminal(String id) async =>
+      await _consoles.terminal(id)?.shell.readBusy() ?? const [];
+
+  @override
+  bool terminalKeepsOutput(String id) =>
+      _consoles.terminal(id)?.shell.keepsOutput ?? false;
+
+  /// The window hears of it from the conductor, and the centre goes back to
+  /// what it showed before the terminal.
+  @override
+  void closeTerminal(String id) => _consoles.closeTerminal(id);
+
+  @override
+  void newTerminalBeside(String id) {
+    final terminal = _consoles.terminal(id);
+    if (terminal == null) return;
+    _controller.showTerminal(_consoles.openTerminal(terminal.folder).id);
+  }
+
+  @override
+  void newTerminalIn(String folder) {
+    final path = absoluteFolder(folder, home: _consoles.home);
+    if (path == null) return;
+    _controller.showTerminal(_consoles.openTerminal(path).id);
+  }
+
+  @override
+  void revealTerminal(String id) {
+    final terminal = _consoles.terminal(id);
+    if (terminal == null) return;
+    unawaited(_opener.open(Uri.directory(terminal.folder)));
+  }
+
+  @override
+  void revealFolder(String folder) {
+    final path = absoluteFolder(folder, home: _consoles.home);
+    if (path != null) unawaited(_opener.open(Uri.directory(path)));
+  }
+
+  @override
+  void openAddress(Uri address) => unawaited(_opener.open(address));
+
+  /// The window that opens takes the conversation from its row: the helper
+  /// gives a window the thread it resumes. The window marks it Saqlume's once
+  /// its row comes ([ShellTerminal.resuming]), and closes it once codex
+  /// leaves ([ShellTerminal.forCodex]).
+  ///
+  /// The row stays until the helper sees the window, a cycle or two: a press
+  /// in between shows the terminal already resuming the thread rather than
+  /// opening one more. So does a press once it has: the row of the same
+  /// conversation in another program's terminal comes here too
+  /// ([resumesInOwnTerminal]).
+  @override
+  void resumeThread(String folder, String thread) {
+    final resuming = _consoles.shellTerminals
+        .where(
+          (terminal) =>
+              terminal.resuming == thread ||
+              (terminal.forCodex && terminal.resumed == thread),
+        )
+        .firstOrNull;
+    if (resuming != null) return _controller.showTerminal(resuming.id);
+    final path = absoluteFolder(folder, home: _consoles.home);
+    final command = resumeThreadCommand(thread);
+    if (path == null || command == null) return;
+    final terminal = _consoles.openTerminal(path)
+      ..resuming = thread
+      ..resumed = thread
+      ..forCodex = true;
+    terminal.shell.runAtPrompt(command);
+    _controller.showTerminal(terminal.id);
+  }
+
+  @override
+  void openSection(
+    DashboardSection section, {
+    DashboardAnchor? anchor,
+    String? folder,
+    String? session,
+    String? incident,
+  }) => _controller.openSection(
+    section,
+    anchor: anchor,
+    folder: folder,
+    session: session,
+    incident: incident,
+  );
+
+  /// A console's terminal is the app's own: its console comes into the
+  /// centre, and no other application is asked to find the tab.
+  ///
+  /// A row with a [job] is not taken to a console showing another one. While
+  /// the helper is down its terminal is the last snapshot's, and a viewer that
+  /// left gave it back to the next console: the row's own conversation opens
+  /// instead, as a press on a row with no terminal does.
+  ///
+  /// [typing] reaches the session on every one of these ways but the other
+  /// application's: a console types it as [openConsole] does. A row the
+  /// owner watches in a console names that console's terminal, and the
+  /// holder's notice of 2026-11-06 reached nobody while this way dropped it.
+  @override
+  Future<bool> activateTerminal(
+    String tty, {
+    String? job,
+    String? typing,
+    bool send = false,
+    void Function()? onDropped,
+  }) async {
+    if (job != null && showsAnotherJob(tty, job)) {
+      return openConsole(job, typing: typing, send: send, onDropped: onDropped);
+    }
+    if (showConsoleOn(tty, typing: typing, send: send, onDropped: onDropped) ||
+        showTerminalOn(tty, typing: typing, send: send, onDropped: onDropped)) {
+      return true;
+    }
+    // Another application's terminal is raised and typed into by nobody.
+    if (typing != null) onDropped?.call();
+    return _native.activateTerminal(tty);
+  }
+
+  @override
+  bool showsAnotherJob(String tty, String job) {
+    final console = _consoles.consoleOf(tty);
+    return console != null && console.showing != job;
+  }
+
+  /// Shows the window's terminal whose shell runs on [tty], when one does:
+  /// a session started there, a window of codex say, is in no other
+  /// application. True when one did.
+  ///
+  /// [typing] goes in only where codex shows its composer: a key typed into
+  /// one of its lists chooses, and the `n` of `/rename` closes codex on its
+  /// folder screen ([showsCodexComposer]). With [send] it goes as a task of
+  /// To Do does, pasted and sent ([ShellTerminal.sendTask]).
+  /// [onDropped] is called if [typing] went nowhere.
+  bool showTerminalOn(
+    String tty, {
+    String? typing,
+    bool send = false,
+    void Function()? onDropped,
+  }) {
+    final terminal = _consoles.shellTerminals
+        .where((terminal) => terminal.shell.tty == tty)
+        .firstOrNull;
+    if (terminal == null) return false;
+    _controller.showTerminal(terminal.id);
+    if (typing != null && send) {
+      if (!terminal.sendTask(typing)) onDropped?.call();
+    } else if (typing != null && showsCodexComposer(terminal.shell.terminal)) {
+      terminal.shell.type(typing);
+    } else if (typing != null) {
+      onDropped?.call();
+    }
+    return true;
+  }
+
+  /// Shows the console whose viewer runs on [tty], when one does; true when
+  /// one did. The host asks it of a banner and of a terminal it raises.
+  /// [typing] and [send] go to the console as in [openConsole].
+  bool showConsoleOn(
+    String tty, {
+    String? typing,
+    bool send = false,
+    void Function()? onDropped,
+  }) {
+    final console = _consoles.consoleOf(tty);
+    // Only a console with a job has a terminal: a launch asks the host none.
+    final job = console?.job;
+    if (console == null || job == null) return false;
+    _controller.showConsole(job);
+    _consoles.show(console);
+    if (typing != null) {
+      console.type(typing, send: send, onDropped: onDropped);
+    }
+    return true;
+  }
+
+  /// The console showing the job, or a new one on it, in the centre. A name
+  /// of another shape opens nothing: it reaches a command line.
+  ///
+  /// Here and in [showConsoleOn] the centre hears of the console before the
+  /// conductor shows it. The other way round, a centre that held a terminal
+  /// or a page and was asked anything in between hid the console the moment
+  /// it came up, and the owner got «Overview»: his word of 2026-10-24,
+  /// «активная сессия - codex. я нажимаю на сессию development и получаю
+  /// Обзор».
+  @override
+  Future<bool> openConsole(
+    String jobId, {
+    String? typing,
+    bool send = false,
+    void Function()? onDropped,
+  }) async {
+    if (!isJobName(jobId)) {
+      if (typing != null) onDropped?.call();
+      return false;
+    }
+    _controller.showConsole(jobId);
+    final console = _consoles.open(jobId);
+    if (typing != null) {
+      console.type(typing, send: send, onDropped: onDropped);
+    }
+    return true;
+  }
+
+  /// «Не отслеживать»: the console on [tty] goes; when it was the one in the
+  /// centre, the centre shows the overview. The page under the console is not
+  /// what the owner was looking at.
+  @override
+  Future<bool> closeConsole(String tty) async {
+    final wasShown = await _consoles.close(tty);
+    if (wasShown) _controller.openSection(DashboardSection.overview);
+    return wasShown;
+  }
+
+  /// «Сделать чужой»: a job that is no longer Saqlume's is not shown by
+  /// Saqlume's terminal. The console goes as «Не отслеживать» takes it.
+  @override
+  Future<bool> closeConsoleShowing(String jobId) async {
+    final tty = _consoles.consoleShowing(jobId)?.tty;
+    return tty != null && await closeConsole(tty);
+  }
+
+  @override
+  Future<List<String>> busyCommandsOn(String tty) async {
+    final console = _consoles.consoleOf(tty);
+    if (console == null) return const [];
+    return await _consoles.existingBottomOf(console)?.readBusy() ?? const [];
+  }
+
+  @override
+  Future<List<String>> busyCommandsShowing(String jobId) async {
+    final tty = _consoles.consoleShowing(jobId)?.tty;
+    return tty == null ? const [] : await busyCommandsOn(tty);
+  }
+
+  /// When the centre shows the job's console, the centre shows the overview:
+  /// a console on a job that is gone can only say it is closed.
+  @override
+  Future<JobRemoval> removeJob(String jobId) async {
+    final removal = await _consoles.remove(jobId);
+    if (removal is JobRemoved && _consoles.shown?.showing == jobId) {
+      _controller.openSection(DashboardSection.overview);
+    }
+    return removal;
+  }
+
+  /// The centre stays as it is: the conversation is kept, and a console on
+  /// it can bring it back.
+  @override
+  Future<JobUnload> unloadJob(String jobId) => _consoles.unload(jobId);
+
+  @override
+  Future<JobRemoval> removeThread(String threadId) =>
+      _consoles.removeThread(threadId);
+
+  @override
+  List<LaunchLogin> get shownLogins => _logins();
+
+  /// Only the file: a press on the row later opens the console as ever,
+  /// and `claude attach` hands the job the login the file then names.
+  @override
+  Future<JobLoginChange> moveJobUnder(String jobId, LaunchLogin login) =>
+      _oneAtATime(
+        jobId,
+        () =>
+            changeJobLogin(jobId, storage: login.storage, home: _consoles.home),
+      );
+
+  /// The jobs a login is being put in place for ([moveJobUnder],
+  /// [restartJobUnder]).
+  final _changingLogin = <String>{};
+
+  /// [change] for [jobId], unless another is still under way for it: then
+  /// nothing is done, [JobLoginTrouble.changing]. A second pick while the
+  /// first restarted the job wrote the file again and attached its console a
+  /// second time (`docs/backlog.md`, «Вход»).
+  Future<JobLoginChange> _oneAtATime(
+    String jobId,
+    Future<JobLoginChange> Function() change,
+  ) async {
+    if (!_changingLogin.add(jobId)) {
+      return const JobLoginNotChanged(JobLoginTrouble.changing);
+    }
+    try {
+      return await change();
+    } finally {
+      _changingLogin.remove(jobId);
+    }
+  }
+
+  /// Not unloaded while the job's file says a turn goes. The file is
+  /// written only once Claude Code has let the job go: `claude
+  /// stop` returns after the daemon's last write of it, and an unloaded job
+  /// is written by no one (probe of 2026-10-28 on 2.1.312). A console on the
+  /// job is attached anew rather than shown: its `claude attach` ended with
+  /// the process.
+  @override
+  Future<JobLoginChange> restartJobUnder(String jobId, LaunchLogin login) =>
+      _oneAtATime(jobId, () => _restartUnder(jobId, login));
+
+  Future<JobLoginChange> _restartUnder(String jobId, LaunchLogin login) async {
+    if (!isJobName(jobId)) {
+      return const JobLoginNotChanged(JobLoginTrouble.notAJob);
+    }
+    // Claude Code's own word, the freshest there is: the panel's row may be
+    // a few seconds behind a turn the owner started elsewhere.
+    if (await jobTurnGoes(jobId, home: _consoles.home)) {
+      return const JobLoginNotChanged(JobLoginTrouble.atWork);
+    }
+    if (await _consoles.unload(jobId) is! JobUnloaded) {
+      return const JobLoginNotChanged(JobLoginTrouble.notUnloaded);
+    }
+    final change = await changeJobLogin(
+      jobId,
+      storage: login.storage,
+      home: _consoles.home,
+    );
+    // Woken either way: the press unloaded it, and a conversation the owner
+    // was in is not left without its process for a login that did not take.
+    _controller.showConsole(jobId);
+    _consoles.reattach(jobId);
+    return change;
+  }
+}
+
+/// A side with no window around it, a case's, asks nothing.
+void _startsNothing(NewSessionStart start) {}
+
+void _opensNothing() {}
+
+List<LaunchLogin> _noLogins() => const [];

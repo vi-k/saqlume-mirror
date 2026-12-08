@@ -1,0 +1,90 @@
+[
+  {
+    "pid": 700,
+    "ppid": 702,
+    "startTime": 1777000100000000,
+    "uid": 501,
+    "resolvedExecutablePath": "/trusted/codex",
+    "cwd": "/Users/example/project",
+    "cpuPercent": 1.0,
+    "residentBytes": 100,
+    "basename": "codex"
+  },
+  {
+    "pid": 701,
+    "ppid": 700,
+    "startTime": 1777000101000000,
+    "uid": 501,
+    "resolvedExecutablePath": "/bin/zsh",
+    "cwd": "/Users/example/project",
+    "cpuPercent": 2.0,
+    "residentBytes": 200,
+    "basename": "zsh"
+  },
+  {
+    "pid": 702,
+    "ppid": 701,
+    "startTime": 1777000102000000,
+    "uid": 501,
+    "resolvedExecutablePath": "/usr/bin/rg",
+    "cwd": "/Users/example/project",
+    "cpuPercent": 3.0,
+    "residentBytes": 300,
+    "basename": "rg"
+  },
+  {
+    "pid": 703,
+    "ppid": 700,
+    "startTime": 1777000103000000,
+    "uid": 502,
+    "resolvedExecutablePath": "/bin/zsh",
+    "cwd": "/Users/other",
+    "cpuPercent": 90.0,
+    "residentBytes": 9000,
+    "basename": "zsh"
+  },
+  {
+    "pid": 710,
+    "ppid": 1,
+    "startTime": 1777000110000000,
+    "uid": 501,
+    "resolvedExecutablePath": "/trusted/codex",
+    "cwd": "/Users/example/project",
+    "cpuPercent": 4.0,
+    "residentBytes": 400,
+    "basename": "codex"
+  },
+  {
+    "pid": 710,
+    "ppid": 1,
+    "startTime": 1777000120000000,
+    "uid": 501,
+    "resolvedExecutablePath": "/trusted/codex",
+    "cwd": "/Users/example/project",
+    "cpuPercent": 5.0,
+    "residentBytes": 500,
+    "basename": "codex"
+  },
+  {
+    "pid": 711,
+    "ppid": 710,
+    "startTime": 1777000121000000,
+    "uid": 501,
+    "resolvedExecutablePath": "/bin/zsh",
+    "cwd": "/Users/example/project",
+    "cpuPercent": 6.0,
+    "residentBytes": 600,
+    "basename": "zsh"
+  },
+  {
+    "pid": 704,
+    "ppid": 700,
+    "startTime": 1776999999000000,
+    "uid": 501,
+    "resolvedExecutablePath": "/bin/zsh",
+    "cwd": "/Users/example/project",
+    "cpuPercent": 70.0,
+    "residentBytes": 7000,
+    "basename": "zsh"
+  }
+]

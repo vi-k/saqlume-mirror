@@ -1,0 +1,12 @@
+{
+  "session_id": "codex-stop",
+  "transcript_path": "/private/tmp/SYNTHETIC_TRANSCRIPT_CANARY.jsonl",
+  "cwd": "/Users/example/work/saqlume",
+  "hook_event_name": "Stop",
+  "permission_mode": "default",
+  "stop_hook_active": false,
+  "last_assistant_message": "SYNTHETIC_ASSISTANT_CANARY",
+  "prompt": "SYNTHETIC_PROMPT_CANARY",
+  "unknown_nested": {"secret": "SYNTHETIC_SECRET_CANARY"},
+  "synthetic_test_canaries": ["SYNTHETIC_TRANSCRIPT_CANARY", "SYNTHETIC_PROMPT_CANARY", "SYNTHETIC_SECRET_CANARY"]
+}

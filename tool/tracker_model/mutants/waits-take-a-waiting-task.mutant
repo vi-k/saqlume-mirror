@@ -1,0 +1,6 @@
+# take_task takes a waiting task to work. TypeOK sees the waits left on it first. Task 135.
+in: Take
+property: WaitingLeavesAsDesigned
+without: TypeOK
+-     /\ status[t] \in {"open", "returned"} /\ holder[t] \in {None, s}
++     /\ status[t] \in {"open", "returned", "waiting"} /\ holder[t] \in {None, s}

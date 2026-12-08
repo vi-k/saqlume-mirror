@@ -1,0 +1,5 @@
+# The release of the epic leaves at_gate. Review: m5.
+in: Release
+property: StaleClickWritesNothing
+-             /\ atGate' = "none"
++             /\ atGate' = atGate

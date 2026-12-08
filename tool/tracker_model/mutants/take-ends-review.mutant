@@ -1,0 +1,6 @@
+# take_task (set_task working) of a task on review sets it working: the session ends the
+# owner's wait without a step back. Backlog, the stages model's seven rules.
+in: TakeTask
+property: SessionKeepsTheWait
+-                             IF @ \in {"open", "returned"} THEN "working" ELSE @]
++                             IF @ \in {"open", "returned", "review"} THEN "working" ELSE @]

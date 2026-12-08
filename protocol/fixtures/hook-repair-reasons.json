@@ -1,0 +1,15 @@
+{
+  "comment": "Why a standing hook still needs a hand. Several may hold at once, so this travels as a list. The Swift side holds HookRepairReason to this list; the panel side holds its own, which carries one case more — `unknown`, for a reason a later helper may send and this build has no sentence for. A reason added on one side and forgotten on the other reaches the owner as a repair button with nothing beside it saying why.",
+  "reasons": [
+    "bridgeMissing",
+    "bridgeStale",
+    "commandElsewhere",
+    "eventsMissing",
+    "guardMissing",
+    "hooksDisabledInConfig",
+    "hooksNotTrusted",
+    "pickerGuardMissing",
+    "statusLineMissing",
+    "stopGuardMissing"
+  ]
+}

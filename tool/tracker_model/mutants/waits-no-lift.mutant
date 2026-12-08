@@ -1,0 +1,5 @@
+# The owner cannot lift a wait: the task opens only once what it waits on closes. Task 135.
+in: Lift
+property: WaitHasAWayOut
+-     /\ status[t] = "waiting"
++     /\ FALSE

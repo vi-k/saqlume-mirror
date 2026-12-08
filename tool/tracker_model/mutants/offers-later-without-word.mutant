@@ -1,0 +1,5 @@
+# add_task with deferred: true goes through with no word of the owner's. Task 167.
+in: AddLater
+property: LaterOnlyOnOwnersWord
+-     /\ heard[s]
++     /\ TRUE

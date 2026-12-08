@@ -1,0 +1,6 @@
+# The desk reads the mode of the epic's task from L. Review: I-2.
+in: ModeOf
+property: AutoNoMiddleWait
+without: RightCallsGoThrough
+- ModeOf(i) == IF i = T THEN mode[E] ELSE mode[i]
++ ModeOf(i) == IF i = T THEN mode[L] ELSE mode[i]

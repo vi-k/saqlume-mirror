@@ -1,0 +1,1189 @@
+import 'package:flutter/foundation.dart' show immutable;
+import 'package:flutter/services.dart';
+
+import '../model/protocol_values.dart';
+import '../model/settings.dart';
+import '../model/sign_style.dart';
+
+/// A code editor this Mac has: [id] is the scheme of address it answers
+/// (`vscode`), [name] what its application is called in the Finder, [app]
+/// where that application is.
+@immutable
+final class CodeEditor {
+  const CodeEditor({required this.id, required this.name, required this.app});
+
+  final String id;
+  final String name;
+  final String app;
+
+  @override
+  bool operator ==(Object other) =>
+      other is CodeEditor &&
+      other.id == id &&
+      other.name == name &&
+      other.app == app;
+
+  @override
+  int get hashCode => Object.hash(id, name, app);
+
+  @override
+  String toString() => 'CodeEditor($id, $name)';
+}
+
+/// What the host found on the clipboard for [NativeControl.clipboardImageToFile].
+sealed class ClipboardImage {
+  const ClipboardImage();
+}
+
+/// The picture, written to the file at [path].
+final class ClipboardImageFile extends ClipboardImage {
+  const ClipboardImageFile(this.path);
+
+  final String path;
+}
+
+/// A picture larger than [limit], left unwritten: the task tracker takes
+/// none larger.
+final class ClipboardImageTooLarge extends ClipboardImage {
+  const ClipboardImageTooLarge();
+
+  /// The error code the host answers it with.
+  static const code = 'image_too_large';
+
+  static const limit = 20 * 1024 * 1024;
+}
+
+/// Registration state of a `SMAppService` job, as the AppKit host reports it.
+///
+/// [unknown] covers a state this build does not recognise. A future macOS may
+/// add one, and a settings page that hides an unmapped state would be lying
+/// about the service rather than admitting it cannot tell.
+enum NativeServiceStatus {
+  notRegistered,
+  enabled,
+  requiresApproval,
+  notFound,
+  unknown,
+}
+
+/// What the window's status bar says about the system at a glance.
+enum StatusAppearance {
+  /// The helper is not answering, or monitoring is off.
+  disconnected,
+
+  /// The helper is healthy and nothing needs attention.
+  healthy,
+
+  /// A warning is waiting for the owner.
+  warning,
+
+  /// A critical incident, or a stop that did not succeed.
+  critical,
+}
+
+/// What the owner's agents are doing, as the robot of the window's status bar
+/// shows it.
+///
+/// One answer for all of them, the loudest: a call outweighs a wait, a wait
+/// outweighs work, and work outweighs nobody at work.
+enum StatusAgents {
+  /// Nobody of his is at work: the robot asleep.
+  none,
+
+  /// At least one is at work: the robot with its lamp lit.
+  working,
+
+  /// One stopped for him and he has seen it: the antenna bent.
+  waiting,
+
+  /// One is calling him — the banner a session was announced with is not
+  /// answered yet: the rings.
+  calling,
+}
+
+/// A monospaced font family of the Mac and its upright faces: each one's
+/// weight, 100 to 900, and its name, lightest first.
+typedef MonospaceFont = ({
+  String family,
+  List<({int weight, String name})> faces,
+});
+
+/// The platform channel for everything the helper cannot reach on its own: the
+/// menu bar, the app window, the login item, `SMAppService` registration and
+/// moving the data directory to the Trash.
+///
+/// This channel never creates, changes or deletes a file inside the user's
+/// Application Support directory. Publishing the hook bridge belongs to the
+/// helper alone, because the atomic publish protocol assumes a single writer;
+/// the app asks for it over the socket instead.
+///
+/// Service registration is not liveness. The socket is the only source of truth
+/// for whether the helper is answering, so a caller must keep the two apart to
+/// keep "registered but silent" distinguishable from "unregistered but someone
+/// is on the socket".
+final class NativeControl {
+  const NativeControl();
+
+  static const channelName = 'com.saqlume/native_control';
+
+  static const _channel = MethodChannel(channelName);
+
+  /// Registration state of the helper LaunchAgent.
+  Future<NativeServiceStatus> helperStatus() => _status('helperStatus');
+
+  /// Registers the helper LaunchAgent and reports the resulting state.
+  Future<NativeServiceStatus> registerHelper() => _status('registerHelper');
+
+  /// Unregisters the helper LaunchAgent and reports the resulting state.
+  Future<NativeServiceStatus> unregisterHelper() => _status('unregisterHelper');
+
+  /// Registration state of the main app as a login item.
+  Future<NativeServiceStatus> mainAppLoginStatus() =>
+      _status('mainAppLoginStatus');
+
+  /// Turns the main app login item on or off and reports the resulting state.
+  Future<NativeServiceStatus> setMainAppLoginEnabled(bool enabled) =>
+      _status('setMainAppLoginEnabled', {'enabled': enabled});
+
+  /// Opens the system Login Items settings pane so the owner can approve a
+  /// registration macOS is holding.
+  Future<void> showLoginItemsSettings() =>
+      _channel.invokeMethod<void>('showLoginItemsSettings');
+
+  /// Says the menu bar's words in the language the owner chose: ⌘Q's [quit],
+  /// the «View» and «File» menus' [view] and the nib's items' [menuBar].
+  /// ⌘Q's word lands with the whole of [view] only (`viewLabels(from:)` in
+  /// `NativeControlChannel.swift`), so both are asked for.
+  ///
+  /// The window says them because it is what knows the language. A menu that
+  /// held its own copy would stay English until the app restarted, and would
+  /// be one more place to remember when a sentence changes.
+  Future<void> setMenuWords({
+    required String quit,
+    required ViewMenuLabels view,
+    MenuBarWords? menuBar,
+  }) => _channel.invokeMethod<void>('setMenuWords', {
+    'quit': quit,
+    'viewOverview': view.overview,
+    'viewAlerts': view.alerts,
+    'viewWorld': view.world,
+    'viewWorldShown': view.worldShown,
+    'viewHealth': view.health,
+    'viewPreferences': view.preferences,
+    'viewFile': view.file,
+    'viewNewSession': view.newSession,
+    'viewNewSessionInFolder': view.newSessionInFolder,
+    'viewTerminal': view.terminal,
+    'viewHistory': view.history,
+    'viewNewTerminal': view.newTerminal,
+    'viewAnimation': view.animation,
+    'viewSigns': view.signs,
+    'viewRobots': view.robots,
+    'viewCups': view.cups,
+    'viewOpenInEditor': view.openInEditor,
+    'viewRevealInFinder': view.revealInFinder,
+    'viewExplorer': view.explorer,
+    'viewSource': view.source,
+    'viewTodo': view.todo,
+    'viewWorldTab': view.worldTab,
+    'viewPanels': view.panels,
+    'viewTools': view.tools,
+    'viewAgentVersions': view.agentVersions,
+    'viewRemoveTracker': view.removeTracker,
+    'viewSaveLog': view.saveLog,
+    'viewRevealLog': view.revealLog,
+    'viewLogNotSaved': view.logNotSaved,
+    'menuBar': ?menuBar?.toMap(),
+  });
+
+  /// Whether the owner has ticked «Made-up charts». Asked at start: the tick
+  /// outlives the launch, so a window that assumed it was off would come up
+  /// disagreeing with the panel beside it.
+  Future<bool> madeUpCharts() async =>
+      await _channel.invokeMethod<bool>('madeUpCharts') ?? false;
+
+  /// The theme this window was last in, or nothing when nothing has ever said.
+  ///
+  /// Asked before the first frame, for the reason the panel asks for it: which
+  /// theme to be in is the helper's to say, it can only say it once a connection
+  /// exists, and a window that opens in the machine's theme and turns into the
+  /// owner's a moment later flashes at every launch. Both windows read the one
+  /// memory the host keeps, so they cannot come up disagreeing.
+  Future<AppTheme?> rememberedTheme() async {
+    final remembered = await _channel.invokeMethod<String>('rememberedTheme');
+    if (remembered == null) return null;
+    return enumFromWireName(remembered, AppTheme.values);
+  }
+
+  /// Writes down the theme the window settled on, for the frames before the
+  /// next launch's first snapshot. See [rememberedTheme].
+  Future<void> rememberTheme(AppTheme theme) =>
+      _channel.invokeMethod<void>('rememberTheme', {'theme': theme.name});
+
+  /// The window's layout as it last wrote it, or nothing. The host keeps the
+  /// text and does not read it; `WindowLayout.decode` does.
+  Future<String?> windowLayout() =>
+      _channel.invokeMethod<String>('windowLayout');
+
+  Future<void> rememberWindowLayout(String layout) =>
+      _channel.invokeMethod<void>('rememberWindowLayout', {'layout': layout});
+
+  /// What the app remembers of launches, or nothing. Kept like the layout:
+  /// the host holds the text, and `LaunchMemory.decode` reads it.
+  Future<String?> launchMemory() =>
+      _channel.invokeMethod<String>('launchMemory');
+
+  Future<void> rememberLaunchMemory(String memory) =>
+      _channel.invokeMethod<void>('rememberLaunchMemory', {'memory': memory});
+
+  /// How the bottom terminals were left, as `BottomMemory` wrote it: the host
+  /// holds the text and never reads it.
+  Future<String?> bottomTerminals() =>
+      _channel.invokeMethod<String>('bottomTerminals');
+
+  Future<void> rememberBottomTerminals(String memory) => _channel
+      .invokeMethod<void>('rememberBottomTerminals', {'memory': memory});
+
+  /// A folder the owner picks in `NSOpenPanel`, directories only, one;
+  /// [hidden] shows the files whose names start with a dot, and the panel
+  /// opens on [startingAt] when it is given. Null: cancelled.
+  ///
+  /// Answered when the panel closes, however long the owner keeps it open.
+  Future<String?> chooseFolder({required bool hidden, String? startingAt}) =>
+      _channel.invokeMethod<String>('chooseFolder', {
+        'hidden': hidden,
+        'startingAt': ?startingAt,
+      });
+
+  /// A task file the owner picks in `NSOpenPanel`: one file, text with the
+  /// extension `md`, `markdown` or `txt` or with none. The panel opens on
+  /// [startingAt]. Null: cancelled.
+  ///
+  /// Answered when the panel closes, however long the owner keeps it open.
+  Future<String?> chooseTodoFile({required String startingAt}) => _channel
+      .invokeMethod<String>('chooseTodoFile', {'startingAt': startingAt});
+
+  /// A place for a new task file, in `NSSavePanel`: it opens on [startingAt]
+  /// with [name] typed in. Null: cancelled.
+  ///
+  /// The panel itself asks about a file that is there; on «Replace» the file
+  /// is returned as it is and the panel does not write in it.
+  Future<String?> chooseNewTodoFile({
+    required String startingAt,
+    required String name,
+  }) => _channel.invokeMethod<String>('chooseNewTodoFile', {
+    'startingAt': startingAt,
+    'name': name,
+  });
+
+  /// Whether «View → Panels → World» (⌃⌘W) stands in the menu: while a
+  /// world exists, as the World's tab does. Told on a change only, the
+  /// first time at start.
+  ///
+  /// A host older than the item has nothing to show.
+  Future<void> setWorldMenu({required bool available}) async {
+    try {
+      await _channel.invokeMethod<void>('setWorldMenu', {
+        'available': available,
+      });
+    } on MissingPluginException {
+      // Dropped, as above.
+    }
+  }
+
+  /// Whether «View → Animation» is ticked: the window's signs move. Told on
+  /// a change only, the first time at start.
+  ///
+  /// A host older than the item has nothing to tick.
+  Future<void> setSignMotionMenu(bool on) async {
+    try {
+      await _channel.invokeMethod<void>('setSignMotionMenu', {'on': on});
+    } on MissingPluginException {
+      // Dropped, as below.
+    }
+  }
+
+  /// Which of «View → Signs» is ticked: robots or cups. Told on a change
+  /// only, the first time at start.
+  ///
+  /// A host older than the item has nothing to tick.
+  Future<void> setSignStyleMenu(SignStyle style) async {
+    try {
+      await _channel.invokeMethod<void>('setSignStyleMenu', {
+        'style': style.name,
+      });
+    } on MissingPluginException {
+      // Dropped, as above.
+    }
+  }
+
+  /// Whether «View → Terminal» and ⌘J have a console to open the bottom
+  /// terminal of: the centre shows one with a job. Told on a change only.
+  ///
+  /// A host older than the item has nothing to make available.
+  Future<void> setTerminalMenuAvailable(bool available) async {
+    try {
+      await _channel.invokeMethod<void>('setTerminalMenuAvailable', {
+        'available': available,
+      });
+    } on MissingPluginException {
+      // Dropped, as below.
+    }
+  }
+
+  /// Whether «File → Open in Code Editor» (⌘O) and «Show in Finder» (⌥⌘R)
+  /// have a folder to open: the conversation in the console has one, and for
+  /// the first the Mac has an editor. Told on a change only.
+  ///
+  /// A host older than the items has nothing to make available.
+  /// «Tools → Delete the Tracker of …» under [title], which names the
+  /// project the window shows; unavailable under its plain words when
+  /// [title] is none.
+  Future<void> setTrackerMenu(String? title) async {
+    try {
+      await _channel.invokeMethod<void>('setTrackerMenu', {'title': title});
+    } on MissingPluginException {
+      // Dropped, as below.
+    }
+  }
+
+  Future<void> setFolderMenu({
+    required bool editor,
+    required bool finder,
+  }) async {
+    try {
+      await _channel.invokeMethod<void>('setFolderMenu', {
+        'editor': editor,
+        'finder': finder,
+      });
+    } on MissingPluginException {
+      // Dropped, as below.
+    }
+  }
+
+  /// The folders of «File → New Session in Folder», freshest first: each
+  /// opens the picker on its [path], and the menu shows its [title]. An
+  /// empty list leaves the submenu unavailable.
+  ///
+  /// A host older than the submenu has nowhere to put them, and the menu
+  /// stays as it was.
+  Future<void> setRecentFolders(
+    List<({String path, String title})> folders,
+  ) async {
+    try {
+      await _channel.invokeMethod<void>('setRecentFolders', {
+        'folders': [
+          for (final folder in folders)
+            {'path': folder.path, 'title': folder.title},
+        ],
+      });
+    } on MissingPluginException {
+      // Dropped, as above.
+    }
+  }
+
+  /// The host's mirror of the consoles: the terminals their viewers run on,
+  /// and the one in the centre. By it the host raises a console for a banner
+  /// and takes the centre's terminal for the owner's while the window is in
+  /// front. [windowTerminals], the number of the window's terminals with no
+  /// agent, is said when there are any: with them Cmd-Q asks the window too.
+  /// [windowTtys], the ttys of those that have one yet, let a banner of a
+  /// codex in one of them bring that terminal forward.
+  Future<void> tellConsoleTerminals({
+    required List<String> ttys,
+    String? shown,
+    int windowTerminals = 0,
+    List<String> windowTtys = const [],
+  }) => _channel.invokeMethod<void>('consoleTerminals', {
+    'ttys': ttys,
+    'shown': shown,
+    if (windowTerminals > 0) 'terminals': windowTerminals,
+    if (windowTtys.isNotEmpty) 'terminal_ttys': windowTtys,
+  });
+
+  /// What the window's title says: what the centre shows.
+  Future<void> setWindowTitle(String title) =>
+      _channel.invokeMethod<void>('setWindowTitle', {'title': title});
+
+  /// What the About panel says under the version, a line each: in a debug
+  /// build, when it and its helper were made. None leaves AppKit's own panel.
+  Future<void> setAboutLines(List<String> lines) =>
+      _channel.invokeMethod<void>('setAboutLines', {'lines': lines});
+
+  /// The narrowest the window may be: every visible area at its minimum. The
+  /// host grows the window to it when it is narrower.
+  Future<void> setMinimumWindowWidth(double width) =>
+      _channel.invokeMethod<void>('setMinimumWindowWidth', {'width': width});
+
+  /// The terminal a console's viewer runs on, `ttys…`, named by the host from
+  /// its pid as it names the owner's own: flutter_pty2 does not say. Nothing
+  /// when the host cannot tell, or is too old to be asked.
+  Future<String?> terminalOf(int pid) async {
+    try {
+      return await _channel.invokeMethod<String>('terminalOf', {'pid': pid});
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// The programs a bottom terminal's shell is running, by name, the kernel's
+  /// answer for the pid the shell was started under: empty at the prompt.
+  /// Nothing when the pid is not the app's child any more, or the host cannot
+  /// tell.
+  Future<List<String>?> shellChildren(int pid) async {
+    final Object? names;
+    try {
+      names = await _channel.invokeMethod<Object?>('shellChildren', {
+        'pid': pid,
+      });
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+    if (names is! List || names.any((name) => name is! String)) return null;
+    return List<String>.unmodifiable(names);
+  }
+
+  /// The folder a terminal's shell stands in now, the kernel's answer for
+  /// the pid it was started under: what the terminal is named by. Nothing
+  /// when the pid is not the app's child any more, or the host cannot tell,
+  /// or is too old to be asked.
+  Future<String?> shellFolder(int pid) async {
+    try {
+      return await _channel.invokeMethod<String>('shellFolder', {'pid': pid});
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// The first argument of a console's viewer, the kernel's answer for the
+  /// pid it was started under: `attach` while it shows its job, `agents` once
+  /// `←` has made it Claude Code's list. Nothing when the pid is not the
+  /// app's child any more, or the host cannot tell, or is too old to be
+  /// asked.
+  Future<String?> viewerWord(int pid) async {
+    try {
+      return await _channel.invokeMethod<String>('viewerWord', {'pid': pid});
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// One line of the console's journal, which the host writes to the system
+  /// log under its `console` category. A line the host did not take is lost:
+  /// the journal is read afterwards, and nothing waits on it.
+  Future<void> consoleNote(String line) async {
+    try {
+      await _channel.invokeMethod<void>('consoleNote', {'line': line});
+    } on PlatformException {
+      // Lost, as above: a press must not fail for its journal line.
+    } on MissingPluginException {
+      // A host older than the console has nowhere to write it.
+    }
+  }
+
+  /// Whether the host runs under its own tests, which start this app with all
+  /// its Dart and a live helper: what the app does on the owner's machine by
+  /// itself, asking Claude Code every five seconds among it, is not done
+  /// there. A host too old to be asked is not under them.
+  Future<bool> runsUnderTests() async {
+    try {
+      return await _channel.invokeMethod<bool>('runsUnderTests') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// The paths of the files the clipboard holds, as Finder and Telegram
+  /// copy them: a file URL each, no text. Empty with none; null from a host
+  /// too old to be asked.
+  Future<List<String>?> clipboardFiles() async {
+    try {
+      return await _channel.invokeListMethod<String>('clipboardFiles');
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// The picture the clipboard holds written to a file of its own in
+  /// [folder], made if missing: a screenshot's PNG, a TIFF as PNG, a JPEG,
+  /// GIF or HEIC, or a picture file the Finder copied, copied. One larger
+  /// than [ClipboardImageTooLarge.limit] is not written. Null when the
+  /// clipboard holds no picture — text, or a file of another kind — when it
+  /// could not be written, and from a host too old to be asked.
+  Future<ClipboardImage?> clipboardImageToFile(String folder) async {
+    try {
+      final path = await _channel.invokeMethod<String>('clipboardImageToFile', {
+        'folder': folder,
+      });
+      return path == null ? null : ClipboardImageFile(path);
+    } on PlatformException catch (error) {
+      return error.code == ClipboardImageTooLarge.code
+          ? const ClipboardImageTooLarge()
+          : null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// Moves the tracker folder [folder], a `.tracker`, to the Trash. Throws
+  /// [PlatformException] when it is no tracker folder or could not be moved.
+  Future<void> trashTracker(String folder) =>
+      _channel.invokeMethod<void>('trashTracker', {'folder': folder});
+
+  /// Moves the file or folder at the whole [path] to the Trash. Throws
+  /// [PlatformException] when there is nothing there, it is the disk's root
+  /// or the home folder, or it could not be moved.
+  Future<void> trashFile(String path) =>
+      _channel.invokeMethod<void>('trashFile', {'path': path});
+
+  /// A picture too large for the task tracker made smaller and written to
+  /// a file of its own in [folder], made if missing: the file at [source],
+  /// or the picture the clipboard holds when null. A JPEG no larger than
+  /// [ClipboardImageTooLarge.limit], its long side no longer than its own.
+  /// Null when there is no picture to make smaller, when it could not be
+  /// made small enough, and from a host too old to be asked.
+  Future<String?> shrinkPictureToFile(String folder, {String? source}) async {
+    try {
+      return await _channel.invokeMethod<String>('shrinkPictureToFile', {
+        'folder': folder,
+        'source': ?source,
+      });
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// How soon a second press is a double click, as this Mac's owner set it
+  /// in System Settings (`NSEvent.doubleClickInterval`); null from a host
+  /// too old to be asked.
+  Future<Duration?> doubleClickInterval() async {
+    try {
+      final seconds = await _channel.invokeMethod<double>(
+        'doubleClickInterval',
+      );
+      return seconds == null
+          ? null
+          : Duration(microseconds: (seconds * 1e6).round());
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// The consent plaque, for the panel the host keeps in a corner of the
+  /// screen while the window is hidden; null takes the panel down. The host
+  /// shows it only while the window is out of sight, and says the owner's
+  /// answer and a press on it back over `saqlume/window`.
+  ///
+  /// The words are the plaque's, already in the owner's language: the host
+  /// holds no copy of them, for the reason the menus' words travel with it.
+  Future<void> setConsentPlaque(ConsentPanelText? plaque) =>
+      _channel.invokeMethod<void>('setConsentPlaque', plaque?.toWire());
+
+  /// The topmost window on the screen of [app] — its name or its bundle id,
+  /// case aside — whose title has [title] in it: `{id, app, title}`, or null
+  /// when there is none. A host without the right to record the screen
+  /// throws `screen_recording_needed`: without it macOS tells no titles.
+  Future<Map<Object?, Object?>?> findWindow(String app, String? title) =>
+      _channel.invokeMethod<Map<Object?, Object?>>('findWindow', {
+        'app': app,
+        'title': ?title,
+      });
+
+  /// A PNG of the window numbered [windowId], or of the main display when it
+  /// is null, at [scale] (1 or 2) pixels a point, for an agent the owner let
+  /// see it. The host hands the bytes over and writes no file; its refusals
+  /// (`screen_recording_needed`, `capture_failed`) come as they are.
+  Future<Uint8List?> capturePng(int? windowId, int scale) =>
+      _channel.invokeMethod<Uint8List>('capturePng', {
+        'scale': scale,
+        'window_id': ?windowId,
+      });
+
+  /// Whether the window is in the owner's sight: some of it on the screen he
+  /// is looking at, not in the Dock, the app not hidden. Asked once as the
+  /// window starts; every change after that the host tells the window
+  /// itself. A host that cannot say counts it in sight.
+  Future<bool> windowInSight() async =>
+      await _channel.invokeMethod<bool>('windowInSight') ?? true;
+
+  /// Whether macOS lets Saqlume record the screen now. It asks nothing:
+  /// the system's own check, which a grant reaches only once Saqlume starts
+  /// again.
+  Future<bool> screenRecordingAllowed() async =>
+      await _channel.invokeMethod<bool>('screenRecordingAllowed') ?? false;
+
+  /// Asks macOS for the right to record the screen, which puts Saqlume in the
+  /// list of **Privacy & Security → Screen & System Audio Recording**, and
+  /// opens that pane: macOS asks no question of its own, the owner turns the
+  /// switch there.
+  Future<void> askForScreenRecording() =>
+      _channel.invokeMethod<void>('askForScreenRecording');
+
+  /// Moves the saqlume data directory to the Trash. The host refuses while the
+  /// helper is still answering, and accepts no path but its own.
+  Future<void> trashLocalData() =>
+      _channel.invokeMethod<void>('trashLocalData');
+
+  /// Quits the app, as Cmd-Q does: the host asks the window first, as it
+  /// does for Cmd-Q.
+  Future<void> quit() => _channel.invokeMethod<void>('quit');
+
+  /// Shows the owner a banner: an agent has stopped and is waiting for him.
+  ///
+  /// The words travel with the call for the same reason the menu bar's do — the
+  /// panel is what knows his language. [id] names the episode, so a banner asked
+  /// for twice replaces itself rather than stacking. A click on it brings the
+  /// session's window forward when [tty] names one and the host finds it,
+  /// a console's own terminal among them; otherwise the window opens [job]'s
+  /// console in the centre, or does with the row [session] what a press on it
+  /// does. A banner about no session names a place of the window instead: the
+  /// page [section] and the card [anchor] on it, by their wire names, as the
+  /// host's `openSection` passes them back. A banner about a tracker's task
+  /// names its tab [item] (`trackerTabPath`), which the host's `openItem`
+  /// passes back. The overview when there is nothing. A [quiet] banner makes
+  /// no sound: one that says better what a banner already shown said.
+  Future<void> postNotification({
+    required String id,
+    required String title,
+    required String body,
+    String? tty,
+    String? job,
+    String? session,
+    String? section,
+    String? anchor,
+    String? item,
+    bool quiet = false,
+  }) => _channel.invokeMethod<void>('postNotification', {
+    'id': id,
+    'title': title,
+    'body': body,
+    'tty': tty,
+    'job': job,
+    'session': ?session,
+    'section': ?section,
+    'anchor': ?anchor,
+    'item': ?item,
+    if (quiet) 'quiet': true,
+  });
+
+  /// The ids of the banners the notification centre still holds for this app,
+  /// those a window before this one posted among them: the centre keeps them
+  /// across launches. Nothing when the host has no answer.
+  Future<List<String>> deliveredNotifications() async =>
+      await _channel.invokeListMethod<String>('deliveredNotifications') ??
+      const [];
+
+  /// Takes a banner back: the episode it announced is over, or was seen another
+  /// way. Nothing happens for a banner that was never shown.
+  Future<void> withdrawNotification(String id) =>
+      _channel.invokeMethod<void>('withdrawNotification', {'id': id});
+
+  /// The terminal the owner is looking at, as the host last saw it — or nothing:
+  /// the terminal is behind other windows, shows no session, or is not one this
+  /// build can ask. Asked once at start; changes come from the host on their own.
+  Future<String?> ownerTerminal() =>
+      _channel.invokeMethod<String>('ownerTerminal');
+
+  /// Brings the terminal window showing this session forward.
+  ///
+  /// True when the host found the window and asked the terminal for it; false
+  /// for every other outcome — no terminal this build can talk to, no window
+  /// showing that tty, a terminal that refused. Nothing acts on the answer any
+  /// more: a press that could not arrive does nothing rather than opening
+  /// something else. It is kept because it is what the host said, and because
+  /// a case can then state which of the two happened.
+  Future<bool> activateTerminal(String tty) async {
+    final outcome = await _channel.invokeMethod<String>('activateTerminal', {
+      'tty': tty,
+    });
+    // Landing in the right application is landing: the host brings it forward
+    // when it cannot address the tab, and the owner is then where he asked to
+    // be, one tab away.
+    return outcome == 'activated' || outcome == 'applicationOnly';
+  }
+
+  /// Brings the window of the emulator running [avd] forward, or starts it
+  /// with a window when none runs — the press on an emulator's card, by the
+  /// owner's word of 2026-11-05. See `macos/Runner/Emulators.swift`.
+  ///
+  /// The host's word: `shown`, `started`, `no_window` for an emulator
+  /// started without one, `no_emulator` when the Android SDK has none to
+  /// start it with, `failed` when starting it failed. Nothing when the host
+  /// refused the name or is too old to be asked.
+  Future<String?> showEmulator(String avd) async {
+    try {
+      return await _channel.invokeMethod<String>('showEmulator', {'avd': avd});
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// Brings the booted simulator [udid] forward in Simulator, or boots it
+  /// and opens it there — the press on a simulator's row or card, leased
+  /// like a phone since 2026-11-06. See `Simulators` in
+  /// `macos/Runner/Emulators.swift`.
+  ///
+  /// The host's word: `shown`, `started`, `no_simulator` when this Mac has
+  /// no Xcode simulator tools, `failed` when booting or opening it failed.
+  /// Nothing when the host refused the UDID or is too old to be asked.
+  Future<String?> showSimulator(String udid) async {
+    try {
+      return await _channel.invokeMethod<String>('showSimulator', {
+        'udid': udid,
+      });
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// The code editors of the VS Code family this Mac has, in the order the
+  /// host offers them; none when it answered nothing it could read. See
+  /// `CodeEditors` in macos/Runner/CodeEditors.swift.
+  Future<List<CodeEditor>> codeEditors() async {
+    final found = await _channel.invokeListMethod<Object?>('codeEditors');
+    return [
+      for (final entry in found ?? const <Object?>[])
+        if (entry case {
+          'id': final String id,
+          'name': final String name,
+          'app': final String app,
+        })
+          CodeEditor(id: id, name: name, app: app),
+    ];
+  }
+
+  /// The font families of this Mac whose faces are all of one width, by
+  /// name, each with its upright faces: what Settings offers the console.
+  /// None when the host could not answer. See `MonospaceFonts` in
+  /// macos/Runner/NativeControlChannel.swift.
+  Future<List<MonospaceFont>> monospaceFonts() async {
+    try {
+      final found = await _channel.invokeListMethod<Object?>('monospaceFonts');
+      return [
+        for (final entry in found ?? const <Object?>[])
+          if (entry
+              case {
+                'family': final String family,
+                'faces': final List<Object?> faces,
+              }
+              when family.isNotEmpty)
+            (
+              family: family,
+              faces: [
+                for (final face in faces)
+                  if (face
+                      case {
+                        'weight': final int weight,
+                        'name': final String name,
+                      }
+                      when weight >= 100 && weight <= 900 && weight % 100 == 0)
+                    (weight: weight, name: name),
+              ],
+            ),
+      ];
+    } on PlatformException {
+      return const [];
+    } on MissingPluginException {
+      return const [];
+    }
+  }
+
+  /// Opens [path], absolute, in [editor]: a folder in its window, a file at
+  /// [line] and [column] when given. False when the host found no such
+  /// editor any more or could not open it.
+  Future<bool> openInCodeEditor(
+    CodeEditor editor,
+    String path, {
+    int? line,
+    int? column,
+  }) async =>
+      await _channel.invokeMethod<bool>('openInCodeEditor', {
+        'id': editor.id,
+        'path': path,
+        'line': ?line,
+        'column': ?column,
+      }) ??
+      false;
+
+  /// Whether the file at [path] is text a code editor should open, as the
+  /// host reads its type and its first bytes. A host older than the
+  /// question says no: the file opens with the system, as it did.
+  Future<bool> isTextFile(String path) async {
+    try {
+      return await _channel.invokeMethod<bool>('isTextFile', {'path': path}) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// Opens the file at [path], absolute, in the browser — the application
+  /// that opens an `https` address — whatever its type prefers. False when
+  /// there is no browser, it did not open the file, or the host is older
+  /// than the question.
+  Future<bool> openInBrowser(String path) async {
+    try {
+      return await _channel.invokeMethod<bool>('openInBrowser', {
+            'path': path,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<NativeServiceStatus> _status(
+    String method, [
+    Object? arguments,
+  ]) async {
+    final reported = await _channel.invokeMethod<String>(method, arguments);
+    return _statusNames[reported] ?? NativeServiceStatus.unknown;
+  }
+
+  static const _statusNames = {
+    'not_registered': NativeServiceStatus.notRegistered,
+    'enabled': NativeServiceStatus.enabled,
+    'requires_approval': NativeServiceStatus.requiresApproval,
+    'not_found': NativeServiceStatus.notFound,
+  };
+}
+
+/// The registration was written and the helper still did not come up.
+///
+/// Registering says the system accepted the record, not that it will let the
+/// program run. With an ad-hoc signature the launch constraint is tied to the
+/// file's hash, and a stale record refuses the very binary it names.
+class HelperDidNotStart implements Exception {
+  const HelperDidNotStart();
+
+  @override
+  String toString() =>
+      'saqlume registered its helper, but the helper did not start. '
+      'Rebuilding the app changes what the system is willing to launch; try '
+      'registering once more.';
+}
+
+/// The words of the «View» menu of the app's menu bar, sent with ⌘Q's so a
+/// language change reaches the whole bar at once. All of them together:
+/// translated words beside an English one read as a bug.
+class ViewMenuLabels {
+  const ViewMenuLabels({
+    required this.overview,
+    required this.alerts,
+    required this.world,
+    this.worldShown = true,
+    required this.health,
+    required this.preferences,
+    required this.file,
+    required this.newSession,
+    required this.newSessionInFolder,
+    required this.terminal,
+    required this.history,
+    required this.newTerminal,
+    required this.animation,
+    required this.signs,
+    required this.robots,
+    required this.cups,
+    required this.openInEditor,
+    required this.revealInFinder,
+    required this.explorer,
+    required this.source,
+    required this.todo,
+    required this.worldTab,
+    required this.panels,
+    required this.tools,
+    required this.agentVersions,
+    required this.removeTracker,
+    required this.saveLog,
+    required this.revealLog,
+    required this.logNotSaved,
+  });
+
+  final String overview;
+  final String alerts;
+
+  /// The «World» page, after the alerts.
+  final String world;
+
+  /// Whether «World» stands in the menu, with its ⌘3: not in a build that
+  /// does not show the World, a release.
+  final bool worldShown;
+
+  /// The right panel's tabs under «Panels», in the order of their buttons
+  /// and in their words: ⌃⌘E, ⌃⌘H, ⌃⌘G, ⌃⌘T and ⌃⌘W. The World's is there
+  /// while a world exists.
+  final String explorer;
+  final String health;
+  final String source;
+  final String todo;
+  final String worldTab;
+
+  /// The app menu's «Settings…», the item ⌘, stands on.
+  final String preferences;
+
+  /// The «File» menu the host puts after the app menu, its item ⌘N stands
+  /// on, and the item whose submenu holds the recent folders.
+  final String file;
+  final String newSession;
+  final String newSessionInFolder;
+
+  /// The bottom terminal of the console in the centre, the item ⌘J stands
+  /// on.
+  final String terminal;
+
+  /// History's tab over the console in the centre, the item ⌘Y stands on.
+  final String history;
+
+  /// «File»'s item on ⌘T: a terminal with no agent.
+  final String newTerminal;
+
+  /// The item that stills the window's signs and starts them again.
+  final String animation;
+
+  /// The item whose submenu picks what the signs are drawn as, and the
+  /// submenu's two items.
+  final String signs;
+  final String robots;
+  final String cups;
+
+  /// «File»'s items on ⌘O and ⌥⌘R: the folder of the conversation in the
+  /// console, in a code editor and in the Finder.
+  final String openInEditor;
+  final String revealInFinder;
+
+  /// The item whose submenu holds the right panel's tabs, [explorer],
+  /// [health], [source], [todo] and [worldTab].
+  final String panels;
+
+  /// The «Tools» menu the host puts after «View», and its item that runs
+  /// the bundle's script of the versions of Claude Code and Codex in a new
+  /// terminal.
+  final String tools;
+  final String agentVersions;
+
+  /// «Tools»'s item that deletes the tracker, as it reads while the window
+  /// shows no project with one: unavailable then ([NativeControl
+  /// .setTrackerMenu]).
+  final String removeTracker;
+
+  /// «Help»'s items for the journal of what went wrong: one saves it where
+  /// the user chooses, to send with an issue, the other shows its folder in
+  /// the Finder.
+  final String saveLog;
+  final String revealLog;
+
+  /// The alert's words when the journal could not be written where the user
+  /// chose.
+  final String logNotSaved;
+}
+
+/// The words of the rest of the menu bar: the items the nib has and
+/// [ViewMenuLabels] does not say, each under the name the host finds its
+/// item by. A word a host does not know is left out there, and an item it
+/// is not told keeps the word it has.
+class MenuBarWords {
+  const MenuBarWords({
+    required this.about,
+    required this.services,
+    required this.hide,
+    required this.hideOthers,
+    required this.showAll,
+    required this.edit,
+    required this.undo,
+    required this.redo,
+    required this.cut,
+    required this.copy,
+    required this.paste,
+    required this.selectAll,
+    required this.findMenu,
+    required this.find,
+    required this.findNext,
+    required this.findPrevious,
+    required this.view,
+    required this.window,
+    required this.close,
+    required this.minimize,
+    required this.zoom,
+    required this.bringAllToFront,
+    required this.help,
+  });
+
+  final String about;
+  final String services;
+  final String hide;
+  final String hideOthers;
+  final String showAll;
+  final String edit;
+  final String undo;
+  final String redo;
+  final String cut;
+  final String copy;
+  final String paste;
+  final String selectAll;
+
+  /// «Edit → Find» and its items on ⌘F, ⌘G and ⇧⌘G, which the host adds.
+  final String findMenu;
+  final String find;
+  final String findNext;
+  final String findPrevious;
+  final String view;
+  final String window;
+  final String close;
+  final String minimize;
+  final String zoom;
+  final String bringAllToFront;
+  final String help;
+
+  Map<String, String> toMap() => {
+    'about': about,
+    'services': services,
+    'hide': hide,
+    'hideOthers': hideOthers,
+    'showAll': showAll,
+    'edit': edit,
+    'undo': undo,
+    'redo': redo,
+    'cut': cut,
+    'copy': copy,
+    'paste': paste,
+    'selectAll': selectAll,
+    'findMenu': findMenu,
+    'find': find,
+    'findNext': findNext,
+    'findPrevious': findPrevious,
+    'view': view,
+    'window': window,
+    'close': close,
+    'minimize': minimize,
+    'zoom': zoom,
+    'bringAllToFront': bringAllToFront,
+    'help': help,
+  };
+}
+
+/// The consent plaque in the owner's words, for the panel in a corner of the
+/// screen: the same lines the window's plaque draws, and whose request they
+/// are, so the answer goes back to that session and no other.
+///
+/// Equal when every line is: the window tells the host again only on a
+/// change, and a snapshot every five seconds changes nothing here.
+@immutable
+final class ConsentPanelText {
+  const ConsentPanelText({
+    required this.sessionId,
+    required this.title,
+    required this.command,
+    required this.reason,
+    required this.remember,
+    required this.deny,
+    required this.tooltip,
+    required this.tooLong,
+    this.allow,
+    this.alsoAsked,
+    this.waiting,
+    this.allowSession,
+  });
+
+  final String sessionId;
+
+  /// Who asks, and from which folder.
+  final String title;
+  final String command;
+
+  /// The agent's reason, in quotes.
+  final String reason;
+
+  /// That the answer covers more commands of this session; none when there
+  /// are none.
+  final String? alsoAsked;
+
+  /// «2 more»: the other sessions waiting; none when nobody else waits.
+  final String? waiting;
+
+  /// The tick, the two buttons and what a press on the rest of it does.
+  /// The tick's words; none on a plaque with nothing to allow.
+  final String? remember;
+  final String deny;
+
+  /// None on a plaque that asks nothing — a prompt macOS shows — whose one
+  /// button stands where [deny] does.
+  final String? allow;
+  final String tooltip;
+
+  /// The third button, «Allow this session», on a session's picture; none
+  /// on a run and on a program outside every session.
+  final String? allowSession;
+
+  /// Said in place of «Allow» when the command does not fit the panel: the
+  /// host measures, since only it knows its lines.
+  final String tooLong;
+
+  Map<String, Object?> toWire() => {
+    'sessionId': sessionId,
+    'title': title,
+    'command': command,
+    'reason': reason,
+    'alsoAsked': ?alsoAsked,
+    'waiting': ?waiting,
+    'remember': ?remember,
+    'deny': deny,
+    'allow': ?allow,
+    'allowSession': ?allowSession,
+    'tooltip': tooltip,
+    'tooLong': tooLong,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is ConsentPanelText &&
+      other.sessionId == sessionId &&
+      other.title == title &&
+      other.command == command &&
+      other.reason == reason &&
+      other.alsoAsked == alsoAsked &&
+      other.waiting == waiting &&
+      other.remember == remember &&
+      other.deny == deny &&
+      other.allow == allow &&
+      other.allowSession == allowSession &&
+      other.tooltip == tooltip &&
+      other.tooLong == tooLong;
+
+  @override
+  int get hashCode => Object.hash(
+    sessionId,
+    title,
+    command,
+    reason,
+    alsoAsked,
+    waiting,
+    remember,
+    deny,
+    allow,
+    allowSession,
+    tooltip,
+    tooLong,
+  );
+}

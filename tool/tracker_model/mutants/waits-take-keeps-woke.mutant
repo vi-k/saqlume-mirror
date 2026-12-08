@@ -1,0 +1,5 @@
+# take_task leaves woke on a task at work. Task 135.
+in: Take
+property: WokeOnlyWhileOpen
+-     /\ woke' = [woke EXCEPT ![t] = FALSE]
++     /\ UNCHANGED woke

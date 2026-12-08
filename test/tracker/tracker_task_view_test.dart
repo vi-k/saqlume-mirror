@@ -1,0 +1,7477 @@
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:clock/clock.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:saqlume/app/app_controller.dart';
+import 'package:saqlume/app/localization_delegates.dart';
+import 'package:saqlume/console/claude_theme.dart' show claudeTheme;
+import 'package:saqlume/console/console_caret.dart';
+import 'package:saqlume/console/console_link.dart';
+import 'package:saqlume/console/console_metrics.dart';
+import 'package:saqlume/console/console_palette.dart';
+import 'package:saqlume/console/conversation_view.dart'
+    show conversationLitAlpha;
+import 'package:saqlume/console/drawer_colour.dart';
+import 'package:saqlume/console/drawer_line.dart';
+import 'package:saqlume/console/drawer_menu.dart' show DrawerColoursScope;
+import 'package:saqlume/console/session_words.dart' show heldTaskWords;
+import 'package:saqlume/core/ipc/helper_client.dart';
+import 'package:saqlume/core/native/native_control.dart';
+import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/markdown/md_doc.dart' show MdFrame, MdGround;
+import 'package:saqlume/markdown/md_glyphs.dart' show timeColour;
+import 'package:saqlume/markdown/md_grid_view.dart';
+import 'package:saqlume/markdown/md_inline.dart' show MdInk;
+import 'package:saqlume/panel/blocks/agent_marks.dart' show AgentMark;
+import 'package:saqlume/panel/blocks/section_colours.dart'
+    show SectionHue, sectionHueColour;
+import 'package:saqlume/shared/sign_beside.dart';
+import 'package:saqlume/tracker/tracker_book.dart';
+import 'package:saqlume/tracker/tracker_card.dart'
+    show TrackerTaskCard, trackerOwnersStatusesFrom;
+import 'package:saqlume/tracker/tracker_feed.dart';
+import 'package:saqlume/tracker/tracker_filter.dart' show TrackerShelf;
+import 'package:saqlume/tracker/tracker_model.dart';
+import 'package:saqlume/tracker/tracker_page.dart';
+import 'package:saqlume/tracker/tracker_pill.dart';
+import 'package:saqlume/tracker/tracker_row_parts.dart' show trackerTypeSign;
+import 'package:saqlume/tracker/tracker_rows.dart'
+    show TrackerCardParts, TrackerCardsOf, TrackerCardsScope;
+import 'package:saqlume/tracker/tracker_task_view.dart';
+import 'package:saqlume/window/file_drop.dart';
+import 'package:saqlume/window/window_controller.dart';
+
+import '../markdown/md_grid_helpers.dart';
+import '../support/fake_helper.dart';
+import '../support/hand_ticker.dart';
+import '../support/list_memory.dart';
+import '../support/snapshot_fixtures.dart';
+
+const _project = '/Users/owner/dev/app';
+
+/// The links of the feed: what opens is the page's own affair.
+final _links = ConsoleLinks(
+  opener: _Opener([]),
+  home: '/tmp',
+  hostNames: const {},
+  note: (_) {},
+  beep: () {},
+);
+
+final class _Opener implements LinkOpener {
+  _Opener(this.opened);
+
+  /// What it was asked to open, in order.
+  final List<Uri> opened;
+
+  @override
+  Future<bool> open(Uri target) async {
+    opened.add(target);
+    return true;
+  }
+
+  @override
+  Future<bool> select(String path) async => true;
+}
+
+/// The smallest PNG there is: one transparent pixel.
+const _png = <int>[
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, //
+  0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, //
+  0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, //
+  0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, //
+  0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, //
+  0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82, //
+];
+
+/// Words longer than a line of tiles.
+const _long =
+    'Two pictures and words long enough to run past the tiles of the two '
+    'of them, on and on to the edge of the bubble';
+
+/// [_png] with its header saying [width] by [height] pixels: as large as
+/// a picture of the feed reads, for its tiles.
+List<int> _pngOf(int width, int height) {
+  final bytes = [..._png];
+  for (var i = 0; i < 4; i++) {
+    bytes[16 + i] = (width >> (24 - 8 * i)) & 0xff;
+    bytes[20 + i] = (height >> (24 - 8 * i)) & 0xff;
+  }
+  return bytes;
+}
+
+Map<String, Object?> _item({
+  bool headerBroken = false,
+  bool duplicate = false,
+  bool isEpic = false,
+  String status = 'review',
+  String? type,
+  String? stamp,
+}) => {
+  'number': 13,
+  'folder': '13-feed',
+  'is_epic': isEpic,
+  'epic': null,
+  'title': 'The feed with pictures',
+  'status': status,
+  'type': ?type,
+  'order': 1024,
+  'created': '2026-11-19T15:40:00+05:00',
+  'closed': null,
+  'entries': 0,
+  'images': 0,
+  'header_broken': headerBroken,
+  'duplicate': duplicate,
+  'stamp': ?stamp,
+};
+
+Map<String, Object?> _list({
+  int revision = 1,
+  Map<String, String> aliases = const {},
+  List<Map<String, Object?>>? items,
+  String? archive,
+  Map<String, Object?>? workflow,
+}) => {
+  'project': _project,
+  'exists': true,
+  'revision': revision,
+  'items': items ?? [_item()],
+  'aliases': aliases,
+  'notes': null,
+  'workflow': ?workflow,
+  if (archive != null)
+    'archive': {
+      'version': archive,
+      'writable': true,
+      'epics': <String, Object?>{},
+    },
+};
+
+/// The archive's row of task [number], done.
+Map<String, Object?> _archivedRow(int number, String title, String path) => {
+  'number': number,
+  'kind': 'task',
+  'status': 'done',
+  'title': title,
+  'epic': null,
+  'path': path,
+  'created': '2026-11-19T15:40:00+05:00',
+  'closed': '2026-11-30T14:02:11+05:00',
+  'commit': 'c0ffee12',
+};
+
+Map<String, Object?> _snapshot(int revision) => snapshotJson()
+  ..['trackers'] = [
+    {'project': _project, 'revision': revision},
+  ];
+
+Finder _key(String key) => find.byKey(ValueKey(key));
+
+/// [count] entries from the owner, `entry 0` the oldest.
+List<Map<String, String>> _entries(int count) => [
+  for (var index = 0; index < count; index++)
+    {
+      'at': '2026-11-19 15:${(10 + index).toString().padLeft(2, '0')}',
+      'author': 'owner',
+      'text': 'entry $index',
+    },
+];
+
+/// A number that is whole, to a hundredth.
+final _whole = predicate<double>(
+  (value) => (value - value.roundToDouble()).abs() < 0.01,
+  'a whole number',
+);
+
+/// Says that [size] is a whole number of [cell]s across and down.
+void _wholeCells(Size size, Size cell) {
+  expect(size.width / cell.width, _whole, reason: 'width ${size.width}');
+  expect(size.height / cell.height, _whole, reason: 'height ${size.height}');
+}
+
+/// Cards whose page buttons are one word, keyed `page-button`.
+final class _OneButton implements TrackerCardsOf {
+  @override
+  TrackerCardParts? partsOf(String project, int number) => null;
+
+  @override
+  List<Widget> pageButtons(BuildContext context, String project, int number) =>
+      const [Text('Button', key: ValueKey('page-button'))];
+}
+
+/// The [Visibility] that shows or hides [finder]'s widget.
+Finder _visibilityOf(Finder finder) =>
+    find.ancestor(of: finder, matching: find.byType(Visibility)).first;
+
+void main() {
+  late FakeHelper helper;
+  late Directory scratch;
+  late String folder;
+  late String pastes;
+
+  setUp(() {
+    helper = FakeHelper();
+    scratch = Directory.systemTemp.createTempSync('tracker-task-view-');
+    addTearDown(() => scratch.deleteSync(recursive: true));
+    folder = '${scratch.path}/13-feed';
+    Directory(folder).createSync();
+    File('$folder/img-1.png').writeAsBytesSync(_png);
+    File('$folder/plan.md').writeAsStringSync('# Plan');
+    pastes = '${scratch.path}/tracker-paste';
+  });
+
+  Map<String, Object?> task({
+    List<Map<String, Object?>>? entries,
+    bool headerBroken = false,
+    bool duplicate = false,
+    bool isEpic = false,
+  }) => {
+    'item': _item(
+      headerBroken: headerBroken,
+      duplicate: duplicate,
+      isEpic: isEpic,
+    ),
+    'folder': folder,
+    'body': 'Pictures in the feed, please.',
+    'entries':
+        entries ??
+        [
+          {'at': '2026-11-19 15:52', 'author': 'owner', 'text': 'As it is'},
+          {'at': '2026-11-19 15:53', 'author': 'note', 'text': 'Taken'},
+          {
+            'at': '2026-11-19 16:10',
+            'author': 'session tracker',
+            'text': 'Done: ![](img-1.png)',
+          },
+          {
+            'at': '2026-11-19 16:40',
+            'author': 'verdict returned',
+            'text': 'Too wide',
+          },
+        ],
+    'files': ['img-1.png', 'plan.md'],
+  };
+
+  List<Map<String, Object?>> changes() => [
+    for (final request in helper.requests)
+      if (request.type == 'tracker_change')
+        (request.payload['change']! as Map).cast<String, Object?>(),
+  ];
+
+  int taskReads() =>
+      helper.requests.where((request) => request.type == 'tracker_task').length;
+
+  /// The archive's index at each version of [versions], read in one page.
+  void archiveOf(Map<String, List<Map<String, Object?>>> versions) =>
+      helper.replyBy('tracker_archive', (payload) {
+        final version = payload['version']! as String;
+        return {
+          'version': version,
+          'rows': versions[version] ?? const <Object?>[],
+          'next': null,
+        };
+      });
+
+  /// The tracker listed again at [revision], with [items] and the archive
+  /// at [archive], as the helper tells it.
+  Future<void> listAgain(
+    WidgetTester tester,
+    int revision, {
+    required List<Map<String, Object?>> items,
+    String? archive,
+  }) async {
+    helper.reply(
+      'tracker_list',
+      _list(revision: revision, items: items, archive: archive),
+    );
+    await tester.runAsync(() async {
+      helper.publish(_snapshot(revision));
+      await pumpEventQueue();
+    });
+  }
+
+  /// Run once by the next layout of the tab's parent, which the centre
+  /// lays out with its tabs.
+  void Function()? duringLayout;
+
+  /// The tab of task 13 over [book], shown again after [leaveTab].
+  Future<void> showTab(
+    WidgetTester tester,
+    TrackerBook book, {
+    Locale locale = const Locale('en'),
+    ValueChanged<String>? onOpenFile,
+    ValueChanged<int>? onOpenTask,
+    bool held = false,
+    Map<DrawerKind, DrawerColour>? chosen,
+    Brightness? brightness,
+    ValueListenable<int>? covered,
+    TrackerCardsOf? cards,
+    ConsoleLinks? links,
+  }) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: brightness == null ? null : ThemeData(brightness: brightness),
+        locale: locale,
+        localizationsDelegates: localizationDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        // Under a layout builder, as the centre lays its tabs out: a build
+        // the feed asks during its layout is refused there.
+        home: Material(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              duringLayout?.call();
+              duringLayout = null;
+              final view = TrackerCardsScope(
+                cards: cards,
+                child: TrackerTaskView(
+                  project: _project,
+                  number: 13,
+                  held: held,
+                  book: book,
+                  links: links ?? _links,
+                  onOpenFile: onOpenFile,
+                  onOpenTask: onOpenTask,
+                  pasteFolder: pastes,
+                ),
+              );
+              final shown = covered == null
+                  ? view
+                  // The centre's stack: a file opened over the task keeps
+                  // its page under it (task 135).
+                  : ValueListenableBuilder(
+                      valueListenable: covered,
+                      builder: (context, int index, _) => IndexedStack(
+                        index: index,
+                        children: [view, const SizedBox.shrink()],
+                      ),
+                    );
+              return chosen == null
+                  ? shown
+                  : DrawerColoursScope(
+                      chosen: chosen,
+                      onChoose: (_, _) {},
+                      child: shown,
+                    );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  /// Another tab shown in the tab's place, as the centre does: the view is
+  /// let go at once, its fields never told they lost the keys.
+  Future<void> leaveTab(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(pumpEventQueue);
+    await tester.pumpAndSettle();
+  }
+
+  /// The tab of task 13, its project watched, in [locale].
+  Future<({List<String> opened, TrackerBook book})> pumpTab(
+    WidgetTester tester, {
+    Locale locale = const Locale('en'),
+    Map<String, Object?>? answer,
+    Map<String, Object?>? list,
+    ValueChanged<int>? onOpenTask,
+    bool held = false,
+    Map<DrawerKind, DrawerColour>? chosen,
+    Brightness? brightness,
+    ValueListenable<int>? covered,
+    TrackerCardsOf? cards,
+    ConsoleLinks? links,
+  }) async {
+    helper.reply('tracker_list', list ?? _list());
+    helper.reply('tracker_task', answer ?? task());
+    helper.reply('tracker_change', _list(revision: 2));
+    final controller = AppController(
+      client: HelperClient(
+        transport: helper,
+        delay: helper.waitBeforeReconnect,
+      ),
+      clock: () => DateTime.parse(fixedCapturedAt),
+      ticker: noTicker,
+    );
+    addTearDown(controller.dispose);
+    final book = TrackerBook(controller);
+    addTearDown(book.dispose);
+    await tester.runAsync(() async {
+      await controller.start();
+      await book.watch(_project);
+      await pumpEventQueue();
+    });
+    final opened = <String>[];
+    await showTab(
+      tester,
+      book,
+      locale: locale,
+      onOpenFile: opened.add,
+      onOpenTask: onOpenTask,
+      held: held,
+      chosen: chosen,
+      brightness: brightness,
+      covered: covered,
+      cards: cards,
+      links: links,
+    );
+    return (opened: opened, book: book);
+  }
+
+  /// The clipboard: [text] for the text field's own paste, [image] the
+  /// path the host answers `clipboardImageToFile` with, or its refusal of a
+  /// picture [tooLarge], [files] the files it holds. The folders the host
+  /// was asked to write to go to [asked].
+  void clipboard(
+    WidgetTester tester, {
+    String? text,
+    String? image,
+    bool tooLarge = false,
+    List<String> files = const [],
+    List<String>? asked,
+    String? shrunk,
+    List<Object?>? shrinkAsked,
+  }) {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async => switch (call.method) {
+        'Clipboard.getData' when text != null => {'text': text},
+        'Clipboard.hasStrings' => {'value': text != null},
+        _ => null,
+      },
+    );
+    messenger.setMockMethodCallHandler(
+      const MethodChannel(NativeControl.channelName),
+      (call) async {
+        switch (call.method) {
+          case 'clipboardImageToFile':
+            asked?.add((call.arguments as Map)['folder'] as String);
+            if (tooLarge) {
+              throw PlatformException(code: ClipboardImageTooLarge.code);
+            }
+            return image;
+          case 'clipboardFiles':
+            return files;
+          case 'shrinkPictureToFile':
+            shrinkAsked?.add(call.arguments);
+            return shrunk;
+        }
+        return null;
+      },
+    );
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+      messenger.setMockMethodCallHandler(
+        const MethodChannel(NativeControl.channelName),
+        null,
+      );
+    });
+  }
+
+  Future<void> commandV(WidgetTester tester) async {
+    await tester.sendKeyDownEvent(
+      LogicalKeyboardKey.metaLeft,
+      platform: 'macos',
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyV, platform: 'macos');
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft, platform: 'macos');
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> enter(WidgetTester tester, {bool shift = false}) async {
+    if (shift) {
+      await tester.sendKeyDownEvent(
+        LogicalKeyboardKey.shiftLeft,
+        platform: 'macos',
+      );
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter, platform: 'macos');
+    if (shift) {
+      await tester.sendKeyUpEvent(
+        LogicalKeyboardKey.shiftLeft,
+        platform: 'macos',
+      );
+    }
+    await tester.pumpAndSettle();
+  }
+
+  String fieldText(WidgetTester tester, String key) =>
+      tester.widget<TextField>(_key(key)).controller!.text;
+
+  /// The mouse of a test: one, as the pointer of a Mac is.
+  TestGesture? theMouse;
+  Future<TestGesture> mouseOf(WidgetTester tester) async {
+    if (theMouse case final mouse?) return mouse;
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(() async {
+      theMouse = null;
+      await mouse.removePointer();
+    });
+    await mouse.addPointer(location: Offset.zero);
+    return theMouse = mouse;
+  }
+
+  /// The page the feed draws.
+  MdGridView pageOf(WidgetTester tester) =>
+      tester.widget<MdGridView>(find.byType(MdGridView));
+
+  /// The feed's text, as its page has it.
+  String feedText(WidgetTester tester) => pageOf(tester).text;
+
+  /// Where the feed's `#[number]` links to, as its Markdown is told; null
+  /// when it stays words.
+  String? feedLink(WidgetTester tester, int number) => tester
+      .widget<MdGridView>(
+        find.descendant(
+          of: find.byType(TrackerFeed),
+          matching: find.byType(MdGridView),
+        ),
+      )
+      .numbers
+      ?.target(number);
+
+  TrackerFeedState feedOf(WidgetTester tester) =>
+      tester.state<TrackerFeedState>(find.byType(TrackerFeed));
+
+  /// Where the words of entry [index] stand on the screen,
+  /// [trackerRequestEntry] the request's.
+  Rect wordsOf(WidgetTester tester, int index) =>
+      feedOf(tester).wordsOf(index)!;
+
+  /// The frames of the feed's entries, the request's and the files' before
+  /// them left out.
+  List<MdFrame> entryFrames(WidgetTester tester) {
+    final frames = pageOf(tester).frames;
+    return [
+      for (final entry in feedOf(tester).page!.entries) frames[entry.frame],
+    ];
+  }
+
+  double pitchOf(WidgetTester tester) =>
+      tester.state<MdGridViewState>(find.byType(MdGridView)).linePitch!;
+
+  /// A point on line [line] of entry [index]'s words, a few cells in;
+  /// counted from their bottom when negative.
+  Offset lineOf(WidgetTester tester, int index, [int line = 0]) {
+    final words = wordsOf(tester, index);
+    final pitch = pitchOf(tester);
+    final top = line >= 0
+        ? words.top + line * pitch
+        : words.bottom + line * pitch;
+    return Offset(words.left + 3 * consoleCell().width, top + pitch / 2);
+  }
+
+  /// A plain click of the mouse at [at].
+  Future<void> clickAt(WidgetTester tester, Offset at) async {
+    await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
+  }
+
+  /// Action [action] of entry [index] pressed, the pointer brought over the
+  /// entry for its words to show.
+  Future<void> act(WidgetTester tester, int index, String action) async {
+    final mouse = await mouseOf(tester);
+    await mouse.moveTo(lineOf(tester, index));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      _key('tracker-action-$action-$index'),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets("the request and the feed are shown in the window's language", (
+    tester,
+  ) async {
+    final tab = await pumpTab(tester, locale: const Locale('ru'));
+
+    expect(find.text('#13'), findsOneWidget);
+    expect(fieldText(tester, 'tracker-task-title'), 'The feed with pictures');
+    // Its state in the summary's pill at the right of its line (task 115).
+    expect(
+      tester
+          .widget<TrackerPill>(
+            find.descendant(
+              of: _key('tracker-heading-state'),
+              matching: find.byType(TrackerPill),
+            ),
+          )
+          .words,
+      trackerPillWords(
+        lookupAppLocalizations(const Locale('ru')),
+        TrackerStatus.review,
+        accepted: false,
+      ),
+    );
+    // The request first in the feed, the owner's (task 115).
+    expect(feedText(tester), startsWith('Pictures in the feed, please.'));
+    expect(pageOf(tester).frames.first.mark, '❯');
+    // No writer is named: each entry has its sign, the owner's ❯, the
+    // tracker's and a verdict's ◇, a session's ⏺ («писать, где трекер,
+    // а где агент, где я, не надо», the owner, 2026-11-28).
+    final frames = entryFrames(tester);
+    expect([for (final frame in frames) frame.mark], ['❯', '◇', '⏺', '◇']);
+    expect(feedText(tester), contains('Taken'));
+    expect(frames[3].aside!.trim(), endsWith('16:40'));
+    // A verdict says itself in its words.
+    expect(feedText(tester), contains('возвращено: Too wide'));
+
+    // Every file of the folder is a link, the feed's picture too, but
+    // with no ×: its comment's × takes it away («хочу видеть все файлы
+    // в шапке», the owner, 2026-12-01, task 43).
+    expect(_key('tracker-file-plan.md'), findsOneWidget);
+    expect(_key('tracker-file-delete-plan.md'), findsOneWidget);
+    expect(_key('tracker-file-img-1.png'), findsOneWidget);
+    expect(_key('tracker-file-delete-img-1.png'), findsNothing);
+    // As History draws a link: «файлы в шапке показывай, как в беседе.
+    // тем же цветом, без подчёркивания» (the owner, 2026-11-29).
+    final link = tester
+        .widget<Text>(
+          find.descendant(
+            of: _key('tracker-file-plan.md'),
+            matching: find.byType(Text),
+          ),
+        )
+        .style!;
+    expect(
+      link.color,
+      claudeTheme(
+        Theme.of(tester.element(_key('tracker-file-plan.md'))).brightness,
+      ).link,
+    );
+    expect(link.decoration, isNot(TextDecoration.underline));
+    await tester.tap(_key('tracker-file-plan.md'));
+    expect(tab.opened, ['$folder/plan.md']);
+  });
+
+  // «убери показ карточки задачи из Беседы, из Задачи, из таба Задачи»
+  // (the owner's task 115, 2026-12-05): the buttons of the card stand on
+  // the page, no card opens over its title.
+  testWidgets('resting on its number and title opens no card', (tester) async {
+    await pumpTab(tester);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(10, 590));
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester.getCenter(find.text('#13')));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.byType(TrackerTaskCard), findsNothing);
+    await mouse.moveTo(const Offset(10, 590));
+    await tester.pump(const Duration(milliseconds: 300));
+  });
+
+  // «название и описание задачи шапкой, которую видно (как сводка
+  // в Беседе)» (the owner, 2026-11-28): the heading stands on the console's
+  // grid; its request stands in the feed, «таким образом шапка станет
+  // меньше» (the owner's task 115, 2026-12-05).
+  for (final lines in [1, 20]) {
+    testWidgets('a heading with $lines lines of request stands in whole rows', (
+      tester,
+    ) async {
+      await pumpTab(
+        tester,
+        answer: task(entries: [])
+          ..['body'] = [for (var line = 0; line < lines; line++) 'line $line']
+              .join('\n')
+          ..['files'] = <String>[],
+      );
+      final cell = consoleCell();
+      final rule = tester.getSize(_key('tracker-heading-rule')).height;
+      expect(rule, DrawerLine.thickness);
+      final rows =
+          (tester.getSize(_key('tracker-heading')).height - rule) / cell.height;
+      expect(rows, closeTo(rows.roundToDouble(), 0.01));
+      // The title's row, the folder's, the kind's (task 160), the epic's
+      // (task 82), the mode's and the card's buttons' (task 115), whatever
+      // the request.
+      expect(rows.round(), 5);
+      expect(_key('tracker-heading-gap'), findsNothing);
+      expect(_key('tracker-task-request'), findsNothing);
+      expect(feedText(tester), startsWith('line 0'));
+      expect(feedText(tester), contains('line ${lines - 1}'));
+      expect(
+        tester.getTopLeft(_key('tracker-tab-type-line')).dy,
+        closeTo(tester.getBottomLeft(_key('tracker-task-folder')).dy, 0.01),
+      );
+      expect(
+        tester.getTopLeft(_key('tracker-tab-epic-line')).dy,
+        closeTo(tester.getBottomLeft(_key('tracker-tab-type-line')).dy, 0.01),
+      );
+      final work = tester.getRect(_key('tracker-heading-work'));
+      expect(
+        work.top,
+        closeTo(tester.getBottomLeft(_key('tracker-tab-epic-line')).dy, 0.01),
+      );
+      expect(work.height, closeTo(cell.height, 0.01));
+      // The sign of its kind and the number before the title, the number
+      // of the summary's weight, not bold: «верхняя строка задачи в шапке
+      // Беседе и в шапке Задачи должны быть одинаковыми. возьми с Беседы»
+      // (the owner's task 115, 2026-12-05); a task without a kind has the
+      // feature's, dim.
+      expect(_key('tracker-heading-mark'), findsNothing);
+      expect(_key('tracker-task-type-none'), findsOneWidget);
+      final number = tester.widget<Text>(find.text('#13'));
+      expect(number.style!.fontWeight, consoleTextStyle.fontWeight);
+      expect(number.style!.fontWeight, isNot(consoleTextStyle.boldWeight));
+      expect(number.style!.letterSpacing, 0);
+      // The feature's sign and the title both in the palette's sky as is,
+      // as the panel has the sign: «это должны быть цвета из палитры (и в
+      // панели тоже)», then «тогда оставляй как сейчас» over the title's
+      // words, brightened and dimmed, that turned a bug's red orange (the
+      // owner's task 126, 2026-12-05).
+      final sky = sectionHueColour(
+        SectionHue.sky,
+        Theme.of(tester.element(_key('tracker-task-type-none'))).brightness,
+      );
+      expect(
+        tester
+            .widget<AgentMark>(
+              find.descendant(
+                of: _key('tracker-task-type-none'),
+                matching: find.byType(AgentMark),
+              ),
+            )
+            .color,
+        sky,
+      );
+      expect(number.style!.color, sky);
+      // The feed starts right under its line.
+      expect(
+        tester.getTopLeft(_key('tracker-feed')).dy,
+        moreOrLessEquals(
+          tester.getBottomLeft(_key('tracker-heading')).dy,
+          epsilon: 0.01,
+        ),
+      );
+    });
+  }
+
+  // «верни предел в 480 точек для высоты»: a high feed holds a picture to
+  // 480 points, to a whole row of the grid.
+  testWidgets('a picture stands no higher than 480 in a high feed', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(800, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    File('$folder/img-1.png').writeAsBytesSync(_pngOf(300, 3000));
+    await pumpTab(tester);
+    final cell = consoleCell();
+    expect(
+      tester.getSize(_key('tracker-image-2-img-1.png')).height,
+      closeTo((480 / cell.height).floor() * cell.height, 0.01),
+    );
+  });
+
+  testWidgets('an image link shows the picture', (tester) async {
+    // Taller than the feed.
+    File('$folder/img-1.png').writeAsBytesSync(_pngOf(300, 3000));
+    final tab = await pumpTab(tester);
+
+    final picture = tester.widget<Image>(_key('tracker-image-2-img-1.png'));
+    // Decoded at the size it stands at.
+    final file = (picture.image as ResizeImage).imageProvider as FileImage;
+    expect(file.file.path, '$folder/img-1.png');
+    expect(feedText(tester), contains('Done:'));
+    // No higher than the feed less two lines of words: «вертикальная
+    // картинка не должна быть больше высоты всего пространства чата
+    // (за минусом двух строк текста)», to a whole row.
+    final feed = tester.getSize(_key('tracker-feed')).height;
+    final line = pitchOf(tester);
+    expect(line, closeTo(consoleCell().height, 0.01));
+    expect(
+      tester.getSize(_key('tracker-image-2-img-1.png')).height,
+      // Less a blank line over the first entry and one under the last.
+      moreOrLessEquals(
+        ((feed - 4 * line) / line).floor() * line,
+        epsilon: 0.01,
+      ),
+    );
+
+    // A click opens the picture beside the console.
+    await clickAt(tester, tester.getCenter(_key('tracker-image-2-img-1.png')));
+    expect(tab.opened, ['$folder/img-1.png']);
+  });
+
+  // The owner's word of 2026-11-20: «сделай снова картинки и сообщение
+  // к ним одним сообщением. но сделай это какой-то красивой плиткой».
+  // A sign before each entry, a blank line between any two.
+  testWidgets('pictures stand as tiles over the words, each entry signed', (
+    tester,
+  ) async {
+    // Large enough for a tile: no picture is blown up past its size.
+    File('$folder/img-1.png').writeAsBytesSync(_pngOf(300, 300));
+    File('$folder/img-2.png').writeAsBytesSync(_pngOf(300, 300));
+    await pumpTab(
+      tester,
+      answer: task(
+        entries: [
+          {
+            'at': '2026-11-19 15:52',
+            'author': 'owner',
+            'text': '![](img-1.png) ![](img-2.png) $_long',
+          },
+          {'at': '2026-11-19 15:53', 'author': 'owner', 'text': 'And more'},
+          {'at': '2026-11-19 16:10', 'author': 'session x', 'text': 'Seen'},
+          {'at': '2026-11-19 16:15', 'author': 'session x', 'text': 'Done'},
+          {'at': '2026-11-19 16:21', 'author': 'session x', 'text': 'Later'},
+        ],
+      ),
+    );
+    Rect at(String key) => tester.getRect(_key(key));
+    final cell = consoleCell();
+
+    // One entry: the pictures as tiles, the words under them.
+    for (final name in ['img-1.png', 'img-2.png']) {
+      expect(
+        find.ancestor(
+          of: _key('tracker-image-0-$name'),
+          matching: _key('tracker-mosaic-0'),
+        ),
+        findsOneWidget,
+      );
+    }
+    expect(feedText(tester), contains(_long));
+    // Two squares share a row, together in the middle of the mosaic: «пусть
+    // они будут вместе, прижаты друг к другу, но вместе группой
+    // и центрируются».
+    final one = at('tracker-image-0-img-1.png');
+    final two = at('tracker-image-0-img-2.png');
+    final mosaic = at('tracker-mosaic-0');
+    expect(one.top, two.top);
+    expect(one.width, lessThanOrEqualTo(300));
+    expect(wordsOf(tester, 0).top, greaterThanOrEqualTo(mosaic.bottom - 0.01));
+    // In the room at the entry's top.
+    expect(
+      mosaic.top,
+      moreOrLessEquals(
+        wordsOf(tester, 0).top - entryFrames(tester)[0].room * pitchOf(tester),
+        epsilon: 0.01,
+      ),
+    );
+    expect(two.left - one.right, closeTo(1, 0.01));
+    // Each tile, the point between them in it, and the mosaic stand in
+    // whole cells of the grid: «при показе картинок подгоняй их размер под
+    // матрицу ячеек» (the owner, 2026-11-28).
+    for (final rect in [
+      at('tracker-tile-0-img-1.png'),
+      at('tracker-tile-0-img-2.png'),
+      mosaic,
+    ]) {
+      _wholeCells(rect.size, cell);
+    }
+    expect(at('tracker-tile-0-img-1.png').width - one.width, closeTo(1, 0.01));
+    expect(at('tracker-tile-0-img-2.png').size, two.size);
+    final edge = one.left - mosaic.left;
+    expect(edge, greaterThanOrEqualTo(0));
+    expect(mosaic.right - two.right, closeTo(edge, 0.01));
+    // The tiles and the words in the column after the signs'.
+    final feed = at('tracker-feed');
+    expect(mosaic.left - feed.left, closeTo(2 * cell.width, 0.01));
+    expect(wordsOf(tester, 0).left - feed.left, closeTo(2 * cell.width, 0.01));
+
+    // No bubble and no writer: a sign before every entry, the next of the
+    // same writer too, and one blank line between any two.
+    expect(
+      [for (final frame in entryFrames(tester)) frame.mark],
+      ['❯', '❯', '⏺', '⏺', '⏺'],
+    );
+    for (var index = 0; index < 4; index++) {
+      expect(
+        wordsOf(tester, index + 1).top - wordsOf(tester, index).bottom,
+        closeTo(cell.height, 0.01),
+        reason: 'after entry $index',
+      );
+    }
+  });
+
+  // The owner's word of 2026-11-20: «неполный ряд центрируй».
+  testWidgets('a short row of tiles stands in the middle', (tester) async {
+    for (final name in ['img-1.png', 'img-2.png', 'img-3.png']) {
+      File('$folder/$name').writeAsBytesSync(_pngOf(280, 180));
+    }
+    // A feed high enough for two rows at their own size: a lower one
+    // stands them in one row, smaller. And wide enough for two across by
+    // the column of the time, a date and a time for an entry of another
+    // day.
+    await tester.binding.setSurfaceSize(const Size(1000, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await pumpTab(
+      tester,
+      answer: task(
+        entries: [
+          {
+            'at': '2026-11-19 15:52',
+            'author': 'session x',
+            'text': '![](img-1.png) ![](img-2.png) ![](img-3.png)',
+          },
+        ],
+      ),
+    );
+    final mosaic = tester.getRect(_key('tracker-mosaic-0'));
+    final first = tester.getRect(_key('tracker-image-0-img-1.png'));
+    final third = tester.getRect(_key('tracker-image-0-img-3.png'));
+    final cell = consoleCell();
+    // Two over one (three do not fit across at their size), the one at its
+    // own size, to a cell, in the middle, to a cell.
+    expect(third.top, greaterThan(first.bottom));
+    expect(third.width, closeTo(280, cell.width / 2));
+    _wholeCells(third.size, cell);
+    expect(third.center.dx, closeTo(mosaic.center.dx, cell.width / 2 + 0.01));
+    expect((third.left - mosaic.left) / cell.width, _whole);
+    // The rows a point apart, the point in the tiles of the first.
+    expect(third.top - first.bottom, closeTo(1, 0.01));
+    expect(
+      tester.getRect(_key('tracker-tile-0-img-1.png')).bottom,
+      closeTo(third.top, 0.01),
+    );
+  });
+
+  // «при показе картинок подгоняй их размер под матрицу ячеек» (the owner,
+  // 2026-11-28): a picture alone stands in whole cells, and a window
+  // narrower than it shrinks it to the whole columns of its words.
+  for (final (width, held) in [(1400.0, 'at 600'), (520.0, 'by the window')]) {
+    testWidgets('a wide picture stands in whole cells, held $held', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(Size(width, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      File('$folder/img-1.png').writeAsBytesSync(_pngOf(1000, 300));
+      await pumpTab(
+        tester,
+        answer: task(
+          entries: [
+            {
+              'at': '2026-11-19 16:10',
+              'author': 'session x',
+              'text': '![](img-1.png)',
+            },
+          ],
+        ),
+      );
+      final cell = consoleCell();
+      final picture = tester.getRect(_key('tracker-image-0-img-1.png'));
+      _wholeCells(picture.size, cell);
+      // Its proportion kept to a cell.
+      expect(picture.height, closeTo(picture.width * 0.3, cell.height));
+      // The words' column: from the signs' to the time's, less the two
+      // cells before the time.
+      final columns = (tester.getSize(_key('tracker-feed')).width / cell.width)
+          .floor();
+      final words =
+          trackerPictureColumns(columns, entryFrames(tester).single.aside!) *
+          cell.width;
+      final across = (math.min(600, words) / cell.width + 1e-6).floor();
+      expect(picture.width, closeTo(across * cell.width, 0.01));
+      if (width < 1000) expect(words, lessThan(600));
+    });
+  }
+
+  testWidgets('Enter sends a comment, Shift-Enter breaks the line', (
+    tester,
+  ) async {
+    await pumpTab(tester);
+    await tester.enterText(_key('tracker-comment'), 'one');
+    await enter(tester, shift: true);
+    expect(fieldText(tester, 'tracker-comment'), 'one\n');
+    expect(changes(), isEmpty);
+
+    await tester.enterText(_key('tracker-comment'), 'one\ntwo');
+    await tester.runAsync(() async {
+      await enter(tester);
+      await pumpEventQueue();
+    });
+    await tester.pumpAndSettle();
+
+    expect(changes(), [
+      {'kind': 'comment', 'number': 13, 'text': 'one\ntwo', 'delivered': false},
+    ]);
+    expect(fieldText(tester, 'tracker-comment'), isEmpty);
+  });
+
+  // «можем мы сделать курсор как в консоли - серым немигающим
+  // прямоугольником? везде, где у нас используется консольный внешний вид»
+  // (the owner, 2026-12-01, task 50).
+  testWidgets('every field on the grid wears the console\'s cursor', (
+    tester,
+  ) async {
+    await pumpTab(tester);
+    await tester.tap(_key('tracker-task-tags-edit'));
+    await tester.pumpAndSettle();
+    for (final key in [
+      'tracker-task-title',
+      'tracker-task-folder',
+      'tracker-task-tags',
+      'tracker-comment',
+    ]) {
+      expect(
+        tester.widget<TextField>(_key(key)).showCursor,
+        isFalse,
+        reason: key,
+      );
+      expect(
+        find.ancestor(of: _key(key), matching: find.byType(ConsoleCaret)),
+        findsOneWidget,
+        reason: key,
+      );
+    }
+  });
+
+  // «сейчас при добавлении новой строки в "Что надо сделать" поле не
+  // скроллится - курсор уходит за нижнюю границу поля» (the owner,
+  // 2026-12-01, task 50): Shift-Enter put its line break in from outside
+  // the field, and a field scrolls to its cursor only on what is typed.
+  for (final (key, lines) in [('tracker-comment', 8)]) {
+    testWidgets('Shift-Enter past the bottom of $key scrolls to the cursor', (
+      tester,
+    ) async {
+      await pumpTab(tester);
+      await tester.enterText(
+        _key(key),
+        [for (var line = 0; line < lines; line++) 'line $line'].join('\n'),
+      );
+      await tester.pumpAndSettle();
+      final editable = tester
+          .state<EditableTextState>(
+            find.descendant(of: _key(key), matching: find.byType(EditableText)),
+          )
+          .renderEditable;
+      expect(editable.offset.pixels, 0);
+
+      await enter(tester, shift: true);
+      await enter(tester, shift: true);
+      await tester.pumpAndSettle();
+
+      expect(fieldText(tester, key), endsWith('line ${lines - 1}\n\n'));
+      expect(editable.offset.pixels, greaterThan(0));
+      final caret = editable.getLocalRectForCaret(editable.selection!.extent);
+      expect(caret.top, greaterThanOrEqualTo(-0.01));
+      expect(caret.bottom, lessThanOrEqualTo(editable.size.height + 0.01));
+    });
+  }
+
+  testWidgets('the comment field stands three lines, grows to eight', (
+    tester,
+  ) async {
+    await pumpTab(tester);
+    final pitch = pitchOf(tester);
+    double field() => tester.getSize(_key('tracker-comment')).height;
+
+    expect(field(), closeTo(3 * pitch, 0.01));
+    await tester.enterText(_key('tracker-comment'), 'one\ntwo\nthree\nfour');
+    await tester.pump();
+    expect(field(), closeTo(4 * pitch, 0.01));
+    await tester.enterText(
+      _key('tracker-comment'),
+      List.generate(12, (i) => '$i').join('\n'),
+    );
+    await tester.pump();
+    expect(field(), closeTo(8 * pitch, 0.01));
+  });
+
+  testWidgets('a comment sent takes a feed scrolled up to its bottom', (
+    tester,
+  ) async {
+    await pumpTab(tester, answer: task(entries: _entries(30)));
+    await tester.drag(_key('tracker-feed'), const Offset(0, 600));
+    await tester.pumpAndSettle();
+    final feed = tester.getRect(_key('tracker-feed'));
+    expect(wordsOf(tester, 29).top, greaterThan(feed.bottom));
+
+    helper.reply('tracker_task', task(entries: _entries(31)));
+    await tester.enterText(_key('tracker-comment'), 'one');
+    await tester.runAsync(() async {
+      await enter(tester);
+      await pumpEventQueue();
+    });
+    await tester.pumpAndSettle();
+
+    final last = wordsOf(tester, 30);
+    expect(last.top, greaterThanOrEqualTo(feed.top));
+    expect(last.bottom, lessThanOrEqualTo(feed.bottom));
+  });
+
+  testWidgets(
+    'a pasted image waits under the field and goes with the comment',
+    (tester) async {
+      await pumpTab(tester);
+      Directory(pastes).createSync();
+      final pasted = '$pastes/paste-1.png';
+      File(pasted).writeAsBytesSync(_png);
+      final asked = <String>[];
+      clipboard(tester, image: pasted, asked: asked);
+
+      await tester.tap(_key('tracker-comment'));
+      await commandV(tester);
+
+      expect(asked, [pastes]);
+      expect(_key('tracker-pasted'), findsOneWidget);
+      expect(fieldText(tester, 'tracker-comment'), isEmpty);
+
+      await tester.enterText(_key('tracker-comment'), 'see');
+      helper.hold('tracker_change');
+      await enter(tester);
+      expect(changes(), [
+        {
+          'kind': 'comment',
+          'number': 13,
+          'text': 'see',
+          'images': [pasted],
+          'delivered': false,
+        },
+      ]);
+      // The helper copies the file before it answers: it is kept till then.
+      expect(File(pasted).existsSync(), isTrue);
+
+      await tester.runAsync(() async {
+        helper.letGo('tracker_change');
+        await pumpEventQueue();
+      });
+      await tester.pumpAndSettle();
+
+      expect(File(pasted).existsSync(), isFalse);
+      expect(_key('tracker-pasted'), findsNothing);
+    },
+  );
+
+  /// A picture written by the host into the paste folder and pasted.
+  Future<String> pastePicture(WidgetTester tester, {String name = 'p'}) async {
+    Directory(pastes).createSync(recursive: true);
+    final pasted = '$pastes/paste-$name.png';
+    File(pasted).writeAsBytesSync(_png);
+    clipboard(tester, image: pasted);
+    await tester.tap(_key('tracker-comment'));
+    await commandV(tester);
+    return pasted;
+  }
+
+  Future<void> answered(
+    WidgetTester tester,
+    Future<void> Function() act,
+  ) async {
+    await tester.runAsync(() async {
+      await act();
+      await pumpEventQueue();
+    });
+    await tester.pumpAndSettle();
+  }
+
+  // «внизу сделай поле ввода комментария тоже в стиле Беседы/Консоли»
+  // (the owner, 2026-11-28): the field is the console's line of input, on
+  // the ground of the owner's words, ❯ before it, a whole line at a time.
+  for (final lines in [3, 5]) {
+    testWidgets('a comment of $lines lines stands in whole rows', (
+      tester,
+    ) async {
+      await pumpTab(tester);
+      final cell = consoleCell();
+      await tester.enterText(
+        _key('tracker-comment'),
+        [for (var line = 0; line < lines; line++) 'line $line'].join('\n'),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.getSize(_key('tracker-comment')).height,
+        closeTo(lines * cell.height, 0.01),
+      );
+      // Nothing round it: the field is as high as its lines.
+      expect(
+        tester.getSize(_key('tracker-field')).height,
+        closeTo(lines * cell.height, 0.01),
+      );
+      expect(
+        tester.widget<ColoredBox>(_key('tracker-field')).color,
+        promptGround(Brightness.light),
+      );
+      final comment = tester.widget<TextField>(_key('tracker-comment'));
+      expect(comment.decoration!.border, InputBorder.none);
+      expect(comment.style!.letterSpacing, 0);
+      // ❯ in the column of signs at the edge, the words after it.
+      final feed = tester.getRect(_key('tracker-feed'));
+      expect(tester.widget<Text>(_key('tracker-field-mark')).data, '❯');
+      expect(
+        tester.getTopLeft(_key('tracker-field-mark')).dx,
+        moreOrLessEquals(feed.left, epsilon: 0.01),
+      );
+      expect(
+        tester.getTopLeft(_key('tracker-comment')).dx,
+        moreOrLessEquals(feed.left + 2 * cell.width, epsilon: 0.01),
+      );
+      // Right under the feed.
+      expect(
+        tester.getTopLeft(_key('tracker-field')).dy,
+        moreOrLessEquals(feed.bottom, epsilon: 0.01),
+      );
+    });
+  }
+
+  testWidgets('a refused comment keeps its picture for the next Enter', (
+    tester,
+  ) async {
+    await pumpTab(tester);
+    final pasted = await pastePicture(tester);
+    await tester.enterText(_key('tracker-comment'), 'see');
+    helper.refuse(
+      'tracker_change',
+      code: 'tracker_write_failed',
+      message: 'Could not write.',
+    );
+    await answered(tester, () => enter(tester));
+
+    expect(find.text('Could not write.'), findsOneWidget);
+    expect(_key('tracker-pasted'), findsOneWidget);
+    expect(File(pasted).existsSync(), isTrue);
+    expect(fieldText(tester, 'tracker-comment'), 'see');
+
+    helper.stopRefusing('tracker_change');
+    await answered(tester, () => enter(tester));
+
+    expect(changes().last, {
+      'kind': 'comment',
+      'number': 13,
+      'text': 'see',
+      'images': [pasted],
+      'delivered': false,
+    });
+    expect(File(pasted).existsSync(), isFalse);
+    expect(_key('tracker-pasted'), findsNothing);
+  });
+
+  testWidgets('words typed while a comment goes stay in the field', (
+    tester,
+  ) async {
+    await pumpTab(tester);
+    await tester.enterText(_key('tracker-comment'), 'one');
+    helper.hold('tracker_change');
+    await enter(tester);
+    await tester.enterText(_key('tracker-comment'), 'one more');
+    await answered(tester, () async => helper.letGo('tracker_change'));
+
+    expect(changes(), [
+      {'kind': 'comment', 'number': 13, 'text': 'one', 'delivered': false},
+    ]);
+    expect(fieldText(tester, 'tracker-comment'), 'one more');
+  });
+
+  testWidgets('a picture too large leaves the one waiting, typing clears it', (
+    tester,
+  ) async {
+    final words = lookupAppLocalizations(const Locale('en'));
+    await pumpTab(tester);
+    final pasted = await pastePicture(tester);
+    clipboard(tester, tooLarge: true);
+    await commandV(tester);
+
+    expect(find.text(words.todoTrackerImageTooLarge), findsOneWidget);
+    expect(_key('tracker-pasted'), findsOneWidget);
+    expect(File(pasted).existsSync(), isTrue);
+
+    await tester.enterText(_key('tracker-comment'), 'see');
+    await tester.pump();
+    expect(find.text(words.todoTrackerImageTooLarge), findsNothing);
+
+    clipboard(tester, tooLarge: true);
+    await commandV(tester);
+    expect(find.text(words.todoTrackerImageTooLarge), findsOneWidget);
+    await tester.tap(_key('tracker-pasted-remove-0'));
+    await tester.pumpAndSettle();
+    expect(find.text(words.todoTrackerImageTooLarge), findsNothing);
+    expect(File(pasted).existsSync(), isFalse);
+  });
+
+  testWidgets('the × takes a pasted image away', (tester) async {
+    await pumpTab(tester);
+    Directory(pastes).createSync();
+    final pasted = '$pastes/paste-1.png';
+    File(pasted).writeAsBytesSync(_png);
+    clipboard(tester, image: pasted);
+    await tester.tap(_key('tracker-comment'));
+    await commandV(tester);
+
+    await tester.tap(_key('tracker-pasted-remove-0'));
+    await tester.pumpAndSettle();
+
+    expect(_key('tracker-pasted'), findsNothing);
+    expect(File(pasted).existsSync(), isFalse);
+  });
+
+  testWidgets('pictures pasted one after another all go with the comment', (
+    tester,
+  ) async {
+    await pumpTab(tester);
+    final first = await pastePicture(tester, name: 'a');
+    final second = await pastePicture(tester, name: 'b');
+    final third = await pastePicture(tester, name: 'c');
+
+    expect(_key('tracker-pasted-0'), findsOneWidget);
+    expect(_key('tracker-pasted-2'), findsOneWidget);
+
+    // The × of the first takes it alone away.
+    await tester.tap(_key('tracker-pasted-remove-0'));
+    await tester.pumpAndSettle();
+    expect(File(first).existsSync(), isFalse);
+    expect(_key('tracker-pasted-2'), findsNothing);
+    expect(File(second).existsSync(), isTrue);
+
+    await tester.enterText(_key('tracker-comment'), 'see');
+    await answered(tester, () => enter(tester));
+
+    expect(changes().last, {
+      'kind': 'comment',
+      'number': 13,
+      'text': 'see',
+      'images': [second, third],
+      'delivered': false,
+    });
+    expect(File(second).existsSync(), isFalse);
+    expect(File(third).existsSync(), isFalse);
+    expect(_key('tracker-pasted'), findsNothing);
+  });
+
+  testWidgets('a pasted text is just text', (tester) async {
+    await pumpTab(tester);
+    clipboard(tester, text: 'hello');
+
+    await tester.tap(_key('tracker-comment'));
+    await commandV(tester);
+
+    expect(fieldText(tester, 'tracker-comment'), 'hello');
+    expect(_key('tracker-pasted'), findsNothing);
+  });
+
+  testWidgets('a file that is not a picture is pasted as its path', (
+    tester,
+  ) async {
+    await pumpTab(tester);
+    clipboard(tester, text: 'notes.txt', files: ['/Users/owner/notes.txt']);
+
+    await tester.tap(_key('tracker-comment'));
+    await commandV(tester);
+
+    expect(fieldText(tester, 'tracker-comment'), '/Users/owner/notes.txt');
+    expect(_key('tracker-pasted'), findsNothing);
+  });
+
+  // «файлы в комментарии» (the owner, 2026-11-30, task 44): a file waits
+  // under the field by its name and goes with the comment by its own path,
+  // for the helper to copy; the window never deletes it.
+  testWidgets('a file pasted waits under the field and goes with the comment', (
+    tester,
+  ) async {
+    await pumpTab(tester);
+    final notes = '${scratch.path}/notes.md';
+    final log = '${scratch.path}/run.log';
+    File(notes).writeAsStringSync('# notes');
+    File(log).writeAsStringSync('log');
+    final folder = Directory('${scratch.path}/dir')..createSync();
+    clipboard(tester, text: 'notes.md', files: [notes, log, folder.path]);
+
+    await tester.tap(_key('tracker-comment'));
+    await commandV(tester);
+
+    expect(_key('tracker-file-waiting-0'), findsOneWidget);
+    expect(_key('tracker-file-waiting-1'), findsOneWidget);
+    expect(find.text('notes.md'), findsOneWidget);
+    // A folder is not copied: its path goes into the words.
+    expect(fieldText(tester, 'tracker-comment'), folder.path);
+
+    // The × lets one go; the file itself stays.
+    await tester.tap(_key('tracker-file-waiting-remove-1'));
+    await tester.pumpAndSettle();
+    expect(_key('tracker-file-waiting-1'), findsNothing);
+    expect(File(log).existsSync(), isTrue);
+
+    await tester.enterText(_key('tracker-comment'), '');
+    await answered(tester, () => enter(tester));
+    expect(changes().last, {
+      'kind': 'comment',
+      'number': 13,
+      'text': '',
+      'files': [notes],
+      'delivered': false,
+    });
+    expect(File(notes).existsSync(), isTrue);
+    expect(_key('tracker-files-waiting'), findsNothing);
+  });
+
+  testWidgets('a file past 20 MB is refused under the field', (tester) async {
+    await pumpTab(tester);
+    final words = lookupAppLocalizations(const Locale('en'));
+    final huge = '${scratch.path}/huge.bin';
+    File(huge).openSync(mode: FileMode.write)
+      ..truncateSync(trackerLargestFile + 1)
+      ..closeSync();
+    final small = '${scratch.path}/small.txt';
+    File(small).writeAsStringSync('x');
+
+    await tester.runAsync(() async {
+      expect(
+        FileDrop.drop([
+          huge,
+          small,
+        ], tester.getCenter(_key('tracker-task-drop'))),
+        isTrue,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    });
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(words.todoTrackerFileTooLarge('huge.bin')),
+      findsOneWidget,
+    );
+    expect(_key('tracker-file-waiting-0'), findsOneWidget);
+    expect(_key('tracker-file-waiting-1'), findsNothing);
+    expect(fieldText(tester, 'tracker-comment'), '');
+
+    // Typing lets the line go.
+    await tester.enterText(_key('tracker-comment'), 'see');
+    await tester.pumpAndSettle();
+    expect(_key('tracker-file-too-large'), findsNothing);
+  });
+
+  // «перетаскивание файла-картинки в поле комментария» — «делай».
+  testWidgets('files dragged onto the tab are taken as a paste takes them', (
+    tester,
+  ) async {
+    await pumpTab(tester);
+    final shot = '${scratch.path}/shot.PNG';
+    File(shot).writeAsBytesSync(_png);
+    final centre = tester.getCenter(_key('tracker-task-drop'));
+
+    await tester.runAsync(() async {
+      expect(FileDrop.drop([shot, '/Users/owner/notes.txt'], centre), isTrue);
+      // The picture is copied for real before it waits.
+      for (var i = 0; i < 100; i++) {
+        final there =
+            Directory(pastes).existsSync() &&
+            Directory(pastes).listSync().isNotEmpty;
+        if (there) break;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    });
+    await tester.pumpAndSettle();
+
+    final copies = Directory(pastes).listSync();
+    expect(copies, hasLength(1));
+    final copy = copies.single.path;
+    expect(copy, endsWith('.png'));
+    expect(_key('tracker-pasted-0'), findsOneWidget);
+    // Another file goes in as its path, as Command-V puts it.
+    expect(fieldText(tester, 'tracker-comment'), '/Users/owner/notes.txt');
+
+    await answered(tester, () => enter(tester));
+    expect(changes().last, {
+      'kind': 'comment',
+      'number': 13,
+      'text': '/Users/owner/notes.txt',
+      'images': [copy],
+      'delivered': false,
+    });
+    // The copy is done with; the owner's own file stays where it was.
+    expect(File(copy).existsSync(), isFalse);
+    expect(File(shot).existsSync(), isTrue);
+
+    // Let go where no tab takes files, they are nobody's.
+    expect(FileDrop.drop([shot], const Offset(-10, -10)), isFalse);
+  });
+
+  // The comment field stands three lines (2026-11-30), and in a low tab
+  // fifteen lines of pictures over it pushed it past the tab's bottom: the
+  // pictures waiting stand a third of the tab high at most.
+  testWidgets('pictures waiting stand a third of a low tab', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(800, 400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await pumpTab(
+      tester,
+      answer: task(entries: [])
+        ..['body'] = [for (var line = 0; line < 6; line++) 'line $line']
+            .join('\n'),
+    );
+    final shots = [for (var i = 0; i < 12; i++) '${scratch.path}/shot-$i.png'];
+    for (final shot in shots) {
+      File(shot).writeAsBytesSync(_png);
+    }
+    await tester.runAsync(() async {
+      expect(
+        FileDrop.drop(shots, tester.getCenter(_key('tracker-task-drop'))),
+        isTrue,
+      );
+      for (var i = 0; i < 200; i++) {
+        final there =
+            Directory(pastes).existsSync() &&
+            Directory(pastes).listSync().length >= shots.length;
+        if (there) break;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    final cell = consoleCell();
+    final tab = tester.getRect(_key('tracker-task-drop'));
+    final thumbs = tester.getSize(_key('tracker-thumbs')).height;
+    expect(thumbs, lessThanOrEqualTo(tab.height / 3));
+    expect(thumbs / cell.height, closeTo((thumbs / cell.height).round(), 0.01));
+    expect(
+      tester.getSize(_key('tracker-comment')).height,
+      closeTo(3 * cell.height, 0.01),
+    );
+    expect(
+      tester.getRect(_key('tracker-field')).bottom,
+      lessThanOrEqualTo(tab.bottom + 0.01),
+    );
+  });
+
+  // «подними до 64 и пусть окно само говорит про предел»: 17 pictures got
+  // «Invalid saqlume request payload» from the helper.
+  testWidgets('a comment takes 64 pictures, and says so of the rest', (
+    tester,
+  ) async {
+    // A tab high enough for the fifteen lines: a low one gives them a third
+    // of itself, see «pictures waiting stand a third of a low tab».
+    await tester.binding.setSurfaceSize(const Size(800, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await pumpTab(tester);
+    final shots = [
+      for (var i = 0; i < trackerMostPictures + 2; i++)
+        '${scratch.path}/shot-$i.png',
+    ];
+    for (final shot in shots) {
+      File(shot).writeAsBytesSync(_png);
+    }
+    await tester.runAsync(() async {
+      expect(
+        FileDrop.drop(shots, tester.getCenter(_key('tracker-task-drop'))),
+        isTrue,
+      );
+      for (var i = 0; i < 200; i++) {
+        final there =
+            Directory(pastes).existsSync() &&
+            Directory(pastes).listSync().length >= trackerMostPictures;
+        if (there) break;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pumpAndSettle();
+
+    expect(Directory(pastes).listSync(), hasLength(trackerMostPictures));
+    // The thumbnails stand scrolled down to the last pasted: «при вставке
+    // картинок поле с картинками сейчас не скроллится вниз».
+    final thumbs = tester.state<ScrollableState>(
+      find.descendant(
+        of: _key('tracker-thumbs'),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    expect(thumbs.position.maxScrollExtent, greaterThan(0));
+    expect(thumbs.position.pixels, thumbs.position.maxScrollExtent);
+    expect(_key('tracker-pasted-${trackerMostPictures - 1}'), findsOneWidget);
+    expect(_key('tracker-pasted-$trackerMostPictures'), findsNothing);
+    expect(
+      find.text('A comment holds 64 pictures at most: the rest were not added'),
+      findsOneWidget,
+    );
+
+    // They scroll in two rows and a half, the feed and the field kept:
+    // «желтая полоса внизу». Fifteen lines of the grid: two thumbnails of
+    // five and a half, and the lines between.
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.getSize(_key('tracker-thumbs')).height,
+      closeTo(15 * consoleCell().height, 0.01),
+    );
+    expect(tester.getSize(_key('tracker-feed')).height, greaterThan(100));
+
+    // A picture let go makes room, and the words go.
+    await tester.ensureVisible(_key('tracker-pasted-remove-0'));
+    await tester.pumpAndSettle();
+    await tester.tap(_key('tracker-pasted-remove-0'));
+    await tester.pumpAndSettle();
+    expect(_key('tracker-image-too-many'), findsNothing);
+  });
+
+  // «можем предлагать уменьшить картинку?» (2026-11-20).
+  testWidgets('a picture too large is offered smaller', (tester) async {
+    final words = lookupAppLocalizations(const Locale('en'));
+    await pumpTab(tester);
+    final big = '${scratch.path}/big.jpg';
+    File(big).openSync(mode: FileMode.write)
+      ..truncateSync(trackerLargestImage + 1)
+      ..closeSync();
+    Directory(pastes).createSync(recursive: true);
+    final shrunk = '$pastes/shrunk-1.jpg';
+    File(shrunk).writeAsBytesSync(_png);
+    final asked = <Object?>[];
+    clipboard(tester, shrunk: shrunk, shrinkAsked: asked);
+
+    await tester.runAsync(() async {
+      FileDrop.drop([big], tester.getCenter(_key('tracker-task-drop')));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    });
+    await tester.pumpAndSettle();
+    expect(find.text(words.todoTrackerImageTooLarge), findsOneWidget);
+    expect(_key('tracker-pasted'), findsNothing);
+
+    await tester.tap(_key('tracker-image-shrink'));
+    await tester.pumpAndSettle();
+
+    expect(asked, [
+      {'folder': pastes, 'source': big},
+    ]);
+    expect(_key('tracker-pasted-0'), findsOneWidget);
+    expect(_key('tracker-image-too-large'), findsNothing);
+    // The owner's own file is not touched.
+    expect(File(big).existsSync(), isTrue);
+  });
+
+  testWidgets('a pasted picture that cannot be made smaller says so', (
+    tester,
+  ) async {
+    final words = lookupAppLocalizations(const Locale('en'));
+    await pumpTab(tester);
+    final asked = <Object?>[];
+    clipboard(tester, tooLarge: true, shrinkAsked: asked);
+    await tester.tap(_key('tracker-comment'));
+    await commandV(tester);
+
+    await tester.tap(_key('tracker-image-shrink'));
+    await tester.pumpAndSettle();
+
+    // The clipboard's picture: no file named.
+    expect(asked, [
+      {'folder': pastes},
+    ]);
+    expect(find.text(words.todoTrackerImageShrinkFailed), findsOneWidget);
+    expect(_key('tracker-image-shrink'), findsNothing);
+    expect(_key('tracker-pasted'), findsNothing);
+  });
+
+  testWidgets('a too large image is refused in the field', (tester) async {
+    final words = lookupAppLocalizations(const Locale('en'));
+    await pumpTab(tester);
+    Directory(pastes).createSync();
+    final pasted = '$pastes/paste-1.png';
+    File(pasted).openSync(mode: FileMode.write)
+      ..truncateSync(trackerLargestImage + 1)
+      ..closeSync();
+    clipboard(tester, image: pasted);
+
+    await tester.tap(_key('tracker-comment'));
+    await commandV(tester);
+
+    expect(find.text(words.todoTrackerImageTooLarge), findsOneWidget);
+    expect(_key('tracker-pasted'), findsNothing);
+    expect(File(pasted).existsSync(), isFalse);
+    expect(changes(), isEmpty);
+  });
+
+  // «выведи название папки и сделай сразу возможность редактирования»
+  // (the owner, 2026-11-28).
+  testWidgets('the folder stands under the title, renamed in place', (
+    tester,
+  ) async {
+    await pumpTab(tester);
+    expect(fieldText(tester, 'tracker-task-folder'), 'feed');
+    expect(find.text('13-'), findsOneWidget);
+    // A title of its own that the folder does not follow offers nothing:
+    // the title was not changed here.
+    expect(_key('tracker-rename-offer'), findsNothing);
+
+    // The helper renames it: the task read next is in the new folder.
+    helper.reply('tracker_task', {
+      ...task(),
+      'item': {..._item(), 'folder': '13-novoe-imya'},
+    });
+    await tester.enterText(_key('tracker-task-folder'), 'Новое имя!');
+    await answered(
+      tester,
+      () => tester.testTextInput.receiveAction(TextInputAction.done),
+    );
+    // Made a slug as the helper makes it.
+    expect(changes(), [
+      {'kind': 'rename_folder', 'number': 13, 'slug': 'novoe-imya'},
+    ]);
+    expect(fieldText(tester, 'tracker-task-folder'), 'novoe-imya');
+  });
+
+  // «добавить задачам теги. при нажатии на тег, показывать все задачи по
+  // этому тегу» (task 30 of the tracker, 2026-11-30).
+  testWidgets('the tags stand after the folder, changed in place, a press '
+      'on one narrows To Do to it', (tester) async {
+    final tab = await pumpTab(
+      tester,
+      answer: {
+        ...task(),
+        'item': {
+          ..._item(),
+          'tags': ['ui', 'db'],
+        },
+      },
+    );
+    expect(find.text('#ui'), findsOneWidget);
+    // On the folder's line, after the name: no line of their own.
+    expect(
+      tester.getTopLeft(find.text('#ui')).dy,
+      closeTo(tester.getTopLeft(_key('tracker-task-folder')).dy, 0.01),
+    );
+    expect(
+      tester.getTopLeft(find.text('#ui')).dx,
+      greaterThan(tester.getTopRight(find.text('feed')).dx),
+    );
+
+    await tester.tap(_key('tracker-task-tag-db'));
+    await tester.pumpAndSettle();
+    expect(tab.book.tags(_project), {'db'});
+
+    await tester.tap(_key('tracker-task-tags-edit'));
+    await tester.pumpAndSettle();
+    expect(fieldText(tester, 'tracker-task-tags'), 'ui, db');
+    // Esc lets them go as they were.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(_key('tracker-task-tags'), findsNothing);
+    expect(changes(), isEmpty);
+
+    await tester.tap(_key('tracker-task-tags-edit'));
+    await tester.pumpAndSettle();
+    await tester.enterText(_key('tracker-task-tags'), '#ui, Login,, ui');
+    await answered(
+      tester,
+      () => tester.testTextInput.receiveAction(TextInputAction.done),
+    );
+    // What was typed: the helper alone makes it tags.
+    expect(changes(), [
+      {
+        'kind': 'set_tags',
+        'number': 13,
+        'tags': ['#ui', 'Login', 'ui'],
+      },
+    ]);
+    expect(_key('tracker-task-tags'), findsNothing);
+  });
+
+  // Codex's review of task 30 (2026-11-30).
+  testWidgets('a press on the tag shown shows all again, the tab marking it', (
+    tester,
+  ) async {
+    final tab = await pumpTab(
+      tester,
+      answer: {
+        ...task(),
+        'item': {
+          ..._item(),
+          'tags': ['ui', 'db'],
+        },
+      },
+    );
+    TextDecoration? mark() =>
+        tester.widget<Text>(_key('tracker-task-tag-db')).style?.decoration;
+    expect(mark(), isNot(TextDecoration.underline));
+    await tester.tap(_key('tracker-task-tag-db'));
+    await tester.pumpAndSettle();
+    expect(tab.book.tags(_project), {'db'});
+    expect(mark(), TextDecoration.underline);
+    await tester.tap(_key('tracker-task-tag-db'));
+    await tester.pumpAndSettle();
+    expect(tab.book.tags(_project), isEmpty);
+    expect(mark(), isNot(TextDecoration.underline));
+  });
+
+  testWidgets('Enter on the tags untouched sends nothing, though a new '
+      'revision brought others', (tester) async {
+    await pumpTab(
+      tester,
+      answer: {
+        ...task(),
+        'item': {
+          ..._item(),
+          'tags': ['ui'],
+        },
+      },
+    );
+    await tester.tap(_key('tracker-task-tags-edit'));
+    await tester.pumpAndSettle();
+    expect(fieldText(tester, 'tracker-task-tags'), 'ui');
+
+    helper
+      ..reply('tracker_task', {
+        ...task(),
+        'item': {
+          ..._item(),
+          'tags': ['ui', 'db'],
+        },
+      })
+      ..reply('tracker_list', _list(revision: 5));
+    await tester.runAsync(() async {
+      helper.publish(_snapshot(5));
+      await pumpEventQueue();
+    });
+    await tester.pumpAndSettle();
+    expect(fieldText(tester, 'tracker-task-tags'), 'ui');
+
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(changes(), isEmpty, reason: 'db stays');
+  });
+
+  testWidgets('twenty long tags leave the feed its room', (tester) async {
+    final many = [for (var i = 10; i < 30; i++) '${'a' * 38}$i'];
+    await pumpTab(
+      tester,
+      answer: {
+        ...task(),
+        'item': {..._item(), 'tags': many},
+      },
+    );
+    final cell = consoleCell();
+    expect(
+      tester.getSize(_key('tracker-task-tag-line')).height,
+      lessThanOrEqualTo(2 * cell.height + 0.01),
+    );
+    expect(tester.getSize(_key('tracker-feed')).height, greaterThan(0));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a task with no tags offers to add them', (tester) async {
+    await pumpTab(tester);
+    expect(
+      find.descendant(
+        of: _key('tracker-task-tags-edit'),
+        matching: find.text('add tags'),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a folder name let go without Enter stands back', (tester) async {
+    await pumpTab(tester);
+    await tester.enterText(_key('tracker-task-folder'), 'other');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(fieldText(tester, 'tracker-task-folder'), 'feed');
+
+    await tester.enterText(_key('tracker-task-folder'), 'other');
+    await tester.tap(_key('tracker-comment'));
+    await tester.pumpAndSettle();
+    expect(fieldText(tester, 'tracker-task-folder'), 'feed');
+
+    // Nothing to keep, or the name it has: nothing goes.
+    for (final name in ['  !! ', 'Feed']) {
+      await tester.enterText(_key('tracker-task-folder'), name);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(fieldText(tester, 'tracker-task-folder'), 'feed', reason: name);
+    }
+    expect(changes(), isEmpty);
+  });
+
+  // «при изменении названия задачи предлагай переименовать папку» (the
+  // owner, 2026-11-28).
+  testWidgets('a title changed offers its folder the name, rename renames', (
+    tester,
+  ) async {
+    await pumpTab(tester);
+    await tester.enterText(_key('tracker-task-title'), 'Pictures');
+    await answered(
+      tester,
+      () => tester.testTextInput.receiveAction(TextInputAction.done),
+    );
+    expect(find.text('folder 13-feed → 13-pictures'), findsOneWidget);
+    // Right under the folder it renames, above the line of its mode of
+    // work: «перенеси её сразу под название папки» (the owner's task 125).
+    final offerTop = tester.getTopLeft(_key('tracker-rename-offer')).dy;
+    expect(offerTop, tester.getBottomLeft(find.text('13-')).dy);
+    expect(
+      tester.getTopLeft(_key('tracker-heading-mode')).dy,
+      greaterThan(offerTop),
+    );
+
+    await answered(
+      tester,
+      () => tester.tap(_key('tracker-rename-offer-rename')),
+    );
+    expect(changes(), [
+      {'kind': 'edit', 'number': 13, 'title': 'Pictures'},
+      {'kind': 'rename_folder', 'number': 13, 'slug': 'pictures'},
+    ]);
+    expect(_key('tracker-rename-offer'), findsNothing);
+  });
+
+  testWidgets('keep takes the offer away, a title of the same name offers '
+      'none', (tester) async {
+    await pumpTab(tester);
+    await tester.enterText(_key('tracker-task-title'), 'Pictures');
+    await answered(
+      tester,
+      () => tester.testTextInput.receiveAction(TextInputAction.done),
+    );
+    await tester.tap(_key('tracker-rename-offer-keep'));
+    await tester.pumpAndSettle();
+    expect(_key('tracker-rename-offer'), findsNothing);
+
+    await tester.enterText(_key('tracker-task-title'), 'Feed');
+    await answered(
+      tester,
+      () => tester.testTextInput.receiveAction(TextInputAction.done),
+    );
+    expect(_key('tracker-rename-offer'), findsNothing);
+    expect(changes(), [
+      {'kind': 'edit', 'number': 13, 'title': 'Pictures'},
+      {'kind': 'edit', 'number': 13, 'title': 'Feed'},
+    ]);
+  });
+
+  testWidgets('a refused title goes again on the next Enter', (tester) async {
+    await pumpTab(tester);
+    helper.refuse(
+      'tracker_change',
+      code: 'tracker_write_failed',
+      message: 'Could not write.',
+    );
+    await tester.enterText(_key('tracker-task-title'), 'Pictures');
+    await answered(
+      tester,
+      () => tester.testTextInput.receiveAction(TextInputAction.done),
+    );
+    expect(find.text('Could not write.'), findsOneWidget);
+
+    helper.stopRefusing('tracker_change');
+    // Enter let the field go: it is taken again.
+    await tester.enterText(_key('tracker-task-title'), 'Pictures');
+    await answered(
+      tester,
+      () => tester.testTextInput.receiveAction(TextInputAction.done),
+    );
+
+    expect(changes(), [
+      for (var i = 0; i < 2; i++)
+        {'kind': 'edit', 'number': 13, 'title': 'Pictures'},
+    ]);
+    expect(find.text('Could not write.'), findsNothing);
+  });
+
+  testWidgets('hovering an entry shows its actions under it', (tester) async {
+    await pumpTab(tester);
+    expect(_key('tracker-actions-0'), findsNothing);
+    final mouse = await mouseOf(tester);
+    await mouse.moveTo(lineOf(tester, 0));
+    await tester.pumpAndSettle();
+
+    // In the blank line under the entry, in the column of its words:
+    // «показывать кнопки при наведении в пустой строке под ответом или
+    // промптом» (the owner, 2026-11-28).
+    final words = wordsOf(tester, 0);
+    final actions = tester.getRect(_key('tracker-actions-0'));
+    expect(actions.top, moreOrLessEquals(words.bottom, epsilon: 0.01));
+    expect(actions.left, moreOrLessEquals(words.left, epsilon: 0.01));
+    expect(actions.height, closeTo(pitchOf(tester), 0.01));
+    // Words on the grid, two cells apart.
+    final cell = consoleCell();
+    final reply = tester.getRect(_key('tracker-action-reply-0'));
+    final edit = tester.getRect(_key('tracker-action-edit-0'));
+    final delete = tester.getRect(_key('tracker-action-delete-0'));
+    expect(reply.width, closeTo('reply'.length * cell.width, 0.01));
+    expect(edit.left - reply.right, closeTo(2 * cell.width, 0.01));
+    expect(delete.left - edit.right, closeTo(2 * cell.width, 0.01));
+    expect(find.text('reply'), findsOneWidget);
+    // As the ways to go on: History's colour quieted, lit by a ground
+    // under the pointer, «кнопки под ответами и промптами сделай
+    // идентичными подсказкам, т.е. выделяй при наведении фоном, а не
+    // зеленым», «и сделай их все приглушёнными» (the owner, 2026-11-29).
+    final context = tester.element(find.text('reply'));
+    final brightness = Theme.of(context).brightness;
+    final bright = drawerLineColours(brightness, historyPaint).line;
+    final quiet = timeColour(brightness, bright);
+    Color? ink() => tester.widget<Text>(find.text('reply')).style?.color;
+    Color ground() => tester
+        .widget<ColoredBox>(
+          find
+              .ancestor(
+                of: find.text('reply'),
+                matching: find.byType(ColoredBox),
+              )
+              .first,
+        )
+        .color;
+    expect(ink(), quiet);
+    expect(ground().a, 0, reason: 'no ground away from the pointer');
+    await mouse.moveTo(reply.center);
+    await tester.pump();
+    // «при наведении на кнопку меняй не только фон, но и возвращай яркость
+    // тексту» (the owner, 2026-11-29).
+    expect(ink(), bright, reason: 'bright under the pointer');
+    expect(
+      ground(),
+      consoleTheme(brightness).foreground
+          .withValues(alpha: conversationLitAlpha),
+    );
+
+    // On their line they stay, for the pointer to reach them.
+    await mouse.moveTo(delete.center);
+    await tester.pumpAndSettle();
+    expect(_key('tracker-actions-0'), findsOneWidget);
+
+    // A note takes no reply and no edit, only its deletion.
+    await mouse.moveTo(lineOf(tester, 1));
+    await tester.pumpAndSettle();
+    expect(_key('tracker-actions-0'), findsNothing);
+    expect(_key('tracker-action-reply-1'), findsNothing);
+    expect(_key('tracker-action-edit-1'), findsNothing);
+    expect(_key('tracker-action-delete-1'), findsOneWidget);
+
+    // Off the feed, none.
+    await mouse.moveTo(Offset.zero);
+    await tester.pumpAndSettle();
+    expect(_key('tracker-actions-1'), findsNothing);
+  });
+
+  testWidgets('a drag across entries shows no actions', (tester) async {
+    await pumpTab(tester);
+    final drag = await tester.startGesture(
+      lineOf(tester, 0),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump();
+    await drag.moveTo(lineOf(tester, 3));
+    await tester.pump();
+    final shown = find.byWidgetPredicate(
+      (widget) => switch (widget.key) {
+        ValueKey<String>(:final value) => value.startsWith('tracker-action'),
+        _ => false,
+      },
+    );
+    expect(shown, findsNothing);
+    await drag.up();
+    await tester.pump();
+    // Let go, the entry under the pointer shows its actions again.
+    await drag.moveTo(lineOf(tester, 3) + const Offset(1, 0));
+    await tester.pumpAndSettle();
+    expect(_key('tracker-actions-3'), findsOneWidget);
+    // They stand over the page, not in its text: a selection copies none.
+    expect(feedText(tester), isNot(contains('delete')));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  // «нужен вариант печати номера задачи так, чтобы, встречая его, ты мог
+  // его разворачивать - выводить название и оборачивать ссылкой, как это
+  // делается в Jira» (the owner, 2026-11-28).
+  testWidgets('a ⌘-click on #12 opens its tab', (tester) async {
+    final opened = <int>[];
+    await pumpTab(
+      tester,
+      list: _list(
+        items: [
+          _item(),
+          {..._item(), 'number': 12, 'folder': '12-head', 'title': 'Heading'},
+        ],
+      ),
+      answer: task(
+        entries: [
+          {'at': '2026-11-19 16:10', 'author': 'session x', 'text': 'see #12'},
+        ],
+      ),
+      onOpenTask: opened.add,
+    );
+    expect(feedText(tester), contains('see #12'));
+    expect(feedLink(tester, 12), 'saqlume-task:12');
+
+    final words = wordsOf(tester, 0);
+    final at = Offset(
+      words.left + 5.5 * consoleCell().width,
+      words.top + pitchOf(tester) / 2,
+    );
+    await clickAt(tester, at);
+    expect(opened, isEmpty);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(opened, [12]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  // The owner's task 86: a session names a file `put_file` laid in the
+  // task by the name alone. A bare path of the feed was read from the
+  // project's folder, where the task's file is not, and looked for in the
+  // project, which found another task's file of that name or none.
+  testWidgets("a ⌘-click on a file of the task named alone opens it", (
+    tester,
+  ) async {
+    File('$folder/requirements.md').writeAsStringSync('# Requirements');
+    final opened = <Uri>[];
+    var beeps = 0;
+    await pumpTab(
+      tester,
+      answer: task(
+        entries: [
+          {
+            'at': '2026-11-19 16:10',
+            'author': 'session tracker',
+            'text': 'see `requirements.md`',
+          },
+        ],
+      ),
+      links: ConsoleLinks(
+        opener: _Opener(opened),
+        home: '/nonexistent-home',
+        hostNames: const {},
+        note: (_) {},
+        beep: () => beeps++,
+        find: (_, _) async => const [],
+      ),
+    );
+    expect(feedText(tester), contains('see `requirements.md`'));
+
+    final words = wordsOf(tester, 0);
+    final at = Offset(
+      words.left + 7.5 * consoleCell().width,
+      words.top + pitchOf(tester) / 2,
+    );
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(beeps, 0);
+    expect(opened, [Uri.file('$folder/requirements.md')]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  // The project's folder was asked first, and its own `requirements.md`
+  // opened in the place of the task's (codex's review of task 86, finding
+  // 1).
+  testWidgets("a file of the task named alone opens before the project's", (
+    tester,
+  ) async {
+    File('$folder/requirements.md').writeAsStringSync('# Requirements');
+    final opened = <Uri>[];
+    await pumpTab(
+      tester,
+      answer: task(
+        entries: [
+          {
+            'at': '2026-11-19 16:10',
+            'author': 'session tracker',
+            'text': 'see `requirements.md`',
+          },
+        ],
+      ),
+      links: ConsoleLinks(
+        opener: _Opener(opened),
+        home: '/nonexistent-home',
+        hostNames: const {},
+        note: (_) {},
+        beep: () => fail('beeped'),
+        // The project has a file of the name too.
+        exists: (path) =>
+            path == '$_project/requirements.md' ||
+            FileSystemEntity.typeSync(path) != FileSystemEntityType.notFound,
+        find: (_, _) async => const [],
+      ),
+    );
+
+    final words = wordsOf(tester, 0);
+    final at = Offset(
+      words.left + 7.5 * consoleCell().width,
+      words.top + pitchOf(tester) / 2,
+    );
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(opened, [Uri.file('$folder/requirements.md')]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a click on a picture opens it', (tester) async {
+    File('$folder/img-1.png').writeAsBytesSync(_pngOf(400, 300));
+    final tab = await pumpTab(tester);
+    final picture = tester.getCenter(_key('tracker-image-2-img-1.png'));
+
+    await clickAt(tester, picture);
+    expect(tab.opened, ['$folder/img-1.png']);
+    // Under ⌘ the same.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await clickAt(tester, picture);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    expect(tab.opened, ['$folder/img-1.png', '$folder/img-1.png']);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('delete deletes an entry, once asked', (tester) async {
+    await pumpTab(tester);
+
+    await act(tester, 2, 'delete');
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(changes(), isEmpty);
+
+    await act(tester, 2, 'delete');
+    await tester.runAsync(() async {
+      await tester.tap(_key('tracker-entry-delete-confirm'));
+      await pumpEventQueue();
+    });
+    await tester.pumpAndSettle();
+    expect(changes(), [
+      {
+        'kind': 'delete_entry',
+        'number': 13,
+        'entry': 2,
+        'at': '2026-11-19 16:10',
+        'author': 'session tracker',
+      },
+    ]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  Future<void> send(WidgetTester tester) async {
+    await tester.runAsync(() async {
+      await enter(tester);
+      await pumpEventQueue();
+    });
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('Edit puts the comment in the field, Enter changes it', (
+    tester,
+  ) async {
+    await pumpTab(
+      tester,
+      answer: task(
+        entries: [
+          {
+            'at': '2026-11-19 15:52',
+            'author': 'owner',
+            'text': 'As it is\n\n![](img-1.png)',
+          },
+          {'at': '2026-11-19 16:10', 'author': 'session tracker', 'text': 'Ok'},
+        ],
+      ),
+    );
+    await tester.enterText(_key('tracker-comment'), 'a draft');
+    await tester.pump();
+    final mouse = await mouseOf(tester);
+    await mouse.moveTo(lineOf(tester, 1));
+    await tester.pumpAndSettle();
+    // Only the owner's entries are edited.
+    expect(_key('tracker-action-reply-1'), findsOneWidget);
+    expect(_key('tracker-action-edit-1'), findsNothing);
+    expect(_key('tracker-action-delete-1'), findsOneWidget);
+
+    await act(tester, 0, 'edit');
+    expect(fieldText(tester, 'tracker-comment'), 'As it is');
+    expect(find.text('Editing'), findsOneWidget);
+    expect(_key('tracker-kept-0'), findsOneWidget);
+
+    // Escape lets it go: the draft is back.
+    await tester.tap(_key('tracker-comment'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(fieldText(tester, 'tracker-comment'), 'a draft');
+    expect(_key('tracker-field-bar'), findsNothing);
+    expect(_key('tracker-kept-0'), findsNothing);
+
+    await act(tester, 0, 'edit');
+    await tester.enterText(_key('tracker-comment'), 'As it was');
+    await tester.tap(_key('tracker-kept-remove-0'));
+    await tester.pumpAndSettle();
+    await send(tester);
+    expect(changes(), [
+      {
+        'kind': 'edit_entry',
+        'number': 13,
+        'entry': 0,
+        'at': '2026-11-19 15:52',
+        'author': 'owner',
+        'text': 'As it was',
+        'keep': <String>[],
+      },
+    ]);
+    expect(fieldText(tester, 'tracker-comment'), 'a draft');
+    expect(_key('tracker-field-bar'), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('Reply answers an entry, its quote shown over the words', (
+    tester,
+  ) async {
+    await pumpTab(
+      tester,
+      answer: task(
+        entries: [
+          {
+            'at': '2026-11-19 16:10',
+            'author': 'session tracker',
+            'text': 'Done:\nall of it',
+          },
+          {
+            'at': '2026-11-19 16:20',
+            'author': 'owner',
+            'text':
+                '> 2026-11-19 16:10 · session tracker\n> Done:\n> all of it'
+                '\n\nThanks',
+          },
+        ],
+      ),
+    );
+    expect(feedText(tester), contains('Thanks'));
+    // The quote names its writer by its sign, quiet, as the Conversation
+    // draws what is past: «писать, где трекер, а где агент, где я, не надо»
+    // (the owner, 2026-11-28).
+    final page = pageOf(tester);
+    final quote = entryFrames(tester)[1].spans.first;
+    expect(quote.ink, MdInk.quiet);
+    final quoted = page.text.substring(quote.start, quote.end);
+    expect(quoted, contains('⏺'));
+    expect(quoted, contains('Done:'));
+    expect(quoted, isNot(contains('tracker')));
+
+    await act(tester, 1, 'reply');
+    // The entry answered by its writer's sign, the owner's ❯ in the owner's
+    // colour.
+    expect(find.text('Reply to ❯'), findsOneWidget);
+    final bar = tester.widget<Text>(_key('tracker-field-bar-title'));
+    TextSpan? signed;
+    bar.textSpan!.visitChildren((span) {
+      if (span is TextSpan && span.text == '❯') signed = span;
+      return signed == null;
+    });
+    expect(signed!.style!.color, isNotNull);
+    await tester.enterText(_key('tracker-comment'), 'Me again');
+    await send(tester);
+    expect(changes(), [
+      {
+        'kind': 'comment',
+        'number': 13,
+        'text': 'Me again',
+        'reply': {'entry': 1, 'at': '2026-11-19 16:20', 'author': 'owner'},
+        'delivered': false,
+      },
+    ]);
+    expect(_key('tracker-field-bar'), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('the × of a picture takes it out of the entry, once asked', (
+    tester,
+  ) async {
+    File('$folder/img-1.png').writeAsBytesSync(_pngOf(400, 300));
+    File('$folder/img-2.png').writeAsBytesSync(_pngOf(400, 300));
+    await pumpTab(
+      tester,
+      answer: task(
+        entries: [
+          {
+            'at': '2026-11-19 16:10',
+            'author': 'session tracker',
+            'text': 'Two: ![](img-1.png) ![](img-2.png)',
+          },
+        ],
+      ),
+    );
+    final remove = _key('tracker-image-remove-0-img-2.png');
+    final other = _key('tracker-image-remove-0-img-1.png');
+    expect(remove.hitTestable(), findsNothing);
+    final mouse = await mouseOf(tester);
+    await mouse.moveTo(tester.getCenter(_key('tracker-image-0-img-2.png')));
+    await tester.pumpAndSettle();
+    // «крестик удаления картинки показывай только у той картинки, где
+    // указатель».
+    expect(remove.hitTestable(), findsOneWidget);
+    expect(other.hitTestable(), findsNothing);
+    await tester.tap(remove);
+    await tester.pumpAndSettle();
+    expect(find.text('Delete the picture?'), findsOneWidget);
+    await tester.runAsync(() async {
+      await tester.tap(_key('tracker-entry-delete-confirm'));
+      await pumpEventQueue();
+    });
+    await tester.pumpAndSettle();
+    expect(changes(), [
+      {
+        'kind': 'edit_entry',
+        'number': 13,
+        'entry': 0,
+        'at': '2026-11-19 16:10',
+        'author': 'session tracker',
+        'keep': ['img-1.png'],
+      },
+    ]);
+  });
+
+  testWidgets('a refusal of the helper is said in the tab', (tester) async {
+    await pumpTab(tester);
+    helper.refuse(
+      'tracker_change',
+      code: 'tracker_duplicate',
+      message: 'Two folders carry number 13.',
+    );
+    await tester.enterText(_key('tracker-comment'), 'one');
+    await tester.runAsync(() async {
+      await enter(tester);
+      await pumpEventQueue();
+    });
+    await tester.pumpAndSettle();
+
+    expect(find.text('Two folders carry number 13.'), findsOneWidget);
+    expect(fieldText(tester, 'tracker-comment'), 'one');
+  });
+
+  // «из шапки задачи вынеси текст "Что надо сделать" в ленту задачи в виде
+  // первого авторского комментария с возможностью ответить и изменить.
+  // удалять не надо. полоску с файлами размести под ней» (the owner's task
+  // 115, 2026-12-05).
+  testWidgets("the request is the feed's first entry, the owner's, with the "
+      'files under it', (tester) async {
+    await pumpTab(tester);
+    final page = feedOf(tester).page!;
+    final request = page.request!;
+    final frame = pageOf(tester).frames[request.frame];
+    expect(request.frame, 0);
+    expect(frame.mark, '❯');
+    expect(frame.ground, MdGround.said);
+    expect(feedText(tester), startsWith('Pictures in the feed, please.'));
+
+    // The files' strip under its words, over the first entry's.
+    final files = tester.getRect(_key('tracker-feed-files'));
+    final words = wordsOf(tester, trackerRequestEntry);
+    expect(files.top, greaterThan(words.bottom));
+    expect(files.bottom, lessThanOrEqualTo(wordsOf(tester, 0).top));
+    expect(files.left, words.left);
+    expect(
+      tester.getTopLeft(_key('tracker-file-plan.md')).dy,
+      closeTo(files.top, 0.01),
+    );
+    expect(files.height, page.files!.rows * pitchOf(tester));
+
+    // Answered and changed, never deleted.
+    final mouse = await mouseOf(tester);
+    await mouse.moveTo(lineOf(tester, trackerRequestEntry));
+    await tester.pumpAndSettle();
+    expect(_key('tracker-action-reply--1'), findsOneWidget);
+    expect(_key('tracker-action-edit--1'), findsOneWidget);
+    expect(_key('tracker-action-delete--1'), findsNothing);
+  });
+
+  // Over the files, nothing to do: the request's words were offered under
+  // them (codex review of task 115, finding 7).
+  testWidgets('the files under the request offer no words', (tester) async {
+    await pumpTab(tester);
+    final mouse = await mouseOf(tester);
+    await mouse.moveTo(tester.getCenter(_key('tracker-feed-files')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget.key is ValueKey<String> &&
+            (widget.key! as ValueKey<String>).value.startsWith(
+              'tracker-action',
+            ),
+      ),
+      findsNothing,
+    );
+  });
+
+  // A name wider than the line wraps beside its ×, in lines the line less
+  // the × wide: the strip counts them so, and the file after it stands in
+  // the strip, to be pressed (codex review of task 115, finding 4).
+  testWidgets('a long file name leaves the next file in the strip', (
+    tester,
+  ) async {
+    final long = 'a-${'b' * 40}-${'c' * 40}-${'d' * 40}-${'e' * 40}.md';
+    await pumpTab(tester, answer: task()..['files'] = [long, 'next.md']);
+    final strip = tester.getRect(_key('tracker-feed-files'));
+    final next = tester.getRect(_key('tracker-file-next.md'));
+    expect(next.top, greaterThanOrEqualTo(strip.top));
+    expect(next.bottom, lessThanOrEqualTo(strip.bottom + 0.01));
+    expect(
+      tester.getRect(_key('tracker-files')).bottom,
+      lessThanOrEqualTo(strip.bottom + 0.01),
+    );
+    expect(wordsOf(tester, 0).top, greaterThanOrEqualTo(strip.bottom));
+    expect(_key('tracker-file-next.md').hitTestable(), findsOneWidget);
+  });
+
+  // Taken into the field and left as it was, the request changed elsewhere
+  // meanwhile: Enter sends nothing, not the words it took over the new
+  // ones (codex review of task 115, finding 1).
+  testWidgets('an edit left as it was keeps a request changed elsewhere', (
+    tester,
+  ) async {
+    await pumpTab(tester);
+    await act(tester, trackerRequestEntry, 'edit');
+    helper
+      ..reply('tracker_task', task()..['body'] = 'New request.')
+      ..reply('tracker_list', _list(revision: 5));
+    await answered(tester, () async => helper.publish(_snapshot(5)));
+    expect(feedText(tester), startsWith('New request.'));
+
+    await answered(tester, () => enter(tester));
+    expect(changes(), isEmpty);
+    expect(_key('tracker-field-bar'), findsNothing);
+  });
+
+  // The request changed in the field goes when the tab is let go, as the
+  // heading's field sent it (codex review of task 115, finding 3).
+  testWidgets('a request changed and left goes as the tab is let go', (
+    tester,
+  ) async {
+    await pumpTab(tester);
+    await act(tester, trackerRequestEntry, 'edit');
+    await tester.enterText(_key('tracker-comment'), 'More pictures.');
+    await leaveTab(tester);
+    expect(changes(), [
+      {'kind': 'edit', 'number': 13, 'body': 'More pictures.'},
+    ]);
+  });
+
+  testWidgets('a request taken into the field and left as it was stays', (
+    tester,
+  ) async {
+    await pumpTab(tester);
+    await act(tester, trackerRequestEntry, 'edit');
+    await leaveTab(tester);
+    expect(changes(), isEmpty);
+  });
+
+  testWidgets("a reply to the request quotes it, and the request counts it", (
+    tester,
+  ) async {
+    await pumpTab(tester);
+    await act(tester, trackerRequestEntry, 'reply');
+    expect(find.text('Reply to ❯'), findsOneWidget);
+    await tester.enterText(_key('tracker-comment'), 'Which ones?');
+    await answered(tester, () => enter(tester));
+    expect(changes(), [
+      {
+        'kind': 'comment',
+        'number': 13,
+        'text': '> request\n> Pictures in the feed, please.\n\nWhich ones?',
+        'delivered': false,
+      },
+    ]);
+
+    // As the helper writes it, the reply shows its quote, and the request
+    // its count of replies.
+    helper
+      ..reply(
+        'tracker_task',
+        task(
+          entries: [
+            {
+              'at': '2026-11-19 17:00',
+              'author': 'owner',
+              'text':
+                  '> request\n> Pictures in the feed, please.\n\nWhich ones?',
+            },
+          ],
+        ),
+      )
+      ..reply('tracker_list', _list(revision: 5));
+    await answered(tester, () async => helper.publish(_snapshot(5)));
+    final page = feedOf(tester).page!;
+    expect(page.entries.single.quoted, trackerRequestEntry);
+    expect(page.request!.replies, [0]);
+    final quote = page.entries.single.quote!;
+    expect(page.text.substring(quote.start, quote.end), contains('❯'));
+  });
+
+  // Its quote pressed, a reply takes the feed up to the request (codex
+  // review of task 115, finding 12).
+  testWidgets("a reply's quote of the request takes the feed to it", (
+    tester,
+  ) async {
+    final entries = _entries(30);
+    entries[29] = {
+      ...entries[29],
+      'text': '> request\n> Pictures in the feed, please.\n\nanswer',
+    };
+    await pumpTab(tester, answer: task(entries: entries));
+    final feed = tester.getRect(_key('tracker-feed'));
+    expect(
+      feedOf(tester).wordsOf(trackerRequestEntry)?.bottom ?? feed.top - 1,
+      lessThan(feed.top),
+    );
+
+    await clickAt(tester, lineOf(tester, 29));
+
+    final request = wordsOf(tester, trackerRequestEntry);
+    expect(request.top, greaterThanOrEqualTo(feed.top));
+    expect(request.bottom, lessThanOrEqualTo(feed.bottom));
+  });
+
+  testWidgets('a request with no words says what goes there and takes them', (
+    tester,
+  ) async {
+    final words = lookupAppLocalizations(const Locale('en'));
+    await pumpTab(tester, answer: task()..['body'] = '');
+    final page = feedOf(tester).page!;
+    expect(feedText(tester), startsWith(words.todoTrackerRequestHint));
+    final hint = pageOf(tester).frames[page.request!.frame].spans.single;
+    expect(hint.ink, MdInk.quiet);
+    expect(page.request!.canReply, isFalse);
+
+    await act(tester, trackerRequestEntry, 'edit');
+    expect(fieldText(tester, 'tracker-comment'), isEmpty);
+    // The request takes words alone: a picture pasted waits for nothing.
+    await pastePicture(tester);
+    expect(_key('tracker-pasted'), findsNothing);
+    await tester.enterText(_key('tracker-comment'), 'Do it.');
+    await answered(tester, () => enter(tester));
+    expect(changes(), [
+      {'kind': 'edit', 'number': 13, 'body': 'Do it.'},
+    ]);
+  });
+
+  testWidgets('the title is changed in place, the request in the field', (
+    tester,
+  ) async {
+    final words = lookupAppLocalizations(const Locale('en'));
+    await pumpTab(tester);
+
+    await tester.enterText(_key('tracker-task-title'), 'Pictures');
+    await tester.runAsync(() async {
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await pumpEventQueue();
+    });
+    // The offer to rename the folder comes under the title.
+    await tester.pumpAndSettle();
+    // «из шапки задачи вынеси текст "Что надо сделать" в ленту задачи в виде
+    // первого авторского комментария с возможностью ответить и изменить»
+    // (the owner's task 115, 2026-12-05): its «Edit» puts it into the field.
+    await act(tester, trackerRequestEntry, 'edit');
+    expect(
+      fieldText(tester, 'tracker-comment'),
+      'Pictures in the feed, please.',
+    );
+    expect(find.text(words.todoTrackerEditingRequest), findsOneWidget);
+    await tester.enterText(_key('tracker-comment'), 'More pictures.');
+    await answered(tester, () => enter(tester));
+
+    expect(changes(), [
+      {'kind': 'edit', 'number': 13, 'title': 'Pictures'},
+      {'kind': 'edit', 'number': 13, 'body': 'More pictures.'},
+    ]);
+    expect(fieldText(tester, 'tracker-comment'), isEmpty);
+  });
+
+  // «при редактировании описания в поле "Что нужно сделать" в задаче
+  // добавляется зачем-то перевод строки» (the owner, 2026-11-30): the file
+  // ends the request with a line break, the field does not show it.
+  testWidgets('the request edits without the line break its file ends with', (
+    tester,
+  ) async {
+    await pumpTab(
+      tester,
+      answer: task()..['body'] = '  Pictures in the feed,\r\nplease.\n',
+    );
+    await act(tester, trackerRequestEntry, 'edit');
+    // Leading spaces stay; the file's CRLF reads as the field's lines.
+    expect(
+      fieldText(tester, 'tracker-comment'),
+      '  Pictures in the feed,\nplease.',
+    );
+
+    // Left as it was, Enter sends nothing and lets the edit go.
+    await answered(tester, () => enter(tester));
+    expect(changes(), isEmpty);
+    expect(_key('tracker-field-bar'), findsNothing);
+
+    // Blank lines typed at its end do not go to the file.
+    await act(tester, trackerRequestEntry, 'edit');
+    await tester.enterText(_key('tracker-comment'), 'More pictures.\n\n');
+    await answered(tester, () => enter(tester));
+    expect(changes(), [
+      {'kind': 'edit', 'number': 13, 'body': 'More pictures.'},
+    ]);
+  });
+
+  testWidgets('a broken header or a second folder leaves the fields alone', (
+    tester,
+  ) async {
+    final words = lookupAppLocalizations(const Locale('en'));
+    await pumpTab(tester, answer: task(headerBroken: true, duplicate: true));
+
+    expect(find.text(words.todoTrackerHeaderBroken), findsOneWidget);
+    expect(find.text(words.todoTrackerTwoFolders), findsOneWidget);
+    expect(tester.widget<TextField>(_key('tracker-task-title')).readOnly, true);
+    // Its request is neither answered nor changed.
+    final request = feedOf(tester).page!.request!;
+    expect(request.canReply, isFalse);
+    expect(request.canEdit, isFalse);
+    expect(tester.widget<TextField>(_key('tracker-comment')).enabled, false);
+  });
+
+  testWidgets('a new revision reloads the feed', (tester) async {
+    await pumpTab(tester);
+    expect(taskReads(), 1);
+    expect(feedText(tester), isNot(contains('Fixed')));
+
+    helper
+      ..reply(
+        'tracker_task',
+        task(
+          entries: [
+            {'at': '2026-11-19 17:00', 'author': 'session x', 'text': 'Fixed'},
+          ],
+        ),
+      )
+      ..reply('tracker_list', _list(revision: 5));
+    await tester.runAsync(() async {
+      helper.publish(_snapshot(5));
+      await pumpEventQueue();
+    });
+    await tester.pumpAndSettle();
+
+    expect(taskReads(), 2);
+    expect(feedText(tester), contains('Fixed'));
+  });
+
+  testWidgets('a change of another task does not read the tab\'s again', (
+    tester,
+  ) async {
+    Map<String, Object?> other(String stamp) => {
+      ..._item(stamp: stamp),
+      'number': 14,
+      'folder': '14-other',
+    };
+    await pumpTab(
+      tester,
+      list: _list(
+        items: [
+          _item(stamp: 'a'),
+          other('x'),
+        ],
+      ),
+    );
+    expect(taskReads(), 1);
+
+    // The neighbour edited: a new revision, the tab's own stamp as it was.
+    await listAgain(
+      tester,
+      5,
+      items: [
+        _item(stamp: 'a'),
+        other('y'),
+      ],
+    );
+    await tester.pumpAndSettle();
+    expect(taskReads(), 1, reason: 'a neighbour\'s change read the task');
+
+    // The task itself edited, in an editor too: its stamp is another.
+    helper.reply(
+      'tracker_task',
+      task(
+        entries: [
+          {'at': '2026-11-19 17:00', 'author': 'session x', 'text': 'Fixed'},
+        ],
+      ),
+    );
+    await listAgain(
+      tester,
+      6,
+      items: [
+        _item(stamp: 'b'),
+        other('y'),
+      ],
+    );
+    await tester.pumpAndSettle();
+    expect(taskReads(), 2);
+    expect(feedText(tester), contains('Fixed'));
+  });
+
+  testWidgets('a folder renamed or a twin number reads the task again', (
+    tester,
+  ) async {
+    // Renamed in the Finder the folder keeps its file, and the stamp with
+    // it; a twin folder leaves this one as it was (codex's review of task
+    // 159's backlog, finding 1).
+    await pumpTab(
+      tester,
+      list: _list(items: [_item(stamp: 'a')]),
+    );
+    expect(taskReads(), 1);
+
+    await listAgain(
+      tester,
+      5,
+      items: [
+        {..._item(stamp: 'a'), 'folder': '13-renamed'},
+      ],
+    );
+    await tester.pumpAndSettle();
+    expect(taskReads(), 2, reason: 'a renamed folder was not read again');
+
+    await listAgain(
+      tester,
+      6,
+      items: [
+        {..._item(stamp: 'a', duplicate: true), 'folder': '13-renamed'},
+      ],
+    );
+    await tester.pumpAndSettle();
+    expect(taskReads(), 3, reason: 'a twin number was not read again');
+  });
+
+  testWidgets('a reading refused is read again on the next change', (
+    tester,
+  ) async {
+    await pumpTab(
+      tester,
+      list: _list(items: [_item(stamp: 'a')]),
+    );
+    expect(taskReads(), 1);
+
+    // The task edited, and the helper refuses its reading once (codex's
+    // review of task 159's backlog, finding 3).
+    helper.refuse('tracker_task', code: 'busy', message: 'not now');
+    await listAgain(tester, 5, items: [_item(stamp: 'b')]);
+    await tester.pumpAndSettle();
+    expect(taskReads(), 2);
+
+    helper
+      ..stopRefusing('tracker_task')
+      ..reply(
+        'tracker_task',
+        task(
+          entries: [
+            {'at': '2026-11-19 17:00', 'author': 'session x', 'text': 'Fixed'},
+          ],
+        ),
+      );
+    // A change of another task's: the stamp of this one as it was.
+    await listAgain(
+      tester,
+      6,
+      items: [
+        _item(stamp: 'b'),
+        {..._item(stamp: 'x'), 'number': 14, 'folder': '14-other'},
+      ],
+    );
+    await tester.pumpAndSettle();
+    expect(taskReads(), 3);
+    expect(feedText(tester), contains('Fixed'));
+  });
+
+  testWidgets('a new revision keeps the comment typed and its picture', (
+    tester,
+  ) async {
+    await pumpTab(tester);
+    final pasted = await pastePicture(tester);
+    await tester.enterText(_key('tracker-comment'), 'half a thought');
+
+    helper
+      ..reply(
+        'tracker_task',
+        task(
+          entries: [
+            {'at': '2026-11-19 17:00', 'author': 'session x', 'text': 'Fixed'},
+          ],
+        ),
+      )
+      ..reply('tracker_list', _list(revision: 5));
+    await answered(tester, () async => helper.publish(_snapshot(5)));
+
+    expect(feedText(tester), contains('Fixed'));
+    expect(fieldText(tester, 'tracker-comment'), 'half a thought');
+    expect(_key('tracker-pasted'), findsOneWidget);
+    expect(File(pasted).existsSync(), isTrue);
+  });
+
+  testWidgets('a field in the keys sends its edit when the tab is left', (
+    tester,
+  ) async {
+    await pumpTab(tester);
+    await tester.enterText(_key('tracker-task-title'), 'Pictures');
+    await tester.runAsync(pumpEventQueue);
+    expect(changes(), isEmpty);
+
+    await leaveTab(tester);
+
+    expect(changes(), [
+      {'kind': 'edit', 'number': 13, 'title': 'Pictures'},
+    ]);
+  });
+
+  testWidgets('an edit refused after the tab is left is said by the book', (
+    tester,
+  ) async {
+    final tab = await pumpTab(tester);
+    helper.refuse(
+      'tracker_change',
+      code: 'tracker_write_failed',
+      message: 'Could not write.',
+    );
+    await tester.enterText(_key('tracker-task-title'), 'Pictures');
+
+    await leaveTab(tester);
+
+    expect(changes(), [
+      {'kind': 'edit', 'number': 13, 'title': 'Pictures'},
+    ]);
+    expect(tab.book.problem(_project), 'Could not write.');
+
+    // A change that goes through clears it.
+    helper.stopRefusing('tracker_change');
+    await tester.runAsync(
+      () => tab.book.change(
+        _project,
+        const TrackerEdit(number: 13, title: 'Pictures'),
+      ),
+    );
+    expect(tab.book.problem(_project), isNull);
+  });
+
+  testWidgets('a comment typed and its picture wait while the tab is away', (
+    tester,
+  ) async {
+    final tab = await pumpTab(tester);
+    final pasted = await pastePicture(tester);
+    await tester.enterText(_key('tracker-comment'), 'half a thought');
+
+    await leaveTab(tester);
+    expect(File(pasted).existsSync(), isTrue);
+    expect(changes(), isEmpty);
+
+    await showTab(tester, tab.book);
+    expect(fieldText(tester, 'tracker-comment'), 'half a thought');
+    expect(_key('tracker-pasted'), findsOneWidget);
+
+    await tester.tap(_key('tracker-comment'));
+    await answered(tester, () => enter(tester));
+    expect(changes(), [
+      {
+        'kind': 'comment',
+        'number': 13,
+        'text': 'half a thought',
+        'images': [pasted],
+        'delivered': false,
+      },
+    ]);
+    expect(File(pasted).existsSync(), isFalse);
+
+    // Sent, the comment does not come back with the tab.
+    await leaveTab(tester);
+    await showTab(tester, tab.book);
+    expect(fieldText(tester, 'tracker-comment'), isEmpty);
+    expect(_key('tracker-pasted'), findsNothing);
+  });
+
+  testWidgets('the feed runs down to the newest entry, the field under it', (
+    tester,
+  ) async {
+    await pumpTab(tester);
+    double top(int index) => wordsOf(tester, index).top;
+
+    // The request first, under the heading.
+    expect(
+      top(trackerRequestEntry),
+      greaterThanOrEqualTo(tester.getBottomLeft(_key('tracker-heading')).dy),
+    );
+    expect(wordsOf(tester, trackerRequestEntry).bottom, lessThan(top(0)));
+    expect(top(1), lessThan(top(3)));
+    expect(
+      wordsOf(tester, 3).bottom,
+      lessThan(tester.getTopLeft(_key('tracker-comment')).dy),
+    );
+  });
+
+  // «внизу 5 пустых строк, как в Беседе» (the owner, 2026-11-28).
+  testWidgets("the last entry's actions stand in the first of the five lines "
+      'under the feed', (tester) async {
+    await pumpTab(tester, answer: task(entries: _entries(30)));
+    final mouse = await mouseOf(tester);
+    await mouse.moveTo(lineOf(tester, 29));
+    await tester.pumpAndSettle();
+    final last = wordsOf(tester, 29);
+    final actions = tester.getRect(_key('tracker-actions-29'));
+    expect(actions.top, moreOrLessEquals(last.bottom, epsilon: 0.01));
+    final pitch = pitchOf(tester);
+    final feed = tester.getRect(_key('tracker-feed'));
+    expect(feed.bottom - last.bottom, closeTo(5 * pitch, pitch));
+  });
+
+  testWidgets('a picture stands over its words, the time by its first line', (
+    tester,
+  ) async {
+    await pumpTab(
+      tester,
+      answer: task(
+        entries: [
+          {
+            'at': '2026-11-19 16:10',
+            'author': 'session x',
+            'text': 'Look:\n\n![](img-1.png)\n\nthe frame',
+          },
+        ],
+      ),
+    );
+    expect(feedText(tester), contains('Look:'));
+    expect(feedText(tester), contains('the frame'));
+    final words = wordsOf(tester, 0);
+    final picture = tester.getRect(_key('tracker-image-0-img-1.png'));
+    expect(picture.bottom, lessThanOrEqualTo(words.top + 0.01));
+    // The time takes no line of its own: it stands on the right of the
+    // entry's first, the picture's.
+    final frame = entryFrames(tester).single;
+    expect(frame.aside, isNotNull);
+    expect(
+      picture.top,
+      moreOrLessEquals(words.top - frame.room * pitchOf(tester), epsilon: 0.01),
+    );
+  });
+
+  testWidgets("notes of a session read in the app's words", (tester) async {
+    await pumpTab(
+      tester,
+      locale: const Locale('ru'),
+      answer: task(
+        entries: [
+          // As the helper sends them: the file's entry keeps its line end.
+          for (final text in [
+            'taken by app\n',
+            'ready for review by app\n',
+            'done by app\n',
+            "done by app on the owner's word: #48 принимаю\n",
+            'released by app\n',
+            'added by app\n',
+            'file design.md by app\n',
+          ])
+            {'at': '2026-11-19 15:31', 'author': 'note', 'text': text},
+        ],
+      )..['files'] = ['design.md'],
+    );
+    for (final said in [
+      'сессия app взяла задачу',
+      'сессия app сдала задачу на проверку',
+      'сессия app закрыла задачу',
+      // The page's source: the quote is drawn as it is, its marks escaped.
+      r'сессия app закрыла задачу по словам владельца: «\#48 принимаю»',
+      'сессия app вернула задачу в открытые',
+      'задачу завела сессия app',
+      'сессия app положила файл [design.md](design.md)',
+    ]) {
+      expect(feedText(tester), contains(said), reason: said);
+    }
+    // The plain note of closing reads so too, not only the one quoting.
+    expect(
+      'сессия app закрыла задачу'.allMatches(feedText(tester)),
+      hasLength(2),
+    );
+  });
+
+  testWidgets('a file a session put shows in the feed and in the heading', (
+    tester,
+  ) async {
+    final answer = task(
+      entries: [
+        {
+          'at': '2026-11-19 15:31',
+          'author': 'note',
+          'text': 'file img-1.png by app\n',
+        },
+        {
+          'at': '2026-11-19 15:32',
+          'author': 'note',
+          'text': 'file plan.md by app\n',
+        },
+      ],
+    )..['files'] = ['img-1.png', 'plan.md', 'notes.txt'];
+    File('$folder/notes.txt').writeAsStringSync('notes');
+    await pumpTab(tester, answer: answer);
+
+    // The picture under the note's words.
+    expect(_key('tracker-image-0-img-1.png'), findsOneWidget);
+    // Another file a link in the note's words.
+    expect(
+      feedText(tester),
+      contains('session app put the file [plan.md](plan.md)'),
+    );
+    // The heading lists every file still, those the feed shows among them:
+    // «пропал весь список в шапке. список надо вернуть» (the owner,
+    // 2026-11-30).
+    expect(_key('tracker-file-notes.txt'), findsOneWidget);
+    expect(_key('tracker-file-plan.md'), findsOneWidget);
+    expect(_key('tracker-file-img-1.png'), findsOneWidget);
+  });
+
+  group('a file of the folder is deleted', () {
+    Map<String, Object?> put() => task(
+      entries: [
+        {
+          'at': '2026-11-19 15:31',
+          'author': 'note',
+          'text': 'file img-1.png by app\n',
+        },
+        {
+          'at': '2026-11-19 15:32',
+          'author': 'note',
+          'text': 'file plan.md by app\n',
+        },
+      ],
+    )..['files'] = ['img-1.png', 'notes.txt', 'plan.md'];
+
+    Future<void> confirm(WidgetTester tester) async {
+      await tester.runAsync(() async {
+        await tester.tap(_key('tracker-entry-delete-confirm'));
+        await pumpEventQueue();
+      });
+      await tester.pumpAndSettle();
+    }
+
+    Map<String, Object?> deleted(String name) => {
+      'kind': 'delete_file',
+      'number': 13,
+      'name': name,
+    };
+
+    // «а как удалить файл из задачи?» (the owner, 2026-11-30): a file
+    // the owner put there by hand too.
+    testWidgets('by its × in the heading, once asked', (tester) async {
+      File('$folder/notes.txt').writeAsStringSync('notes');
+      await pumpTab(tester, answer: put());
+
+      await tester.tap(_key('tracker-file-delete-notes.txt'));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete notes.txt?'), findsOneWidget);
+      // Cancel is the default and sends nothing.
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(changes(), isEmpty);
+
+      await tester.tap(_key('tracker-file-delete-notes.txt'));
+      await tester.pumpAndSettle();
+      await confirm(tester);
+      expect(changes(), [deleted('notes.txt')]);
+    });
+
+    testWidgets('by Delete on the note that a session put it', (tester) async {
+      await pumpTab(tester, answer: put());
+
+      await act(tester, 1, 'delete');
+      expect(find.text('Delete plan.md?'), findsOneWidget);
+      await confirm(tester);
+      expect(changes(), [deleted('plan.md')]);
+    });
+
+    testWidgets('by the × on the picture a session put', (tester) async {
+      await pumpTab(tester, answer: put());
+
+      final mouse = await mouseOf(tester);
+      await mouse.moveTo(tester.getCenter(_key('tracker-image-0-img-1.png')));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('tracker-image-remove-0-img-1.png'));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete img-1.png?'), findsOneWidget);
+      await confirm(tester);
+      expect(changes(), [deleted('img-1.png')]);
+    });
+
+    testWidgets('a note of a file gone deletes only itself', (tester) async {
+      await pumpTab(tester, answer: put()..['files'] = ['img-1.png']);
+
+      expect(
+        feedText(tester),
+        contains('session app put the file plan.md (deleted)'),
+      );
+      expect(_key('tracker-file-plan.md'), findsNothing);
+      await act(tester, 1, 'delete');
+      expect(find.text('Delete the comment?'), findsOneWidget);
+      await confirm(tester);
+      expect(changes().single['kind'], 'delete_entry');
+    });
+
+    // Codex review 2026-11-30, finding 16: Cancel is the default, so
+    // Return sends nothing.
+    testWidgets('Return in the dialog deletes nothing', (tester) async {
+      await pumpTab(tester, answer: put());
+
+      await tester.tap(_key('tracker-file-delete-plan.md'));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete plan.md?'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.text('Delete plan.md?'), findsNothing);
+      expect(changes(), isEmpty);
+    });
+
+    // Codex review 2026-11-30, finding 8.
+    testWidgets('a long name keeps its × in the window', (tester) async {
+      final long = '${'a' * 145}.txt';
+      await pumpTab(tester, answer: put()..['files'] = [long]);
+
+      final width =
+          tester.view.physicalSize.width / tester.view.devicePixelRatio;
+      expect(
+        tester.getCenter(_key('tracker-file-delete-$long')).dx,
+        lessThan(width),
+      );
+    });
+
+    // Codex review 2026-11-30, finding 11: the helper refuses a picture
+    // the request links, so the heading offers no × for it.
+    testWidgets('a picture of the request has no ×', (tester) async {
+      await pumpTab(
+        tester,
+        answer: put()
+          ..['body'] = 'See ![](img-1.png)'
+          ..['entries'] = <Map<String, Object?>>[],
+      );
+
+      expect(_key('tracker-file-img-1.png'), findsOneWidget);
+      expect(_key('tracker-file-delete-img-1.png'), findsNothing);
+      expect(_key('tracker-file-delete-plan.md'), findsOneWidget);
+    });
+
+    // Codex review 2026-11-30, finding 13: a name the helper's decoder
+    // refuses gets no ×, which could only fail.
+    testWidgets('a name the helper cannot take has no ×', (tester) async {
+      await pumpTab(tester, answer: put()..['files'] = ['two\nlines.txt']);
+
+      expect(_key('tracker-file-two\nlines.txt'), findsOneWidget);
+      expect(_key('tracker-file-delete-two\nlines.txt'), findsNothing);
+    });
+
+    // Codex review 2026-11-30, finding 11: a picture only a reply's quote
+    // links is drawn nowhere, so the heading lists it.
+    testWidgets('a picture only a quote links stays in the heading', (
+      tester,
+    ) async {
+      await pumpTab(
+        tester,
+        answer: put()
+          ..['entries'] = [
+            {
+              'at': '2026-11-30 12:00',
+              'author': 'owner',
+              'text': '> 2026-11-30 11:00 · owner\n> ![](map.png)\n\nNot it.\n',
+            },
+          ]
+          ..['files'] = ['map.png'],
+      );
+
+      expect(_key('tracker-file-map.png'), findsOneWidget);
+      expect(_key('tracker-file-delete-map.png'), findsOneWidget);
+    });
+
+    // Codex review 2026-11-30, finding 12: the helper refuses to change a
+    // duplicate's feed, so its picture has no ×.
+    testWidgets("a duplicate's picture has no ×", (tester) async {
+      await pumpTab(tester, answer: task(duplicate: true));
+
+      final mouse = await mouseOf(tester);
+      await mouse.moveTo(tester.getCenter(_key('tracker-image-2-img-1.png')));
+      await tester.pumpAndSettle();
+      expect(_key('tracker-image-remove-2-img-1.png'), findsNothing);
+    });
+
+    // «в комментарии вижу только текст картинки ... но крестик у неё как
+    // у картинки. и очень плохо расположен» (the owner, 2026-12-01, task
+    // 43): a picture whose size does not read is its name, and its × stands
+    // after the name, not over it.
+    testWidgets("an unread picture's × stands after its name", (tester) async {
+      File('$folder/bad.png').writeAsStringSync('not a picture');
+      await pumpTab(
+        tester,
+        answer: put()
+          ..['entries'] = [
+            {
+              'at': '2026-11-19 15:31',
+              'author': 'owner',
+              'text': 'See ![](bad.png)\n',
+            },
+          ]
+          ..['files'] = ['bad.png'],
+      );
+
+      final remove = _key('tracker-image-remove-0-bad.png');
+      expect(remove, findsOneWidget);
+      // The entry's, not the files' under the request.
+      final name = find.descendant(
+        of: find.ancestor(of: remove, matching: find.byType(Row)).first,
+        matching: find.text('bad.png'),
+      );
+      expect(
+        tester.getTopLeft(remove).dx,
+        greaterThanOrEqualTo(tester.getTopRight(name).dx),
+      );
+    });
+
+    // Codex review 2026-11-30, finding 9: a note that is not a session's
+    // put of this file deletes no file by its picture's ×.
+    testWidgets("another note's picture deletes no file", (tester) async {
+      File('$folder/map.png').writeAsBytesSync(_png);
+      await pumpTab(
+        tester,
+        answer: put()
+          ..['entries'] = [
+            {
+              'at': '2026-11-19 15:31',
+              'author': 'note',
+              'text': 'Diagram ![Map](map.png)\n',
+            },
+          ]
+          ..['files'] = ['map.png'],
+      );
+
+      final mouse = await mouseOf(tester);
+      await mouse.moveTo(tester.getCenter(_key('tracker-image-0-map.png')));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('tracker-image-remove-0-map.png'));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete map.png?'), findsNothing);
+      expect(changes(), isEmpty);
+    });
+  });
+
+  testWidgets("notes of a lead and of the owner read in the app's words", (
+    tester,
+  ) async {
+    await pumpTab(
+      tester,
+      locale: const Locale('ru'),
+      answer: task(
+        isEpic: true,
+        entries: [
+          for (final text in [
+            'led by app\n',
+            'released by app\n',
+            'released by owner\n',
+            'session removed by owner\n',
+            'mode auto by owner\n',
+            'mode interactive by owner\n',
+          ])
+            {'at': '2026-11-19 15:31', 'author': 'note', 'text': text},
+        ],
+      ),
+    );
+    for (final said in [
+      'сессия app ведёт эпик',
+      'сессия app отпустила эпик',
+      'владелец отпустил сессию',
+      // Task 193: the owner deleted the session that held it.
+      'владелец удалил сессию, эпик отпущен',
+      'владелец переключил режим: самостоятельно',
+      'владелец переключил режим: со мной',
+    ]) {
+      expect(feedText(tester), contains(said), reason: said);
+    }
+  });
+
+  testWidgets('the owner releasing a task of an epic reads as theirs', (
+    tester,
+  ) async {
+    await pumpTab(
+      tester,
+      answer: task(
+        entries: [
+          {
+            'at': '2026-11-19 15:31',
+            'author': 'note',
+            'text': 'released by owner\n',
+          },
+          {
+            'at': '2026-11-19 15:32',
+            'author': 'note',
+            'text': 'released by app\n',
+          },
+        ],
+      ),
+    );
+    expect(feedText(tester), contains('the owner released the session'));
+    expect(feedText(tester), contains('session app put the task back'));
+  });
+
+  testWidgets('a note is known by its whole text, line end aside', (
+    tester,
+  ) async {
+    await pumpTab(
+      tester,
+      locale: const Locale('ru'),
+      answer: task(
+        entries: [
+          for (final text in [
+            'created\n',
+            'taken by my app\n',
+            'xx taken by app\n',
+            'something else\n',
+          ])
+            {'at': '2026-11-19 15:31', 'author': 'note', 'text': text},
+        ],
+      ),
+    );
+    for (final said in [
+      'задача заведена',
+      'сессия my app взяла задачу',
+      'xx taken by app',
+      'something else',
+    ]) {
+      expect(feedText(tester), contains(said), reason: said);
+    }
+  });
+
+  // The times as the Conversation writes them: «вчера писать как "вчера"»
+  // (the owner, 2026-11-28).
+  testWidgets('an entry says its time as the Conversation does', (
+    tester,
+  ) async {
+    await withClock(Clock.fixed(DateTime(2026, 11, 20, 2, 30)), () async {
+      await pumpTab(
+        tester,
+        answer: task(
+          entries: [
+            {'at': '2026-11-18 10:05', 'author': 'owner', 'text': 'Early'},
+            {'at': '2026-11-19 23:58', 'author': 'owner', 'text': 'Late'},
+            {'at': '2026-11-20 00:04', 'author': 'session x', 'text': 'On it'},
+            {'at': 'some day', 'author': 'session x', 'text': 'Odd'},
+          ],
+        ),
+      );
+      final frames = entryFrames(tester);
+      for (final (index, said) in [
+        (0, 'Nov 18 10:05'),
+        (1, 'yest. 23:58'),
+        (2, '00:04'),
+        // A time that does not read is said as it is.
+        (3, 'some day'),
+      ]) {
+        // By the entry's first line, a cell left for the tick after it.
+        expect(frames[index].aside, '$said ');
+      }
+    });
+  });
+
+  testWidgets('the owner\'s entries a session read carry a tick', (
+    tester,
+  ) async {
+    await pumpTab(
+      tester,
+      answer: task(
+        entries: [
+          {'at': '2026-11-19 15:52', 'author': 'owner', 'text': 'Read one'},
+          {'at': '2026-11-19 16:10', 'author': 'session x', 'text': 'Done'},
+          {'at': '2026-11-19 16:40', 'author': 'owner', 'text': 'Unread one'},
+        ],
+      )..['read'] = 2,
+    );
+
+    expect(_key('tracker-read-0'), findsOneWidget);
+    // A session's own entry has none: it is not the owner's.
+    expect(_key('tracker-read-1'), findsNothing);
+    expect(_key('tracker-read-2'), findsNothing);
+    // The tick stands in the cell after the time, the last of the entry's
+    // first line.
+    final cell = consoleCell();
+    final feed = tester.getRect(_key('tracker-feed'));
+    final columns = (feed.width / cell.width).floor();
+    final tick = tester.getRect(_key('tracker-read-0'));
+    expect(
+      tick.center.dx,
+      closeTo(feed.left + (columns - 0.5) * cell.width, 0.5),
+    );
+    expect(
+      tick.center.dy,
+      closeTo(wordsOf(tester, 0).top + pitchOf(tester) / 2, 0.5),
+    );
+  });
+
+  // «агент должен узнавать о том, что сообщение было отредактировано» (the
+  // owner's word of 2026-11-20): an entry edited after a session read it
+  // waits for the session again.
+  testWidgets('an entry edited after a session read it loses its tick', (
+    tester,
+  ) async {
+    await pumpTab(
+      tester,
+      answer: task(
+        entries: [
+          {'at': '2026-11-19 15:52', 'author': 'owner', 'text': 'Read one'},
+          {
+            'at': '2026-11-19 15:58',
+            'author': 'owner',
+            'text': 'Edited one',
+            'edited': true,
+          },
+        ],
+      )..['read'] = 2,
+    );
+
+    expect(_key('tracker-read-0'), findsOneWidget);
+    expect(_key('tracker-read-1'), findsNothing);
+  });
+
+  testWidgets('a tab shown first stands at the newest entry', (tester) async {
+    await pumpTab(tester, answer: task(entries: _entries(30)));
+    final feed = tester.state<ScrollableState>(
+      find.descendant(
+        of: _key('tracker-feed'),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    expect(feed.position.minScrollExtent, lessThan(feed.position.pixels));
+    expect(feed.position.pixels, feed.position.maxScrollExtent);
+  });
+
+  // «добавь кнопку быстрого перехода вниз, примерно как в истории»
+  // (2026-11-20).
+  // «сейчас я заполнил чат одними и теми же картинками и стало очень
+  // медленно» (2026-11-20): 325 screenshots of 2426 by 1734, each decoded
+  // whole for a tile of a hundred points.
+  testWidgets('a picture is decoded at the size it stands at', (tester) async {
+    // High enough for both entries over the comment field's three lines.
+    await tester.binding.setSurfaceSize(const Size(800, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    File('$folder/img-1.png').writeAsBytesSync(_pngOf(2426, 1734));
+    File('$folder/img-2.png').writeAsBytesSync(_pngOf(2426, 1734));
+    File('$folder/img-3.png').writeAsBytesSync(_pngOf(2426, 1734));
+    await pumpTab(
+      tester,
+      answer: task(
+        entries: [
+          {
+            'at': '2026-11-19 15:52',
+            'author': 'owner',
+            'text': '![](img-1.png) ![](img-2.png)',
+          },
+          {
+            'at': '2026-11-19 15:53',
+            'author': 'owner',
+            'text': '![](img-3.png)',
+          },
+        ],
+      ),
+    );
+    final ratio = tester.view.devicePixelRatio;
+    // Tiles: pixels enough to fill the tile, far fewer than the file's.
+    for (final name in ['img-1.png', 'img-2.png']) {
+      final tile = tester.widget<Image>(_key('tracker-image-0-$name'));
+      final resized = tile.image as ResizeImage;
+      expect(resized.width! / ratio, greaterThanOrEqualTo(tile.width! - 0.5));
+      expect(resized.height! / ratio, greaterThanOrEqualTo(tile.height! - 0.5));
+      expect(resized.width, lessThan(2426));
+    }
+    // One alone: pixels enough for the cells it stands in, 600 points
+    // across at most, far fewer than the file's.
+    final alone = tester.widget<Image>(_key('tracker-image-1-img-3.png'));
+    final resized = alone.image as ResizeImage;
+    expect(resized.width, lessThan(2426));
+    // Its size given before it is decoded: the feed does not grow after
+    // it opened (2026-11-20).
+    expect(alone.width, lessThanOrEqualTo(600));
+    expect(alone.height, isNotNull);
+    _wholeCells(Size(alone.width!, alone.height!), consoleCell());
+    expect(resized.width! / ratio, greaterThanOrEqualTo(alone.width! - 0.5));
+    expect(resized.height! / ratio, greaterThanOrEqualTo(alone.height! - 0.5));
+    expect(
+      tester.getSize(_key('tracker-image-1-img-3.png')),
+      Size(alone.width!, alone.height!),
+    );
+  });
+
+  // «всё равно есть лаги» (2026-11-20): the window builds anew on each
+  // snapshot of the helper, every few seconds, and the tab built its whole
+  // feed again with it, two frames of 75 ms each time.
+  testWidgets('the window built anew builds no entry of the feed again', (
+    tester,
+  ) async {
+    final tab = await pumpTab(tester, answer: task(entries: _entries(30)));
+    final before = pageOf(tester).frames;
+
+    await showTab(tester, tab.book);
+
+    // The page is made once: the same text is laid out no more.
+    expect(identical(pageOf(tester).frames, before), isTrue);
+  });
+
+  testWidgets('a feed scrolled up has a button down to the newest entry', (
+    tester,
+  ) async {
+    await pumpTab(tester, answer: task(entries: _entries(30)));
+    final feed = tester.state<ScrollableState>(
+      find.descendant(
+        of: _key('tracker-feed'),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    // At the bottom there is nowhere down to go.
+    expect(_key('tracker-to-end'), findsNothing);
+
+    await tester.drag(_key('tracker-feed'), const Offset(0, 600));
+    await tester.pumpAndSettle();
+    expect(feed.position.pixels, lessThan(feed.position.maxScrollExtent));
+    expect(_key('tracker-to-end'), findsOneWidget);
+    expect(find.text('Jump to bottom'), findsOneWidget);
+
+    await tester.tap(_key('tracker-to-end'));
+    await tester.pumpAndSettle();
+    expect(feed.position.pixels, feed.position.maxScrollExtent);
+    expect(_key('tracker-to-end'), findsNothing);
+  });
+
+  // «при открытии страницы всегда есть дёргание» (2026-11-20): the first
+  // frame stood at the top and the next jumped to the bottom.
+  testWidgets('the first frame of a tab stands at its newest entry', (
+    tester,
+  ) async {
+    helper.reply('tracker_list', _list());
+    helper.reply('tracker_task', task(entries: _entries(30)));
+    final controller = AppController(
+      client: HelperClient(
+        transport: helper,
+        delay: helper.waitBeforeReconnect,
+      ),
+      clock: () => DateTime.parse(fixedCapturedAt),
+      ticker: noTicker,
+    );
+    addTearDown(controller.dispose);
+    final book = TrackerBook(controller);
+    addTearDown(book.dispose);
+    await tester.runAsync(() async {
+      await controller.start();
+      await book.watch(_project);
+      await pumpEventQueue();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: localizationDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Material(
+          child: TrackerTaskView(
+            project: _project,
+            number: 13,
+            book: book,
+            links: _links,
+            pasteFolder: pastes,
+          ),
+        ),
+      ),
+    );
+    // Where the feed stood as each frame was drawn: after layout and paint,
+    // before the callbacks that come after a frame, a jump among them.
+    ({double pixels, double extent, double least})? drawn;
+    var watching = true;
+    addTearDown(() => watching = false);
+    tester.binding.addPersistentFrameCallback((_) {
+      if (!watching || drawn != null) return;
+      final feed = find.descendant(
+        of: find.byKey(const ValueKey('tracker-feed')),
+        matching: find.byType(Scrollable),
+      );
+      if (feed.evaluate().isEmpty) return;
+      final position = tester.state<ScrollableState>(feed).position;
+      if (!position.hasContentDimensions) return;
+      drawn = (
+        pixels: position.pixels,
+        extent: position.maxScrollExtent,
+        least: position.minScrollExtent,
+      );
+    });
+    for (var frame = 0; frame < 50 && drawn == null; frame++) {
+      await tester.pump();
+    }
+    expect(drawn, isNotNull);
+    expect(drawn!.least, lessThan(drawn!.pixels));
+    expect(drawn!.pixels, drawn!.extent);
+  });
+
+  testWidgets('the wheel over a picture scrolls the feed', (tester) async {
+    File('$folder/img-1.png').writeAsBytesSync(_pngOf(400, 300));
+    final entries = _entries(30);
+    entries[28] = {...entries[28], 'text': 'Look: ![](img-1.png)'};
+    await pumpTab(tester, answer: task(entries: entries));
+    final feed = tester.state<ScrollableState>(
+      find.descendant(
+        of: _key('tracker-feed'),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    final end = feed.position.pixels;
+    final picture = tester.getCenter(_key('tracker-image-28-img-1.png'));
+    final mouse = await mouseOf(tester);
+    await mouse.moveTo(picture);
+    await tester.pump();
+    await tester.sendEventToBinding(
+      PointerScrollEvent(
+        position: picture,
+        kind: PointerDeviceKind.mouse,
+        scrollDelta: const Offset(0, -200),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(feed.position.pixels, lessThan(end - 100));
+  });
+
+  testWidgets('a feed scrolled up stays while the pointer crosses entries', (
+    tester,
+  ) async {
+    // Pictures in every entry, as tiles: a picture's × comes with the
+    // pointer.
+    File('$folder/img-1.png').writeAsBytesSync(_pngOf(400, 300));
+    File('$folder/img-2.png').writeAsBytesSync(_pngOf(400, 300));
+    await pumpTab(
+      tester,
+      answer: task(
+        entries: [
+          for (final entry in _entries(30))
+            {
+              ...entry,
+              'text': '${entry['text']} ![](img-1.png) ![](img-2.png)',
+            },
+        ],
+      ),
+    );
+    final feed = tester.state<ScrollableState>(
+      find.descendant(
+        of: _key('tracker-feed'),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    final mouse = await mouseOf(tester);
+    // On the picture nearest to the middle of the feed.
+    final middle = tester.getCenter(_key('tracker-feed'));
+    final pictures = find.byWidgetPredicate(
+      (widget) => switch (widget.key) {
+        ValueKey<String>(:final value) =>
+          value.startsWith('tracker-image-') &&
+              !value.startsWith('tracker-image-remove'),
+        _ => false,
+      },
+    );
+    final center = [
+      for (final picture in pictures.evaluate())
+        tester.getCenter(find.byWidget(picture.widget)),
+    ].reduce((a, b) => (a - middle).distance <= (b - middle).distance ? a : b);
+    await mouse.moveTo(center);
+    await tester.pump();
+    final crosses = find.byWidgetPredicate(
+      (widget) =>
+          widget.key is ValueKey<String> &&
+          (widget.key! as ValueKey<String>).value.startsWith(
+            'tracker-image-remove',
+          ),
+    );
+    // One picture is under the pointer: its × is shown.
+    expect(
+      [
+        for (var at = 0; at < crosses.evaluate().length; at++)
+          tester.widget<Visibility>(_visibilityOf(crosses.at(at))).visible,
+      ].where((shown) => shown),
+      hasLength(1),
+    );
+    // The pointer on a picture builds only its ×, not the feed: a feed
+    // built again for each entry crossed made the scroll jerk.
+    var built = 0;
+    debugOnRebuildDirtyWidget = (element, builtOnce) {
+      if (element.widget.key == const ValueKey('tracker-feed')) built++;
+    };
+    // A trackpad's pan: the scroll ends only when the fingers lift.
+    final pad = await tester.createGesture(kind: PointerDeviceKind.trackpad);
+    await pad.panZoomStart(center);
+    for (var step = 0; step < 10; step++) {
+      await pad.panZoomUpdate(center, pan: Offset(0, 40.0 * (step + 1)));
+      await tester.pump();
+      // The entries slide under the pointer: another is hovered.
+      await mouse.moveTo(center + Offset(0, step.isEven ? 1 : -1));
+      await tester.pump();
+    }
+    expect(feed.position.pixels, lessThan(feed.position.maxScrollExtent - 300));
+    debugOnRebuildDirtyWidget = null;
+    expect(built, 0);
+    await pad.panZoomEnd();
+    await tester.pumpAndSettle();
+    expect(feed.position.pixels, lessThan(feed.position.maxScrollExtent - 300));
+  });
+
+  // «давай ленивую ленту» (2026-11-20): a feed builds the entries near the
+  // tab alone, and a quote takes it to an entry it has not built.
+  testWidgets('a quote takes the feed to its entry, out of sight or not', (
+    tester,
+  ) async {
+    final entries = _entries(30);
+    entries[29] = {
+      ...entries[29],
+      'text': '> 2026-11-19 15:10 · owner\n> entry 0\n\nanswer',
+    };
+    await pumpTab(tester, answer: task(entries: entries));
+    final feed = tester.getRect(_key('tracker-feed'));
+    // At the bottom the first entry is far above.
+    expect(
+      feedOf(tester).wordsOf(0)?.bottom ?? feed.top - 1,
+      lessThan(feed.top),
+    );
+
+    await clickAt(tester, lineOf(tester, 29));
+
+    final first = wordsOf(tester, 0);
+    expect(first.top, greaterThanOrEqualTo(feed.top));
+    expect(first.bottom, lessThanOrEqualTo(feed.bottom));
+    expect(_key('tracker-to-end'), findsOneWidget);
+
+    // And down again: the newest entry in sight, the button gone.
+    await tester.tap(_key('tracker-to-end'));
+    await tester.pumpAndSettle();
+    expect(wordsOf(tester, 29).bottom, lessThanOrEqualTo(feed.bottom));
+    expect(_key('tracker-to-end'), findsNothing);
+  });
+
+  // «у комментариев, на которые есть ответы, делай пометку с кол-вом
+  // ответов. по правой кнопке возможность перейти к ним» (the owner's word
+  // of 2026-11-20 in TODO.md).
+  Map<String, String> replyTo(int index, int to, {String words = 'answer'}) => {
+    'at': '2026-11-19 15:${(10 + index).toString().padLeft(2, '0')}',
+    'author': 'owner',
+    'text':
+        '> 2026-11-19 15:${(10 + to).toString().padLeft(2, '0')} · owner\n'
+        '> entry $to\n\n$words',
+  };
+
+  testWidgets('an entry answered says how many replies it has', (tester) async {
+    final entries = _entries(5);
+    entries[2] = replyTo(2, 0);
+    entries[3] = replyTo(3, 0);
+    entries[4] = replyTo(4, 1);
+    await pumpTab(tester, answer: task(entries: entries));
+
+    expect(feedText(tester), contains('2 replies'));
+    expect(feedText(tester), contains('1 reply'));
+    final page = feedOf(tester).page!;
+    expect(page.entries[0].repliesMark, isNotNull);
+    expect(page.entries[1].repliesMark, isNotNull);
+    for (final index in [2, 3, 4]) {
+      expect(page.entries[index].repliesMark, isNull);
+    }
+  });
+
+  testWidgets('the Russian feed counts replies in Russian', (tester) async {
+    // Longer than the tab: it opens at the bottom, the button up shown.
+    final entries = _entries(30);
+    for (final index in [3, 4, 5, 6, 7]) {
+      entries[index] = replyTo(index, 0);
+    }
+    entries[2] = replyTo(2, 1);
+    await pumpTab(
+      tester,
+      locale: const Locale('ru'),
+      answer: task(entries: entries),
+    );
+    expect(_key('tracker-to-top'), findsOneWidget);
+    expect(feedText(tester), contains('5 ответов'));
+    expect(feedText(tester), contains('1 ответ'));
+  });
+
+  testWidgets("the count of replies unfolds them, a reply's line goes to it", (
+    tester,
+  ) async {
+    final entries = _entries(30);
+    entries[28] = replyTo(28, 0, words: 'first');
+    entries[29] = replyTo(29, 0, words: 'second');
+    await pumpTab(tester, answer: task(entries: entries));
+    await tester.tap(_key('tracker-to-top'));
+    await tester.pumpAndSettle();
+    List<int> listed() => [
+      for (final line in feedOf(tester).page!.entries[0].replyLines) line.reply,
+    ];
+
+    // The count is the last line of the entry, folded.
+    await clickAt(tester, lineOf(tester, 0, -1));
+    expect(listed(), [28, 29]);
+    expect(feedText(tester), contains('↳'));
+    // Pressed again, it folds them.
+    await clickAt(tester, lineOf(tester, 0, -3));
+    expect(listed(), isEmpty);
+
+    await clickAt(tester, lineOf(tester, 0, -1));
+    await clickAt(tester, lineOf(tester, 0, -1));
+    final feed = tester.getRect(_key('tracker-feed'));
+    final reply = wordsOf(tester, 29);
+    expect(reply.top, greaterThanOrEqualTo(feed.top));
+    expect(reply.bottom, lessThanOrEqualTo(feed.bottom));
+  });
+
+  testWidgets('replies unfolded stay with their entry when one above goes', (
+    tester,
+  ) async {
+    final entries = _entries(4);
+    entries[2] = replyTo(2, 1, words: 'first');
+    entries[3] = replyTo(3, 0, words: 'second');
+    await pumpTab(tester, answer: task(entries: entries));
+    await clickAt(tester, lineOf(tester, 1, -1));
+    expect(feedOf(tester).page!.entries[1].replyLines, hasLength(1));
+
+    // Entry 0 deleted: entry 1 is the first now, its replies still listed,
+    // and the one that was second does not unfold in its place.
+    helper
+      ..reply('tracker_task', task(entries: entries.sublist(1)))
+      ..reply('tracker_list', _list(revision: 5));
+    await answered(tester, () async => helper.publish(_snapshot(5)));
+
+    final page = feedOf(tester).page!;
+    expect(page.entries[0].replyLines, hasLength(1));
+    expect(page.entries[1].replyLines, isEmpty);
+  });
+
+  testWidgets('the feed scrolls up no further than its first entry', (
+    tester,
+  ) async {
+    // «сейчас наверху прокручивается куда-то в пустоту» (the owner's word
+    // of 2026-11-20): laid out from an entry near the top, the feed let
+    // its first entry go down the tab, empty above it.
+    final entries = _entries(30);
+    entries[29] = {
+      ...entries[29],
+      'text': '> 2026-11-19 15:10 · owner\n> entry 1\n\nanswer',
+    };
+    await pumpTab(tester, answer: task(entries: entries));
+    await clickAt(tester, lineOf(tester, 29));
+
+    await tester.drag(_key('tracker-feed'), const Offset(0, 3000));
+    await tester.pumpAndSettle();
+    final feed = tester.getRect(_key('tracker-feed'));
+    expect(
+      wordsOf(tester, trackerRequestEntry).top,
+      lessThanOrEqualTo(feed.top + 40),
+    );
+  });
+
+  testWidgets('a feed scrolled down shows a button to its top', (tester) async {
+    await pumpTab(tester, answer: task(entries: _entries(30)));
+    // At the bottom of a long feed: up is far.
+    expect(_key('tracker-to-top'), findsOneWidget);
+
+    await tester.tap(_key('tracker-to-top'));
+    await tester.pumpAndSettle();
+    final feed = tester.getRect(_key('tracker-feed'));
+    final first = wordsOf(tester, trackerRequestEntry);
+    expect(first.top, inInclusiveRange(feed.top, feed.top + 40));
+    expect(_key('tracker-to-top'), findsNothing);
+    expect(_key('tracker-to-end'), findsOneWidget);
+  });
+
+  // A fling up that reached entries not yet built: the feed learnt its
+  // height in the middle of the fling, and the scroll's end it told during
+  // that layout set the button's notifier there. Flutter refuses a build
+  // asked during a frame, and the tab came apart with a striped band at its
+  // bottom (the owner's word of 2026-11-21: «там ошибка флаттера. сейчас
+  // внизу экрана желтая полосатая полоса»).
+  // The feed was moved while the window laid it out: a tab opened came to
+  // its place in the middle of its first layout, and the end of that scroll
+  // set the buttons' notifiers there. Flutter refuses a build asked during
+  // a frame's layout, and the tab came apart with a striped band at its
+  // bottom (the owner's word of 2026-11-21: «там ошибка флаттера. сейчас
+  // внизу экрана желтая полосатая полоса»).
+  testWidgets('a feed moved during a layout breaks nothing', (tester) async {
+    await pumpTab(tester, answer: task(entries: _entries(30)));
+    expect(_key('tracker-to-top'), findsOneWidget);
+    final position = tester
+        .state<ScrollableState>(
+          find.descendant(
+            of: _key('tracker-feed'),
+            matching: find.byType(Scrollable),
+          ),
+        )
+        .position;
+
+    duringLayout = () => position.jumpTo(position.minScrollExtent);
+    await tester.binding.setSurfaceSize(const Size(800, 590));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    // The button says where the feed stands, told after the frame.
+    expect(
+      _key('tracker-to-top'),
+      position.pixels > position.minScrollExtent + 4
+          ? findsOneWidget
+          : findsNothing,
+    );
+  });
+
+  testWidgets('a short feed shows no button to its top', (tester) async {
+    await pumpTab(tester, answer: task(entries: _entries(1)));
+    expect(_key('tracker-to-top'), findsNothing);
+  });
+
+  testWidgets('the feed draws a scrollbar', (tester) async {
+    // «в задачу (только в задачу) добавь полосу прокрутки» (the owner,
+    // 2026-11-29). It had none from 2026-11-20, «убери полосу прокрутки»,
+    // when a lazy feed knew its height only roughly and the bar jumped.
+    await pumpTab(tester, answer: task(entries: _entries(30)));
+    expect(
+      find.descendant(
+        of: _key('tracker-feed'),
+        matching: find.byType(Scrollbar),
+      ),
+      findsOneWidget,
+    );
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('the tab comes back on the entry it was read at', (tester) async {
+    final tab = await pumpTab(tester, answer: task(entries: _entries(30)));
+    // Short of the top: the request and the files stand over the entries.
+    await tester.drag(_key('tracker-feed'), const Offset(0, 450));
+    await tester.pumpAndSettle();
+    // On a whole line, as a wheel leaves it.
+    final scroll = tester
+        .state<ScrollableState>(
+          find.descendant(
+            of: _key('tracker-feed'),
+            matching: find.byType(Scrollable),
+          ),
+        )
+        .position;
+    final pitch = pitchOf(tester);
+    scroll.jumpTo((scroll.pixels / pitch).roundToDouble() * pitch);
+    await tester.pumpAndSettle();
+    final feed = tester.getRect(_key('tracker-feed'));
+    // The first entry that stands wholly in the feed now.
+    final read = [for (var index = 0; index < 30; index++) index]
+        .firstWhere((index) => wordsOf(tester, index).top >= feed.top + 20);
+    final at = wordsOf(tester, read).top;
+    expect(at, inInclusiveRange(feed.top, feed.bottom - 20));
+
+    // Meanwhile two comments come, under all the others.
+    await leaveTab(tester);
+    helper.reply('tracker_task', task(entries: _entries(32)));
+    await showTab(tester, tab.book);
+
+    expect(wordsOf(tester, read).top, moreOrLessEquals(at, epsilon: 1));
+    // The new ones stand under the tab, out of sight.
+    expect(wordsOf(tester, 31).top, greaterThan(feed.bottom));
+  });
+
+  // A picture stands in lines that draw no text: the place was kept by the
+  // words under it, and the tab came back with the picture above its top.
+  // A long request read halfway, and a first file come meanwhile: the
+  // request's place is its own, not counted from the entries, which the
+  // files' frame moves (codex review of task 115, finding 5).
+  testWidgets('the tab comes back inside the request a file came under', (
+    tester,
+  ) async {
+    final body = [for (var line = 0; line < 80; line++) 'line $line']
+        .join('\n\n');
+    final tab = await pumpTab(
+      tester,
+      answer: task()
+        ..['body'] = body
+        ..['files'] = <String>[],
+    );
+    expect(feedOf(tester).page!.files, isNull);
+    final scroll = tester
+        .state<ScrollableState>(
+          find.descendant(
+            of: _key('tracker-feed'),
+            matching: find.byType(Scrollable),
+          ),
+        )
+        .position;
+    final pitch = pitchOf(tester);
+    // Some way into the request, on a whole line.
+    scroll.jumpTo(
+      ((wordsOf(tester, trackerRequestEntry).height / 3) / pitch)
+              .roundToDouble() *
+          pitch,
+    );
+    await tester.pumpAndSettle();
+    final at = wordsOf(tester, trackerRequestEntry).top;
+    expect(at, lessThan(tester.getRect(_key('tracker-feed')).top - 100));
+
+    await leaveTab(tester);
+    helper.reply(
+      'tracker_task',
+      task()
+        ..['body'] = body
+        ..['files'] = ['plan.md'],
+    );
+    await showTab(tester, tab.book);
+
+    expect(feedOf(tester).page!.files, isNotNull);
+    expect(
+      wordsOf(tester, trackerRequestEntry).top,
+      moreOrLessEquals(at, epsilon: 1),
+    );
+  });
+
+  testWidgets('the tab comes back with the picture it was read at', (
+    tester,
+  ) async {
+    File('$folder/img-1.png').writeAsBytesSync(_pngOf(400, 300));
+    final entries = _entries(30);
+    entries[20] = {...entries[20], 'text': 'Look: ![](img-1.png)'};
+    final tab = await pumpTab(tester, answer: task(entries: entries));
+    final picture = _key('tracker-image-20-img-1.png');
+    final feed = tester.state<ScrollableState>(
+      find.descendant(
+        of: _key('tracker-feed'),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    // The middle of the picture at the feed's top, on a whole line.
+    final line = mdGridUnder(tester, _key('tracker-feed')).cellSize.height;
+    final top = tester.getRect(_key('tracker-feed')).top;
+    final rect = tester.getRect(picture);
+    final down = rect.top - top + rect.height / 2;
+    feed.position.jumpTo(
+      ((feed.position.pixels + down) / line).floorToDouble() * line,
+    );
+    await tester.pump();
+    final at = tester.getRect(picture).top;
+    expect(at, lessThan(top));
+
+    await leaveTab(tester);
+    await showTab(tester, tab.book);
+
+    expect(tester.getRect(picture).top, moreOrLessEquals(at, epsilon: 1));
+  });
+
+  testWidgets('closing the tab drops its comment and its picture', (
+    tester,
+  ) async {
+    final window = WindowController(memory: ListMemory());
+    addTearDown(window.dispose);
+    const key = 'job:x';
+    final path = trackerTabPath(_project, 13);
+    window.openFileTab(key, path);
+    final tab = await pumpTab(tester);
+    final follower = TrackerTabsFollower(book: tab.book, window: window);
+    addTearDown(follower.dispose);
+    final pasted = await pastePicture(tester);
+    await tester.enterText(_key('tracker-comment'), 'half a thought');
+    await leaveTab(tester);
+
+    // Another tab opened keeps it.
+    window.openFileTab(key, '$_project/TODO.md');
+    expect(File(pasted).existsSync(), isTrue);
+
+    window.closeFileTab(key, path);
+
+    expect(File(pasted).existsSync(), isFalse);
+    expect(tab.book.draft(path), isNull);
+    await showTab(tester, tab.book);
+    expect(fieldText(tester, 'tracker-comment'), isEmpty);
+  });
+
+  testWidgets("a file tab follows its folder's rename", (tester) async {
+    final window = WindowController(memory: ListMemory());
+    addTearDown(window.dispose);
+    const key = 'job:x';
+    window
+      ..openFileTab(key, '$_project/.tracker/14-old/plan.md')
+      ..openFileTab(key, '$_project/.tracker/14-older/plan.md')
+      ..openFileTab(key, '$_project/.tracker/14-old/img-1.png');
+    final tab = await pumpTab(tester);
+    final follower = TrackerTabsFollower(book: tab.book, window: window);
+    addTearDown(follower.dispose);
+
+    helper.reply(
+      'tracker_list',
+      _list(revision: 6, aliases: {'14-old': '14-new'}),
+    );
+    await tester.runAsync(() async {
+      helper.publish(_snapshot(6));
+      await pumpEventQueue();
+    });
+
+    final tabs = window.layout.fileTabs[key]!;
+    expect(tabs.files, [
+      '$_project/.tracker/14-new/plan.md',
+      '$_project/.tracker/14-older/plan.md',
+      '$_project/.tracker/14-new/img-1.png',
+    ]);
+    expect(tabs.shown, '$_project/.tracker/14-new/img-1.png');
+  });
+
+  testWidgets("a deleted item's tabs close, a let-out task's files follow it", (
+    tester,
+  ) async {
+    final window = WindowController(memory: ListMemory());
+    addTearDown(window.dispose);
+    const key = 'job:x';
+    final tab = await pumpTab(tester);
+    final follower = TrackerTabsFollower(book: tab.book, window: window);
+    addTearDown(follower.dispose);
+    Map<String, Object?> task(int number, String folder) => {
+      ..._item(),
+      'number': number,
+      'folder': folder,
+      'title': 'Task $number',
+    };
+    Future<void> listed(int revision, List<Map<String, Object?>> items) async {
+      helper.reply('tracker_list', _list(revision: revision, items: items));
+      await tester.runAsync(() async {
+        helper.publish(_snapshot(revision));
+        await pumpEventQueue();
+      });
+    }
+
+    final epic = {
+      ...task(1, '1-epic'),
+      'is_epic': true,
+      'status': null,
+      'title': 'Epic 1',
+    };
+
+    await listed(6, [
+      _item(),
+      epic,
+      task(14, '1-epic/14-out'),
+      task(15, '1-epic/15-gone'),
+    ]);
+    window
+      ..openFileTab(key, '$_project/TODO.md')
+      ..openFileTab(key, trackerTabPath(_project, 13))
+      ..openFileTab(key, '$_project/.tracker/13-feed/plan.md')
+      ..openFileTab(key, '$_project/.tracker/1-epic/plan.md')
+      ..openFileTab(key, '$_project/.tracker/1-epic/14-out/plan.md')
+      ..openFileTab(key, '$_project/.tracker/1-epic/15-gone/plan.md');
+
+    // 13 deleted, and 15 out of an epic that stays.
+    await listed(7, [epic, task(14, '1-epic/14-out')]);
+    expect(window.layout.fileTabs[key]!.files, [
+      '$_project/TODO.md',
+      '$_project/.tracker/1-epic/plan.md',
+      '$_project/.tracker/1-epic/14-out/plan.md',
+    ]);
+
+    // The epic deleted alone: 14 out of it, with no link left where it was.
+    await listed(8, [task(14, '14-out')]);
+    expect(window.layout.fileTabs[key]!.files, [
+      '$_project/TODO.md',
+      '$_project/.tracker/14-out/plan.md',
+    ]);
+  });
+
+  testWidgets("a tracker tab is named by its task's title", (tester) async {
+    final tab = await pumpTab(tester);
+    final path = trackerTabPath(_project, 13);
+    final en = lookupAppLocalizations(const Locale('en'));
+    expect(trackerTabLabel(en, tab.book, path), '#13 The feed with pictures');
+    expect(trackerTabLabel(en, null, path), '#13');
+    expect(trackerTabFiles(tab.book, path), (
+      folder: '$_project/.tracker/13-feed',
+      file: '$_project/.tracker/13-feed/task.md',
+    ));
+  });
+
+  test('a tracker tab is told by its path', () {
+    expect(trackerTabPath(_project, 13), 'tracker:$_project#13');
+    expect(trackerTabOf('tracker:$_project#13'), (
+      project: _project,
+      number: 13,
+    ));
+    expect(trackerTabOf('$_project/TODO.md'), isNull);
+    expect(trackerTabOf('tracker:$_project#x'), isNull);
+  });
+
+  test('new tabs parse and label', () {
+    final en = lookupAppLocalizations(const Locale('en'));
+    final ru = lookupAppLocalizations(const Locale('ru'));
+
+    final task = trackerNewTabPath(_project, 'd1');
+    final inEpic = trackerNewTabPath(_project, 'd2', epic: 8);
+    final epic = trackerNewTabPath(_project, 'd3', isEpic: true);
+    expect(task, 'tracker-new:$_project#d1');
+    expect(inEpic, 'tracker-new:$_project#d2@8');
+    expect(epic, 'tracker-new:$_project#d3@epic');
+    expect(trackerNewTabOf(task), (
+      project: _project,
+      id: 'd1',
+      epic: null,
+      isEpic: false,
+    ));
+    expect(trackerNewTabOf(inEpic), (
+      project: _project,
+      id: 'd2',
+      epic: 8,
+      isEpic: false,
+    ));
+    expect(trackerNewTabOf(epic), (
+      project: _project,
+      id: 'd3',
+      epic: null,
+      isEpic: true,
+    ));
+    // A project with a # of its own is cut at the last.
+    expect(trackerNewTabOf(trackerNewTabPath('/a#b', 'd4'))?.project, '/a#b');
+    // An @ in the project is the project's.
+    expect(trackerNewTabOf(trackerNewTabPath('/me@host/app', 'd5', epic: 8)), (
+      project: '/me@host/app',
+      id: 'd5',
+      epic: 8,
+      isEpic: false,
+    ));
+    expect(trackerNewTabOf(trackerNewTabPath('/a@b#c', 'd6')), (
+      project: '/a@b#c',
+      id: 'd6',
+      epic: null,
+      isEpic: false,
+    ));
+    for (final broken in [
+      'tracker-new:$_project#',
+      'tracker-new:#d1',
+      'tracker-new:$_project',
+      'tracker-new:$_project#d1@',
+      'tracker-new:$_project#d1@x',
+      'tracker-new:$_project#d1@-8',
+      'tracker:$_project#13',
+      'tracker-archive:$_project',
+    ]) {
+      expect(trackerNewTabOf(broken), isNull, reason: broken);
+    }
+    expect(trackerTabOf(task), isNull);
+
+    for (final tab in [task, inEpic, epic, trackerTabPath(_project, 1)]) {
+      expect(isTrackerTab(tab), isTrue, reason: tab);
+    }
+    expect(isTrackerTab('$_project/TODO.md'), isFalse);
+    // The archive's and deferred tasks' tabs are gone (task 82).
+    expect(isTrackerTab('tracker-archive:$_project'), isFalse);
+    expect(isTrackerTab('tracker-deferred:$_project'), isFalse);
+
+    expect(trackerTabLabel(en, null, task), 'New task');
+    expect(trackerTabLabel(en, null, inEpic), 'New task in #8');
+    expect(trackerTabLabel(en, null, epic), 'New epic');
+    expect(trackerTabLabel(ru, null, task), 'Новая задача');
+    expect(trackerTabLabel(ru, null, inEpic), 'Новая задача в #8');
+    expect(trackerTabLabel(ru, null, epic), 'Новый эпик');
+  });
+
+  testWidgets("a tab of an archived task stays open, its folder's files "
+      'close', (tester) async {
+    final window = WindowController(memory: ListMemory());
+    addTearDown(window.dispose);
+    const key = 'job:x';
+    final path = trackerTabPath(_project, 13);
+    archiveOf({
+      'v1': const [],
+      'v2': [_archivedRow(13, 'The feed with pictures', '13-feed')],
+    });
+    final tab = await pumpTab(tester, list: _list(archive: 'v1'));
+    final follower = TrackerTabsFollower(book: tab.book, window: window);
+    addTearDown(follower.dispose);
+    window
+      ..openFileTab(key, path)
+      ..openFileTab(key, '$_project/.tracker/13-feed/plan.md');
+
+    await listAgain(tester, 2, items: const [], archive: 'v2');
+
+    expect(tab.book.archive(_project)?.complete, isTrue);
+    expect(window.layout.fileTabs[key]!.files, [path]);
+  });
+
+  // The reviewer's point 5 of the archive's plan: the list is without the
+  // number already, and the index of its version is not read yet.
+  testWidgets('a tab waits for the archive before closing', (tester) async {
+    final window = WindowController(memory: ListMemory());
+    addTearDown(window.dispose);
+    const key = 'job:x';
+    final path = trackerTabPath(_project, 13);
+    // The index read first has no 13 either: it is of another version.
+    archiveOf({'v1': const [], 'v2': const []});
+    final tab = await pumpTab(tester, list: _list(archive: 'v1'));
+    final follower = TrackerTabsFollower(book: tab.book, window: window);
+    addTearDown(follower.dispose);
+    window.openFileTab(key, path);
+    List<String> files() => window.layout.fileTabs[key]?.files ?? const [];
+
+    helper.hold('tracker_archive');
+    await listAgain(tester, 2, items: const [], archive: 'v2');
+    expect(tab.book.archive(_project)?.version, 'v1');
+    expect(files(), [path]);
+
+    // The index refused: what is not read is not known.
+    helper
+      ..refuse(
+        'tracker_archive',
+        code: 'tracker_archive_broken',
+        message: 'The archive index cannot be read.',
+      )
+      ..letGo('tracker_archive');
+    await tester.runAsync(pumpEventQueue);
+    expect(tab.book.archiveProblem(_project), isNotNull);
+    expect(files(), [path]);
+
+    // Read whole at the list's version, and 13 is in neither.
+    helper.stopRefusing('tracker_archive');
+    await listAgain(tester, 3, items: const [], archive: 'v2');
+    expect(tab.book.archive(_project)?.complete, isTrue);
+    expect(files(), isEmpty);
+  });
+
+  // The design's «Набранный и не отправленный текст остаётся»: an archive
+  // no longer read may hold the number, and the tab its comment.
+  testWidgets('a tab stays when the archive is no longer read', (tester) async {
+    final window = WindowController(memory: ListMemory());
+    addTearDown(window.dispose);
+    const key = 'job:x';
+    final path = trackerTabPath(_project, 13);
+    archiveOf({'v1': const []});
+    final tab = await pumpTab(tester, list: _list(archive: 'v1'));
+    final follower = TrackerTabsFollower(book: tab.book, window: window);
+    addTearDown(follower.dispose);
+    window.openFileTab(key, path);
+
+    await listAgain(tester, 2, items: const []);
+
+    expect(tab.book.list(_project)!.archiveVersion, isNull);
+    expect(window.layout.fileTabs[key]!.files, [path]);
+  });
+
+  testWidgets('with no archive ever, a tab closes as its number goes', (
+    tester,
+  ) async {
+    final window = WindowController(memory: ListMemory());
+    addTearDown(window.dispose);
+    const key = 'job:x';
+    final path = trackerTabPath(_project, 13);
+    final tab = await pumpTab(tester);
+    final follower = TrackerTabsFollower(book: tab.book, window: window);
+    addTearDown(follower.dispose);
+    window
+      ..openFileTab(key, path)
+      ..openFileTab(key, '$_project/TODO.md');
+
+    await listAgain(tester, 2, items: const []);
+
+    expect(window.layout.fileTabs[key]!.files, ['$_project/TODO.md']);
+  });
+
+  testWidgets("a forgotten number's tab closes", (tester) async {
+    final window = WindowController(memory: ListMemory());
+    addTearDown(window.dispose);
+    const key = 'job:x';
+    final path = trackerTabPath(_project, 13);
+    archiveOf({
+      'v1': const [],
+      'v2': [_archivedRow(13, 'The feed with pictures', '13-feed')],
+      'v3': const [],
+    });
+    final tab = await pumpTab(tester, list: _list(archive: 'v1'));
+    final follower = TrackerTabsFollower(book: tab.book, window: window);
+    addTearDown(follower.dispose);
+    window
+      ..openFileTab(key, path)
+      ..openFileTab(key, '$_project/TODO.md');
+    await listAgain(tester, 2, items: const [], archive: 'v2');
+    expect(window.layout.fileTabs[key]!.files, [path, '$_project/TODO.md']);
+
+    // Forgotten: out of the index, which the list names anew.
+    await listAgain(tester, 3, items: const [], archive: 'v3');
+
+    expect(window.layout.fileTabs[key]!.files, ['$_project/TODO.md']);
+  });
+
+  testWidgets('the label of an archived tab keeps its title', (tester) async {
+    final en = lookupAppLocalizations(const Locale('en'));
+    final path = trackerTabPath(_project, 13);
+    archiveOf({
+      'v1': const [],
+      'v2': [_archivedRow(13, 'The feed with pictures', '13-feed')],
+    });
+    final tab = await pumpTab(tester, list: _list(archive: 'v1'));
+    expect(trackerTabLabel(en, tab.book, path), '#13 The feed with pictures');
+
+    await listAgain(tester, 2, items: const [], archive: 'v2');
+
+    expect(tab.book.list(_project)!.items, isEmpty);
+    expect(trackerTabLabel(en, tab.book, path), '#13 The feed with pictures');
+    expect(trackerTabLabel(en, null, path), '#13');
+  });
+
+  // «Ссылка #12 на задачу из архива — ссылка, как на живую; пришёл
+  // указатель позже беседы — ссылки дорисовываются» (the archive's design).
+  testWidgets('a link to an archived number is a link', (tester) async {
+    archiveOf({
+      'v1': [_archivedRow(12, 'Heading', '12-head')],
+    });
+    helper.hold('tracker_archive');
+    final opened = <int>[];
+    await pumpTab(
+      tester,
+      list: _list(archive: 'v1'),
+      answer: task(
+        entries: [
+          {'at': '2026-11-19 16:10', 'author': 'session x', 'text': 'see #12'},
+        ],
+      ),
+      onOpenTask: opened.add,
+    );
+    expect(feedLink(tester, 12), isNull);
+    final words = wordsOf(tester, 0);
+    final at = Offset(
+      words.left + 5.5 * consoleCell().width,
+      words.top + pitchOf(tester) / 2,
+    );
+    Future<void> commandClick() async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    await commandClick();
+    expect(opened, isEmpty);
+
+    helper.letGo('tracker_archive');
+    await tester.runAsync(pumpEventQueue);
+    await tester.pumpAndSettle();
+
+    // The same grid draws the number a link: a ⌘-click opens its tab
+    // (codex's review of task 159, finding 3).
+    expect(feedLink(tester, 12), 'saqlume-task:12');
+    await commandClick();
+    expect(opened, [12]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  // «Задача из архива» of the archive's design: the same tab, read only,
+  // under a banner that brings it back or deletes it from the archive.
+  group('an archived item', () {
+    /// The archive's row of 13, [status] and closed on 30.11.2026, an
+    /// epic's when [isEpic].
+    Map<String, Object?> row13({String status = 'done', bool isEpic = false}) =>
+        {
+          ..._archivedRow(13, 'The feed with pictures', '13-feed'),
+          'kind': isEpic ? 'epic' : 'task',
+          'status': status,
+        };
+
+    /// Task 14 and 15 of archived epic 13.
+    final tasksOf13 = [
+      {
+        ..._archivedRow(14, 'First of the epic', '13-feed/14-first'),
+        'epic': 13,
+      },
+      {
+        ..._archivedRow(15, 'Second of the epic', '13-feed/15-second'),
+        'epic': 13,
+        'status': 'dropped',
+      },
+    ];
+
+    /// What the helper answers of archived 13: its snapshot, or its row
+    /// alone when [lost].
+    Map<String, Object?> archivedAnswer({
+      String status = 'done',
+      bool isEpic = false,
+      bool lost = false,
+      List<Map<String, Object?>> tasks = const [],
+      String? type,
+      Map<String, Object?> rowKeys = const {},
+      Map<String, Object?> itemKeys = const {},
+    }) {
+      final row = {...row13(status: status, isEpic: isEpic), ...rowKeys};
+      if (lost) return {'archived': true, 'row': row, 'lost': true};
+      return {
+        ...task(isEpic: isEpic),
+        'item': {
+          ..._item(isEpic: isEpic, type: type),
+          'status': isEpic ? null : status,
+          'closed': '2026-11-30T14:02:11+05:00',
+          ...itemKeys,
+        },
+        'archived': true,
+        'row': row,
+        'tasks': tasks,
+      };
+    }
+
+    /// The tab of 13, which the list has not and the index at v1 has.
+    Future<({List<String> opened, TrackerBook book})> pumpArchived(
+      WidgetTester tester, {
+      Locale locale = const Locale('en'),
+      String status = 'done',
+      bool isEpic = false,
+      bool lost = false,
+      List<Map<String, Object?>> tasks = const [],
+      ValueChanged<int>? onOpenTask,
+      String? type,
+      Map<String, Object?> rowKeys = const {},
+      Map<String, Object?> itemKeys = const {},
+      Map<String, Object?>? workflow,
+      List<Map<String, Object?>> items = const [],
+    }) async {
+      archiveOf({
+        'v1': [
+          {...row13(status: status, isEpic: isEpic), ...rowKeys},
+          ...tasks,
+        ],
+      });
+      helper.reply(
+        'tracker_archived_task',
+        archivedAnswer(
+          status: status,
+          isEpic: isEpic,
+          lost: lost,
+          tasks: tasks,
+          type: type,
+          rowKeys: rowKeys,
+          itemKeys: itemKeys,
+        ),
+      );
+      final tab = await pumpTab(
+        tester,
+        locale: locale,
+        list: _list(items: items, archive: 'v1', workflow: workflow),
+        onOpenTask: onOpenTask,
+      );
+      // A change answered with the list as it was: 13 stays archived.
+      helper.reply(
+        'tracker_change',
+        _list(revision: 2, items: items, archive: 'v1'),
+      );
+      return tab;
+    }
+
+    int archivedReads() => helper.requests
+        .where((request) => request.type == 'tracker_archived_task')
+        .length;
+
+    /// The words the window puts on the clipboard, from now on.
+    List<String> copied(WidgetTester tester) {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final texts = <String>[];
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          texts.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      return texts;
+    }
+
+    /// The cycle task 13 went by, as its archive row keeps it (task 82),
+    /// and where it stood in it.
+    const keptCycle = [
+      {'id': 'plan', 'name': 'Plan', 'gate': true},
+      {'id': 'build', 'name': 'Build'},
+      {'id': 'check', 'name': 'Check', 'gate': true},
+    ];
+    const keptStages = <String, Object?>{
+      'stage': 'check',
+      'entered': ['plan', 'build', 'check'],
+      'skipped': <String>[],
+    };
+
+    /// Today's workflow: no «Plan» and no «Check» in it.
+    const today = <String, Object?>{
+      'origin': 'standard',
+      'problems': <Object?>[],
+      'cycles': {
+        'task': [
+          {'id': 'research', 'name': 'Research'},
+          {'id': 'build', 'name': 'Build'},
+        ],
+        'epic': [
+          {'id': 'plan', 'name': 'Plan', 'gate': true},
+        ],
+      },
+    };
+
+    testWidgets('an archived task draws its stages as its row keeps them', (
+      tester,
+    ) async {
+      await pumpArchived(
+        tester,
+        rowKeys: {'cycle': keptCycle},
+        itemKeys: keptStages,
+      );
+      for (final id in ['plan', 'build', 'check']) {
+        expect(_key('tracker-stage-$id'), findsOneWidget, reason: id);
+      }
+    });
+
+    testWidgets("an archived task's stages ignore today's workflow", (
+      tester,
+    ) async {
+      await pumpArchived(
+        tester,
+        rowKeys: {'cycle': keptCycle},
+        itemKeys: keptStages,
+        workflow: today,
+      );
+      // «Check» is in no cycle of today's: the row's cycle is drawn.
+      for (final id in ['plan', 'build', 'check']) {
+        expect(_key('tracker-stage-$id'), findsOneWidget, reason: id);
+      }
+      expect(_key('tracker-stage-research'), findsNothing);
+    });
+
+    testWidgets('an archived task with an empty cycle draws no strip', (
+      tester,
+    ) async {
+      await pumpArchived(
+        tester,
+        rowKeys: {'cycle': <Object?>[]},
+        itemKeys: keptStages,
+        workflow: today,
+      );
+      for (final id in ['plan', 'build', 'check', 'research']) {
+        expect(_key('tracker-stage-$id'), findsNothing, reason: id);
+      }
+    });
+
+    testWidgets("an archived task's sign takes no press", (tester) async {
+      await pumpArchived(tester, type: 'bug');
+      expect(_key('tracker-task-type-bug'), findsOneWidget);
+      await tester.tap(_key('tracker-task-type-bug'));
+      await tester.pumpAndSettle();
+      expect(changes(), isEmpty);
+    });
+
+    // «у закрытой задачи (выполнена, снята, в архиве) строку режима
+    // не показывать» (task 160).
+    testWidgets('an archived task has no mode', (tester) async {
+      await pumpArchived(tester);
+      expect(_key('tracker-heading-mode'), findsNothing);
+      expect(find.textContaining('Mode:'), findsNothing);
+    });
+
+    // Its kind in words where «Type ▾» stands, with no menu (task 160).
+    testWidgets('an archived task names its kind and offers none', (
+      tester,
+    ) async {
+      final words = lookupAppLocalizations(const Locale('en'));
+      await pumpArchived(tester, type: 'bug');
+      expect(
+        find.descendant(
+          of: _key('tracker-tab-type'),
+          matching: find.text(words.trackerTypeOfTaskShown('bug')),
+        ),
+        findsOneWidget,
+      );
+      // On its own line under the folder's, as a live task's.
+      expect(
+        tester.getRect(_key('tracker-tab-type')).top,
+        closeTo(tester.getRect(_key('tracker-task-folder')).bottom, 0.01),
+      );
+      await tester.tap(_key('tracker-tab-type'), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(_key('tracker-tab-type-to-feature'), findsNothing);
+    });
+
+    testWidgets('an archived task is read only', (tester) async {
+      await pumpArchived(tester);
+
+      expect(archivedReads(), 1);
+      expect(taskReads(), 0);
+      expect(feedText(tester), contains('As it is'));
+      expect(_key('tracker-comment'), findsNothing);
+      for (final field in ['tracker-task-title', 'tracker-task-folder']) {
+        expect(tester.widget<TextField>(_key(field)).readOnly, isTrue);
+      }
+      // No word under an entry, not even delete, and no × on a picture;
+      // none under the request either.
+      final mouse = await mouseOf(tester);
+      await mouse.moveTo(lineOf(tester, 0));
+      await tester.pumpAndSettle();
+      expect(_key('tracker-actions-0'), findsNothing);
+      await mouse.moveTo(lineOf(tester, trackerRequestEntry));
+      await tester.pumpAndSettle();
+      expect(_key('tracker-actions--1'), findsNothing);
+      expect(_key('tracker-image-remove-2-img-1.png'), findsNothing);
+    });
+
+    // An archived epic's answer lists its tasks as the archive has them,
+    // and a row's cycle is filled in later: a new version of the archive
+    // reads it again, another revision does not (codex's review of task
+    // 159's backlog, finding 2).
+    testWidgets('an archived tab is read again by a new archive', (
+      tester,
+    ) async {
+      await pumpArchived(tester);
+      expect(archivedReads(), 1);
+
+      await listAgain(tester, 5, items: const [], archive: 'v1');
+      await tester.pumpAndSettle();
+      expect(archivedReads(), 1, reason: 'the same archive read it again');
+
+      archiveOf({
+        'v2': [row13()],
+      });
+      await listAgain(tester, 6, items: const [], archive: 'v2');
+      await tester.pumpAndSettle();
+      expect(archivedReads(), 2, reason: 'a new archive did not read it');
+    });
+
+    // An archived task of an epic not closed stands under it in its block
+    // (task 168): its tag narrows that block's filter, not the Archive's.
+    testWidgets("an archived task's tag narrows its epic's block", (
+      tester,
+    ) async {
+      final tab = await pumpArchived(
+        tester,
+        items: [
+          {
+            ..._item(isEpic: true),
+            'number': 12,
+            'folder': '12-epic',
+            'status': null,
+          },
+        ],
+        rowKeys: {'epic': 12, 'path': '12-epic/13-feed'},
+        itemKeys: {
+          'tags': ['ui'],
+        },
+      );
+      await tester.tap(_key('tracker-task-tag-ui'));
+      await tester.pumpAndSettle();
+      expect(tab.book.tags(_project), {'ui'});
+      expect(tab.book.tags(_project, shelf: TrackerShelf.archive), isEmpty);
+    });
+
+    // Its epic is the archive's to keep (task 82).
+    testWidgets('an archived task has no epic row', (tester) async {
+      await pumpArchived(tester);
+      expect(_key('tracker-tab-epic'), findsNothing);
+      expect(_key('tracker-task-type-feature'), findsNothing);
+    });
+
+    testWidgets('the banner says done and the date', (tester) async {
+      await pumpArchived(tester, locale: const Locale('ru'));
+      expect(find.text('В архиве · сделана 30.11.2026'), findsOneWidget);
+      expect(find.text('Вернуть в открытые'), findsOneWidget);
+      expect(find.text('Удалить из архива'), findsOneWidget);
+    });
+
+    testWidgets('the banner says dropped in English', (tester) async {
+      await pumpArchived(tester, status: 'dropped');
+      expect(find.text('Archived · dropped 11/30/2026'), findsOneWidget);
+      expect(find.text('Reopen'), findsOneWidget);
+      expect(find.text('Delete from archive'), findsOneWidget);
+    });
+
+    testWidgets('reopen sends TrackerReopen', (tester) async {
+      await pumpArchived(tester);
+
+      await answered(tester, () => tester.tap(_key('tracker-archived-reopen')));
+
+      expect(changes(), [
+        {'kind': 'reopen', 'number': 13, 'delivered': false},
+      ]);
+
+      // Back in the list: the tab is a task's again on its own.
+      await listAgain(tester, 3, items: [_item()], archive: 'v1');
+      await tester.pumpAndSettle();
+      expect(taskReads(), 1);
+      expect(_key('tracker-archived-banner'), findsNothing);
+      expect(_key('tracker-comment'), findsOneWidget);
+    });
+
+    testWidgets('delete from archive asks first', (tester) async {
+      await pumpArchived(tester);
+
+      await tester.tap(_key('tracker-archived-forget'));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete #13 from the archive?'), findsOneWidget);
+      expect(find.text('It stays in the git history.'), findsOneWidget);
+      expect(changes(), isEmpty);
+
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(changes(), isEmpty);
+
+      await tester.tap(_key('tracker-archived-forget'));
+      await tester.pumpAndSettle();
+      await answered(tester, () => tester.tap(_key('tracker-forget-confirm')));
+      expect(changes(), [
+        {'kind': 'forget', 'number': 13},
+      ]);
+    });
+
+    testWidgets('an archived epic asks epic alone or with tasks and counts '
+        'them', (tester) async {
+      await pumpArchived(tester, isEpic: true, tasks: tasksOf13);
+
+      await tester.tap(_key('tracker-archived-forget'));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete #13 from the archive?'), findsOneWidget);
+      expect(
+        find.textContaining('Tasks of the epic in the archive: 2.'),
+        findsOneWidget,
+      );
+      expect(_key('tracker-forget-confirm'), findsNothing);
+      await answered(tester, () => tester.tap(_key('tracker-forget-epic-all')));
+      expect(changes(), [
+        {'kind': 'forget', 'number': 13, 'with_tasks': true},
+      ]);
+
+      await tester.tap(_key('tracker-archived-forget'));
+      await tester.pumpAndSettle();
+      await answered(
+        tester,
+        () => tester.tap(_key('tracker-forget-epic-only')),
+      );
+      expect(changes().last, {'kind': 'forget', 'number': 13});
+    });
+
+    testWidgets('an archived epic lists its tasks, each opening its tab', (
+      tester,
+    ) async {
+      final opened = <int>[];
+      await pumpArchived(
+        tester,
+        isEpic: true,
+        tasks: tasksOf13,
+        onOpenTask: opened.add,
+      );
+
+      expect(find.text('Archived · closed 11/30/2026'), findsOneWidget);
+      expect(find.text('#14 First of the epic'), findsOneWidget);
+      expect(find.text('#15 Second of the epic'), findsOneWidget);
+
+      await tester.tap(_key('tracker-archived-task-15'));
+      await tester.pumpAndSettle();
+      expect(opened, [15]);
+    });
+
+    testWidgets('a lost snapshot says so and keeps delete', (tester) async {
+      await pumpArchived(tester, lost: true);
+
+      expect(
+        find.text(
+          "The task's snapshot is lost: its commit is not in the tracker's "
+          'history.',
+        ),
+        findsOneWidget,
+      );
+      expect(_key('tracker-archived-forget'), findsOneWidget);
+      expect(_key('tracker-archived-reopen'), findsNothing);
+      expect(find.byType(TrackerFeed), findsNothing);
+      expect(_key('tracker-heading'), findsNothing);
+      expect(_key('tracker-comment'), findsNothing);
+
+      await tester.tap(_key('tracker-archived-forget'));
+      await tester.pumpAndSettle();
+      await answered(tester, () => tester.tap(_key('tracker-forget-confirm')));
+      expect(changes(), [
+        {'kind': 'forget', 'number': 13},
+      ]);
+    });
+
+    // The reviewer's point 3 of the archive's plan.
+    testWidgets('an unsent comment survives archiving with copy and discard', (
+      tester,
+    ) async {
+      archiveOf({
+        'v1': const [],
+        'v2': [row13()],
+      });
+      helper.reply('tracker_archived_task', archivedAnswer());
+      final tab = await pumpTab(tester, list: _list(archive: 'v1'));
+      final path = trackerTabPath(_project, 13);
+      await tester.enterText(_key('tracker-comment'), 'half a thought');
+      await tester.pumpAndSettle();
+
+      await listAgain(tester, 2, items: const [], archive: 'v2');
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+
+      expect(_key('tracker-archived-banner'), findsOneWidget);
+      expect(_key('tracker-comment'), findsNothing);
+      expect(
+        find.text('Not sent: the task went to the archive.'),
+        findsOneWidget,
+      );
+      expect(find.text('half a thought'), findsOneWidget);
+
+      final texts = copied(tester);
+      await tester.tap(_key('tracker-unsent-copy'));
+      await tester.pumpAndSettle();
+      expect(texts, ['half a thought']);
+      expect(tab.book.draft(path)?.text, 'half a thought');
+
+      await tester.tap(_key('tracker-unsent-discard'));
+      await tester.pumpAndSettle();
+      expect(tab.book.draft(path), isNull);
+      expect(_key('tracker-unsent'), findsNothing);
+    });
+
+    testWidgets('a send refused as archived keeps the text', (tester) async {
+      archiveOf({
+        'v1': const [],
+        'v2': [row13()],
+      });
+      helper.reply('tracker_archived_task', archivedAnswer());
+      final tab = await pumpTab(tester, list: _list(archive: 'v1'));
+      await tester.enterText(_key('tracker-comment'), 'too late');
+      helper.refuse(
+        'tracker_change',
+        code: 'tracker_archived',
+        message: 'Task 13 is in the archive.',
+      );
+      await answered(tester, () => enter(tester));
+      expect(fieldText(tester, 'tracker-comment'), 'too late');
+
+      await listAgain(tester, 2, items: const [], archive: 'v2');
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Not sent: the task went to the archive.'),
+        findsOneWidget,
+      );
+      expect(find.text('too late'), findsOneWidget);
+      expect(tab.book.draft(trackerTabPath(_project, 13))?.text, 'too late');
+    });
+
+    // The controller's word on «ни там ни там»: the tab waits while the
+    // list or the archive is read, and says so once both are.
+    testWidgets('a number in neither the list nor the archive says so', (
+      tester,
+    ) async {
+      archiveOf({'v1': const [], 'v2': const []});
+      await pumpTab(tester, list: _list(archive: 'v1'));
+      await tester.enterText(_key('tracker-comment'), 'kept');
+      await tester.pumpAndSettle();
+
+      helper.hold('tracker_archive');
+      await listAgain(tester, 2, items: const [], archive: 'v2');
+      await tester.pumpAndSettle();
+      expect(_key('tracker-nowhere'), findsNothing);
+
+      helper.letGo('tracker_archive');
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('#13 is neither in the list nor in the archive.'),
+        findsOneWidget,
+      );
+      expect(find.text('Not sent.'), findsOneWidget);
+      expect(find.text('kept'), findsOneWidget);
+      expect(_key('tracker-unsent-discard'), findsOneWidget);
+    });
+
+    testWidgets('an archive that cannot be read is said with the number', (
+      tester,
+    ) async {
+      archiveOf({'v1': const []});
+      await pumpTab(tester, list: _list(archive: 'v1'));
+      helper.refuse(
+        'tracker_archive',
+        code: 'tracker_archive_broken',
+        message: 'The archive index cannot be read.',
+      );
+
+      await listAgain(tester, 2, items: const [], archive: 'v2');
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('#13 is neither in the list nor in the archive.'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Cannot read the archive: The archive index cannot be read.'),
+        findsOneWidget,
+      );
+    });
+
+    // The review of task 12: an edit begun before the item went to the
+    // archive is the owner's words, not to be thrown away.
+    testWidgets('an entry edited as the task goes to the archive stays '
+        'unsent, its pasted picture with it', (tester) async {
+      archiveOf({
+        'v1': const [],
+        'v2': [row13()],
+      });
+      helper.reply('tracker_archived_task', archivedAnswer());
+      final tab = await pumpTab(tester, list: _list(archive: 'v1'));
+      final path = trackerTabPath(_project, 13);
+      await tester.enterText(_key('tracker-comment'), 'a draft');
+      await tester.pump();
+      await act(tester, 0, 'edit');
+      await tester.enterText(_key('tracker-comment'), 'As it was');
+      final pasted = await pastePicture(tester);
+      await tester.pumpAndSettle();
+
+      await listAgain(tester, 2, items: const [], archive: 'v2');
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+
+      expect(_key('tracker-archived-banner'), findsOneWidget);
+      expect(_key('tracker-comment'), findsNothing);
+      expect(find.text('a draft\n\nAs it was'), findsOneWidget);
+      expect(File(pasted).existsSync(), isTrue);
+      expect(tab.book.draft(path)?.pictures, [pasted]);
+      expect(changes(), isEmpty);
+
+      final texts = copied(tester);
+      await tester.tap(_key('tracker-unsent-copy'));
+      await tester.pumpAndSettle();
+      expect(texts, ['a draft\n\nAs it was']);
+      expect(File(pasted).existsSync(), isTrue);
+
+      await tester.tap(_key('tracker-unsent-discard'));
+      await tester.pumpAndSettle();
+      expect(tab.book.draft(path), isNull);
+      expect(_key('tracker-unsent'), findsNothing);
+      expect(File(pasted).existsSync(), isFalse);
+    });
+
+    testWidgets('a title typed as the task goes to the archive stays unsent, '
+        "the page shows the snapshot's", (tester) async {
+      archiveOf({
+        'v1': const [],
+        'v2': [row13()],
+      });
+      helper.reply('tracker_archived_task', archivedAnswer());
+      final tab = await pumpTab(tester, list: _list(archive: 'v1'));
+      await tester.enterText(_key('tracker-task-title'), 'Half a title');
+      await tester.pump();
+
+      await listAgain(tester, 2, items: const [], archive: 'v2');
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+
+      expect(_key('tracker-archived-banner'), findsOneWidget);
+      expect(fieldText(tester, 'tracker-task-title'), 'The feed with pictures');
+      expect(find.text('Half a title'), findsOneWidget);
+      expect(
+        tab.book.draft(trackerTabPath(_project, 13))?.text,
+        'Half a title',
+      );
+      expect(changes(), isEmpty);
+    });
+
+    // The review of task 12: the number gone from the list, the tab takes
+    // nothing, while the archive is read and while the snapshot is.
+    testWidgets('between leaving the list and the snapshot the feed offers '
+        'nothing', (tester) async {
+      archiveOf({
+        'v1': const [],
+        'v2': [row13()],
+      });
+      helper.reply('tracker_archived_task', archivedAnswer());
+      await pumpTab(tester, list: _list(archive: 'v1'));
+      await tester.enterText(_key('tracker-task-title'), 'Pictures');
+      await answered(
+        tester,
+        () => tester.testTextInput.receiveAction(TextInputAction.done),
+      );
+      expect(_key('tracker-rename-offer'), findsOneWidget);
+
+      Future<void> offersNothing(String when) async {
+        final mouse = await mouseOf(tester);
+        await mouse.moveTo(lineOf(tester, 0));
+        await tester.pumpAndSettle();
+        expect(_key('tracker-actions-0'), findsNothing, reason: when);
+        expect(
+          _key('tracker-image-remove-2-img-1.png'),
+          findsNothing,
+          reason: when,
+        );
+        expect(_key('tracker-rename-offer'), findsNothing, reason: when);
+        expect(_key('tracker-comment'), findsNothing, reason: when);
+        for (final field in ['tracker-task-title', 'tracker-task-folder']) {
+          expect(
+            tester.widget<TextField>(_key(field)).readOnly,
+            isTrue,
+            reason: '$when: $field',
+          );
+        }
+      }
+
+      helper.hold('tracker_archive');
+      helper.hold('tracker_archived_task');
+      // The title's edit answered with revision 2.
+      await listAgain(tester, 3, items: const [], archive: 'v2');
+      await tester.pumpAndSettle();
+      await offersNothing('the archive read');
+
+      helper.letGo('tracker_archive');
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(archivedReads(), 1);
+      await offersNothing('the snapshot read');
+
+      helper.letGo('tracker_archived_task');
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(_key('tracker-archived-banner'), findsOneWidget);
+      await offersNothing('the snapshot shown');
+    });
+
+    // Reopened, the item is live before its task is read: the banner stays
+    // over the snapshot until then, but offers nothing, as a second
+    // «Reopen» would only be refused.
+    testWidgets('the banner offers nothing once the item is live', (
+      tester,
+    ) async {
+      await pumpArchived(tester);
+      await answered(tester, () => tester.tap(_key('tracker-archived-reopen')));
+
+      helper.hold('tracker_task');
+      await listAgain(tester, 3, items: [_item()], archive: 'v1');
+      await tester.pumpAndSettle();
+      expect(_key('tracker-archived-banner'), findsOneWidget);
+      expect(_key('tracker-archived-reopen'), findsNothing);
+      expect(_key('tracker-archived-forget'), findsNothing);
+
+      helper.letGo('tracker_task');
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(_key('tracker-archived-banner'), findsNothing);
+    });
+
+    // Codex's review of the archive, 2026-12-01, finding 15: a file waiting
+    // under the field stays in the draft as the task goes to the archive,
+    // the unsent block names it, and «Discard» lets it go, the file itself
+    // left where it is.
+    testWidgets('a file waiting with the comment stays unsent as the task '
+        'goes to the archive', (tester) async {
+      archiveOf({
+        'v1': const [],
+        'v2': [row13()],
+      });
+      helper.reply('tracker_archived_task', archivedAnswer());
+      final tab = await pumpTab(tester, list: _list(archive: 'v1'));
+      final path = trackerTabPath(_project, 13);
+      final notes = '${scratch.path}/important.txt';
+      File(notes).writeAsStringSync('unpublished attachment');
+      clipboard(tester, text: 'important.txt', files: [notes]);
+      await tester.tap(_key('tracker-comment'));
+      await commandV(tester);
+      expect(tab.book.draft(path)?.files, [notes]);
+
+      await listAgain(tester, 2, items: const [], archive: 'v2');
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+
+      expect(_key('tracker-archived-banner'), findsOneWidget);
+      expect(tab.book.draft(path)?.files, [notes]);
+      expect(_key('tracker-unsent-file-0'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: _key('tracker-unsent'),
+          matching: find.text('important.txt'),
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(_key('tracker-unsent-discard'));
+      await tester.pumpAndSettle();
+      expect(tab.book.draft(path), isNull);
+      expect(_key('tracker-unsent'), findsNothing);
+      expect(File(notes).existsSync(), isTrue);
+    });
+
+    // Codex's review of the archive, 2026-12-01, finding 16: in a window of
+    // 800×600 the last of 80 tasks of an archived epic is reached by
+    // scrolling their list, and nothing overflows.
+    testWidgets('the last task of a large archived epic is reached by '
+        'scrolling', (tester) async {
+      final opened = <int>[];
+      final tasks = [
+        for (var number = 14; number <= 93; number++)
+          {
+            ..._archivedRow(number, 'Child $number', '13-feed/$number-child'),
+            'epic': 13,
+          },
+      ];
+      await pumpArchived(
+        tester,
+        isEpic: true,
+        tasks: tasks,
+        onOpenTask: opened.add,
+      );
+      expect(tester.takeException(), isNull);
+      expect(_key('tracker-archived-task-93').hitTestable(), findsNothing);
+
+      await tester.scrollUntilVisible(
+        _key('tracker-archived-task-93'),
+        200,
+        scrollable: find.descendant(
+          of: _key('tracker-archived-tasks'),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(_key('tracker-archived-task-93'));
+      await tester.pumpAndSettle();
+      expect(opened, [93]);
+    });
+
+    // The same finding: a long unsent comment scrolls in its block, and
+    // «Copy» and «Discard» stay in the window under it.
+    testWidgets('a long unsent comment scrolls and keeps its words to press', (
+      tester,
+    ) async {
+      archiveOf({
+        'v1': const [],
+        'v2': [row13()],
+      });
+      helper.reply('tracker_archived_task', archivedAnswer());
+      await pumpTab(tester, list: _list(archive: 'v1'));
+      await tester.enterText(
+        _key('tracker-comment'),
+        [for (var line = 0; line < 100; line++) 'line $line'].join('\n'),
+      );
+      await tester.pumpAndSettle();
+
+      await listAgain(tester, 2, items: const [], archive: 'v2');
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(_key('tracker-archived-banner'), findsOneWidget);
+      expect(_key('tracker-unsent-copy').hitTestable(), findsOneWidget);
+      expect(_key('tracker-unsent-discard').hitTestable(), findsOneWidget);
+      expect(find.byType(TrackerFeed), findsOneWidget);
+    });
+
+    // Both at once, an epic of 80 tasks and 100 lines unsent: still in the
+    // window.
+    testWidgets('a large archived epic with a long unsent comment fits', (
+      tester,
+    ) async {
+      final tasks = [
+        for (var number = 14; number <= 93; number++)
+          {
+            ..._archivedRow(number, 'Child $number', '13-feed/$number-child'),
+            'epic': 13,
+          },
+      ];
+      archiveOf({
+        'v1': const [],
+        'v2': [row13(isEpic: true), ...tasks],
+      });
+      helper.reply(
+        'tracker_archived_task',
+        archivedAnswer(isEpic: true, tasks: tasks),
+      );
+      await pumpTab(
+        tester,
+        list: _list(items: [_item(isEpic: true)], archive: 'v1'),
+        answer: task(isEpic: true),
+      );
+      await tester.enterText(
+        _key('tracker-comment'),
+        [for (var line = 0; line < 100; line++) 'line $line'].join('\n'),
+      );
+      await tester.pumpAndSettle();
+
+      await listAgain(tester, 2, items: const [], archive: 'v2');
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(_key('tracker-archived-tasks'), findsOneWidget);
+      expect(_key('tracker-unsent-discard').hitTestable(), findsOneWidget);
+      // The feed keeps its share of the tab.
+      expect(tester.getSize(find.byType(TrackerFeed)).height, greaterThan(0));
+    });
+
+    // Codex's review of the archive, 2026-12-01, finding 20: the tags'
+    // field open as the task goes to the archive closes, and the tags typed
+    // in it stay with the rest unsent.
+    testWidgets('tags being typed as the task goes to the archive stay '
+        'unsent, their field closed', (tester) async {
+      archiveOf({
+        'v1': const [],
+        'v2': [row13()],
+      });
+      helper.reply('tracker_archived_task', archivedAnswer());
+      final tab = await pumpTab(tester, list: _list(archive: 'v1'));
+      await tester.tap(_key('tracker-task-tags-edit'));
+      await tester.pumpAndSettle();
+      await tester.enterText(_key('tracker-task-tags'), 'new tag');
+
+      await listAgain(tester, 2, items: const [], archive: 'v2');
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+
+      expect(_key('tracker-archived-banner'), findsOneWidget);
+      expect(_key('tracker-task-tags'), findsNothing);
+      expect(
+        FocusManager.instance.primaryFocus?.debugLabel,
+        isNot('tracker-task-tags'),
+      );
+      expect(tab.book.draft(trackerTabPath(_project, 13))?.text, 'new tag');
+      expect(find.text('new tag'), findsOneWidget);
+      expect(changes(), isEmpty);
+    });
+
+    testWidgets('reopen pressed twice sends one TrackerReopen', (tester) async {
+      await pumpArchived(tester);
+      helper.hold('tracker_change');
+
+      await tester.tap(_key('tracker-archived-reopen'));
+      await tester.pump();
+      await tester.tap(_key('tracker-archived-reopen'));
+      await tester.pump();
+      helper.letGo('tracker_change');
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+
+      expect(changes(), [
+        {'kind': 'reopen', 'number': 13, 'delivered': false},
+      ]);
+    });
+  });
+
+  group('stages', () {
+    final words = lookupAppLocalizations(const Locale('en'));
+    const workflow = <String, Object?>{
+      'origin': 'standard',
+      'problems': <Object?>[],
+      'cycles': {
+        'task': [
+          {
+            'id': 'requirements',
+            'name': 'Requirements',
+            'gate': true,
+            'optional': true,
+          },
+          {'id': 'research', 'name': 'Research'},
+          {'id': 'design', 'name': 'Design', 'gate': true},
+          {'id': 'build', 'name': 'Build'},
+          {'id': 'acceptance', 'name': 'Acceptance', 'gate': true},
+        ],
+        'epic': [
+          {'id': 'plan', 'name': 'Plan', 'gate': true},
+        ],
+        'release': [
+          {'id': 'changes', 'name': 'Changes'},
+          {'id': 'publish', 'name': 'Publishing'},
+        ],
+      },
+    };
+
+    /// Task 13 on review at [stage], the list knowing the workflow.
+    Map<String, Object?> staged({
+      String stage = 'build',
+      String status = 'review',
+      bool marked = true,
+    }) => {
+      ..._item(),
+      'status': status,
+      'stage': stage,
+      'entered': ['design', 'build'],
+      'skipped': ['requirements'],
+      'marked': marked,
+      'wait_since': 4,
+    };
+
+    Future<void> pumpStaged(
+      WidgetTester tester, {
+      Map<String, Object?>? item,
+      Brightness? brightness,
+    }) async {
+      final row = item ?? staged();
+      await pumpTab(
+        tester,
+        brightness: brightness,
+        list: _list(items: [row], workflow: workflow),
+        answer: {
+          ...task(),
+          'item': row,
+          'skip_reasons': {'requirements': 'nothing to ask'},
+        },
+      );
+    }
+
+    Text stageText(WidgetTester tester, String key) =>
+        tester.widget<Text>(_key('tracker-stage-$key'));
+
+    /// Picks [type] in the heading's «Type ▾».
+    Future<void> chooseType(WidgetTester tester, String type) async {
+      await tester.tap(_key('tracker-tab-type'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('tracker-tab-type-to-$type'));
+      await tester.pumpAndSettle();
+    }
+
+    // Review of task 104, finding 5: a choice turns the sign and the strip
+    // at once, before the helper answers, and a second one turns it on from
+    // there; a refusal shows the kind read again. The kind is chosen in
+    // «Type ▾», as the epic, the release and the mode are (task 160).
+    testWidgets('a kind chosen turns the sign and its stages at once', (
+      tester,
+    ) async {
+      final typed = {
+        ...workflow,
+        'cycles': {
+          ...workflow['cycles']! as Map<String, Object?>,
+          'task': [
+            for (final stage
+                in (workflow['cycles']! as Map<String, Object?>)['task']!
+                    as List<Object?>)
+              if ((stage! as Map<String, Object?>)['id'] == 'research')
+                {
+                  ...stage as Map<String, Object?>,
+                  'except': ['bug'],
+                }
+              else
+                stage,
+          ],
+        },
+      };
+      final row = {...staged(), 'type': 'feature'};
+      await pumpTab(
+        tester,
+        list: _list(items: [row], workflow: typed),
+        answer: {...task(), 'item': row},
+      );
+      expect(_key('tracker-stage-research'), findsOneWidget);
+
+      helper.refuse(
+        'tracker_change',
+        code: 'tracker_write_failed',
+        message: 'Could not write.',
+      );
+      await tester.tap(_key('tracker-tab-type'));
+      await tester.pumpAndSettle();
+      await answered(tester, () => tester.tap(_key('tracker-tab-type-to-bug')));
+      expect(find.text('Could not write.'), findsOneWidget);
+      expect(_key('tracker-task-type-feature'), findsOneWidget);
+      expect(find.text(words.trackerTypeOfTask('feature')), findsOneWidget);
+      expect(_key('tracker-stage-research'), findsOneWidget);
+
+      helper.stopRefusing('tracker_change');
+      helper.hold('tracker_change');
+      await chooseType(tester, 'bug');
+      expect(_key('tracker-task-type-bug'), findsOneWidget);
+      expect(find.text(words.trackerTypeOfTask('bug')), findsOneWidget);
+      expect(_key('tracker-stage-research'), findsNothing);
+      await chooseType(tester, 'debt');
+      expect(_key('tracker-task-type-debt'), findsOneWidget);
+      expect(find.text(words.trackerTypeOfTask('debt')), findsOneWidget);
+      expect(_key('tracker-stage-research'), findsOneWidget);
+      expect(changes().skip(1), [
+        {'kind': 'set_type', 'number': 13, 'type': 'bug'},
+        {'kind': 'set_type', 'number': 13, 'type': 'debt'},
+      ]);
+      await answered(tester, () async => helper.letGo('tracker_change'));
+    });
+
+    // «цвет значков задачи не соответствует тому, что в панели», «это
+    // должны быть цвета из палитры», then «тогда оставляй как сейчас» (the
+    // owner's task 126, 2026-12-05): in either theme a bug's sign in the
+    // palette's red, the number, the title and the stages in its sky as
+    // is, neither brightened on the dark ground nor brought near it.
+    for (final brightness in Brightness.values) {
+      testWidgets("the heading wears the palette's colours as is in the "
+          '${brightness.name} theme', (tester) async {
+        await pumpStaged(
+          tester,
+          item: {...staged(), 'type': 'bug'},
+          brightness: brightness,
+        );
+        expect(
+          Theme.of(tester.element(_key('tracker-heading'))).brightness,
+          brightness,
+        );
+        final sky = sectionHueColour(SectionHue.sky, brightness);
+        expect(
+          tester
+              .widget<AgentMark>(
+                find.descendant(
+                  of: _key('tracker-task-type-bug'),
+                  matching: find.byType(AgentMark),
+                ),
+              )
+              .color,
+          sectionHueColour(SectionHue.red, brightness),
+        );
+        expect(tester.widget<Text>(find.text('#13')).style!.color, sky);
+        expect(
+          tester.widget<TextField>(_key('tracker-task-title')).style!.color,
+          sky,
+        );
+        expect(stageText(tester, 'design').style!.color, sky);
+        expect(stageText(tester, 'build').style!.color, sky);
+      });
+    }
+
+    /// «первой строкой над "Задачей" поместить задачу трекера с её
+    /// состоянием и этапом» (the owner's task 80, 2026-12-04): what the
+    /// summary over a session's Conversation names of a task it holds; its
+    /// kind and the panel's pill since task 82 («!» убрать, цвета состояния
+    /// сделать такими же как в панели, включая фон», the owner, 2026-12-04).
+    testWidgets('a held tab says its kind, state and stage for the summary', (
+      tester,
+    ) async {
+      final path = trackerTabPath(_project, 13);
+      final en = lookupAppLocalizations(const Locale('en'));
+      final ru = lookupAppLocalizations(const Locale('ru'));
+      expect(trackerTabHeld(en, null, path), isNull);
+      ({TrackerItem item, bool accepted, String? stage}) pillOf(Widget pill) =>
+          switch (pill) {
+            TrackerHeldPill(:final item, :final accepted, :final stage) => (
+              item: item,
+              accepted: accepted,
+              stage: stage,
+            ),
+            _ => throw StateError('not a held pill: $pill'),
+          };
+
+      final working = await pumpTab(
+        tester,
+        list: _list(
+          items: [
+            {...staged(status: 'working'), 'type': 'bug'},
+          ],
+          workflow: workflow,
+        ),
+      );
+      final work = trackerTabHeld(en, working.book, path)!;
+      expect(work.type, TrackerTaskType.bug);
+      expect(work.turns, isTrue);
+      expect(work.label, '#13 The feed with pictures');
+      expect(work.state, 'in progress');
+      expect(pillOf(work.pill).item.status, TrackerStatus.working);
+      expect(pillOf(work.pill).accepted, isFalse);
+      // No stage in the pill, the stages under the line say it: «плашка -
+      // вариант 1» (the owner's task 115, 2026-12-05).
+      expect(pillOf(work.pill).stage, isNull);
+      expect(trackerTabHeld(ru, working.book, path)?.state, 'в работе');
+      // Its stages as its page's heading says them, in the colour given:
+      // «в Беседе под Задачей помести информацию про этапы, как они сейчас
+      // показываются в Задаче. только цвет возьми небесный, как у Задачи»
+      // (the owner's task 115, 2026-12-05).
+      const sky = Color(0xFF00AAFF);
+      final strip = work.stages!(sky) as TrackerHeldStages;
+      expect(
+        strip.cycle,
+        working.book.list(_project)!.workflow!.cycleOf(strip.item),
+      );
+      expect(strip.cycle, isNotEmpty);
+      expect(strip.item.status, TrackerStatus.working);
+      expect(strip.colour, sky);
+      expect(
+        trackerTabHeld(en, working.book, trackerTabPath(_project, 99)),
+        isNull,
+      );
+
+      final review = await pumpTab(
+        tester,
+        list: _list(
+          items: [staged(stage: 'acceptance')],
+          workflow: workflow,
+        ),
+      );
+      final waits = trackerTabHeld(en, review.book, path)!;
+      // A task with no kind yet still turns: its sign is the feature's,
+      // dimmed.
+      expect(waits.type, isNull);
+      expect(waits.turns, isTrue);
+      expect(waits.state, 'review');
+      expect(pillOf(waits.pill).stage, isNull);
+      expect(pillOf(waits.pill).accepted, isFalse);
+
+      // Accepted on its last stage, it waits for its session: its pill says
+      // so, as the panel's row does.
+      final accepted = await pumpTab(
+        tester,
+        list: _list(
+          items: [
+            {...staged(stage: 'acceptance'), 'accepted': 'acceptance'},
+          ],
+          workflow: workflow,
+        ),
+      );
+      final done = trackerTabHeld(en, accepted.book, path)!;
+      expect(done.state, 'accepted');
+      expect(pillOf(done.pill).accepted, isTrue);
+
+      // An epic has no kind to turn; its pill is an epic's.
+      final epic = await pumpTab(
+        tester,
+        list: _list(
+          items: [
+            {..._item(isEpic: true), 'status': null, 'session': 'claude a1'},
+          ],
+        ),
+      );
+      final held = trackerTabHeld(en, epic.book, path)!;
+      expect(held.turns, isFalse);
+      expect(held.state, 'in progress');
+      expect(pillOf(held.pill).item.isEpic, isTrue);
+      expect(pillOf(held.pill).stage, isNull);
+      expect(held.stages, isNull, reason: 'no workflow, no stages');
+
+      // An epic at a gate waits for the owner, as its pill and row say.
+      final gate = await pumpTab(
+        tester,
+        list: _list(
+          items: [
+            {
+              ..._item(isEpic: true),
+              'status': null,
+              'session': 'claude a1',
+              'stage': 'plan',
+              'at_gate': 'plan',
+            },
+          ],
+          workflow: workflow,
+        ),
+      );
+      expect(trackerTabHeld(en, gate.book, path)?.state, 'waits for you');
+      expect(trackerTabHeld(ru, gate.book, path)?.state, 'ждёт тебя');
+      expect(pillOf(trackerTabHeld(en, gate.book, path)!.pill).stage, isNull);
+
+      // A broken task's kind is not turned: its file takes no change.
+      final broken = await pumpTab(
+        tester,
+        list: _list(items: [_item(headerBroken: true, type: 'debt')]),
+      );
+      expect(trackerTabHeld(en, broken.book, path)?.turns, isFalse);
+      expect(trackerTabHeld(en, broken.book, path)?.type, TrackerTaskType.debt);
+
+      // A task of a state this build does not know: no state, as its row
+      // has no pill.
+      final unknown = await pumpTab(
+        tester,
+        list: _list(
+          items: [
+            {..._item(), 'status': 'pondering'},
+          ],
+        ),
+      );
+      expect(trackerTabHeld(en, unknown.book, path)?.state, '');
+    });
+
+    testWidgets("the state is the panel's pill with its colour, tint and "
+        'stage', (tester) async {
+      final en = lookupAppLocalizations(const Locale('en'));
+      final theme = ThemeData(brightness: Brightness.dark);
+      Future<TrackerPill?> drawn(Widget pill) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            locale: const Locale('en'),
+            localizationsDelegates: localizationDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Material(child: Center(child: pill)),
+          ),
+        );
+        final found = find.byType(TrackerPill);
+        return found.evaluate().isEmpty
+            ? null
+            : tester.widget<TrackerPill>(found);
+      }
+
+      void same(TrackerPill? pill, TrackerPill row) {
+        if (pill == null) fail('no pill');
+        expect(pill.words, row.words);
+        expect(pill.colour, row.colour);
+        expect(pill.outlined, row.outlined);
+        expect(pill.dim, row.dim);
+        expect(pill.stage, row.stage);
+      }
+
+      final review = TrackerItem.fromJson(staged(stage: 'acceptance'));
+      same(
+        await drawn(
+          TrackerHeldPill(item: review, accepted: false, stage: 'Acceptance'),
+        ),
+        TrackerPill.status(
+          theme,
+          en,
+          TrackerStatus.review,
+          stage: 'Acceptance',
+        ),
+      );
+      same(
+        await drawn(
+          TrackerHeldPill(item: review, accepted: true, stage: 'Acceptance'),
+        ),
+        TrackerPill.status(
+          theme,
+          en,
+          TrackerStatus.review,
+          stage: 'Acceptance',
+          accepted: true,
+        ),
+      );
+      final epic = TrackerItem.fromJson({
+        ..._item(isEpic: true),
+        'status': null,
+        'session': 'claude a1',
+        'stage': 'plan',
+        'at_gate': 'plan',
+      });
+      same(
+        await drawn(
+          TrackerHeldPill(item: epic, accepted: false, stage: 'Plan'),
+        ),
+        TrackerPill.epic(theme, en, epic, stage: 'Plan'),
+      );
+      // A state this build does not know: no pill.
+      await drawn(
+        TrackerHeldPill(
+          item: TrackerItem.fromJson({..._item(), 'status': 'pondering'}),
+          accepted: false,
+        ),
+      );
+      expect(find.byType(TrackerPill), findsNothing);
+    });
+
+    // «подсказка о причине пропуска нужна - если в сводке указана задача,
+    // то она открыта. найди выход» (the owner's task 115, 2026-12-05).
+    testWidgets("a held task's stages in the summary read why a stage was "
+        'skipped', (tester) async {
+      final row = staged(status: 'working');
+      final tab = await pumpTab(
+        tester,
+        list: _list(items: [row], workflow: workflow),
+        answer: {
+          ...task(),
+          'item': row,
+          'skip_reasons': {'requirements': 'nothing to ask'},
+        },
+      );
+      final words = lookupAppLocalizations(const Locale('en'));
+      final held = trackerTabHeld(
+        words,
+        tab.book,
+        trackerTabPath(_project, 13),
+      )!;
+      const sky = Color(0xFF00AAFF);
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: localizationDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Material(child: held.stages!(sky)),
+        ),
+      );
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(
+        stageText(tester, 'requirements').style!.decoration,
+        TextDecoration.lineThrough,
+      );
+      expect(
+        find.byTooltip(words.trackerStageSkippedTip('nothing to ask')),
+        findsOneWidget,
+      );
+      expect(stageText(tester, 'design').style!.color, sky);
+    });
+
+    // Skipped, gone back to, and skipped again for another reason, while
+    // the summary stays: the new reason is read (codex review of task 115,
+    // finding 8).
+    testWidgets("a held task's stage skipped again says the new reason", (
+      tester,
+    ) async {
+      final row = staged(status: 'working');
+      final tab = await pumpTab(
+        tester,
+        list: _list(items: [row], workflow: workflow),
+        answer: {
+          ...task(),
+          'item': row,
+          'skip_reasons': {'requirements': 'nothing to ask'},
+        },
+      );
+      final words = lookupAppLocalizations(const Locale('en'));
+      const sky = Color(0xFF00AAFF);
+      final first = trackerTabHeld(
+        words,
+        tab.book,
+        trackerTabPath(_project, 13),
+      )!.stages!(sky) as TrackerHeldStages;
+      Future<void> show(Map<String, Object?> item) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            localizationsDelegates: localizationDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Material(
+              child: TrackerHeldStages(
+                book: first.book,
+                project: first.project,
+                cycle: first.cycle,
+                item: TrackerItem.fromJson(item),
+                colour: sky,
+              ),
+            ),
+          ),
+        );
+        await tester.runAsync(pumpEventQueue);
+        await tester.pumpAndSettle();
+      }
+
+      await show(row);
+      expect(
+        find.byTooltip(words.trackerStageSkippedTip('nothing to ask')),
+        findsOneWidget,
+      );
+      // Back on it: none skipped.
+      await show({...row, 'skipped': <String>[], 'stage': 'requirements'});
+      // Skipped again, for another reason.
+      helper.reply('tracker_task', {
+        ...task(),
+        'item': row,
+        'skip_reasons': {'requirements': 'asked already'},
+      });
+      await show(row);
+      expect(
+        find.byTooltip(words.trackerStageSkippedTip('asked already')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the heading draws the stages: passed, skipped with its '
+        'reason, not passed, the current bold, the rest quiet', (tester) async {
+      await pumpStaged(tester);
+      final words = lookupAppLocalizations(const Locale('en'));
+
+      expect(_key('tracker-task-stages'), findsOneWidget);
+      for (final (key, name) in [
+        ('requirements', 'Requirements'),
+        ('research', 'Research'),
+        ('design', 'Design'),
+        ('build', 'Build'),
+        ('acceptance', 'Acceptance'),
+      ]) {
+        expect(stageText(tester, key).data, name);
+      }
+      final passed = stageText(tester, 'design').style!;
+      final skipped = stageText(tester, 'requirements').style!;
+      final missed = stageText(tester, 'research').style!;
+      final current = stageText(tester, 'build').style!;
+      final ahead = stageText(tester, 'acceptance').style!;
+      expect(skipped.decoration, TextDecoration.lineThrough);
+      expect(
+        find.byTooltip(words.trackerStageSkippedTip('nothing to ask')),
+        findsOneWidget,
+      );
+      expect(missed.decoration, TextDecoration.underline);
+      expect(missed.decorationStyle, TextDecorationStyle.dashed);
+      expect(find.byTooltip(words.trackerStageMissedTip), findsOneWidget);
+      expect(current.fontWeight, FontWeight.bold);
+      expect(passed.fontWeight, isNot(FontWeight.bold));
+      // «сделай галочку у пройденных этапов» (the owner, 2026-12-03): on
+      // the last stage nothing ahead is dimmed, and the colour alone said
+      // nothing.
+      final tick = tester.widget<Text>(_key('tracker-stage-tick-design'));
+      expect(tick.data, '✓ ');
+      expect(
+        tick.style!.color,
+        sectionHueColour(
+          SectionHue.green,
+          Theme.of(tester.element(_key('tracker-heading'))).brightness,
+        ),
+        reason: "the palette's green (task 89)",
+      );
+      expect(
+        tester.getTopRight(_key('tracker-stage-tick-design')).dx,
+        lessThanOrEqualTo(tester.getTopLeft(_key('tracker-stage-design')).dx),
+        reason: 'the tick stands before the stage',
+      );
+      for (final key in ['requirements', 'research', 'build', 'acceptance']) {
+        expect(
+          _key('tracker-stage-tick-$key'),
+          findsNothing,
+          reason: '$key is not passed',
+        );
+      }
+      expect(ahead.color, isNot(passed.color), reason: 'quiet');
+      expect(skipped.color, ahead.color);
+      expect(
+        tester.getTopLeft(_key('tracker-stage-requirements')).dx,
+        lessThan(tester.getTopLeft(_key('tracker-stage-acceptance')).dx),
+        reason: 'one line, in the order of the cycle',
+      );
+      expect(
+        tester.getTopLeft(_key('tracker-stage-requirements')).dy,
+        tester.getTopLeft(_key('tracker-stage-acceptance')).dy,
+      );
+      // Right under the title, over the folder, in the title's sky, the pill
+      // with no stage: «давай во вкладке Задачи также: этапы перемести
+      // к названию и сделай небесным цветом, а плашке - только состояние»
+      // (the owner's task 115, 2026-12-05).
+      final name = tester.getRect(_key('tracker-heading-name'));
+      final strip = tester.getRect(_key('tracker-task-stages'));
+      expect(strip.top, closeTo(name.bottom, 0.01));
+      expect(
+        tester.getTopLeft(_key('tracker-task-folder')).dy,
+        closeTo(strip.bottom, 0.01),
+      );
+      expect(
+        passed.color,
+        heldTaskWords(
+          Theme.of(tester.element(_key('tracker-heading'))).brightness,
+        ),
+      );
+      expect(
+        tester
+            .widget<TrackerPill>(
+              find.descendant(
+                of: _key('tracker-heading-state'),
+                matching: find.byType(TrackerPill),
+              ),
+            )
+            .stage,
+        isNull,
+      );
+    });
+
+    // «галочку выполнения этапа сделать зелёной (из палитры), а отменённым
+    // этапам добавь красный (из палитры) крестик» (the owner's task 89): the
+    // signs in the palette's green and red, the names as they were.
+    for (final brightness in Brightness.values) {
+      testWidgets('a passed stage is ticked in the green of the palette, a '
+          'skipped one crossed in its red (${brightness.name})', (
+        tester,
+      ) async {
+        await pumpStaged(tester, brightness: brightness);
+        expect(
+          Theme.of(tester.element(_key('tracker-task-stages'))).brightness,
+          brightness,
+        );
+
+        final tick = tester.widget<Text>(_key('tracker-stage-tick-design'));
+        expect(tick.data, '✓ ');
+        expect(
+          tick.style!.color,
+          sectionHueColour(SectionHue.green, brightness),
+        );
+        final cross = tester.widget<Text>(
+          _key('tracker-stage-cross-requirements'),
+        );
+        expect(cross.data, '✗ ');
+        expect(
+          cross.style!.color,
+          sectionHueColour(SectionHue.red, brightness),
+        );
+        expect(
+          tester.getTopRight(_key('tracker-stage-cross-requirements')).dx,
+          lessThanOrEqualTo(
+            tester.getTopLeft(_key('tracker-stage-requirements')).dx,
+          ),
+          reason: 'the cross stands before the stage',
+        );
+        expect(
+          tester.getTopLeft(_key('tracker-stage-cross-requirements')).dy,
+          tester.getTopLeft(_key('tracker-stage-requirements')).dy,
+        );
+        for (final key in ['research', 'design', 'build', 'acceptance']) {
+          expect(
+            _key('tracker-stage-cross-$key'),
+            findsNothing,
+            reason: '$key is not skipped',
+          );
+        }
+
+        // The names keep their look: the passed one in the strip's colour,
+        // the skipped one quiet and struck out.
+        final passed = stageText(tester, 'design').style!;
+        final skipped = stageText(tester, 'requirements').style!;
+        expect(passed.color, isNot(tick.style!.color));
+        expect(skipped.decoration, TextDecoration.lineThrough);
+        expect(skipped.color, stageText(tester, 'acceptance').style!.color);
+      });
+    }
+
+    // «в выполненных задач этап приёмки выделен жирным, будто он до сих пор
+    // выполняется ... я бы рассчитывал, что он будет отмечен выполненным -
+    // т.е. с галочкой» (the owner's task 122); a dropped task's stage quiet,
+    // as the owner chose.
+    Map<String, Object?> closed(String status) => {
+      ...staged(stage: 'acceptance', status: status),
+      'entered': ['design', 'build', 'acceptance'],
+      'closed': '2026-12-05 15:00',
+    };
+
+    testWidgets('a done task ticks the stage it closed on, not bold', (
+      tester,
+    ) async {
+      await pumpStaged(tester, item: closed('done'));
+      final passed = stageText(tester, 'build').style!;
+      final done = stageText(tester, 'acceptance').style!;
+      expect(_key('tracker-stage-tick-acceptance'), findsOneWidget);
+      expect(done.fontWeight, isNot(FontWeight.bold));
+      expect(done.color, passed.color);
+    });
+
+    // A task is done by its status: the desk archives it so whether or not
+    // it has a closing stamp.
+    testWidgets('a done task with no closing stamp ticks its stage too', (
+      tester,
+    ) async {
+      await pumpStaged(tester, item: {...closed('done'), 'closed': null});
+      expect(_key('tracker-stage-tick-acceptance'), findsOneWidget);
+      expect(
+        stageText(tester, 'acceptance').style!.fontWeight,
+        isNot(FontWeight.bold),
+      );
+    });
+
+    testWidgets('a dropped task leaves the stage it stopped on quiet', (
+      tester,
+    ) async {
+      await pumpStaged(tester, item: closed('dropped'));
+      final dropped = stageText(tester, 'acceptance').style!;
+      expect(_key('tracker-stage-tick-acceptance'), findsNothing);
+      expect(_key('tracker-stage-tick-build'), findsOneWidget);
+      expect(dropped.fontWeight, isNot(FontWeight.bold));
+      expect(
+        dropped.color,
+        stageText(tester, 'requirements').style!.color,
+        reason: 'quiet',
+      );
+      expect(
+        dropped.decoration ?? TextDecoration.none,
+        TextDecoration.none,
+        reason: 'as a stage ahead: neither struck out nor underlined',
+      );
+    });
+
+    // An epic has no status: closed, it carries `closed` alone.
+    testWidgets('a closed epic ticks the stage it closed on, not bold', (
+      tester,
+    ) async {
+      await pumpStaged(
+        tester,
+        item: {
+          ..._item(isEpic: true),
+          'status': null,
+          'stage': 'plan',
+          'entered': ['plan'],
+          'marked': true,
+          'closed': '2026-12-05 15:00',
+        },
+      );
+      expect(_key('tracker-stage-tick-plan'), findsOneWidget);
+      expect(
+        stageText(tester, 'plan').style!.fontWeight,
+        isNot(FontWeight.bold),
+      );
+    });
+
+    // A release, like an epic, carries `closed` alone.
+    testWidgets('a closed release ticks the stage it closed on, not bold', (
+      tester,
+    ) async {
+      await pumpStaged(
+        tester,
+        item: {
+          ..._item(),
+          'is_release': true,
+          'status': null,
+          'stage': 'publish',
+          'entered': ['changes', 'publish'],
+          'marked': true,
+          'closed': '2026-12-05 15:00',
+        },
+      );
+      expect(_key('tracker-stage-tick-changes'), findsOneWidget);
+      expect(_key('tracker-stage-tick-publish'), findsOneWidget);
+      expect(
+        stageText(tester, 'publish').style!.fontWeight,
+        isNot(FontWeight.bold),
+      );
+    });
+
+    testWidgets('a line too long for the tab goes on below, each stage with '
+        'its arrow, and nothing scrolls', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(360, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await pumpStaged(tester);
+
+      double top(String key) => tester.getTopLeft(_key(key)).dy;
+      expect(
+        top('tracker-stage-acceptance'),
+        greaterThan(top('tracker-stage-requirements')),
+        reason: 'the line wraps',
+      );
+      for (final id in ['research', 'design', 'build', 'acceptance']) {
+        expect(
+          top('tracker-stage-arrow-$id'),
+          top('tracker-stage-$id'),
+          reason: 'the arrow before $id stays on its line',
+        );
+        expect(
+          tester.getTopRight(_key('tracker-stage-arrow-$id')).dx,
+          lessThanOrEqualTo(tester.getTopLeft(_key('tracker-stage-$id')).dx),
+        );
+      }
+      expect(
+        top('tracker-stage-tick-design'),
+        top('tracker-stage-design'),
+        reason: 'the tick goes with its stage',
+      );
+      expect(
+        top('tracker-stage-cross-requirements'),
+        top('tracker-stage-requirements'),
+        reason: 'the cross goes with its stage',
+      );
+      expect(
+        find.descendant(
+          of: _key('tracker-task-stages'),
+          matching: find.byType(Scrollable),
+        ),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    // Review of task 89, finding 1: a stage's name longer than the tab
+    // overflowed its line once the cross stood before it, and the current
+    // stage's after its arrow did before that.
+    testWidgets('a stage\'s name longer than the tab is cut on its line, '
+        'its sign and its arrow kept', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(360, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final long = 'Requirements ' * 5;
+      final longer = 'Build ' * 12;
+      final cycles = workflow['cycles']! as Map<String, Object?>;
+      await pumpTab(
+        tester,
+        list: _list(
+          items: [staged()],
+          workflow: {
+            ...workflow,
+            'cycles': {
+              ...cycles,
+              'task': [
+                for (final stage in cycles['task']! as List<Object?>)
+                  switch ((stage! as Map<String, Object?>)['id']) {
+                    'requirements' => {
+                      ...stage as Map<String, Object?>,
+                      'name': long,
+                    },
+                    'build' => {
+                      ...stage as Map<String, Object?>,
+                      'name': longer,
+                    },
+                    _ => stage,
+                  },
+              ],
+            },
+          },
+        ),
+        answer: {
+          ...task(),
+          'item': staged(),
+          'skip_reasons': {'requirements': 'nothing to ask'},
+        },
+      );
+      expect(tester.takeException(), isNull);
+      final right = tester.getTopRight(_key('tracker-task-stages')).dx;
+      for (final id in ['requirements', 'build']) {
+        expect(
+          tester.getTopRight(_key('tracker-stage-$id')).dx,
+          lessThanOrEqualTo(right),
+          reason: '$id stays in the tab',
+        );
+      }
+      expect(_key('tracker-stage-cross-requirements'), findsOneWidget);
+      expect(_key('tracker-stage-arrow-build'), findsOneWidget);
+      expect(
+        tester.getTopLeft(_key('tracker-stage-cross-requirements')).dy,
+        tester.getTopLeft(_key('tracker-stage-requirements')).dy,
+      );
+    });
+
+    testWidgets('a key the file no longer has stands first, quiet', (
+      tester,
+    ) async {
+      await pumpStaged(tester, item: staged(stage: 'old-build'));
+      final words = lookupAppLocalizations(const Locale('en'));
+      expect(stageText(tester, 'old-build').data, 'old-build');
+      expect(
+        find.byTooltip(words.trackerStageGone('old-build')),
+        findsOneWidget,
+      );
+      expect(
+        tester.getTopLeft(_key('tracker-stage-old-build')).dx,
+        lessThan(tester.getTopLeft(_key('tracker-stage-requirements')).dx),
+      );
+      expect(
+        stageText(tester, 'old-build').style!.color,
+        stageText(tester, 'acceptance').style!.color,
+      );
+      // A task is accepted there as the helper takes it, or returned to any
+      // stage of the cycle (review of task 104, finding 1).
+      expect(_key('tracker-tab-stage-accept-stage'), findsOneWidget);
+      expect(_key('tracker-tab-stage-return'), findsOneWidget);
+    });
+
+    testWidgets('accepted on its last stage, the tab says it waits for its '
+        'session, with no second accept', (tester) async {
+      await pumpStaged(
+        tester,
+        item: {
+          ...staged(stage: 'acceptance'),
+          'accepted': 'acceptance',
+        },
+      );
+      final words = lookupAppLocalizations(const Locale('en'));
+      expect(
+        find.descendant(
+          of: _key('tracker-tab-stage-line'),
+          matching: find.text(words.trackerStageAcceptedLast),
+        ),
+        findsOneWidget,
+      );
+      expect(_key('tracker-tab-stage-accept'), findsNothing);
+      expect(_key('tracker-tab-stage-return'), findsOneWidget);
+    });
+
+    testWidgets('the tab offers the buttons the card does, carrying the '
+        'stage and the wait of the task it shows', (tester) async {
+      await pumpStaged(tester);
+      // The helper refuses neither: the task stays where it was.
+      helper.reply(
+        'tracker_change',
+        _list(revision: 2, items: [staged()], workflow: workflow),
+      );
+      expect(_key('tracker-tab-stage-accept'), findsNothing);
+      await tester.tap(_key('tracker-tab-stage-accept-stage'));
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(changes().last, {
+        'kind': 'accept_stage',
+        'number': 13,
+        'stage': 'build',
+        'since': 4,
+      });
+
+      await tester.tap(_key('tracker-tab-stage-return'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Acceptance'),
+        findsOneWidget,
+        reason: 'the strip alone, not the menu',
+      );
+      await tester.tap(find.text('Design').last);
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(changes().last, {
+        'kind': 'return_to_stage',
+        'number': 13,
+        'stage': 'design',
+      });
+    });
+
+    // The design's «Ворота»: the owner's words go with the return, first
+    // in the feed.
+    testWidgets('a return takes the words of the comment field with it and '
+        'leaves the field empty once it went', (tester) async {
+      await pumpStaged(tester);
+      helper.reply(
+        'tracker_change',
+        _list(revision: 2, items: [staged()], workflow: workflow),
+      );
+      await tester.enterText(_key('tracker-comment'), '  Draw it again  ');
+      await tester.pumpAndSettle();
+      await tester.tap(_key('tracker-tab-stage-return'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Design').last);
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(changes().last, {
+        'kind': 'return_to_stage',
+        'number': 13,
+        'stage': 'design',
+        'text': 'Draw it again',
+      });
+      expect(fieldText(tester, 'tracker-comment'), isEmpty);
+
+      // Refused, the words stay in the field.
+      helper.refuse(
+        'tracker_change',
+        code: 'tracker_stage_stale',
+        message: 'The task has moved on.',
+      );
+      await tester.enterText(_key('tracker-comment'), 'Once more');
+      await tester.pumpAndSettle();
+      await tester.tap(_key('tracker-tab-stage-return'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Build').last);
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(fieldText(tester, 'tracker-comment'), 'Once more');
+      expect(find.text('The task has moved on.'), findsOneWidget);
+    });
+
+    // A reply's words and an entry's edited words are theirs: a return
+    // takes neither, and the field and its bar stay as they were.
+    for (final (action, bar) in [
+      ('reply', 'Reply to ❯'),
+      ('edit', 'Editing'),
+    ]) {
+      testWidgets('a return leaves the words of an entry\'s $action', (
+        tester,
+      ) async {
+        await pumpStaged(tester);
+        helper.reply(
+          'tracker_change',
+          _list(revision: 2, items: [staged()], workflow: workflow),
+        );
+        await act(tester, 0, action);
+        await tester.enterText(_key('tracker-comment'), 'Not for the return');
+        await tester.pumpAndSettle();
+        expect(find.text(bar), findsOneWidget);
+
+        await tester.tap(_key('tracker-tab-stage-return'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Design').last);
+        await tester.runAsync(pumpEventQueue);
+        await tester.pumpAndSettle();
+        expect(changes().last, {
+          'kind': 'return_to_stage',
+          'number': 13,
+          'stage': 'design',
+        });
+        expect(fieldText(tester, 'tracker-comment'), 'Not for the return');
+        expect(find.text(bar), findsOneWidget);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+    }
+
+    testWidgets('a stage key of no key\'s shape is no stage', (tester) async {
+      await pumpStaged(tester, item: staged(stage: 'Old Build'));
+      expect(_key('tracker-task-stages'), findsOneWidget);
+      expect(_key('tracker-stage-Old Build'), findsNothing);
+      expect(
+        stageText(tester, 'build').style!.fontWeight,
+        isNot(FontWeight.bold),
+        reason: 'no stage is current',
+      );
+      expect(_key('tracker-tab-stage-return'), findsNothing);
+    });
+
+    testWidgets('a task from before the stages has no strip and no buttons', (
+      tester,
+    ) async {
+      await pumpTab(tester, list: _list(workflow: workflow));
+      expect(_key('tracker-task-stages'), findsNothing);
+      expect(_key('tracker-tab-stage-return'), findsNothing);
+      expect(_key('tracker-tab-stage-accept'), findsNothing);
+    });
+
+    testWidgets('one working has its strip and no buttons', (tester) async {
+      await pumpStaged(tester, item: staged(status: 'working'));
+      expect(_key('tracker-task-stages'), findsOneWidget);
+      expect(_key('tracker-tab-stage-return'), findsNothing);
+    });
+  });
+
+  group('releases', () {
+    final words = lookupAppLocalizations(const Locale('en'));
+    Map<String, Object?> workflow({bool on = true}) => {
+      'origin': 'standard',
+      'problems': <Object?>[],
+      'cycles': {
+        'task': [
+          {'id': 'build', 'name': 'Build'},
+          {'id': 'acceptance', 'name': 'Acceptance', 'gate': true},
+        ],
+        'epic': <Object?>[],
+        'release': [
+          {'id': 'changes', 'name': 'Changes'},
+          {'id': 'acceptance', 'name': 'Acceptance', 'gate': true},
+          {'id': 'publish', 'name': 'Publishing'},
+        ],
+      },
+      'releases': on,
+    };
+
+    /// Release [number], open, at its first stage.
+    Map<String, Object?> release(
+      int number,
+      String title, {
+      bool next = false,
+      String? folder,
+    }) => {
+      ..._item(),
+      'number': number,
+      'folder': folder ?? '$number-v',
+      'is_release': true,
+      'title': title,
+      'status': null,
+      'marked': true,
+      'stage': 'changes',
+      'entered': ['changes'],
+      'next': next,
+    };
+
+    /// Task [number] of release [inRelease], [status] at [stage].
+    Map<String, Object?> member(
+      int number,
+      String title,
+      String status,
+      int inRelease, {
+      String stage = 'build',
+    }) => {
+      ..._item(),
+      'number': number,
+      'folder': '$number-t',
+      'title': title,
+      'status': status,
+      'release': inRelease,
+      'marked': true,
+      'stage': stage,
+      'entered': [stage],
+    };
+
+    /// The archive's row of release [number], closed on [closed].
+    Map<String, Object?> shipped(
+      int number,
+      String title, {
+      String closed = '2026-11-30T14:02:11+05:00',
+    }) => {
+      ..._archivedRow(number, title, '$number-v'),
+      'kind': 'release',
+      'status': 'closed',
+      'release': null,
+      'closed': closed,
+    };
+
+    /// The tab of release 13 «0.6» with task 14 at work and 15 done in it,
+    /// and release 16 «0.7» open beside it.
+    Future<void> pumpRelease(
+      WidgetTester tester, {
+      Map<String, Object?>? item,
+      bool on = true,
+      String body = 'What is new.',
+    }) async {
+      final items = [
+        item ?? release(13, '0.6'),
+        member(14, 'Login', 'working', 13),
+        member(15, 'Logout', 'done', 13, stage: 'acceptance'),
+        release(16, '0.7'),
+      ];
+      final list = _list(
+        items: items,
+        workflow: workflow(on: on),
+      );
+      await pumpTab(
+        tester,
+        list: list,
+        answer: {...task(), 'item': item ?? release(13, '0.6'), 'body': body},
+      );
+      helper.reply('tracker_change', {...list, 'revision': 2});
+    }
+
+    /// The tab of task 13 at work, beside the next release 20 and release
+    /// 21 «0.7», open; the index at v1 has [rows] when given.
+    Future<void> pumpTask(
+      WidgetTester tester, {
+      Map<String, Object?> extra = const {},
+      bool on = true,
+      List<Map<String, Object?>>? rows,
+    }) async {
+      if (rows != null) archiveOf({'v1': rows});
+      final row = {..._item(), 'status': 'working', ...extra};
+      final list = _list(
+        items: [
+          row,
+          release(20, 'release', next: true, folder: '20-release'),
+          release(21, '0.7'),
+        ],
+        workflow: workflow(on: on),
+        archive: rows == null ? null : 'v1',
+      );
+      await pumpTab(tester, list: list, answer: {...task(), 'item': row});
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      helper.reply('tracker_change', {...list, 'revision': 2});
+    }
+
+    Future<void> press(WidgetTester tester, String key) async {
+      await tester.tap(_key(key));
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a task of a release the owner accepted on its last stage '
+        'says accepted on its pill, not that it waits', (tester) async {
+      final list = _list(
+        items: [
+          release(13, '0.6'),
+          {
+            ...member(14, 'Login', 'review', 13, stage: 'acceptance'),
+            'accepted': 'acceptance',
+          },
+          member(15, 'Logout', 'review', 13, stage: 'acceptance'),
+        ],
+        workflow: workflow(),
+      );
+      await pumpTab(
+        tester,
+        list: list,
+        answer: {...task(), 'item': release(13, '0.6')},
+      );
+      expect(
+        find.descendant(
+          of: _key('tracker-release-pill-14'),
+          matching: find.text(words.trackerAcceptedPill),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: _key('tracker-release-pill-15'),
+          matching: find.text(words.trackerStatusPill('review')),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a release\'s tab: its name, its tasks with their pills, '
+        'each taken out or moved to another open release', (tester) async {
+      await pumpRelease(tester);
+      expect(fieldText(tester, 'tracker-release-title'), '0.6');
+      expect(_key('tracker-task-title'), findsNothing);
+      expect(
+        tester.widget<Text>(_key('tracker-release-task-14')).data,
+        '#14 Login',
+      );
+      expect(
+        tester.widget<Text>(_key('tracker-release-task-15')).data,
+        '#15 Logout',
+      );
+      expect(
+        find.descendant(
+          of: _key('tracker-release-pill-14'),
+          matching: find.text(words.trackerStatusPill('working')),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: _key('tracker-release-pill-14'),
+          matching: find.text(' · Build'),
+        ),
+        findsOneWidget,
+      );
+
+      await press(tester, 'tracker-release-take-out-14');
+      expect(changes().last, {
+        'kind': 'move_to_release',
+        'number': 14,
+        'release': null,
+      });
+
+      await press(tester, 'tracker-release-move-15');
+      expect(_key('tracker-release-move-15-to-13'), findsNothing);
+      expect(
+        find.descendant(
+          of: _key('tracker-release-move-15-to-16'),
+          matching: find.text('0.7'),
+        ),
+        findsOneWidget,
+      );
+      await press(tester, 'tracker-release-move-15-to-16');
+      expect(changes().last, {
+        'kind': 'move_to_release',
+        'number': 15,
+        'release': 16,
+      });
+    });
+
+    // A release named by mistake (final review, finding 1): the owner
+    // types its title on its tab, as an epic's.
+    testWidgets('an open release\'s title is typed on its tab and sent as '
+        'the owner\'s title of the release', (tester) async {
+      await pumpRelease(tester);
+      await tester.enterText(_key('tracker-release-title'), ' 0.6.1 ');
+      await answered(
+        tester,
+        () => tester.testTextInput.receiveAction(TextInputAction.done),
+      );
+      expect(changes(), [
+        {'kind': 'retitle_release', 'number': 13, 'title': '0.6.1'},
+      ]);
+    });
+
+    testWidgets('the next release\'s field is empty under its name; with '
+        'releases off the name is text', (tester) async {
+      await pumpRelease(
+        tester,
+        item: release(13, 'release', next: true, folder: '13-release'),
+      );
+      expect(fieldText(tester, 'tracker-release-title'), '');
+      expect(
+        find.descendant(
+          of: _key('tracker-release-title'),
+          matching: find.text(words.trackerReleaseNext),
+        ),
+        findsOneWidget,
+        reason: 'its name is the hint',
+      );
+      // Left empty, nothing goes.
+      await tester.enterText(_key('tracker-release-title'), ' ');
+      await answered(
+        tester,
+        () => tester.testTextInput.receiveAction(TextInputAction.done),
+      );
+      expect(changes(), isEmpty);
+    });
+
+    testWidgets('with releases off an open release\'s name is text', (
+      tester,
+    ) async {
+      await pumpRelease(tester, on: false);
+      expect(tester.widget<Text>(_key('tracker-release-name')).data, '0.6');
+      expect(_key('tracker-release-title'), findsNothing);
+    });
+
+    testWidgets('at its acceptance the tab holds back accept stage for a task '
+        'not done and offers to move it', (tester) async {
+      await pumpRelease(
+        tester,
+        item: {
+          ...release(13, '0.6'),
+          'stage': 'acceptance',
+          'entered': ['changes', 'acceptance'],
+          'at_gate': 'acceptance',
+          'wait_since': 5,
+        },
+      );
+      expect(_key('tracker-tab-stage-accept-stage'), findsNothing);
+      await press(tester, 'tracker-tab-release-move');
+      expect(changes().last, {
+        'kind': 'move_to_release',
+        'number': 14,
+        'release': 'next',
+      });
+    });
+
+    testWidgets('a task\'s «Release ▾» lists the open releases and sends the '
+        'number of the one chosen', (tester) async {
+      await pumpTask(tester);
+      expect(find.text('Release: next ▾'), findsOneWidget);
+      await press(tester, 'tracker-tab-release');
+      expect(_key('tracker-tab-release-to-20'), findsOneWidget);
+      expect(_key('tracker-tab-release-to-21'), findsOneWidget);
+      expect(_key('tracker-tab-release-take-out'), findsNothing);
+      await press(tester, 'tracker-tab-release-to-21');
+      expect(changes().last, {
+        'kind': 'move_to_release',
+        'number': 13,
+        'release': 21,
+      });
+    });
+
+    testWidgets('«New release…» asks the name, makes the release, then moves '
+        'the task into the number it got; refused, nothing is moved', (
+      tester,
+    ) async {
+      await pumpTask(tester);
+      helper.replyBy('tracker_change', (payload) {
+        final change = payload['change']! as Map;
+        return {
+          ..._list(revision: 3, workflow: workflow()),
+          if (change['kind'] == 'new_release') 'made': 22,
+        };
+      });
+      await press(tester, 'tracker-tab-release');
+      await press(tester, 'tracker-tab-release-new');
+      await tester.enterText(_key('tracker-release-name-field'), ' 0.5.1 ');
+      await tester.tap(find.text(words.trackerNewCreate));
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(changes(), [
+        {'kind': 'new_release', 'title': '0.5.1'},
+        {'kind': 'move_to_release', 'number': 13, 'release': 22},
+      ]);
+
+      helper.refuse(
+        'tracker_change',
+        code: 'tracker_releases_off',
+        message: 'Releases are off.',
+      );
+      await press(tester, 'tracker-tab-release');
+      await press(tester, 'tracker-tab-release-new');
+      await tester.enterText(_key('tracker-release-name-field'), '0.5.2');
+      await tester.tap(find.text(words.trackerNewCreate));
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(changes().skip(2), [
+        {'kind': 'new_release', 'title': '0.5.2'},
+      ]);
+      expect(find.text('Releases are off.'), findsOneWidget);
+    });
+
+    testWidgets('a task\'s «Found in release ▾» lists the closed releases '
+        'alone, the newest first', (tester) async {
+      await pumpTask(
+        tester,
+        rows: [
+          shipped(5, '0.4', closed: '2026-11-01T10:00:00+05:00'),
+          _archivedRow(7, 'A task shipped', '7-task'),
+          shipped(8, '0.5', closed: '2026-11-20T10:00:00+05:00'),
+        ],
+      );
+      expect(find.text(words.trackerFoundIn), findsOneWidget);
+      await press(tester, 'tracker-tab-found-in');
+      for (final number in [7, 20, 21]) {
+        expect(_key('tracker-tab-found-in-$number'), findsNothing);
+      }
+      expect(
+        tester.getTopLeft(_key('tracker-tab-found-in-8')).dy,
+        lessThan(tester.getTopLeft(_key('tracker-tab-found-in-5')).dy),
+      );
+      await press(tester, 'tracker-tab-found-in-8');
+      expect(changes().last, {
+        'kind': 'set_found_in',
+        'number': 13,
+        'release': 8,
+      });
+    });
+
+    testWidgets('a closed release\'s tab is read only: its composition as it '
+        'shipped, no button', (tester) async {
+      final row = shipped(13, '0.6');
+      archiveOf({
+        'v1': [row],
+      });
+      helper.reply('tracker_archived_task', {
+        ...task(),
+        'item': {
+          ...release(13, '0.6'),
+          'closed': '2026-11-30T14:02:11+05:00',
+          'stage': 'publish',
+        },
+        'body':
+            'What is new.\n\n## Composition\n\n'
+            '- #14 @abcdef1 Login\n- #15 Logout\n',
+        'archived': true,
+        'row': row,
+      });
+      final opened = <int>[];
+      await pumpTab(
+        tester,
+        list: _list(items: const [], archive: 'v1', workflow: workflow()),
+        onOpenTask: opened.add,
+      );
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Archived · closed'), findsOneWidget);
+      expect(tester.widget<Text>(_key('tracker-release-name')).data, '0.6');
+      expect(
+        tester.widget<Text>(_key('tracker-release-task-14')).data,
+        '#14 Login',
+      );
+      expect(
+        tester.widget<Text>(_key('tracker-release-task-15')).data,
+        '#15 Logout',
+      );
+      // Its request first in the feed, without the composition listed
+      // apart, and nothing to do with it.
+      expect(feedText(tester), startsWith('What is new.'));
+      expect(feedText(tester), isNot(contains('Composition')));
+      final request = feedOf(tester).page!.request!;
+      expect(request.canReply, isFalse);
+      expect(request.canEdit, isFalse);
+      for (final key in [
+        'tracker-release-take-out-14',
+        'tracker-release-move-14',
+        'tracker-archived-reopen',
+        'tracker-archived-forget',
+        'tracker-comment',
+        'tracker-tab-stage-line',
+      ]) {
+        expect(_key(key), findsNothing, reason: key);
+      }
+      await tester.tap(_key('tracker-release-task-14'));
+      expect(opened, [14]);
+    });
+
+    testWidgets('a request that carries its composition is not changed', (
+      tester,
+    ) async {
+      await pumpRelease(
+        tester,
+        body: 'What is new.\n\n## Composition\n\n- #14 Login\n',
+      );
+      expect(feedText(tester), startsWith('What is new.'));
+      // Answered, not changed: the change would drop the list.
+      final request = feedOf(tester).page!.request!;
+      expect(request.canReply, isTrue);
+      expect(request.canEdit, isFalse);
+    });
+
+    testWidgets('releases off: no release item on a task', (tester) async {
+      await pumpTask(tester, on: false, extra: {'release': 21, 'found_in': 5});
+      expect(_key('tracker-tab-release'), findsNothing);
+      expect(_key('tracker-tab-found-in'), findsNothing);
+    });
+
+    testWidgets('releases off: a release\'s tasks shown, none to press', (
+      tester,
+    ) async {
+      await pumpRelease(tester, on: false);
+      expect(_key('tracker-release-task-14'), findsOneWidget);
+      expect(_key('tracker-release-take-out-14'), findsNothing);
+      expect(_key('tracker-release-move-14'), findsNothing);
+    });
+  });
+
+  group('the kind of a task and deferring it (task 76)', () {
+    final words = lookupAppLocalizations(const Locale('en'));
+
+    // «Тип задачи меняется выпадающим списком … На месте поля — название
+    // типа текстом; значок типа остаётся на своём месте и меняется вместе
+    // с выбором. В пунктах списка у каждого типа свой значок» (task 160).
+    testWidgets("«Type ▾» on its own line over the epic's lists the kinds "
+        "with their signs, the task's own not to be chosen; the sign takes "
+        "no press", (tester) async {
+      final row = {..._item(), 'type': 'bug'};
+      await pumpTab(
+        tester,
+        list: _list(items: [row]),
+        answer: {...task(), 'item': row},
+      );
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: _key('tracker-tab-type'),
+          matching: find.text(words.trackerTypeOfTask('bug')),
+        ),
+        findsOneWidget,
+      );
+      // On a line of its own, under the folder's and over the epic's, in
+      // their column: «тип отдельной строкой над эпиком» (task 160).
+      final type = tester.getRect(_key('tracker-tab-type'));
+      final folder = tester.getRect(_key('tracker-task-folder'));
+      final epic = tester.getRect(_key('tracker-tab-epic'));
+      expect(type.top, closeTo(folder.bottom, 0.01));
+      expect(type.bottom, closeTo(epic.top, 0.01));
+      expect(type.left, closeTo(epic.left, 0.01));
+      expect(
+        tester.getRect(_key('tracker-task-tags-edit')).top,
+        closeTo(folder.top, 0.01),
+      );
+      // In the colour of «Epic ▾» and «Mode ▾».
+      Color? colourOf(Finder words) => tester
+          .widget<Text>(
+            find.descendant(of: words, matching: find.byType(Text)).first,
+          )
+          .style
+          ?.color;
+      expect(
+        colourOf(_key('tracker-tab-type')),
+        colourOf(_key('tracker-tab-mode')),
+      );
+
+      await tester.tap(_key('tracker-task-type-bug'));
+      await tester.pumpAndSettle();
+      expect(changes(), isEmpty, reason: 'the sign takes no press');
+      expect(_key('tracker-tab-type-to-bug'), findsNothing);
+
+      await tester.tap(_key('tracker-tab-type'));
+      await tester.pumpAndSettle();
+      final brightness = Theme.of(tester.element(_key('tracker-tab-type')))
+          .brightness;
+      for (final (type, hue) in [
+        ('feature', SectionHue.sky),
+        ('bug', SectionHue.red),
+        ('debt', SectionHue.yellow),
+      ]) {
+        final item = _key('tracker-tab-type-to-$type');
+        expect(
+          find.descendant(
+            of: item,
+            matching: find.text(words.trackerTaskType(type)),
+          ),
+          findsOneWidget,
+          reason: type,
+        );
+        final sign = tester.widget<AgentMark>(
+          find.descendant(of: item, matching: find.byType(AgentMark)),
+        );
+        expect(
+          sign.sign,
+          trackerTypeSign(TrackerTaskType.values.byName(type)),
+          reason: type,
+        );
+        expect(sign.color, sectionHueColour(hue, brightness), reason: type);
+        expect(
+          find.descendant(of: item, matching: find.byType(SignBeside)),
+          findsOneWidget,
+          reason: type,
+        );
+        expect(
+          tester.widget<MenuItemButton>(item).onPressed == null,
+          type == 'bug',
+          reason: type,
+        );
+      }
+    });
+
+    testWidgets('a deferred task goes back into the plan from its heading', (
+      tester,
+    ) async {
+      await pumpTab(
+        tester,
+        answer: {
+          ...task(),
+          'item': _item(status: 'deferred'),
+        },
+      );
+      expect(
+        _headingPill(tester).words,
+        trackerPillWords(words, TrackerStatus.deferred, accepted: false),
+      );
+      expect(find.text(words.trackerPutInPlan), findsNothing);
+
+      await tester.tap(_key('tracker-task-status'));
+      await tester.pumpAndSettle();
+      expect(find.text(words.trackerPutInPlan), findsOneWidget);
+      await answered(tester, () async {
+        await tester.tap(_key('tracker-task-plan'));
+      });
+      expect(
+        [
+          for (final change in changes()) {...change}..remove('delivered'),
+        ],
+        [
+          {'kind': 'set_status', 'number': 13, 'status': 'open'},
+        ],
+      );
+    });
+
+    testWidgets('a deferred task closes or drops from its status word, out '
+        'of the plan: its row is in no panel to give a card', (tester) async {
+      await pumpTab(
+        tester,
+        answer: {
+          ...task(),
+          'item': _item(status: 'deferred'),
+        },
+      );
+
+      await tester.tap(_key('tracker-task-status'));
+      await tester.pumpAndSettle();
+      expect(_key('tracker-task-plan'), findsOneWidget);
+      expect(_key('tracker-task-status-done'), findsOneWidget);
+      expect(_key('tracker-task-status-dropped'), findsOneWidget);
+      expect(_key('tracker-task-status-returned'), findsNothing);
+
+      await answered(tester, () async {
+        await tester.tap(_key('tracker-task-status-dropped'));
+      });
+      expect(
+        [
+          for (final change in changes()) {...change}..remove('delivered'),
+        ],
+        [
+          {'kind': 'set_status', 'number': 13, 'status': 'dropped'},
+        ],
+      );
+    });
+
+    // «цвет таба влияет на обе разделительные полосы (над шапкой и под
+    // шапкой)» (the owner's task 115, 2026-12-05): the line under the
+    // heading wears its tab's colour, as the one under the tabs does;
+    // History's orange till then.
+    testWidgets("the line under the heading wears its tab's colour", (
+      tester,
+    ) async {
+      Color rule() => tester
+          .widget<ColoredBox>(
+            find.descendant(
+              of: _key('tracker-heading-rule'),
+              matching: find.byType(ColoredBox),
+            ),
+          )
+          .color;
+      await pumpTab(tester);
+      final brightness = Theme.of(tester.element(_key('tracker-heading-rule')))
+          .brightness;
+      expect(rule(), trackerTaskClosedPaint.colour(brightness));
+      await pumpTab(tester, held: true);
+      expect(rule(), trackerTaskPaint.colour(brightness));
+      await pumpTab(
+        tester,
+        held: true,
+        chosen: {DrawerKind.taskTab: const DrawerColour.hue(SectionHue.red)},
+      );
+      expect(rule(), sectionHueColour(SectionHue.red, brightness));
+      await pumpTab(
+        tester,
+        chosen: {DrawerKind.taskTab: const DrawerColour.hue(SectionHue.red)},
+      );
+      expect(rule(), sectionHueColour(SectionHue.mutedRed, brightness));
+    });
+
+    // «покажи режим работы» (the owner's task 115, 2026-12-05): the card's
+    // «Mode», on a line of its own under the folder's and the epic's; then
+    // «"Режим" сделай тем же цветом, что "Эпик" и "Выпуск". и сделай такой
+    // же выбор, как и в них, а кнопку ... убери» (the same day).
+    for (final mode in TrackerMode.values) {
+      testWidgets('its heading says its mode of work and sets it as its '
+          'epic: ${mode.name}', (tester) async {
+        final row = {..._item(), 'mode': mode.name};
+        await pumpTab(
+          tester,
+          list: _list(items: [row]),
+          answer: {...task(), 'item': row},
+        );
+        await tester.runAsync(pumpEventQueue);
+        await tester.pumpAndSettle();
+        final word = find.text(words.trackerModeOfTask(mode.name));
+        expect(
+          find.descendant(of: _key('tracker-heading-mode'), matching: word),
+          findsOneWidget,
+        );
+        expect(
+          tester.getTopLeft(_key('tracker-heading-mode')).dx,
+          tester.getTopLeft(_key('tracker-task-folder')).dx -
+              tester.getSize(find.text('13-')).width,
+        );
+        // In the colour of «Epic ▾».
+        Color? colourOf(Finder words) => tester
+            .widget<Text>(
+              find.descendant(of: words, matching: find.byType(Text)).first,
+            )
+            .style
+            ?.color;
+        expect(
+          colourOf(_key('tracker-tab-mode')),
+          colourOf(_key('tracker-tab-epic')),
+        );
+
+        await tester.tap(_key('tracker-tab-mode'));
+        await tester.pumpAndSettle();
+        final other = mode == TrackerMode.auto
+            ? TrackerMode.interactive
+            : TrackerMode.auto;
+        expect(
+          tester
+              .widget<MenuItemButton>(_key('tracker-tab-mode-${mode.name}'))
+              .onPressed,
+          isNull,
+          reason: 'the mode it works in',
+        );
+        helper.reply('tracker_change', _list(items: [row], revision: 2));
+        await tester.tap(_key('tracker-tab-mode-${other.name}'));
+        await tester.runAsync(pumpEventQueue);
+        await tester.pumpAndSettle();
+        expect(changes().last, {
+          'kind': 'set_mode',
+          'number': 13,
+          'mode': other.name,
+          'delivered': false,
+        });
+      });
+    }
+
+    // The epic on its own, the task's header with the owner: the helper
+    // says the mode it works in, the epic's, in the task's row and answer
+    // (`workingMode`), and the tab says that, not a mode of its own (codex's
+    // review of task 160, finding 2).
+    testWidgets("a task of an epic says its mode, the epic's, and does not "
+        'set it', (tester) async {
+      final epic = {
+        ..._item(isEpic: true),
+        'number': 7,
+        'folder': '7-billing',
+        'title': 'Billing',
+        'mode': 'auto',
+      };
+      final row = {..._item(), 'epic': 7, 'mode': 'auto'};
+      await pumpTab(
+        tester,
+        list: _list(items: [epic, row]),
+        answer: {...task(), 'item': row},
+      );
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: _key('tracker-heading-mode'),
+          matching: find.text(words.trackerCardMode('auto')),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text(words.trackerCardMode('interactive')), findsNothing);
+      await tester.tap(_key('tracker-tab-mode'), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(_key('tracker-tab-mode-auto'), findsNothing);
+      expect(_key('tracker-tab-mode-interactive'), findsNothing);
+    });
+
+    // «у закрытой задачи (выполнена, снята, в архиве) строку режима
+    // не показывать … Кнопки карточки в той же строке у закрытой задачи
+    // остаются как есть» (task 160).
+    for (final status in ['done', 'dropped']) {
+      testWidgets('a task $status has no mode, its card\'s buttons stay', (
+        tester,
+      ) async {
+        final row = {..._item(), 'status': status};
+        await pumpTab(
+          tester,
+          list: _list(items: [row]),
+          answer: {...task(), 'item': row},
+          cards: _OneButton(),
+        );
+        await tester.runAsync(pumpEventQueue);
+        await tester.pumpAndSettle();
+        expect(_key('tracker-heading-mode'), findsNothing);
+        expect(_key('tracker-tab-mode'), findsNothing);
+        expect(find.textContaining('Mode:'), findsNothing);
+        expect(
+          find.descendant(
+            of: _key('tracker-heading-work'),
+            matching: _key('page-button'),
+          ),
+          findsOneWidget,
+        );
+        // The buttons at the line's start, where the mode stood.
+        expect(
+          tester.getTopLeft(_key('page-button')).dx,
+          tester.getTopLeft(_key('tracker-task-folder')).dx -
+              tester.getSize(find.text('13-')).width,
+        );
+      });
+    }
+
+    testWidgets('a closed task with no buttons has no work line', (
+      tester,
+    ) async {
+      final row = {..._item(), 'status': 'done'};
+      await pumpTab(
+        tester,
+        list: _list(items: [row]),
+        answer: {...task(), 'item': row},
+      );
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(_key('tracker-heading-work'), findsNothing);
+    });
+
+    // «во вкладку задачи добавь все недостающие кнопки из карточки Задачи»
+    // (the owner's task 115, 2026-12-05): the card's «Set the status».
+    testWidgets('a task not deferred offers its card\'s statuses from its '
+        'pill, «Into the plan» none', (tester) async {
+      await pumpTab(tester);
+      await tester.tap(_key('tracker-task-status'));
+      await tester.pumpAndSettle();
+      expect(_key('tracker-task-plan'), findsNothing);
+      for (final status in trackerOwnersStatusesFrom(TrackerStatus.review)) {
+        expect(
+          _key('tracker-task-status-${status.name}'),
+          findsOneWidget,
+          reason: status.name,
+        );
+      }
+      expect(_key('tracker-task-status-review'), findsNothing);
+      await answered(tester, () async {
+        await tester.tap(_key('tracker-task-status-deferred'));
+      });
+      expect(
+        [
+          for (final change in changes()) {...change}..remove('delivered'),
+        ],
+        [
+          {'kind': 'set_status', 'number': 13, 'status': 'deferred'},
+        ],
+      );
+    });
+
+    testWidgets('the tab shows one kind sign before the title, in the '
+        "heading mark's place; it takes no press, «Type ▾» sets the kind "
+        '(task 160)', (tester) async {
+      await pumpTab(
+        tester,
+        answer: {
+          ...task(),
+          'item': _item(type: 'bug'),
+        },
+      );
+      expect(_key('tracker-task-type-bug'), findsOneWidget);
+      for (final other in ['feature', 'debt', 'none']) {
+        expect(_key('tracker-task-type-$other'), findsNothing, reason: other);
+      }
+      expect(_key('tracker-heading-mark'), findsNothing);
+      final sign = tester.getRect(_key('tracker-task-type-bug'));
+      final title = tester.getRect(_key('tracker-task-title'));
+      expect(sign.right, lessThanOrEqualTo(title.left));
+      expect(sign.center.dy, inInclusiveRange(title.top, title.bottom));
+      // A bug's sign in the palette's red, as the panel has it: «цвет
+      // значков задачи не соответствует тому, что в панели», «это должны
+      // быть цвета из палитры» (the owner's task 126, 2026-12-05).
+      final brightness = Theme.of(tester.element(_key('tracker-task-type-bug')))
+          .brightness;
+      final ink = tester
+          .widget<AgentMark>(
+            find.descendant(
+              of: _key('tracker-task-type-bug'),
+              matching: find.byType(AgentMark),
+            ),
+          )
+          .color;
+      expect(ink, sectionHueColour(SectionHue.red, brightness));
+      expect(ink, isNot(tester.widget<Text>(find.text('#13')).style!.color));
+
+      await answered(tester, () async {
+        await tester.tap(_key('tracker-task-type-bug'));
+      });
+      expect(changes(), isEmpty);
+    });
+
+    testWidgets("in a narrow tab nothing overflows, a deferred task's words "
+        'in the heading too', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(360, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await pumpTab(
+        tester,
+        answer: {
+          ...task(),
+          'item': _item(type: 'bug', status: 'deferred'),
+        },
+      );
+      expect(_key('tracker-task-status'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('read only, the sign takes no press', (tester) async {
+      await pumpTab(
+        tester,
+        answer: {
+          ...task(),
+          'item': {..._item(duplicate: true, type: 'feature')},
+        },
+      );
+      expect(_key('tracker-task-type-feature'), findsOneWidget);
+      await tester.tap(_key('tracker-task-type-feature'));
+      await tester.pumpAndSettle();
+      expect(changes(), isEmpty);
+    });
+
+    testWidgets('an epic shows no kind sign', (tester) async {
+      await pumpTab(tester, answer: task(isEpic: true));
+      for (final type in ['feature', 'bug', 'debt', 'none']) {
+        expect(_key('tracker-task-type-$type'), findsNothing, reason: type);
+      }
+      // No diamond either, as its line in the summary has none (task 115).
+      expect(_key('tracker-heading-mark'), findsNothing);
+    });
+  });
+
+  // «Эпик задачи» of `docs/records/2026-12-04-tracker-blocks-and-filters-design.md`:
+  // the tab gets the card's «Epic ▾», as it got the kind's sign.
+  group("a task's epic in its tab (task 82)", () {
+    final words = lookupAppLocalizations(const Locale('en'));
+    Map<String, Object?> epic(int number, String title) => {
+      'number': number,
+      'folder': '$number-epic',
+      'is_epic': true,
+      'epic': null,
+      'title': title,
+      'status': null,
+      'order': number * 1024,
+      'created': '2026-11-19T15:40:00+05:00',
+      'closed': null,
+      'entries': 0,
+      'images': 0,
+      'header_broken': false,
+      'duplicate': false,
+    };
+
+    Future<void> pumpTask(
+      WidgetTester tester, {
+      String status = 'review',
+    }) async {
+      final row = {..._item(type: 'feature'), 'status': status};
+      final list = _list(items: [row, epic(7, 'Feeds'), epic(9, 'World')]);
+      await pumpTab(tester, list: list, answer: {...task(), 'item': row});
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      helper.reply('tracker_change', {...list, 'revision': 2});
+    }
+
+    Future<void> press(WidgetTester tester, String key) async {
+      await tester.tap(_key(key));
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets("the tab's epic row moves a task into an epic", (tester) async {
+      await pumpTask(tester);
+      expect(find.text(words.trackerEpicOfTaskNone), findsOneWidget);
+      expect(
+        tester.getTopLeft(_key('tracker-tab-epic')).dy,
+        greaterThan(tester.getTopLeft(_key('tracker-task-folder')).dy),
+        reason: 'under its folder',
+      );
+
+      await press(tester, 'tracker-tab-epic');
+      expect(_key('tracker-tab-epic-to-7'), findsOneWidget);
+      expect(_key('tracker-tab-epic-to-9'), findsOneWidget);
+      await press(tester, 'tracker-tab-epic-to-9');
+      expect(changes().last, {'kind': 'place', 'number': 13, 'epic': 9});
+    });
+
+    testWidgets('a deferred task has the epic row in its tab', (tester) async {
+      await pumpTask(tester, status: 'deferred');
+      expect(_key('tracker-tab-epic'), findsOneWidget);
+    });
+  });
+
+  // A task waiting on others (task 135).
+
+  testWidgets('a woken task is looked at once, and only in sight', (
+    tester,
+  ) async {
+    final covered = ValueNotifier(1);
+    addTearDown(covered.dispose);
+    final woken = {
+      ..._item(status: 'open'),
+      'woke': '2026-12-06T10:00:00+05:00',
+    };
+    await pumpTab(
+      tester,
+      list: _list(items: [woken]),
+      answer: {...task(), 'item': woken},
+      covered: covered,
+    );
+    List<Map<String, Object?>> looks() =>
+        changes().where((change) => change['kind'] == 'looked_at').toList();
+    expect(looks(), isEmpty, reason: 'under a file opened over it');
+
+    covered.value = 0;
+    await tester.pumpAndSettle();
+    await tester.runAsync(pumpEventQueue);
+    expect(looks(), [
+      {'kind': 'looked_at', 'number': 13},
+    ]);
+
+    covered.value = 1;
+    await tester.pumpAndSettle();
+    covered.value = 0;
+    await tester.pumpAndSettle();
+    await tester.runAsync(pumpEventQueue);
+    expect(looks(), hasLength(1), reason: 'the same woke, once');
+  });
+
+  testWidgets('the waits line opens the task waited on', (tester) async {
+    final waiting = {
+      ..._item(status: 'waiting'),
+      'waits': [10, 12],
+    };
+    final opened = <int>[];
+    await pumpTab(
+      tester,
+      list: _list(items: [waiting]),
+      answer: {...task(), 'item': waiting},
+      onOpenTask: opened.add,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('tracker-task-waits-12')));
+    await tester.pumpAndSettle();
+
+    expect(opened, [12]);
+  });
+}
+
+/// The pill of the state and stage at the right of a task page's top line,
+/// as the summary's line has it (task 115).
+TrackerPill _headingPill(WidgetTester tester) => tester.widget<TrackerPill>(
+  find.descendant(
+    of: _key('tracker-heading-state'),
+    matching: find.byType(TrackerPill),
+  ),
+);

@@ -1,0 +1,6 @@
+# A change to auto keeps a task waiting on a stage its type took out, as the code did
+# before task 104: once the type gives it back, the task waits at a gate auto passes.
+in: Mode
+property: AutoNoMiddleWait
+-                   /\ stage[t] \in GatesOf(t) \ {Last} \/ Off(t)
++                   /\ stage[t] \in GatesOf(t) \ {Last}

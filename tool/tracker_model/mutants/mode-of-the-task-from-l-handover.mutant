@@ -1,0 +1,6 @@
+# The desk reads the mode of the epic's task from L; without AutoNoMiddleWait the hand-over property catches it. Review: I-2.
+in: ModeOf
+property: HandOverWhereGatesHold
+without: AutoNoMiddleWait RightCallsGoThrough
+- ModeOf(i) == IF i = T THEN mode[E] ELSE mode[i]
++ ModeOf(i) == IF i = T THEN mode[L] ELSE mode[i]

@@ -1,0 +1,5 @@
+# With releases off, the release tab still takes a task out of a release (tracker_releases_off missing on the way out; task review of the release model, round 2).
+in: Move
+property: OffFreezes
+-     /\ on /\ ~dropped[t]
++     /\ (IF r = None THEN TRUE ELSE on) /\ ~dropped[t]

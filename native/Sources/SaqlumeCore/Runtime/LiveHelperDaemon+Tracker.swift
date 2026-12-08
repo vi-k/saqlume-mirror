@@ -1,0 +1,2145 @@
+import Darwin
+import Foundation
+
+// The window's tracker routes: a desk and a watch per project, made on the
+// first question about it and kept until the helper stops; the revisions they
+// reach travel in the snapshot. See
+// `docs/records/2026-11-19-task-tracker-design.md`.
+
+/// The project trackers the helper reads, by the main checkout's path.
+struct TrackerState {
+    var desks: [String: TrackerDesk] = [:]
+    /// When the stages' clocks last ticked (task 72), on the monotonic clock.
+    var stageClock: TimeInterval?
+    var watches: [String: TrackerWatch] = [:]
+    /// One per desk: hears the desk's changes and publishes its revision.
+    var feeds: [String: Task<Void, Never>] = [:]
+    /// What the snapshot says of each desk.
+    var revisions: [String: Int] = [:]
+    /// Clears the links of old folder names, once an hour.
+    var sweep: Task<Void, Never>?
+    /// The archived items unpacked for reading, made on first use.
+    var snapshots: TrackerSnapshots?
+    /// The archived tasks' and epics' files the stage figures read, parsed,
+    /// by project and `<commit>:<path>` of their archive row: a snapshot
+    /// never changes, so each is read once a run (task 102). Each is kept
+    /// as its file is: a task's way and its epic's words are put together
+    /// on the asking, so a snapshot read for one asking never brings
+    /// another's words (codex review of task 165, round 3, finding 1). Kept
+    /// as `TrackerArchivedFile`: what the figures read of it alone.
+    var archivedFeeds: [String: TrackerArchivedFile] = [:]
+    /// The readings of archived files under way, by project and the same
+    /// key: a second asking of the project waits on the reading the first
+    /// began (task 165). Another project reads its own: a clone may lack a
+    /// snapshot this one has (codex review of task 165, finding 3).
+    var archivedReading: [String: Task<TrackerArchivedReading, Never>] = [:]
+    /// The archived files the history does not have, by project and the
+    /// same key: their commit's tree, read whole, has no such file. A
+    /// commit's tree never changes, so they are not read again (task 165;
+    /// codex review of task 165, round 3, findings 3, 4, 6 and 7).
+    var archivedLost: Set<String> = []
+    /// How the stage figures read an archived file, `TrackerHistory.shown`
+    /// when nil; a test counts the readings with it.
+    var archivedShow: (@Sendable (_ root: String, _ revision: String, _ path: String) -> TrackerHistory.Shown)?
+    /// Set when the helper stops: no desk is made after it.
+    var stopped = false
+    /// The projects whose archive rows without a cycle are being filled
+    /// (`fillArchive`, task 82), and those whose fill failed this run, which
+    /// is not tried again until the helper's next.
+    var filling: Set<String> = []
+    /// The project of a session the owner's words came to, by
+    /// `"<vendor> <id>"`, empty for one with no tracker: the owner's words
+    /// go into the epic it leads (`putOwnersWordsIntoTheFeeds`).
+    var sessionProjects: [String: String] = [:]
+    /// The owner's last prompts to each session the helper heard, by
+    /// `"<vendor> <id>"`, the newest last, at most `ownersPromptsKept` each
+    /// (`putOwnersWordsIntoTheFeeds`): the words a session with no task
+    /// quotes to add a deferred one (task 167). In memory alone: a restart
+    /// of the helper forgets them.
+    var ownersPrompts: [String: [String]] = [:]
+    /// The one source of the workflows every path asks, the window's, a
+    /// session's write and a reading alike, made on first use
+    /// (`trackerWorkflow`): its cache of parsed files is shared.
+    var workflowSource: TrackerWorkflowSource?
+    /// The events of the owner's changes the window was given to print, by
+    /// project and id, until it says it printed them (`tracker_events_seen`)
+    /// or did not (`tracker_events_missed`), or the helper's patience is
+    /// over and it tells them itself. The notes of the owner's words the
+    /// window types are held here too, as events of item 0 (tasks 178 and
+    /// 180, `holdTrackerWord`).
+    var unseenEvents: [String: [String: TrackerStageEvent]] = [:]
+    /// The last id given to a held word (`0-<serial>`), from the clock in
+    /// milliseconds at the first: a window's late word on an id of an
+    /// earlier run of the helper names none of this one.
+    var wordSerial = 0
+    /// The owner's workflow file and the language of the standard as the
+    /// lists the window read last carried them; nil before the first look
+    /// (`noticeTrackerWorkflowChange`).
+    var workflowStamp: TrackerWorkflowStamp?
+    /// How many times `workflowStamp` changed since the helper started: the
+    /// snapshot's `trackerWorkflowMark`.
+    var workflowMark = 0
+    /// The file each watched tracker's `.tracker/workflow.md` leads to, by
+    /// project, as the last look saw it (`noticeProjectWorkflowChanges`);
+    /// a desk absent before its first look.
+    var projectWorkflowStamps: [String: [Int64]?] = [:]
+    /// Where a test steps in just before the desk applies the owner's
+    /// change, as a session's call the daemon takes meanwhile would.
+    /// Production leaves it nil.
+    var beforeOwnersChange: (@Sendable () async -> Void)?
+    /// Where a test steps in between a session's reading of the desk and
+    /// its change, as a change of the owner's the daemon takes meanwhile
+    /// would. Production leaves it nil.
+    var beforeAgentWrite: (@Sendable () async -> Void)?
+    /// The offers whose decision the owner's change is making now, its
+    /// task in another project and its note: a second decision of one is
+    /// refused (codex review of task 167, P3-2).
+    var decidingOffers: Set<TrackerOfferKey> = []
+    /// Where a test steps in between the task another project got of an
+    /// offer and the decision that names it. Production leaves it nil.
+    var afterOfferedTask: (@Sendable () async -> Void)?
+}
+
+/// An offer of an item of a tracker: what a decision of it locks.
+struct TrackerOfferKey: Hashable, Sendable {
+    let project: String
+    let number: Int
+    let offer: Int
+}
+
+/// What of the workflow that applies lies outside every project's folder,
+/// where no watch of a tracker hears it change: the owner's own file (its
+/// size, modification time and inode; nil when there is none) and the
+/// language the standard is read in.
+struct TrackerWorkflowStamp: Equatable, Sendable {
+    let userFile: [Int64]?
+    let language: AppLanguage.Resolved
+}
+
+/// Why a tracker route was refused before any desk saw it.
+enum TrackerRouteRefusal: Error, Equatable, HelperRouteFailure, DiagnosticallyNameable {
+    /// A change, or a reading that makes a desk, from anyone but the owner's
+    /// window.
+    case ownerOnly
+    /// The path is the home folder, the root of the disk, or no folder: a
+    /// tracker there would watch everything under it ([trackerProject]).
+    /// Named as a payload the route cannot read, which is what it is to the
+    /// window.
+    case notAProject
+
+    var routeFailureCode: String {
+        switch self {
+        case .ownerOnly: "owner_only"
+        case .notAProject: "invalid_request"
+        }
+    }
+
+    var routeFailureMessage: String {
+        switch self {
+        case .ownerOnly:
+            "Only the owner's window may change the tracker or open it this way; "
+                + "a session reads it with describe_tracker."
+        case .notAProject:
+            "A tracker is kept in a project's folder, not in the home folder or at the root of the disk."
+        }
+    }
+
+    var diagnosticReason: String {
+        switch self {
+        case .ownerOnly: "owner_only"
+        case .notAProject: "not_a_project"
+        }
+    }
+}
+
+extension LiveHelperDaemon {
+    static let trackerSweepInterval: Duration = .seconds(60 * 60)
+
+    /// The window's list. Owner-only, as `tracker_task` is: each makes a desk
+    /// with a watch on the project, which no one else is to start.
+    func trackerList(project: String, context: RequestContext) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw TrackerRouteRefusal.ownerOnly }
+        let desk = try await trackerDesk(for: project)
+        // The owner's file and the language as this list carries them: a
+        // change of either from now on is a new revision.
+        await noticeTrackerWorkflowChange()
+        let (index, revision) = await desk.listing()
+        let workflow = trackerWorkflow(project: index.project)
+        // The old rows of the archive, after this answer, without it waiting:
+        // the window hears the new version as after any change.
+        let project = index.project
+        if index.archive?.rows.contains(where: { $0.cycle == nil }) == true,
+            trackerState.filling.insert(project).inserted
+        {
+            Task { [weak self] in
+                do {
+                    _ = try await desk.apply(.fillArchive(workflow: workflow))
+                    await self?.doneFilling(project)
+                } catch {
+                    TrackerDesk.log.error(
+                        "The archive index was not filled: \(String(describing: error), privacy: .public)")
+                }
+            }
+        }
+        return Self.trackerAnswer(index, revision: revision, workflow: workflow)
+    }
+
+    /// The fill of [project]'s archive is over: a row archived later
+    /// without a cycle (a folder closed by hand) is filled at a later list.
+    private func doneFilling(_ project: String) {
+        trackerState.filling.remove(project)
+    }
+
+    /// The window's answer about one item: its feed, and its stages as the
+    /// workflow that applies says them, without the texts a session reads,
+    /// with the latest reason of each stage it skips (`skip_reasons`).
+    func trackerTask(
+        project: String, number: Int, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw TrackerRouteRefusal.ownerOnly }
+        let desk = try await trackerDesk(for: project)
+        let view = try await desk.task(number)
+        let index = await desk.index()
+        var payload = try Self.taskAnswer(view, mode: Self.workingMode(of: view.item, in: index)).payload
+        payload.merge(Self.windowStageFields(of: view, by: trackerWorkflow(project: index.project))) { $1 }
+        return HelperRouteResponse(type: "tracker_task", payload: payload)
+    }
+
+    /// The window printed events into their holders' consoles: the helper
+    /// does not tell them itself. An id it does not hold (told already, or
+    /// of another helper) is passed over.
+    func trackerEventsSeen(
+        project: String, ids: [String], context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw TrackerRouteRefusal.ownerOnly }
+        guard let key = Self.trackerProject(of: project) else { throw TrackerRouteRefusal.notAProject }
+        for id in ids { trackerState.unseenEvents[key]?.removeValue(forKey: id) }
+        if trackerState.unseenEvents[key]?.isEmpty == true { trackerState.unseenEvents[key] = nil }
+        return HelperRouteResponse(type: "tracker_events_seen", payload: [:])
+    }
+
+    /// The window did not get events or words to their holders' consoles:
+    /// the helper tells them now, not at the end of its patience (tasks 178
+    /// and 180). An id it does not hold (told already, or of another
+    /// helper) is passed over.
+    func trackerEventsMissed(
+        project: String, ids: [String], context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw TrackerRouteRefusal.ownerOnly }
+        guard let key = Self.trackerProject(of: project) else { throw TrackerRouteRefusal.notAProject }
+        tellUnseenTrackerEvents(project: key, ids: ids)
+        return HelperRouteResponse(type: "tracker_events_missed", payload: [:])
+    }
+
+    /// The most rows one page of the archive carries.
+    static let trackerArchivePageRows = 500
+    /// The most bytes one page's answer takes, the envelope included: the
+    /// window drops a line longer than a mebibyte.
+    static let trackerArchivePageBytes = 512 * 1_024
+    /// What of `trackerArchivePageBytes` is left for the envelope and the
+    /// fields beside the rows.
+    private static let trackerArchiveEnvelopeBytes = 4 * 1_024
+
+    /// A page of the archive index, for the owner's window. The rows are in
+    /// `search` order, each with the keys the index file has; `next` is the
+    /// position the next page starts at, nil after the last. A `version` the
+    /// index no longer has is stale: no rows, and the version it has now.
+    /// The version is nil while the index is not read.
+    func trackerArchive(
+        project: String, page: TrackerArchivePage, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw TrackerRouteRefusal.ownerOnly }
+        let desk = try await trackerDesk(for: project)
+        let archive = await desk.listing().index.archive
+        let version = archive?.version
+        func answer(_ rows: [JSONValue], next: Int?, stale: Bool = false) -> HelperRouteResponse {
+            var payload: [String: JSONValue] = [
+                "version": version.map(JSONValue.string) ?? .null,
+                "rows": .array(rows),
+                "next": next.map { .string(String($0)) } ?? .null,
+            ]
+            if stale { payload["stale"] = .bool(true) }
+            return HelperRouteResponse(type: "tracker_archive", payload: payload)
+        }
+        if let asked = page.version, asked != version { return answer([], next: nil, stale: true) }
+        guard let archive else { return answer([], next: nil) }
+        if let number = page.number {
+            return answer(archive.row(number).map { [Self.archiveRowObject($0)] } ?? [], next: nil)
+        }
+        let found = Self.archivePage(archive.search(page.query ?? "", limit: nil), from: page.cursor ?? 0)
+        return answer(found.rows, next: found.next)
+    }
+
+    /// The rows of `ordered` from `start` that fit one page, and where the
+    /// next page starts. A row too long for a page of its own still goes
+    /// alone, so that the reading moves on.
+    static func archivePage(_ ordered: [TrackerArchiveRow], from start: Int) -> (rows: [JSONValue], next: Int?) {
+        guard start < ordered.count else { return ([], nil) }
+        let encoder = JSONEncoder()
+        let budget = trackerArchivePageBytes - trackerArchiveEnvelopeBytes
+        var rows: [JSONValue] = []
+        var bytes = 0
+        var end = start
+        while end < ordered.count, rows.count < trackerArchivePageRows {
+            let row = archiveRowObject(ordered[end])
+            // Measured as the wire writes it, with the comma before it.
+            let size = ((try? encoder.encode(row))?.count ?? budget) + 1
+            guard rows.isEmpty || bytes + size <= budget else { break }
+            rows.append(row)
+            bytes += size
+            end += 1
+        }
+        return (rows, end < ordered.count ? end : nil)
+    }
+
+    /// An archived task or epic, for the owner's window: `tracker_task`'s
+    /// fields read from its snapshot in the cache, `folder` the snapshot's,
+    /// with `archived`, its `row`, and for an epic the rows of its archived
+    /// tasks. A row whose commit the history lost answers `lost` with the
+    /// row alone.
+    func trackerArchivedTask(
+        project: String, number: Int, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw TrackerRouteRefusal.ownerOnly }
+        let desk = try await trackerDesk(for: project)
+        let index = await desk.listing().index
+        guard index.exists else { throw TrackerRefusal.noTracker }
+        guard let archive = index.archive else { throw TrackerRefusal.archiveBroken }
+        guard let row = archive.row(number) else { throw TrackerRefusal.noSuchItem(number) }
+        let folder: String
+        do {
+            folder = try await trackerSnapshots().folder(project: index.project, row: row)
+        } catch TrackerRefusal.snapshotLost {
+            return HelperRouteResponse(type: "tracker_task", payload: [
+                "archived": .bool(true), "row": Self.archiveRowObject(row), "lost": .bool(true),
+            ])
+        }
+        let view = try TrackerTaskView.read(archived: row, folder: folder)
+        var payload = try Self.taskAnswer(view, mode: Self.workingMode(of: view.item, in: index)).payload
+        // Where it stopped: the closed card's one source of its stage, as
+        // the list carries no archived rows (coupling after the archive,
+        // ruling 12).
+        payload.merge(
+            Self.windowStageFields(of: view, by: trackerWorkflow(project: index.project), went: row.cycle)) { $1 }
+        payload["archived"] = .bool(true)
+        payload["row"] = Self.archiveRowObject(row)
+        if row.kind == .epic {
+            payload["tasks"] = .array(archive.rows.filter { $0.epic == number }.map(Self.archiveRowObject))
+        }
+        return try Self.fittingALine(type: "tracker_task", payload: payload, number: number)
+    }
+
+    /// The most bytes a line between the helper and the window holds, its
+    /// newline included: the window drops a longer one and the connection
+    /// with it.
+    static let trackerLineBytes = 1_048_576
+    /// What of a line is kept for the envelope: the request's id, which the
+    /// answer repeats, and the fields around the payload.
+    private static let trackerLineEnvelopeBytes = 16 * 1_024
+
+    /// An answer about one archived item, made to fit a line: an epic's
+    /// `tasks` cut to the first rows that fit, with `tasks_truncated`; an
+    /// answer too long without any of them, as a feed longer than a line,
+    /// refused as `answerTooLarge` (codex review 2026-12-01, finding 17).
+    static func fittingALine(
+        type: String, payload: [String: JSONValue], number: Int
+    ) throws -> HelperRouteResponse {
+        let budget = trackerLineBytes - trackerLineEnvelopeBytes
+        func size(_ payload: [String: JSONValue]) -> Int {
+            guard let envelope = try? ResponseEnvelope(requestID: "r", type: type, payload: payload),
+                let encoded = try? ProtocolCodec.encodeResponse(envelope)
+            else { return Int.max }
+            return encoded.count
+        }
+        if size(payload) <= budget { return HelperRouteResponse(type: type, payload: payload) }
+        guard case let .array(tasks)? = payload["tasks"] else { throw TrackerRefusal.answerTooLarge(number) }
+        var cut = payload
+        cut["tasks"] = .array([])
+        cut["tasks_truncated"] = .bool(true)
+        var bytes = size(cut)
+        guard bytes <= budget else { throw TrackerRefusal.answerTooLarge(number) }
+        // Each row as the wire writes it, with the comma before it.
+        let encoder = JSONEncoder()
+        var kept = 0
+        for task in tasks {
+            let row = ((try? encoder.encode(task))?.count ?? budget) + 1
+            guard bytes + row <= budget else { break }
+            bytes += row
+            kept += 1
+        }
+        cut["tasks"] = .array(Array(tasks.prefix(kept)))
+        // Measured whole once more: the rows were measured apart.
+        while kept > 0, size(cut) > budget {
+            kept -= max(1, kept / 16)
+            cut["tasks"] = .array(Array(tasks.prefix(kept)))
+        }
+        return HelperRouteResponse(type: type, payload: cut)
+    }
+
+    /// A row of the archive index, with the keys the index file has.
+    static func archiveRowObject(_ row: TrackerArchiveRow) -> JSONValue {
+        var object: [String: JSONValue] = [
+            "number": .number(Double(row.number)),
+            "kind": .string(row.kind.rawValue),
+            "status": .string(row.status.rawValue),
+            "title": .string(row.title),
+            "epic": row.epic.map { .number(Double($0)) } ?? .null,
+            "release": row.release.map { .number(Double($0)) } ?? .null,
+            "path": .string(row.path),
+            "created": row.created.map(JSONValue.string) ?? .null,
+            "closed": row.closed.map(JSONValue.string) ?? .null,
+            "commit": .string(row.commit),
+        ]
+        // The keys of task 82, as the file has them: absent from an old row.
+        if let type = row.type { object["type"] = .string(type.rawValue) }
+        if !row.tags.isEmpty { object["tags"] = .array(row.tags.map(JSONValue.string)) }
+        if let cycle = row.cycle {
+            object["cycle"] = .array(
+                cycle.map {
+                    var fields: [String: JSONValue] = [
+                        "id": .string($0.id), "name": .string($0.name), "gate": .bool($0.gate),
+                        "optional": .bool($0.optional),
+                    ]
+                    if $0.gateOnEntry { fields["gate_entered"] = .bool(true) }
+                    return .object(fields)
+                })
+        }
+        if let stage = row.stage { object["stage"] = .string(stage) }
+        if !row.entered.isEmpty { object["entered"] = .array(row.entered.map(JSONValue.string)) }
+        if !row.skipped.isEmpty { object["skipped"] = .array(row.skipped.map(JSONValue.string)) }
+        return .object(object)
+    }
+
+    /// An agent reads the tracker of the project its session stands in,
+    /// through the project's one desk, which readies it first as it does for
+    /// the window. A project without a `.tracker` folder gets no desk. No
+    /// watch is started: a watch is the window's. The list is of what is
+    /// open; a closed item is read from the archive, which `archive`
+    /// searches. A Codex thread no window shows is refused, as its writes
+    /// are (`agentTrackerDesk`): its folder is the shared server's, which
+    /// may be another project's, and the reading would ready that tracker
+    /// (codex review 2026-12-01, finding 13). The list leaves the deferred
+    /// tasks out and says how many; `deferred` searches them, and an epic's
+    /// answer lists its own with the rest (task 76).
+    func describeTracker(
+        epic: Int?, task: Int?, archive: String?, release: Int? = nil, deferred: String? = nil,
+        context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        let place = try await callerFolderPlace(context)
+        if place?.ofThreadServer == true { throw TrackerAgentRefusal.threadFolderUnknown }
+        let project = place.flatMap { Self.trackerProject(of: $0.path) }
+        guard let project else { return Self.noTrackerAnswer(project: nil) }
+        if trackerState.desks[project] == nil, !TrackerScan.exists(project: project) {
+            return Self.noTrackerAnswer(project: project)
+        }
+        let desk = try sessionTrackerDesk(project: project)
+        await desk.rescan()
+        let index = await desk.index()
+        guard index.exists else { return Self.noTrackerAnswer(project: project) }
+        // Every answer says where the free notes are; the window's
+        // `tracker_task` does not, and stays as it was.
+        let notes = index.notes.map(JSONValue.string) ?? .null
+
+        if let archive {
+            let found = try Self.sessionArchive(of: index).search(archive, limit: Self.trackerArchiveSearchRows)
+            return HelperRouteResponse(type: "tracker_archive_search", payload: [
+                "rows": .array(found.map(Self.archiveRowObject)), "notes": notes,
+            ])
+        }
+        if let deferred {
+            let found = index.deferredTasks(matching: deferred, limit: Self.trackerArchiveSearchRows)
+            return HelperRouteResponse(type: "tracker_deferred_search", payload: [
+                "rows": .array(found.map { Self.compact($0, in: index) }), "notes": notes,
+            ])
+        }
+        if let release { return try await describeRelease(release, index: index, notes: notes) }
+        if let number = epic ?? task {
+            if index.item(number) == nil, let row = index.archive?.row(number) {
+                return try await describeArchived(row, asEpic: epic != nil, index: index, notes: notes)
+            }
+            // A release is read as a release, never as a task or an epic.
+            if index.item(number)?.isRelease == true { throw TrackerRefusal.noSuchItem(number) }
+            let view = try TrackerTaskView.read(index: index, number: number)
+            // Which of two folders is meant is for the owner to say.
+            if view.item.duplicate { throw TrackerRefusal.duplicate(number) }
+            let read = await markRead(project: project, number: number, entries: view.entries.count)
+            // The mode it works in, as the desk goes by: a task of an epic,
+            // the epic's.
+            var payload = try Self.taskAnswer(view, mode: Self.workingMode(of: view.item, in: index)).payload
+            payload["entries"] = Self.markingNew(payload["entries"], of: view)
+            // The answer says what the file says now, this reading counted.
+            if let read { payload["read"] = .number(Double(read)) }
+            payload["notes"] = notes
+            payload.merge(Self.stageFields(of: view.item, by: trackerWorkflow(project: project))) { $1 }
+            // The item's offers and where each stands, so that a session
+            // after a compaction sees what still waits for the owner (task
+            // 167).
+            let offers = Self.offerObjects(of: view.entries, states: view.item.offers)
+            if !offers.isEmpty { payload["offers"] = .array(offers) }
+            if epic != nil {
+                guard view.item.isEpic else { throw TrackerRefusal.notAnEpic(number) }
+                payload["tasks"] = .array(
+                    index.items.filter { $0.epic == number }.map { Self.compact($0, in: index) })
+                // How a lead works the MCP server adds (`MCPServer.withLead`).
+                return HelperRouteResponse(type: "tracker_epic", payload: payload)
+            }
+            // `tracker_task` reads an epic too; here that is the other
+            // parameter's.
+            guard !view.item.isEpic else { throw TrackerRefusal.isAnEpic(number) }
+            return HelperRouteResponse(type: "tracker_task", payload: payload)
+        }
+        // The caller's own open work is marked, by whatever id it goes by:
+        // a session told to end checks it before it cleans up (task 173).
+        // Who calls is settled first, and the list and its marks are read
+        // at one moment: a take or a release in between would mark a row
+        // the list shows otherwise. `you` says who that is; without it the
+        // list could not tell (the window, a process outside a session,
+        // monitoring off), and no row's want of `yours` says the caller has
+        // no work.
+        let caller = try? await trackerAgent(context)
+        let (listed, mine) = await desk.listing(for: caller?.holder)
+        let planned = listed.items.filter { $0.status != .deferred }
+        var payload: [String: JSONValue] = [
+            "project": .string(project),
+            "exists": .bool(true),
+            "items": .array(planned.map { item in
+                let row = Self.compact(item, in: listed)
+                guard mine.contains(item.number), case var .object(fields) = row else { return row }
+                fields["yours"] = .bool(true)
+                return .object(fields)
+            }),
+            "deferred": .number(Double(listed.items.count - planned.count)),
+            "notes": listed.notes.map(JSONValue.string) ?? .null,
+        ]
+        if let caller { payload["you"] = .string(caller.holder) }
+        return HelperRouteResponse(type: "tracker_overview", payload: payload)
+    }
+
+    /// The most rows a session's search of the archive answers.
+    static let trackerArchiveSearchRows = 50
+
+    /// The archive index a session searches. Without one, why: git is
+    /// missing or tracks `.tracker`, as a change is refused, or the index
+    /// is broken.
+    private static func sessionArchive(of index: TrackerIndex) throws -> TrackerArchive {
+        if let archive = index.archive { return archive }
+        switch index.git {
+        case .ok: throw TrackerRefusal.archiveBroken
+        case .missing: throw TrackerRefusal.noGit
+        case .inProjectGit: throw TrackerRefusal.inProjectGit
+        }
+    }
+
+    /// An archived task or epic as a session reads it: the window's answer
+    /// (`trackerArchivedTask`) from the snapshot, with `archived` and the
+    /// notes, and without the marks of reading, which the archive neither
+    /// keeps nor sets: nobody answers there. An epic lists the rows of its
+    /// archived tasks.
+    private func describeArchived(
+        _ row: TrackerArchiveRow, asEpic: Bool, index: TrackerIndex, notes: JSONValue
+    ) async throws -> HelperRouteResponse {
+        if row.kind == .release { throw TrackerRefusal.noSuchItem(row.number) }
+        if asEpic, row.kind != .epic { throw TrackerRefusal.notAnEpic(row.number) }
+        if !asEpic, row.kind == .epic { throw TrackerRefusal.isAnEpic(row.number) }
+        let folder = try await trackerSnapshots().folder(project: index.project, row: row)
+        let view = try TrackerTaskView.read(archived: row, folder: folder)
+        let unmarked = TrackerTaskView(
+            item: view.item, folder: view.folder, body: view.body, entries: view.entries, read: 0, edited: [],
+            files: view.files)
+        var payload = try Self.taskAnswer(unmarked, mode: Self.workingMode(of: view.item, in: index)).payload
+        payload["read"] = nil
+        payload["archived"] = .bool(true)
+        payload["notes"] = notes
+        // Where it stopped, without the texts: nobody works on it there.
+        payload.merge(
+            Self.stageFields(
+                of: view.item, by: trackerWorkflow(project: index.project), texts: false, went: row.cycle)) { $1 }
+        guard asEpic else { return try Self.fittingALine(type: "tracker_task", payload: payload, number: row.number) }
+        let tasks = (index.archive?.rows ?? []).filter { $0.epic == row.number }
+        payload["tasks"] = .array(tasks.map(Self.archiveRowObject))
+        return try Self.fittingALine(type: "tracker_epic", payload: payload, number: row.number)
+    }
+
+    /// Release [number] as a session reads it, open or closed, while
+    /// releases are on or off: the answer about one item, its stages and
+    /// `tasks`, each `{number, title, status, archived, request}`, the
+    /// request being the task's text. An open release's tasks are the live
+    /// tasks naming it and the rows of the archive index naming it; a closed
+    /// one's, its `## Composition`, what it shipped, with each line's title,
+    /// whatever became of the tasks since (ClosedReleaseIsFrozen). A closed
+    /// release is read from its snapshot, without the marks of reading, as
+    /// an archived epic is. A task or an epic is no release (`noSuchItem`).
+    private func describeRelease(
+        _ number: Int, index: TrackerIndex, notes: JSONValue
+    ) async throws -> HelperRouteResponse {
+        let workflow = trackerWorkflow(project: index.project)
+        guard let item = index.item(number) else {
+            guard let row = index.archive?.row(number), row.kind == .release else {
+                throw TrackerRefusal.noSuchItem(number)
+            }
+            let folder = try await trackerSnapshots().folder(project: index.project, row: row)
+            let view = try TrackerTaskView.read(archived: row, folder: folder)
+            let unmarked = TrackerTaskView(
+                item: view.item, folder: view.folder, body: view.body, entries: view.entries, read: 0, edited: [],
+                files: view.files)
+            var payload = try Self.taskAnswer(unmarked).payload
+            payload["read"] = nil
+            payload["archived"] = .bool(true)
+            payload["notes"] = notes
+            payload.merge(Self.stageFields(of: view.item, by: workflow, texts: false, went: row.cycle)) { $1 }
+            let shipped = (TrackerComposition.parse(view.body) ?? []).map { ($0.number, $0.title) }
+            payload["tasks"] = .array(await releaseTaskObjects(shipped, index: index))
+            return try Self.fittingALine(type: "tracker_release", payload: payload, number: number)
+        }
+        guard item.isRelease else { throw TrackerRefusal.noSuchItem(number) }
+        let view = try TrackerTaskView.read(index: index, number: number)
+        if view.item.duplicate { throw TrackerRefusal.duplicate(number) }
+        let read = await markRead(project: index.project, number: number, entries: view.entries.count)
+        var payload = try Self.taskAnswer(view).payload
+        payload["entries"] = Self.markingNew(payload["entries"], of: view)
+        if let read { payload["read"] = .number(Double(read)) }
+        payload["notes"] = notes
+        payload.merge(Self.stageFields(of: view.item, by: workflow)) { $1 }
+        // A live task outranks a row of the same number, as on the desk.
+        let live = index.items.filter { !$0.isEpic && !$0.isRelease && $0.release == number }
+        let rows = (index.archive?.rows ?? []).filter {
+            $0.kind == .task && $0.release == number && index.item($0.number) == nil
+        }
+        let members = (live.map { ($0.number, $0.title) } + rows.map { ($0.number, $0.title) })
+            .sorted { $0.0 < $1.0 }
+        payload["tasks"] = .array(await releaseTaskObjects(members, index: index))
+        // How a lead works the MCP server adds (`MCPServer.withLead`), and
+        // not to a release frozen while releases are off: take_release
+        // refuses it then.
+        if workflow.workflow.releases != .accumulate { payload["releases_off"] = .bool(true) }
+        return try Self.fittingALine(type: "tracker_release", payload: payload, number: number)
+    }
+
+    /// The `tasks` of a release's answer for [members], each by number and
+    /// title: a live task with its status, `archived: false` and its text;
+    /// an archived one with its row's status, `archived: true` and the text
+    /// its snapshot holds. A task neither live nor in the index (forgotten
+    /// since) has nulls; a text that cannot be read, a null request.
+    private func releaseTaskObjects(
+        _ members: [(number: Int, title: String)], index: TrackerIndex
+    ) async -> [JSONValue] {
+        func request(_ view: TrackerTaskView?) -> JSONValue {
+            view.map { .string($0.body.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? .null
+        }
+        var objects: [JSONValue] = []
+        for (number, title) in members {
+            var fields: [String: JSONValue] = [
+                "number": .number(Double(number)), "title": .string(title),
+                "status": .null, "archived": .null, "request": .null,
+            ]
+            if let item = index.item(number), !item.isEpic, !item.isRelease {
+                fields["status"] = item.status.map { .string($0.rawValue) } ?? .null
+                fields["archived"] = .bool(false)
+                fields["request"] = request(try? TrackerTaskView.read(index: index, number: number))
+            } else if let row = index.archive?.row(number), row.kind == .task {
+                fields["status"] = .string(row.status.rawValue)
+                fields["archived"] = .bool(true)
+                let folder = try? await trackerSnapshots().folder(project: index.project, row: row)
+                fields["request"] = request(folder.flatMap { try? TrackerTaskView.read(archived: row, folder: $0) })
+            }
+            objects.append(.object(fields))
+        }
+        return objects
+    }
+
+    /// `entries` of a session's answer, the owner's entries no session had
+    /// read before this reading (`view.read`, as the file said) marked
+    /// `new: true`: the words a session told of a comment is to answer,
+    /// which it would otherwise take for history (live probe 2026-11-23).
+    /// The window's answer has no such mark.
+    static func markingNew(_ entries: JSONValue?, of view: TrackerTaskView) -> JSONValue? {
+        guard case let .array(list)? = entries else { return entries }
+        return .array(list.enumerated().map { place, entry in
+            guard place >= view.read, view.entries[place].author == "owner",
+                  case var .object(fields) = entry else { return entry }
+            fields["new"] = .bool(true)
+            return .object(fields)
+        })
+    }
+
+    /// The offers of a feed's notes, in their order, each `{number, title,
+    /// state, by}`, with `project` for another project's task and `task`,
+    /// the task the owner's decision made (task 167). The state is the
+    /// header's ([states]); an offer it does not name is open.
+    /// Where offer [offer] of item [number] stands in [index]; nil when the
+    /// item or the offer is not there.
+    static func offerState(_ offer: Int, of number: Int, in index: TrackerIndex) -> TrackerOfferState? {
+        index.item(number)?.offers?.first { $0.number == offer }?.state
+    }
+
+    static func offerObjects(of entries: [TrackerEntry], states: [TrackerItemOffer]?) -> [JSONValue] {
+        let doc = TrackerDocument(header: [], headerBroken: false, body: "", entries: entries)
+        var made: [Int: Int] = [:]
+        for decision in entries.compactMap(TrackerFormat.offerDecision(in:)) {
+            if let task = decision.task { made[decision.offer] = task }
+        }
+        let state = Dictionary((states ?? []).map { ($0.number, $0.state) }) { _, last in last }
+        return TrackerFormat.offers(in: doc).map { offer in
+            var fields: [String: JSONValue] = [
+                "number": .number(Double(offer.number)), "title": .string(offer.title),
+                "state": .string((state[offer.number] ?? .open).rawValue), "by": .string(offer.by),
+            ]
+            if let project = offer.project { fields["project"] = .string(project) }
+            if let task = made[offer.number] { fields["task"] = .number(Double(task)) }
+            return .object(fields)
+        }
+    }
+
+    /// The offers of [doc] that wait for the owner's decision, each
+    /// `{number, title}`: what a session lists to the owner before the task
+    /// can close (task 167). One whose note is gone keeps a title of its own.
+    static func openOfferObjects(of doc: TrackerDocument) -> [JSONValue] {
+        let notes = TrackerFormat.offers(in: doc)
+        return doc.openOffers.map { number in
+            .object([
+                "number": .number(Double(number)),
+                "title": .string(notes.first { $0.number == number }?.title ?? "Offer \(number)"),
+            ])
+        }
+    }
+
+    /// A session read the item's feed: the owner's entries in it are read,
+    /// and the window marks them. Through the project's one desk
+    /// (`sessionTrackerDesk`), so that a session's writes and this one never
+    /// interleave, and the window's revision moves when the window has the
+    /// desk. A failed write leaves the answer as it was: the reading is what
+    /// was asked.
+    /// The count the header holds after it, or nil when the write failed.
+    private func markRead(project: String, number: Int, entries: Int) async -> Int? {
+        let change = TrackerChange.markRead(number: number, entries: entries)
+        guard let desk = try? sessionTrackerDesk(project: project),
+              let (index, revision) = try? await desk.applying(change) else { return nil }
+        // Nothing to tell when the window has not opened the tracker.
+        await noteTrackerRevision(project: index.project, revision: revision)
+        return try? await desk.task(number).read
+    }
+
+    /// The one desk of `project`, shared by the window and the sessions: one
+    /// actor, so two writes never interleave and a session's check of who
+    /// holds a task holds. Made for a session without a watch or a feed,
+    /// which the window's first question adds (`trackerDesk(for:)`). None
+    /// after the helper stopped.
+    func sessionTrackerDesk(project: String) throws -> TrackerDesk {
+        if let desk = trackerState.desks[project] { return desk }
+        guard !trackerState.stopped else { throw LiveHelperDaemonError.stageUnavailable }
+        let desk = makeTrackerDesk(project: project)
+        trackerState.desks[project] = desk
+        return desk
+    }
+
+    /// A desk of `project` that asks the session registry which holders are
+    /// live: an event for one gone goes into the feed (coupling after the
+    /// archive, ruling 18).
+    private func makeTrackerDesk(project: String) -> TrackerDesk {
+        let registry = sessionRegistry
+        return TrackerDesk(
+            project: project, clock: dependencies.clock, zone: dependencies.timeZone(),
+            currentZone: dependencies.timeZone,
+            isLive: { [shared] value in
+                LiveHelperDaemon.trackerHolder(value).map {
+                    LiveHelperDaemon.isLive($0, in: registry, rows: shared.snapshot()?.agents ?? [])
+                } ?? false
+            },
+            sameSession: { one, other in
+                LiveHelperDaemon.trackerSameSession(one, other, in: registry)
+            })
+    }
+
+    /// Whether two headers' `session` values name one session: one id, or
+    /// two the cycle under way joins (`goesOn`, `onOneWindow`), as
+    /// `oneSession` joins a call to its holder.
+    nonisolated static func trackerSameSession(
+        _ one: String, _ other: String, in registry: LiveStopSessionRegistry
+    ) -> Bool {
+        guard let a = trackerHolder(one), let b = trackerHolder(other) else { return one == other }
+        return same(a, b) || goesOn(a, to: b, in: registry) || goesOn(b, to: a, in: registry)
+            || onOneWindow(a, b, in: registry)
+    }
+
+    /// Whether [holder] lives, as the lease desk, the tracker's desk and the
+    /// window judge it: by the registry and by the rows of the last
+    /// snapshot, which alone show a Codex thread the registry does not track
+    /// (the review of the stages branch 2026-12-02, M6).
+    func trackerLive(_ holder: LeaseHolder) -> Bool {
+        Self.isLive(holder, in: sessionRegistry, rows: shared.snapshot()?.agents ?? [])
+    }
+
+    /// The workflow that applies to `project` now: its own file, the
+    /// owner's, or the standard in the language the app speaks, which is
+    /// read here, on the actor, before the files are. Read anew on every
+    /// call through the daemon's one source, so an edit applies at once.
+    func trackerWorkflow(project: String) -> TrackerWorkflowChoice {
+        let language = resolvedLanguage()
+        return trackerWorkflowSource().choose(project: URL(fileURLWithPath: project), language: language)
+    }
+
+    /// The daemon's one source of workflows (coupling after the archive,
+    /// ruling 10), made on first use; the owner's file is `workflow.md` in
+    /// the helper's folder.
+    func trackerWorkflowSource() -> TrackerWorkflowSource {
+        if let made = trackerState.workflowSource { return made }
+        let source = TrackerWorkflowSource(userFile: baseDirectory.appendingPathComponent("workflow.md"))
+        trackerState.workflowSource = source
+        return source
+    }
+
+    /// The folder the caller works in: its session's, or its own when it is in
+    /// none; nil when the helper cannot place it or the kernel gave no folder.
+    /// With it, whether it is only the folder of a process under
+    /// Codex's shared server (`CallerSession.Place.threadServer`): a thread
+    /// no window and no row shows, whose own folder the helper does not know.
+    /// The server's folder may be any project's.
+    func callerFolderPlace(_ context: RequestContext) async throws -> (path: String, ofThreadServer: Bool)? {
+        guard let caller = context.callerIdentity,
+              let (place, processes) = try await placeOfCaller(context) else { return nil }
+        if place == .unsettled { throw LiveHelperDaemonError.sessionUnsettled }
+        if case let .session(found) = place,
+           let folder = processes.first(where: { $0.identity == found.rootIdentity })?.cwd {
+            return (folder, false)
+        }
+        guard let folder = processes.first(where: { $0.identity == caller })?.cwd else { return nil }
+        return (folder, place == .threadServer)
+    }
+
+    private static func noTrackerAnswer(project: String?) -> HelperRouteResponse {
+        HelperRouteResponse(type: "tracker_overview", payload: [
+            "project": project.map(JSONValue.string) ?? .null,
+            "exists": .bool(false),
+            "notes": .null,
+        ])
+    }
+
+    /// One line of the list an agent reads, with the mode the item works in
+    /// by [index]: a task of an epic, the epic's.
+    private static func compact(_ item: TrackerItem, in index: TrackerIndex) -> JSONValue {
+        var fields: [String: JSONValue] = [
+            "number": .number(Double(item.number)),
+            "title": .string(item.title),
+            "status": item.status.map { .string($0.rawValue) } ?? .null,
+            "epic": item.epic.map { .number(Double($0)) } ?? .null,
+            "is_epic": .bool(item.isEpic),
+            "is_release": .bool(item.isRelease),
+            "closed": item.closed.map(JSONValue.string) ?? .null,
+            "session": item.session.map(JSONValue.string) ?? .null,
+            "mode": .string(workingMode(of: item, in: index).rawValue),
+        ]
+        // Only where there are some: a list without tags reads as it did.
+        if !item.tags.isEmpty { fields["tags"] = .array(item.tags.map(JSONValue.string)) }
+        if let type = item.type { fields["type"] = .string(type.rawValue) }
+        // What a waiting task waits on (task 135).
+        if !item.waits.isEmpty { fields["waits"] = .array(item.waits.map { .number(Double($0)) }) }
+        return .object(fields)
+    }
+
+    /// An item as the window's answers carry it: always with `session` (null
+    /// when nobody holds it) and `mode`, which the codec leaves out of a nil.
+    /// [mode], when given, stands for the item's own: the one it works in.
+    private static func itemObject(_ item: TrackerItem, mode: TrackerMode? = nil) throws -> [String: JSONValue] {
+        var fields = try ProtocolCodec.encodeDomain(item)
+        // The window's list alone carries it (`trackerAnswer`): a session
+        // has no use for it, nor an answer about one item.
+        fields["stamp"] = nil
+        fields["session"] = item.session.map(JSONValue.string) ?? .null
+        fields["mode"] = .string((mode ?? item.mode).rawValue)
+        return fields
+    }
+
+    /// What a session's answer says of [item]'s stages by the workflow
+    /// [choice]: `stages`, its cycle's stages each with its `state`;
+    /// `stage`, the key it is on or null; `workflow`, where the workflow
+    /// comes from. With [texts], also `stage_text`, the text of the stage it
+    /// is on (null on a stage the cycle lacks), and, on no stage yet,
+    /// `first_thing`: what the session reads before it chooses its first
+    /// stage with set_stage. On a stage the cycle lacks (the file changed
+    /// mid-work) `first_thing` says so first: the holder sets any stage of
+    /// the new cycle (the design's "Файл сменили посреди работы"). A stage before the current one is passed when
+    /// the item entered it, skipped when it was passed over and missed when
+    /// neither (added to the file since); on a stage the cycle lacks, one
+    /// skipped is still skipped, the ones entered are passed and the rest
+    /// ahead. The stage a closed item
+    /// closed on is passed when it is done (an epic or a release closed)
+    /// and ahead when it is dropped. An archived item passes [went], the
+    /// cycle its row keeps, when it has one: the stages it went by, which the
+    /// window draws too, whatever the workflow or its type says today.
+    static func stageFields(
+        of item: TrackerItem, by choice: TrackerWorkflowChoice, texts: Bool = true,
+        went: [TrackerArchiveStage]? = nil
+    ) -> [String: JSONValue] {
+        // A task's by its type: the stages and the texts it goes by (task 104).
+        let cycle = went.map(Self.cycle(of:)) ?? TrackerDesk.cycle(of: item, in: choice)
+        let current = item.stage.flatMap { TrackerStageRules.isKey($0) ? $0 : nil }
+        let at = current.flatMap { cycle?.index(of: $0) }
+        let entered = Set(item.entered), skipped = Set(item.skipped)
+        // A closed item has no current stage: the one it closed on is passed
+        // when it is done — an epic or a release closed, which has no status
+        // but its `closed`, as the archive reads it — and ahead when it is
+        // dropped (task 122), as the window's strip draws it.
+        let done = item.isEpic || item.isRelease ? item.closed != nil : item.status == .done
+        let stages: [JSONValue] = (cycle?.stages ?? []).enumerated().map { place, stage in
+            let state: String
+            if stage.id == current {
+                state = done ? "passed" : item.status == .dropped ? "ahead" : "current"
+            } else if skipped.contains(stage.id) {
+                state = "skipped"
+            } else if let at, place < at {
+                state = entered.contains(stage.id) ? "passed" : "missed"
+            } else if at == nil, current != nil, entered.contains(stage.id) {
+                state = "passed"
+            } else {
+                state = "ahead"
+            }
+            var marks = stageMarks(stage)
+            marks["state"] = .string(state)
+            // The counts of the stage the task stands on or stopped at
+            // (task 72).
+            if let limits = item.limits, limits.stage == stage.id {
+                marks["round"] = .number(Double(limits.round))
+                marks["worked"] = .number(Double(limits.worked))
+                if let over = limits.over { marks["over"] = .string(over) }
+            }
+            return .object(marks)
+        }
+        var fields: [String: JSONValue] = [
+            "stages": .array(stages),
+            "stage": current.map(JSONValue.string) ?? .null,
+            "workflow": .string(choice.origin.rawValue),
+        ]
+        guard texts else { return fields }
+        let text = current.flatMap { cycle?.stage($0)?.text }
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        fields["stage_text"] = text.map(JSONValue.string) ?? .null
+        let first = choice.workflow.firstThing.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let current, at == nil {
+            fields["first_thing"] = .string(
+                "Stage \(current) is no longer in the workflow: set_stage onto any of its stages, "
+                    + "then go by its rules.\n\n" + first)
+        } else if current == nil {
+            fields["first_thing"] = .string(first)
+        }
+        return fields
+    }
+
+    /// The stages an archive row keeps, as a cycle without texts.
+    static func cycle(of went: [TrackerArchiveStage]) -> TrackerCycle {
+        TrackerCycle(
+            stages: went.map {
+                TrackerStage(
+                    id: $0.id, name: $0.name, gate: $0.gate, optional: $0.optional,
+                    gateOnEntry: $0.gateOnEntry, text: "", line: 0)
+            },
+            events: [:])
+    }
+
+    /// What the window's answer about [view] says of its stages:
+    /// `stageFields` without the texts, and `skip_reasons`, the latest
+    /// reason the feed gives for each stage it skips now, by key. A stage
+    /// skipped again after a step back has the reason of the latest skip.
+    static func windowStageFields(
+        of view: TrackerTaskView, by choice: TrackerWorkflowChoice, went: [TrackerArchiveStage]? = nil
+    ) -> [String: JSONValue] {
+        var fields = stageFields(of: view.item, by: choice, texts: false, went: went)
+        let skipped = Set(view.item.skipped)
+        var reasons: [String: JSONValue] = [:]
+        for entry in view.entries {
+            guard let (key, reason) = skipReason(entry), skipped.contains(key) else { continue }
+            reasons[key] = .string(reason)
+        }
+        // Built by hand, as `aliases`: the keys are the workflow's.
+        fields["skip_reasons"] = .object(reasons)
+        return fields
+    }
+
+    /// The stage and the reason of a note `stage <key> skipped by <name>:
+    /// <reason>`, as the desk writes one on a skip; nil for any other entry.
+    /// The reason is all after the first `: ` that follows the name, which
+    /// has none of its own: a session's name is cut to one line, and the
+    /// name stands before the reason.
+    static func skipReason(_ entry: TrackerEntry) -> (key: String, reason: String)? {
+        guard entry.author == "note" else { return nil }
+        let text = entry.text.trimmingCharacters(in: .newlines)
+        let head = "stage "
+        guard text.hasPrefix(head), let by = text.range(of: " skipped by ") else { return nil }
+        let key = String(text[text.index(text.startIndex, offsetBy: head.count)..<by.lowerBound])
+        guard TrackerStageRules.isKey(key), let colon = text.range(of: ": ", range: by.upperBound..<text.endIndex)
+        else { return nil }
+        return (key, String(text[colon.upperBound...]))
+    }
+
+    /// The mode [item] works in by [index]: a task of an epic works in the
+    /// epic's, whatever its own header says (the model's Mode).
+    static func workingMode(of item: TrackerItem, in index: TrackerIndex) -> TrackerMode {
+        guard !item.isEpic, let epic = item.epic, let lead = index.item(epic) else { return item.mode }
+        return lead.mode
+    }
+
+    /// [task] as the answers about one item carry it; [mode], when given,
+    /// is the mode the window shows, the one it works in.
+    static func taskAnswer(_ task: TrackerTaskView, mode: TrackerMode? = nil) throws -> HelperRouteResponse {
+        HelperRouteResponse(type: "tracker_task", payload: [
+            "item": .object(try itemObject(task.item, mode: mode)),
+            "session": task.item.session.map(JSONValue.string) ?? .null,
+            "mode": .string((mode ?? task.item.mode).rawValue),
+            "folder": .string(task.folder),
+            "body": .string(task.body),
+            "entries": .array(task.entries.enumerated().map { place, entry in
+                var fields: [String: JSONValue] = [
+                    "at": .string(entry.at), "author": .string(entry.author), "text": .string(entry.text),
+                ]
+                // Only where it is so: an answer without edits stays as it was.
+                if task.edited.contains(place) { fields["edited"] = .bool(true) }
+                return .object(fields)
+            }),
+            "files": .array(task.files.map(JSONValue.string)),
+            "read": .number(Double(task.read)),
+        ])
+    }
+
+    /// Sets [TrackerState.beforeOwnersChange]; for tests.
+    func setBeforeOwnersChange(_ step: (@Sendable () async -> Void)?) {
+        trackerState.beforeOwnersChange = step
+    }
+
+    /// Sets [TrackerState.archivedShow]; for tests.
+    func setArchivedShow(_ show: (@Sendable (String, String, String) -> TrackerHistory.Shown)?) {
+        trackerState.archivedShow = show
+    }
+
+    /// Sets [TrackerState.beforeAgentWrite]; for tests.
+    func setBeforeAgentWrite(_ step: (@Sendable () async -> Void)?) {
+        trackerState.beforeAgentWrite = step
+    }
+
+    /// Sets [TrackerState.afterOfferedTask]; for tests.
+    func setAfterOfferedTask(_ step: (@Sendable () async -> Void)?) {
+        trackerState.afterOfferedTask = step
+    }
+
+    func trackerChange(
+        project: String, change: TrackerChange, delivered: Bool = true, typing: LeaseHolder? = nil,
+        context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw TrackerRouteRefusal.ownerOnly }
+        let desk = try await trackerDesk(for: project)
+        let deskProject = await desk.index().project
+        // One decision of an offer at a time: a second press on the same
+        // offer while the first makes another project's task and writes the
+        // decision is refused as decided, and never makes a second task
+        // there (codex review of task 167, P3-2).
+        let deciding: TrackerOfferKey?
+        if case let .decideOffer(number, offer, _, _, _) = change {
+            let key = TrackerOfferKey(project: deskProject, number: number, offer: offer)
+            guard trackerState.decidingOffers.insert(key).inserted else {
+                throw TrackerRefusal.offerDecided(number, offer)
+            }
+            deciding = key
+        } else {
+            deciding = nil
+        }
+        defer { if let deciding { trackerState.decidingOffers.remove(deciding) } }
+        await trackerState.beforeOwnersChange?()
+        // "A task for later" of an offer into another project: the task is
+        // made there first, and the decision here names it, so that a
+        // decision never names a task that is not there (task 167).
+        var change = change
+        var madeElsewhere: (task: Int, project: String)?
+        if case let .decideOffer(number, offer, .task, nil, nil) = change {
+            let found = try await desk.openOffer(number: number, offer: offer)
+            if let into = found.project {
+                let made = try await makeOfferedTask(found, of: number, from: deskProject, into: into)
+                madeElsewhere = made
+                change = .decideOffer(
+                    number: number, offer: offer, decision: .task, task: made.task, project: made.project)
+                await trackerState.afterOfferedTask?()
+            }
+        }
+        // The index before the change, read in the turn of the desk that
+        // makes it: a release or an open lets the holder go, and the note is
+        // still for it. Read apart, a session that took the item between the
+        // two never heard of the change (tool/delivery_model, world desk).
+        let (before, outcome, events, standing) = await desk.attempting(
+            withTrackerWorkflow(change, project: deskProject))
+        let applied: (index: TrackerIndex, revision: Int, archived: TrackerArchived?)
+        do {
+            applied = try outcome.get()
+        } catch {
+            // A change git did not commit stands on the disk: its events are
+            // told all the same, and so is a move.
+            tellTrackerEvents(events)
+            if case let .place(number, _, _) = change {
+                tellTrackerMove(of: number, before: before, after: standing)
+            }
+            // So is a deleted session's release: the leads hear of the
+            // tasks it let go (codex review of task 193, round 2).
+            if case let .releaseHolder(holder) = change {
+                tellTheLeads(ofTasksReleasedFrom: holder, before: before, after: standing)
+            }
+            if let madeElsewhere, case let .decideOffer(number, offer, _, _, _) = change {
+                await noteUndecidedOffer(
+                    offer, of: number, in: deskProject, madeElsewhere, desk: desk, because: error)
+            }
+            // A decision that stands on the disk all the same is decided: a
+            // press again is refused as decided, and the window, refused,
+            // typed nothing. The holder hears of it here, once (codex review
+            // of task 167, round 2, P2-4; every decision since task 181).
+            if case let .decideOffer(number, offer, decision, _, _) = change,
+               Self.offerState(offer, of: number, in: before) != decision,
+               Self.offerState(offer, of: number, in: standing) == decision,
+               let note = trackerNote(
+                   for: change, before: before, after: standing, archived: nil, typing: typing) {
+                tellTracker(note.holder, note.text)
+            }
+            throw error
+        }
+        let (index, revision, archived) = applied
+        // At once, not when the feed hears it: the window that made the change
+        // reads the snapshot next.
+        await noteTrackerRevision(project: index.project, revision: revision)
+        // The events of the stages, each for the live holder it names: the
+        // answer gives them to the window to print into the holder's
+        // console, and the helper tells the ones the window does not say it
+        // printed. One that names nobody is in the item's feed already.
+        let (told, shown) = holdTrackerEvents(events, project: Self.trackerProject(of: project) ?? index.project)
+        // After the change took (a change the desk did not apply leaves the
+        // index as it was), and only for words the window does not type into
+        // the session's console itself. The window names the session it is
+        // to type them into (`typing`), live as it has its console; when the
+        // helper knows another to hear them — the holder the window saw no
+        // row of — the note goes to that one, and the answer names it for
+        // the window to type nothing. An item whose holder heard an event of
+        // the change hears no note of it besides (coupling after the
+        // archive, ruling 19).
+        let note =
+            index == before
+            ? nil : trackerNote(for: change, before: before, after: index, archived: archived, typing: typing)
+        let elsewhere = typing != nil && note != nil && note?.holder != typing
+        // A decision the window names no console for went untyped: a window
+        // from before it was typed sends it so, with nothing said of
+        // delivery, and the holder would hear of it nowhere (codex review of
+        // task 167, round 2, P2-3; every decision since task 181).
+        let untypedDecision: Bool
+        if case .decideOffer = change { untypedDecision = typing == nil } else { untypedDecision = false }
+        var noted = false
+        var refused: LeaseHolder?
+        var word: JSONValue?
+        if !delivered || elsewhere || untypedDecision, !Self.toldOfItself(change, told), let note {
+            noted = tellTracker(note.holder, note.text)
+            // The id the box was asked for, a session gone on after `/clear`
+            // by its new one, as the window knows its console (codex review
+            // of task 181, round 6).
+            if !noted { refused = goesBy(note.holder) }
+        } else if typing != nil, !Self.toldOfItself(change, told), let note {
+            // The window types the words into the holder's console: the
+            // note is held until it says they went with Enter or did not,
+            // and goes when it says nothing (tasks 178 and 180; the model's
+            // `held`, tool/delivery_model).
+            word = holdTrackerWord(
+                note.text, for: note.holder, project: Self.trackerProject(of: project) ?? index.project)
+        }
+        // A comment on an epic that names a task of it another session
+        // holds counts for that task: its holder reads it in the epic. One
+        // naming none counts for the epic's one task on review, as the desk
+        // addressed it.
+        switch change {
+        case let .place(number, _, _):
+            // The window types nothing of a move: the helper tells the
+            // holder and the leads of both epics (task 106).
+            tellTrackerMove(of: number, before: before, after: index)
+        case let .comment(number, text, _, _), let .reply(number, text, _, _, _, _, _):
+            if index != before, index.item(number)?.isEpic == true {
+                let named = TrackerDesk.ownersNamedTasks(in: text)
+                let open = index.items.filter { $0.epic == number && $0.closed == nil }
+                for task in open where named.contains(task.number) {
+                    tellTheHolder(of: task, named: "in a comment on epic \(number)", in: index)
+                }
+                if named.isEmpty,
+                   let one = TrackerDesk.only(before.items.filter {
+                       $0.epic == number && $0.closed == nil && $0.status == .review
+                   }.map(\.number)),
+                   let task = index.item(one) {
+                    tellTheHolder(of: task, saidTo: "in a comment on epic \(number)", in: index)
+                }
+            }
+        case let .releaseHolder(holder):
+            // The session the owner deleted hears nothing: it is gone. The
+            // live lead of an epic whose task it held hears the task is
+            // free, as of a task the owner took back.
+            tellTheLeads(ofTasksReleasedFrom: holder, before: before, after: index)
+        default:
+            break
+        }
+        var payload = Self.trackerAnswer(
+            index, revision: revision, workflow: trackerWorkflow(project: index.project)
+        ).payload
+        if !shown.isEmpty { payload["events"] = .array(shown) }
+        if let word { payload["word"] = word }
+        // A decision's note the box would not take is named to nobody: the
+        // window then types it where it can (codex review of task 181,
+        // round 4).
+        let decision: Bool
+        if case .decideOffer = change { decision = true } else { decision = false }
+        if elsewhere, noted || !decision, case let .session(vendor, sessionID)? = note?.holder {
+            payload["recipient"] = .string("\(vendor.rawValue) \(sessionID)")
+        }
+        // Whether a decision's holder got its note: one the helper knows
+        // nobody to give it to, the window types into the holder it sees,
+        // a session the helper has not heard of yet (codex review of task
+        // 181, round 3).
+        if case .decideOffer = change { payload["noted"] = .bool(noted) }
+        // The holder a decision's note was for when the box would not take
+        // it: the window types it into that one's console, not one of its
+        // own choosing (codex review of task 181, round 5).
+        if decision, case let .session(vendor, sessionID)? = refused {
+            payload["note_for"] = .string("\(vendor.rawValue) \(sessionID)")
+        }
+        // The number the new task, epic or release got, as `.last-number`
+        // has it now: «New release…» moves the task into it next.
+        switch change {
+        case .addTask, .addEpic, .newRelease:
+            if let made = index.lastNumber { payload["made"] = .number(Double(made)) }
+        // The task the owner's "a task for later" made, and its project when
+        // it is another one: the window opens its tab (task 167).
+        case let .decideOffer(_, _, .task, task, other):
+            if let made = task ?? index.lastNumber { payload["task"] = .number(Double(made)) }
+            // The answer's `project` is the list's own; another project's
+            // path goes by a key of its own.
+            if let other { payload["task_project"] = .string(other) }
+        default:
+            break
+        }
+        // What went into the archive: the window keeps an open tab of it,
+        // read from the archive now.
+        if let rows = archived?.rows, !rows.isEmpty {
+            payload["archived"] = .array(rows.map(\.number).sorted().map { .number(Double($0)) })
+        }
+        return HelperRouteResponse(type: "tracker", payload: payload)
+    }
+
+    /// The deferred task [offer] of item [number] of [project] makes in
+    /// project [other], as `add_task {project}` of a session makes one there
+    /// (task 93), its feed saying where it came from: its number, and that
+    /// project's main checkout. A project gone or without a tracker since
+    /// the offer is refused, and nothing is decided.
+    private func makeOfferedTask(
+        _ offer: TrackerOffer, of number: Int, from project: String, into other: String
+    ) async throws -> (task: Int, project: String) {
+        let target = try Self.anotherProject(other)
+        if trackerState.desks[target] == nil, !TrackerScan.scan(project: target).exists {
+            throw TrackerRefusal.noTrackerThere
+        }
+        let desk = try sessionTrackerDesk(project: target)
+        let written = try await desk.applyingForAgent(
+            .offeredTask(
+                title: offer.title, body: offer.text,
+                note: "added from offer \(offer.number) of #\(number) in \(project) by the owner"),
+            number: nil)
+        await noteTrackerRevision(project: written.index.project, revision: written.revision)
+        return (written.item.number, written.index.project)
+    }
+
+    /// Task [made] of another project, made of offer [offer] of item
+    /// [number] of [project] whose decision [desk] then refused, hears so
+    /// in its feed: `offer <N> of #<M> in <project> was not decided:
+    /// <reason>`, and the owner sees the task stands without a decision
+    /// naming it (codex review of task 167, P3-2). A decision git refused to
+    /// commit stands on the disk and names the task: nothing is noted then.
+    /// A note that cannot be written is logged, and the refusal goes on.
+    private func noteUndecidedOffer(
+        _ offer: Int, of number: Int, in project: String, _ made: (task: Int, project: String),
+        desk: TrackerDesk, because error: Error
+    ) async {
+        if await desk.offerNames(number: number, offer: offer, task: made.task, project: made.project) { return }
+        let reason = ((error as? HelperRouteFailure)?.routeFailureMessage ?? String(describing: error))
+            .replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ")
+        do {
+            let there = try sessionTrackerDesk(project: made.project)
+            let written = try await there.applying(
+                .helperNote(
+                    number: made.task,
+                    text: "offer \(offer) of #\(number) in \(project) was not decided: \(reason)"))
+            await noteTrackerRevision(project: written.index.project, revision: written.revision)
+        } catch {
+            TrackerDesk.log.error(
+                "No note of an undecided offer in the task made of it: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    /// Who is to hear of an item: its holder when live; for a task of an epic
+    /// whose holder is gone or none, the epic's live lead; else nobody. The
+    /// one rule the window's console delivery follows too. `typing`, the
+    /// session the window types into, is live: the window has its console,
+    /// where the registry may know nothing of it yet, as before the first
+    /// cycle of a helper just started.
+    func trackerRecipient(of number: Int, in index: TrackerIndex, typing: LeaseHolder? = nil) -> LeaseHolder? {
+        func live(_ item: TrackerItem?) -> LeaseHolder? {
+            guard let value = item?.session, let holder = Self.trackerHolder(value),
+                  holder == typing || trackerLive(holder) else { return nil }
+            return holder
+        }
+        guard let item = index.item(number) else { return nil }
+        if let holder = live(item) { return holder }
+        guard !item.isEpic, let epic = item.epic else { return nil }
+        return live(index.item(epic))
+    }
+
+    /// Tells the live lead of each epic whose task [holder] held that the
+    /// task is free, the owner having deleted that session
+    /// (`release_holder`, task 193): open to take, or on the owner's review
+    /// still. A task the holder led no epic for, nobody hears of.
+    func tellTheLeads(ofTasksReleasedFrom holder: String, before: TrackerIndex, after: TrackerIndex) {
+        let key = TrackerDesk.holderKey(holder)
+        for task in before.items
+        where !task.isEpic && !task.isRelease && !task.duplicate && task.epic != nil
+            && task.session.map(TrackerDesk.holderKey) == key {
+            guard let now = after.item(task.number), now.session == nil,
+                  let lead = trackerRecipient(of: task.number, in: after)
+            else { continue }
+            let state = now.status == .review
+                ? "it waits on the owner's review still"
+                : "it is open, take it with take_task to go on"
+            tellTracker(
+                lead,
+                "Saqlume: the owner deleted the session that held task \(now.number) \"\(now.title)\": \(state).")
+        }
+    }
+
+    /// Tells of the owner's move of task [number] between [before] and
+    /// [after] whoever `trackerMoveNotes` names.
+    func tellTrackerMove(of number: Int, before: TrackerIndex, after: TrackerIndex) {
+        for note in trackerMoveNotes(of: number, before: before, after: after, by: "the owner", mover: nil) {
+            tellTracker(note.holder, note.text)
+        }
+    }
+
+    /// Who is to hear that task [number] went from one epic to another
+    /// between [before] and [after], and what [who] did: its live holder,
+    /// the live lead of the epic it left and of the one it came into, each
+    /// once and never [mover] (task 106). Nothing when its epic stayed: a
+    /// task moved within its place changes no one's work.
+    func trackerMoveNotes(
+        of number: Int, before: TrackerIndex, after: TrackerIndex, by who: String, mover: LeaseHolder?
+    ) -> [(holder: LeaseHolder, text: String)] {
+        guard let was = before.item(number), let now = after.item(number), !now.isEpic, was.epic != now.epic
+        else { return [] }
+        func live(_ item: TrackerItem?) -> LeaseHolder? {
+            guard let value = item?.session, let holder = Self.trackerHolder(value), trackerLive(holder)
+            else { return nil }
+            return holder
+        }
+        func epic(_ epic: Int, in index: TrackerIndex) -> String {
+            "epic \(epic) \"\(index.item(epic)?.title ?? "")\""
+        }
+        let way: String
+        switch (was.epic, now.epic) {
+        case let (from?, to?): way = "from \(epic(from, in: before)) into \(epic(to, in: after))"
+        case let (nil, to?): way = "into \(epic(to, in: after))"
+        case let (from?, nil): way = "out of \(epic(from, in: before))"
+        case (nil, nil): return []
+        }
+        let text = "Saqlume: \(who) moved task \(number) \"\(now.title)\" \(way)."
+        let leads = [live(now), was.epic.flatMap { live(before.item($0)) }, now.epic.flatMap { live(after.item($0)) }]
+        var heard: [LeaseHolder] = []
+        for holder in leads.compactMap({ $0 }) {
+            // The mover by any id it goes by, or another thread of its Codex
+            // window (as `heldElsewhere`).
+            if let mover, oneSession(holder, mover) || Self.onOneWindow(holder, mover, in: sessionRegistry) {
+                continue
+            }
+            if heard.contains(where: { oneSession($0, holder) }) { continue }
+            heard.append(holder)
+        }
+        return heard.map { ($0, text) }
+    }
+
+    /// Whether [one] and [other] are one session by two ids: one already
+    /// went on as the other (`/clear`, its notes handed on), or is going on
+    /// as it in the cycle under way. Either may be the old id: the tracker
+    /// and the call follow a session at their own pace (codex review
+    /// 2026-12-06, findings 2 and 3).
+    func oneSession(_ one: LeaseHolder, _ other: LeaseHolder) -> Bool {
+        let one = goesBy(one)
+        let other = goesBy(other)
+        return Self.same(one, other) || Self.goesOn(one, to: other, in: sessionRegistry)
+            || Self.goesOn(other, to: one, in: sessionRegistry)
+    }
+
+    /// [change] with the workflow that applies to [project] now, for the
+    /// owner's changes that go by one and came without it: the stages and
+    /// the texts of the events are the project's, not the standard's
+    /// (coupling after the archive, ruling 20).
+    /// How often the stages' clocks tick (task 72).
+    static let stageClockStep: TimeInterval = 60
+
+    /// A tick of the stages' clocks of every desk made (task 72), once a
+    /// minute: the window's and those of sessions with no window alike. The
+    /// time of a stage runs while its holder is busy (the design's Д1-б);
+    /// a holder told its time ran out hears it here.
+    func tickTrackerStageClocks() async {
+        let now = dependencies.monotonicClock()
+        if let last = trackerState.stageClock, now - last < Self.stageClockStep { return }
+        trackerState.stageClock = now
+        let (sessions, shape) = sessionRegistry.sessionsAndShape()
+        let busy = Self.busyHolders(sessions: sessions, shape: shape, rows: shared.snapshot()?.agents ?? [])
+        for (project, desk) in trackerState.desks.sorted(by: { $0.key < $1.key }) {
+            // Counted in memory; the desk is read and written only when a
+            // write is due (the codex review of task 72, finding 7).
+            let workflow = trackerWorkflow(project: project)
+            // A desk a session made has no watch until the window opens it:
+            // its index is read anew here, or an edit from outside would go
+            // unseen (the codex review of task 72, round 2).
+            if trackerState.watches[project] == nil { await desk.rescan() }
+            guard await desk.countStageClocks(busy: busy, workflow: workflow) else { continue }
+            let (before, outcome, events, after) = await desk.attempting(
+                .stageClock(busy: busy, workflow: workflow))
+            if case let .success(applied) = outcome, after != before {
+                await noteTrackerRevision(project: applied.index.project, revision: applied.revision)
+            }
+            _ = tellTrackerEvents(events)
+        }
+    }
+
+    /// The states in which a session works, for a stage's clock (task 72):
+    /// at work itself or through subagents, a job it started running under
+    /// it (a review handed to another agent's CLI), or busy by its processor.
+    /// Waiting for the owner, idle and gone are not.
+    nonisolated static let busyStates: Set<AgentSessionState> = [
+        .working, .runningSubagents, .backgroundJob, .activeInferred,
+    ]
+
+    /// Every holder that is busy now (`busyStates`), written as a tracker
+    /// writes its holder and in lower case, as `liveHolders` names the live
+    /// ones: a session by the id its agent gave it, a Codex thread by the
+    /// session its window or row belongs to, or by its row.
+    nonisolated static func busyHolders(
+        sessions: [TrackedAgentSession], shape: ProcessTreeShape, rows: [AgentSession]
+    ) -> Set<String> {
+        func holder(_ vendor: AgentVendor, _ id: String) -> String { "\(vendor.rawValue) \(id.lowercased())" }
+        var busy = Set<String>()
+        for session in sessions where busyStates.contains(session.state) {
+            if let id = session.agentSessionID { busy.insert(holder(session.vendor, id)) }
+        }
+        for (thread, root) in shape.rootByThread.merging(shape.rowByThread, uniquingKeysWith: { one, _ in one }) {
+            if sessions.contains(where: { $0.rootIdentity == root && busyStates.contains($0.state) }) {
+                busy.insert(holder(.codex, thread))
+            }
+        }
+        for row in rows where row.vendor == .codex {
+            if let thread = row.threadId, let state = AgentSessionState(rawValue: row.state),
+                busyStates.contains(state)
+            {
+                busy.insert(holder(.codex, thread))
+            }
+        }
+        return busy
+    }
+
+    func withTrackerWorkflow(_ change: TrackerChange, project: String) -> TrackerChange {
+        switch change {
+        case let .setStatus(number, status, seen, nil):
+            .setStatus(number: number, status: status, seen: seen, workflow: trackerWorkflow(project: project))
+        case let .setMode(number, mode, nil):
+            .setMode(number: number, mode: mode, workflow: trackerWorkflow(project: project))
+        case let .acceptStage(number, stage, since, composition, nil):
+            .acceptStage(
+                number: number, stage: stage, since: since, composition: composition,
+                workflow: trackerWorkflow(project: project))
+        case let .returnToStage(number, stage, text, nil):
+            .returnToStage(number: number, stage: stage, text: text, workflow: trackerWorkflow(project: project))
+        case let .stageLimit(number, stage, since, action, nil):
+            .stageLimit(
+                number: number, stage: stage, since: since, action: action,
+                workflow: trackerWorkflow(project: project))
+        case let .stageClock(busy, nil):
+            .stageClock(busy: busy, workflow: trackerWorkflow(project: project))
+        // Whether releases are on is the project's workflow's to say.
+        case let .newRelease(title, nil):
+            .newRelease(title: title, workflow: trackerWorkflow(project: project))
+        case let .moveToRelease(number, release, nil):
+            .moveToRelease(number: number, release: release, workflow: trackerWorkflow(project: project))
+        case let .setFoundIn(number, release, nil):
+            .setFoundIn(number: number, release: release, workflow: trackerWorkflow(project: project))
+        case let .retitleRelease(number, title, nil):
+            .retitleRelease(number: number, title: title, workflow: trackerWorkflow(project: project))
+        // Removing a release is a change of it, refused while they are off.
+        case let .remove(number, withTasks, nil):
+            .remove(number: number, withTasks: withTasks, workflow: trackerWorkflow(project: project))
+        default:
+            change
+        }
+    }
+
+    /// The events of the owner's change, for the window to print into the
+    /// holders' consoles (the design's «Доставка»): each naming a holder is
+    /// kept unseen for `trackerEventPatience`, after which the helper tells
+    /// the ones the window did not say it printed (`tracker_events_seen`)
+    /// as a note the session takes on its next call. No patience tells them
+    /// at once and gives the window none: a session would hear each twice,
+    /// printed and noted. The numbers of the items whose holders hear of
+    /// them one way or the other, and the events as the answer carries them.
+    func holdTrackerEvents(
+        _ events: [TrackerStageEvent], project: String
+    ) -> (told: Set<Int>, shown: [JSONValue]) {
+        var told: Set<Int> = []
+        var shown: [JSONValue] = []
+        var held: [String] = []
+        let patience = dependencies.trackerEventPatience
+        for event in events {
+            guard let session = event.session, Self.trackerHolder(session) != nil else { continue }
+            told.insert(event.number)
+            guard patience > .zero else { continue }
+            shown.append(.object([
+                "id": .string(event.id), "number": .number(Double(event.number)),
+                "session": .string(session), "text": .string(event.text),
+            ]))
+            trackerState.unseenEvents[project, default: [:]][event.id] = event
+            held.append(event.id)
+        }
+        if patience <= .zero {
+            tellTrackerEvents(events)
+        } else if !held.isEmpty {
+            Task { [weak self] in
+                try? await Task.sleep(for: patience)
+                await self?.tellUnseenTrackerEvents(project: project, ids: held)
+            }
+        }
+        return (told, shown)
+    }
+
+    /// The note of the owner's words the window types into [holder]'s
+    /// console, held like an event the window prints (tasks 178 and 180):
+    /// gone when the window says the text went with Enter
+    /// (`tracker_events_seen`), told at once when it says it did not
+    /// (`tracker_events_missed`), and told when the patience is over and
+    /// the window said nothing. The word as the answer carries it, its id
+    /// and the session; nil with no patience: the window types alone, as
+    /// before.
+    func holdTrackerWord(_ text: String, for holder: LeaseHolder, project: String) -> JSONValue? {
+        let patience = dependencies.trackerEventPatience
+        guard patience > .zero, case let .session(vendor, sessionID) = holder else { return nil }
+        let session = "\(vendor.rawValue) \(sessionID)"
+        let serial = max(trackerState.wordSerial + 1, Int(Date().timeIntervalSince1970 * 1_000))
+        trackerState.wordSerial = serial
+        let id = "0-\(serial)"
+        trackerState.unseenEvents[project, default: [:]][id] =
+            TrackerStageEvent(id: id, number: 0, session: session, text: text)
+        Task { [weak self] in
+            try? await Task.sleep(for: patience)
+            await self?.tellUnseenTrackerEvents(project: project, ids: [id])
+        }
+        return .object(["id": .string(id), "session": .string(session)])
+    }
+
+    /// Tells the events [ids] of [project] the window has not said it
+    /// printed, and forgets them. One the box did not take is held again
+    /// and told after another patience: forgotten, it would be heard
+    /// neither printed nor noted (the first review of tasks 178 and 180).
+    func tellUnseenTrackerEvents(project: String, ids: [String]) {
+        var events: [TrackerStageEvent] = []
+        for id in ids {
+            if let event = trackerState.unseenEvents[project]?.removeValue(forKey: id) { events.append(event) }
+        }
+        if trackerState.unseenEvents[project]?.isEmpty == true { trackerState.unseenEvents[project] = nil }
+        var again: [String] = []
+        for event in events {
+            guard let session = event.session, let holder = Self.trackerHolder(session),
+                  !tellTracker(holder, event.text)
+            else { continue }
+            trackerState.unseenEvents[project, default: [:]][event.id] = event
+            again.append(event.id)
+        }
+        let patience = dependencies.trackerEventPatience
+        guard !again.isEmpty, patience > .zero else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: patience)
+            await self?.tellUnseenTrackerEvents(project: project, ids: again)
+        }
+    }
+
+    /// Tells each event of a change to the live holder it names, as a note
+    /// it reads on its next call; an event naming nobody is in the item's
+    /// feed already. The numbers of the items told about. A session's own
+    /// change and a change git refused are told so; the owner's are held
+    /// for the window first (`holdTrackerEvents`).
+    @discardableResult
+    func tellTrackerEvents(_ events: [TrackerStageEvent], except caller: String? = nil) -> Set<Int> {
+        var told: Set<Int> = []
+        for event in events {
+            guard let session = event.session, session != caller,
+                  let holder = Self.trackerHolder(session) else { continue }
+            tellTracker(holder, event.text)
+            told.insert(event.number)
+        }
+        return told
+    }
+
+    /// Leaves `text` for [holder]'s next call in the tracker's box: under
+    /// the id it goes by now, when a cycle handed [holder] on (`/clear`).
+    @discardableResult
+    func tellTracker(_ holder: LeaseHolder, _ text: String) -> Bool {
+        Self.tell(goesBy(holder), text, in: trackerNoticeBox)
+    }
+
+    /// Whether the item [change] is about heard of it in an event: its own
+    /// note would say the same twice.
+    static func toldOfItself(_ change: TrackerChange, _ told: Set<Int>) -> Bool {
+        switch change {
+        case let .setStatus(number, _, _, _), let .setMode(number, _, _):
+            told.contains(number)
+        default:
+            false
+        }
+    }
+
+    /// What a decided offer leaves [item]'s holder to do: nothing (task 181).
+    private static func offerLetsGo(_ item: TrackerItem) -> String {
+        "Nothing to do here: it no longer holds the \(item.isEpic ? "epic" : "task") open."
+    }
+
+    /// The session to tell and what to tell it, for a change of the owner's;
+    /// nil when the change is not one a session needs to hear. `typing`, the
+    /// session the window types into, is live (`trackerRecipient`).
+    private func trackerNote(
+        for change: TrackerChange, before: TrackerIndex, after: TrackerIndex, archived: TrackerArchived?,
+        typing: LeaseHolder? = nil
+    ) -> (holder: LeaseHolder, text: String)? {
+        func recipient(_ number: Int, in index: TrackerIndex) -> LeaseHolder? {
+            trackerRecipient(of: number, in: index, typing: typing)
+        }
+        func note(_ number: Int, _ text: (TrackerItem) -> String) -> (holder: LeaseHolder, text: String)? {
+            // An item the change took into the archive is gone from the
+            // list: its title is the one it had before.
+            let wentIntoTheArchive = archived?.rows.contains { $0.number == number } == true
+            guard let item = after.item(number) ?? (wentIntoTheArchive ? before.item(number) : nil),
+                  let holder = recipient(number, in: before)
+            else { return nil }
+            return (holder, text(item))
+        }
+        func label(_ item: TrackerItem) -> String {
+            "\(item.isEpic ? "epic" : "task") \(item.number) \"\(item.title)\""
+        }
+        switch change {
+        case let .comment(number, _, _, _), let .reply(number, _, _, _, _, _, _):
+            // The words are not in the note: the session reads them with the
+            // tool, which marks them read for the owner and says which are
+            // new (the owner's word of 2026-11-27 on a comment answered with
+            // no check by it).
+            return note(number) { item in
+                "Saqlume: the owner commented on \(label(item)). Read it with describe_tracker, "
+                    + "\(item.isEpic ? "epic" : "task") \(item.number)."
+            }
+        case let .setStatus(number, status, _, _):
+            // Back from deferred, the task is free to take (task 76).
+            if status == .open, before.item(number)?.status == .deferred {
+                return note(number) { "Saqlume: the owner put \(label($0)) back in the plan." }
+            }
+            // A lifted wait: the task is free to take, at the stage it
+            // stood on (task 135). Nobody held it: the epic's lead hears.
+            if status == .open, before.item(number)?.status == .waiting {
+                return note(number) {
+                    "Saqlume: the owner lifted the wait of \(label($0)): it is open"
+                        + ($0.stage.map { " at stage \($0)" } ?? "") + ", take it with take_task to go on."
+                }
+            }
+            let verb: String
+            switch status {
+            case .done: verb = "closed"
+            case .dropped: verb = "dropped"
+            case .open: verb = "took back"
+            case .deferred: verb = "deferred"
+            default: return nil
+            }
+            // An epic set open is only reopened: its lead keeps it.
+            return note(number) {
+                "Saqlume: the owner \($0.isEpic && status == .open ? "reopened" : verb) \(label($0))."
+            }
+        case let .setMode(number, mode, _):
+            // By the gates, as the window types it (`trackerToldMode`):
+            // the last gate holds in either mode (task 78).
+            return note(number) {
+                "Saqlume: the owner set \(label($0)) to "
+                    + (mode == .interactive
+                        ? "interactive mode: wait for the owner's word at every gate you enter."
+                        : "auto mode: pass the gates in between on your own, wait for the owner's word at the last.")
+            }
+        case let .setWaits(number, _):
+            // Its holder before, or the epic's lead: the task is nobody's
+            // now (task 135).
+            return note(number) {
+                "Saqlume: the owner set \(label($0)) to wait on "
+                    + TrackerRefusal.numbers($0.waits)
+                    + ": stop working on it; it opens again once "
+                    + ($0.waits.count == 1 ? "that task closes" : "they all close")
+                    + " or the owner lifts the wait."
+            }
+        case let .decideOffer(number, offer, decision, task, project):
+            // Its holder, or the epic's lead, hears every decision: a fix is
+            // its work before the item closes (task 167), and a task for
+            // later or a drop lets the item close, which a session that
+            // heard only the offers of its handover would deny (task 181).
+            let what: (TrackerItem) -> String
+            switch decision {
+            case .fix:
+                what = { "fix it in this \($0.isEpic ? "epic" : "task") before you hand it over." }
+            case .drop:
+                what = { "dropped. " + Self.offerLetsGo($0) }
+            case .task:
+                // A task of this project is the newest number: the desk
+                // made it in the change.
+                guard let made = task ?? after.lastNumber else { return nil }
+                let there = project.map { " in \($0)" } ?? ""
+                what = { "a task for later, #\(made)\(there). " + Self.offerLetsGo($0) }
+            case .open:
+                return nil
+            }
+            // For whoever holds the item once decided: a decision leaves
+            // the holder as it was, so one who let go meanwhile is not
+            // told, as the window, reading the same list, types nothing
+            // (codex review of task 181, round 2).
+            guard let item = after.item(number), let holder = recipient(number, in: after) else { return nil }
+            return (holder, "Saqlume: the owner decided offer \(offer) of \(label(item)): " + what(item))
+        case let .letGo(epic):
+            return note(epic) {
+                "Saqlume: the owner released epic \($0.number) \"\($0.title)\": stop working on it and its tasks."
+            }
+        case let .remove(number, withTasks, _):
+            // The item is gone with its feed: the note names it as it was.
+            guard let item = before.item(number), let holder = recipient(number, in: before)
+            else { return nil }
+            let what =
+                item.isRelease
+                ? "release \(number) \"\(item.title)\": stop working on it."
+                : !item.isEpic
+                ? "task \(number) \"\(item.title)\": stop working on it."
+                : withTasks
+                    ? "epic \(number) \"\(item.title)\" with its tasks: stop working on them."
+                    : "epic \(number) \"\(item.title)\"; its tasks stay, out of the epic: "
+                        + "stop working on the epic."
+            return (holder, "Saqlume: the owner deleted " + what)
+        case let .reopen(number):
+            // Back from the archive with no holder of its own: a task is its
+            // open epic's lead's to hear of.
+            guard let item = after.item(number), let holder = recipient(number, in: after)
+            else { return nil }
+            return (holder, "Saqlume: the owner reopened \(label(item)).")
+        case let .addTask(epic, _, _, _, _, _, _, deferred):
+            // The new task is the newest number; it has no holder of its own.
+            // A deferred one is the lead's to know of, not to take (task 76).
+            let known = Set(before.items.map(\.number))
+            guard let epic, let added = after.items.first(where: { !known.contains($0.number) }),
+                  let holder = recipient(epic, in: before) else { return nil }
+            let what = deferred ? "deferred task" : "task"
+            return (
+                holder, "Saqlume: the owner added \(what) \(added.number) \"\(added.title)\" to epic \(epic)."
+            )
+        default:
+            return nil
+        }
+    }
+
+    /// The project a tracker of `path` is kept in: the main checkout of its
+    /// git repository, or the folder itself outside git (the owner's word of
+    /// 2026-11-20 on a tracker outside git: «пусть будет»). Nil for the home
+    /// folder and the root of the disk, whose watch would hear everything
+    /// under them, and for a path that is no folder.
+    static func trackerProject(of path: String) -> String? {
+        let project = GitProject.of(path)
+        var isDirectory: ObjCBool = false
+        guard
+            FileManager.default.fileExists(atPath: project, isDirectory: &isDirectory),
+            isDirectory.boolValue
+        else { return nil }
+        let standard = URL(fileURLWithPath: project).standardizedFileURL.path
+        let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
+        guard standard != "/", standard != home else { return nil }
+        return project
+    }
+
+    /// The desk of the project `path` is in, with its watch and its feed
+    /// from the window's first question on. A worktree's path is its main
+    /// checkout's. A desk a session made before has neither: it gets them
+    /// here, and is read anew, since nothing watched the folder until now.
+    func trackerDesk(for path: String) async throws -> TrackerDesk {
+        guard let project = Self.trackerProject(of: path) else {
+            throw TrackerRouteRefusal.notAProject
+        }
+        if let desk = trackerState.desks[project], trackerState.watches[project] != nil { return desk }
+        guard !trackerState.stopped else { throw LiveHelperDaemonError.stageUnavailable }
+
+        let made = trackerState.desks[project]
+        let desk = made ?? makeTrackerDesk(project: project)
+        let watch = TrackerWatch(folder: project) {
+            Task { await desk.rescan() }
+        }
+        trackerState.desks[project] = desk
+        trackerState.watches[project] = watch
+        trackerState.revisions[project] = 0
+        let clock = dependencies.clock
+        trackerState.feeds[project] = Task { [weak self] in
+            let changes = await desk.changes()
+            // Once now, then with the others every hour: a helper restarted
+            // more often than hourly would otherwise never sweep. After
+            // listening, so the links it removes are a revision heard.
+            await desk.sweepAliases(now: clock())
+            // A change made before the feed listened is not missed.
+            await self?.noteTrackerRevision(project: project, revision: desk.revision)
+            for await _ in changes {
+                guard let self else { return }
+                await self.noteTrackerRevision(project: project, revision: desk.revision)
+            }
+        }
+        watch.start()
+        if trackerState.sweep == nil {
+            let snapshots = trackerSnapshots()
+            trackerState.sweep = Task { [weak self] in
+                // Once now: what an unpacking cut short by the last helper
+                // left. Then with the links, every hour.
+                await snapshots.sweep(now: clock())
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: Self.trackerSweepInterval)
+                    guard !Task.isCancelled, let self else { return }
+                    await self.sweepTrackerAliases()
+                    await snapshots.sweep(now: clock())
+                }
+            }
+        }
+        // Last, after all the state is set: a second question during this
+        // wait finds the watch and goes no further. The feed hears what the
+        // reading changes and publishes it.
+        if made != nil { await desk.rescan() }
+        return desk
+    }
+
+    /// The cache of archived items' snapshots, one for the helper.
+    func trackerSnapshots() -> TrackerSnapshots {
+        if let made = trackerState.snapshots { return made }
+        let made = TrackerSnapshots(cache: Self.trackerSnapshotCache(baseDirectory: baseDirectory))
+        trackerState.snapshots = made
+        return made
+    }
+
+    /// `<Caches>/com.saqlume.Saqlume.helper/tracker-archive` for the
+    /// account's own helper; a helper on a temporary home, as the suites
+    /// start it, keeps the cache in that home and never sweeps the real one.
+    static func trackerSnapshotCache(baseDirectory: URL) -> String {
+        let caches = HelperInstallation.isTheAccountsOwn(baseDirectory: baseDirectory)
+            ? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            : nil
+        let folder = caches?.appendingPathComponent("com.saqlume.Saqlume.helper", isDirectory: true)
+            ?? baseDirectory
+        return folder.appendingPathComponent("tracker-archive", isDirectory: true).path
+    }
+
+    func sweepTrackerAliases() async {
+        for desk in trackerState.desks.values {
+            await desk.sweepAliases(now: dependencies.clock())
+        }
+    }
+
+    /// The trackers as the snapshot carries them, by project.
+    var trackerEntries: [SnapshotTracker] {
+        trackerState.revisions.sorted { $0.key < $1.key }
+            .map { SnapshotTracker(project: $0.key, revision: $0.value) }
+    }
+
+    /// Keeps a desk's revision and publishes the snapshot again when it grew.
+    /// A revision older than the one kept is one heard late, and dropped.
+    /// Before the first sampling cycle there is no snapshot to publish, and
+    /// the cycle carries the revision.
+    func noteTrackerRevision(project: String, revision: Int) async {
+        guard let kept = trackerState.revisions[project], revision > kept else { return }
+        trackerState.revisions[project] = revision
+        guard let current = shared.snapshot() else { return }
+        let snapshot = current.replacingTrackers(trackerEntries, workflowMark: trackerState.workflowMark)
+        await publish(snapshot)
+    }
+
+    /// Stops every watch, which nothing else frees, and every feed.
+    func stopTrackers() {
+        // What the window has not said it printed is told now, not lost:
+        // the box outlives the helper's run.
+        for (project, events) in trackerState.unseenEvents {
+            tellUnseenTrackerEvents(project: project, ids: Array(events.keys))
+        }
+        trackerState.unseenEvents = [:]
+        trackerState.stopped = true
+        for watch in trackerState.watches.values { watch.stop() }
+        for feed in trackerState.feeds.values { feed.cancel() }
+        trackerState.sweep?.cancel()
+        trackerState.watches = [:]
+        trackerState.feeds = [:]
+        trackerState.desks = [:]
+        trackerState.revisions = [:]
+        trackerState.projectWorkflowStamps = [:]
+        trackerState.sweep = nil
+    }
+
+    /// The window's list. Each row says the mode its item works in (a task
+    /// of an epic, the epic's) and where it stands in its cycle; the cycles
+    /// themselves come once, in `workflow`, beside the rows.
+    static func trackerAnswer(
+        _ index: TrackerIndex, revision: Int, workflow: TrackerWorkflowChoice?
+    ) -> HelperRouteResponse {
+        var payload: [String: JSONValue] = [
+            "project": .string(index.project),
+            "exists": .bool(index.exists),
+            "revision": .number(Double(revision)),
+            "items": .array(index.items.compactMap { item in
+                guard var fields = try? itemObject(item, mode: workingMode(of: item, in: index))
+                else { return nil }
+                // A tab reads its task again when its stamp changes, not on
+                // a change of a neighbour's (task 159).
+                if let stamp = item.stamp { fields["stamp"] = .string(stamp) }
+                return .object(fields)
+            }),
+            // Built by hand: the codec's key strategy would rewrite folder
+            // names that are keys.
+            "aliases": .object(index.aliases.mapValues(JSONValue.string)),
+            "notes": index.notes.map(JSONValue.string) ?? .null,
+            // Whether the tracker can be changed: every change is a commit.
+            "git": .string(index.git.rawValue),
+            "archive": archiveSummary(index),
+        ]
+        if let workflow { payload["workflow"] = workflowSummary(workflow) }
+        return HelperRouteResponse(type: "tracker", payload: payload)
+    }
+
+    /// A stage's key, name and marks, as the list and the answers give them:
+    /// `gate_entered` only on a gate that holds only once entered (task
+    /// 121), so the fields of every other stage are as before.
+    static func stageMarks(_ stage: TrackerStage) -> [String: JSONValue] {
+        var marks: [String: JSONValue] = [
+            "id": .string(stage.id), "name": .string(stage.name), "gate": .bool(stage.gate),
+            "optional": .bool(stage.optional),
+        ]
+        if stage.gateOnEntry { marks["gate_entered"] = .bool(true) }
+        // The stage's limits (task 72): its rounds, its time in seconds.
+        if let rounds = stage.limits.rounds { marks["rounds"] = .number(Double(rounds)) }
+        if let seconds = stage.limits.seconds { marks["limit"] = .number(Double(seconds)) }
+        return marks
+    }
+
+    /// What the list says of the workflow that applies: where it comes
+    /// from, why each file passed over was (`problems`), and the stages of
+    /// each cycle (task, epic, release) with their names and marks, and
+    /// whether releases accumulate. Not the texts: those are the
+    /// sessions' to read. The task cycle is the common one; a stage some
+    /// types go without has `except`, the types' keys, and the window picks
+    /// a task's stages by its type (task 104).
+    static func workflowSummary(_ choice: TrackerWorkflowChoice) -> JSONValue {
+        func stages(_ kind: TrackerCycleKind) -> JSONValue {
+            .array(
+                (choice.workflow.cycles[kind]?.stages ?? []).map { stage in
+                    var marks = stageMarks(stage)
+                    let except = TrackerTaskType.allCases.filter(stage.except.contains)
+                    if kind == .task, !except.isEmpty {
+                        marks["except"] = .array(except.map { .string($0.rawValue) })
+                    }
+                    return .object(marks)
+                })
+        }
+        let problems: [JSONValue] = choice.files.compactMap { file in
+            guard let problem = file.problem else { return nil }
+            return .object([
+                "origin": .string(file.origin.rawValue), "path": .string(file.path),
+                "line": .number(Double(problem.line)), "message": .string(problem.message),
+            ])
+        }
+        return .object([
+            "origin": .string(choice.origin.rawValue),
+            "problems": .array(problems),
+            "cycles": .object([
+                "task": stages(.task), "epic": stages(.epic), "release": stages(.release),
+            ]),
+            // Whether releases accumulate the tasks done: with no release
+            // cycle, or `{releases: none}`, they do not.
+            "releases": .bool(choice.workflow.releases == .accumulate),
+        ])
+    }
+
+    /// What the list says of the archive: not its rows, which the window
+    /// reads by pages (`tracker_archive`) at this version, but how many
+    /// archived tasks of each epic are done and dropped. Built by hand, as
+    /// `aliases`: the keys are numbers.
+    private static func archiveSummary(_ index: TrackerIndex) -> JSONValue {
+        var epics: [String: JSONValue] = [:]
+        for (epic, count) in index.archive?.epicCounts() ?? [:] {
+            epics[String(epic)] = .object([
+                "done": .number(Double(count.done)), "dropped": .number(Double(count.dropped)),
+            ])
+        }
+        var releases: [String: JSONValue] = [:]
+        for (release, count) in index.archive?.releaseCounts() ?? [:] {
+            releases[String(release)] = .number(Double(count))
+        }
+        return .object([
+            "version": index.archive.map { .string($0.version) } ?? .null,
+            "writable": .bool(index.archiveWritable),
+            "epics": .object(epics),
+            "releases": .object(releases),
+        ])
+    }
+}
+
+/// One task or epic as `tracker_task` answers it.
+struct TrackerTaskView: Sendable {
+    let item: TrackerItem
+    /// The whole path of its folder.
+    let folder: String
+    let body: String
+    let entries: [TrackerEntry]
+    /// How many of `entries` a session has read: see `TrackerDocument.read`.
+    let read: Int
+    /// Which of them the owner changed after: see `TrackerDocument.edited`.
+    let edited: [Int]
+    /// What else is in the folder, by name: pictures and documents.
+    let files: [String]
+
+    /// The item `number` of `index` as its folder holds it now.
+    static func read(index: TrackerIndex, number: Int) throws -> TrackerTaskView {
+        guard index.exists else { throw TrackerRefusal.noTracker }
+        guard let item = index.item(number) else { throw TrackerRefusal.noSuchItem(number) }
+        let folder = index.project + "/" + TrackerScan.folderName + "/" + item.folder
+        let (doc, files) = try contents(
+            of: folder, file: itemFile(isEpic: item.isEpic, isRelease: item.isRelease), number: number)
+        return TrackerTaskView(item: item, folder: folder, doc: doc, files: files)
+    }
+
+    /// The archived item of `row` as its snapshot at `folder` holds it: the
+    /// row says its number, title, epic, status and stamps, the header its
+    /// mode and a task's tags and kind; nobody holds it. A release has no
+    /// status, and its tasks are not in its folder.
+    static func read(archived row: TrackerArchiveRow, folder: String) throws -> TrackerTaskView {
+        let isEpic = row.kind == .epic, isRelease = row.kind == .release
+        let (doc, files) = try contents(
+            of: folder, file: itemFile(isEpic: isEpic, isRelease: isRelease), number: row.number)
+        let item = TrackerItem(
+            number: row.number, folder: row.path, isEpic: isEpic, isRelease: isRelease, epic: row.epic,
+            title: row.title,
+            status: row.kind == .task ? TrackerStatus(rawValue: row.status.rawValue) : nil,
+            order: doc.order ?? row.number * 1024, created: row.created, closed: row.closed,
+            entries: doc.entries.count, images: files.filter(TrackerScan.isImageName).count,
+            headerBroken: doc.headerBroken, duplicate: false, session: nil, mode: doc.mode,
+            tags: row.kind == .task ? doc.tags : [], type: row.kind == .task ? doc.taskType : nil,
+            stage: doc.stage, entered: doc.entered,
+            skipped: doc.skipped, accepted: doc.accepted, atGate: doc.atGate,
+            marked: doc.workflowMark, waitSince: doc.waitSince)
+        return TrackerTaskView(item: item, folder: folder, doc: doc, files: files)
+    }
+
+    /// The name of the file of a task, an epic or a release in its folder.
+    private static func itemFile(isEpic: Bool, isRelease: Bool) -> String {
+        isEpic ? "epic.md" : isRelease ? TrackerScan.releaseFile : "task.md"
+    }
+
+    /// The item's file `name` in `folder`, parsed, and the other files
+    /// beside it.
+    private static func contents(
+        of folder: String, file name: String, number: Int
+    ) throws -> (TrackerDocument, [String]) {
+        // A link is not read, whatever it points to: the file could be
+        // outside `.tracker/`, and its content would go to the agent.
+        var info = stat()
+        let isRegular = lstat(folder + "/" + name, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
+        let text = isRegular
+            ? (try? String(contentsOfFile: folder + "/" + name, encoding: .utf8)) ?? "" : ""
+        let doc = TrackerFormat.parse(text)
+        // A folder that cannot be listed is not an empty one: the feed would
+        // call every file its notes name deleted (codex review 2026-11-30,
+        // finding 6).
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else {
+            throw TrackerRefusal.writeFailed("could not list the folder of #\(number)")
+        }
+        let files = names
+            .filter { file in
+                guard file != "task.md", file != "epic.md", file != TrackerScan.releaseFile,
+                      TrackerScan.isTaskFileName(file)
+                else { return false }
+                var info = stat()
+                // `lstat`: a link is not listed, not even one to a file. The
+                // window opens `folder/name`, and a link would lead it out of
+                // the folder.
+                return lstat(folder + "/" + file, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
+            }
+            .sorted()
+        return (doc, files)
+    }
+}
+
+extension TrackerTaskView {
+    fileprivate init(item: TrackerItem, folder: String, doc: TrackerDocument, files: [String]) {
+        self.init(
+            item: item, folder: folder, body: doc.body, entries: doc.entries,
+            read: min(doc.read, doc.entries.count), edited: doc.edited, files: files
+        )
+    }
+}
+
+/// The journal names a refused change by its code, as the panel's routes do.
+extension TrackerRefusal: DiagnosticallyNameable {
+    var diagnosticReason: String { routeFailureCode }
+}
+
+extension TrackerDesk {
+    /// The index and the revision it is, read in one turn: a revision read
+    /// apart could be newer than the index, and the window would not read the
+    /// list again when the snapshot reaches it.
+    func listing() -> (index: TrackerIndex, revision: Int) {
+        ready()
+        return (index(), revision)
+    }
+
+    /// `apply`, with the revision the change made.
+    func applying(_ change: TrackerChange) throws -> (index: TrackerIndex, revision: Int) {
+        let index = try apply(change)
+        return (index, revision)
+    }
+
+    /// `applying`, with what the change took into the archive and the
+    /// events it gave the sessions (`lastEvents`), read in the same turn:
+    /// another change after it would clear them.
+    func changing(
+        _ change: TrackerChange
+    ) throws -> (
+        index: TrackerIndex, revision: Int, archived: TrackerArchived?, events: [TrackerStageEvent]
+    ) {
+        let index = try apply(change)
+        return (index, revision, lastArchived, lastEvents)
+    }
+
+    /// `changing` that never throws: the index before the change, its
+    /// outcome, the events of the change and the index after it whatever the
+    /// outcome, read in the same turn. Git refusing the commit leaves the
+    /// change on the disk, where it stands (the next preparation commits
+    /// it), and its events stand with it (ruling 28); every other refusal
+    /// has none. The index before is the disk's, read again: an edit made
+    /// outside that the watch has not brought yet is not the change's
+    /// (codex review 2026-12-06, finding 1).
+    func attempting(
+        _ change: TrackerChange
+    ) -> (
+        before: TrackerIndex,
+        outcome: Result<(index: TrackerIndex, revision: Int, archived: TrackerArchived?), Error>,
+        events: [TrackerStageEvent],
+        after: TrackerIndex
+    ) {
+        rescan()
+        let before = index()
+        do {
+            let (index, revision, archived, events) = try changing(change)
+            return (before, .success((index, revision, archived)), events, index)
+        } catch {
+            return (before, .failure(error), lastEvents, index())
+        }
+    }
+
+    /// The item as it is on disk now. A file that cannot be read is an empty
+    /// one, as the scan reads it.
+    func task(_ number: Int) throws -> TrackerTaskView {
+        rescan()
+        return try TrackerTaskView.read(index: index(), number: number)
+    }
+}

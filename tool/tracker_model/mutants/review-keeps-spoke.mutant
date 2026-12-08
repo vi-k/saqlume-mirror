@@ -1,0 +1,5 @@
+# Set_task review does not clear the owner's word. Review: m3.
+in: Review
+property: AgentDoneOnlyOnOwnersWord
+-             /\ spoke' = IF BugEarlyWord THEN spoke
++             /\ spoke' = IF TRUE THEN spoke

@@ -1,0 +1,408 @@
+import 'package:flutter/rendering.dart' show RenderEditable;
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:saqlume/app/localization_delegates.dart';
+import 'package:saqlume/console/console_link.dart';
+import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/markdown/md_doc.dart';
+import 'package:saqlume/markdown/md_find_bar.dart';
+import 'package:saqlume/markdown/md_grid_selection.dart';
+import 'package:saqlume/markdown/md_grid_view.dart';
+import 'package:saqlume/window/edit_menu.dart';
+
+import 'md_grid_helpers.dart';
+
+void main() {
+  final links = ConsoleLinks(
+    opener: _Opener(),
+    home: '/tmp',
+    hostNames: const {},
+    note: (_) {},
+    beep: () {},
+  );
+  final grid = find.byType(MdGridView);
+  final bar = find.byType(MdFindBar);
+  final field = find.byKey(const ValueKey('markdown-find-field'));
+
+  Future<void> show(
+    WidgetTester tester,
+    String text, {
+    bool findable = true,
+    bool findsUp = false,
+    MdLook look = MdLook.text,
+    bool followEnd = false,
+    List<MdFrame> frames = const [],
+  }) async {
+    tester.view
+      ..physicalSize = const Size(600, 200)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: localizationDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Material(
+          child: MdGridView(
+            text: text,
+            look: look,
+            links: links,
+            findable: findable,
+            findsUp: findsUp,
+            followEnd: followEnd,
+            frames: frames,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+  }
+
+  Future<void> chord(
+    WidgetTester tester,
+    LogicalKeyboardKey key, {
+    bool shift = false,
+  }) async {
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(key);
+    if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pump();
+  }
+
+  String count(WidgetTester tester) => tester
+      .widget<Text>(find.byKey(const ValueKey('markdown-find-count')))
+      .data!;
+
+  RenderMdGrid render(WidgetTester tester) => mdGridUnder(tester, grid);
+
+  final text = [
+    for (var i = 0; i < 100; i++) i % 30 == 7 ? 'the **needle** $i' : 'hay $i',
+  ].join('\n\n');
+
+  testWidgets('⌘F opens the bar, the words find and are counted', (
+    tester,
+  ) async {
+    await show(tester, text);
+    expect(bar, findsNothing);
+    await chord(tester, LogicalKeyboardKey.keyF);
+    expect(bar, findsOneWidget);
+    await tester.enterText(field, 'NEEDLE');
+    await tester.pump();
+    await tester.pump();
+    expect(count(tester), '1 of 4');
+    final found = render(tester).found;
+    expect(
+      [for (final f in found) text.substring(f.start, f.end)],
+      ['needle', 'needle', 'needle', 'needle'],
+    );
+    await tester.enterText(field, 'nothing like it');
+    await tester.pump();
+    expect(count(tester), 'Not found');
+  });
+
+  // «поиска в беседе и задачах веди снизу вверх. т.е. 1-я найденная в самом
+  // низу» (the owner, 2026-11-30).
+  testWidgets('a view that finds up starts at the bottom and goes up', (
+    tester,
+  ) async {
+    await show(tester, text, findsUp: true, followEnd: true);
+    await chord(tester, LogicalKeyboardKey.keyF);
+    await tester.enterText(field, 'needle');
+    await tester.pump();
+    await tester.pump();
+    String shown() {
+      final range = render(tester).foundShown!;
+      return text.substring(range.start, text.indexOf('\n', range.start));
+    }
+
+    expect(count(tester), '1 of 4');
+    expect(shown(), 'needle** 97');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(count(tester), '2 of 4');
+    expect(shown(), 'needle** 67');
+    // ⌘G goes on up; ↑ is the next match, ↓ the one before.
+    await chord(tester, LogicalKeyboardKey.keyG);
+    expect(count(tester), '3 of 4');
+    expect(shown(), 'needle** 37');
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_up));
+    await tester.pump();
+    expect(count(tester), '4 of 4');
+    expect(shown(), 'needle** 7');
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_up));
+    await tester.pump();
+    expect(count(tester), '1 of 4', reason: 'round past the top');
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
+    await tester.pump();
+    expect(count(tester), '4 of 4', reason: 'round past the bottom');
+    // ⇧⌘G goes down, from the top one to the one under it.
+    await chord(tester, LogicalKeyboardKey.keyG, shift: true);
+    expect(count(tester), '3 of 4');
+    expect(shown(), 'needle** 37');
+  });
+
+  // The words looked for stand in the field the tree's filter has: the
+  // owner on 2026-11-30, «сделай поле поиска в беседе и файлах таким же,
+  // как в файлах».
+  testWidgets('the words looked for stand in a search field of the Mac', (
+    tester,
+  ) async {
+    await show(tester, text);
+    await chord(tester, LogicalKeyboardKey.keyF);
+    final frame = find.byKey(const ValueKey('markdown-find-frame'));
+    expect(tester.getSize(frame).height, 22);
+    expect(
+      find.descendant(of: frame, matching: find.byIcon(Icons.search)),
+      findsOneWidget,
+    );
+    expect(find.descendant(of: frame, matching: field), findsOneWidget);
+    expect(tester.widget<TextField>(field).cursorHeight, lessThan(22 - 6));
+    // The words, the hint and the caret in the frame's middle, on the Mac
+    // too, where a field told to centre its text set it four points low:
+    // the owner's picture of 2026-11-30, «криво».
+    final box = tester.getRect(frame);
+    final hint = tester.getRect(
+      find.descendant(of: frame, matching: find.text('Find')),
+    );
+    expect(hint.center.dy, closeTo(box.center.dy, 0.5));
+    final RenderEditable editable = tester
+        .state<EditableTextState>(find.byType(EditableText))
+        .renderEditable;
+    final caret = editable.getLocalRectForCaret(const TextPosition(offset: 0));
+    final top = editable.localToGlobal(caret.topLeft).dy;
+    expect(top, greaterThan(box.top + 1));
+    expect(top + caret.height, lessThan(box.bottom - 1));
+    expect(top + caret.height / 2, closeTo(box.center.dy, 1));
+    // The cross that closes the bar stands outside the field.
+    expect(
+      find.descendant(of: frame, matching: find.byIcon(Icons.close)),
+      findsNothing,
+    );
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  // «сейчас беседа забирает на себя фокус. но в реальности он нужен только
+  // для того, чтобы скопировать текст» (the owner, 2026-11-27): History's
+  // page finds, and its keys go back to the console as the bar closes.
+  testWidgets('a view that takes no keys gives them back where they were as '
+      'its bar closes, the match chosen for whoever has them to copy', (
+    tester,
+  ) async {
+    tester.view
+      ..physicalSize = const Size(600, 200)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final chosen = MdGridChosen();
+    addTearDown(chosen.dispose);
+    final console = FocusNode(debugLabel: 'console');
+    addTearDown(console.dispose);
+    final view = GlobalKey<MdGridViewState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: localizationDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Material(
+          child: Column(
+            children: [
+              Focus(
+                focusNode: console,
+                autofocus: true,
+                child: const SizedBox(height: 10),
+              ),
+              Expanded(
+                child: MdGridView(
+                  key: view,
+                  text: text,
+                  look: MdLook.text,
+                  links: links,
+                  findable: true,
+                  chosen: chosen,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(console.hasPrimaryFocus, isTrue, reason: 'shown, it takes none');
+    await tester.tapAt(tester.getCenter(grid));
+    await tester.pump();
+    expect(console.hasPrimaryFocus, isTrue, reason: 'pressed, none either');
+
+    view.currentState!.openFind();
+    await tester.pump();
+    expect(console.hasPrimaryFocus, isFalse, reason: 'the bar has them');
+    await tester.enterText(field, 'needle');
+    await tester.pump();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(bar, findsNothing);
+    expect(console.hasPrimaryFocus, isTrue, reason: 'back where they were');
+    expect(chosen.isChosen, isTrue, reason: 'the match shown stays chosen');
+  });
+
+  testWidgets('the arrows move in the words looked for: the menu over the '
+      'view does not take them', (tester) async {
+    // The owner on 2026-11-30: «в фильтре не работают стрелки. также как и
+    // в поиске в беседе».
+    await show(tester, text);
+    await chord(tester, LogicalKeyboardKey.keyF);
+    await tester.enterText(field, 'needle');
+    await tester.pump();
+    TextSelection at() => tester.widget<TextField>(field).controller!.selection;
+    expect(at().baseOffset, 6);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(at().baseOffset, 5);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(at().baseOffset, 6);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    expect(at().baseOffset, 0);
+    expect(count(tester), '1 of 4');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('Return goes on and brings the match into sight', (tester) async {
+    await show(tester, text);
+    await chord(tester, LogicalKeyboardKey.keyF);
+    await tester.enterText(field, 'needle');
+    await tester.pump();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    await tester.pump();
+    expect(count(tester), '2 of 4');
+    expect(mdGridDrawn(tester, grid), contains('the needle 37'));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    await tester.pump();
+    expect(count(tester), '1 of 4');
+    await chord(tester, LogicalKeyboardKey.keyG, shift: true);
+    await tester.pump();
+    expect(count(tester), '4 of 4');
+    expect(mdGridDrawn(tester, grid), contains('the needle 97'));
+    await chord(tester, LogicalKeyboardKey.keyG);
+    await tester.pump();
+    expect(count(tester), '1 of 4');
+    expect(mdGridDrawn(tester, grid), contains('the needle 7'));
+  });
+
+  testWidgets('Esc closes the bar and the match shown stays selected', (
+    tester,
+  ) async {
+    await show(tester, text);
+    await chord(tester, LogicalKeyboardKey.keyF);
+    await tester.enterText(field, 'needle');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(bar, findsNothing);
+    expect(render(tester).found, isEmpty);
+    final selection = render(tester).selection!;
+    expect(text.substring(selection.start, selection.end), 'needle');
+    // ⌘G opens it again on the same words, past the selection.
+    await chord(tester, LogicalKeyboardKey.keyG);
+    await tester.pump();
+    expect(bar, findsOneWidget);
+    expect(count(tester), '2 of 4');
+  });
+
+  testWidgets('⌘F takes a selection on one line', (tester) async {
+    await show(tester, text);
+    final state = tester.state<MdGridViewState>(grid);
+    final start = text.indexOf('hay 3');
+    // A selection made as a double click makes it: the word «hay».
+    state.debugSelect(MdSelection(start, start + 3));
+    await tester.pump();
+    await chord(tester, LogicalKeyboardKey.keyF);
+    await tester.pump();
+    expect(tester.widget<TextField>(field).controller!.text, 'hay');
+    expect(count(tester), '4 of 96');
+  });
+
+  testWidgets('a match above the lines counted is reached', (tester) async {
+    final long = [
+      'the needle at the top',
+      for (var i = 0; i < 3000; i++) 'hay $i',
+    ].join('\n\n');
+    // A conversation's entries, each in its frame: counted from the end.
+    final frames = [
+      const MdFrame(start: 0, mark: '⏺'),
+      for (
+        var at = long.indexOf('\n\nhay');
+        at >= 0;
+        at = long.indexOf('\n\nhay', at + 1)
+      )
+        MdFrame(start: at + 2, mark: '⏺'),
+    ];
+    await show(tester, long, followEnd: true, frames: frames);
+    await tester.pump();
+    expect(render(tester).mdLayout!.complete, isFalse);
+    expect(mdGridDrawn(tester, grid), contains(contains('hay 2999')));
+    await chord(tester, LogicalKeyboardKey.keyF);
+    await tester.enterText(field, 'needle');
+    await tester.pump();
+    await tester.pump();
+    expect(count(tester), '1 of 1');
+    expect(
+      mdGridDrawn(tester, grid),
+      contains(contains('the needle at the top')),
+    );
+  });
+
+  testWidgets('a view that does not find leaves ⌘F alone', (tester) async {
+    await show(tester, text, findable: false);
+    await chord(tester, LogicalKeyboardKey.keyF);
+    expect(bar, findsNothing);
+    await tester.tap(grid);
+    await tester.pump();
+    expect(editFromMenu('find'), isFalse);
+  });
+
+  testWidgets('«Edit → Find»\'s items do what ⌘F and ⌘G do', (tester) async {
+    // «пункт "Найти" с ⌘F и ⌘G в меню "Правка"» (the owner, 2026-11-22).
+    await show(tester, text);
+    await tester.tap(grid);
+    await tester.pump();
+    expect(editFromMenu('find'), isTrue);
+    await tester.pump();
+    expect(bar, findsOneWidget);
+    await tester.enterText(field, 'needle');
+    await tester.pump();
+    await tester.pump();
+    expect(count(tester), '1 of 4');
+    expect(editFromMenu('findNext'), isTrue);
+    await tester.pump();
+    await tester.pump();
+    expect(count(tester), '2 of 4');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(bar, findsNothing);
+    // From the page, as its ⌘G: the bar again, past the match selected.
+    expect(editFromMenu('findNext'), isTrue);
+    await tester.pump();
+    await tester.pump();
+    expect(bar, findsOneWidget);
+    expect(count(tester), '3 of 4');
+    expect(editFromMenu('findPrevious'), isTrue);
+    await tester.pump();
+    await tester.pump();
+    expect(count(tester), '2 of 4');
+  });
+}
+
+final class _Opener implements LinkOpener {
+  @override
+  Future<bool> open(Uri target) async => true;
+
+  @override
+  Future<bool> select(String path) async => true;
+}

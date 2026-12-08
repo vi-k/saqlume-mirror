@@ -1,0 +1,800 @@
+import 'dart:typed_data';
+
+import 'md_text.dart';
+
+/// How a markdown text is drawn: its [source] as written, every mark kept,
+/// or as [text], the marks gone. See
+/// `docs/records/2026-11-10-md-grid-design.md`.
+enum MdLook { source, text }
+
+/// What a node of a markdown text is.
+enum MdNodeKind { paragraph, heading, code, rule, table }
+
+/// The list marker that starts an item, as written, at [column] of its
+/// line (after a quote's `>`s) and at [start] in the source; [task] null
+/// unless `[ ]` (false) or `[x]` (true) follows it.
+final class MdItemMark {
+  const MdItemMark(
+    this.marker, {
+    required this.column,
+    required this.start,
+    this.task,
+  });
+
+  final String marker;
+  final int column;
+  final int start;
+  final bool? task;
+}
+
+/// A block of a markdown text with where it stands in the source: what
+/// the text view lays out as one, and what a selection and a copy find
+/// their way back to the source by.
+final class MdNode {
+  const MdNode({
+    required this.kind,
+    required this.firstLine,
+    required this.lineCount,
+    required this.start,
+    required this.end,
+    this.quotes = 0,
+    this.item,
+    this.indent = 0,
+    this.gapBefore = false,
+    this.level = 0,
+    this.table,
+    this.content = const [],
+  });
+
+  final MdNodeKind kind;
+
+  /// The source lines it takes: from [firstLine], [lineCount] of them.
+  final int firstLine, lineCount;
+
+  /// Its source offsets, [end] exclusive and before the last line's break.
+  final int start, end;
+
+  /// How deep in quotes it stands: the `>`s before it.
+  final int quotes;
+
+  /// The marker of the item it starts, on its first line.
+  final MdItemMark? item;
+
+  /// Its hanging indent in columns: the content column of the items it is
+  /// in, after a quote's `>`s.
+  final int indent;
+
+  /// Whether a blank source line stands before it.
+  final bool gapBefore;
+
+  /// A heading's level, 1 to 6; 0 for any other node.
+  final int level;
+
+  final MdTable? table;
+
+  /// Per source line, the offsets of its content: after the quote's and the
+  /// list's marks and the spaces before it, a heading's words without their
+  /// `#`s, a fence's code without the fence's own lines.
+  final List<({int start, int end})> content;
+}
+
+/// Which `#N` written in prose is a link, and its address: [target] gives
+/// one for a number, or null for a number that stays words. Read where
+/// the prose is told from code, links and addresses written bare, so a
+/// number in code or in another link is never one (task 159: «оставить
+/// ссылкой, но выводить только в виде #NNN», and codex's review of it).
+/// Only a number whose `#` stands where [at] takes its offset in the text
+/// links, all of them when [at] is null; one written `\#12` is words. Two
+/// are equal when their [key]s are: what [target] and [at] know, as a
+/// value.
+final class MdNumberLinks {
+  const MdNumberLinks(this.target, {required this.key, this.at});
+
+  final String? Function(int number) target;
+
+  /// Whether a number at this offset of the text may link: the words of
+  /// the page's own, not a quote of the owner's (codex's review of task
+  /// 159). All of them when null.
+  final bool Function(int source)? at;
+
+  /// Another value whenever [target] or [at] may answer otherwise.
+  final Object? key;
+
+  @override
+  bool operator ==(Object other) => other is MdNumberLinks && other.key == key;
+
+  @override
+  int get hashCode => key.hashCode;
+}
+
+/// A markdown text read into [nodes], each knowing its place in [text].
+///
+/// Blocks are read as [readMarkdown] reads lines, with what the text view
+/// needs over it: items nested by their indent, a paragraph's lines and an
+/// item's continuation gathered, reference definitions. Code indented by
+/// four spaces and headings underlined with `===` or `---` are not read:
+/// an agent's indent continues an item, and `---` under a line is a rule.
+final class MdDoc {
+  MdDoc._(
+    this.text,
+    this.sourceLines,
+    this.lineStarts,
+    this.blocks,
+    this.nodes,
+    this.references,
+    this.frames, {
+    this.hidesComments = false,
+    this.numbers,
+    this.plain = false,
+    this.language,
+    this.tones,
+    this.symbols = false,
+    this.looks,
+  });
+
+  /// [text] read, its parts from each of [frames] on drawn in that frame;
+  /// its HTML comments left out of [nodes] when [hideComments]
+  /// ([hidesComments]); a `#N` in its prose a link as [numbers] gives one.
+  factory MdDoc.parse(
+    String text, {
+    List<MdFrame> frames = const [],
+    bool hideComments = false,
+    MdNumberLinks? numbers,
+  }) => _Reader(
+    text,
+    hideComments: hideComments,
+    numbers: numbers,
+  ).read(List.unmodifiable(frames));
+
+  /// [text] as plain lines, no mark read in them: a text file, drawn in
+  /// the [MdLook.source] look line for line as written, a line wider than
+  /// the view wrapped. Each line is a node of its own.
+  ///
+  /// A code file's text has its [language], and its lines are not wrapped
+  /// but scrolled sideways together; [tones], one a unit of [text], colour
+  /// it once they are cut ([codeTonesAway]). A text file's [looks] are
+  /// its ANSI escape codes' ([mdAnsiRead]), the codes gone from [text].
+  factory MdDoc.plain(
+    String text, {
+    String? language,
+    Uint8List? tones,
+    bool symbols = false,
+    Uint16List? looks,
+  }) {
+    final lines = text.isEmpty ? <String>[] : text.split('\n');
+    if (text.endsWith('\n') && lines.isNotEmpty) lines.removeLast();
+    final starts = <int>[];
+    var at = 0;
+    for (final line in lines) {
+      starts.add(at);
+      at += line.length + 1;
+    }
+    return MdDoc._(
+      text,
+      List.unmodifiable(lines),
+      List.unmodifiable(starts),
+      List.unmodifiable([
+        for (var i = 0; i < lines.length; i++)
+          MdLine(
+            line: i,
+            text: lines[i],
+            kind: MdLineKind.plain,
+            spans: [MdSpan(lines[i], MdMark.text)],
+          ),
+      ]),
+      List.unmodifiable([
+        for (var i = 0; i < lines.length; i++)
+          MdNode(
+            kind: MdNodeKind.paragraph,
+            firstLine: i,
+            lineCount: 1,
+            start: starts[i],
+            end: starts[i] + lines[i].length,
+            content: [(start: starts[i], end: starts[i] + lines[i].length)],
+          ),
+      ]),
+      const {},
+      const [],
+      plain: true,
+      language: language,
+      tones: tones != null && tones.length == text.length ? tones : null,
+      symbols: symbols,
+      looks: looks != null && looks.length == text.length ? looks : null,
+    );
+  }
+
+  final String text;
+
+  /// The text's lines, without their breaks.
+  final List<String> sourceLines;
+
+  /// The offset of each source line in [text].
+  final List<int> lineStarts;
+
+  /// The text as [readMarkdown] reads it: what the source view draws.
+  final List<MdBlock> blocks;
+
+  final List<MdNode> nodes;
+
+  /// `[label]: target` definitions by their label lowercased; their lines
+  /// make no node.
+  final Map<String, String> references;
+
+  /// Which `#N` in the prose is a link, and to where; none when left null.
+  final MdNumberLinks? numbers;
+
+  /// The frames its parts are drawn in, by their starts in order; none for
+  /// a file or an answer.
+  final List<MdFrame> frames;
+
+  /// Whether the unit at [source] may be a link: not in a frame drawn
+  /// without them ([MdFrame.links]).
+  bool linksAt(int source) {
+    var low = 0, high = frames.length - 1;
+    MdFrame? frame;
+    while (low <= high) {
+      final middle = (low + high) >> 1;
+      if (frames[middle].start <= source) {
+        frame = frames[middle];
+        low = middle + 1;
+      } else {
+        high = middle - 1;
+      }
+    }
+    return frame?.links ?? true;
+  }
+
+  /// Whether an HTML comment on lines of its own makes no node: a file's
+  /// view hides it in the text look and shows it in the source one, as
+  /// written. «прячь комментарии в режиме Текст, в Исходнике пусть
+  /// остаются» (the owner, task 77, 2026-12-04). A conversation, a
+  /// session's words and the tracker's feed keep it: they have no source
+  /// look to show it in.
+  ///
+  /// Such a comment opens with `<!--` first on its line and ends on the
+  /// line its `-->` stands on, as CommonMark reads it. It is text when no
+  /// `-->` closes it, when words follow the `-->`, when a fence stands in
+  /// it or a table runs out of it: none hides what it should not. A text of
+  /// comments alone keeps them, for the source look draws a node's lines
+  /// and would have none to draw.
+  final bool hidesComments;
+
+  /// Whether it was read as plain lines ([MdDoc.plain]).
+  final bool plain;
+
+  /// A code file's language, a Prism name: its lines are drawn as code
+  /// ([MdDoc.plain]).
+  final String? language;
+
+  /// A code file's tones ([CodeTone]), one a unit of [text]; none until
+  /// they are cut, or when they are not.
+  final Uint8List? tones;
+
+  /// Whether a code file's TLA+ operators are drawn as their symbols
+  /// (`tlaSymbols`): its tab's «Symbols».
+  final bool symbols;
+
+  /// The number of the look of ANSI escape codes ([mdAnsiLook]) each unit
+  /// of a text file's [text] is drawn in; none when it had no code.
+  final Uint16List? looks;
+
+  /// What a node's later readers keep for it, by its index: work its
+  /// width does not change, done once.
+  final Map<Object, Object> cache = {};
+}
+
+/// A part of a doc drawn in a frame of its own, from [start] to the next
+/// frame's: an entry of a session's conversation, as Claude Code draws its
+/// messages (the owner's word of 2026-11-12). Its [mark] stands in the first
+/// column of its first line and its lines [lead] columns in; [aside] on the
+/// right of its first line, which with the line after it stops before it;
+/// every line it draws, blank ones too, on the prompt's ground when
+/// [ground]; its text in [ink] too, and each of its [spans] in that span's
+/// ink besides. Two frames have a plain line between them, unless the
+/// second is [close] under the first. Drawn in the text look; the source
+/// look draws none.
+/// What a frame's lines stand on ([MdFrame.ground]): nothing, the owner's
+/// words' ground, a task's band, or a step's, as «История 2» draws them
+/// (the owner, 2026-11-23: «добавь цвета фона. сделай цвета как в Истории
+/// 2. это касается задачи, сейчас и промптов. ответы не трогай»).
+abstract final class MdGround {
+  static const none = 0, said = 1, task = 2, step = 3;
+}
+
+final class MdFrame {
+  const MdFrame({
+    required this.start,
+    this.mark,
+    this.ink = 0,
+    this.markInk = 0,
+    this.ground = MdGround.none,
+    this.aside,
+    this.spans = const [],
+    this.close = false,
+    this.room = 0,
+    this.links = true,
+  });
+
+  /// How far in a frame's lines stand.
+  static const lead = 2;
+
+  /// How many columns its first lines stop before its [aside].
+  static const beforeAside = 2;
+
+  /// The source offset its parts start at.
+  final int start;
+  final String? mark;
+  final int ink;
+
+  /// What its [mark] wears over its [ink], its words not: a picker
+  /// question's `?` in the questions' colour and bold, «знак вопроса от
+  /// пикера в Беседе сделать тоже бирюзовым», «и сделай знак вопроса
+  /// жирным» (the owner's task 120, 2026-12-05).
+  final int markInk;
+
+  /// What its lines stand on, all of its width ([MdGround]).
+  final int ground;
+  final String? aside;
+
+  /// Source ranges of its text, [start, end), each drawn in its [ink] over
+  /// the rest: the question of a picker answer in [MdInk.question].
+  final List<({int start, int end, int ink})> spans;
+
+  /// Whether it stands right under the frame before it, with no plain line
+  /// between: History's step under its task or the step before it.
+  final bool close;
+
+  /// How many blank lines it draws before its words, its [mark] and [aside]
+  /// on the first of them, on its [ground]: room for what its owner puts
+  /// over the page there, as a tracker entry's pictures, «картинку сделай
+  /// наверху, подпись внизу» (the owner, 2026-11-28).
+  final int room;
+
+  /// Whether its addresses and paths are links. History's ways to go on
+  /// are not: a press on one is the way's, and a link or a path in its
+  /// words is drawn as words and opens nothing, «в подсказках не открывать
+  /// ссылки и файлы» (the owner's task 66, 2026-12-02).
+  final bool links;
+
+  /// The ink [spans] give the unit at [source], 0 outside them.
+  int spanInkAt(int source) {
+    var ink = 0;
+    for (final span in spans) {
+      if (source >= span.start && source < span.end) ink |= span.ink;
+    }
+    return ink;
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (other is! MdFrame ||
+        other.start != start ||
+        other.mark != mark ||
+        other.ink != ink ||
+        other.markInk != markInk ||
+        other.ground != ground ||
+        other.aside != aside ||
+        other.close != close ||
+        other.room != room ||
+        other.links != links ||
+        other.spans.length != spans.length) {
+      return false;
+    }
+    for (var i = 0; i < spans.length; i++) {
+      if (other.spans[i] != spans[i]) return false;
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    start,
+    mark,
+    ink,
+    markInk,
+    ground,
+    aside,
+    close,
+    room,
+    links,
+    Object.hashAll(spans),
+  );
+
+  @override
+  String toString() =>
+      'MdFrame($start, $mark, $ink'
+      '${markInk == 0 ? '' : ', mark ink $markInk'}, $ground, $aside'
+      '${close ? ', close' : ''}${room > 0 ? ', room $room' : ''}'
+      '${links ? '' : ', no links'}${spans.isEmpty ? '' : ', $spans'})';
+}
+
+final _quote = RegExp(r'^ {0,3}((?:>[ \t]?)+)');
+final _item = RegExp(r'^( *)([-*+]|\d{1,9}[.)])( +|$)');
+final _task = RegExp(r'\[([ xX])\][ \t]');
+final _reference = RegExp(
+  r'''^ {0,3}\[([^\]]+)\]:\s*(<[^>]*>|\S+)(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*$''',
+);
+final _headingMarks = RegExp(r'^ {0,3}#{1,6}[ \t]*');
+final _commentOpen = RegExp(r'^[ \t]*<!--');
+final _closingHashes = RegExp(r'[ \t]+#+[ \t]*$|^#+[ \t]*$');
+
+/// A paragraph being gathered.
+final class _Open {
+  _Open({
+    required this.firstLine,
+    required this.quotes,
+    required this.indent,
+    required this.gapBefore,
+    this.item,
+  });
+
+  final int firstLine;
+  final int quotes;
+  final int indent;
+  final bool gapBefore;
+  final MdItemMark? item;
+  final content = <({int start, int end})>[];
+  int lastLine = 0;
+}
+
+final class _Reader {
+  _Reader(this.text, {this.hideComments = false, this.numbers})
+    : lines = text.isEmpty ? <String>[] : text.split('\n') {
+    if (text.endsWith('\n') && lines.isNotEmpty) lines.removeLast();
+    var at = 0;
+    for (final line in lines) {
+      starts.add(at);
+      at += line.length + 1;
+    }
+  }
+
+  final MdNumberLinks? numbers;
+  final String text;
+  final bool hideComments;
+  final List<String> lines;
+  final starts = <int>[];
+  final nodes = <MdNode>[];
+  final references = <String, String>{};
+
+  /// The content columns of the items open, the innermost last.
+  final lists = <int>[];
+
+  _Open? open;
+  var gap = false;
+
+  /// The last line with a comment's close, `-->`, on it; -1 when none has
+  /// one, or when comments are not hidden. A comment opened past it is
+  /// text, and is not looked for again on each of its lines.
+  late final int _lastClose = hideComments || numbers != null
+      ? lines.lastIndexWhere((line) => line.contains('-->'))
+      : -1;
+
+  /// The text of each HTML comment read as a block, kept on the page:
+  /// a task's number in it stays as written, though blank lines in it cut
+  /// it into paragraphs the inline reading sees apart (codex's review of
+  /// task 159's backlog, finding 6).
+  final _comments = <({int start, int end})>[];
+
+  /// Whether a comment was left out of [nodes].
+  var _hid = false;
+
+  int _end(int line) => starts[line] + lines[line].length;
+
+  void _close() {
+    final paragraph = open;
+    if (paragraph == null) return;
+    open = null;
+    nodes.add(
+      MdNode(
+        kind: MdNodeKind.paragraph,
+        firstLine: paragraph.firstLine,
+        lineCount: paragraph.lastLine - paragraph.firstLine + 1,
+        start: starts[paragraph.firstLine],
+        end: _end(paragraph.lastLine),
+        quotes: paragraph.quotes,
+        item: paragraph.item,
+        indent: paragraph.indent,
+        gapBefore: paragraph.gapBefore,
+        content: List.unmodifiable(paragraph.content),
+      ),
+    );
+  }
+
+  void _add(MdNode node) {
+    _close();
+    nodes.add(node);
+    gap = false;
+  }
+
+  static int _leading(String text) {
+    var count = 0;
+    while (count < text.length && (text[count] == ' ' || text[count] == '\t')) {
+      count++;
+    }
+    return count;
+  }
+
+  MdDoc read(List<MdFrame> frames, {bool? hidesComments}) {
+    final blocks = readMarkdown(text);
+    var b = 0;
+    while (b < blocks.length) {
+      final block = blocks[b];
+      if (block is MdTable) {
+        lists.clear();
+        final last = block.firstLine + block.lineCount - 1;
+        _add(
+          MdNode(
+            kind: MdNodeKind.table,
+            firstLine: block.firstLine,
+            lineCount: block.lineCount,
+            start: starts[block.firstLine],
+            end: _end(last),
+            gapBefore: gap,
+            table: block,
+          ),
+        );
+        b++;
+        continue;
+      }
+      final line = block as MdLine;
+      if (line.kind == MdLineKind.plain) {
+        if (_commentEnd(blocks, b) case (:final next, :final last)?) {
+          if (hideComments) {
+            _close();
+            _hid = true;
+            b = next;
+            continue;
+          }
+          _comments.add((start: starts[line.line], end: _end(last)));
+        }
+      }
+      switch (line.kind) {
+        case MdLineKind.fence || MdLineKind.code:
+          b = _code(blocks, b);
+          continue;
+        case MdLineKind.heading:
+          lists.clear();
+          _heading(line);
+        case MdLineKind.rule:
+          lists.clear();
+          _add(
+            MdNode(
+              kind: MdNodeKind.rule,
+              firstLine: line.line,
+              lineCount: 1,
+              start: starts[line.line],
+              end: _end(line.line),
+              gapBefore: gap,
+            ),
+          );
+        case MdLineKind.plain || MdLineKind.quote || MdLineKind.list:
+          _prose(line.line);
+      }
+      b++;
+    }
+    _close();
+    // Comments alone: kept, or the source look would draw nothing; the doc
+    // still answers for the view that asked to hide them, as kept.
+    if (_hid && nodes.isEmpty) {
+      return _Reader(text, numbers: numbers).read(frames, hidesComments: true);
+    }
+    return MdDoc._(
+      text,
+      List.unmodifiable(lines),
+      List.unmodifiable(starts),
+      blocks,
+      List.unmodifiable(nodes),
+      Map.unmodifiable(references),
+      frames,
+      hidesComments: hidesComments ?? hideComments,
+      numbers: _numbersOutsideComments(),
+    );
+  }
+
+  /// [numbers] with no link in [_comments]: the same key, so the page's
+  /// caches take it for the one they were given.
+  MdNumberLinks? _numbersOutsideComments() {
+    final given = numbers;
+    if (given == null || _comments.isEmpty) return given;
+    final comments = List.of(_comments);
+    final at = given.at;
+    return MdNumberLinks(
+      given.target,
+      key: given.key,
+      at: (source) =>
+          (at?.call(source) ?? true) &&
+          !comments.any(
+            (comment) => comment.start <= source && source < comment.end,
+          ),
+    );
+  }
+
+  /// The block after the HTML comment the plain line at [b] opens, as
+  /// [MdDoc.hidesComments] reads one, and the comment's last line; none
+  /// when it opens none.
+  ({int next, int last})? _commentEnd(List<MdBlock> blocks, int b) {
+    final index = (blocks[b] as MdLine).line;
+    if (index > _lastClose) return null;
+    final open = _commentOpen.matchAsPrefix(lines[index]);
+    if (open == null) return null;
+    // `<!-->` and `<!--->` close as they open.
+    var last = index;
+    var close = lines[index].indexOf('-->', open.end - 2);
+    while (close < 0 && last < _lastClose) {
+      last++;
+      close = lines[last].indexOf('-->');
+    }
+    if (close < 0 || lines[last].substring(close + 3).trim().isNotEmpty) {
+      return null;
+    }
+    var next = b + 1;
+    for (; next < blocks.length; next++) {
+      switch (blocks[next]) {
+        case MdTable(:final firstLine, :final lineCount):
+          if (firstLine > last) return (next: next, last: last);
+          if (firstLine + lineCount - 1 > last) return null;
+        case MdLine(:final line, :final kind):
+          if (line > last) return (next: next, last: last);
+          if (kind == MdLineKind.fence || kind == MdLineKind.code) return null;
+      }
+    }
+    return (next: next, last: last);
+  }
+
+  /// A fence at [b] and its code to the closing fence, or to the end when
+  /// none closes it; the index after them.
+  int _code(List<MdBlock> blocks, int b) {
+    final first = (blocks[b] as MdLine).line;
+    final fenceIndent = _leading(lines[first]);
+    while (lists.isNotEmpty && fenceIndent < lists.last) {
+      lists.removeLast();
+    }
+    final indent = lists.isEmpty ? 0 : lists.last;
+    var j = b + 1;
+    final content = <({int start, int end})>[];
+    while (j < blocks.length) {
+      final next = blocks[j];
+      if (next is! MdLine || next.kind != MdLineKind.code) break;
+      final cut = _leading(lines[next.line]).clamp(0, fenceIndent);
+      content.add((start: starts[next.line] + cut, end: _end(next.line)));
+      j++;
+    }
+    if (j < blocks.length) {
+      final next = blocks[j];
+      if (next is MdLine && next.kind == MdLineKind.fence) j++;
+    }
+    final last = (blocks[j - 1] as MdLine).line;
+    _add(
+      MdNode(
+        kind: MdNodeKind.code,
+        firstLine: first,
+        lineCount: last - first + 1,
+        start: starts[first],
+        end: _end(last),
+        indent: indent,
+        gapBefore: gap,
+        content: List.unmodifiable(content),
+      ),
+    );
+    return j;
+  }
+
+  void _heading(MdLine line) {
+    final at = starts[line.line];
+    final text = line.text;
+    final from = _headingMarks.firstMatch(text)!.end;
+    var to = text.length;
+    final trailing = _closingHashes.firstMatch(text.substring(from));
+    if (trailing != null) to = from + trailing.start;
+    while (to > from && (text[to - 1] == ' ' || text[to - 1] == '\t')) {
+      to--;
+    }
+    _add(
+      MdNode(
+        kind: MdNodeKind.heading,
+        firstLine: line.line,
+        lineCount: 1,
+        start: at,
+        end: _end(line.line),
+        level: line.level,
+        gapBefore: gap,
+        content: [(start: at + from, end: at + to)],
+      ),
+    );
+  }
+
+  /// A line of prose: blank, a reference, an item's first line, or a line
+  /// of a paragraph.
+  void _prose(int index) {
+    final text = lines[index];
+    final at = starts[index];
+    if (text.trim().isEmpty) {
+      _close();
+      gap = true;
+      return;
+    }
+    var column = 0;
+    var quotes = 0;
+    if (_quote.matchAsPrefix(text) case final quote?) {
+      quotes = '>'.allMatches(quote[1]!).length;
+      column = quote.end;
+    }
+    final rest = text.substring(column);
+    if (_item.matchAsPrefix(rest) case final item?) {
+      final marker = item[1]!.length;
+      while (lists.isNotEmpty && lists.last > marker) {
+        lists.removeLast();
+      }
+      var content = item.end;
+      if (item[3]!.length > 4) content = marker + item[2]!.length + 1;
+      lists.add(content);
+      bool? task;
+      var words = content;
+      if (_task.matchAsPrefix(rest, content) case final box?) {
+        task = box[1] != ' ';
+        words = box.end;
+      }
+      _close();
+      open = _Open(
+        firstLine: index,
+        quotes: quotes,
+        indent: content,
+        gapBefore: gap,
+        item: MdItemMark(
+          item[2]!,
+          column: marker,
+          start: at + column + marker,
+          task: task,
+        ),
+      )..content.add((start: at + column + words, end: at + text.length));
+      open!.lastLine = index;
+      gap = false;
+      return;
+    }
+    final leading = _leading(rest);
+    final range = (start: at + column + leading, end: at + text.length);
+    final paragraph = open;
+    if (paragraph != null &&
+        !gap &&
+        (quotes == paragraph.quotes || quotes == 0)) {
+      paragraph
+        ..content.add(range)
+        ..lastLine = index;
+      return;
+    }
+    if (paragraph == null && quotes == 0) {
+      if (_reference.matchAsPrefix(text) case final definition?) {
+        var target = definition[2]!;
+        if (target.startsWith('<')) {
+          target = target.substring(1, target.length - 1);
+        }
+        references.putIfAbsent(definition[1]!.toLowerCase(), () => target);
+        return;
+      }
+    }
+    _close();
+    while (lists.isNotEmpty && leading < lists.last) {
+      lists.removeLast();
+    }
+    open = _Open(
+      firstLine: index,
+      quotes: quotes,
+      indent: lists.isEmpty ? 0 : lists.last,
+      gapBefore: gap,
+    )..content.add(range);
+    open!.lastLine = index;
+    gap = false;
+  }
+}
+
+/// The source offset where [line] of [text] starts, 1 for the first, as a
+/// link like `file.md:12` names it: the last line's start past the end.
+int mdLineStart(String text, int line) {
+  var start = 0;
+  for (var at = 1; at < line; at++) {
+    final next = text.indexOf('\n', start);
+    if (next < 0 || next + 1 >= text.length) break;
+    start = next + 1;
+  }
+  return start;
+}

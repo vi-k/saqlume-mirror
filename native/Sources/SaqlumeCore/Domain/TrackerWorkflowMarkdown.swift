@@ -1,0 +1,296 @@
+import Foundation
+
+/// Writes workflows out as files: the whole composed order as a full file,
+/// and the starting file of a new addition.
+enum TrackerWorkflowMarkdown {
+    // MARK: - Full file
+
+    /// A full file for the workflow. `note` goes into a comment under the mark.
+    /// The releases mode is always explicit, so the file reads back as it is.
+    /// A text several types share comes out once (task 161): types with the
+    /// same text share a section, and a beginning of whole paragraphs they
+    /// all have goes into a section of them all before their own. When the
+    /// file so written would read back other type texts, as when the
+    /// beginning cuts a code block or the file comes out longer than a file
+    /// may be, the types of one text still share a section, and only when
+    /// that too would read back otherwise each type has its own.
+    static func render(
+        _ workflow: TrackerWorkflow, language: AppLanguage.Resolved, note: String?
+    ) -> String {
+        for sharing in [TypeSharing.beginnings, .wholeTexts] {
+            let text = render(workflow, language: language, note: note, sharing: sharing)
+            if case .success(let read) = TrackerWorkflow.parse(text),
+                sameTypeTexts(read, workflow)
+            {
+                return text
+            }
+        }
+        return render(workflow, language: language, note: note, sharing: .none)
+    }
+
+    /// How much of the type texts of a stage is written once (task 161).
+    enum TypeSharing {
+        /// Types of one text share a section, and the paragraphs every text
+        /// begins with go first into a section of all of them.
+        case beginnings
+        /// Types of one text share a section.
+        case wholeTexts
+        /// Each type has its own section.
+        case none
+    }
+
+    /// Texts are the same byte for byte: Swift's `==` takes two spellings of
+    /// one letter (é and e with an accent) for one, and writing them as one
+    /// would change a file name in a command (task 161's review).
+    private static func same(_ a: String, _ b: String) -> Bool {
+        a.utf8.elementsEqual(b.utf8)
+    }
+
+    private static func sameTypeTexts(_ a: TrackerWorkflow, _ b: TrackerWorkflow) -> Bool {
+        func bytes(_ workflow: TrackerWorkflow, _ kind: TrackerCycleKind) -> [[String: [UInt8]]]? {
+            workflow.cycles[kind]?.stages.map { stage in
+                Dictionary(
+                    uniqueKeysWithValues: stage.typeTexts.map { ($0.key.rawValue, Array($0.value.utf8)) })
+            }
+        }
+        return [TrackerCycleKind.task, .epic, .release].allSatisfy { bytes(a, $0) == bytes(b, $0) }
+    }
+
+    private static func render(
+        _ workflow: TrackerWorkflow, language: AppLanguage.Resolved, note: String?,
+        sharing: TypeSharing
+    ) -> String {
+        var head: [String] = []
+        if let version = workflow.version { head.append("<!-- saqlume-workflow: \(version) -->") }
+        if let note {
+            // A closing mark inside would end the comment early.
+            head.append("<!-- \(note.replacingOccurrences(of: "-->", with: "-- >")) -->")
+        }
+        var sections: [String] = []
+        if !head.isEmpty { sections.append(head.joined(separator: "\n")) }
+        if !workflow.firstThing.isEmpty { sections.append(workflow.firstThing) }
+
+        for kind in [TrackerCycleKind.task, .epic, .release] {
+            guard let cycle = workflow.cycles[kind] else { continue }
+            var title = "# " + cycleName(kind, language)
+            if kind == .release { title += " {releases: \(workflow.releases.rawValue)}" }
+            sections.append(title)
+            for stage in cycle.stages {
+                var tags = ["id: \(stage.id)"]
+                if stage.gate { tags.append(stage.gateOnEntry ? "gate: entered" : "gate") }
+                if stage.optional { tags.append("optional") }
+                let except = TrackerTaskType.allCases.filter(stage.except.contains)
+                if !except.isEmpty {
+                    tags.append("except: " + except.map(\.rawValue).joined(separator: " "))
+                }
+                if let rounds = stage.limits.rounds { tags.append("rounds: \(rounds)") }
+                if let seconds = stage.limits.seconds {
+                    tags.append("limit: " + TrackerStageLimit.duration(seconds))
+                }
+                sections.append(
+                    section("## \(stage.name) {\(tags.joined(separator: ", "))}", stage.text))
+                // Type texts under `###`, so they read back as they are
+                // (task 104).
+                for part in typeSections(stage.typeTexts, sharing: sharing) {
+                    let names = part.types.map { typeName($0, language) }.joined(separator: ", ")
+                    let keys = part.types.map(\.rawValue).joined(separator: " ")
+                    sections.append(section("### \(names) {type: \(keys)}", part.text))
+                }
+            }
+            for event in [TrackerEvent.returned, .done, .dropped] {
+                guard let text = cycle.events[event] else { continue }
+                sections.append(
+                    section("## \(eventName(event, language)) {on: \(event.rawValue)}", text))
+            }
+        }
+        return sections.joined(separator: "\n\n") + "\n"
+    }
+
+    /// The type sections of a stage, in the order of the types, as much of
+    /// the texts written once as `sharing` says. A reader joins a type's
+    /// sections by an empty line, so the shared beginning and the rest read
+    /// as the whole.
+    static func typeSections(_ texts: [TrackerTaskType: String], sharing: TypeSharing)
+        -> [(types: [TrackerTaskType], text: String)]
+    {
+        let types = TrackerTaskType.allCases.filter { texts[$0] != nil }
+        guard sharing != .none else { return types.map { ([$0], texts[$0]!) } }
+
+        var groups: [(types: [TrackerTaskType], text: String)] = []
+        for type in types {
+            let text = texts[type]!
+            if let index = groups.firstIndex(where: { same($0.text, text) }) {
+                groups[index].types.append(type)
+            } else {
+                groups.append(([type], text))
+            }
+        }
+        guard sharing == .beginnings, groups.count > 1 else { return groups }
+
+        let paragraphs = groups.map { $0.text.components(separatedBy: "\n\n") }
+        var common = 0
+        while paragraphs.allSatisfy({ common < $0.count }),
+            paragraphs.allSatisfy({ same($0[common], paragraphs[0][common]) })
+        {
+            common += 1
+        }
+        // No paragraph every text begins with: nothing to take out.
+        guard common > 0 else { return groups }
+
+        var result = [(types, paragraphs[0].prefix(common).joined(separator: "\n\n"))]
+        for (group, parts) in zip(groups, paragraphs) where parts.count > common {
+            result.append((group.types, parts.dropFirst(common).joined(separator: "\n\n")))
+        }
+        return result
+    }
+
+    private static func section(_ heading: String, _ text: String) -> String {
+        text.isEmpty ? heading : heading + "\n" + text
+    }
+
+    private static func cycleName(_ kind: TrackerCycleKind, _ language: AppLanguage.Resolved)
+        -> String
+    {
+        switch (kind, language) {
+        case (.task, .en): "Task"
+        case (.task, .ru): "Задача"
+        case (.epic, .en): "Epic"
+        case (.epic, .ru): "Эпик"
+        case (.release, .en): "Release"
+        case (.release, .ru): "Выпуск"
+        }
+    }
+
+    /// The name of a type section's heading: for a reader, not the program.
+    private static func typeName(_ type: TrackerTaskType, _ language: AppLanguage.Resolved)
+        -> String
+    {
+        switch (type, language) {
+        case (.feature, .en): "Feature"
+        case (.feature, .ru): "Фича"
+        case (.bug, .en): "Bug"
+        case (.bug, .ru): "Баг"
+        case (.debt, .en): "Debt"
+        case (.debt, .ru): "Техдолг"
+        }
+    }
+
+    private static func eventName(_ event: TrackerEvent, _ language: AppLanguage.Resolved)
+        -> String
+    {
+        switch (event, language) {
+        case (.returned, .en): "Returned"
+        case (.returned, .ru): "Вернули"
+        case (.done, .en): "Done"
+        case (.done, .ru): "Закрыли"
+        case (.dropped, .en): "Dropped"
+        case (.dropped, .ru): "Сняли"
+        }
+    }
+
+    // MARK: - Template
+
+    /// The starting file of an addition over `base`: the mark, a hint in a
+    /// comment, then every cycle and stage of the base as an empty section. An
+    /// empty section changes nothing, so the file is the base from the start.
+    /// Skeleton headings carry the id only: other tags on an adding section warn.
+    static func overlayTemplate(
+        over base: TrackerWorkflow, forProject: Bool, language: AppLanguage.Resolved
+    ) -> String {
+        var sections = [
+            TrackerWorkflowDocument.extendsMark + "\n"
+                + hint(over: base, forProject: forProject, language: language)
+        ]
+        for kind in [TrackerCycleKind.task, .epic, .release] {
+            guard let cycle = base.cycles[kind] else { continue }
+            sections.append("# " + cycleName(kind, language))
+            for stage in cycle.stages {
+                sections.append("## \(stage.name) {id: \(stage.id)}")
+            }
+        }
+        return sections.joined(separator: "\n\n") + "\n"
+    }
+
+    /// The comment: each action as a whole heading, naming real stages of the
+    /// base's task cycle. Replace the second to last stage; drop the last
+    /// optional one without a gate or with one that holds only once entered
+    /// (the trial), else the first; a new stage goes after the one before the
+    /// dropped, else after the first; a new first one goes before the first.
+    /// A stage not for bugs is the first optional one before the last, else
+    /// the first before it: the last stage is every type's (task 104).
+    private static func hint(
+        over base: TrackerWorkflow, forProject: Bool, language: AppLanguage.Resolved
+    ) -> String {
+        let stages = base.cycles[.task]?.stages ?? []
+        let first = stages.first
+        let replaced = stages.count >= 2 ? stages[stages.count - 2] : first
+        let droppedIndex =
+            stages.lastIndex { $0.optional && (!$0.gate || $0.gateOnEntry) }
+            ?? (stages.isEmpty ? nil : 0)
+        let dropped = droppedIndex.map { stages[$0] }
+        let beforeDropped = droppedIndex.flatMap { $0 > 0 ? stages[$0 - 1] : nil } ?? first
+        let notLast = stages.dropLast()
+        let excepted = notLast.first { $0.optional } ?? notLast.first
+
+        // A closing mark inside a name would end the comment early.
+        func safe(_ text: String) -> String { text.replacingOccurrences(of: "-->", with: "-- >") }
+        func heading(_ name: String, _ id: String, _ tag: String) -> String {
+            safe("## \(name) {id: \(id), \(tag)}")
+        }
+        let replace = replaced.map { heading($0.name, $0.id, "replace") } ?? ""
+        let drop = dropped.map { heading($0.name, $0.id, "drop") } ?? ""
+        let demo = language == .ru ? "Демо" : "Demo"
+        let scout = language == .ru ? "Разведка" : "Scout"
+        let newStage = heading(demo, "demo", "after: \(beforeDropped?.id ?? "")")
+        let newFirst = heading(scout, "scout", "before: \(first?.id ?? "")")
+        let except = excepted.map { heading($0.name, $0.id, "except: bug") } ?? ""
+        let typed = "### \(typeName(.bug, language)) {type: bug}"
+
+        // Continuation lines stand under the text after the label. Each
+        // example heading ends its line, so it is copied whole.
+        let pad = String(repeating: " ", count: 25)
+        let lines: [String]
+        switch language {
+        case .ru:
+            let common = forProject ? "общему" : "стандартному"
+            let ofCommon = forProject ? "общего" : "стандартного"
+            lines = [
+                "<!-- Дополнение к \(common) порядку работы. Агенты этот комментарий не видят.",
+                "     Всё, о чём файл молчит, берётся из \(ofCommon) порядка, и его правки",
+                "     приходят сюда сами. Пустой раздел ничего не меняет.",
+                "",
+                "     Дописать к этапу:   текст под его заголовком.",
+                "     Заменить этап:      \(replace)",
+                pad + "и под ним новый текст целиком.",
+                "     Убрать этап:        \(drop)",
+                "     Новый этап:         \(newStage)",
+                "     Новый первый этап:  \(newFirst)",
+                "     Этапа нет у типа:   \(except)",
+                "     Текст для типа:     \(typed)",
+                pad + "под заголовком этапа, а под ним — текст",
+                pad + "для задач этого типа.",
+                "     Ключ (id) — строчная латиница, цифры и дефис. -->",
+            ]
+        case .en:
+            let word = forProject ? "common" : "standard"
+            lines = [
+                "<!-- An addition to the \(word) workflow. Agents do not see this comment.",
+                "     Whatever this file leaves out comes from the \(word) workflow, and its",
+                "     edits reach here by themselves. An empty section changes nothing.",
+                "",
+                "     Add to a stage:     text under its heading.",
+                "     Replace a stage:    \(replace)",
+                pad + "and the whole new text under it.",
+                "     Drop a stage:       \(drop)",
+                "     New stage:          \(newStage)",
+                "     New first stage:    \(newFirst)",
+                "     Not for a type:     \(except)",
+                "     Text for a type:    \(typed)",
+                pad + "under a stage's heading, and under it the",
+                pad + "text for tasks of the type.",
+                "     An id is lowercase latin letters, digits and hyphens. -->",
+            ]
+        }
+        return lines.joined(separator: "\n")
+    }
+}

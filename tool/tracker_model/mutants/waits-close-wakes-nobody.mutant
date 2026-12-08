@@ -1,0 +1,6 @@
+# A close takes the task out of waits but leaves the waiting task waiting. TypeOK sees the empty waits first. Task 135.
+in: CloseAs
+property: WaitEnds
+without: TypeOK
+-                     IF u = c THEN kind ELSE IF Wakes(u, c) THEN "open" ELSE status[u]]
++                     IF u = c THEN kind ELSE status[u]]

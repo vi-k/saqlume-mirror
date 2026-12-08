@@ -1,0 +1,884 @@
+import 'dart:math';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../app/app_dialog.dart';
+import '../core/model/agent_session.dart' show AgentVendor;
+import '../l10n/app_localizations.dart';
+import '../panel/block_menu.dart' show panelMenuItemStyle, panelMenuStyle;
+import '../panel/blocks/agent_marks.dart';
+import '../panel/blocks/section_colours.dart';
+import '../panel/blocks/session_sections.dart' show sessionNameColour;
+import '../panel/blocks/vendor_mark.dart';
+import '../panel/compact_block.dart';
+import '../panel/hover_card.dart'
+    show SessionName, linkCursor, programMarkColour;
+import '../shared/sign_beside.dart';
+import '../todo/todo_row_parts.dart';
+import 'tracker_feed.dart' show TrackerActionWord;
+import 'tracker_model.dart';
+import 'tracker_pill.dart';
+
+// The parts of a tracker's rows ([TrackerRows]) that hold no state of the
+// rows: the order of a list, the marks and colours, a field for words to
+// come, and the dialogs.
+
+/// The tasks in [epic]'s folder, or the loose ones. By the folder, not the
+/// number: two epic folders may carry one number, and each holds its own.
+List<TrackerItem> trackerTasksIn(TrackerList list, TrackerItem? epic) =>
+    epic == null
+    ? list.tasksOf(null)
+    : [
+        for (final item in list.items)
+          if (!item.isEpic && item.folder.startsWith('${epic.folder}/')) item,
+      ];
+
+/// The epic whose folder holds [item]; none for a loose one.
+TrackerItem? trackerEpicOf(TrackerList list, TrackerItem item) {
+  final slash = item.folder.lastIndexOf('/');
+  if (slash < 0) return null;
+  final parent = item.folder.substring(0, slash);
+  return list.items
+      .where((epic) => epic.isEpic && epic.folder == parent)
+      .firstOrNull;
+}
+
+bool trackerIsClosed(TrackerItem item) => trackerStatusClosed(item.status);
+
+/// The sign of a task's kind (task 76): sparkles for a feature, a beetle
+/// for a bug, a wrench for tech debt.
+AgentSign trackerTypeSign(TrackerTaskType type) => switch (type) {
+  TrackerTaskType.feature => AgentSign.sparkles,
+  TrackerTaskType.bug => AgentSign.bug,
+  TrackerTaskType.debt => AgentSign.wrench,
+};
+
+/// The hue of a task's kind (task 101): sky for a feature, the colour of a
+/// task's title on its page, so that a task of the kind most tasks are does
+/// not draw the eye there; red for a bug, a trouble; yellow for tech debt,
+/// a warning that it mounts up. «сейчас значки плохо видно. предложи цвета
+/// по смыслу. кажется, фичам подойдёт небесный», then «берём А» (the
+/// owner, 2026-12-04); debt orange till «цвет значка техдолга - желтым»
+/// (task 115, 2026-12-05).
+SectionHue trackerTypeHue(TrackerTaskType type) => switch (type) {
+  TrackerTaskType.feature => SectionHue.sky,
+  TrackerTaskType.bug => SectionHue.red,
+  TrackerTaskType.debt => SectionHue.yellow,
+};
+
+/// The sign of a task's kind in its hue on a ground of the theme, the
+/// palette's colour as is: in the panel's rows, the cards, the filters, and
+/// on the window's pages, a task's heading, the summary over the
+/// Conversation and a new task's choice. «во вкладках Беседы и Задачи цвет
+/// значков задачи не соответствует тому, что в панели», «это должны быть
+/// цвета из палитры (и в панели тоже)» (the owner's task 126, 2026-12-05):
+/// the pages wore the kind's hue as their words, brightened and brought to
+/// the console's ground, from task 101 till then.
+Color trackerTypeColour(TrackerTaskType type, Brightness ground) =>
+    sectionHueColour(trackerTypeHue(type), ground);
+
+/// The kind a press on a task's sign turns it to (task 82): feature, bug,
+/// tech debt and round again; none becomes a feature.
+TrackerTaskType trackerNextType(TrackerTaskType? type) => switch (type) {
+  null || TrackerTaskType.debt => TrackerTaskType.feature,
+  TrackerTaskType.feature => TrackerTaskType.bug,
+  TrackerTaskType.bug => TrackerTaskType.debt,
+};
+
+/// The width of the column of a task's kind before its number: the sign
+/// and the air between it and the number.
+const trackerTypeColumn = 14.0;
+
+/// The side of the sign in that column.
+const trackerTypeSignSize = 10.0;
+
+int trackerByOrder(TrackerItem a, TrackerItem b) {
+  final byOrder = a.order.compareTo(b.order);
+  return byOrder != 0 ? byOrder : a.number.compareTo(b.number);
+}
+
+/// Whether the owner closes [item], which a session works on.
+Future<bool> trackerCloseUnderWay(BuildContext context, TrackerItem item) =>
+    _trackerCloseAsk(
+      context,
+      title: (words) => words.todoTrackerCloseUnderWay,
+      lines: [item.title],
+    );
+
+/// Whether the owner closes [item], which stands at the stage [stage] of
+/// its workflow, not at its last; with [underWay], one a session works
+/// on, the question says both.
+Future<bool> trackerCloseAtStage(
+  BuildContext context,
+  TrackerItem item,
+  String stage, {
+  bool underWay = false,
+}) => _trackerCloseAsk(
+  context,
+  title: (words) => underWay
+      ? words.trackerCloseAtStageUnderWay(stage)
+      : words.trackerCloseAtStage(stage),
+  lines: [item.title],
+);
+
+/// Whether the owner closes an epic and with it [tasks], its tasks on
+/// review off their last stage, each said as `#N title · stage` by
+/// [stageOf].
+Future<bool> trackerCloseEpicOffLast(
+  BuildContext context,
+  List<TrackerItem> tasks,
+  String Function(TrackerItem task) stageOf,
+) => _trackerCloseAsk(
+  context,
+  title: (words) => words.trackerCloseEpicOffLast,
+  lines: [
+    for (final task in tasks)
+      '#${task.number} ${task.title} · ${stageOf(task)}',
+  ],
+);
+
+/// Asks [title] over [lines], with «Cancel» and «Close»: true for «Close».
+Future<bool> _trackerCloseAsk(
+  BuildContext context, {
+  required String Function(AppLocalizations words) title,
+  required List<String> lines,
+}) async {
+  final closes = await showDialog<bool>(
+    context: context,
+    builder: (context) {
+      final words = AppLocalizations.of(context)!;
+      return AppDialog(
+        title: title(words),
+        actions: [
+          TextButton(
+            autofocus: true,
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(words.stopCancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(words.todoTrackerClose),
+          ),
+        ],
+        children: [for (final line in lines) Text(line)],
+      );
+    },
+  );
+  return closes ?? false;
+}
+
+String trackerGlyph(TrackerStatus? status) => switch (status) {
+  TrackerStatus.open => '○',
+  TrackerStatus.working => '●',
+  TrackerStatus.review => '◎',
+  TrackerStatus.returned => '↩',
+  TrackerStatus.done => '✓',
+  TrackerStatus.dropped => '—',
+  TrackerStatus.deferred => '◌',
+  TrackerStatus.waiting => '◔',
+  null => '?',
+};
+
+/// The words in their row, the first line in the middle of the row's
+/// height, as a task file's rows lay them out.
+EdgeInsets trackerWordsPadding(BuildContext context, TextStyle? style) {
+  final painter = TextPainter(
+    text: TextSpan(text: ' ', style: style),
+    textDirection: TextDirection.ltr,
+    textScaler: MediaQuery.textScalerOf(context),
+  )..layout();
+  final room = max(0.0, (rowActionHeight - painter.height) / 2);
+  painter.dispose();
+  return EdgeInsets.only(top: room, bottom: room, right: todoCaretRoom);
+}
+
+/// The ground, line and quiet signs of a lit row, as a task file's rows
+/// have them: those of a grey section of the Agents block.
+Color trackerHue(ThemeData theme) =>
+    sectionHueColour(SectionHue.grey, theme.brightness);
+
+Color trackerLit(ThemeData theme) => tintedGround(theme, trackerHue(theme));
+
+Color trackerOutline(ThemeData theme) => tintedBand(theme, trackerHue(theme));
+
+Color trackerQuiet(ThemeData theme) =>
+    quietIn(theme, theme.textTheme.labelSmall, trackerHue(theme))?.color ??
+    theme.colorScheme.onSurfaceVariant;
+
+/// [child], a task's or an epic's title, after its number `#12` in [style]
+/// made quiet, the title's lines standing clear of it: «показывай номера
+/// задач и эпиков в панели» (the owner, 2026-11-29).
+class TrackerNumbered extends StatelessWidget {
+  const TrackerNumbered({
+    super.key,
+    required this.number,
+    required this.style,
+    required this.child,
+    this.dim = false,
+    this.typed = false,
+    this.type,
+  });
+
+  final int number;
+  final TextStyle? style;
+  final Widget child;
+
+  /// The number of a closed task is dimmed with its title.
+  final bool dim;
+
+  /// Whether a column of the task's kind stands before the number: in a
+  /// list where some task has a kind, every task's row has it, empty for one
+  /// of none, so that the numbers stand in a column (task 76).
+  final bool typed;
+
+  /// The task's kind, whose sign the column shows.
+  final TrackerTaskType? type;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      if (typed)
+        TrackerTypeMark(
+          key: ValueKey('tracker-type-$number'),
+          type: type,
+          style: style,
+          dim: dim,
+        ),
+      Text(
+        '#$number ',
+        key: ValueKey('tracker-number-$number'),
+        style: (style ?? const TextStyle()).copyWith(
+          color: trackerQuiet(Theme.of(context))
+              .withValues(alpha: dim ? 0.5 : 1),
+        ),
+      ),
+      Expanded(child: child),
+    ],
+  );
+}
+
+/// The session that holds a task or leads an epic, as the panel names a
+/// session everywhere ([SessionName]): the sign of its program in the
+/// program's own colour ([programMarkColour]) and its [name] in the colour
+/// of its row's section ([sessionNameColour]; [rowId] is null once the panel
+/// has no row for it), set in [style], then [after]. The row and the card
+/// say it alike. The sign stood in the name's colour until the owner's word
+/// of 2026-11-30 (task 34): «цвет значка везде одинаковый. не зависит от
+/// цвета сессии».
+class TrackerHolderLine extends StatelessWidget {
+  const TrackerHolderLine({
+    super.key,
+    required this.vendor,
+    required this.name,
+    required this.rowId,
+    required this.style,
+    this.onPressed,
+    this.after,
+  });
+
+  final AgentVendor vendor;
+  final String name;
+  final String? rowId;
+  final TextStyle? style;
+
+  /// What a press on the name does, as a press on the session's row; none,
+  /// the name is no link.
+  final VoidCallback? onPressed;
+  final Widget? after;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final style = (this.style ?? const TextStyle()).copyWith(
+      color: sessionNameColour(context, rowId),
+    );
+    final after = this.after;
+    final named = SessionName(
+      name: name,
+      mark: VendorMark(
+        vendor,
+        color: programMarkColour(theme, vendor, text: this.style?.color),
+      ),
+      style: style,
+      onPressed: onPressed,
+      ellipsis: true,
+    );
+    if (after == null) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [Flexible(child: named)],
+      );
+    }
+    // [after] is as wide as it says, up to [afterShare] of the line, and the
+    // name has the rest: a stage the project's workflow names at length is
+    // cut, not run past the line.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final room = constraints.maxWidth;
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(child: named),
+            const SizedBox(width: 6),
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: room.isFinite
+                    ? max(0, room * afterShare)
+                    : double.infinity,
+              ),
+              child: after,
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// The most of the line [after] takes.
+  static const afterShare = 0.6;
+}
+
+/// The tags of a task, each `#tag`, side by side and wrapping, in [style]
+/// tinted [colour]; those ticked in the tracker's filter ([shown]) in
+/// [shownColour] and underlined, whatever their case. A press on a tag calls [onTag] with it and
+/// goes no further, so the row it stands on does not open: «при нажатии на
+/// тег, показывать все задачи по этому тегу» (task 30 of the tracker,
+/// 2026-11-30). Nothing when there are no tags.
+class TrackerTags extends StatelessWidget {
+  const TrackerTags({
+    super.key,
+    required this.tags,
+    required this.style,
+    required this.colour,
+    required this.shownColour,
+    this.shown = const {},
+    this.onTag,
+    this.keyOf,
+    this.spacing = 6,
+    this.strutStyle,
+    this.lines = 2,
+  });
+
+  final List<String> tags;
+
+  /// The most lines the tags stand in; the ones past them are not drawn.
+  /// Twenty tags of forty characters took the whole of a tab's heading,
+  /// the feed left at no height, and pushed a card's buttons out of it
+  /// (codex's review of task 30, 2026-11-30). The owner reads them all in
+  /// the tab's field.
+  final int lines;
+
+  /// The room between two tags, and the strut each tag's line stands on.
+  final double spacing;
+  final StrutStyle? strutStyle;
+  final TextStyle? style;
+  final Color colour;
+  final Color shownColour;
+  final Set<String> shown;
+  final void Function(String tag)? onTag;
+
+  /// The key of each tag's word, for tests to find it by.
+  final Key Function(String tag)? keyOf;
+
+  @override
+  Widget build(BuildContext context) {
+    if (tags.isEmpty) return const SizedBox.shrink();
+    final lower = {for (final tag in shown) tag.toLowerCase()};
+    final onTag = this.onTag;
+    final line = TextPainter(
+      text: TextSpan(text: '#', style: style),
+      strutStyle: strutStyle,
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+    final height = line.height * lines;
+    line.dispose();
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: height),
+      child: Wrap(
+        spacing: spacing,
+        clipBehavior: Clip.hardEdge,
+        children: [
+          for (final tag in tags)
+            Builder(
+              builder: (context) {
+                final isShown = lower.contains(tag.toLowerCase());
+                final word = Text(
+                  '#$tag',
+                  key: keyOf?.call(tag),
+                  strutStyle: strutStyle,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                  style: style?.copyWith(
+                    color: isShown ? shownColour : colour,
+                    decoration: isShown ? TextDecoration.underline : null,
+                    decorationColor: shownColour,
+                  ),
+                );
+                if (onTag == null) return word;
+                return MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => onTag(tag),
+                    // A link, as a card's other links: in a card's selection
+                    // its word stays selectable, with the hand over it, not
+                    // the text cursor — «теги в карточке тоже сделай с
+                    // рукой» (the owner, 2026-12-03).
+                    child: linkCursor(word),
+                  ),
+                );
+              },
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The column of a task's kind before its number: its sign in the kind's
+/// colour ([trackerTypeColour]), the kind's name under the pointer, or the
+/// column empty for a task of none. A line of [style] high, so that the sign
+/// stands in the middle of the title's first line.
+class TrackerTypeMark extends StatelessWidget {
+  const TrackerTypeMark({
+    super.key,
+    required this.type,
+    required this.style,
+    this.dim = false,
+  });
+
+  final TrackerTaskType? type;
+  final TextStyle? style;
+  final bool dim;
+
+  @override
+  Widget build(BuildContext context) {
+    final type = this.type;
+    final brightness = Theme.of(context).brightness;
+    final line = Text.rich(
+      TextSpan(
+        children: [
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: SizedBox(
+              width: trackerTypeColumn,
+              height: trackerTypeSignSize,
+              child: type == null
+                  ? null
+                  : Align(
+                      alignment: Alignment.centerLeft,
+                      child: AgentMark(
+                        trackerTypeSign(type),
+                        size: trackerTypeSignSize,
+                        color: trackerTypeColour(
+                          type,
+                          brightness,
+                        ).withValues(alpha: dim ? 0.5 : 1),
+                      ),
+                    ),
+            ),
+          ),
+        ],
+      ),
+      style: style,
+    );
+    if (type == null) return line;
+    return Tooltip(
+      message: AppLocalizations.of(context)!.trackerTaskType(type.name),
+      waitDuration: const Duration(milliseconds: 600),
+      child: line,
+    );
+  }
+}
+
+/// The three signs of the kinds of task, each in its colour and a switch:
+/// on its ground while the tasks of its kind are shown, dimmed without one
+/// while [hidden] holds it. The tab of the deferred tasks wears them over its
+/// rows (task 76).
+class TrackerTypeFilter extends StatelessWidget {
+  const TrackerTypeFilter({
+    super.key,
+    required this.hidden,
+    required this.onToggle,
+    this.keyPrefix = 'tracker-filter',
+  });
+
+  final Set<TrackerTaskType?> hidden;
+  final void Function(TrackerTaskType type) onToggle;
+
+  /// Each sign is keyed `<keyPrefix>-<kind>`.
+  final String keyPrefix;
+
+  @override
+  Widget build(BuildContext context) {
+    final words = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final type in TrackerTaskType.values)
+          Tooltip(
+            message: hidden.contains(type)
+                ? words.trackerTypeShow(type.name)
+                : words.trackerTypeHide(type.name),
+            waitDuration: const Duration(milliseconds: 600),
+            child: InkWell(
+              key: ValueKey('$keyPrefix-${type.name}'),
+              onTap: () => onToggle(type),
+              borderRadius: BorderRadius.circular(3),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 1),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: hidden.contains(type) ? null : trackerLit(theme),
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                  child: SizedBox.fromSize(
+                    size: BlockAction.size,
+                    child: Center(
+                      child: Opacity(
+                        opacity: hidden.contains(type) ? 0.35 : 1,
+                        child: AgentMark(
+                          trackerTypeSign(type),
+                          size: trackerTypeSignSize,
+                          color: trackerTypeColour(type, theme.brightness),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// A task's kind as one sign, the task's own before its title (task 82,
+/// «нынешние значки, кажется, прекрасно подходят на эту роль. а менять по
+/// нажатию», the owner, 2026-12-04): a press gives [onChange] the next kind
+/// ([trackerNextType]), and its tip names both. The sign is in its kind's
+/// colour (task 101). A task without a kind has the feature's sign, dimmed.
+/// Without [onChange] it takes no press and its tip is the kind's name. In
+/// a [cell], keyed `<keyPrefix>-<kind>`, `none` without one.
+class TrackerTypeSign extends StatelessWidget {
+  const TrackerTypeSign({
+    super.key,
+    required this.type,
+    required this.keyPrefix,
+    this.onChange,
+    this.size = trackerTypeSignSize,
+    this.cell = BlockAction.size,
+  });
+
+  final TrackerTaskType? type;
+  final ValueChanged<TrackerTaskType>? onChange;
+  final String keyPrefix;
+  final double size;
+  final Size cell;
+
+  @override
+  Widget build(BuildContext context) {
+    final words = AppLocalizations.of(context)!;
+    final brightness = Theme.of(context).brightness;
+    final type = this.type;
+    final onChange = this.onChange;
+    // A sign's box may stand past its [cell] by its margin, its ink within
+    // the cell (`TrackerGrid.headingSign`): not squeezed to the cell.
+    final sign = SizedBox.fromSize(
+      size: cell,
+      child: OverflowBox(
+        minWidth: 0,
+        minHeight: 0,
+        maxWidth: max(size, cell.width),
+        maxHeight: max(size, cell.height),
+        child: Center(
+          child: Opacity(
+            opacity: type == null ? 0.35 : 1,
+            child: AgentMark(
+              trackerTypeSign(type ?? TrackerTaskType.feature),
+              size: size,
+              color: trackerTypeColour(
+                type ?? TrackerTaskType.feature,
+                brightness,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final key = ValueKey('$keyPrefix-${type?.name ?? 'none'}');
+    return Tooltip(
+      message: onChange != null
+          ? words.trackerTypeTip(type?.name ?? 'none')
+          : type == null
+          ? words.trackerTypeNone
+          : words.trackerTaskType(type.name),
+      waitDuration: const Duration(milliseconds: 600),
+      child: onChange == null
+          ? KeyedSubtree(key: key, child: sign)
+          : MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                key: key,
+                behavior: HitTestBehavior.opaque,
+                onTap: () => onChange(trackerNextType(type)),
+                child: sign,
+              ),
+            ),
+    );
+  }
+}
+
+/// The open epics of [list] a task may be put in, by number: the menu of a
+/// task's «Epic ▾» (task 82).
+List<TrackerItem> trackerOpenEpics(TrackerList list) => [
+  for (final item in list.items)
+    if (item.isEpic && item.closed == null) item,
+]..sort((a, b) => a.number.compareTo(b.number));
+
+/// A task's «Epic: … ▾» (task 82): the epic [epic] it is in, `#8 Title`, or
+/// «outside epics»; a press opens a menu of the open [epics] and «Outside
+/// epics», the one it is in not to be chosen. A choice goes to [onChoose],
+/// which sends the `place` the rows' carrying sent («убирай перенос, эпик —
+/// в карточке», the owner, 2026-12-04). In a card a framed button, as
+/// «Release ▾»; in a task's tab, [onGrid], a word of the console's grid.
+/// Keyed `<keyPrefix>-epic`, the items `<keyPrefix>-epic-to-<number>` and
+/// `<keyPrefix>-epic-out`.
+class TrackerEpicChoice extends StatefulWidget {
+  const TrackerEpicChoice({
+    super.key,
+    required this.epic,
+    required this.epics,
+    required this.onChoose,
+    required this.keyPrefix,
+    this.onGrid = false,
+    this.menu,
+  });
+
+  final int? epic;
+  final List<TrackerItem> epics;
+  final ValueChanged<int?> onChoose;
+  final String keyPrefix;
+  final bool onGrid;
+
+  /// The menu's controller, for the card to stay open while it is.
+  final MenuController? menu;
+
+  @override
+  State<TrackerEpicChoice> createState() => _TrackerEpicChoiceState();
+}
+
+class _TrackerEpicChoiceState extends State<TrackerEpicChoice> {
+  MenuController? _own;
+
+  MenuController get _menu => widget.menu ?? (_own ??= MenuController());
+
+  @override
+  Widget build(BuildContext context) {
+    final words = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final prefix = widget.keyPrefix;
+    final current = widget.epic;
+    String named(TrackerItem epic) => '#${epic.number} ${epic.title}';
+    final shown = [
+      for (final epic in widget.epics)
+        if (epic.number == current) epic,
+    ].firstOrNull;
+    final label = current == null
+        ? words.trackerEpicOfTaskNone
+        : words.trackerEpicOfTask(shown == null ? '#$current' : named(shown));
+    Widget item(String key, String label, VoidCallback? onPressed) =>
+        MenuItemButton(
+          key: ValueKey(key),
+          style: panelMenuItemStyle(theme),
+          onPressed: onPressed,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 260),
+            child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+        );
+    void toggle(MenuController menu) =>
+        menu.isOpen ? menu.close() : menu.open();
+    return MenuAnchor(
+      controller: _menu,
+      style: panelMenuStyle(theme),
+      menuChildren: [
+        for (final epic in widget.epics)
+          item(
+            '$prefix-epic-to-${epic.number}',
+            named(epic),
+            epic.number == current ? null : () => widget.onChoose(epic.number),
+          ),
+        item(
+          '$prefix-epic-out',
+          words.trackerEpicOutside,
+          current == null ? null : () => widget.onChoose(null),
+        ),
+      ],
+      builder: (context, menu, _) => widget.onGrid
+          ? TrackerActionWord(
+              key: ValueKey('$prefix-epic'),
+              word: label,
+              onPressed: () => toggle(menu),
+            )
+          : TextButton(
+              key: ValueKey('$prefix-epic'),
+              style: TextButton.styleFrom(
+                minimumSize: Size.zero,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.compact,
+                side: BorderSide(color: theme.colorScheme.outlineVariant),
+              ),
+              onPressed: () => toggle(menu),
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+    );
+  }
+}
+
+/// A task's or an epic's «Mode: … ▾» in its tab, a word of the console's
+/// grid in the colour of «Epic ▾» and «Release ▾»: a press opens a menu of
+/// the two modes, the one it works in not to be chosen, and a choice goes
+/// to [onChoose]; with no [onChoose], «Mode: …» alone, quiet. «"Режим"
+/// сделай тем же цветом, что "Эпик" и "Выпуск". и сделай такой же выбор,
+/// как и в них, а кнопку ... убери» (the owner's task 115, 2026-12-05):
+/// the ⋯ of its card set the mode there till then. Keyed
+/// `<keyPrefix>-mode`, the items `<keyPrefix>-mode-<mode>`.
+class TrackerModeChoice extends StatefulWidget {
+  const TrackerModeChoice({
+    super.key,
+    required this.mode,
+    required this.keyPrefix,
+    this.onChoose,
+  });
+
+  final TrackerMode mode;
+  final String keyPrefix;
+  final ValueChanged<TrackerMode>? onChoose;
+
+  @override
+  State<TrackerModeChoice> createState() => _TrackerModeChoiceState();
+}
+
+class _TrackerModeChoiceState extends State<TrackerModeChoice> {
+  final _menu = MenuController();
+
+  @override
+  Widget build(BuildContext context) {
+    final words = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final prefix = widget.keyPrefix;
+    final choose = widget.onChoose;
+    if (choose == null) {
+      return TrackerActionWord(
+        key: ValueKey('$prefix-mode'),
+        word: words.trackerCardMode(widget.mode.name),
+        onPressed: null,
+      );
+    }
+    return MenuAnchor(
+      controller: _menu,
+      style: panelMenuStyle(theme),
+      menuChildren: [
+        for (final (mode, label) in [
+          (TrackerMode.interactive, words.trackerWorkWithMe),
+          (TrackerMode.auto, words.trackerWorkOnItsOwn),
+        ])
+          MenuItemButton(
+            key: ValueKey('$prefix-mode-${mode.name}'),
+            style: panelMenuItemStyle(theme),
+            onPressed: mode == widget.mode ? null : () => choose(mode),
+            child: Text(label),
+          ),
+      ],
+      builder: (context, menu, _) => TrackerActionWord(
+        key: ValueKey('$prefix-mode'),
+        word: words.trackerModeOfTask(widget.mode.name),
+        onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+      ),
+    );
+  }
+}
+
+/// A task's «Type: … ▾», in its tab and a new task's, a word of the
+/// console's grid in the colour of «Epic ▾» and «Mode ▾»: a press opens a
+/// menu of the three kinds, each its sign beside its name in the kind's
+/// colour ([SignBeside]), the kind it is not to be chosen, and a choice
+/// goes to [onChoose]; with no [onChoose], «Type: …» alone, quiet. «Тип
+/// задачи меняется выпадающим списком, как сейчас меняются эпик, выпуск
+/// и режим … В пунктах списка у каждого типа свой значок» (task 160): a
+/// press on the sign turned the kind to the next till then. Keyed
+/// `<keyPrefix>-type`, the items `<keyPrefix>-type-to-<kind>`.
+class TrackerTypeMenu extends StatefulWidget {
+  const TrackerTypeMenu({
+    super.key,
+    required this.type,
+    required this.keyPrefix,
+    this.onChoose,
+  });
+
+  /// The kind; none for a task without one.
+  final TrackerTaskType? type;
+  final String keyPrefix;
+  final ValueChanged<TrackerTaskType>? onChoose;
+
+  @override
+  State<TrackerTypeMenu> createState() => _TrackerTypeMenuState();
+}
+
+class _TrackerTypeMenuState extends State<TrackerTypeMenu> {
+  final _menu = MenuController();
+
+  @override
+  Widget build(BuildContext context) {
+    final words = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final prefix = widget.keyPrefix;
+    final choose = widget.onChoose;
+    final type = widget.type;
+    final name = type?.name ?? 'none';
+    if (choose == null) {
+      return TrackerActionWord(
+        key: ValueKey('$prefix-type'),
+        word: words.trackerTypeOfTaskShown(name),
+        onPressed: null,
+      );
+    }
+    return MenuAnchor(
+      controller: _menu,
+      style: panelMenuStyle(theme),
+      menuChildren: [
+        for (final kind in TrackerTaskType.values)
+          MenuItemButton(
+            key: ValueKey('$prefix-type-to-${kind.name}'),
+            style: panelMenuItemStyle(theme),
+            leadingIcon: SignBeside(
+              child: AgentMark(
+                trackerTypeSign(kind),
+                size: trackerTypeSignSize,
+                color: trackerTypeColour(kind, theme.brightness),
+              ),
+            ),
+            onPressed: kind == type ? null : () => choose(kind),
+            child: Text(words.trackerTaskType(kind.name)),
+          ),
+      ],
+      builder: (context, menu, _) => TrackerActionWord(
+        key: ValueKey('$prefix-type'),
+        word: words.trackerTypeOfTask(name),
+        onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+      ),
+    );
+  }
+}

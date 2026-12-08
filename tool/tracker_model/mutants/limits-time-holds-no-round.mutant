@@ -1,0 +1,5 @@
+# The time out does not hold a new round of its stage. Task 72.
+in: Step
+property: TimeOverHoldsARound
+-                    /\ (status = "review" \/ halted \/ (over = "time" /\ k = overStage))
++                    /\ (status = "review" \/ halted)

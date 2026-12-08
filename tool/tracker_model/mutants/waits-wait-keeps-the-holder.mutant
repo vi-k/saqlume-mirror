@@ -1,0 +1,5 @@
+# The wait leaves the holder on the task. Task 135.
+in: StartWait
+property: WaitingHeldByNobody
+-     /\ holder' = [holder EXCEPT ![t] = None]
++     /\ UNCHANGED holder

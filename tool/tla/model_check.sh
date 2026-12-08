@@ -1,0 +1,886 @@
+#!/bin/bash
+# What the scripts of the TLA+ models (tool/<name>_model/check.sh) share:
+# TLC at its pinned version, and a world that passed is not walked again.
+# Sourced by them; on its own it does nothing.
+#
+# A world is one run of TLC on a model: a .cfg, a root module, and for some
+# a recorded counterexample or a mutant. What TLC answers depends on nothing
+# but the files of the model it reads, TLC and Java, so a world whose files
+# have not changed since a run passed it passes again, and walking it costs
+# hours for nothing: the tracker's stages world took 2 h 47 min, and a
+# session walked it again after a review that changed only Swift (task 141).
+#
+# So each world runs on a copy of the model folder (but build/) and of TLC's
+# jar, taken just before it, and has a fingerprint of that copy: the model's
+# name and the world's, the jar, all `java -version` says, this file and the
+# model's script as this run loaded them, every file of the folder, ignored
+# by git or not, but its documents (*.md), Python's cache and the files that
+# belong to one world only, plus the world's own: its root module, every
+# module of the folder its modules name in any case (EXTENDS, INSTANCE, or a
+# word in a comment, which only adds a run) or that stands in for one of
+# TLC's standard modules, its .cfg, what else its script names for it, and
+# what its script's world_tools says of other tools it runs. A world whose
+# fingerprint passed before is not run, and the run names the one that
+# passed it; the passes are written in model-passed under the repository's
+# common git folder, which every worktree shares. A world with a planted bug
+# passes when TLC finds the violation the script expects. A world is written
+# down only when its fingerprint is the same after its check. The scripts
+# count as loaded, not as they are on disk: bash runs the functions it read,
+# whatever the file says now, so what one run proved no run of other bytes
+# takes. --fresh, WRITE_TRACES=1 or WRITE_COUNTEREXAMPLES=1 run every world
+# named; a write runs in the model folder itself and does not record.
+#
+# The fingerprint reads the bytes on disk, committed or not. When it cannot be
+# had (no git, no Java, a file missing, a jar not TLC's), the world runs.
+#
+# A run stands in the queue scripts/check.sh stands in (scripts/check_queue.sh,
+# task 147): before its first world it takes a place and holds it to its end,
+# and TLC gets the place's share of the machine, not every core: the cores
+# and half the memory, divided by the places (MODEL_WORKERS, MODEL_TLC_HEAP).
+# Two sessions' TLCs took every core each, and the load stood at 55-66 on 14
+# cores (2026-12-07). A run inside scripts/check.sh (CHECK_QUEUE_OUTER=1)
+# takes no place of its own: the check holds one. --no-queue goes past the
+# queue, and TLC takes every core again. Every run goes at a lower priority
+# (nice 10), below the owner's window and editor.
+#
+# Usage, from a model's check.sh, once its folder is the working directory:
+#   source "${HERE}/../tla/model_check.sh"
+#   model_setup "${HERE}" "$@"
+#   set -- ${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"}
+#   ...
+#   model_run_worlds "${CONFIGS[@]}"
+# with the script's own check_world <world>, which checks one world in the
+# working directory with TLC at ${JAR}, giving it -workers ${MODEL_WORKERS}
+# where it would take every core, and -Xmx${MODEL_TLC_HEAP} when that is set,
+# and returns 0 when it passed, and
+# world_inputs <world>, which prints its root module and then its own files,
+# a path a line, relative to the model folder; world_tools <world>, which
+# prints what names the other tools the world runs, may be left out.
+
+MODEL_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+TLC_URL=https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+TLC_SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+# The standard modules TLC 1.7.4 carries (tla2sany/StandardModules in the
+# jar above): a module of the folder with one of these names stands in for
+# it, and any module may reach it through another standard one.
+TLC_STANDARD_MODULES="Bags FiniteSets Integers Naturals Randomization RealTime Reals Sequences TLC Toolbox"
+
+# Sets the model in folder $1 up: MODEL_NAME, BUILD, JAR (TLC, downloaded
+# once into the lease model's build/ and checked on every run), MODEL_FRESH,
+# and MODEL_ARGS, the arguments after $1 without --fresh and --no-queue; then
+# takes the run's place in the queue (model_queue). Exits 2 when TLC cannot be
+# had.
+model_setup() {
+  model_begin "$@"
+  command -v java >/dev/null || {
+    echo "java not found: TLC needs a JDK" >&2
+    exit 2
+  }
+  mkdir -p "${BUILD}" "$(dirname "${JAR}")"
+  if [[ ! -f "${JAR}" ]]; then
+    curl -fsSL -o "${JAR}.part" "${TLC_URL}" || {
+      echo "cannot download ${TLC_URL}" >&2
+      exit 2
+    }
+    mv "${JAR}.part" "${JAR}"
+  fi
+  if [[ "$(sha256 "${JAR}")" != "${TLC_SHA256}" ]]; then
+    echo "${JAR} is not TLC 1.7.4 (sha256 differs); delete it to download again" >&2
+    exit 2
+  fi
+  model_queue
+  return 0
+}
+
+# Sets MACHINE_CORES and MACHINE_MEMORY (in bytes) as the system says them,
+# each empty when it does not. MODEL_MEMINFO stands for /proc/meminfo in the
+# cases.
+_model_machine() {
+  local meminfo="${MODEL_MEMINFO:-/proc/meminfo}"
+  MACHINE_CORES="$(sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null)"
+  [[ "${MACHINE_CORES}" =~ ^[1-9][0-9]*$ ]] || MACHINE_CORES=""
+  MACHINE_MEMORY="$(sysctl -n hw.memsize 2>/dev/null)"
+  if ! [[ "${MACHINE_MEMORY}" =~ ^[1-9][0-9]*$ ]]; then
+    # In kB; bash, not awk, multiplies: an old mawk prints past 2^31 wrong.
+    MACHINE_MEMORY="$(awk '/^MemTotal:/ { print $2 }' "${meminfo}" 2>/dev/null)"
+    if [[ "${MACHINE_MEMORY}" =~ ^[1-9][0-9]*$ ]]; then
+      MACHINE_MEMORY=$((MACHINE_MEMORY * 1024))
+    else
+      MACHINE_MEMORY=""
+    fi
+  fi
+  return 0
+}
+
+# The MaxHeapSize Java names with these words, empty if it names none.
+_model_java_max_heap() {
+  java "$@" -XX:+PrintFlagsFinal -version 2>/dev/null |
+    awk '$2 == "MaxHeapSize" { print $4; exit }'
+}
+
+# Asks Java, as TLC starts it, whether it keeps a heap of SIZE (as 9216m).
+# 0: it does; 1: it refuses to start, which its option variables may make
+# it do with a first heap above SIZE; 2: they set the heap themselves
+# (_JAVA_OPTIONS outranks the command line, in any spelling Java reads),
+# and MODEL_JAVA_HEAP names it. Java's alignment is no setting: the heap is
+# compared with the one Java keeps without its option variables. A Java
+# that names no MaxHeapSize cannot say: 0, and MODEL_JAVA_HEAP_SAID empty.
+_model_java_heap() {
+  local size="$1" kept bare
+  MODEL_JAVA_HEAP=""
+  MODEL_JAVA_HEAP_SAID=1
+  java -XX:+UseParallelGC "-Xmx${size}" -version >/dev/null 2>&1 || return 1
+  kept="$(_model_java_max_heap -XX:+UseParallelGC "-Xmx${size}")"
+  bare="$(
+    unset _JAVA_OPTIONS JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS
+    _model_java_max_heap -XX:+UseParallelGC "-Xmx${size}"
+  )"
+  if ! [[ "${kept}" =~ ^[0-9]+$ ]]; then
+    MODEL_JAVA_HEAP_SAID=""
+    return 0
+  fi
+  [[ "${bare}" =~ ^[0-9]+$ ]] || return 0
+  ((kept == bare)) && return 0
+  MODEL_JAVA_HEAP="$((kept / 1048576))m"
+  return 2
+}
+
+# The share's heap as Java keeps it: refused or outranked, TLC keeps
+# Java's own, and the run says so rather than name a share Java does not
+# keep.
+_model_heap_kept() {
+  local status=0
+  _model_java_heap "${MODEL_TLC_HEAP}" || status=$?
+  case "${status}" in
+    1)
+      echo "Java refuses a heap of ${MODEL_TLC_HEAP}: TLC keeps Java's own"
+      MODEL_TLC_HEAP=""
+      ;;
+    2)
+      echo "Java keeps a heap of ${MODEL_JAVA_HEAP}, its options outrank -Xmx: TLC keeps it"
+      MODEL_TLC_HEAP=""
+      ;;
+  esac
+  return 0
+}
+
+# Lowers the run's priority, takes its place in the queue and sets the
+# share of the machine TLC gets (task 147): MODEL_WORKERS, TLC's -workers
+# (auto: every core), and MODEL_TLC_HEAP, its -Xmx (empty: Java's own). The
+# place is held while the run's shell lives (take_check_slot), so call it in
+# that shell. A share is the cores divided by the places (at least one), and
+# half the memory divided by them: with two places half the cores and a
+# quarter of the memory, as much as Java gives a process by default, and the
+# two places leave the other half of the memory to checks and the window.
+model_queue() {
+  local slots="${CHECK_SLOTS:-2}" where
+  MODEL_WORKERS=auto
+  MODEL_TLC_HEAP=""
+  # Absolute, not added: a run under nice already, or inside a check, keeps
+  # its 10. Whatever the run starts inherits it.
+  renice 10 -p $$ >/dev/null 2>&1 || true
+  if [[ "${MODEL_QUEUE}" == 0 ]]; then
+    echo "check queue off (--no-queue): TLC takes every core"
+    return 0
+  fi
+  [[ "${slots}" =~ ^[1-9][0-9]*$ ]] || slots=2
+  if [[ "${CHECK_QUEUE_OUTER:-}" == 1 ]]; then
+    echo "inside a check's slot: no slot of its own"
+  else
+    where="$(dirname "$(dirname "$(dirname "${MODEL_LIB}")")")"
+    # shellcheck source=scripts/check_queue.sh
+    if source "${where}/scripts/check_queue.sh" 2>/dev/null; then
+      [[ -n "${HOME:-}" && "${where}" == "${HOME}"/* ]] && where="~${where#"${HOME}"}"
+      take_check_slot "model ${MODEL_NAME} ${MODEL_ARGS[*]:-fast}, ${where} (pid $$, since $(date +%H:%M))"
+      slots="${CHECK_SLOTS_IN_USE}"
+    else
+      # As a queue that cannot be set up: the run goes on, with its share,
+      # since the machine may be busy all the same.
+      echo "check queue unavailable (no ${where}/scripts/check_queue.sh); running without it"
+    fi
+  fi
+  _model_machine
+  if [[ -n "${MACHINE_CORES}" ]]; then
+    MODEL_WORKERS=$((MACHINE_CORES / slots))
+    ((MODEL_WORKERS < 1)) && MODEL_WORKERS=1
+  fi
+  [[ -n "${MACHINE_MEMORY}" ]] && MODEL_TLC_HEAP="$((MACHINE_MEMORY / 2 / slots / 1048576))m"
+  [[ -n "${MODEL_TLC_HEAP}" ]] && _model_heap_kept
+
+  local heap="${MODEL_TLC_HEAP:-as Java sets it}"
+  [[ -n "${MODEL_TLC_HEAP}" && -z "${MODEL_JAVA_HEAP_SAID:-}" ]] &&
+    heap="${MODEL_TLC_HEAP} asked (Java does not say the heap it keeps)"
+  echo "TLC's share of the machine: ${MODEL_WORKERS} workers, heap ${heap}"
+  return 0
+}
+
+# model_setup without TLC: the names, the arguments, the bytes of this file
+# and of the model's script ($0) as loaded, and where passes are written.
+# What the cases of model_check_test.dart call.
+model_begin() {
+  local argument
+  MODEL_HERE="$1"
+  shift
+  MODEL_NAME="$(basename "${MODEL_HERE}")"
+  BUILD="${MODEL_HERE}/build"
+  JAR="$(dirname "$(dirname "${MODEL_LIB}")")/lease_model/build/tla2tools.jar"
+  MODEL_FRESH=0
+  MODEL_RECORD=1
+  MODEL_TIER=named
+  MODEL_HEAP=""
+  MODEL_SCRATCH=""
+  MODEL_QUEUE=1
+  # Until model_queue sets the share: every core, Java's own heap.
+  MODEL_WORKERS=auto
+  MODEL_TLC_HEAP=""
+  MODEL_ARGS=()
+  for argument in "$@"; do
+    case "${argument}" in
+      --fresh) MODEL_FRESH=1 ;;
+      --no-queue) MODEL_QUEUE=0 ;;
+      *) MODEL_ARGS+=("${argument}") ;;
+    esac
+  done
+  if [[ "${WRITE_TRACES:-}" == 1 || "${WRITE_COUNTEREXAMPLES:-}" == 1 ]]; then
+    MODEL_FRESH=1
+    MODEL_RECORD=0
+  fi
+  # $0 as the caller wrote it may be relative to a folder the script has
+  # left: the script is the model's own, in its folder.
+  MODEL_SCRIPT="${MODEL_HERE}/$(basename "$0")"
+  MODEL_LOADED="$(_model_scripts)" || MODEL_LOADED=""
+  _model_place
+  return 0
+}
+
+sha256() { shasum -a 256 "$1" | cut -d' ' -f1; }
+
+# The bytes of this file and of the model's script, as hashes; fails when
+# one cannot be read.
+_model_scripts() {
+  git hash-object --no-filters "${MODEL_LIB}" "${MODEL_SCRIPT}" 2>/dev/null
+}
+
+# Whether `path`, relative to the model folder, belongs to one world only:
+# a module, a .cfg, a recorded counterexample or a mutant.
+_model_is_own() {
+  case "$1" in
+    */*.tla | */*.cfg | */*.counterexample) return 1 ;;
+    *.tla | *.cfg | *.counterexample | mutants/*.mutant) return 0 ;;
+  esac
+  return 1
+}
+
+# The paths on stdin every world reads: not a document, not one world's own,
+# not Python's cache of a module beside its source, which Python checks
+# against the source before it trusts it. A function of its own: bash 3.2
+# cannot parse a case inside $().
+_model_common() {
+  local path
+  while IFS= read -r path; do
+    path="${path#./}"
+    case "${path}" in
+      *.md | __pycache__/* | */__pycache__/*) ;;
+      *) _model_is_own "${path}" || printf '%s\n' "${path}" ;;
+    esac
+  done
+}
+
+# "<hash> <path>" for each path on stdin, relative to MODEL_DIR, of the
+# bytes on disk; fails when one cannot be read.
+_model_hash() {
+  local paths=() path hashes hash i=0
+  while IFS= read -r path; do
+    [[ -n "${path}" ]] && paths+=("${path}")
+  done
+  ((${#paths[@]})) || return 0
+  # --stdin-paths reads a relative path from the top of the working tree, not
+  # from the current folder: the paths go whole. --no-filters: the owner's
+  # core.autocrlf or a .gitattributes would give two texts TLC reads apart,
+  # LF and CRLF, one hash.
+  hashes="$(printf "${MODEL_DIR//%/%%}/%s\n" "${paths[@]}" |
+    git -C "${MODEL_HERE}" hash-object --no-filters --stdin-paths 2>/dev/null)" || return 1
+  while IFS= read -r hash; do
+    printf '%s %s\n' "${hash}" "${paths[i]}"
+    i=$((i + 1))
+  done <<<"${hashes}"
+  ((i == ${#paths[@]}))
+}
+
+# Sets MODEL_PASSED_FILE and MODEL_WHERE, the working tree's top; leaves them
+# empty, and so every fingerprint, when git cannot say.
+_model_place() {
+  local root
+  MODEL_PASSED_FILE=""
+  MODEL_WHERE=""
+  root="$(git -C "${MODEL_HERE}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ||
+    return 0
+  MODEL_PASSED_FILE="${root}/model-passed"
+  MODEL_WHERE="$(git -C "${MODEL_HERE}" rev-parse --show-toplevel 2>/dev/null)"
+  [[ -n "${HOME:-}" && "${MODEL_WHERE}" == "${HOME}"/* ]] && MODEL_WHERE="~${MODEL_WHERE#"${HOME}"}"
+  return 0
+}
+
+# What every world of the model reads, as it is now in MODEL_DIR: TLC, Java
+# as `java -version` says, whole (its first line may be a "Picked up
+# JAVA_TOOL_OPTIONS" alike on any version, and the options it picked up
+# shape the run too), this file and the model's script as this run loaded
+# them, and every file of the folder but build/, documents and one world's
+# own, whatever git ignores. Fails when it cannot be had.
+_model_shared() {
+  local files java
+  [[ -n "${MODEL_LOADED}" ]] || return 1
+  [[ -f "${MODEL_JAR}" && "$(sha256 "${MODEL_JAR}")" == "${TLC_SHA256}" ]] || return 1
+  _model_java_reads_files && return 1
+  java="$(java -version 2>&1)" || return 1
+  files="$(cd "${MODEL_DIR}" && find . -path ./build -prune -o \( -type f -o -type l \) -print)" ||
+    return 1
+  files="$(_model_common <<<"${files}" | LC_ALL=C sort)"
+  files="$(_model_hash <<<"${files}")" || return 1
+  printf 'tlc %s\njava %s\nscripts %s\n%s' "${TLC_SHA256}" "${java}" "${MODEL_LOADED}" "${files}"
+}
+
+# Whether Java's option variables send it to a file for more options: an
+# @file in JDK_JAVA_OPTIONS, -XX:VMOptionsFile or -XX:Flags in any of them.
+# What such a file says `java -version` does not show, and where it is read
+# from (quoted, relative to the directory TLC runs in) a script cannot tell
+# for sure: then no pass is taken or written, and the worlds go one at a
+# time with the heap it may set.
+_model_java_reads_files() {
+  local options="${_JAVA_OPTIONS:-} ${JAVA_TOOL_OPTIONS:-} ${JDK_JAVA_OPTIONS:-}"
+  # Java joins the pieces of a quoted word: -XX:VMOpt"ions"File is the
+  # option, so quotes and backslashes go before the look.
+  options="${options//[\"\'\\]/}"
+  [[ "${JDK_JAVA_OPTIONS:-}" == *@* || "${options}" =~ VMOptionsFile|Flags= ]]
+}
+
+# The modules of MODEL_DIR `root` reads, one a line: the root, a module of
+# the folder that stands in for a standard one, and a module a module already
+# counted names as a whole word, in any case, as a file system that ignores
+# case finds it.
+_model_modules() {
+  local all=() file queue=("$1") seen=" " name
+  [[ -f "${MODEL_DIR}/$1" ]] || return 1
+  for file in "${MODEL_DIR}"/*.tla; do
+    [[ -f "${file}" ]] || continue
+    name="$(basename "${file}")"
+    all+=("${name}")
+    grep -q -i -x -F -e "${name%.tla}" <<<"${TLC_STANDARD_MODULES// /$'\n'}" && queue+=("${name}")
+  done
+  while ((${#queue[@]})); do
+    file="${queue[0]}"
+    queue=("${queue[@]:1}")
+    [[ "${seen}" == *" ${file} "* ]] && continue
+    seen+="${file} "
+    printf '%s\n' "${file}"
+    for name in ${all[@]+"${all[@]}"}; do
+      [[ "${seen}" == *" ${name} "* ]] && continue
+      grep -q -i -w -F -e "${name%.tla}" "${MODEL_DIR}/${file}" && queue+=("${name}")
+    done
+  done
+  return 0
+}
+
+# Prints the fingerprint of `world` in MODEL_DIR, whose root module and own
+# files follow, or nothing when it cannot be had.
+model_fingerprint() {
+  local world="$1" root="${2:-}" shared modules own tools=""
+  shift
+  shift
+  [[ -n "${MODEL_PASSED_FILE}" ]] || return 0
+  shared="$(_model_shared)" || return 0
+  modules="$(_model_modules "${root}")" || return 0
+  own="$(printf '%s\n' "${modules}" "$@" | _model_hash)" || return 0
+  if declare -F world_tools >/dev/null; then
+    tools="$(world_tools "${world}" 2>&1)" || return 0
+  fi
+  printf 'model %s\nworld %s\n%s\n%s\ntools %s\n' "${MODEL_NAME}" "${world}" "${shared}" "${own}" "${tools}" |
+    shasum -a 256 | cut -c1-40
+  return 0
+}
+
+# When and where `world` passed with `fingerprint`, or nothing.
+_model_passed() {
+  local line
+  [[ -n "${MODEL_PASSED_FILE}" && -f "${MODEL_PASSED_FILE}" ]] || return 0
+  line="$(grep -F -e "${MODEL_NAME} $1 $2 " "${MODEL_PASSED_FILE}" | tail -1)"
+  [[ -n "${line}" ]] && printf '%s\n' "${line#*" $2 "}"
+  return 0
+}
+
+# Writes down that `world` passed with `fingerprint`.
+_model_record() {
+  local kept mode
+  [[ -n "${MODEL_PASSED_FILE}" ]] || return 0
+  printf '%s %s %s %s %s\n' "${MODEL_NAME}" "$1" "$2" "$(date '+%Y-%m-%dT%H:%M')" "${MODEL_WHERE}" \
+    >>"${MODEL_PASSED_FILE}" 2>/dev/null
+  # Only recent models come back: keep the last thousand passes. A line
+  # another run appends meanwhile may be lost, which costs a run, not a skip.
+  if (($(wc -l <"${MODEL_PASSED_FILE}") > 2000)); then
+    # Its own file: the jobs of one run share $$.
+    kept="$(mktemp "${MODEL_PASSED_FILE}.XXXXXXXX" 2>/dev/null)" || return 0
+    # mktemp makes it 0600: the file keeps the mode it had, which its owner
+    # may have given it for a shared repository.
+    # Each try on its own: GNU stat -f prints the file system's status before
+    # it fails, and its text would stick to the mode.
+    mode="$(stat -c %a "${MODEL_PASSED_FILE}" 2>/dev/null)" ||
+      mode="$(stat -f %Lp "${MODEL_PASSED_FILE}" 2>/dev/null)"
+    if [[ "${mode}" =~ ^[0-7]+$ ]] && tail -1000 "${MODEL_PASSED_FILE}" >"${kept}" 2>/dev/null &&
+      chmod "${mode}" "${kept}" 2>/dev/null; then
+      mv "${kept}" "${MODEL_PASSED_FILE}" 2>/dev/null || rm -f "${kept}"
+    else
+      rm -f "${kept}"
+    fi
+  fi
+  return 0
+}
+
+# Sets MODEL_TIER and CONFIGS, the worlds to run, from the words after
+# --fresh and the script's FAST_WORLDS and FULL_WORLDS (task 144): no word
+# or fast runs the worlds of the fast tier, which a task runs as it works;
+# full runs those of the full tier, which it runs at its check; worlds named
+# run as they are, the tier named. fast and full stand alone: with a world
+# name, among names, or with an empty word the script stops with 2. A model
+# with no long worlds has the same lists in both.
+# CONFIGS is the script's, which runs them.
+# shellcheck disable=SC2034
+model_tier_configs() {
+  MODEL_TIER=fast
+  CONFIGS=("${FAST_WORLDS[@]}")
+  (($#)) || return 0
+  case "$1" in
+    fast | full)
+      if (($# > 1)); then
+        echo "check.sh $1 takes no world names: $*" >&2
+        exit 2
+      fi
+      MODEL_TIER="$1"
+      [[ "$1" == full ]] && CONFIGS=("${FULL_WORLDS[@]}")
+      ;;
+    "")
+      echo "check.sh takes no empty world name" >&2
+      exit 2
+      ;;
+    *)
+      # A tier word or an empty word among the names is no world.
+      local word
+      for word in "$@"; do
+        case "${word}" in
+          fast | full)
+            echo "check.sh $1 ...: $word is a tier, not a world name" >&2
+            exit 2
+            ;;
+          "")
+            echo "check.sh takes no empty world name" >&2
+            exit 2
+            ;;
+        esac
+      done
+      MODEL_TIER=named
+      CONFIGS=("$@")
+      ;;
+  esac
+  return 0
+}
+
+# Says which tier ran: on the fast one, also which worlds the full tier
+# adds, and what else MODEL_TIER_ALSO names (the tracker's mutants). Worlds
+# named say nothing.
+model_tier_say() {
+  local world left=() fast
+  case "${MODEL_TIER}" in
+    full)
+      echo "full level"
+      return 0
+      ;;
+    fast) ;;
+    *) return 0 ;;
+  esac
+  fast=" ${FAST_WORLDS[*]} "
+  for world in "${FULL_WORLDS[@]}"; do
+    [[ "${fast}" == *" ${world} "* ]] || left+=("${world}")
+  done
+  # shellcheck disable=SC2206 # words, one an item
+  left+=(${MODEL_TIER_ALSO:-})
+  if ((${#left[@]})); then
+    echo "fast level; left to the full level (check.sh full): ${left[*]}"
+  else
+    echo "fast level, the same worlds as the full one"
+  fi
+  return 0
+}
+
+# Removes the copies (build/copy.<pid>...) of runs that are gone.
+_model_clean_copies() {
+  local old pid
+  for old in "${BUILD}"/copy.*; do
+    [[ -e "${old}" || -L "${old}" ]] || continue
+    pid="${old##*/copy.}"
+    pid="${pid%%.*}"
+    [[ "${pid}" =~ ^[0-9]+$ ]] || continue
+    # ps, not kill -0: a run of another user or sandbox refuses a signal,
+    # and is not dead for it.
+    ps -p "${pid}" >/dev/null 2>&1 || rm -rf "${old}"
+  done
+  return 0
+}
+
+# Copies the model folder but build/ to `copy`, and TLC's jar beside it as
+# `copy`.jar; fails, leaving nothing, when it cannot.
+_model_copy() {
+  local copy="$1" entry
+  rm -rf "${copy}" "${copy}.jar"
+  mkdir -p "${copy}" || return 1
+  for entry in "${MODEL_HERE}"/* "${MODEL_HERE}"/.[!.]* "${MODEL_HERE}"/..?*; do
+    [[ -e "${entry}" || -L "${entry}" ]] || continue
+    [[ "${entry}" == "${BUILD}" ]] && continue
+    # -L: a link becomes what it points at, which a link relative to the
+    # folder would miss one level deeper, and a world reads it as it was.
+    cp -pRL "${entry}" "${copy}/" 2>/dev/null || {
+      rm -rf "${copy}"
+      return 1
+    }
+  done
+  # A clone where the file system has them, a copy elsewhere.
+  if [[ -f "${JAR}" ]]; then
+    cp -c "${JAR}" "${copy}.jar" 2>/dev/null || cp "${JAR}" "${copy}.jar" 2>/dev/null || {
+      rm -rf "${copy}" "${copy}.jar"
+      return 1
+    }
+  fi
+  return 0
+}
+
+# One world, whole: a copy of its files at `copy`, its fingerprint, the run
+# that passed it or its check, and the pass written down. MODEL_SCRATCH,
+# `copy`.scratch, is the world's own room for what it makes besides build/,
+# gone with the copy. Returns 1 when the world failed.
+_model_world() {
+  local copy="$1" world="$2" fingerprint earlier inputs=() line jar="${JAR}" passed=0
+  while IFS= read -r line; do
+    inputs+=("${line}")
+  done < <(world_inputs "${world}")
+  MODEL_DIR="${MODEL_HERE}"
+  MODEL_JAR="${jar}"
+  MODEL_SCRATCH="${copy}.scratch"
+  if ((MODEL_RECORD)) && [[ -n "${MODEL_PASSED_FILE}" ]] && _model_copy "${copy}"; then
+    MODEL_DIR="${copy}"
+    MODEL_JAR="${copy}.jar"
+  fi
+  fingerprint=""
+  [[ "${MODEL_DIR}" == "${copy}" ]] &&
+    fingerprint="$(model_fingerprint "${world}" ${inputs[@]+"${inputs[@]}"})"
+  if ((!MODEL_FRESH)) && [[ -n "${fingerprint}" ]]; then
+    earlier="$(_model_passed "${world}" "${fingerprint}")"
+    if [[ -n "${earlier}" ]]; then
+      printf '%s: passed before on the same code, not run: %s\n' "${world}" "${earlier}"
+      rm -rf "${copy}" "${copy}.jar" "${MODEL_SCRATCH}"
+      return 0
+    fi
+  fi
+  if cd "${MODEL_DIR}"; then
+    JAR="${MODEL_JAR}"
+    check_world "${world}" && passed=1
+    JAR="${jar}"
+    cd "${MODEL_HERE}" || passed=0
+  fi
+  if ((passed)) && [[ -n "${fingerprint}" ]]; then
+    if [[ "$(model_fingerprint "${world}" ${inputs[@]+"${inputs[@]}"})" == "${fingerprint}" ]]; then
+      # A job of model_run_worlds_jobs hands it to the run, which writes it
+      # down only once it knows the job ended whole.
+      if [[ -n "${MODEL_PASS_TO:-}" ]]; then
+        printf '%s\n' "${fingerprint}" >"${MODEL_PASS_TO}"
+      else
+        _model_record "${world}" "${fingerprint}"
+      fi
+    else
+      printf '%s: its files, tools or scripts changed while it ran, not written down\n' "${world}"
+    fi
+  fi
+  rm -rf "${copy}" "${copy}.jar" "${MODEL_SCRATCH}"
+  ((passed))
+}
+
+# Checks each world with check_world, unless a run passed its fingerprint
+# before: then it names that run. Each world runs, and has its fingerprint
+# taken, on a copy of its files made just before it; it is written down only
+# when the fingerprint is the same after its check. Sets MODEL_FAILED to the
+# worlds that failed and returns 1 when one did.
+model_run_worlds() {
+  local world
+  MODEL_FAILED=()
+  _model_clean_copies
+  for world in "$@"; do
+    _model_world "${BUILD}/copy.$$" "${world}" || MODEL_FAILED+=("${world}")
+  done
+  ((${#MODEL_FAILED[@]} == 0))
+}
+
+# Sets MODEL_JOBS_NOW, how many of `total` worlds go at once, and MODEL_HEAP,
+# each one's Java heap: as many as the run's place has cores (MODEL_WORKERS,
+# task 147; the machine's with no place; MODEL_JOBS, when it is given), but
+# no more than shares of 1.5 GiB fit in the place's heap (MODEL_TLC_HEAP; a
+# quarter of the machine's memory with no place, what Java gives one process
+# by default), nor more than there are worlds. Together they take that heap.
+# One at a time when the machine does not say its memory, or its cores and
+# no MODEL_JOBS is given, or _JAVA_OPTIONS sets the heap or java.io.tmpdir.
+_model_jobs() {
+  local total="${1:-1}" cores memory pool share=$((3 * 1024 * 1024 * 1024 / 2))
+  MODEL_JOBS_NOW=1
+  # One at a time, a job has the place's heap, which Java took when the run
+  # took its place (model_queue); with no place, Java's own.
+  MODEL_HEAP="${MODEL_TLC_HEAP:-}"
+  # _JAVA_OPTIONS outranks the command line: a heap it sets keeps no share,
+  # and a java.io.tmpdir it names is one for all, where TLCs at once tear
+  # each other's standard modules apart. Then the worlds go one at a time,
+  # as before task 142, with what it says.
+  if [[ "${_JAVA_OPTIONS:-}" =~ -Xm[sx]|MaxHeapSize|InitialHeapSize|MaxRAM|java\.io\.tmpdir ]]; then
+    echo "_JAVA_OPTIONS sets the heap or java.io.tmpdir: the worlds go one at a time" >&2
+    return 0
+  fi
+  # JAVA_TOOL_OPTIONS and JDK_JAVA_OPTIONS give way to the command line, but
+  # a first heap they set above a share stops the JVM before TLC starts.
+  if [[ "${JAVA_TOOL_OPTIONS:-} ${JDK_JAVA_OPTIONS:-}" =~ -Xms|InitialHeapSize ]]; then
+    echo "JAVA_TOOL_OPTIONS or JDK_JAVA_OPTIONS sets the first heap: the worlds go one at a time" >&2
+    return 0
+  fi
+  if _model_java_reads_files; then
+    echo "Java's options read a file: the worlds go one at a time, no pass taken or written" >&2
+    return 0
+  fi
+  _model_machine
+  cores="${MACHINE_CORES}"
+  memory="${MACHINE_MEMORY}"
+  [[ "${MODEL_WORKERS:-}" =~ ^[1-9][0-9]*$ ]] && cores="${MODEL_WORKERS}"
+  # Without the memory no share can be kept to: one at a time.
+  if [[ -n "${memory}" ]]; then
+    pool=$((memory / 4))
+    [[ "${MODEL_TLC_HEAP:-}" =~ ^([1-9][0-9]*)m$ ]] && pool=$((BASH_REMATCH[1] * 1048576))
+    [[ "${MODEL_JOBS:-}" =~ ^[1-9][0-9]*$ ]] && cores="${MODEL_JOBS}"
+    if [[ "${cores}" =~ ^[1-9][0-9]*$ ]]; then
+      MODEL_JOBS_NOW="${cores}"
+      ((MODEL_JOBS_NOW > pool / share)) && MODEL_JOBS_NOW=$((pool / share))
+    fi
+  fi
+  ((MODEL_JOBS_NOW > total)) && MODEL_JOBS_NOW="${total}"
+  ((MODEL_JOBS_NOW < 1)) && MODEL_JOBS_NOW=1
+  # Read by the model's script, which gives it to TLC as -Xmx.
+  # shellcheck disable=SC2034
+  [[ -n "${memory}" ]] && MODEL_HEAP="$((pool / MODEL_JOBS_NOW / 1048576))m"
+  # Java's option variables may hold a heap setting no list here knows,
+  # which a share does not satisfy: Java is asked. It refuses, and the
+  # worlds go one at a time in the place's heap, which Java took; it keeps
+  # a heap of its options, and they go one at a time in that.
+  if [[ -n "${MODEL_HEAP}" ]]; then
+    local status=0
+    _model_java_heap "${MODEL_HEAP}" || status=$?
+    case "${status}" in
+      1)
+        echo "Java refuses a heap of ${MODEL_HEAP}: the worlds go one at a time" >&2
+        MODEL_JOBS_NOW=1
+        MODEL_HEAP="${MODEL_TLC_HEAP:-}"
+        ;;
+      2)
+        echo "Java keeps a heap of ${MODEL_JAVA_HEAP} of its options: the worlds go one at a time" >&2
+        MODEL_JOBS_NOW=1
+        MODEL_HEAP=""
+        ;;
+    esac
+  fi
+  return 0
+}
+
+# Ends the process groups named, each led by a job of this run: whatever a
+# job started stays in its group after the job's own shell is gone. TERM,
+# then ten seconds for the groups to empty, then KILL: the run goes on, or
+# ends, after them, not before. A group found empty leaves MODEL_GROUPS,
+# where the run keeps each group it started until then: bash reaps a dead
+# job on its own, and its pid alone says nothing of whom it belongs to.
+_model_end_groups() {
+  local group i
+  _model_live_groups "$@"
+  set -- ${MODEL_LIVE[@]+"${MODEL_LIVE[@]}"}
+  for group in "$@"; do kill -TERM -- "-${group}" 2>/dev/null; done
+  for group in "$@"; do kill -CONT -- "-${group}" 2>/dev/null; done
+  for ((i = 0; i < 100 && ${#MODEL_LIVE[@]}; i++)); do
+    sleep 0.1
+    _model_live_groups ${MODEL_LIVE[@]+"${MODEL_LIVE[@]}"}
+  done
+  for group in ${MODEL_LIVE[@]+"${MODEL_LIVE[@]}"}; do kill -KILL -- "-${group}" 2>/dev/null; done
+  for ((i = 0; i < 10 && ${#MODEL_LIVE[@]}; i++)); do
+    sleep 0.1
+    _model_live_groups ${MODEL_LIVE[@]+"${MODEL_LIVE[@]}"}
+  done
+  return 0
+}
+
+# Sets MODEL_LIVE to the groups named with someone in them; a group found
+# empty leaves MODEL_GROUPS and is never signalled again: its number may be
+# another group's by the next look.
+_model_live_groups() {
+  local group
+  MODEL_LIVE=()
+  for group in "$@"; do
+    # Struck off before: not the run's to signal, whoever leads it now.
+    [[ "${MODEL_GROUPS}" == *" ${group} "* ]] || continue
+    if kill -0 -- "-${group}" 2>/dev/null; then
+      MODEL_LIVE+=("${group}")
+    else
+      MODEL_GROUPS="${MODEL_GROUPS/ ${group} / }"
+    fi
+  done
+  return 0
+}
+
+# Stops the worlds still going, with whatever they run, and takes away the
+# copies of this run. Each job is a process group of its own: what it
+# started stays in it after the job's shell is killed, and a group stopped
+# whole can fork no process the signal misses.
+_model_stop_jobs() {
+  local groups=() group last="" nounset=0
+  # A second INT or TERM would start this again over groups half stopped,
+  # and its exit would leave TLC frozen: none comes in until it is done.
+  trap '' INT TERM
+  # $! is unset before the first job, and ${!:-} is an indirection to bash:
+  # read under set +u.
+  [[ $- == *u* ]] && nounset=1
+  set +u
+  last="$!"
+  ((nounset)) && set -u
+  # The groups of the run, and of a job forked just before the signal, its
+  # pid not yet written down: the last child, while it is still this run's.
+  for group in ${MODEL_GROUPS}; do groups+=("${group}"); done
+  if [[ -n "${last}" && "${MODEL_GROUPS}" != *" ${last} "* &&
+    "$(ps -o ppid= -p "${last}" 2>/dev/null | tr -d ' ')" == "$$" ]]; then
+    groups+=("${last}")
+    MODEL_GROUPS+="${last} "
+  fi
+  _model_live_groups ${groups[@]+"${groups[@]}"}
+  groups=(${MODEL_LIVE[@]+"${MODEL_LIVE[@]}"})
+  for group in ${groups[@]+"${groups[@]}"}; do kill -STOP -- "-${group}" 2>/dev/null; done
+  _model_end_groups ${groups[@]+"${groups[@]}"}
+  # The leaders are gone by now: reaped without a wait that could hang.
+  for group in ${groups[@]+"${groups[@]}"}; do wait "${group}" 2>/dev/null; done
+  rm -rf "${BUILD}/copy.$$".*
+  return 0
+}
+
+# Called by a job once the code of its world ($1) is written; nothing here.
+# The cases hold a job there to kill it after its code.
+_model_job_done() { return 0; }
+
+# model_run_worlds with several worlds at once (_model_jobs says how many),
+# each a job of its own on its own copy, for worlds TLC walks with one
+# worker. What each world prints comes out whole, in the order of the
+# worlds, once the ones before it are done. INT or TERM stops every job
+# and its TLC, takes the copies away and exits 130.
+model_run_worlds_jobs() {
+  local worlds=("$@") total=$# started=0 printed=0 running i run base code
+  MODEL_FAILED=()
+  MODEL_PIDS=()
+  MODEL_STATUS=()
+  MODEL_CODES=()
+  MODEL_GROUPS=" "
+  # One job at a time too goes this way: INT and TERM stop it and its TLC.
+  _model_jobs "${total}"
+  trap '_model_stop_jobs; exit 130' INT TERM
+  _model_clean_copies
+  # Anything under this pid is a dead run's that had it before.
+  rm -rf "${BUILD}/copy.$$".*
+  # A folder of this run's own: a file a run that died left under the same
+  # pid, reused since, is never taken for one of this run's. Without it no
+  # world runs: a run that cannot stop its TLC starts none.
+  if ! mkdir -p "${BUILD}" || ! run="$(mktemp -d "${BUILD}/copy.$$.XXXXXX" 2>/dev/null)"; then
+    # The trap stays: a TERM that cut mktemp short is still to come in, and
+    # it, not this, says how the run ended.
+    echo "cannot make a folder for the run in ${BUILD}" >&2
+    MODEL_FAILED=("$@")
+    return 1
+  fi
+  base="${run}/world"
+  while ((printed < total)); do
+    running=0
+    for ((i = printed; i < started; i++)); do
+      [[ -n "${MODEL_PIDS[i]}" ]] || continue
+      if [[ -s "${base}.${i}.code" ]]; then
+        # Done: reaped now, and its pid off the list, not when it is printed;
+        # its code kept, whatever becomes of the file.
+        MODEL_CODES[i]="$(cat "${base}.${i}.code" 2>/dev/null)"
+        wait "${MODEL_PIDS[i]}" 2>/dev/null
+        MODEL_STATUS[i]=$?
+        # Whatever it left running goes with it.
+        _model_end_groups "${MODEL_PIDS[i]}"
+        MODEL_PIDS[i]=""
+      else
+        # A job dead without its code holds a place until its print, but
+        # its group, once empty, is not the run's to signal any longer.
+        kill -0 "${MODEL_PIDS[i]}" 2>/dev/null || _model_live_groups "${MODEL_PIDS[i]}"
+        running=$((running + 1))
+      fi
+    done
+    if ((started < total && running < MODEL_JOBS_NOW)); then
+      # Job control for the fork alone: the job leads a process group of its
+      # own, which _model_stop_jobs signals whole.
+      set -m
+      (
+        # A job's own: what INT or TERM does is the run's, not the job's.
+        trap - INT TERM
+        # The job leads its group; what it starts stays in it. Job control
+        # left on here would have bash move each child about, and say so
+        # when the system refuses (seen once under load: "child setpgid …
+        # Operation not permitted").
+        set +m
+        MODEL_PASS_TO="${base}.${started}.pass"
+        _model_world "${base}.${started}" "${worlds[started]}" \
+          >"${base}.${started}.log" 2>"${base}.${started}.err"
+        echo $? >"${base}.${started}.code"
+        _model_job_done "${worlds[started]}"
+      ) &
+      MODEL_PIDS[started]=$!
+      MODEL_GROUPS+="$! "
+      set +m
+      started=$((started + 1))
+      continue
+    fi
+    code="${MODEL_CODES[printed]:-}"
+    [[ -n "${code}" ]] || code="$(cat "${base}.${printed}.code" 2>/dev/null)"
+    # Reaped, and no code: its files are gone from under the run.
+    [[ -z "${code}" && -z "${MODEL_PIDS[printed]}" ]] && code=died
+    if [[ -z "${code}" && -n "${MODEL_PIDS[printed]}" ]] && ! kill -0 "${MODEL_PIDS[printed]}" 2>/dev/null; then
+      wait "${MODEL_PIDS[printed]}" 2>/dev/null
+      # Gone without saying how: killed from outside, or its files could
+      # not be written whole.
+      code="$(cat "${base}.${printed}.code" 2>/dev/null)"
+      [[ -n "${code}" ]] || code=died
+    fi
+    if [[ -n "${code}" ]]; then
+      if [[ -n "${MODEL_PIDS[printed]}" ]]; then
+        wait "${MODEL_PIDS[printed]}" 2>/dev/null
+        MODEL_STATUS[printed]=$?
+        # A job killed from outside leaves its TLC behind: it goes too, and
+        # the run waits for it.
+        _model_end_groups "${MODEL_PIDS[printed]}"
+      fi
+      # A job ends with its code written: killed after it, it said nothing
+      # it can be held to.
+      [[ "${MODEL_STATUS[printed]:-0}" == 0 ]] || code=died
+      cat "${base}.${printed}.log" 2>/dev/null
+      cat "${base}.${printed}.err" >&2 2>/dev/null
+      [[ "${code}" == died ]] && echo "${worlds[printed]}: its run died"
+      if [[ "${code}" == 0 ]]; then
+        [[ -s "${base}.${printed}.pass" ]] &&
+          _model_record "${worlds[printed]}" "$(cat "${base}.${printed}.pass")"
+      else
+        MODEL_FAILED+=("${worlds[printed]}")
+      fi
+      rm -rf "${base}.${printed}" "${base}.${printed}".*
+      MODEL_PIDS[printed]=""
+      printed=$((printed + 1))
+      continue
+    fi
+    sleep 0.2
+  done
+  rm -rf "${run}"
+  trap - INT TERM
+  ((${#MODEL_FAILED[@]} == 0))
+}

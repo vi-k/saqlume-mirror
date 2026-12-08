@@ -1,0 +1,22 @@
+[
+  {
+    "wire": 0,
+    "lid_closed": false,
+    "screen_on": false
+  },
+  {
+    "wire": 1,
+    "lid_closed": false,
+    "screen_on": true
+  },
+  {
+    "wire": 2,
+    "lid_closed": true,
+    "screen_on": false
+  },
+  {
+    "wire": 3,
+    "lid_closed": true,
+    "screen_on": true
+  }
+]

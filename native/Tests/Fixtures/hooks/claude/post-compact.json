@@ -1,0 +1,10 @@
+{
+  "session_id": "claude-post-compact",
+  "transcript_path": "/private/tmp/SYNTHETIC_TRANSCRIPT_CANARY.jsonl",
+  "cwd": "/Users/example/work/saqlume",
+  "permission_mode": "default",
+  "hook_event_name": "PostCompact",
+  "trigger": "manual",
+  "compact_summary": "SYNTHETIC_ASSISTANT_CANARY",
+  "synthetic_test_canaries": ["SYNTHETIC_TRANSCRIPT_CANARY", "SYNTHETIC_ASSISTANT_CANARY"]
+}

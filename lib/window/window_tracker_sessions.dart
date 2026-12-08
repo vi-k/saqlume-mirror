@@ -1,0 +1,594 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+
+import '../app/app_controller.dart';
+import '../console/console_conductor.dart';
+import '../console/console_session.dart';
+import '../console/job_removal.dart';
+import '../console/shell_terminal.dart';
+import '../core/model/agent_session.dart';
+import '../core/native/native_control.dart';
+import '../launch/new_session_rules.dart' show absoluteFolder;
+import '../panel/blocks/agents_block.dart' show panelLabel;
+import '../panel/panel_host.dart';
+import '../tracker/tracker_book.dart';
+import '../tracker/tracker_holding.dart';
+import '../tracker/tracker_model.dart';
+import '../tracker/tracker_pill.dart' show trackerReleaseTitled;
+import '../tracker/tracker_sessions.dart';
+import '../tracker/tracker_stage_actions.dart' show trackerStageName;
+import 'centre.dart';
+
+/// The window's sessions as the tracker sees them: a holder (`claude <id>`,
+/// `codex <thread>`) is live while the snapshot names it among the sessions
+/// the helper calls live (`Snapshot.liveSessions`), the rule its desk
+/// refuses by; from a helper that names none, while the helper shows its
+/// row, a row of a process and not an unloaded conversation. Its console is
+/// the window's console of the row's job, or the terminal codex runs in,
+/// or the one Claude Code runs in, which ▶ shows and nothing types into;
+/// one live with no row has none. ▶ starts a new
+/// session as «+» over the agents does ([PanelHost.newSession]); [openRow]
+/// is a press on a session's row, which a press on the holder's name does.
+/// Words the helper was told were typed and were not sound the alert and go
+/// to the app's log ([NativeControl.consoleNote]). See «Доставка» of
+/// `docs/records/2026-11-21-tracker-sessions-design.md`.
+TrackerSessions windowTrackerSessions(
+  AppController controller,
+  ConsoleConductor consoles,
+  PanelHost host,
+  NativeControl native, {
+  void Function(String rowId) openRow = _noRow,
+}) {
+  List<AgentSession> rows() => controller.snapshot?.agentRows ?? const [];
+  void alert(String line) {
+    unawaited(SystemSound.play(SystemSoundType.alert));
+    unawaited(native.consoleNote(line));
+  }
+
+  return TrackerSessions(
+    console: (holder) => _input(holder, rows(), consoles, host, alert),
+    live: (holder) => switch (controller.snapshot?.liveSessions) {
+      final live? => live.contains(_liveKey(holder)),
+      null => _rowOf(holder, rows()) != null,
+    },
+    name: (holder) => switch (_rowOf(holder, rows())) {
+      final row? => panelLabel(row),
+      null => null,
+    },
+    // Among the rows the panel stands, which its sections are told by: a
+    // thread a window shows has its window's row there and not the
+    // server's, and an unloaded conversation keeps its row in its section.
+    rowId: (holder) {
+      final rows = trackerHolderRows(holder, controller.agentRows);
+      return (rows.where((row) => row.unloaded == null).firstOrNull ??
+              rows.firstOrNull)
+          ?.id;
+    },
+    open: openRow,
+    start: host.newSession,
+    missed: alert,
+  );
+}
+
+void _noRow(String rowId) {}
+
+/// [holder] as `Snapshot.liveSessions` names it: the vendor, one space and
+/// the id, in lower case, as the helper reads a holder
+/// (`LiveHelperDaemon.trackerHolder`).
+String _liveKey(String holder) {
+  final space = holder.indexOf(' ');
+  if (space <= 0) return holder.toLowerCase();
+  final vendor = holder.substring(0, space);
+  return '$vendor ${holder.substring(space + 1).trim()}'.toLowerCase();
+}
+
+/// The row of [holder] among [rows]: Claude Code's by its conversation,
+/// codex's by its thread, an unloaded conversation none.
+AgentSession? _rowOf(String holder, List<AgentSession> rows) =>
+    trackerHolderRows(
+      holder,
+      rows,
+    ).where((row) => row.unloaded == null).firstOrNull;
+
+/// Every row of [holder] among [rows], unloaded conversations too: an
+/// unloaded conversation of Claude Code's by the conversation its job goes
+/// on with ([UnloadedSession.conversationId]).
+Iterable<AgentSession> trackerHolderRows(
+  String holder,
+  List<AgentSession> rows,
+) {
+  final named = trackerHolderOf(holder);
+  if (named == null) return const [];
+  final id = named.id.toLowerCase();
+  bool same(String? other) => other != null && other.toLowerCase() == id;
+  return rows.where(
+    (row) => switch (named.vendor) {
+      'claude' =>
+        row.vendor == AgentVendor.claude &&
+            same(row.conversationId ?? row.unloaded?.conversationId),
+      'codex' =>
+        row.vendor == AgentVendor.codex &&
+            (same(row.threadId) || same(row.conversationId)),
+      _ => false,
+    },
+  );
+}
+
+TrackerSessionInput? _input(
+  String holder,
+  List<AgentSession> rows,
+  ConsoleConductor consoles,
+  PanelHost host,
+  void Function(String line) alert,
+) {
+  final row = _rowOf(holder, rows);
+  if (row == null) return null;
+  if (row.vendor == AgentVendor.claude) {
+    final job = row.jobId;
+    if (job != null) return _ClaudeInput(row, job, consoles, host, alert);
+    // Claude Code the owner ran in a terminal of the window: ▶ shows it
+    // there. The owner's word of 2026-12-04, «бери малую: ▶ открывает
+    // терминал».
+    final tty = row.tty;
+    if (tty == null) return null;
+    for (final terminal in consoles.shellTerminals) {
+      if (terminal.shell.tty == tty) {
+        return _ClaudeTerminal(row, terminal, host);
+      }
+    }
+    return null;
+  }
+  final thread = trackerHolderOf(holder)!.id;
+  for (final terminal in consoles.shellTerminals) {
+    final shows =
+        codexRowOn(terminal, rows)?.id == row.id ||
+        codexThreadOn(terminal, rows)?.toLowerCase() == thread.toLowerCase();
+    if (shows) return _CodexInput(row, terminal, host);
+  }
+  // A conversation of codex's server, in no terminal of the window: ▶
+  // resumes it there, and nothing is typed into it meanwhile.
+  if (row.isThreadRow) {
+    return _ResumedThread(row, row.threadId!, host);
+  }
+  return null;
+}
+
+/// The console of a job of Claude Code: ready while it is up on the job's
+/// viewer with nothing waiting to be typed.
+final class _ClaudeInput implements TrackerSessionInput {
+  _ClaudeInput(this._row, this._job, this._consoles, this._host, this._alert);
+
+  final AgentSession _row;
+  final String _job;
+  final ConsoleConductor _consoles;
+  final PanelHost _host;
+
+  /// Sounds the alert and writes the line to the app's log.
+  final void Function(String line) _alert;
+
+  @override
+  bool get askingOwner => _row.state == AgentSessionState.waitingPermission;
+
+  @override
+  bool get ready => switch (_consoles.consoleShowing(_job)) {
+    final console? =>
+      console.state is ConsoleLive &&
+          console.promptStands &&
+          !console.typingWaits &&
+          !console.hasDraft,
+    null => false,
+  };
+
+  @override
+  bool get drafting => _consoles.consoleShowing(_job)?.hasDraft ?? false;
+
+  @override
+  void open() => _host.openConsole(_job);
+
+  /// Given `alone`: the owner typing into the prompt while it waits drops
+  /// it, not glued to the owner's draft (task 180).
+  @override
+  bool send(
+    String text, {
+    void Function()? onDropped,
+    void Function()? onSent,
+  }) {
+    final console = _consoles.consoleShowing(_job);
+    if (console == null) return false;
+    _waiting = true;
+    console.type(
+      text,
+      send: true,
+      alone: true,
+      onDropped: () {
+        _waiting = false;
+        onDropped?.call();
+      },
+      onSent: () {
+        _waiting = false;
+        onSent?.call();
+      },
+    );
+    return true;
+  }
+
+  /// Whether the text [send] gave the console has not gone with Enter yet,
+  /// nor been dropped.
+  var _waiting = false;
+
+  @override
+  bool get typing => _waiting;
+
+  /// A text put in would take the place of one still waiting.
+  @override
+  bool put(String text) => false;
+
+  @override
+  bool get canEnd => true;
+
+  @override
+  bool get atWork =>
+      _rowAtWork(_row) ||
+      (_consoles.consoleShowing(_job)?.typingWaits ?? false);
+
+  /// `claude stop`, as the red stop square of its row runs it.
+  @override
+  void end() => unawaited(_host.unloadJob(_job));
+
+  @override
+  DateTime? get readyToEndAt => _row.summary?.readyToEndAt;
+
+  @override
+  DateTime? get heardAt => _row.lastHookEventAt;
+
+  /// `claude rm`, as «Удалить» on its row runs it; a job Claude Code keeps
+  /// is unloaded, and what it said goes to the log with the alert.
+  @override
+  void remove() => unawaited(_remove());
+
+  Future<void> _remove() async {
+    final removal = await _host.removeJob(_job);
+    if (removal is JobRemoved) return;
+    await _host.unloadJob(_job);
+    final why = switch (removal) {
+      JobNotRemoved(:final said) => said,
+      JobRemovalFailed(:final trouble) => trouble.name,
+      JobRemoved() => '',
+    };
+    _alert(
+      'tracker: Claude Code kept job $_job of a lead that wrapped up, '
+      'and it was unloaded instead: $why',
+    );
+  }
+}
+
+/// A row whose session an end would cut short: anything but a turn over
+/// with nothing under it.
+bool _rowAtWork(AgentSession row) => !const {
+  AgentSessionState.waitingInput,
+  AgentSessionState.idleInferred,
+  AgentSessionState.ended,
+}.contains(row.state);
+
+/// Codex in a terminal of the window: ready while its composer is on the
+/// screen and holds nothing the owner typed.
+final class _CodexInput implements TrackerSessionInput {
+  _CodexInput(this._row, this._terminal, this._host);
+
+  final AgentSession _row;
+  final ShellTerminal _terminal;
+  final PanelHost _host;
+
+  @override
+  bool get askingOwner => _row.state == AgentSessionState.waitingPermission;
+
+  @override
+  bool get ready {
+    final screen = _terminal.shell.terminal;
+    return _terminal.shell.commandSince != null &&
+        showsCodexComposer(screen) &&
+        !showsCodexDraft(screen);
+  }
+
+  @override
+  bool get drafting {
+    final screen = _terminal.shell.terminal;
+    return showsCodexComposer(screen) && showsCodexDraft(screen);
+  }
+
+  @override
+  void open() => _host.showTerminal(_terminal.id);
+
+  /// Pasted at once or not at all: nothing taken is given up on later.
+  @override
+  bool send(
+    String text, {
+    void Function()? onDropped,
+    void Function()? onSent,
+  }) => _terminal.sendTask(text);
+
+  @override
+  bool get typing => false;
+
+  /// Like [ready], put only while codex runs: a composer left on the screen
+  /// of an ended codex would put the words into the shell's line.
+  @override
+  bool put(String text) {
+    final screen = _terminal.shell.terminal;
+    if (_terminal.shell.commandSince == null ||
+        !showsCodexComposer(screen) ||
+        showsCodexDraft(screen)) {
+      return false;
+    }
+    return _terminal.putTask(text);
+  }
+
+  /// Only a terminal the window opened for codex: closing one the owner
+  /// opened would take their shell with it.
+  @override
+  bool get canEnd => _terminal.forCodex;
+
+  @override
+  bool get atWork => _rowAtWork(_row);
+
+  /// Its terminal closed, as «×» on its row closes it. A conversation of
+  /// codex's server stays there, and codex unloads it itself.
+  @override
+  void end() => _host.closeTerminal(_terminal.id);
+
+  @override
+  DateTime? get readyToEndAt => _row.summary?.readyToEndAt;
+
+  @override
+  DateTime? get heardAt => _row.lastHookEventAt;
+
+  /// As [end]: the thread stays in codex's own history.
+  @override
+  void remove() => end();
+}
+
+/// Claude Code in a terminal of the window, with no job of its daemon:
+/// opened by ▶, typed into never, for the window does not read Claude
+/// Code's prompt off a terminal's screen as it reads codex's.
+final class _ClaudeTerminal implements TrackerSessionInput {
+  _ClaudeTerminal(this._row, this._terminal, this._host);
+
+  final AgentSession _row;
+  final ShellTerminal _terminal;
+  final PanelHost _host;
+
+  @override
+  bool get askingOwner => _row.state == AgentSessionState.waitingPermission;
+
+  @override
+  bool get ready => false;
+
+  @override
+  bool get drafting => false;
+
+  @override
+  void open() => _host.showTerminal(_terminal.id);
+
+  @override
+  bool send(
+    String text, {
+    void Function()? onDropped,
+    void Function()? onSent,
+  }) => false;
+
+  @override
+  bool get typing => false;
+
+  @override
+  bool put(String text) => false;
+
+  /// Closing the terminal would take the owner's shell with it.
+  @override
+  bool get canEnd => false;
+
+  @override
+  bool get atWork => _rowAtWork(_row);
+
+  @override
+  void end() {}
+
+  @override
+  DateTime? get readyToEndAt => _row.summary?.readyToEndAt;
+
+  @override
+  DateTime? get heardAt => _row.lastHookEventAt;
+
+  @override
+  void remove() {}
+}
+
+/// A conversation of codex's server the window can resume: opened by ▶,
+/// typed into never.
+final class _ResumedThread implements TrackerSessionInput {
+  _ResumedThread(this._row, this._thread, this._host);
+
+  final AgentSession _row;
+  final String _thread;
+  final PanelHost _host;
+
+  @override
+  bool get askingOwner => _row.state == AgentSessionState.waitingPermission;
+
+  @override
+  bool get ready => false;
+
+  @override
+  bool get drafting => false;
+
+  @override
+  void open() => _host.resumeThread(_row.cwd ?? '~', _thread);
+
+  @override
+  bool send(
+    String text, {
+    void Function()? onDropped,
+    void Function()? onSent,
+  }) => false;
+
+  @override
+  bool get typing => false;
+
+  @override
+  bool put(String text) => false;
+
+  /// Codex's server unloads it itself, half an hour after its last window.
+  @override
+  bool get canEnd => false;
+
+  @override
+  bool get atWork => _rowAtWork(_row);
+
+  @override
+  void end() {}
+
+  @override
+  DateTime? get readyToEndAt => _row.summary?.readyToEndAt;
+
+  @override
+  DateTime? get heardAt => _row.lastHookEventAt;
+
+  @override
+  void remove() {}
+}
+
+/// What [row] holds among [lists]: each item whose holder names it as
+/// [trackerHolderRows] would find it, leads first (epics, then releases),
+/// then tasks, each by number, and project by project in [lists]' order.
+/// A folder two items carry is left out: the helper writes to neither.
+List<TrackerHeldItem> trackerHeldBy(
+  AgentSession row,
+  Iterable<TrackerList> lists,
+) {
+  final held = <TrackerHeldItem>[];
+  for (final list in lists) {
+    final mine =
+        [
+          for (final item in list.items)
+            if (item.session case final holder?
+                when !item.duplicate &&
+                    trackerHolderRows(holder, [row]).isNotEmpty)
+              (
+                project: list.project,
+                kind: item.isRelease
+                    ? TrackerHeldKind.release
+                    : item.isEpic
+                    ? TrackerHeldKind.epic
+                    : TrackerHeldKind.task,
+                number: item.number,
+                // A release with no name of its own goes by its number, as
+                // the tracker names it (`trackerReleaseName`).
+                title: item.isRelease && !trackerReleaseTitled(item)
+                    ? null
+                    : item.title,
+                stage: trackerStageName(item, list.workflow),
+              ),
+        ]..sort(
+          (a, b) => a.kind == b.kind
+              ? a.number.compareTo(b.number)
+              : _leadsFirst(a.kind).compareTo(_leadsFirst(b.kind)),
+        );
+    held.addAll(mine);
+  }
+  return held;
+}
+
+int _leadsFirst(TrackerHeldKind kind) => switch (kind) {
+  TrackerHeldKind.epic => 0,
+  TrackerHeldKind.release => 1,
+  TrackerHeldKind.task => 2,
+};
+
+/// The holders [row]'s session may go by in a tracker's `session` header:
+/// Claude Code's by its conversation, codex's by its thread and its
+/// conversation, as [trackerHolderRows] finds them.
+Set<String> trackerHoldersOf(AgentSession row) => switch (row.vendor) {
+  AgentVendor.claude => {
+    if (row.conversationId ?? row.unloaded?.conversationId case final id?)
+      'claude $id',
+  },
+  AgentVendor.codex => {
+    if (row.threadId case final id?) 'codex $id',
+    if (row.conversationId case final id?) 'codex $id',
+  },
+  AgentVendor.agy => const {},
+};
+
+/// The window's trackers as the panel's questions ask them: what a row holds
+/// in the lists [book] has read, the tracker of the row's folder read when
+/// the book does not watch it yet, and a removed session's items let go.
+final class BookTrackerHolding implements TrackerHolding {
+  BookTrackerHolding(this.book, {String? home})
+    : _home = home ?? Platform.environment['HOME'] ?? '';
+
+  final TrackerBook book;
+
+  /// The owner's home, which the helper writes `~` in a row's folder.
+  final String _home;
+
+  /// The project [row] works in, from the root, when it keeps a tracker:
+  /// its main checkout's, the helper's `~` read as the home.
+  String? _projectOf(AgentSession row) {
+    final folder = absoluteFolder(row.project ?? row.cwd, home: _home);
+    if (folder == null || !book.canKeep(folder) || !book.hasFolder(folder)) {
+      return null;
+    }
+    return folder;
+  }
+
+  @override
+  List<TrackerHeldItem> heldBy(AgentSession row) {
+    // Read once: another part of the window may be reading it already,
+    // and a second read would only come to the same list.
+    if (_projectOf(row) case final project? when !book.watches(project)) {
+      unawaited(book.watch(project).catchError((Object _) {}));
+    }
+    return trackerHeldBy(row, book.lists);
+  }
+
+  @override
+  Future<void> release(List<AgentSession> rows) async {
+    final asks = <(String, String)>{};
+    for (final row in rows) {
+      final projects = <String>{
+        if (_projectOf(row) case final project?)
+          book.list(project)?.project ?? project,
+      };
+      // The helper finds a holder as the window does, spaces and case
+      // aside (`TrackerDesk.holderKey`): the row's own ids name it.
+      for (final item in trackerHeldBy(row, book.lists)) {
+        projects.add(item.project);
+      }
+      for (final project in projects) {
+        for (final holder in trackerHoldersOf(row)) {
+          asks.add((project, holder));
+        }
+      }
+    }
+    // Said once every change went: a change of the project that went
+    // through after a refused one would take its word away.
+    final refused = <(String, Object)>[];
+    for (final (project, holder) in asks) {
+      try {
+        await book.change(project, TrackerReleaseHolder(holder: holder));
+      } on Object catch (error) {
+        refused.add((project, error));
+      }
+    }
+    for (final (project, error) in refused) {
+      book.noteRefusal(project, error);
+    }
+  }
+
+  @override
+  void addListener(VoidCallback listener) => book.addListener(listener);
+
+  @override
+  void removeListener(VoidCallback listener) => book.removeListener(listener);
+}

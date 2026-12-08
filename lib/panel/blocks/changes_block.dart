@@ -1,0 +1,246 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/model/agent_session.dart';
+import '../../l10n/app_localizations.dart';
+import '../../project/git_watch.dart';
+import '../../project/worktree_facts.dart';
+import '../../project/worktree_list.dart';
+import '../../todo/todo_book.dart';
+import '../compact_block.dart';
+import '../hover_card.dart';
+import '../lazy_tail.dart';
+import 'git_block.dart' show gitFolderOf;
+
+/// How many changed paths are drawn at a time: the first ones at once, the
+/// next ones as the list nears its end ([LazyTail]).
+const changesPage = 50;
+
+/// The changed paths of the checkout the session of the console in the
+/// centre is in, every one of them: conflicts first, then the rest in git's
+/// order. A press opens one in the code editor.
+///
+/// A block of its own rather than a part of the Git block: the owner's word
+/// of 2026-11-09, «в панели Git вынеси изменения отдельным блоком. выводи
+/// их без ограничений, но с ленивой подгрузкой». The checkout is the Git
+/// block's ([gitFolderOf]), and so is the watch when the window hands one
+/// over ([shared]).
+class ChangesBlock extends StatefulWidget {
+  const ChangesBlock({
+    super.key,
+    required this.book,
+    required this.sessions,
+    required this.home,
+    this.onHover,
+    this.cardFor,
+    this.onCardChanged,
+    this.onOpenInEditor,
+    this.watch,
+    this.shared,
+  });
+
+  /// Whose console is in the centre, and its folder and job.
+  final TodoBook book;
+
+  /// The helper's rows: the one of the console's job says where its session
+  /// works now.
+  final List<AgentSession> sessions;
+
+  /// The owner's home, what a session's folder given as `~/…` stands for.
+  final String home;
+
+  /// The panel's card beside a row, as the Git block's.
+  final void Function(
+    String? id,
+    Rect row,
+    WidgetBuilder? card,
+    RowCardActions? actions,
+  )?
+  onHover;
+
+  /// The id of the row whose card is open: that row stays lit.
+  final String? cardFor;
+
+  /// Git answered while a card of this block is open: draw it again.
+  final VoidCallback? onCardChanged;
+
+  /// A changed file in the code editor; null while the Mac has none.
+  final void Function(String path)? onOpenInEditor;
+
+  /// Makes the block's watch; the window's own by default, a double in the
+  /// tests.
+  final GitWatch Function()? watch;
+
+  /// A watch the window owns and keeps, as [GitBlock.shared].
+  final GitWatch? shared;
+
+  @override
+  State<ChangesBlock> createState() => _ChangesBlockState();
+}
+
+class _ChangesBlockState extends State<ChangesBlock> {
+  late final GitWatch _watch = widget.shared ?? (widget.watch ?? GitWatch.new)()
+    ..addListener(_answered);
+
+  /// How many of the paths are drawn: [changesPage] more each time the list
+  /// nears its end.
+  int _shown = changesPage;
+
+  void _answered() {
+    if (widget.cardFor?.startsWith('changes:') == true) {
+      widget.onCardChanged?.call();
+    }
+  }
+
+  @override
+  void dispose() {
+    _watch.removeListener(_answered);
+    if (widget.shared == null) _watch.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([widget.book, _watch]),
+    builder: (context, _) {
+      // Told while building, as the Git block is: see [GitWatch.follow].
+      _watch.follow(gitFolderOf(widget.book, widget.sessions, widget.home));
+      return _block(context);
+    },
+  );
+
+  Widget _block(BuildContext context) {
+    final words = AppLocalizations.of(context)!;
+    CompactBlock says(String empty) =>
+        CompactBlock(title: words.blockChanges, empty: empty, rows: const []);
+    final folder = _watch.folder;
+    if (folder == null) return says(words.todoBlockNoConsole);
+    final checkout = _watch.checkout;
+    if (checkout == null) {
+      return says(words.worktreesNotGit(_name(folder)));
+    }
+    if (!_watch.gitFound) return says(words.worktreeCardNoGit);
+    final status = _watch.facts.status;
+    if (status == null) return says(words.worktreeCardAsking);
+    if (status.isEmpty) return says(words.gitBlockClean);
+    final theme = Theme.of(context);
+    final quiet = quietIn(theme, theme.textTheme.bodySmall, null);
+    final flagged = loudIn(
+      theme,
+      theme.textTheme.bodySmall,
+      null,
+    )?.copyWith(color: flaggedColour(theme));
+    // Conflicts first: they stop the work. The rest in git's order.
+    final ordered = [
+      ...status.where((entry) => entry.conflicted),
+      ...status.where((entry) => !entry.conflicted),
+    ];
+    return CompactBlock(
+      title: words.blockChanges,
+      empty: '',
+      titleAction: Text(
+        '${status.length}',
+        key: const ValueKey('changes-count'),
+        style: quieted(theme, theme.textTheme.labelSmall),
+      ),
+      rows: [
+        for (final entry in ordered.take(_shown))
+          _pathRow(checkout, entry, quiet, flagged),
+      ],
+      // In the rows' window, which is what scrolls them.
+      tail: ordered.length <= _shown
+          ? null
+          : LazyTail(
+              length: _shown,
+              onNear: () => setState(() => _shown += changesPage),
+            ),
+    );
+  }
+
+  CompactRow _pathRow(
+    Worktree checkout,
+    StatusEntry entry,
+    TextStyle? quiet,
+    TextStyle? flagged,
+  ) {
+    final path = entry.path;
+    final name = path.endsWith('/') ? path.substring(0, path.length - 1) : path;
+    final cut = name.lastIndexOf('/');
+    final open = widget.onOpenInEditor;
+    final id = 'changes:path:$path';
+    final hover = widget.onHover;
+    return CompactRow(
+      key: ValueKey('changes-path-$path'),
+      label: path,
+      loudPart: TextRange(start: cut + 1, end: path.length),
+      mark: Text(entry.sign, style: entry.conflicted ? flagged : quiet),
+      dimmed: entry.gone,
+      lit: widget.cardFor == id,
+      onTap: open == null || entry.gone
+          ? null
+          : () => open('${checkout.path}/$name'),
+      onHover: hover == null
+          ? null
+          : (inside, row) => hover(
+              inside ? id : null,
+              row,
+              inside ? (context) => _PathCard(entry: entry) : null,
+              null,
+            ),
+    );
+  }
+}
+
+/// The last part of [path]: the name a checkout goes by.
+String _name(String path) {
+  final parts = path.split('/').where((part) => part.isNotEmpty);
+  return parts.isEmpty ? path : parts.last;
+}
+
+/// What git did to a path, by one of its letters.
+String? _changeWord(AppLocalizations words, String letter) => switch (letter) {
+  'M' => words.gitChangeModified,
+  'A' => words.gitChangeAdded,
+  'D' => words.gitChangeDeleted,
+  'R' => words.gitChangeRenamed,
+  'C' => words.gitChangeCopied,
+  'T' => words.gitChangeTypeChanged,
+  _ => null,
+};
+
+/// One changed path: whole, what git did to it in the index and in the
+/// folder, and where a rename came from.
+class _PathCard extends StatelessWidget {
+  const _PathCard({required this.entry});
+
+  final StatusEntry entry;
+
+  @override
+  Widget build(BuildContext context) {
+    final words = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final plain = theme.textTheme.bodySmall;
+    final quiet = plain?.copyWith(color: cardQuietColour(theme));
+    final index = _changeWord(words, entry.index);
+    final folder = _changeWord(words, entry.folder);
+    return HoverCardSurface(
+      children: [
+        Text(entry.path, style: theme.textTheme.titleSmall),
+        const SizedBox(height: 6),
+        if (entry.conflicted)
+          Text(
+            words.gitCardConflicted,
+            style: plain?.copyWith(color: cardLabelColour(theme)),
+          )
+        else if (entry.untracked)
+          Text(words.gitCardUntracked, style: plain)
+        else ...[
+          if (index != null) Text(words.gitCardIndex(index), style: plain),
+          if (folder != null) Text(words.gitCardFolder(folder), style: plain),
+        ],
+        if (entry.from case final from?)
+          Text(words.gitCardFrom(from), style: quiet),
+        if (entry.gone) Text(words.gitCardGone, style: quiet),
+      ],
+    );
+  }
+}

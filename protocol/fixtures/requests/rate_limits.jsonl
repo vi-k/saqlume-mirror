@@ -1,0 +1,2 @@
+{"protocol_version":1,"request_id":"req-rate-limits","type":"rate_limits","payload":{"vendor":"claude","session_id":"session-1","five_hour":{"used_percentage":32.5,"resets_at":1764770400},"seven_day":{"used_percentage":7,"resets_at":1765200000},"context":{"used_percentage":31,"total_input_tokens":61234,"context_window_size":200000},"timestamp":"2026-12-03T13:00:00Z"}}
+{"protocol_version":1,"request_id":"req-rate-limits-cleared","type":"rate_limits","payload":{"vendor":"claude","session_id":"session-1","context":null,"timestamp":"2026-12-03T13:00:05Z"}}

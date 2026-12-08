@@ -1,0 +1,5 @@
+# The return from the archive takes the task out of a closed release too: the design keeps the number.
+in: Reopen
+property: ReopenLeavesAnOpenRelease
+-     /\ release' = IF InOpen(t)
++     /\ release' = IF release[t] # None

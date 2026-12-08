@@ -1,0 +1,379 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../app/dashboard_section.dart';
+import '../console/drawer_colour.dart';
+import '../console/session_heading.dart';
+import '../core/model/settings.dart';
+import '../core/model/sign_style.dart';
+import '../markdown/md_doc.dart';
+import '../panel/block_arrangement.dart';
+import '../tracker/tracker_filter.dart' show TrackerShelf;
+import '../tracker/tracker_model.dart' show TrackerTaskType;
+import 'panel_tab.dart';
+import 'window_layout.dart';
+
+/// Where the layout is kept between launches: the app's defaults through the
+/// host in the app, a list in a case.
+abstract interface class WindowMemory {
+  Future<String?> read();
+  Future<void> write(String layout);
+}
+
+/// Holds the window's layout, tells the window when it changes, and writes it
+/// down.
+///
+/// Every change is written whole: one key, one string, and the last write is
+/// the layout. A write the memory refuses costs the next launch that change and
+/// nothing now — the press already moved the block.
+final class WindowController extends ChangeNotifier {
+  WindowController({required this._memory, WindowLayout? layout})
+    : _layout = layout ?? WindowLayout.initial;
+
+  /// Read once, before the first frame, so the window comes up the way it was
+  /// left. A memory that fails, or holds nothing this build can read, gives
+  /// the first layout.
+  static Future<WindowController> load(WindowMemory memory) async {
+    final stored = await memory.read().catchError((Object _) => null);
+    return WindowController(
+      memory: memory,
+      layout: WindowLayout.decode(stored),
+    );
+  }
+
+  final WindowMemory _memory;
+  WindowLayout _layout;
+
+  WindowLayout get layout => _layout;
+
+  /// The panel's old arrangement, taken over by the first snapshot after the
+  /// owner first opens the window, and never again: once the layout is
+  /// arranged — by this or by the owner — the helper's field is not read.
+  void seedFrom(Settings settings) {
+    if (_layout.arranged) return;
+    _change(_layout.seeded(settings.compactBlocks));
+  }
+
+  /// A block carried by the mouse and put down on the left, or sent last
+  /// there from the ⋯: see [WindowLayout.carriedToLeft]. The left stands
+  /// always, so nothing has to be opened for it.
+  void carryBlockToLeft(
+    CompactBlockKind kind, {
+    CompactBlockKind? beside,
+    bool before = false,
+  }) => _change(_layout.carriedToLeft(kind, beside: beside, before: before));
+
+  /// A block put down in [tab]: over or under [beside] by the mouse within
+  /// the tab, or last in it from the ⋯ or the tab's button. See
+  /// [WindowLayout.carriedToTab]; nothing is written where it stands already.
+  void carryBlockToTab(
+    CompactBlockKind kind,
+    PanelTab tab, {
+    CompactBlockKind? beside,
+    bool before = false,
+  }) =>
+      _change(_layout.carriedToTab(kind, tab, beside: beside, before: before));
+
+  /// A block sent last into [tab] from the ⋯ or let go on the tab's button,
+  /// and the tab opened, the panel unfolded, at the place the centre is; in
+  /// one write. A block sent into a tab not shown would vanish with no sign
+  /// of where it went, as one sent into a folded side once did.
+  void sendBlockToTab(CompactBlockKind kind, PanelTab tab) =>
+      _change(_layout.carriedToTab(kind, tab).shownTab(tab));
+
+  void setChartRows(List<CompactBlockChoice> rows) =>
+      _change(_layout.withChartRows(rows));
+
+  /// The History drawer over the agents' consoles opened, closed or sized.
+  void setHistoryDrawer(HistoryDrawerPlace drawer) =>
+      _change(_layout.withHistoryDrawer(drawer));
+
+  /// The History drawer over the console of the row [key] opened, closed or
+  /// sized; null for the centre with no row's console.
+  void setHistoryDrawerOf(String? key, HistoryDrawerPlace drawer) =>
+      _change(_layout.withHistoryDrawerOf(key, drawer));
+
+  /// «View → Animation».
+  void toggleSignMotion() => _change(_layout.withSignsMove(!_layout.signsMove));
+
+  void setSignStyle(SignStyle style) => _change(_layout.withSignStyle(style));
+
+  /// The heading over each session's words, as set in the settings.
+  void setSessionHeading(SessionHeading heading) =>
+      _change(_layout.withSessionHeading(heading));
+
+  /// The editor to open folders and files with, by the scheme it answers, or
+  /// nothing to be asked each time.
+  void setCodeEditor(String? id) => _change(_layout.withCodeEditor(id));
+
+  /// [font] as the family the consoles are drawn in, or nothing for the
+  /// default.
+  void setConsoleFont(String? font) => _change(_layout.withConsoleFont(font));
+
+  /// [weight], 100 to 900, as the consoles' text weight, or nothing for
+  /// regular.
+  void setConsoleWeight(int? weight) =>
+      _change(_layout.withConsoleWeight(weight));
+
+  /// [weight], 100 to 900, as the consoles' bold weight, or nothing for
+  /// three steps over their text weight.
+  void setConsoleBold(int? weight) => _change(_layout.withConsoleBold(weight));
+
+  /// [file] as [project]'s task file; null for «no todo for this project».
+  void setTodoFile(String project, String? file) =>
+      _change(_layout.withTodoFile(project, file));
+
+  /// «Done (N)» in the Tasks block, opened or folded.
+  void setTodoDoneOpen(bool open) => _change(_layout.withTodoDoneOpen(open));
+
+  /// Whether the In progress block keeps only those waiting for the owner
+  /// ([WindowLayout.trackerWaitingOnly]).
+  void setTrackerWaitingOnly(bool only) =>
+      _change(_layout.withTrackerWaitingOnly(only));
+
+  /// Whether [project]'s Releases block shows the closed releases too
+  /// ([WindowLayout.trackerAllReleases]).
+  void setTrackerAllReleases(String project, bool all) =>
+      _change(_layout.withTrackerAllReleases(project, all));
+
+  /// The folders [open] under the Explorer's [root], as paths from it.
+  void setExplorerOpen(String root, Set<String> open) =>
+      _change(_layout.withExplorerOpen(root, open));
+
+  /// [colour] for [kind]'s handle and line, or none for its default.
+  void setDrawerColour(DrawerKind kind, DrawerColour? colour) =>
+      _change(_layout.withDrawerColour(kind, colour));
+
+  /// [colour] for the block of [kind], or none for its grey.
+  void setBlockColour(CompactBlockKind kind, DrawerColour? colour) =>
+      _change(_layout.withBlockColour(kind, colour));
+
+  void setTodoFolded(String file, String words, {required bool folded}) =>
+      _change(_layout.withTodoFolded(file, words, folded: folded));
+
+  /// The epic [epic] folded or open in the block of the tracker kept by
+  /// [block] ([TrackerShelf.keyOf]).
+  void setTrackerFolded(String block, int epic, {required bool folded}) =>
+      _change(_layout.withTrackerFolded(block, epic, folded: folded));
+
+  /// The closed tasks of the epic [epic] of the block kept by [block]
+  /// ([TrackerShelf.keyOf]) shown under its row or folded
+  /// ([WindowLayout.trackerClosedShown], task 168).
+  void setTrackerClosedShown(String block, int epic, {required bool shown}) =>
+      _change(_layout.withTrackerClosedShown(block, epic, shown: shown));
+
+  /// The tasks of kind [type] in the block of the tracker kept by [block]
+  /// ([TrackerShelf.keyOf]) hidden or shown again
+  /// ([WindowLayout.trackerHiddenTypes]); null is the tasks with no kind.
+  void setTrackerTypeHidden(
+    String block,
+    TrackerTaskType? type, {
+    required bool hidden,
+  }) => _change(_layout.withTrackerTypeHidden(block, type, hidden: hidden));
+
+  /// The block of the tracker kept by [block] ([TrackerShelf.keyOf]) with
+  /// every kind shown ([WindowLayout.withTrackerFilterUsual]).
+  void setTrackerFilterUsual(String block) =>
+      _change(_layout.withTrackerFilterUsual(block));
+
+  /// The marks of the tasks of [file] taken to a session, all of them.
+  void setTodoSent(String file, TodoMarks sent) =>
+      _change(_layout.withTodoSent(file, sent));
+
+  /// The place the centre is at: the folder of its console's project,
+  /// [worldPlace] or [noProjectPlace]. The right panel draws the tab
+  /// remembered there. Nothing is written: the place is the window's to
+  /// say, and every memory is kept already.
+  void showPlace(String place) {
+    final next = _layout.atPlace(place);
+    if (identical(next, _layout)) return;
+    _layout = next;
+    notifyListeners();
+  }
+
+  /// A press on [tab]'s button where the centre is: see
+  /// [WindowLayout.toggledTab]. [world] is whether a world exists.
+  void toggleTab(PanelTab tab, {required bool world}) =>
+      _change(_layout.toggledTab(tab, world: world));
+
+  /// [tab] open where the centre is, the panel unfolded: see
+  /// [WindowLayout.shownTab].
+  void openTab(PanelTab tab) => _change(_layout.shownTab(tab));
+
+  /// The page in the centre, or the console of [job], the window's
+  /// [terminal] or the page of the tracker [item] over it.
+  void showCentre(
+    DashboardSection centre, {
+    String? job,
+    String? terminal,
+    String? item,
+  }) => _change(
+    _layout.showing(centre, job: job, terminal: terminal, item: item),
+  );
+
+  /// The window's terminals as they are now, and what the centre's resumes
+  /// when it is one opened for codex.
+  void keepTerminals(
+    List<KeptTerminal> terminals, {
+    KeptThread? centreThread,
+  }) => _change(_layout.withTerminals(terminals, centreThread: centreThread));
+
+  /// [job], a launch of the window's, kept until the helper takes its mark,
+  /// or let go once it has.
+  void keepUnmarkedLaunch(String job, {required bool unmarked}) =>
+      _change(_layout.withUnmarkedLaunch(job, unmarked: unmarked));
+
+  /// [path] open beside the console of the row [key], and shown.
+  void openFileTab(String key, String path) =>
+      _change(_layout.withFileOpened(key, path));
+
+  /// The file [path] of the row [key] shown, or its console for null.
+  void showFileTab(String key, String? path) =>
+      _change(_layout.withFileShown(key, path));
+
+  /// The file [path] of the row [key] shown as [look].
+  void setFileLook(String key, String path, MdLook look) =>
+      _change(_layout.withFileLook(key, path, look));
+
+  /// The file [path] of the row [key] read from [place], its source offset
+  /// at the top.
+  void setFilePlace(String key, String path, int place) =>
+      _change(_layout.withFilePlace(key, path, place));
+
+  /// The file [path] of the row [key] carried to [to] among its files.
+  void moveFileTab(String key, String path, int to) =>
+      _change(_layout.withFileMoved(key, path, to));
+
+  /// The file [from] of the row [key] at its new path [to].
+  void renameFileTab(String key, String from, String to) =>
+      _change(_layout.withFileRenamed(key, from, to));
+
+  /// The tracker's tab [path] moved from [from] to [to]: see
+  /// [WindowLayout.withTrackerTabMoved].
+  void moveTrackerTab(String from, String path, String to) =>
+      _change(_layout.withTrackerTabMoved(from, path, to));
+
+  /// The file [path] of the row [key] closed.
+  void closeFileTab(String key, String path) =>
+      _change(_layout.withFileClosed(key, path));
+
+  /// The tracker's tasks each row's session holds now, pinned beside its
+  /// console: see [WindowLayout.withTasksHeld]. Asked on every snapshot, so
+  /// a layout with nothing to change is not even compared.
+  void holdTrackerTabs(
+    Map<String, List<String>> heldNow, {
+    Set<String> unsure = const {},
+  }) {
+    final next = _layout.withTasksHeld(heldNow, unsure: unsure);
+    if (!identical(next, _layout)) _change(next);
+  }
+
+  /// Only the tabs, History drawers and summaries of the rows [live] says
+  /// are there. Asked on every
+  /// snapshot, so a layout with nothing to drop is not even compared.
+  void keepFileTabs(bool Function(String key) live) {
+    final next = _layout.withFileTabsKept(live).withSessionPanesKept(live);
+    if (!identical(next, _layout)) _change(next);
+  }
+
+  /// While a divider is dragged: drawn at once and written when the drag ends,
+  /// rather than a write for every point the pointer passed.
+  /// [column] is the width of one cell of the console's font: the side
+  /// stops where the centre holds whole columns ([WindowLayout.resized]).
+  void resize(
+    WindowSide side,
+    double width, {
+    required double windowWidth,
+    double? column,
+  }) => _drag(
+    _layout.resized(side, width, windowWidth: windowWidth, column: column),
+  );
+
+  void _drag(WindowLayout next) {
+    if (next.encode() == _layout.encode()) return;
+    _layout = next;
+    notifyListeners();
+  }
+
+  void resizeEnded() => _write();
+
+  /// The part of the layout [pick] reads, telling its listeners only when
+  /// that part changes — not on every fold, drag or page of the rest.
+  ///
+  /// Parts are compared by `==`; the layout keeps what a change did not touch
+  /// as the same object, so an untouched part stays equal. The part listens
+  /// to the controller only while it has listeners of its own.
+  ValueListenable<T> watch<T>(T Function(WindowLayout layout) pick) =>
+      _LayoutPart(this, pick);
+
+  /// The tracker's items the centre is at, by their tabs' paths: their rows
+  /// wear the frame «here» (task 125, «Выделение» of
+  /// `docs/records/2026-12-05-tracker-tab-rework-design.md`). Not kept: the
+  /// window tells it as the centre changes ([showTrackerHere]).
+  ValueListenable<Set<String>> get trackerHere => _trackerHere;
+  final _trackerHere = ValueNotifier<Set<String>>(const {});
+
+  /// The tracker's items the centre is at now: see [trackerHere].
+  void showTrackerHere(Set<String> paths) {
+    if (setEquals(paths, _trackerHere.value)) return;
+    _trackerHere.value = Set.unmodifiable(paths);
+  }
+
+  @override
+  void dispose() {
+    _trackerHere.dispose();
+    super.dispose();
+  }
+
+  void _change(WindowLayout next) {
+    if (next.encode() == _layout.encode()) return;
+    _layout = next;
+    notifyListeners();
+    _write();
+  }
+
+  void _write() {
+    unawaited(_memory.write(_layout.encode()).catchError((Object _) {}));
+  }
+}
+
+final class _LayoutPart<T> extends ChangeNotifier
+    implements ValueListenable<T> {
+  _LayoutPart(this._window, this._pick);
+
+  final WindowController _window;
+  final T Function(WindowLayout layout) _pick;
+  late T _seen;
+
+  @override
+  T get value => hasListeners ? _seen : _pick(_window.layout);
+
+  @override
+  void addListener(VoidCallback listener) {
+    if (!hasListeners) {
+      _seen = _pick(_window.layout);
+      _window.addListener(_follow);
+    }
+    super.addListener(listener);
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    super.removeListener(listener);
+    if (!hasListeners) _window.removeListener(_follow);
+  }
+
+  @override
+  void dispose() {
+    _window.removeListener(_follow);
+    super.dispose();
+  }
+
+  void _follow() {
+    final next = _pick(_window.layout);
+    if (next == _seen) return;
+    _seen = next;
+    notifyListeners();
+  }
+}

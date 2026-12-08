@@ -1,0 +1,13 @@
+{
+  "comment": "Why a confirmed stop did not happen. The Swift side holds StopResultReason to this list; the panel side holds its own, which carries one case more — `unknown`. Separate from the challenge vocabulary on purpose: these words describe a confirmation that was refused or a run that was cut short, not a request that was never accepted.",
+  "reasons": [
+    "unknownChallenge",
+    "expired",
+    "unauthorized",
+    "invalidated",
+    "snapshotUnavailable",
+    "auditUnavailable",
+    "noVerifiedTargets",
+    "cancelled"
+  ]
+}

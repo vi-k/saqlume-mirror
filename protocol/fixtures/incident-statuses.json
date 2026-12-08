@@ -1,0 +1,8 @@
+{
+  "comment": "Every status an incident row may carry. The Swift side holds IncidentStatus to this list; the panel side holds its own. A status added on one side and forgotten on the other fails here rather than reaching the owner as a card that reads like a recovery that never happened.",
+  "statuses": [
+    "active",
+    "recovered",
+    "interrupted"
+  ]
+}

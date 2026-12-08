@@ -1,0 +1,1332 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:saqlume/app/app_controller.dart';
+import 'package:saqlume/app/localization_delegates.dart';
+import 'package:saqlume/console/console_link.dart';
+import 'package:saqlume/core/ipc/helper_client.dart';
+import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/tracker/tracker_book.dart';
+import 'package:saqlume/tracker/tracker_card.dart';
+import 'package:saqlume/tracker/tracker_model.dart';
+import 'package:saqlume/tracker/tracker_offers.dart';
+import 'package:saqlume/tracker/tracker_page.dart';
+import 'package:saqlume/tracker/tracker_pill.dart';
+import 'package:saqlume/tracker/tracker_task_view.dart';
+
+import '../support/fake_helper.dart';
+import '../support/hand_ticker.dart';
+import '../support/snapshot_fixtures.dart';
+import '../support/tracker_sessions_fakes.dart';
+
+// The offers sessions make the owner (task 167), as the window reads, draws
+// and decides them, and the closes they hold.
+
+const _project = '/Users/owner/dev/app';
+
+const _offer =
+    'offer 1 by claude app: The parser drops tabs\n'
+    '\n'
+    'The header loses its tabs. Not this task: the importer does it.';
+
+const _offerInto =
+    'offer 2 by claude app: The pty leaks a descriptor\n'
+    'into: /Users/owner/dev/flutter_pty\n'
+    '\n'
+    'A closed pty keeps its descriptor.';
+
+final _links = ConsoleLinks(
+  opener: _Opener(),
+  home: '/tmp',
+  hostNames: const {},
+  note: (_) {},
+  beep: () {},
+);
+
+final class _Opener implements LinkOpener {
+  @override
+  Future<bool> open(Uri target) async => true;
+
+  @override
+  Future<bool> select(String path) async => true;
+}
+
+const _workflow = <String, Object?>{
+  'origin': 'standard',
+  'problems': <Object?>[],
+  'cycles': {
+    'task': [
+      {'id': 'build', 'name': 'Build'},
+      {'id': 'acceptance', 'name': 'Acceptance', 'gate': true},
+    ],
+    'epic': [
+      {'id': 'plan', 'name': 'Plan', 'gate': true},
+    ],
+    'release': [
+      {'id': 'changes', 'name': 'Changes'},
+    ],
+  },
+};
+
+Map<String, Object?> _itemJson(
+  int number, {
+  String status = 'review',
+  bool isEpic = false,
+  String? folder,
+  Map<String, Object?> more = const {},
+}) => {
+  'number': number,
+  'folder': folder ?? '$number-task',
+  'is_epic': isEpic,
+  'epic': null,
+  'title': 'Task $number',
+  'status': isEpic ? null : status,
+  'order': 1024 * number,
+  'created': '2026-12-06T10:00:00+05:00',
+  'closed': null,
+  'entries': 0,
+  'images': 0,
+  'header_broken': false,
+  'duplicate': false,
+  ...more,
+};
+
+/// Task 13 on review at its last stage, its offers as [offers] says them.
+Map<String, Object?> _task13({
+  List<Map<String, Object?>> offers = const [
+    {'number': 1, 'state': 'open'},
+  ],
+}) => _itemJson(
+  13,
+  more: {
+    'stage': 'acceptance',
+    'entered': ['build', 'acceptance'],
+    'marked': true,
+    'wait_since': 4,
+    'offers': offers,
+  },
+);
+
+Map<String, Object?> _list(List<Map<String, Object?>> items, {int rev = 1}) => {
+  'project': _project,
+  'exists': true,
+  'revision': rev,
+  'items': items,
+  'aliases': <String, Object?>{},
+  'notes': null,
+  'workflow': _workflow,
+};
+
+TrackerList _trackerList(List<Map<String, Object?>> items) =>
+    TrackerList.fromJson(_list(items));
+
+TrackerTask _taskOf(
+  Map<String, Object?> item,
+  List<Map<String, Object?>> entries,
+) => TrackerTask.fromJson({
+  'item': item,
+  'folder': '/tmp/13-task',
+  'body': 'The request.',
+  'entries': entries,
+  'files': <Object?>[],
+});
+
+Map<String, Object?> _note(String text, {String at = '2026-12-06 10:10'}) => {
+  'at': at,
+  'author': 'note',
+  'text': text,
+};
+
+Finder _key(String key) => find.byKey(ValueKey(key));
+
+void main() {
+  final en = lookupAppLocalizations(const Locale('en'));
+  final ru = lookupAppLocalizations(const Locale('ru'));
+
+  group('reading', () {
+    test(
+      'an item reads its offers; an unknown state is open, none is none',
+      () {
+        final item = TrackerItem.fromJson(
+          _itemJson(
+            13,
+            more: {
+              'offers': [
+                {'number': 1, 'state': 'open'},
+                {'number': 2, 'state': 'task'},
+                {'number': 3, 'state': 'fix'},
+                {'number': 4, 'state': 'drop'},
+                {'number': 5, 'state': 'later'},
+              ],
+            },
+          ),
+        );
+        expect(item.offers.map((offer) => offer.state), [
+          TrackerOfferState.open,
+          TrackerOfferState.task,
+          TrackerOfferState.fix,
+          TrackerOfferState.drop,
+          TrackerOfferState.open,
+        ]);
+        expect(item.openOffers, [1, 5]);
+        expect(item.offerState(2), TrackerOfferState.task);
+        expect(item.offerState(9), isNull);
+        final none = TrackerItem.fromJson(_itemJson(14));
+        expect(none.offers, isEmpty);
+        expect(none.openOffers, isEmpty);
+      },
+    );
+
+    test(
+      'an offer note reads its number, session, title, project and text',
+      () {
+        final offer = trackerOfferOf(_offer)!;
+        expect(offer.number, 1);
+        expect(offer.by, 'claude app');
+        expect(offer.title, 'The parser drops tabs');
+        expect(offer.project, isNull);
+        expect(offer.text, startsWith('The header loses its tabs.'));
+        final into = trackerOfferOf(_offerInto)!;
+        expect(into.number, 2);
+        expect(into.project, '/Users/owner/dev/flutter_pty');
+        expect(into.text, 'A closed pty keeps its descriptor.');
+        expect(trackerOfferOf('taken by claude app'), isNull);
+      },
+    );
+
+    test('a decision note reads each decision', () {
+      expect(trackerOfferDecidedOf('offer 1 decided by the owner: task #21'), (
+        offer: 1,
+        decision: TrackerOfferDecision.task,
+        task: 21,
+        project: null,
+      ));
+      expect(
+        trackerOfferDecidedOf(
+          'offer 2 decided by the owner: task #4 in /Users/owner/dev/pty\n',
+        ),
+        (
+          offer: 2,
+          decision: TrackerOfferDecision.task,
+          task: 4,
+          project: '/Users/owner/dev/pty',
+        ),
+      );
+      expect(
+        trackerOfferDecidedOf('offer 3 decided by the owner: fix it here')
+            ?.decision,
+        TrackerOfferDecision.fix,
+      );
+      expect(
+        trackerOfferDecidedOf('offer 3 decided by the owner: dropped')
+            ?.decision,
+        TrackerOfferDecision.drop,
+      );
+      expect(
+        trackerOfferDecidedOf('offer 3 decided by a session: dropped'),
+        isNull,
+      );
+    });
+
+    test('decision notes are said in the window\'s words', () {
+      String said(AppLocalizations words, String text) =>
+          trackerNoted(words, text, epic: false);
+      expect(
+        said(en, 'offer 1 decided by the owner: task #21'),
+        'the owner made task #21 of offer 1',
+      );
+      expect(
+        said(ru, 'offer 1 decided by the owner: task #21'),
+        'владелец завёл из предложения 1 задачу #21',
+      );
+      expect(
+        said(ru, 'offer 2 decided by the owner: task #4 in /Users/o/dev/pty'),
+        'владелец завёл из предложения 2 задачу #4 в проекте pty',
+      );
+      expect(
+        said(ru, 'offer 3 decided by the owner: fix it here'),
+        'владелец решил исправить предложение 3 в этой задаче',
+      );
+      expect(
+        said(en, 'offer 3 decided by the owner: dropped'),
+        'the owner dropped offer 3',
+      );
+      expect(
+        said(ru, 'added from offer 1 of #13 by the owner'),
+        'задачу завёл владелец из предложения 1 задачи #13',
+      );
+    });
+
+    test('a task made of an offer of another project names that project', () {
+      expect(
+        trackerAddedFromOfferOf(
+          'added from offer 2 of #7 in /Users/o/dev/pty by the owner\n',
+        ),
+        (offer: 2, task: 7, project: '/Users/o/dev/pty'),
+      );
+      expect(
+        trackerNoted(
+          ru,
+          'added from offer 2 of #7 in /Users/o/dev/pty by the owner',
+          epic: false,
+        ),
+        'задачу завёл владелец из предложения 2 задачи #7 проекта pty',
+      );
+      expect(
+        trackerNoted(
+          en,
+          'added from offer 2 of #7 in /Users/o/dev/pty by the owner',
+          epic: false,
+        ),
+        'the owner made the task of offer 2 of #7 in the project pty',
+      );
+    });
+
+    // P3-2 of the review: a task made in another project whose decision
+    // could not be written there says so.
+    test('a task whose decision was not written says so', () {
+      const note =
+          'offer 2 of #7 in /Users/o/dev/pty was not decided: '
+          'the offer is decided already';
+      expect(trackerOfferNotDecidedOf('$note\n'), (
+        offer: 2,
+        task: 7,
+        project: '/Users/o/dev/pty',
+        reason: 'the offer is decided already',
+      ));
+      expect(
+        trackerNoted(ru, note, epic: false),
+        'решение по предложению 2 задачи #7 проекта pty не записалось: '
+        'the offer is decided already',
+      );
+      expect(
+        trackerNoted(en, note, epic: false),
+        'the decision of offer 2 of #7 in the project pty was not written: '
+        'the offer is decided already',
+      );
+    });
+
+    // P2-1 of codex's review: the helper writes the owner's words a session
+    // made a task for later on as its first note, and the window says them
+    // as it says a close on them.
+    test('a task added on the owner\'s words says them, from this project '
+        'and from another', () {
+      expect(
+        trackerNoted(
+          ru,
+          "added by claude app on the owner's word: заведи задачу на парсер\n",
+          epic: false,
+        ),
+        'задачу завела сессия claude app по словам владельца: '
+        '«заведи задачу на парсер»',
+      );
+      expect(
+        trackerNoted(
+          en,
+          "added by claude app on the owner's word: make a task: the parser",
+          epic: false,
+        ),
+        'session claude app added the task on the owner\'s words: '
+        '“make a task: the parser”',
+      );
+      expect(
+        trackerNoted(
+          ru,
+          'added from /Users/o/dev/app by claude app '
+          "on the owner's word: и в pty заведи",
+          epic: false,
+        ),
+        'задачу завела сессия claude app из проекта app по словам '
+        'владельца: «и в pty заведи»',
+      );
+      expect(
+        trackerNoted(
+          en,
+          'added from /Users/o/dev/app by claude app '
+          "on the owner's word: line one\nline two",
+          epic: false,
+        ),
+        en.todoTrackerNoteAddedFromQuoting(
+          'claude app',
+          'app',
+          'line one\nline two',
+        ),
+      );
+      // The plain ones stay as they were.
+      expect(
+        trackerNoted(ru, 'added by claude app', epic: false),
+        ru.todoTrackerNoteAdded('claude app'),
+      );
+      expect(
+        trackerNoted(
+          ru,
+          'added from /Users/o/dev/app by claude app',
+          epic: false,
+        ),
+        ru.todoTrackerNoteAddedFrom('claude app', 'app'),
+      );
+    });
+
+    test('decide_offer goes as the helper reads it', () {
+      expect(
+        const TrackerDecideOffer(
+          number: 167,
+          offer: 1,
+          decision: TrackerOfferDecision.task,
+        ).toJson(),
+        {'kind': 'decide_offer', 'number': 167, 'offer': 1, 'decision': 'task'},
+      );
+      expect(
+        const TrackerDecideOffer(
+          number: 3,
+          offer: 2,
+          decision: TrackerOfferDecision.fix,
+        ).toJson()['decision'],
+        'fix',
+      );
+      expect(
+        const TrackerDecideOffer(
+          number: 3,
+          offer: 2,
+          decision: TrackerOfferDecision.drop,
+        ).toJson()['decision'],
+        'drop',
+      );
+    });
+  });
+
+  group('the page', () {
+    TrackerPage pageOf(TrackerTask task, {bool readOnly = false}) =>
+        trackerPage(
+          task,
+          words: en,
+          columns: 80,
+          pictureRows: (_, _) => 0,
+          when: (at) => at,
+          readOnly: readOnly,
+        );
+
+    test('an open offer is a card with its last line left for the buttons', () {
+      final page = pageOf(_taskOf(_task13(), [_note(_offer)]));
+      final entry = page.entries.single;
+      expect(entry.offer, 1);
+      expect(entry.offerOpen, isTrue);
+      expect(page.text, contains('Offer 1 by claude app'));
+      expect(page.text, contains('**The parser drops tabs**'));
+      expect(page.text, contains('The header loses its tabs.'));
+      expect(page.text, endsWith(trackerPictureFill));
+    });
+
+    test('an offer into another project says the project', () {
+      final page = pageOf(
+        _taskOf(
+          _task13(
+            offers: [
+              {'number': 2, 'state': 'open'},
+            ],
+          ),
+          [_note(_offerInto)],
+        ),
+      );
+      expect(page.text, contains('For the project /Users/owner/dev/flutter'));
+    });
+
+    test('a decided offer says its decision, a task by a link, and offers no '
+        'buttons', () {
+      final page = pageOf(
+        _taskOf(
+          _task13(
+            offers: [
+              {'number': 1, 'state': 'task'},
+            ],
+          ),
+          [
+            _note(_offer),
+            _note(
+              'offer 1 decided by the owner: task #21',
+              at: '2026-12-06 10:20',
+            ),
+          ],
+        ),
+      );
+      final card = page.entries.first;
+      expect(card.offer, 1);
+      expect(card.offerOpen, isFalse);
+      // `#21` as written, not escaped: the page's Markdown links it.
+      expect(page.text, contains('Decided: task #21'));
+      expect(page.text, contains('the owner made task \\#21 of offer 1'));
+    });
+
+    test(
+      'a decided offer from a helper that says no offers reads its note',
+      () {
+        final item = _itemJson(13);
+        final page = pageOf(
+          _taskOf(item, [
+            _note(_offer),
+            _note(
+              'offer 1 decided by the owner: dropped',
+              at: '2026-12-06 11:00',
+            ),
+          ]),
+        );
+        expect(page.entries.first.offerOpen, isFalse);
+        expect(page.text, contains('Decided: dropped'));
+      },
+    );
+
+    // P3-4 of codex's review: the header is the helper's word on an offer;
+    // the feed's notes say it only when the header says none.
+    test('where the header and the feed differ, the buttons follow the '
+        'header', () {
+      final decidedInFeed = _taskOf(_task13(), [
+        _note(_offer),
+        _note('offer 1 decided by the owner: dropped', at: '2026-12-06 11:00'),
+      ]);
+      expect(
+        trackerOffersOf(decidedInFeed).single.state,
+        TrackerOfferState.open,
+      );
+      expect(pageOf(decidedInFeed).entries.first.offerOpen, isTrue);
+
+      final decidedInHeader = _taskOf(
+        _task13(
+          offers: [
+            {'number': 1, 'state': 'fix'},
+          ],
+        ),
+        [_note(_offer)],
+      );
+      expect(
+        trackerOffersOf(decidedInHeader).single.state,
+        TrackerOfferState.fix,
+      );
+      expect(pageOf(decidedInHeader).entries.single.offerOpen, isFalse);
+    });
+
+    test('a feed read only offers no buttons on an open offer', () {
+      final page = pageOf(_taskOf(_task13(), [_note(_offer)]), readOnly: true);
+      expect(page.entries.single.offerOpen, isFalse);
+    });
+  });
+
+  group('closes', () {
+    test('done, dropped and the last stage\'s accept wait for open offers; '
+        'another stage and a task with none do not', () {
+      final list = _trackerList([_task13(), _itemJson(14)]);
+      List<int> holding(TrackerChange change) => [
+        for (final item in trackerOffersHolding(list, change)) item.number,
+      ];
+      expect(
+        holding(const TrackerSetStatus(number: 13, status: TrackerStatus.done)),
+        [13],
+      );
+      expect(
+        holding(
+          const TrackerSetStatus(number: 13, status: TrackerStatus.dropped),
+        ),
+        [13],
+      );
+      expect(
+        holding(
+          const TrackerAcceptStage(number: 13, stage: 'acceptance', since: 4),
+        ),
+        [13],
+      );
+      expect(
+        holding(const TrackerAcceptStage(number: 13, stage: 'build', since: 4)),
+        isEmpty,
+      );
+      expect(
+        holding(
+          const TrackerSetStatus(number: 13, status: TrackerStatus.deferred),
+        ),
+        isEmpty,
+      );
+      expect(
+        holding(const TrackerSetStatus(number: 14, status: TrackerStatus.done)),
+        isEmpty,
+      );
+    });
+
+    test(
+      'an epic\'s close waits for its own offers and its tasks\' on review',
+      () {
+        final open = [
+          {'number': 1, 'state': 'open'},
+        ];
+        final list = _trackerList([
+          _itemJson(3, isEpic: true, folder: '3-epic', more: {'offers': open}),
+          _itemJson(4, folder: '3-epic/4-a', more: {'offers': open}),
+          _itemJson(
+            5,
+            status: 'working',
+            folder: '3-epic/5-b',
+            more: {'offers': open},
+          ),
+          _itemJson(6, folder: '3-epic/6-c'),
+        ]);
+        expect(
+          [
+            for (final item in trackerOffersHolding(
+              list,
+              const TrackerSetStatus(number: 3, status: TrackerStatus.done),
+            ))
+              item.number,
+          ],
+          [3, 4],
+        );
+      },
+    );
+
+    test('the helper\'s refusal for open offers is said in the window\'s '
+        'words; another stays the helper\'s', () {
+      expect(
+        trackerRefusalSaid(
+          ru,
+          const HelperProtocolException(
+            'tracker_offers_open',
+            'Task 13 has open offers: 1.',
+          ),
+        ),
+        'Сначала реши каждое предложение задачи: они ждут в её ленте.',
+      );
+      expect(
+        trackerRefusalSaid(
+          en,
+          const HelperProtocolException('tracker_taken', 'Taken.'),
+        ),
+        'Taken.',
+      );
+    });
+  });
+
+  testWidgets('the pill counts the open offers, in both languages', (
+    tester,
+  ) async {
+    Future<void> pill(Locale locale, TrackerItem item) => tester.pumpWidget(
+      MaterialApp(
+        locale: locale,
+        localizationsDelegates: localizationDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Material(
+          child: Center(child: TrackerOffersPill(item: item)),
+        ),
+      ),
+    );
+    final two = TrackerItem.fromJson(
+      _task13(
+        offers: [
+          {'number': 1, 'state': 'open'},
+          {'number': 2, 'state': 'drop'},
+          {'number': 3, 'state': 'open'},
+        ],
+      ),
+    );
+    await pill(const Locale('en'), two);
+    expect(find.text('OFFERS · 2'), findsOneWidget);
+    await pill(const Locale('ru'), two);
+    expect(find.text('ПРЕДЛОЖЕНИЯ · 2'), findsOneWidget);
+    await pill(
+      const Locale('ru'),
+      TrackerItem.fromJson(_task13(offers: const [])),
+    );
+    expect(find.byType(TrackerPill), findsNothing);
+  });
+
+  // P3-3 of codex's review: an epic's own offers hold its close as well.
+  testWidgets('an epic\'s card says its open offers', (tester) async {
+    Future<void> card(Map<String, Object?> more) => tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('ru'),
+        localizationsDelegates: localizationDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Material(
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 260,
+              child: TrackerEpicCard(
+                epic: TrackerItem.fromJson(
+                  _itemJson(3, isEpic: true, folder: '3-epic', more: more),
+                ),
+                tasks: const [],
+                count: (done: 0, total: 0),
+                leadName: null,
+                leadVendor: null,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await card({
+      'offers': [
+        {'number': 1, 'state': 'open'},
+      ],
+    });
+    expect(
+      find.descendant(
+        of: _key('tracker-card-offers-pill'),
+        matching: find.text('ПРЕДЛОЖЕНИЯ · 1'),
+      ),
+      findsOneWidget,
+    );
+    await card({
+      'offers': [
+        {'number': 1, 'state': 'task'},
+      ],
+    });
+    expect(_key('tracker-card-offers-pill'), findsNothing);
+  });
+
+  group('the tab', () {
+    late FakeHelper helper;
+
+    setUp(() => helper = FakeHelper());
+
+    List<Map<String, Object?>> changes() => [
+      for (final request in helper.requests)
+        if (request.type == 'tracker_change')
+          (request.payload['change']! as Map).cast<String, Object?>(),
+    ];
+
+    /// The tab of task 13, its feed [entries], its row [item]; answers the
+    /// book it reads.
+    Future<TrackerBook> pumpTab(
+      WidgetTester tester, {
+      Map<String, Object?>? item,
+      List<Map<String, Object?>>? entries,
+      ValueChanged<int>? onOpenTask,
+    }) async {
+      final row = item ?? _task13();
+      helper.reply('tracker_list', _list([row]));
+      helper.reply('tracker_task', {
+        'item': row,
+        'folder': '/tmp/13-task',
+        'body': 'The request.',
+        'entries': entries ?? [_note(_offer)],
+        'files': <Object?>[],
+      });
+      helper.reply('tracker_change', _list([row], rev: 2));
+      final controller = AppController(
+        client: HelperClient(
+          transport: helper,
+          delay: helper.waitBeforeReconnect,
+        ),
+        clock: () => DateTime.parse(fixedCapturedAt),
+        ticker: noTicker,
+      );
+      addTearDown(controller.dispose);
+      final book = TrackerBook(controller);
+      addTearDown(book.dispose);
+      await tester.runAsync(() async {
+        await controller.start();
+        await book.watch(_project);
+        await pumpEventQueue();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: localizationDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Material(
+            child: TrackerTaskView(
+              project: _project,
+              number: 13,
+              book: book,
+              links: _links,
+              onOpenTask: onOpenTask,
+              pasteFolder: '/tmp/tracker-offers-paste',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return book;
+    }
+
+    Future<void> settle(WidgetTester tester) async {
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+    }
+
+    // The trial of task 167: a fix pressed in the window reached a session
+    // waiting only as the helper's note, at its next tool call; the tab
+    // gave the book no words to type it in.
+    testWidgets('fix it here pressed in the tab is typed into the holder\'s '
+        'console', (tester) async {
+      final console = FakeSessionInput();
+      final book = await pumpTab(
+        tester,
+        item: {..._task13(), 'session': 'claude a1'},
+      );
+      book.sessions = fakeSessions(inputs: {'claude a1': console});
+
+      await tester.tap(_key('tracker-offer-fix-1'));
+      await settle(tester);
+
+      expect(changes().single.containsKey('delivered'), isFalse);
+      expect(console.sent, [
+        '$trackerToldMark${en.trackerToldOfferFix('task', 1, 13, 'Task 13')}',
+      ]);
+    });
+
+    // Task 181: the holder heard of a fix alone, and told the owner a task
+    // whose offer became a task for later could not close.
+    testWidgets('a task for later pressed in the tab is typed into the '
+        'holder\'s console with the task made', (tester) async {
+      final console = FakeSessionInput();
+      final book = await pumpTab(
+        tester,
+        item: {..._task13(), 'session': 'claude a1'},
+        onOpenTask: (_) {},
+      );
+      book.sessions = fakeSessions(inputs: {'claude a1': console});
+      helper.reply('tracker_change', {
+        ..._list([
+          {..._task13(), 'session': 'claude a1'},
+        ], rev: 2),
+        'task': 21,
+      });
+
+      await tester.tap(_key('tracker-offer-task-1'));
+      await settle(tester);
+
+      expect(changes().single.containsKey('delivered'), isFalse);
+      expect(console.sent, [
+        '$trackerToldMark'
+            '${en.trackerToldOfferTask('task', 1, 13, 'Task 13', 21)}',
+      ]);
+    });
+
+    // The owner, 2026-12-07: «кнопки нашёл, но найти их самостоятельно
+    // не просто». The feed opens at its newest entry, the offer far up.
+    List<Map<String, Object?>> longFeed() => [
+      _note(_offer),
+      for (var i = 0; i < 40; i++)
+        {
+          'at': '2026-12-06 11:${(i % 60).toString().padLeft(2, '0')}',
+          'author': 'owner',
+          'text': 'Line $i of a long talk\n\nMore of it, $i.',
+        },
+    ];
+
+    testWidgets('the offers pill of the heading takes the feed to the first '
+        'open offer, its decisions in sight', (tester) async {
+      await pumpTab(tester, entries: longFeed());
+      expect(_key('tracker-offer-task-1'), findsNothing);
+      expect(_key('tracker-task-offers-pill'), findsOneWidget);
+
+      await tester.tap(_key('tracker-task-offers-pill'));
+      await tester.pumpAndSettle();
+
+      expect(_key('tracker-offer-task-1').hitTestable(), findsOneWidget);
+    });
+
+    // The review of task 167, round 3, P1: the feed went to the offer's
+    // first line, and the decisions on its last stayed out of sight.
+    testWidgets('a long offer is taken to with its decisions in sight, and '
+        'one pressed there goes', (tester) async {
+      final long = [
+        'offer 1 by sq-#13: A long one\n',
+        for (var i = 0; i < 30; i++) 'Line $i of why the offer stands.\n',
+      ].join('\n');
+      await pumpTab(
+        tester,
+        entries: [
+          for (var i = 0; i < 10; i++)
+            {
+              'at': '2026-12-06 09:0$i',
+              'author': 'owner',
+              'text': 'Before $i\n\nMore before $i.',
+            },
+          _note(long),
+          ...longFeed().skip(1),
+        ],
+      );
+
+      await tester.tap(_key('tracker-task-offers-pill'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('tracker-offer-drop-1').hitTestable());
+      await settle(tester);
+
+      expect(changes().single, {
+        'kind': 'decide_offer',
+        'number': 13,
+        'offer': 1,
+        'decision': 'drop',
+        'delivered': false,
+      });
+    });
+
+    // The review of task 167, round 3, P2-1: an ask that comes before the
+    // read of its offer waits for that read, not spent on the page before.
+    testWidgets('an ask before the read of its offer waits for the read', (
+      tester,
+    ) async {
+      final book = await pumpTab(
+        tester,
+        item: _task13(offers: const []),
+        entries: longFeed().skip(1).toList(),
+      );
+      final tab = trackerTabPath(_project, 13);
+      helper.hold('tracker_task');
+      helper.reply('tracker_change', _list([_task13()], rev: 2));
+      helper.reply('tracker_task', {
+        'item': _task13(),
+        'folder': '/tmp/13-task',
+        'body': 'The request.',
+        'entries': [_note(_offer), ...longFeed().skip(1)],
+        'files': <Object?>[],
+      });
+      await tester.runAsync(
+        () => book.change(
+          _project,
+          const TrackerComment(number: 13, text: 'Something'),
+        ),
+      );
+      book.askOffers(tab);
+      await settle(tester);
+      expect(book.offersAsked(tab), isTrue, reason: 'the read is held');
+
+      helper.letGo('tracker_task');
+      await settle(tester);
+      expect(_key('tracker-offer-task-1').hitTestable(), findsOneWidget);
+      expect(book.offersAsked(tab), isFalse);
+    });
+
+    // P2-5: the first open one, past one decided, not the last.
+    testWidgets('the pill goes to the first open offer, past a decided one', (
+      tester,
+    ) async {
+      String offer(int number) =>
+          'offer $number by claude app: Offer $number\n\nWhy $number stands.';
+      List<Map<String, Object?>> talk(String at) => [
+        for (var i = 0; i < 25; i++)
+          {
+            'at': '2026-12-06 $at:${i.toString().padLeft(2, '0')}',
+            'author': 'owner',
+            'text': 'Talk $at $i\n\nMore of it.',
+          },
+      ];
+      await pumpTab(
+        tester,
+        item: _task13(
+          offers: [
+            {'number': 1, 'state': 'drop'},
+            {'number': 2, 'state': 'open'},
+            {'number': 3, 'state': 'open'},
+          ],
+        ),
+        entries: [
+          _note(offer(1)),
+          ...talk('09'),
+          _note(offer(2)),
+          ...talk('10'),
+          _note(offer(3)),
+          ...talk('11'),
+        ],
+      );
+
+      await tester.tap(_key('tracker-task-offers-pill'));
+      await tester.pumpAndSettle();
+
+      expect(_key('tracker-offer-task-2').hitTestable(), findsOneWidget);
+      expect(_key('tracker-offer-task-3'), findsNothing);
+      expect(_key('tracker-offer-task-1'), findsNothing);
+    });
+
+    // P2-2: a tab closed before it showed the offers keeps no ask.
+    testWidgets('a tab gone before it showed its offers keeps no ask', (
+      tester,
+    ) async {
+      final book = await pumpTab(tester, entries: longFeed());
+      final tab = trackerTabPath(_project, 13);
+      helper.hold('tracker_task');
+      book.askOffers(tab);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(book.offersAsked(tab), isFalse);
+      helper.letGo('tracker_task');
+    });
+
+    // P3-2: offers open whose notes are gone from the feed are decided in a
+    // dialog of their own, no close after it.
+    testWidgets('the pill of offers with no note in the feed decides them in '
+        'a dialog', (tester) async {
+      await pumpTab(tester, entries: longFeed().skip(1).toList());
+      await tester.tap(_key('tracker-task-offers-pill'));
+      await tester.pumpAndSettle();
+      expect(_key('tracker-offers-dialog'), findsOneWidget);
+      expect(find.text(en.trackerOffersTitle), findsOneWidget);
+      await tester.tap(_key('tracker-offer-dialog-13-1-drop'));
+      await settle(tester);
+      expect(_key('tracker-offers-dialog'), findsNothing);
+      expect(changes(), [
+        {
+          'kind': 'decide_offer',
+          'number': 13,
+          'offer': 1,
+          'decision': 'drop',
+          'delivered': false,
+        },
+      ]);
+    });
+
+    // P2-3: the status kept its share of the heading and the pill went past
+    // the tab's edge in a narrow centre; the title gives way now.
+    testWidgets('a narrow tab holds the offers pill and the status in its '
+        'heading', (tester) async {
+      tester.view.physicalSize = const Size(480, 600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pumpTab(
+        tester,
+        item: {
+          ..._task13(),
+          'status': 'waiting',
+          'waits': [151, 163, 168, 170],
+        },
+        entries: longFeed(),
+      );
+      expect(tester.takeException(), isNull);
+      final pill = tester.getRect(_key('tracker-task-offers-pill'));
+      final status = tester.getRect(_key('tracker-task-status'));
+      expect(status.right, lessThanOrEqualTo(480));
+      expect(pill.right, lessThanOrEqualTo(status.left));
+    });
+
+    // P3-1: a number two folders hold takes no decision: no pill to press.
+    testWidgets('a duplicate\'s heading has no offers pill', (tester) async {
+      await pumpTab(
+        tester,
+        item: {..._task13(), 'duplicate': true},
+        entries: longFeed(),
+      );
+      expect(_key('tracker-task-offers-pill'), findsNothing);
+    });
+
+    testWidgets('a tab its offers were asked of opens at the first open '
+        'offer, and the ask is spent', (tester) async {
+      final book = await pumpTab(tester, entries: longFeed());
+      final tab = trackerTabPath(_project, 13);
+      // The tab is up: its pill pressed on a row asks it again.
+      book.askOffers(tab);
+      await tester.pumpAndSettle();
+
+      expect(_key('tracker-offer-task-1'), findsOneWidget);
+      expect(book.offersAsked(tab), isFalse);
+    });
+
+    testWidgets('an open offer offers its three decisions; a press sends '
+        'decide_offer and opens the task made of it', (tester) async {
+      final opened = <int>[];
+      await pumpTab(tester, onOpenTask: opened.add);
+      expect(_key('tracker-offer-task-1'), findsOneWidget);
+      expect(_key('tracker-offer-fix-1'), findsOneWidget);
+      expect(_key('tracker-offer-drop-1'), findsOneWidget);
+      expect(find.text(en.trackerOfferMakeTask), findsOneWidget);
+
+      helper.reply('tracker_change', {
+        ..._list([
+          _task13(
+            offers: [
+              {'number': 1, 'state': 'task'},
+            ],
+          ),
+        ], rev: 2),
+        'task': 21,
+      });
+      await tester.tap(_key('tracker-offer-task-1'));
+      await settle(tester);
+      expect(changes(), [
+        // No console of its holder in the window: the helper leaves it
+        // the note (task 181).
+        {
+          'kind': 'decide_offer',
+          'number': 13,
+          'offer': 1,
+          'decision': 'task',
+          'delivered': false,
+        },
+      ]);
+      expect(opened, [21]);
+    });
+
+    testWidgets('a task made in another project opens where the window '
+        'shows that project\'s items, and the list keeps its own project', (
+      tester,
+    ) async {
+      final opened = <int>[];
+      final elsewhere = <(String, int)>[];
+      _links.trackerItem = (project, number) =>
+          elsewhere.add((project, number));
+      addTearDown(() => _links.trackerItem = null);
+      final book = await pumpTab(tester, onOpenTask: opened.add);
+      // The answer is the list too: the other project has a key of its
+      // own, `task_project`, and the list's `project` stays this one's.
+      helper.reply('tracker_change', {
+        ..._list([_task13()], rev: 2),
+        'task': 4,
+        'task_project': '/Users/owner/dev/flutter_pty',
+      });
+      await tester.tap(_key('tracker-offer-task-1'));
+      await settle(tester);
+      expect(changes().single['decision'], 'task');
+      expect(opened, isEmpty);
+      expect(elsewhere, [('/Users/owner/dev/flutter_pty', 4)]);
+      expect(book.list(_project)?.project, _project);
+    });
+
+    // The review of task 167, round 2, P2-6: the dialog of a close made the
+    // task and opened nothing, where a press in the feed opens it.
+    testWidgets('a task for later chosen in the dialog of done opens its tab '
+        'once the dialog is gone', (tester) async {
+      final opened = <int>[];
+      await pumpTab(tester, onOpenTask: opened.add);
+      helper.reply('tracker_change', {
+        ..._list([_task13()], rev: 2),
+        'task': 21,
+      });
+      await tester.tap(_key('tracker-task-status'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('tracker-task-status-done'));
+      await settle(tester);
+      await tester.tap(_key('tracker-offer-dialog-13-1-task'));
+      await settle(tester);
+
+      expect(_key('tracker-offers-dialog'), findsNothing);
+      // No console of its holder in the window: the helper leaves it the
+      // note (task 181).
+      expect(changes().first, {
+        'kind': 'decide_offer',
+        'number': 13,
+        'offer': 1,
+        'decision': 'task',
+        'delivered': false,
+      });
+      expect(opened, [21]);
+    });
+
+    testWidgets('a decided offer offers no buttons', (tester) async {
+      await pumpTab(
+        tester,
+        item: _task13(
+          offers: [
+            {'number': 1, 'state': 'fix'},
+          ],
+        ),
+        entries: [
+          _note(_offer),
+          _note(
+            'offer 1 decided by the owner: fix it here',
+            at: '2026-12-06 10:30',
+          ),
+        ],
+      );
+      expect(_key('tracker-offer-actions-1'), findsNothing);
+      expect(_key('tracker-offer-task-1'), findsNothing);
+    });
+
+    testWidgets('accept on the last stage asks for the open offers first, '
+        'then accepts', (tester) async {
+      await pumpTab(tester);
+      await tester.tap(_key('tracker-tab-stage-accept'));
+      await settle(tester);
+      expect(_key('tracker-offers-dialog'), findsOneWidget);
+      expect(find.text(en.trackerOffersFirstTitle), findsOneWidget);
+      expect(
+        find.text('Offer 1 · The parser drops tabs'),
+        findsOneWidget,
+        reason: 'its title, read from the feed',
+      );
+      expect(changes(), isEmpty, reason: 'nothing goes before the decisions');
+
+      await tester.tap(_key('tracker-offer-dialog-13-1-drop'));
+      await settle(tester);
+      expect(_key('tracker-offers-dialog'), findsNothing);
+      expect(changes(), [
+        // No console of its holder in the window: the helper leaves it
+        // the note (task 181).
+        {
+          'kind': 'decide_offer',
+          'number': 13,
+          'offer': 1,
+          'decision': 'drop',
+          'delivered': false,
+        },
+        {
+          'kind': 'accept_stage',
+          'number': 13,
+          'stage': 'acceptance',
+          'since': 4,
+        },
+      ]);
+    });
+
+    testWidgets('done in the menu asks first, with fix it here; dropped '
+        'offers no fix; leaving sends nothing', (tester) async {
+      await pumpTab(tester);
+      await tester.tap(_key('tracker-task-status'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('tracker-task-status-done'));
+      await settle(tester);
+      expect(_key('tracker-offers-dialog'), findsOneWidget);
+      expect(_key('tracker-offer-dialog-13-1-fix'), findsOneWidget);
+      await tester.tap(find.text(en.stopCancel));
+      await settle(tester);
+      expect(_key('tracker-offers-dialog'), findsNothing);
+      expect(changes(), isEmpty);
+
+      await tester.tap(_key('tracker-task-status'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('tracker-task-status-dropped'));
+      await settle(tester);
+      expect(_key('tracker-offers-dialog'), findsOneWidget);
+      expect(_key('tracker-offer-dialog-13-1-fix'), findsNothing);
+      expect(_key('tracker-offer-dialog-13-1-task'), findsOneWidget);
+      await tester.tap(_key('tracker-offer-dialog-13-1-task'));
+      await settle(tester);
+      expect(changes(), [
+        // No console of its holder in the window: the helper leaves it
+        // the notes (task 181).
+        {
+          'kind': 'decide_offer',
+          'number': 13,
+          'offer': 1,
+          'decision': 'task',
+          'delivered': false,
+        },
+        {
+          'kind': 'set_status',
+          'number': 13,
+          'status': 'dropped',
+          'delivered': false,
+        },
+      ]);
+    });
+
+    // P2-2 of codex's review: a fix decided in the dialog is a fix in this
+    // task; a close at once would lose it.
+    testWidgets('fix it here in the dialog of done is typed into the '
+        'holder\'s console', (tester) async {
+      final console = FakeSessionInput();
+      final book = await pumpTab(
+        tester,
+        item: {..._task13(), 'session': 'claude a1'},
+      );
+      book.sessions = fakeSessions(inputs: {'claude a1': console});
+      await tester.tap(_key('tracker-task-status'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('tracker-task-status-done'));
+      await settle(tester);
+      await tester.tap(_key('tracker-offer-dialog-13-1-fix'));
+      await settle(tester);
+
+      expect(changes().single.containsKey('delivered'), isFalse);
+      expect(console.sent, [
+        '$trackerToldMark${en.trackerToldOfferFix('task', 1, 13, 'Task 13')}',
+      ]);
+    });
+
+    testWidgets('fix it here in the dialog of done keeps the task: no '
+        'set_status goes, and the tab says why, read again or not', (
+      tester,
+    ) async {
+      await pumpTab(tester);
+      await tester.tap(_key('tracker-task-status'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('tracker-task-status-done'));
+      await settle(tester);
+      int reads() => [
+        for (final request in helper.requests)
+          if (request.type == 'tracker_task') request,
+      ].length;
+      final before = reads();
+      await tester.tap(_key('tracker-offer-dialog-13-1-fix'));
+      await settle(tester);
+      expect(_key('tracker-offers-dialog'), findsNothing);
+      expect(changes(), [
+        {
+          'kind': 'decide_offer',
+          'number': 13,
+          'offer': 1,
+          'decision': 'fix',
+          'delivered': false,
+        },
+      ]);
+      expect(
+        reads(),
+        greaterThan(before),
+        reason: 'the decision makes the tab read the task again',
+      );
+      expect(
+        tester.widget<Text>(_key('tracker-task-problem')).data,
+        en.trackerOffersFixStays,
+      );
+      expect(
+        ru.trackerOffersFixStays,
+        'Не закрыто: предложение исправят в его задаче, и задача остаётся.',
+      );
+    });
+
+    testWidgets('a fix in the dialog keeps the task though the owner leaves '
+        'the other offers undecided', (tester) async {
+      await pumpTab(
+        tester,
+        item: _task13(
+          offers: [
+            {'number': 1, 'state': 'open'},
+            {'number': 2, 'state': 'open'},
+          ],
+        ),
+        entries: [
+          _note(_offer),
+          _note(_offerInto, at: '2026-12-06 10:20'),
+        ],
+      );
+      await tester.tap(_key('tracker-tab-stage-accept'));
+      await settle(tester);
+      await tester.tap(_key('tracker-offer-dialog-13-1-fix'));
+      await settle(tester);
+      expect(_key('tracker-offers-dialog'), findsOneWidget);
+      await tester.tap(find.text(en.stopCancel));
+      await settle(tester);
+      expect(_key('tracker-offers-dialog'), findsNothing);
+      expect(changes(), [
+        {
+          'kind': 'decide_offer',
+          'number': 13,
+          'offer': 1,
+          'decision': 'fix',
+          'delivered': false,
+        },
+      ]);
+      expect(
+        tester.widget<Text>(_key('tracker-task-problem')).data,
+        en.trackerOffersFixStays,
+      );
+    });
+
+    testWidgets('a refused decision stays in the dialog, said, and nothing '
+        'closes', (tester) async {
+      await pumpTab(tester);
+      helper.refuse(
+        'tracker_change',
+        code: 'tracker_offer_decided',
+        message: 'Offer 1 of task 13 is decided already.',
+      );
+      await tester.tap(_key('tracker-tab-stage-accept'));
+      await settle(tester);
+      await tester.tap(_key('tracker-offer-dialog-13-1-fix'));
+      await settle(tester);
+      expect(_key('tracker-offers-dialog'), findsOneWidget);
+      expect(
+        find.text('Offer 1 of task 13 is decided already.'),
+        findsOneWidget,
+      );
+      expect(_key('tracker-offer-dialog-13-1-fix'), findsOneWidget);
+    });
+  });
+}

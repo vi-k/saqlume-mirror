@@ -1,0 +1,544 @@
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:saqlume/app/localization_delegates.dart';
+import 'package:saqlume/app/localized_app.dart';
+import 'package:saqlume/core/model/agent_session.dart';
+import 'package:saqlume/core/model/rate_limits.dart';
+import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/panel/blocks/vendor_mark.dart';
+import 'package:saqlume/panel/hover_card.dart'
+    show HoverCardSurface, cardLabelColour, cardQuietColour;
+import 'package:saqlume/shared/charts/metric_chart.dart';
+import 'package:saqlume/shared/sign_beside.dart';
+import 'package:saqlume/window/status_bar.dart' show statusBarQuiet;
+import 'package:saqlume/window/status_bar_limits.dart';
+
+/// Six in the evening of the day the limits came to the bar, on the case's
+/// clock: `TZ=UTC`, so the times below read as they are written.
+final now = DateTime.utc(2026, 12, 3, 18);
+
+RateLimitWindow window(double percent, DateTime resetsAt) =>
+    RateLimitWindow(usedPercentage: percent, resetsAt: resetsAt);
+
+LoginRateLimits login(
+  String? slot, {
+  RateLimitWindow? fiveHour,
+  RateLimitWindow? sevenDay,
+  DateTime? receivedAt,
+}) => LoginRateLimits(
+  accountSlot: slot,
+  windows: {
+    RateLimitWindowKind.fiveHour: ?fiveHour,
+    RateLimitWindowKind.sevenDay: ?sevenDay,
+  },
+  receivedAt: receivedAt ?? DateTime.utc(2026, 12, 3, 17, 40),
+);
+
+AgentSession session(AgentVendor vendor, String? slot) => AgentSession(
+  id: 'session-1',
+  vendor: vendor,
+  state: AgentSessionState.working,
+  stateName: 'working',
+  cwdBasename: 'saqlume',
+  accountSlot: slot,
+);
+
+/// A five hours' window that resets at seven tonight, used [percent].
+RateLimitWindow tonight(double percent) =>
+    window(percent, DateTime.utc(2026, 12, 3, 19));
+
+/// A week's window that resets the day after tomorrow, used [percent].
+RateLimitWindow inTwoDays(double percent) =>
+    window(percent, DateTime.utc(2026, 12, 5, 15));
+
+/// A window whose reset passed an hour ago.
+RateLimitWindow passed(double percent) =>
+    window(percent, DateTime.utc(2026, 12, 3, 17));
+
+void main() {
+  setUpAll(initializeDateFormatting);
+
+  group('limitsInSight', () {
+    final c1 = login(
+      'c1',
+      fiveHour: tonight(32),
+      receivedAt: DateTime.utc(2026, 12, 3, 17),
+    );
+    final c2 = login(
+      'c2',
+      sevenDay: inTwoDays(57),
+      receivedAt: DateTime.utc(2026, 12, 3, 17, 30),
+    );
+
+    test('takes the login of the Claude session in the centre', () {
+      expect(
+        limitsInSight([c1, c2], session(AgentVendor.claude, 'c1'), now),
+        same(c1),
+        reason: 'though c2 changed later',
+      );
+      final shared = login(null, sevenDay: inTwoDays(10));
+      expect(
+        limitsInSight([shared, c1, c2], session(AgentVendor.claude, null), now),
+        same(shared),
+      );
+    });
+
+    /// «показывай только текущий аккаунт сессии. не текущий может быть
+    /// сильно неактуальным. в окнах без сессии не показывай лимиты» (the
+    /// owner, 2026-12-04).
+    test('takes no login without a Claude session of its own in the '
+        'centre', () {
+      expect(limitsInSight([c1, c2], null, now), isNull);
+      expect(
+        limitsInSight([c1, c2], session(AgentVendor.codex, 'c1'), now),
+        isNull,
+        reason: 'a codex session has no Claude limits',
+      );
+      expect(
+        limitsInSight([c1, c2], session(AgentVendor.claude, 'c3'), now),
+        isNull,
+        reason: 'the book has nothing of c3, and c2 is not the session\'s',
+      );
+      expect(
+        limitsInSight([c1, c2], session(AgentVendor.claude, null), now),
+        isNull,
+        reason: 'the shared login is a login of its own',
+      );
+      expect(limitsInSight([], session(AgentVendor.claude, 'c1'), now), isNull);
+    });
+
+    test('never takes a login whose every window has reset', () {
+      final over = login(
+        'c2',
+        fiveHour: passed(80),
+        sevenDay: window(57, now),
+        receivedAt: DateTime.utc(2026, 12, 3, 17, 50),
+      );
+      expect(
+        limitsInSight([c1, over], session(AgentVendor.claude, 'c2'), now),
+        isNull,
+        reason: 'not another login in its place',
+      );
+      expect(
+        limitsInSight([c1, over], session(AgentVendor.claude, 'c1'), now),
+        same(c1),
+      );
+    });
+  });
+
+  group('limitColour', () {
+    test('is the bar\'s quiet grey under 75, orange from 75, red from 90', () {
+      final theme = saqlumeDarkTheme;
+      expect(limitColour(theme, 0), statusBarQuiet(theme));
+      expect(limitColour(theme, 74), statusBarQuiet(theme));
+      expect(limitColour(theme, 75), MetricChart.warmColour);
+      expect(limitColour(theme, 89), MetricChart.warmColour);
+      expect(limitColour(theme, 90), MetricChart.hotColour);
+      expect(limitColour(theme, 100), MetricChart.hotColour);
+    });
+  });
+
+  group('StatusBarLimits', () {
+    Future<void> draw(
+      WidgetTester tester,
+      LoginRateLimits login, {
+      Locale locale = const Locale('ru'),
+      ThemeData? theme,
+      Alignment where = Alignment.center,
+      bool present = true,
+    }) => tester.pumpWidget(
+      MaterialApp(
+        theme: theme ?? saqlumeDarkTheme,
+        locale: locale,
+        localizationsDelegates: localizationDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: Align(
+            alignment: where,
+            child: present
+                ? StatusBarLimits(login: login, now: now)
+                : const SizedBox(),
+          ),
+        ),
+      ),
+    );
+
+    final item = find.byKey(const ValueKey('status-bar-limits'));
+
+    String said(WidgetTester tester) => tester
+        .widget<Text>(find.descendant(of: item, matching: find.byType(Text)))
+        .textSpan!
+        .toPlainText();
+
+    /// The colour of the run of the item's words that holds [piece].
+    Color? colourOf(WidgetTester tester, String piece) {
+      final text = tester.widget<Text>(
+        find.descendant(of: item, matching: find.byType(Text)),
+      );
+      Color? found;
+      text.textSpan!.visitChildren((span) {
+        if (span is TextSpan && (span.text?.contains(piece) ?? false)) {
+          found = span.style?.color;
+          return false;
+        }
+        return true;
+      });
+      return found;
+    }
+
+    /// What the item says to VoiceOver of its card: the card's lines in
+    /// reading order, a window's number and then its reset.
+    String spoken(WidgetTester tester) => tester
+        .widget<Semantics>(
+          find.ancestor(
+            of: item,
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is Semantics && widget.properties.tooltip != null,
+            ),
+          ),
+        )
+        .properties
+        .tooltip!;
+
+    testWidgets('says one login\'s windows, its numbers rounded, after '
+        'Claude\'s spark', (tester) async {
+      final c1 = login(
+        'c1',
+        fiveHour: tonight(32.4),
+        sevenDay: inTwoDays(56.6),
+      );
+      await draw(tester, c1);
+      expect(said(tester), '5ч 32% · 7д 57%');
+      await draw(tester, c1, locale: const Locale('en'));
+      expect(said(tester), '5h 32% · 7d 57%');
+
+      final spark = find.descendant(
+        of: find.descendant(of: item, matching: find.byType(SignBeside)),
+        matching: find.byType(VendorMark),
+      );
+      expect(spark, findsOneWidget);
+      expect(tester.widget<VendorMark>(spark).vendor, AgentVendor.claude);
+      expect(tester.widget<VendorMark>(spark).color, claudeColour);
+      expect(
+        tester.getRect(spark).right,
+        lessThan(
+          tester
+              .getRect(find.descendant(of: item, matching: find.byType(Text)))
+              .left,
+        ),
+      );
+    });
+
+    testWidgets('never names the login: it is the centre session\'s own', (
+      tester,
+    ) async {
+      final c1 = login('c1', fiveHour: tonight(32), sevenDay: inTwoDays(57));
+      await draw(tester, c1);
+      expect(said(tester), '5ч 32% · 7д 57%');
+      expect(spoken(tester), startsWith('аккаунт c1\n'));
+      final shared = login(null, sevenDay: inTwoDays(10));
+      await draw(tester, shared);
+      expect(said(tester), '7д 10%');
+      expect(spoken(tester), startsWith('аккаунт общий\n'));
+    });
+
+    testWidgets('says only the windows that have not reset', (tester) async {
+      final week = login('c1', sevenDay: inTwoDays(39));
+      await draw(tester, week);
+      expect(said(tester), '7д 39%');
+
+      final over = login('c1', fiveHour: passed(80), sevenDay: inTwoDays(39));
+      await draw(tester, over);
+      expect(said(tester), '7д 39%');
+      expect(spoken(tester), isNot(contains('80%')));
+    });
+
+    testWidgets('colours each number by its own percent, the dot '
+        'quiet', (tester) async {
+      final c1 = login('c1', fiveHour: tonight(80), sevenDay: inTwoDays(92));
+      await draw(tester, c1);
+      expect(said(tester), '5ч 80% · 7д 92%');
+      final theme = Theme.of(tester.element(item));
+      expect(colourOf(tester, '80%'), MetricChart.warmColour);
+      expect(colourOf(tester, '92%'), MetricChart.hotColour);
+      expect(colourOf(tester, '·'), statusBarQuiet(theme));
+
+      final c2 = login('c2', sevenDay: inTwoDays(10));
+      await draw(tester, c2);
+      expect(colourOf(tester, '10%'), statusBarQuiet(theme));
+    });
+
+    testWidgets('colours a number by the percent it shows', (tester) async {
+      final edge = login(
+        'c1',
+        fiveHour: tonight(74.4),
+        sevenDay: inTwoDays(74.5),
+      );
+      await draw(tester, edge);
+      expect(said(tester), '5ч 74% · 7д 75%');
+      final theme = Theme.of(tester.element(item));
+      expect(colourOf(tester, '74%'), statusBarQuiet(theme));
+      expect(colourOf(tester, '75%'), MetricChart.warmColour);
+
+      final high = login(
+        'c1',
+        fiveHour: tonight(89.4),
+        sevenDay: inTwoDays(89.5),
+      );
+      await draw(tester, high);
+      expect(said(tester), '5ч 89% · 7д 90%');
+      expect(colourOf(tester, '89%'), MetricChart.warmColour);
+      expect(colourOf(tester, '90%'), MetricChart.hotColour);
+    });
+
+    final card = find.byKey(const ValueKey('status-bar-limits-card'));
+
+    /// Rests a mouse on the item until its card opens.
+    Future<TestGesture> rest(WidgetTester tester) async {
+      final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await pointer.addPointer(location: Offset.zero);
+      addTearDown(pointer.removePointer);
+      await pointer.moveTo(tester.getCenter(item));
+      await tester.pump(const Duration(milliseconds: 300));
+      return pointer;
+    }
+
+    /// The card's line that says [words].
+    Finder line(String words) =>
+        find.descendant(of: card, matching: find.text(words));
+
+    testWidgets('says to VoiceOver the login\'s windows with their resets '
+        'and when its numbers changed', (tester) async {
+      final c1 = login('c1', fiveHour: tonight(32), sevenDay: inTwoDays(57));
+      await draw(tester, c1);
+      expect(
+        spoken(tester),
+        'аккаунт c1\n'
+        '5ч: 32%\n'
+        'сброс сегодня в 19:00\n'
+        '7д: 57%\n'
+        'сброс 5 дек. в 15:00\n'
+        'обновились в 17:40',
+      );
+
+      final shared = login(
+        null,
+        sevenDay: window(39, DateTime.utc(2026, 12, 4, 15)),
+        receivedAt: DateTime.utc(2026, 12, 2, 20, 15),
+      );
+      await draw(tester, shared);
+      expect(
+        spoken(tester),
+        'аккаунт общий\n'
+        '7д: 39%\n'
+        'сброс завтра в 15:00\n'
+        'обновились вчера 20:15',
+      );
+      await draw(tester, c1, locale: const Locale('en'));
+      expect(
+        spoken(tester),
+        'account c1\n'
+        '5h: 32%\n'
+        'resets today at 19:00\n'
+        '7d: 57%\n'
+        'resets Dec 5 at 15:00\n'
+        'updated at 17:40',
+      );
+    });
+
+    /// «давай сделаем не тултипом, а в виде небольшой карточки серого
+    /// цвета» (the owner, 2026-12-04).
+    testWidgets('opens a small grey card of the panel over itself, not a '
+        'tooltip, after the panel\'s wait', (tester) async {
+      // One window: its lines fit a card of the panel even in the test's
+      // type, whose every letter is as wide as the type is high.
+      final c1 = login('c1', sevenDay: inTwoDays(57));
+      await draw(tester, c1);
+      expect(find.byType(Tooltip), findsNothing);
+      final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await pointer.addPointer(location: Offset.zero);
+      addTearDown(pointer.removePointer);
+
+      // Crossing the item on the way elsewhere opens nothing.
+      await pointer.moveTo(tester.getCenter(item));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(card, findsNothing);
+      await pointer.moveTo(Offset.zero);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(card, findsNothing);
+
+      // Resting on it does: the panel's card, on the panel's grey, over the
+      // item with its middle over the item's, and no wider than it needs.
+      await pointer.moveTo(tester.getCenter(item));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(card, findsOneWidget);
+      final surface = find.descendant(
+        of: card,
+        matching: find.byType(HoverCardSurface),
+      );
+      expect(surface, findsOneWidget);
+      expect(
+        tester
+            .widget<Material>(
+              find.descendant(of: surface, matching: find.byType(Material)),
+            )
+            .color,
+        saqlumeDarkTheme.colorScheme.surfaceContainerHighest,
+      );
+      final at = tester.getRect(card);
+      expect(at.bottom, moreOrLessEquals(tester.getRect(item).top));
+      expect(at.center.dx, moreOrLessEquals(tester.getCenter(item).dx));
+      expect(at.width, lessThan(320));
+
+      // The pointer goes up onto the card, and it stays.
+      await pointer.moveTo(at.center);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(card, findsOneWidget);
+
+      // Off both, it closes.
+      await pointer.moveTo(Offset.zero);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(card, findsNothing);
+    });
+
+    testWidgets('its card goes under the item where there is no room above '
+        'it, and keeps inside the window', (tester) async {
+      final c1 = login('c1', sevenDay: inTwoDays(57));
+      await draw(tester, c1, where: Alignment.topRight);
+      final pointer = await rest(tester);
+      final at = tester.getRect(card);
+      expect(at.top, moreOrLessEquals(tester.getRect(item).bottom));
+      expect(at.right, moreOrLessEquals(800 - 8), reason: 'the cards\' margin');
+      await pointer.moveTo(Offset.zero);
+      await tester.pump(const Duration(milliseconds: 300));
+    });
+
+    testWidgets('its card takes the light panel\'s grey and yellow in the '
+        'light theme', (tester) async {
+      final c1 = login('c1', sevenDay: inTwoDays(57));
+      await draw(tester, c1, theme: saqlumeTheme);
+      final pointer = await rest(tester);
+      final surface = find.descendant(
+        of: card,
+        matching: find.byType(HoverCardSurface),
+      );
+      expect(
+        tester
+            .widget<Material>(
+              find.descendant(of: surface, matching: find.byType(Material)),
+            )
+            .color,
+        saqlumeTheme.colorScheme.surfaceContainerHighest,
+      );
+      Color? login1;
+      tester.widget<Text>(line('аккаунт c1')).textSpan?.visitChildren((span) {
+        if (span is TextSpan && span.text == 'c1') {
+          login1 = span.style?.color;
+          return false;
+        }
+        return true;
+      });
+      expect(login1, cardLabelColour(saqlumeTheme));
+      await pointer.moveTo(Offset.zero);
+      await tester.pump(const Duration(milliseconds: 300));
+    });
+
+    testWidgets('its card goes with the item when the limits leave the bar '
+        'under it', (tester) async {
+      final c1 = login('c1', sevenDay: inTwoDays(57));
+      await draw(tester, c1);
+      await rest(tester);
+      expect(card, findsOneWidget);
+      await draw(tester, c1, present: false);
+      expect(card, findsNothing);
+      // No timer of the card outlives it.
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.takeException(), isNull);
+    });
+
+    /// «тултип сделай в колонку: c1 / 7д: 0% / сброс ... / обновились ...
+    /// 5-часовой и недельный в одной строке», «c1 замени на "аккаунт c1" как
+    /// в карточке агентов» (the owner, 2026-12-04).
+    testWidgets('its card stands in a column: the account over its windows '
+        'side by side, each reset under its number', (tester) async {
+      final c1 = login('c1', fiveHour: tonight(32), sevenDay: inTwoDays(57));
+      await draw(tester, c1);
+      final pointer = await rest(tester);
+
+      Rect at(String words) => tester.getRect(line(words));
+      final name = at('аккаунт c1');
+      final five = at('5ч: 32%');
+      final week = at('7д: 57%');
+      final fiveResets = at('сброс сегодня в 19:00');
+      final weekResets = at('сброс 5 дек. в 15:00');
+      final changed = at('обновились в 17:40');
+      expect(five.top, moreOrLessEquals(name.bottom));
+      expect(five.left, moreOrLessEquals(name.left));
+      expect(week.top, moreOrLessEquals(five.top), reason: 'one line');
+      expect(week.left, greaterThan(fiveResets.right));
+      expect(fiveResets.left, moreOrLessEquals(five.left));
+      expect(fiveResets.top, moreOrLessEquals(five.bottom));
+      expect(weekResets.left, moreOrLessEquals(week.left));
+      expect(weekResets.top, moreOrLessEquals(week.bottom));
+      expect(changed.left, moreOrLessEquals(name.left));
+      expect(changed.top, moreOrLessEquals(fiveResets.bottom));
+
+      // The account as the card of an agent names it: the word plain, the
+      // login in the cards' yellow.
+      final theme = saqlumeDarkTheme;
+      Color? colourOf(String words, String piece) {
+        Color? found;
+        tester.widget<Text>(line(words)).textSpan?.visitChildren((span) {
+          if (span is TextSpan && span.text == piece) {
+            found = span.style?.color;
+            return false;
+          }
+          return true;
+        });
+        return found;
+      }
+
+      expect(colourOf('аккаунт c1', 'c1'), cardLabelColour(theme));
+      expect(
+        tester.widget<Text>(line('5ч: 32%')).style?.color,
+        theme.textTheme.bodySmall?.color,
+        reason: 'under 75 the card\'s own words',
+      );
+      expect(
+        tester.widget<Text>(line('сброс сегодня в 19:00')).style?.color,
+        cardQuietColour(theme),
+      );
+      expect(
+        tester.widget<Text>(line('обновились в 17:40')).style?.color,
+        cardQuietColour(theme),
+      );
+
+      // VoiceOver reads the very lines the card shows; only their order
+      // differs, a number before its reset.
+      final shownLines = [
+        for (final text in tester.widgetList<Text>(
+          find.descendant(of: card, matching: find.byType(Text)),
+        ))
+          text.data ?? text.textSpan!.toPlainText(),
+      ]..sort();
+      expect(shownLines, spoken(tester).split('\n')..sort());
+      await pointer.moveTo(Offset.zero);
+      await tester.pump(const Duration(milliseconds: 300));
+    });
+
+    testWidgets('its card colours a number as the bar does', (tester) async {
+      final hot = login('c1', fiveHour: tonight(80), sevenDay: inTwoDays(92));
+      await draw(tester, hot);
+      final pointer = await rest(tester);
+      Color? colour(String words) =>
+          tester.widget<Text>(line(words)).style?.color;
+      expect(colour('5ч: 80%'), MetricChart.warmColour);
+      expect(colour('7д: 92%'), MetricChart.hotColour);
+      await pointer.moveTo(Offset.zero);
+      await tester.pump(const Duration(milliseconds: 300));
+    });
+  });
+}

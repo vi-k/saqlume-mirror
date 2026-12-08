@@ -1,0 +1,9 @@
+{
+  "comment": "Every state Saqlume's MCP server may be in for a vendor, as both sides name it on the wire under `mcp` in describe_hooks. The Swift side holds MCPServerState to this list; the panel side holds its own, which carries one case more — `unknown`, for a word a later helper may send, or none from an earlier one.",
+  "states": [
+    "installed",
+    "missing",
+    "conflict",
+    "unsupported"
+  ]
+}

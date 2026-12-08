@@ -1,0 +1,5 @@
+# A step does not write entered. Review: m4.
+in: MoveTo
+property: GateHeld
+-     /\ entered' = [entered EXCEPT ![i] = @ \cup {k}]
++     /\ entered' = entered

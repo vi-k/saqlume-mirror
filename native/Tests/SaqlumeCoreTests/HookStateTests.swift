@@ -1,0 +1,1089 @@
+import Foundation
+import XCTest
+@testable import SaqlumeCore
+
+/// What the helper is allowed to say about a hook it did not just install.
+///
+/// The panel offered «Install» and «Repair» side by side because nothing here
+/// answered which word was true. Every case below is one answer it can now give,
+/// and each of them is a state the owner's machine can actually be in.
+final class HookStateTests: XCTestCase {
+    private var root: URL!
+    private var codexHooksURL: URL!
+    private var codexConfigURL: URL!
+    private var claudeSettingsURL: URL!
+    private var agyHooksURL: URL!
+    private var bridgeURL: URL!
+
+    override func setUpWithError() throws {
+        root = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        codexHooksURL = root.appendingPathComponent("home/.codex/hooks.json")
+        codexConfigURL = root.appendingPathComponent("home/.codex/config.toml")
+        claudeSettingsURL = root.appendingPathComponent("home/.claude/settings.json")
+        agyHooksURL = root.appendingPathComponent("home/.gemini/config/hooks.json")
+        bridgeURL = root.appendingPathComponent("data/bin/saqlume-hook")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        if let root { try? FileManager.default.removeItem(at: root) }
+    }
+
+    func testAConfigWithoutOurHandlerIsAbsent() throws {
+        try writeJSON([
+            "hooks": ["PreToolUse": [["hooks": [["type": "command", "command": "/usr/bin/other"]]]]],
+        ], to: claudeSettingsURL)
+
+        let reading = makeEditor().inspect(vendor: .claude, bridgeURL: bridgeURL)
+
+        XCTAssertEqual(reading.state, .absent)
+        XCTAssertEqual(reading.reasons, [])
+        XCTAssertEqual(reading.configPath, claudeSettingsURL.path)
+    }
+
+    /// A file that was never written is the same answer as a file without our
+    /// handler: nothing of ours stands there.
+    func testAConfigThatIsNotThereIsAbsent() throws {
+        let reading = makeEditor().inspect(vendor: .claude, bridgeURL: bridgeURL)
+
+        XCTAssertEqual(reading.state, .absent)
+    }
+
+    func testAFreshlyInstalledConfigIsReady() throws {
+        let editor = makeEditor()
+        try editor.install(vendor: .claude, bridgeURL: bridgeURL)
+
+        let reading = editor.inspect(vendor: .claude, bridgeURL: bridgeURL)
+
+        XCTAssertEqual(reading.state, .ready)
+        XCTAssertEqual(reading.reasons, [])
+    }
+
+    /// The path inside the command used to be ignored entirely: any absolute
+    /// path counted as ours. A hook left behind by an app that moved points at
+    /// a bridge that is not published any more.
+    func testAHandlerPointingSomewhereElseNeedsRepair() throws {
+        let editor = makeEditor()
+        try editor.install(vendor: .claude, bridgeURL: root.appendingPathComponent("old/saqlume-hook"))
+
+        let reading = editor.inspect(vendor: .claude, bridgeURL: bridgeURL)
+
+        XCTAssertEqual(reading.state, .needsRepair)
+        // The status line written beside the handler names the same old
+        // bridge, and a line at another bridge is a line of ours that is not
+        // standing.
+        XCTAssertEqual(reading.reasons, [.commandElsewhere, .statusLineMissing])
+    }
+
+    /// An older build knew fewer events. The hook it wrote still works, and
+    /// still misses the word that moves a session off «waiting for you».
+    func testAHandlerMissingAnEventNeedsRepair() throws {
+        let editor = makeEditor()
+        try editor.install(vendor: .claude, bridgeURL: bridgeURL)
+        try removeEvent("UserPromptSubmit", from: claudeSettingsURL)
+
+        let reading = editor.inspect(vendor: .claude, bridgeURL: bridgeURL)
+
+        XCTAssertEqual(reading.state, .needsRepair)
+        XCTAssertEqual(reading.reasons, [.eventsMissing])
+    }
+
+    /// The hooks a build before task 130 wrote: everything but the end of a
+    /// turn an API error cut and the owner's interrupt. One «Repair» writes
+    /// both.
+    func testAHandlerWrittenBeforeTheFailedTurnNeedsRepair() throws {
+        let editor = makeEditor()
+        try editor.install(vendor: .claude, bridgeURL: bridgeURL)
+        try removeEvent("StopFailure", from: claudeSettingsURL)
+        try removeEvent("Interrupt", from: claudeSettingsURL)
+
+        XCTAssertEqual(editor.inspect(vendor: .claude, bridgeURL: bridgeURL).reasons, [.eventsMissing])
+
+        try editor.install(vendor: .claude, bridgeURL: bridgeURL)
+        XCTAssertEqual(editor.inspect(vendor: .claude, bridgeURL: bridgeURL).reasons, [])
+    }
+
+    /// Installing and removing would both fail on this file, so the owner is
+    /// told rather than offered a button that always refuses.
+    func testAConfigThatDoesNotParseIsUnreadable() throws {
+        try writeData(Data("{ not json".utf8), to: claudeSettingsURL)
+
+        let reading = makeEditor().inspect(vendor: .claude, bridgeURL: bridgeURL)
+
+        XCTAssertEqual(reading.state, .unreadable)
+        XCTAssertEqual(reading.reasons, [])
+    }
+
+    /// Codex will not run a handler it has never shown its owner.
+    ///
+    /// Trust is recorded per handler under `[hooks.state]` in `config.toml`, and
+    /// Codex says of a handler without one: «1 hook needs review before it can
+    /// run». Measured 2026-09-15 through `hooks/list` on `codex app-server`: the
+    /// owner's nine handlers come back `trusted`, the same nine in a home that
+    /// has never been asked come back `untrusted`. Saqlume writes the handler
+    /// and not the trust, so on a new installation every Codex hook stands in
+    /// the file, counts as enabled, and never runs — and the panel used to call
+    /// that ready.
+    func testCodexHooksTheOwnerHasNotBeenShownNeedReview() throws {
+        let editor = makeEditor()
+        try editor.install(vendor: .codex, bridgeURL: bridgeURL)
+        try writeData(Data("model = \"gpt-5.6-sol\"\n".utf8), to: codexConfigURL)
+
+        let reading = editor.inspect(vendor: .codex, bridgeURL: bridgeURL)
+
+        XCTAssertEqual(reading.state, .needsRepair)
+        XCTAssertEqual(reading.reasons, [.hooksNotTrusted])
+    }
+
+    /// One event trusted and the rest not is the same answer as none trusted:
+    /// the hook reports some of what the session does and stays silent about the
+    /// rest, which is the state that reads as a working installation.
+    func testCodexTrustedOnOneEventOnlyStillNeedsReview() throws {
+        let editor = makeEditor()
+        try editor.install(vendor: .codex, bridgeURL: bridgeURL)
+        try writeData(Data(trustedHooksTOML(events: ["SessionStart"]).utf8), to: codexConfigURL)
+
+        let reading = editor.inspect(vendor: .codex, bridgeURL: bridgeURL)
+
+        XCTAssertEqual(reading.state, .needsRepair)
+        XCTAssertEqual(reading.reasons, [.hooksNotTrusted])
+    }
+
+    func testCodexTrustedOnEveryEventIsReady() throws {
+        let editor = makeEditor()
+        try editor.install(vendor: .codex, bridgeURL: bridgeURL)
+        try writeData(
+            Data(trustedHooksTOML(events: CodexHookAdapter.events, extra: Self.codexGuardKeys).utf8),
+            to: codexConfigURL
+        )
+
+        let reading = editor.inspect(vendor: .codex, bridgeURL: bridgeURL)
+
+        XCTAssertEqual(reading.state, .ready)
+        XCTAssertEqual(reading.reasons, [])
+    }
+
+    // MARK: - The device guard
+
+    /// The events stand and the guard does not — an installation written by a
+    /// build before the guard, or one the owner trimmed by hand. The hooks
+    /// report everything, and nothing answers for a command aimed at a phone
+    /// someone else holds. Asynchronous, behind another matcher, or cut by the
+    /// vendor before the bridge's second and a half is the same answer: the
+    /// guard then runs too late to stop anything, or never, or is killed
+    /// before the helper speaks.
+    func testStandingHooksWithoutGuardNeedRepair() throws {
+        let editor = makeEditor()
+        for (name, edit) in Self.brokenGuards {
+            try editor.install(vendor: .claude, bridgeURL: bridgeURL)
+            try editGuard(in: claudeSettingsURL, vendor: .claude, edit)
+
+            let reading = editor.inspect(vendor: .claude, bridgeURL: bridgeURL)
+
+            XCTAssertEqual(reading.state, .needsRepair, name)
+            XCTAssertEqual(reading.reasons, [.guardMissing], name)
+        }
+
+        try editor.install(vendor: .claude, bridgeURL: bridgeURL)
+        XCTAssertEqual(
+            editor.inspect(vendor: .claude, bridgeURL: bridgeURL).state,
+            .ready,
+            "the press puts it back"
+        )
+    }
+
+    /// A guard standing on another event is not the guard: it is ours to
+    /// rewrite, and it answers for nothing.
+    func testAGuardOnAnotherEventIsMissing() throws {
+        let editor = makeEditor()
+        try editor.install(vendor: .claude, bridgeURL: bridgeURL)
+        var moved: [String: Any]?
+        try editGuard(in: claudeSettingsURL, vendor: .claude) { group in
+            moved = group
+            return nil
+        }
+        var object = try XCTUnwrap(
+            try JSONSerialization.jsonObject(with: Data(contentsOf: claudeSettingsURL)) as? [String: Any]
+        )
+        var hooks = try XCTUnwrap(object["hooks"] as? [String: Any])
+        hooks["PostToolUse"] = (hooks["PostToolUse"] as? [Any] ?? []) + [try XCTUnwrap(moved)]
+        object["hooks"] = hooks
+        try writeJSON(object, to: claudeSettingsURL)
+
+        XCTAssertEqual(editor.inspect(vendor: .claude, bridgeURL: bridgeURL).reasons, [.guardMissing])
+    }
+
+    /// Codex's own: every handler trusted where it stands, and the guard gone,
+    /// asynchronous, behind another matcher or under too short a timeout.
+    func testCodexStandingHooksWithoutGuardNeedRepair() throws {
+        let editor = makeEditor()
+        try writeData(
+            Data(trustedHooksTOML(events: CodexHookAdapter.events, extra: Self.codexGuardKeys).utf8),
+            to: codexConfigURL
+        )
+        for (name, edit) in Self.brokenGuards {
+            try editor.install(vendor: .codex, bridgeURL: bridgeURL)
+            try editGuard(in: codexHooksURL, vendor: .codex, edit)
+
+            let reading = editor.inspect(vendor: .codex, bridgeURL: bridgeURL)
+
+            XCTAssertEqual(reading.state, .needsRepair, name)
+            XCTAssertEqual(reading.reasons, [.guardMissing], name)
+        }
+
+        try editor.install(vendor: .codex, bridgeURL: bridgeURL)
+        XCTAssertEqual(editor.inspect(vendor: .codex, bridgeURL: bridgeURL).state, .ready, "the press puts it back")
+    }
+
+    /// The vendor's own timeout is the guard's to stand under only when it
+    /// outlasts the bridge's second and a half: none at all leaves the
+    /// vendor's default, two seconds clears it, and the press writes five
+    /// back over anything shorter.
+    func testAGuardTimeoutLongEnoughStands() throws {
+        let editor = makeEditor()
+        let timeouts: [(String, Any?)] = [("none", nil), ("two", 2), ("two and a half", 2.5)]
+        for (name, timeout) in timeouts {
+            try editor.install(vendor: .claude, bridgeURL: bridgeURL)
+            try editGuard(in: claudeSettingsURL, vendor: .claude) { group in
+                Self.editingHandler(of: group) { $0["timeout"] = timeout }
+            }
+
+            XCTAssertEqual(editor.inspect(vendor: .claude, bridgeURL: bridgeURL).reasons, [], name)
+        }
+
+        try editGuard(in: claudeSettingsURL, vendor: .claude) { group in
+            Self.editingHandler(of: group) { $0["timeout"] = 1 }
+        }
+        XCTAssertEqual(editor.inspect(vendor: .claude, bridgeURL: bridgeURL).reasons, [.guardMissing])
+        try editor.install(vendor: .claude, bridgeURL: bridgeURL)
+        var timeout: Any?
+        try editGuard(in: claudeSettingsURL, vendor: .claude) { group in
+            timeout = (group["hooks"] as? [[String: Any]])?.first?["timeout"]
+            return group
+        }
+        XCTAssertEqual(timeout as? Int, 5, "the press rewrites the timeout")
+        XCTAssertEqual(editor.inspect(vendor: .claude, bridgeURL: bridgeURL).state, .ready)
+    }
+
+    /// The guard written into a Codex installation the owner had already
+    /// trusted is a handler Codex has not shown him, so it will not run. That
+    /// is the fault the panel already has a row and a banner for — trust it in
+    /// `/hooks` — and not a missing guard, which a press here would only write
+    /// again.
+    func testCodexGuardNotYetTrustedIsUntrustedNotMissing() throws {
+        let editor = makeEditor()
+        try editor.install(vendor: .codex, bridgeURL: bridgeURL)
+        try writeData(
+            Data(trustedHooksTOML(events: CodexHookAdapter.events).utf8),
+            to: codexConfigURL
+        )
+
+        let reading = editor.inspect(vendor: .codex, bridgeURL: bridgeURL)
+
+        XCTAssertEqual(reading.state, .needsRepair)
+        XCTAssertEqual(reading.reasons, [.hooksNotTrusted])
+    }
+
+    /// Trust is read where each handler of ours stands, not at the first
+    /// group of its event: an owner's own `PreToolUse` hook ahead of ours
+    /// moves our event handler to the second group and the guard to the
+    /// third, and his trusted hook in the first place says nothing about
+    /// either.
+    func testCodexTrustIsReadWhereEachHandlerStands() throws {
+        try writeJSON([
+            "hooks": ["PreToolUse": [[
+                "matcher": "Bash",
+                "hooks": [["type": "command", "command": "/usr/local/bin/mine"]],
+            ]]],
+        ], to: codexHooksURL)
+        let editor = makeEditor()
+        try editor.install(vendor: .codex, bridgeURL: bridgeURL)
+        let others = CodexHookAdapter.events.filter { $0 != "PreToolUse" }
+
+        try writeData(Data(trustedHooksTOML(events: CodexHookAdapter.events).utf8), to: codexConfigURL)
+        XCTAssertEqual(editor.inspect(vendor: .codex, bridgeURL: bridgeURL).reasons, [.hooksNotTrusted])
+
+        try writeData(
+            Data(trustedHooksTOML(events: others, extra: ["pre_tool_use:1:0", "pre_tool_use:2:0", "stop:1:0"]).utf8),
+            to: codexConfigURL
+        )
+        XCTAssertEqual(editor.inspect(vendor: .codex, bridgeURL: bridgeURL).reasons, [])
+    }
+
+    /// The summary's stop guard (`SummaryStopGuard`) gone, asynchronous,
+    /// behind a matcher or cut before it answers is a reason of its own: the
+    /// device guard still stands, and the panel says which one is missing.
+    func testStandingHooksWithoutStopGuardNeedRepair() throws {
+        let editor = makeEditor()
+        try writeData(
+            Data(trustedHooksTOML(events: CodexHookAdapter.events, extra: Self.codexGuardKeys).utf8),
+            to: codexConfigURL
+        )
+        let broken: [(String, ([String: Any]) -> [String: Any]?)] = [
+            ("missing", { _ in nil }),
+            ("async", { group in Self.editingHandler(of: group) { $0["async"] = true } }),
+            ("a matcher", { group in
+                var group = group
+                group["matcher"] = "*"
+                return group
+            }),
+            ("a one-second timeout", { group in Self.editingHandler(of: group) { $0["timeout"] = 1 } }),
+        ]
+        for (vendor, url) in [(AgentVendor.claude, claudeSettingsURL!), (.codex, codexHooksURL!)] {
+            for (name, edit) in broken {
+                try editor.install(vendor: vendor, bridgeURL: bridgeURL)
+                try editGuard(in: url, vendor: vendor, event: "Stop", edit)
+
+                let reading = editor.inspect(vendor: vendor, bridgeURL: bridgeURL)
+
+                XCTAssertEqual(reading.state, .needsRepair, "\(vendor), \(name)")
+                XCTAssertEqual(reading.reasons, [.stopGuardMissing], "\(vendor), \(name)")
+            }
+
+            try editor.install(vendor: vendor, bridgeURL: bridgeURL)
+            XCTAssertEqual(editor.inspect(vendor: vendor, bridgeURL: bridgeURL).state, .ready, "\(vendor)")
+        }
+    }
+
+    /// Claude Code's picker guard (`PickerGuard`) gone, asynchronous, behind
+    /// another tool or cut before it answers is a reason of its own; the
+    /// group it stands in is the picker's alone, with its day's timeout.
+    func testStandingHooksWithoutPickerGuardNeedRepair() throws {
+        let editor = makeEditor()
+        for (name, edit) in Self.brokenGuards {
+            try editor.install(vendor: .claude, bridgeURL: bridgeURL)
+            try editGuard(in: claudeSettingsURL, vendor: .claude, event: "PermissionRequest", edit)
+
+            let reading = editor.inspect(vendor: .claude, bridgeURL: bridgeURL)
+
+            XCTAssertEqual(reading.state, .needsRepair, name)
+            XCTAssertEqual(reading.reasons, [.pickerGuardMissing], name)
+        }
+
+        try editor.install(vendor: .claude, bridgeURL: bridgeURL)
+        XCTAssertEqual(editor.inspect(vendor: .claude, bridgeURL: bridgeURL).state, .ready)
+        var group: [String: Any]?
+        try editGuard(in: claudeSettingsURL, vendor: .claude, event: "PermissionRequest") {
+            group = $0
+            return $0
+        }
+        XCTAssertEqual(group?["matcher"] as? String, "AskUserQuestion")
+        let handler = (group?["hooks"] as? [[String: Any]])?.first
+        XCTAssertEqual(handler?["timeout"] as? Int, 86_400)
+        XCTAssertNil(handler?["async"])
+    }
+
+    /// Codex gets no picker guard, and a hook without one is not short of
+    /// it.
+    func testCodexIsNotShortOfAPickerGuard() throws {
+        let editor = makeEditor()
+        try writeData(
+            Data(trustedHooksTOML(events: CodexHookAdapter.events, extra: Self.codexGuardKeys).utf8),
+            to: codexConfigURL
+        )
+        try editor.install(vendor: .codex, bridgeURL: bridgeURL)
+
+        XCTAssertEqual(editor.inspect(vendor: .codex, bridgeURL: bridgeURL).reasons, [])
+        let hooks = try XCTUnwrap(
+            try JSONSerialization.jsonObject(with: Data(contentsOf: codexHooksURL)) as? [String: Any]
+        )["hooks"] as? [String: Any]
+        let groups = hooks?["PermissionRequest"] as? [[String: Any]] ?? []
+        XCTAssertFalse(groups.contains { $0["matcher"] as? String == "AskUserQuestion" })
+    }
+
+    /// agy has no guard, and a hook without one is not short of it.
+    func testAgyIsNotShortOfAGuard() throws {
+        let editor = makeEditor()
+        try editor.install(vendor: .agy, bridgeURL: bridgeURL)
+
+        XCTAssertEqual(editor.inspect(vendor: .agy, bridgeURL: bridgeURL).reasons, [])
+    }
+
+    /// The hooks stand and Claude Code's status line does not run our bridge
+    /// — the user's own line written back by `/statusline`, ours at another
+    /// bridge, ours under a type Claude Code does not run, or none at all —
+    /// so the limits do not arrive, and one press wraps the line again.
+    func testStandingHooksWithoutOurStatusLineNeedRepair() throws {
+        let editor = makeEditor()
+        let ours = HookConfigurationEditor.statusLineCommand(bridgeURL: bridgeURL, then: nil)
+        let lines: [(String, Any?)] = [
+            ("the user's own", ["type": "command", "command": "~/.claude/statusline.sh"]),
+            ("ours at another bridge", [
+                "type": "command",
+                "command": HookConfigurationEditor.statusLineCommand(
+                    bridgeURL: root.appendingPathComponent("old/saqlume-hook"),
+                    then: "~/.claude/statusline.sh"
+                ),
+            ]),
+            ("ours without its type", ["command": ours]),
+            ("none", nil),
+        ]
+        for (name, line) in lines {
+            try editor.install(vendor: .claude, bridgeURL: bridgeURL)
+            var settings = try XCTUnwrap(
+                try JSONSerialization.jsonObject(with: Data(contentsOf: claudeSettingsURL)) as? [String: Any]
+            )
+            settings["statusLine"] = line
+            try writeJSON(settings, to: claudeSettingsURL)
+
+            let reading = editor.inspect(vendor: .claude, bridgeURL: bridgeURL)
+
+            XCTAssertEqual(reading.state, .needsRepair, name)
+            XCTAssertEqual(reading.reasons, [.statusLineMissing], name)
+        }
+
+        try editor.install(vendor: .claude, bridgeURL: bridgeURL)
+        XCTAssertEqual(editor.inspect(vendor: .claude, bridgeURL: bridgeURL).state, .ready)
+    }
+
+    /// A user's line with a mark beside a quote — after one, first, or a
+    /// prepended one last — is wrapped into a line that stands. Read by
+    /// characters, our own wrapper around it read as someone else's and the
+    /// row asked for a repair that could never lift it.
+    func testAWrappedLineWithMarksAtItsQuotesStands() throws {
+        for users in ["x'\u{301}y", "\u{301}x", "x\u{600}"] {
+            try writeJSON(["statusLine": ["type": "command", "command": users]], to: claudeSettingsURL)
+            let editor = makeEditor()
+
+            try editor.install(vendor: .claude, bridgeURL: bridgeURL)
+
+            let reading = editor.inspect(vendor: .claude, bridgeURL: bridgeURL)
+            XCTAssertEqual(reading.state, .ready, users.unicodeScalars.map { "\($0.value)" }.joined(separator: " "))
+            XCTAssertEqual(reading.reasons, [])
+        }
+    }
+
+    /// Without a hook of ours there is nothing of ours to repair, whatever
+    /// the status line says: the answer stays «not installed».
+    func testAStatusLineWithoutHooksIsAbsent() throws {
+        let lines: [[String: Any]] = [
+            ["type": "command", "command": "~/.claude/statusline.sh"],
+            ["type": "command", "command": HookConfigurationEditor.statusLineCommand(bridgeURL: bridgeURL, then: nil)],
+        ]
+        for line in lines {
+            try writeJSON(["statusLine": line], to: claudeSettingsURL)
+
+            let reading = makeEditor().inspect(vendor: .claude, bridgeURL: bridgeURL)
+
+            XCTAssertEqual(reading.state, .absent)
+            XCTAssertEqual(reading.reasons, [])
+        }
+    }
+
+    /// The status line is Claude Code's: Codex and agy are never short of it.
+    func testOnlyClaudeIsShortOfAStatusLine() throws {
+        let editor = makeEditor()
+        for vendor in [AgentVendor.codex, .agy] {
+            try editor.install(vendor: vendor, bridgeURL: bridgeURL)
+
+            XCTAssertFalse(
+                editor.inspect(vendor: vendor, bridgeURL: bridgeURL).reasons.contains(.statusLineMissing),
+                "\(vendor)"
+            )
+        }
+    }
+
+    /// The panel asks what stands in the configurations when it connects, when
+    /// the owner opens the page, and right after a button here. A hook that
+    /// stops running while the panel simply sits there — Codex given a handler
+    /// it has not been shown, an owner editing his own file — would go unsaid
+    /// until one of those happened, and an application left up for a week meets
+    /// none of them. So every snapshot carries a word for «the files are not
+    /// what they were», and the panel asks again only when they are not.
+    ///
+    /// Written against the real stamp rather than a substituted one: a stamp
+    /// every case hands in is a stamp nobody has watched compute.
+    func testTheConfigurationStampMovesWithTheFilesAndOnlyWithThem() throws {
+        let editor = makeEditor()
+        let empty = editor.configurationStamp()
+        XCTAssertFalse(empty.isEmpty, "a machine with no configuration still has an answer")
+        XCTAssertEqual(empty, editor.configurationStamp(), "nothing moved, nothing changed")
+
+        try editor.install(vendor: .codex, bridgeURL: bridgeURL)
+        let installed = editor.configurationStamp()
+        XCTAssertNotEqual(installed, empty, "a file that appeared is a file that moved")
+        XCTAssertEqual(installed, editor.configurationStamp())
+
+        try writeData(Data("model = \"gpt-5.6-sol\"\n".utf8), to: codexConfigURL)
+        let edited = editor.configurationStamp()
+        XCTAssertNotEqual(edited, installed, "the file the owner edits is one of the four")
+
+        try editor.install(vendor: .agy, bridgeURL: bridgeURL)
+        XCTAssertNotEqual(editor.configurationStamp(), edited, "and so are the other three")
+    }
+
+    /// The helper is one process for days, and the stamp is read from the same
+    /// four URLs every five seconds. `URL.resourceValues` answers from a cache
+    /// once it has answered, so a stamp built that way is computed once and
+    /// repeated for the life of the process — measured on the owner's machine
+    /// 2026-09-15: his `config.toml` was rewritten at 15:15:08 and the stamp
+    /// did not move, while a helper started afterwards read a different one.
+    /// The case that shipped it missed this by writing each file once.
+    func testTheConfigurationStampIsReadAgainRatherThanRemembered() throws {
+        let editor = makeEditor()
+        try editor.install(vendor: .codex, bridgeURL: bridgeURL)
+        try writeData(Data("model = \"gpt-5.6-sol\"\n".utf8), to: codexConfigURL)
+        let first = editor.configurationStamp()
+
+        for step in 1...3 {
+            try writeData(
+                Data("model = \"gpt-5.6-sol\"\n# \(String(repeating: "x", count: step))\n".utf8),
+                to: codexConfigURL
+            )
+            XCTAssertNotEqual(
+                editor.configurationStamp(),
+                first,
+                "the file moved for the \(step) time and the stamp stayed"
+            )
+        }
+    }
+
+    func testCodexHooksTurnedOffExplicitlyNeedRepair() throws {
+        let editor = makeEditor()
+        try editor.install(vendor: .codex, bridgeURL: bridgeURL)
+        // Shown to Codex, so the one fault here is the switch and not the review.
+        let trusted = trustedHooksTOML(events: CodexHookAdapter.events, extra: Self.codexGuardKeys)
+        try writeData(Data(("[features]\nhooks = false\n" + trusted).utf8), to: codexConfigURL)
+
+        let reading = editor.inspect(vendor: .codex, bridgeURL: bridgeURL)
+
+        XCTAssertEqual(reading.state, .needsRepair)
+        XCTAssertEqual(reading.reasons, [.hooksDisabledInConfig])
+    }
+
+    /// The state on the owner's own machine, and the reason this case exists:
+    /// his `config.toml` has no `[features]` section at all while his Codex
+    /// hooks are written and working. The installer never adds the key either —
+    /// it only turns an explicit `false` around. Calling a missing key a fault
+    /// would declare a working installation broken.
+    func testCodexWithoutTheFeatureKeyIsReady() throws {
+        let editor = makeEditor()
+        try editor.install(vendor: .codex, bridgeURL: bridgeURL)
+        // The handlers are shown to Codex here, which is the other half of a
+        // working installation and has a case of its own above.
+        let trusted = trustedHooksTOML(events: CodexHookAdapter.events, extra: Self.codexGuardKeys)
+        try writeData(Data(("model = \"gpt-5.6-sol\"\n" + trusted).utf8), to: codexConfigURL)
+
+        let reading = editor.inspect(vendor: .codex, bridgeURL: bridgeURL)
+
+        XCTAssertEqual(reading.state, .ready)
+        XCTAssertEqual(reading.reasons, [])
+    }
+
+    func testACodexConfigThatDoesNotParseIsUnreadable() throws {
+        let editor = makeEditor()
+        try editor.install(vendor: .codex, bridgeURL: bridgeURL)
+        try writeData(Data("[features\nhooks = true\n".utf8), to: codexConfigURL)
+
+        let reading = editor.inspect(vendor: .codex, bridgeURL: bridgeURL)
+
+        XCTAssertEqual(reading.state, .unreadable)
+    }
+
+    // MARK: - The bridge, which the manager owns and the editor never sees
+
+    func testAPublishedBridgeThatMatchesTheBundleIsReady() throws {
+        let manager = try makeManager(published: "hook-binary", shipped: "hook-binary")
+        try manager.editor.install(vendor: .claude, bridgeURL: bridgeURL)
+
+        let state = manager.manager.state(vendor: .claude)
+
+        XCTAssertEqual(state.state, .ready)
+        XCTAssertEqual(state.reasons, [])
+        XCTAssertEqual(state.vendor, .claude)
+        XCTAssertEqual(state.configPath, claudeSettingsURL.path)
+    }
+
+    /// The case measured on the owner's machine: the configuration is perfect
+    /// and the bridge under it is three days old, because publishing happens
+    /// only when a button is pressed.
+    func testABridgeOlderThanTheBundleNeedsRepair() throws {
+        let manager = try makeManager(published: "hook-binary", shipped: "hook-binary-rebuilt")
+        try manager.editor.install(vendor: .claude, bridgeURL: bridgeURL)
+
+        let state = manager.manager.state(vendor: .claude)
+
+        XCTAssertEqual(state.state, .needsRepair)
+        XCTAssertEqual(state.reasons, [.bridgeStale])
+    }
+
+    func testAMissingBridgeNeedsRepair() throws {
+        let manager = try makeManager(published: nil, shipped: "hook-binary")
+        try manager.editor.install(vendor: .claude, bridgeURL: bridgeURL)
+
+        let state = manager.manager.state(vendor: .claude)
+
+        XCTAssertEqual(state.state, .needsRepair)
+        XCTAssertEqual(state.reasons, [.bridgeMissing])
+    }
+
+    /// A hook that is not installed says so and nothing else. Complaining about
+    /// the bridge under a hook that does not exist would put a «Repair» button
+    /// where «Install» belongs.
+    func testAnAbsentHookSaysNothingAboutTheBridge() throws {
+        let manager = try makeManager(published: nil, shipped: "hook-binary")
+
+        let state = manager.manager.state(vendor: .claude)
+
+        XCTAssertEqual(state.state, .absent)
+        XCTAssertEqual(state.reasons, [])
+    }
+
+    /// Both halves at once, in the order the vocabulary declares them, so the
+    /// panel can print them without sorting and two runs read the same.
+    func testEveryReasonThatHoldsIsReportedInTheOrderOfTheVocabulary() throws {
+        let manager = try makeManager(published: "hook-binary", shipped: "hook-binary-rebuilt")
+        try manager.editor.install(vendor: .claude, bridgeURL: bridgeURL)
+        try removeEvent("UserPromptSubmit", from: claudeSettingsURL)
+        try editGuard(in: claudeSettingsURL, vendor: .claude) { _ in nil }
+
+        let state = manager.manager.state(vendor: .claude)
+
+        XCTAssertEqual(state.reasons, [.bridgeStale, .eventsMissing, .guardMissing])
+    }
+
+    /// The status line is said after the guards, the way the vocabulary
+    /// declares it.
+    func testAMissingStatusLineIsReportedAfterTheGuards() throws {
+        let manager = try makeManager(published: "hook-binary", shipped: "hook-binary")
+        try manager.editor.install(vendor: .claude, bridgeURL: bridgeURL)
+        try editGuard(in: claudeSettingsURL, vendor: .claude, event: "PermissionRequest") { _ in nil }
+        var settings = try XCTUnwrap(
+            try JSONSerialization.jsonObject(with: Data(contentsOf: claudeSettingsURL)) as? [String: Any]
+        )
+        settings.removeValue(forKey: "statusLine")
+        try writeJSON(settings, to: claudeSettingsURL)
+        try editGuard(in: claudeSettingsURL, vendor: .claude) { _ in nil }
+
+        let state = manager.manager.state(vendor: .claude)
+
+        XCTAssertEqual(state.reasons, [.guardMissing, .pickerGuardMissing, .statusLineMissing])
+    }
+
+    // MARK: - The status line around a bridge swap
+
+    /// A bridge republished under Claude's hooks is not the owner's press:
+    /// his own line, put back by hand or by `/statusline`, stays his, and the
+    /// row goes on asking for the one press that wraps it.
+    func testMendingTheBridgeLeavesTheUsersStatusLineAsItStands() throws {
+        let manager = try makeManager(published: "hook-binary", shipped: "hook-binary-rebuilt")
+        try manager.editor.install(vendor: .claude, bridgeURL: bridgeURL)
+        try setStatusLine(Self.usersLine)
+        let before = try statusLineBytes()
+
+        XCTAssertTrue(try manager.manager.mendBridge())
+
+        XCTAssertEqual(try Data(contentsOf: bridgeURL), Data("hook-binary-rebuilt".utf8), "the bridge was mended")
+        XCTAssertEqual(try statusLineBytes(), before)
+        XCTAssertEqual(manager.manager.state(vendor: .claude).reasons, [.statusLineMissing])
+    }
+
+    /// Ours stays ours across a mend, with the line it holds; ours naming
+    /// another bridge is moved to this one, so it does not run a bridge the
+    /// hooks have left.
+    func testMendingTheBridgeKeepsOurStatusLineAndMovesItHere() throws {
+        let old = root.appendingPathComponent("old/saqlume-hook")
+        for standing in [bridgeURL!, old] {
+            let manager = try makeManager(published: "hook-binary", shipped: "hook-binary-rebuilt")
+            try manager.editor.install(vendor: .claude, bridgeURL: bridgeURL)
+            try setStatusLine(Self.ours(at: standing))
+
+            XCTAssertTrue(try manager.manager.mendBridge(), standing.path)
+
+            let line = try XCTUnwrap(readStatusLine())
+            XCTAssertEqual(
+                line["command"] as? String,
+                HookConfigurationEditor.statusLineCommand(bridgeURL: bridgeURL, then: Self.usersCommand),
+                standing.path
+            )
+            XCTAssertEqual(line["padding"] as? Int, 0, standing.path)
+            XCTAssertEqual(manager.manager.state(vendor: .claude).reasons, [], standing.path)
+        }
+    }
+
+    /// «Install» on Codex's row republishes a stale bridge, and with it takes
+    /// Claude's hooks off and puts them back. Claude's status line is not
+    /// what the owner pressed for.
+    func testInstallingCodexOverAStaleBridgeLeavesClaudesStatusLine() throws {
+        let manager = try makeManager(published: "hook-binary", shipped: "hook-binary-rebuilt")
+        try manager.editor.install(vendor: .claude, bridgeURL: bridgeURL)
+        try setStatusLine(Self.usersLine)
+        let before = try statusLineBytes()
+
+        try manager.manager.install(vendor: .codex)
+
+        XCTAssertEqual(try statusLineBytes(), before)
+        XCTAssertEqual(manager.manager.state(vendor: .claude).reasons, [.statusLineMissing])
+    }
+
+    /// «Repair» on Claude Code's row is the press that wraps the line: over
+    /// a bridge that is this build's and over one it republishes.
+    func testRepairingClaudeWrapsTheUsersStatusLine() throws {
+        for shipped in ["hook-binary", "hook-binary-rebuilt"] {
+            let manager = try makeManager(published: "hook-binary", shipped: shipped)
+            try manager.editor.install(vendor: .claude, bridgeURL: bridgeURL)
+            try setStatusLine(Self.usersLine)
+
+            try manager.manager.install(vendor: .claude)
+
+            let line = try XCTUnwrap(readStatusLine())
+            XCTAssertEqual(
+                line["command"] as? String,
+                HookConfigurationEditor.statusLineCommand(bridgeURL: bridgeURL, then: Self.usersCommand),
+                shipped
+            )
+            XCTAssertEqual(line["padding"] as? Int, 0, shipped)
+            XCTAssertEqual(manager.manager.state(vendor: .claude).state, .ready, shipped)
+        }
+    }
+
+    /// A swap that fails and is rolled back leaves the line as it found it,
+    /// whoever asked: the helper's mend, a press on another row, or the
+    /// press on Claude's own.
+    func testAFailedSwapLeavesClaudesStatusLineAsItWas() throws {
+        let lines: [(String, [String: Any])] = [
+            ("the user's own", Self.usersLine),
+            ("ours at another bridge", Self.ours(at: root.appendingPathComponent("old/saqlume-hook"))),
+        ]
+        for (name, line) in lines {
+            for (press, act) in Self.presses {
+                let manager = try makeManager(
+                    published: "hook-binary", shipped: "hook-binary-rebuilt",
+                    prewarm: { _ in throw StableHookError.prewarmFailed }
+                )
+                try manager.editor.install(vendor: .claude, bridgeURL: bridgeURL)
+                try setStatusLine(line)
+                let before = try statusLineBytes()
+
+                XCTAssertThrowsError(try act(manager.manager), "\(name), \(press)") {
+                    XCTAssertEqual($0 as? StableHookError, .prewarmFailed, "\(name), \(press)")
+                }
+
+                XCTAssertEqual(try statusLineBytes(), before, "\(name), \(press)")
+                XCTAssertEqual(try Data(contentsOf: bridgeURL), Data("hook-binary".utf8), "\(name), \(press)")
+            }
+        }
+    }
+
+    /// The press on Claude's row fails after Claude's hooks went back in —
+    /// agy's file refuses its write — and the rollback leaves the line as it
+    /// was before the press, ours at its old bridge included.
+    func testAPressFailingAfterClaudesHooksLeavesItsStatusLineAsItWas() throws {
+        let writes = AgyWriteCounter(agyHooksURL: agyHooksURL, failing: 2)
+        let editor = HookConfigurationEditor(
+            codexHooksURL: codexHooksURL,
+            codexConfigURL: codexConfigURL,
+            claudeSettingsURL: claudeSettingsURL,
+            agyHooksURL: agyHooksURL,
+            now: { Date(timeIntervalSince1970: 1_787_318_055) },
+            beforeReplace: writes.call
+        )
+        let manager = try makeManager(published: "hook-binary", shipped: "hook-binary-rebuilt", editor: editor)
+        try makeEditor().install(vendor: .claude, bridgeURL: bridgeURL)
+        try makeEditor().install(vendor: .agy, bridgeURL: bridgeURL)
+        try setStatusLine(Self.ours(at: root.appendingPathComponent("old/saqlume-hook")))
+        let before = try statusLineBytes()
+
+        XCTAssertThrowsError(try manager.manager.install(vendor: .claude))
+
+        XCTAssertEqual(writes.count, 3, "removed, refused, and put back by the rollback")
+        XCTAssertEqual(try statusLineBytes(), before)
+        XCTAssertEqual(try Data(contentsOf: bridgeURL), Data("hook-binary".utf8))
+    }
+
+    private static let usersCommand = "~/.claude/statusline.sh"
+
+    /// The owner's own line, with keys Claude Code reads beside it.
+    private static var usersLine: [String: Any] { [
+        "type": "command", "command": usersCommand, "padding": 0, "refreshInterval": 5,
+    ] }
+
+    /// Ours at `bridge`, holding the owner's line.
+    private static func ours(at bridge: URL) -> [String: Any] {
+        [
+            "type": "command",
+            "command": HookConfigurationEditor.statusLineCommand(bridgeURL: bridge, then: usersCommand),
+            "padding": 0,
+        ]
+    }
+
+    /// Everything that republishes the bridge: the helper's mend, a press on
+    /// another agent's row, and the press on Claude's own.
+    private static var presses: [(String, (StableHookManager) throws -> Void)] { [
+        ("mend", { _ = try $0.mendBridge() }),
+        ("Codex's press", { try $0.install(vendor: .codex) }),
+        ("Claude's press", { try $0.install(vendor: .claude) }),
+    ] }
+
+    private func readStatusLine() throws -> [String: Any]? {
+        let settings = try XCTUnwrap(
+            try JSONSerialization.jsonObject(with: Data(contentsOf: claudeSettingsURL)) as? [String: Any]
+        )
+        return settings["statusLine"] as? [String: Any]
+    }
+
+    /// The status line as it stands, keys sorted: equal bytes are the same
+    /// line.
+    private func statusLineBytes() throws -> Data {
+        try JSONSerialization.data(withJSONObject: try XCTUnwrap(readStatusLine()), options: [.sortedKeys])
+    }
+
+    private func setStatusLine(_ line: [String: Any]) throws {
+        var settings = try XCTUnwrap(
+            try JSONSerialization.jsonObject(with: Data(contentsOf: claudeSettingsURL)) as? [String: Any]
+        )
+        settings["statusLine"] = line
+        try writeJSON(settings, to: claudeSettingsURL)
+    }
+
+    // MARK: - Support
+
+    /// What Codex writes into `config.toml` when its owner trusts a handler:
+    /// one table per handler, keyed by the file it stands in, the event in
+    /// snake case, and the two indices of the matcher group and the handler
+    /// inside it. Each event's handler stands at `0:0` in a file Saqlume wrote
+    /// alone; `extra` names handlers that stand elsewhere, as
+    /// `event:group:handler`.
+    private func trustedHooksTOML(events: [String], extra: [String] = []) -> String {
+        let hash = String(repeating: "0", count: 64)
+        let keys = events.map { event in
+            let snake = event.reduce(into: "") { result, character in
+                if character.isUppercase, !result.isEmpty { result.append("_") }
+                result.append(contentsOf: character.lowercased())
+            }
+            return "\(snake):0:0"
+        } + extra
+        return keys.map { key in
+            """
+            [hooks.state."\(codexHooksURL.path):\(key)"]
+            trusted_hash = "sha256:\(hash)"
+            """
+        }.joined(separator: "\n") + "\n"
+    }
+
+    /// Where the guards stand in a Codex file Saqlume wrote alone: the second
+    /// group of `PreToolUse` and of `Stop`, after the event handler.
+    private static let codexGuardKeys = ["pre_tool_use:1:0", "stop:1:0"]
+
+    /// Rewrites the group holding our guard on `event`, or takes it out for
+    /// `nil`.
+    private func editGuard(
+        in url: URL,
+        vendor: AgentVendor,
+        event: String = "PreToolUse",
+        _ edit: ([String: Any]) -> [String: Any]?
+    ) throws {
+        var object = try XCTUnwrap(
+            try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+        )
+        var hooks = try XCTUnwrap(object["hooks"] as? [String: Any])
+        var groups = try XCTUnwrap(hooks[event] as? [[String: Any]])
+        let index = try XCTUnwrap(groups.firstIndex { group in
+            (group["hooks"] as? [[String: Any]] ?? []).contains {
+                ($0["command"] as? String)?.hasSuffix(" --guard --vendor \(vendor.rawValue)") == true
+            }
+        }, "no guard to edit")
+        if let edited = edit(groups[index]) {
+            groups[index] = edited
+        } else {
+            groups.remove(at: index)
+        }
+        hooks[event] = groups
+        object["hooks"] = hooks
+        try writeJSON(object, to: url)
+    }
+
+    /// Every way a guard of ours stands and stops nothing, by name.
+    private static var brokenGuards: [(String, ([String: Any]) -> [String: Any]?)] { [
+        ("missing", { _ in nil }),
+        ("async", { group in editingHandler(of: group) { $0["async"] = true } }),
+        ("another matcher", { group in
+            var group = group
+            group["matcher"] = "*"
+            return group
+        }),
+        ("no matcher", { group in
+            var group = group
+            group.removeValue(forKey: "matcher")
+            return group
+        }),
+        ("a one-second timeout", { group in editingHandler(of: group) { $0["timeout"] = 1 } }),
+        ("a timeout that is not a number", { group in editingHandler(of: group) { $0["timeout"] = "5" } }),
+    ] }
+
+    private static func editingHandler(
+        of group: [String: Any],
+        _ edit: (inout [String: Any]) -> Void
+    ) -> [String: Any] {
+        var group = group
+        var handlers = group["hooks"] as? [[String: Any]] ?? []
+        edit(&handlers[0])
+        group["hooks"] = handlers
+        return group
+    }
+
+    private func makeEditor() -> HookConfigurationEditor {
+        HookConfigurationEditor(
+            codexHooksURL: codexHooksURL,
+            codexConfigURL: codexConfigURL,
+            claudeSettingsURL: claudeSettingsURL,
+            agyHooksURL: agyHooksURL,
+            now: { Date(timeIntervalSince1970: 1_787_318_055) }
+        )
+    }
+
+    // MARK: - The MCP server, published beside the bridge
+
+    /// Agents' MCP configurations name the published copy, never the bundle's:
+    /// the app may be moved or replaced, and a configuration pointing into it
+    /// would break with it.
+    func testTheMCPServerIsPublishedBesideTheBridge() throws {
+        let manager = try makeManager(published: "hook-binary", shipped: "hook-binary")
+        try writeExecutable("mcp-binary", to: root.appendingPathComponent("bundle/saqlume-mcp"))
+
+        XCTAssertTrue(try manager.manager.publishMCP())
+
+        let published = root.appendingPathComponent("data/bin/saqlume-mcp")
+        XCTAssertEqual(manager.manager.mcpURL, published)
+        XCTAssertEqual(try Data(contentsOf: published), Data("mcp-binary".utf8))
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: published.path))
+        XCTAssertFalse(try manager.manager.publishMCP(), "the same build publishes nothing twice")
+    }
+
+    func testANewerMCPServerReplacesThePublishedOne() throws {
+        let manager = try makeManager(published: "hook-binary", shipped: "hook-binary")
+        let shipped = root.appendingPathComponent("bundle/saqlume-mcp")
+        try writeExecutable("mcp-one", to: shipped)
+        _ = try manager.manager.publishMCP()
+        try writeExecutable("mcp-two", to: shipped)
+
+        XCTAssertTrue(try manager.manager.publishMCP())
+
+        let published = root.appendingPathComponent("data/bin/saqlume-mcp")
+        XCTAssertEqual(try Data(contentsOf: published), Data("mcp-two".utf8))
+    }
+
+    /// A build of the helper alone, as the cases start it, ships no MCP server,
+    /// and that is nothing to complain about.
+    func testABuildWithoutAnMCPServerPublishesNone() throws {
+        let manager = try makeManager(published: "hook-binary", shipped: "hook-binary")
+
+        XCTAssertFalse(try manager.manager.publishMCP())
+
+        let published = root.appendingPathComponent("data/bin/saqlume-mcp")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: published.path))
+    }
+
+    /// «Install» on a vendor's row is one press for the hook and the server;
+    /// «Remove» takes both. The state says each half for itself.
+    func testOnePressInstallsTheServerBesideTheHook() throws {
+        let manager = try makeManager(published: "hook-binary", shipped: "hook-binary")
+        try writeExecutable("mcp-binary", to: root.appendingPathComponent("bundle/saqlume-mcp"))
+        XCTAssertEqual(manager.manager.state(vendor: .codex).mcp, .missing)
+
+        try manager.manager.install(vendor: .codex)
+
+        let published = root.appendingPathComponent("data/bin/saqlume-mcp")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: published.path), "published before it is named")
+        XCTAssertTrue(
+            try String(contentsOf: codexConfigURL, encoding: .utf8)
+                .contains("[mcp_servers.saqlume]\ncommand = \"\(published.path)\"\n")
+        )
+        XCTAssertEqual(manager.manager.state(vendor: .codex).mcp, .installed)
+        XCTAssertEqual(manager.manager.state(vendor: .agy).mcp, .unsupported)
+
+        try manager.manager.remove(vendor: .codex)
+
+        XCTAssertEqual(manager.manager.state(vendor: .codex).mcp, .missing)
+        XCTAssertEqual(manager.manager.state(vendor: .codex).state, .absent)
+    }
+
+    /// A build that ships no server names none: Codex would fail to start a
+    /// file that is not there at every session.
+    func testNoServerIsNamedWhenNoneIsPublished() throws {
+        let manager = try makeManager(published: "hook-binary", shipped: "hook-binary")
+
+        try manager.manager.install(vendor: .codex)
+
+        XCTAssertEqual(manager.manager.state(vendor: .codex).mcp, .missing)
+    }
+
+    private func makeManager(
+        published: String?,
+        shipped: String,
+        prewarm: @escaping StableHookManager.Prewarm = { _ in 0 },
+        editor: HookConfigurationEditor? = nil
+    ) throws -> (manager: StableHookManager, editor: HookConfigurationEditor) {
+        let sourceURL = root.appendingPathComponent("bundle/saqlume-hook")
+        try writeExecutable(shipped, to: sourceURL)
+        if let published {
+            try writeExecutable(published, to: bridgeURL)
+        }
+        let editor = editor ?? makeEditor()
+        return (
+            StableHookManager(
+                sourceURL: sourceURL,
+                destinationURL: bridgeURL,
+                editor: editor,
+                prewarm: prewarm
+            ),
+            editor
+        )
+    }
+
+    private func removeEvent(_ event: String, from url: URL) throws {
+        var object = try XCTUnwrap(
+            try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+        )
+        var hooks = try XCTUnwrap(object["hooks"] as? [String: Any])
+        hooks.removeValue(forKey: event)
+        object["hooks"] = hooks
+        try writeData(try JSONSerialization.data(withJSONObject: object), to: url)
+    }
+
+    private func writeJSON(_ object: [String: Any], to url: URL) throws {
+        try writeData(try JSONSerialization.data(withJSONObject: object), to: url)
+    }
+
+    private func writeExecutable(_ contents: String, to url: URL) throws {
+        try writeData(Data(contents.utf8), to: url, permissions: 0o755)
+    }
+
+    private func writeData(_ data: Data, to url: URL, permissions: Int = 0o600) throws {
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try data.write(to: url)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: permissions],
+            ofItemAtPath: url.path
+        )
+    }
+}
+
+/// Counts the editor's writes to agy's file and refuses the one numbered
+/// `failing`.
+private final class AgyWriteCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private let path: String
+    private let failing: Int
+    private var writes = 0
+
+    init(agyHooksURL: URL, failing: Int) {
+        path = agyHooksURL.path
+        self.failing = failing
+    }
+
+    var count: Int { lock.withLock { writes } }
+
+    func call(_ url: URL) throws {
+        guard url.path == path else { return }
+        let number = lock.withLock {
+            writes += 1
+            return writes
+        }
+        if number == failing { throw HookConfigurationEditorError.atomicReplacementFailed }
+    }
+}

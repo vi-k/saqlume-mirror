@@ -1,0 +1,9 @@
+{
+  "comment": "Every state a vendor's hook may be in, as both sides name it on the wire. The Swift side holds HookInstallationState to this list; the panel side holds its own, which carries one case more — `unknown`, for a word a later helper may send and this build cannot name. A state added on one side and forgotten on the other fails here rather than reaching the owner as a button that offers to repair what is not installed.",
+  "states": [
+    "absent",
+    "ready",
+    "needsRepair",
+    "unreadable"
+  ]
+}

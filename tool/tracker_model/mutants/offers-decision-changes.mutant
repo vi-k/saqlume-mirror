@@ -1,0 +1,5 @@
+# A press decides an offer already decided again. Task 167.
+in: Decide
+property: DecisionStands
+-     /\ offers[t][o] = "open"
++     /\ offers[t][o] # "none"

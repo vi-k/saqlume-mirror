@@ -1,0 +1,180 @@
+import Foundation
+import XCTest
+@testable import SaqlumeCore
+
+/// A bridge published from a bundle rebuilt under a running helper speaks a
+/// newer `hook_event` than the helper reads, until the helper restarts
+/// (`noticeBridgeSource`). The route stays strict: a field the helper cannot
+/// name is refused with the whole event, unless the bridge names it among
+/// those a helper built before them may pass over (`ignorable`). The
+/// owner's choice of 2026-12-04, «Пропускает помеченные».
+final class HookEventFieldTests: XCTestCase {
+    private let base: [String: JSONValue] = [
+        "vendor": .string("claude"),
+        "event": .string("Stop"),
+        "session_id": .string("session-1"),
+        "cwd_basename": .string("saqlume"),
+        "timestamp": .string("2026-12-04T05:00:00Z"),
+    ]
+
+    private func decoded(_ payload: [String: JSONValue]) throws -> HookEvent {
+        guard case let .hookEvent(event) = try HelperRouteRequest.decode(kind: .hookEvent, payload: payload) else {
+            XCTFail("not a hook event")
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return event
+    }
+
+    func testAFieldTheBridgeNamesIgnorableIsPassedOver() throws {
+        var payload = base
+        payload["answer"] = .string("done")
+        payload["mood_of_a_newer_build"] = .string("calm")
+        payload["ignorable"] = .array([.string("mood_of_a_newer_build")])
+
+        let event = try decoded(payload)
+
+        XCTAssertEqual(event.event, "Stop")
+        XCTAssertEqual(event.answer, "done", "the fields it knows are read as ever")
+    }
+
+    func testAFieldTheBridgeDoesNotNameIgnorableRefusesTheEvent() {
+        var payload = base
+        payload["mood_of_a_newer_build"] = .string("calm")
+        XCTAssertThrowsError(try decoded(payload), "unnamed")
+
+        payload["ignorable"] = .array([.string("another_field")])
+        XCTAssertThrowsError(try decoded(payload), "named, but another")
+    }
+
+    func testAListOfIgnorableFieldsOutOfShapeRefusesTheEvent() throws {
+        // The event carries no field of a newer build: only the list is
+        // wrong, and a list in shape passes.
+        let lists: [JSONValue] = [
+            .string("mood_of_a_newer_build"),
+            .array([]),
+            .array([.string("mood_of_a_newer_build"), .number(1)]),
+            .array([.string("Mood")]),
+            .array([.string("_mood")]),
+            .array([.string("mood of a newer build")]),
+            .array([.string(String(repeating: "m", count: 65))]),
+            .array([.string("mood_of_a_newer_build"), .string("mood_of_a_newer_build")]),
+            .array((0...32).map { .string("field_\($0)") }),
+        ]
+        for list in lists {
+            var payload = base
+            payload["ignorable"] = list
+            XCTAssertThrowsError(try decoded(payload), "\(list)")
+        }
+
+        for list: JSONValue in [
+            .array([.string("mood_of_a_newer_build")]),
+            .array([.string(String(repeating: "m", count: 64))]),
+            .array((1...32).map { .string("field_\($0)") }),
+        ] {
+            var payload = base
+            payload["ignorable"] = list
+            XCTAssertNoThrow(try decoded(payload), "\(list)")
+        }
+    }
+
+    func testAFieldTheHelperKnowsMayBeNamedIgnorableToo() throws {
+        // A newer bridge names a field it added; a helper as new knows it,
+        // and reads it.
+        var payload = base
+        payload["answer"] = .string("done")
+        payload["ignorable"] = .array([.string("answer")])
+
+        XCTAssertEqual(try decoded(payload).answer, "done")
+    }
+
+    func testEveryFieldOfTheEventIsKnownWithoutAList() throws {
+        // The names the encoder writes are the names the helper knows.
+        let every = try ProtocolCodec.encodeDomain(HookEvent.withEveryField)
+        XCTAssertEqual(Set(every.keys), HookEvent.wireFields)
+
+        // No one event carries them all; these four do between them.
+        let moment = Date(timeIntervalSince1970: 1_796_360_400)
+        let events = [
+            HookEvent(
+                vendor: .claude, event: "PostToolUse", sessionID: "session-1", cwdBasename: "saqlume",
+                timestamp: moment, permission: "default", subagentID: "agent-1", subagentType: "Explore",
+                prompt: "Look", question: "Which?", scheduledPrompt: "Again", tookStep: true
+            ),
+            HookEvent(
+                vendor: .claude, event: "Stop", sessionID: "session-1", cwdBasename: "saqlume",
+                timestamp: moment, stopReason: "end_turn", answer: "Done"
+            ),
+            HookEvent(
+                vendor: .claude, event: "UserPromptSubmit", sessionID: "session-1", cwdBasename: "saqlume",
+                timestamp: moment, startedByNotice: true
+            ),
+            HookEvent(
+                vendor: .claude, event: "StopFailure", sessionID: "session-1", cwdBasename: "saqlume",
+                timestamp: moment, failure: "server_error", failureText: "API Error: Connection lost"
+            ),
+        ]
+        let carried = try events.reduce(into: Set<String>()) { keys, event in
+            keys.formUnion(try ProtocolCodec.encodeDomain(event).keys)
+        }
+        XCTAssertEqual(carried, HookEvent.wireFields)
+        for event in events {
+            XCTAssertEqual(try decoded(try ProtocolCodec.encodeDomain(event)), event, event.event)
+        }
+    }
+
+    func testTodaysBridgeNamesOnlyTheFailureIgnorable() throws {
+        // A helper built before the list knows none of it, and a list costs
+        // it the event: only `StopFailure` carries one, an event such a
+        // helper refuses by its name all the same.
+        let payload = try HookEvent.withEveryField.payload()
+
+        XCTAssertEqual(
+            payload[HookEvent.ignorableKey], .array([.string("failure"), .string("failure_text")])
+        )
+        XCTAssertEqual(Set(payload.keys), HookEvent.wireFields.union([HookEvent.ignorableKey]))
+        let stop = HookEvent(
+            vendor: .claude, event: "Stop", sessionID: "session-1", cwdBasename: "saqlume",
+            timestamp: Date(timeIntervalSince1970: 1_796_360_400), answer: "Done"
+        )
+        XCTAssertNil(try stop.payload()[HookEvent.ignorableKey])
+    }
+
+    func testTheBridgeNamesTheIgnorableFieldsItCarries() {
+        let keys = ["vendor", "question", "answer", "started_by_notice"]
+        let ignorable = HookEvent.ignorable(in: keys) { field in
+            switch field {
+            case .question, .startedByNotice: .ignorable
+            case .answer: .essential
+            default: .known
+            }
+        }
+
+        XCTAssertEqual(ignorable, ["question", "started_by_notice"])
+        // A key that names no field of the event is none of its fields.
+        XCTAssertEqual(HookEvent.ignorable(in: ["vendor", "mystery"]) { _ in .ignorable }, ["vendor"])
+        XCTAssertEqual(HookEvent.ignorable(in: ["vendor", "answer"]) { _ in .known }, [])
+    }
+}
+
+extension HookEvent {
+    /// An event with every field the bridge can send.
+    static let withEveryField = HookEvent(
+        vendor: .claude,
+        event: "UserPromptSubmit",
+        sessionID: "session-1",
+        cwdBasename: "saqlume",
+        timestamp: Date(timeIntervalSince1970: 1_796_360_400),
+        permission: "default",
+        stopReason: "end_turn",
+        subagentID: "agent-1",
+        subagentType: "Explore",
+        prompt: "Look",
+        question: "Which?",
+        scheduledPrompt: "Again",
+        answer: "Done",
+        tookStep: true,
+        startedByNotice: true,
+        failure: "server_error",
+        failureText: "API Error: Connection lost"
+    )
+}

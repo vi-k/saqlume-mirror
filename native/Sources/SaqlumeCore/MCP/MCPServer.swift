@@ -1,0 +1,380 @@
+import Foundation
+
+/// The MCP server `saqlume-mcp` runs over stdio: Saqlume's agent routes as
+/// tools, for the sessions the owner made Saqlume's.
+///
+/// Which session the server runs in is the helper's to say, by
+/// `describe_caller`: it is asked on `initialize`, and again every `poll`
+/// once the client said it is ready, because the owner may make the session
+/// Saqlume's, or not, while it runs. An own session gets the instructions and
+/// all sixteen tools; a foreign one the eleven every session gets — the three
+/// lease tools, the six tracker tools, `set_summary` and `ready_to_end` — with their
+/// paragraphs; one outside every session gets neither, and the list changes
+/// when the owner's word does. A helper that has not answered yet says
+/// nothing about the session, and the server lists what every session it
+/// can place is listed — the lease, the tracker and the summary — until it
+/// does: on 2026-11-18 the helper stood for two minutes while a session of
+/// the owner's started, and an empty list kept `set_summary` from it for its
+/// whole turn.
+/// So is a caller the helper says stands outside but is settling — one it
+/// has not placed yet: on 2026-11-25 a session the window opened again on a
+/// new CLI was told outside for 29 seconds, listed nothing, and its first
+/// `set_summary` failed as a tool that is not there.
+/// A call is passed to the helper whatever the server
+/// thinks of the session — the helper decides, and its refusal comes back as
+/// the tool's error. See `docs/records/2026-10-19-own-sessions-design.md`.
+///
+/// A server Codex starts for its threads is the one exception: the helper says
+/// it speaks `for_threads`, it lists the tools whatever the standing, and each
+/// call passes on the thread Codex names in `_meta.threadId`. See
+/// `docs/records/2026-10-22-own-codex-session-design.md`.
+///
+/// Requests are handled side by side: a capture waiting two minutes for the
+/// owner must not hold a `ping` behind it.
+public actor MCPServer {
+    /// The revisions of MCP this server speaks, newest first.
+    static let revisions = ["2025-06-18", "2025-03-26", "2024-11-05"]
+
+    /// How long `describe_caller` is waited for. The client waits for the
+    /// answer to `initialize` before the session goes on, and a helper that
+    /// is not there must not hold it.
+    static let callerPatience: Duration = .seconds(2)
+
+    /// How a session the helper calls settling — a background job just made,
+    /// which may be the window's launch not marked yet, or a caller just
+    /// started in no session yet, such as a spare that has just taken a
+    /// job — is waited for on
+    /// `initialize`: asked again after each pause, eight times, two seconds
+    /// in all. The instructions go only with the answer to `initialize`.
+    static let settlePause: Duration = .milliseconds(250)
+    static let settlePauses = 8
+
+    /// How often a settling session is asked about once `initialize` is
+    /// answered: the window's mark may come later than two seconds.
+    static let settlingPoll: Duration = .seconds(1)
+
+    private let helper: any HelperLine
+    private let clock: any MCPClock
+    public nonisolated let pollInterval: Duration
+    private var own = false
+    private var foreign = false
+    private var forThreads = false
+    private var settling = false
+    /// The helper has said nothing yet: it did not answer `initialize`, nor
+    /// any poll since.
+    private var unheard = false
+    private var initialized = false
+
+    /// The question `initialize` asked, until it is answered: a `tools/list`
+    /// that arrives meanwhile waits for it rather than listing for a session
+    /// whose standing is not known yet.
+    private var learning: Task<Void, Never>?
+
+    /// Whether `initialize` has learned where the session stands.
+    private var learned = false
+
+    init(helper: any HelperLine, clock: any MCPClock = ContinuousMCPClock(), poll: Duration = .seconds(30)) {
+        self.helper = helper
+        self.clock = clock
+        pollInterval = poll
+    }
+
+    /// The server over the helper's socket at `socketURL`.
+    public init(socketURL: URL) {
+        self.init(helper: UnixSocketHelperLine(socketURL: socketURL))
+    }
+
+    /// What the server writes for one line read: the answer to a request,
+    /// nothing for a notification.
+    public func handle(_ line: Data) async -> [Data] {
+        let message: MCPMessage
+        do {
+            message = try MCPFrame.read(line)
+        } catch {
+            switch error {
+            case .parse:
+                return [MCPFrame.error(id: .null, code: MCPFrame.parseError, message: "Parse error")]
+            case let .invalidRequest(id):
+                return [MCPFrame.error(id: id, code: MCPFrame.invalidRequest, message: "Invalid request")]
+            }
+        }
+        switch message {
+        case .response:
+            return []
+        case let .notification(method, _):
+            if method == "notifications/initialized" { initialized = true }
+            return []
+        case let .request(id, method, params):
+            return [await answer(id: id, method: method, params: params)]
+        }
+    }
+
+    /// Asks the helper again where the session stands, and says so when the
+    /// tools change. Nothing before the client is ready, and nothing when the
+    /// helper does not answer: a helper restarting is not the owner changing
+    /// their mind.
+    public func poll() async -> [Data] {
+        guard initialized, let heard = await callerStanding() else { return [] }
+        let showed = shownTools
+        settling = heard.settling
+        unheard = false
+        (own, forThreads, foreign) = (heard.own, heard.forThreads, heard.foreign)
+        guard shownTools != showed else { return [] }
+        return [MCPFrame.notification("notifications/tools/list_changed")]
+    }
+
+    /// How long to sleep before the next `poll`: a second while the helper
+    /// has not said where the session stands or says it is settling, and
+    /// until `initialize` has learned what it says.
+    ///
+    /// The loop takes its first sleep as the process starts, before the
+    /// client's `initialize`: told the half-minute then, a server whose
+    /// session was settling slept it out whatever `initialize` learned. On
+    /// 2026-11-25 the helper placed the session four seconds after its server
+    /// started, and the server said so 32 seconds after.
+    public func nextPoll() -> Duration {
+        !learned || unheard || (settling && !own) ? Self.settlingPoll : pollInterval
+    }
+
+    /// What the session is listed: everything to an own session or a Codex
+    /// thread server, the lease, the tracker and the summary to a foreign
+    /// session and to one the helper has not placed yet or says is settling,
+    /// nothing to a caller outside every session.
+    private var shownTools: [JSONValue] {
+        if own || forThreads { return SaqlumeTools.list }
+        return foreign || unheard || settling ? SaqlumeTools.leaseList : []
+    }
+
+    private func answer(id: JSONValue, method: String, params: [String: JSONValue]) async -> Data {
+        switch method {
+        case "initialize":
+            return MCPFrame.result(id: id, await initialize(params))
+        case "ping":
+            return MCPFrame.result(id: id, [:])
+        case "tools/list":
+            await learning?.value
+            return MCPFrame.result(id: id, ["tools": .array(shownTools)])
+        case "tools/call":
+            guard case let .string(name)? = params["name"], SaqlumeTools.allNames.contains(name) else {
+                return MCPFrame.error(id: id, code: MCPFrame.invalidParams, message: "Unknown tool")
+            }
+            let given: [String: JSONValue]
+            switch params["arguments"] {
+            case nil, .null?: given = [:]
+            case let .object(object)?: given = object
+            default:
+                return MCPFrame.error(id: id, code: MCPFrame.invalidParams, message: "Arguments must be an object")
+            }
+            var arguments = SaqlumeTools.arguments(of: name, given)
+            if forThreads, case let .object(meta)? = params["_meta"],
+               case let .string(thread)? = meta["threadId"] {
+                arguments["thread"] = .string(thread)
+            }
+            return MCPFrame.result(id: id, await call(name, arguments))
+        default:
+            return MCPFrame.error(id: id, code: MCPFrame.methodNotFound, message: "Method not found")
+        }
+    }
+
+    private func initialize(_ params: [String: JSONValue]) async -> [String: JSONValue] {
+        let learning = Task { await self.learnStanding() }
+        self.learning = learning
+        await learning.value
+        learned = true
+        let asked = if case let .string(revision)? = params["protocolVersion"] { revision } else { "" }
+        var result: [String: JSONValue] = [
+            "protocolVersion": .string(Self.revisions.contains(asked) ? asked : Self.revisions[0]),
+            "capabilities": .object(["tools": .object(["listChanged": .bool(true)])]),
+            "serverInfo": .object([
+                "name": .string("saqlume"),
+                "version": .string("\(SaqlumeCore.protocolVersion)"),
+            ]),
+        ]
+        if own {
+            result["instructions"] = .string(SaqlumeTools.instructions)
+        } else if forThreads {
+            result["instructions"] = .string(SaqlumeTools.threadInstructions)
+        } else if foreign || unheard || settling {
+            result["instructions"] = .string(SaqlumeTools.foreignInstructions)
+        }
+        return result
+    }
+
+    /// Where the session stands, waited for while the helper says it
+    /// settles; a helper that stops answering ends the wait with what it said
+    /// last.
+    private func learnStanding() async {
+        var heard = await callerStanding()
+        var pauses = 0
+        while let standing = heard, standing.settling, !standing.own, pauses < Self.settlePauses {
+            try? await clock.sleep(for: Self.settlePause)
+            pauses += 1
+            guard let next = await callerStanding() else { break }
+            heard = next
+        }
+        unheard = heard == nil
+        own = heard?.own ?? false
+        forThreads = heard?.forThreads ?? false
+        foreign = heard?.foreign ?? false
+        settling = heard?.settling ?? false
+    }
+
+    /// Whether the helper says the caller is in an own session, whether it
+    /// may become one any moment and whether it speaks for Codex's threads,
+    /// or nothing when it says nothing in time.
+    private func callerStanding() async -> (own: Bool, settling: Bool, forThreads: Bool, foreign: Bool)? {
+        guard let answer = try? await ask("describe_caller", [:], patience: Self.callerPatience),
+              case let .object(caller) = answer else { return nil }
+        return (
+            caller["standing"] == .string("own"),
+            caller["settling"] == .bool(true),
+            caller["for_threads"] == .bool(true),
+            caller["standing"] == .string("foreign")
+        )
+    }
+
+    private func call(_ tool: String, _ arguments: [String: JSONValue]) async -> [String: JSONValue] {
+        do {
+            let answer = try await ask(tool, arguments, patience: SaqlumeTools.patience(of: tool))
+            if tool == "capture_screen" { return picture(answer) }
+            return text(prettyJSON(Self.withLead(answer, tool: tool, arguments: arguments)))
+        } catch let refusal as HelperRefusal {
+            return failure(refusal.code, refusal.message)
+        } catch let trouble as HelperLineError {
+            return failure(trouble.code, trouble.message)
+        } catch {
+            return failure("helper_unreachable", String(describing: error))
+        }
+    }
+
+    /// An open epic's answer with how its lead works (`SaqlumeTools.leadInstructions`).
+    /// Said here, by the server whose instructions promise it, and not by the
+    /// helper: a helper running on after the app was replaced publishes the
+    /// new server and answers as before, and the new instructions no longer
+    /// carry the lead's rules (task 56). An archived epic is led by nobody.
+    /// An open release's answer gets the rules of a release's lead
+    /// (`SaqlumeTools.releaseLeadInstructions`), not the epic's; none while
+    /// releases are off (`releases_off`), when take_release refuses it.
+    static func withLead(_ answer: JSONValue, tool: String, arguments: [String: JSONValue]) -> JSONValue {
+        guard tool == "describe_tracker", case var .object(item) = answer,
+              item["tasks"] != nil, item["archived"] != .bool(true) else { return answer }
+        if arguments["epic"] != nil {
+            item["lead"] = .string(SaqlumeTools.leadInstructions)
+        } else if arguments["release"] != nil, item["releases_off"] != .bool(true) {
+            item["lead"] = .string(SaqlumeTools.releaseLeadInstructions)
+        } else {
+            return answer
+        }
+        return .object(item)
+    }
+
+    /// The largest picture sent as an image: 3.5 MiB, whose base64 stays under
+    /// the 5 MB the model's API takes. An image over it is refused, and with it
+    /// the agent's whole turn. The owner's choice of 2026-10-21.
+    static let largestPictureShown = 3_670_016
+
+    /// The picture itself, read from where the window saved it, and the path
+    /// for an agent that wants to keep it; past `largestPictureShown`, the path
+    /// alone and how to take a smaller one.
+    private func picture(_ answer: JSONValue) -> [String: JSONValue] {
+        guard case let .object(captured) = answer, case let .string(path)? = captured["path"] else {
+            return failure("capture_failed", "the window answered without a picture")
+        }
+        guard let png = FileManager.default.contents(atPath: path) else {
+            return failure("capture_failed", "the picture at \(path) could not be read")
+        }
+        guard png.count <= Self.largestPictureShown else {
+            let size = String(format: "%.1f MB", Double(png.count) / 1_048_576)
+            return text(
+                "saved: \(path) — \(size), too large to show here: the model refuses an image "
+                    + "over 5 MB. Take it again with scale 1, or of one window (app)."
+            )
+        }
+        return ["content": .array([
+            .object([
+                "type": .string("image"),
+                "data": .string(png.base64EncodedString()),
+                "mimeType": .string("image/png"),
+            ]),
+            .object(["type": .string("text"), "text": .string("saved: \(path)")]),
+        ])]
+    }
+
+    private func text(_ text: String) -> [String: JSONValue] {
+        ["content": .array([.object(["type": .string("text"), "text": .string(text)])])]
+    }
+
+    private func failure(_ code: String, _ message: String) -> [String: JSONValue] {
+        let said = [code + ":", message, SaqlumeTools.advice(for: code)].compactMap { $0 }
+        var result = text(said.joined(separator: " "))
+        result["isError"] = .bool(true)
+        return result
+    }
+
+    private func prettyJSON(_ value: JSONValue) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return (try? encoder.encode(value)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+    }
+
+    /// The helper's answer, or `HelperLineError.timedOut` once `patience` has
+    /// passed on the server's clock, whichever comes first. The question left
+    /// behind is cancelled and not waited for: a blocking socket ends on its
+    /// own timeout, which is the same patience.
+    private func ask(
+        _ route: String,
+        _ arguments: [String: JSONValue],
+        patience: Duration
+    ) async throws -> JSONValue {
+        let helper = helper
+        let clock = clock
+        return try await withCheckedThrowingContinuation { continuation in
+            let first = FirstOfTwo(continuation)
+            first.keep(Task {
+                do {
+                    first.settle(.success(try await helper.ask(route, arguments, patience: patience)))
+                } catch {
+                    first.settle(.failure(error))
+                }
+            })
+            first.keep(Task {
+                try? await clock.sleep(for: patience)
+                first.settle(.failure(HelperLineError.timedOut(patience)))
+            })
+        }
+    }
+}
+
+/// The continuation of `MCPServer.ask`, resumed once by whichever of its two
+/// tasks finishes first; the tasks still running then are cancelled.
+private final class FirstOfTwo: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<JSONValue, any Error>?
+    private var running: [Task<Void, Never>] = []
+
+    init(_ continuation: CheckedContinuation<JSONValue, any Error>) {
+        self.continuation = continuation
+    }
+
+    /// A task that may still be running once the other settled. One kept
+    /// after the settling — it can finish before it is kept — is cancelled
+    /// at once.
+    func keep(_ task: Task<Void, Never>) {
+        let over = lock.withLock {
+            guard continuation != nil else { return true }
+            running.append(task)
+            return false
+        }
+        if over { task.cancel() }
+    }
+
+    func settle(_ result: Result<JSONValue, any Error>) {
+        let (resumed, others) = lock.withLock {
+            defer { (continuation, running) = (nil, []) }
+            return (continuation, running)
+        }
+        guard let resumed else { return }
+        resumed.resume(with: result)
+        for task in others { task.cancel() }
+    }
+}

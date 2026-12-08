@@ -1,0 +1,6 @@
+# The session's call overwrites a stop the owner has not answered.
+# Task 72, the codex review, round 3.
+in: Call
+property: CallKeepsTheStop
+-     /\ over' = IF over = "none" THEN "stuck" ELSE over
++     /\ over' = "stuck"

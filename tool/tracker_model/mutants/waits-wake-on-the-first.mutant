@@ -1,0 +1,7 @@
+# A wait on two tasks ends when the first of them closes. TypeOK sees the waits left on the
+# open task first. Task 135.
+in: Wakes
+property: WaitEndsOnlyWhenDone
+without: TypeOK
+- Wakes(u, c) == status[u] = "waiting" /\ waits[u] = {c}
++ Wakes(u, c) == status[u] = "waiting" /\ c \in waits[u]

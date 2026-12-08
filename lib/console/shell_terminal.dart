@@ -1,0 +1,409 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:xterm2/xterm.dart';
+
+import 'bottom_terminal.dart';
+import 'console_session.dart';
+import 'project_history.dart';
+import 'shell_place.dart';
+import 'terminal_row.dart';
+
+/// A terminal of the window with no agent: the owner's login shell in the
+/// centre, its row at the top of the block of agents, named by the folder
+/// its shell stands in. See
+/// `docs/records/2026-10-22-terminals-without-an-agent-design.md`.
+///
+/// The engine is the bottom terminal's, with a history of its own under
+/// `terminals/<id>/` and the folder asked with what it runs. It lives until
+/// its shell exits or the owner closes it; a terminal the window remembered
+/// from its last run is [BottomTerminal.asleep] and starts its shell once the
+/// owner comes in.
+final class ShellTerminal {
+  ShellTerminal({
+    required this.id,
+    required this.startsIn,
+    required ConsoleRuntime runtime,
+    bool asleep = false,
+  }) : directory = terminalShellHistory(runtime.shells.root, id).directory,
+       shell = BottomTerminal(
+         job: id,
+         runtime: runtime,
+         own: terminalShellHistory(runtime.shells.root, id),
+         followsFolder: true,
+         journalWord: 'terminal',
+         screenFile:
+             '${terminalShellHistory(runtime.shells.root, id).directory}'
+             '/screen.ans',
+         asleep: asleep,
+       );
+
+  /// `t` and eight hexadecimal digits: see [isTerminalId].
+  final String id;
+
+  /// Where its shell starts: the folder it was opened in, or the one its
+  /// last shell stood in before the window's last run ended.
+  final String startsIn;
+
+  final BottomTerminal shell;
+
+  /// Its own folder, `<root>/terminals/<id>/`: its shell's history, and the
+  /// files codex's draft passes through (`codex_draft.dart`).
+  final String directory;
+
+  /// The codex conversation this terminal was opened to resume, until the
+  /// window has marked the codex window on its terminal Saqlume's: the press
+  /// on the conversation's row was the owner's word for it. See
+  /// `docs/records/2026-10-22-own-codex-session-design.md`.
+  String? resuming;
+
+  /// The codex conversation this terminal was opened to resume, while codex
+  /// is in it ([forCodex]): the side stands the conversation's row and its
+  /// window's as one. Unlike [resuming], kept once the window is marked.
+  String? resumed;
+
+  /// The conversation the helper last named for the codex window in this
+  /// terminal, while codex is in it ([forCodex]): it stands while the
+  /// helper has lost the window's row for a while, as it reconnects, so the
+  /// centre keeps the tabs it shows under the conversation. Unlike
+  /// [resumed], learned for a «New Session» too, and a later conversation
+  /// of the same window replaces it.
+  String? threadSeen;
+
+  /// The codex «New Session» started in this terminal, until the window has
+  /// marked its row Saqlume's and named its conversation. See
+  /// `docs/records/2026-10-22-codex-new-session-design.md`.
+  CodexLaunch? launching;
+
+  /// The name «New Session» asked for the codex it started here and the
+  /// window could not type in time ([CodexLaunch]), until codex calls its
+  /// conversation by it or leaves: the card of its row offers the
+  /// `/rename`, as for a name Claude Code lost.
+  String? unnamed;
+
+  /// Whether it was opened for codex — «New Session» or a press on a
+  /// conversation's row — and codex has not left it yet: while it is, its
+  /// row is codex's, not one of «Terminals», and codex leaving it closes
+  /// it. See `docs/records/2026-10-22-agent-window-leaves-design.md`.
+  var forCodex = false;
+
+  /// Where its shell stands now, or will start.
+  String get folder => shell.standsIn ?? startsIn;
+
+  /// The project [folder] belongs to ([projectOf]), read again only when
+  /// the folder changes: the To Do of a codex in it is that project's.
+  String get project {
+    final folder = this.folder;
+    if (_projectOf case (final known, final project) when known == folder) {
+      return project;
+    }
+    final project = projectOf(folder);
+    _projectOf = (folder, project);
+    return project;
+  }
+
+  (String, String)? _projectOf;
+
+  /// A task from To Do pasted into codex's composer and sent, as a console
+  /// sends one: the owner's word of 2026-10-30 of the panel's To Do over a
+  /// codex, «почему там "Сессия не открыта"?». Nothing where no composer is
+  /// on the screen ([showsCodexComposer]): a key typed into one of codex's
+  /// lists chooses. Without bracketed paste the comment's paragraphs join
+  /// the words, or each new line would send.
+  ///
+  /// The Return comes [_taskPause] after the paste, while the composer is
+  /// still there: codex takes a Return within 120 ms of fast keys as a new
+  /// line of them, see `_renamePause` of the window.
+  ///
+  /// Whether the task went into the composer: false where none is shown.
+  bool sendTask(String text) {
+    final pasted = _paste(text);
+    if (pasted == null) return false;
+    if (!taskWaits) {
+      _taskText = '';
+      taskNote = null;
+    }
+    _taskText += pasted;
+    // Whoever pasted this, what was told of the words before is told the
+    // whole now: the Return sends it as one.
+    taskNote?.grew(_taskText);
+    _taskReturn?.cancel();
+    _taskReturn = Timer(_taskPause, () {
+      final note = taskNote;
+      _taskText = '';
+      taskNote = null;
+      if (showsCodexComposer(shell.terminal)) {
+        shell.type('\r');
+      } else {
+        // A list of codex's came over the composer: the words stay in it,
+        // not sent.
+        note?.unsent();
+      }
+    });
+    return true;
+  }
+
+  /// The words [sendTask] pasted that wait for its Return, all of them,
+  /// whoever sent them: the Return sends them as one prompt. Empty when
+  /// none waits.
+  String get taskText => taskWaits ? _taskText : '';
+  String _taskText = '';
+
+  /// What the sender of [taskText] tied to it, till its Return: History's
+  /// prompt sent ([ShellView]), told the whole once more is pasted after
+  /// it, by To Do too.
+  TaskNote? taskNote;
+
+  /// [text] pasted into codex's composer and left there, for the owner to
+  /// finish: one of the session's suggestions ([SessionWordsField]), its new
+  /// line at the end kept where bracketed paste is on. Whether
+  /// it went in: false where no composer is shown ([showsCodexComposer]).
+  bool putTask(String text) => _paste(text) != null;
+
+  /// [text] pasted into codex's composer as [putTask] pastes it: what went
+  /// in, null where no composer is shown.
+  String? _paste(String text) {
+    final screen = shell.terminal;
+    if (!showsCodexComposer(screen)) return null;
+    final pasted = screen.bracketedPasteMode
+        ? text
+        : text.replaceAll(RegExp(r'\s*\n+\s*'), ' ');
+    screen.paste(pasted);
+    return pasted;
+  }
+
+  Timer? _taskReturn;
+
+  /// Whether a task pasted by [sendTask] still waits for its Return: a
+  /// second one goes into the composer after it, and the Return sends both
+  /// as one.
+  bool get taskWaits => _taskReturn?.isActive ?? false;
+
+  static const _taskPause = Duration(milliseconds: 500);
+
+  /// What its card says, see [TerminalFacts]. The files behind it — git's
+  /// `HEAD` and the project's history — are read again only when the folder
+  /// changes or a command starts or ends: the window asks at every change of
+  /// its own.
+  TerminalFacts get facts {
+    final key = (folder, shell.commandSince, shell.lastCommand?.endedAt);
+    if (key != _factsKey) {
+      _factsKey = key;
+      final project = projectOf(folder);
+      _read = (
+        project: project != folder && Directory('$project/.git').existsSync()
+            ? project.split('/').last
+            : null,
+        branch: gitBranchOf(folder),
+        commands: shell.history.countOf(folder),
+      );
+    }
+    final read = _read!;
+    return (
+      project: read.project,
+      branch: read.branch,
+      shell: shell.shell.split('/').last,
+      openedAt: shell.openedAt,
+      runningSince: shell.commandSince,
+      last: shell.lastCommand,
+      commands: read.commands,
+    );
+  }
+
+  Object? _factsKey;
+  ({String? project, String? branch, int? commands})? _read;
+
+  static final _random = Random.secure();
+
+  /// A new id, none of [taken].
+  static String newId(Iterable<String> taken) {
+    final used = taken.toSet();
+    while (true) {
+      final id =
+          't${[for (var i = 0; i < 4; i++) _random.nextInt(256).toRadixString(16).padLeft(2, '0')].join()}';
+      if (!used.contains(id)) return id;
+    }
+  }
+}
+
+/// The name each of [terminals] goes by, by id: its folder whole, [home] in
+/// it written `~` — `~/development/my/saqlume`. Two in one folder are told
+/// apart by the order they were opened in: `~/work`, `~/work 2`.
+Map<String, String> terminalNames(
+  List<({String id, String folder})> terminals, {
+  required String home,
+}) {
+  final seen = <String, int>{};
+  return {
+    for (final (:id, :folder) in terminals)
+      id: switch (seen.update(
+        _nameOf(folder, home),
+        (count) => count + 1,
+        ifAbsent: () => 1,
+      )) {
+        1 => _nameOf(folder, home),
+        final count => '${_nameOf(folder, home)} $count',
+      },
+  };
+}
+
+/// [path] as a terminal's name begins: [home] in it written `~`, no slash at
+/// its end.
+String terminalFolderName(String path, {required String home}) =>
+    _nameOf(path, home);
+
+String _nameOf(String path, String home) {
+  final folder = path.length > 1 && path.endsWith('/')
+      ? path.substring(0, path.length - 1)
+      : path;
+  if (home.isEmpty || home == '/') return folder;
+  if (folder == home) return '~';
+  if (folder.startsWith('$home/')) return '~${folder.substring(home.length)}';
+  return folder;
+}
+
+/// What «New Session» asked of a codex it started in a terminal of the
+/// window: the [name] its conversation gets by `/rename`, codex having no
+/// flag for it, and the owner's section it goes into, [sectionId]. [at]: when
+/// it was asked, to give up waiting for the row. [prompt] is the session's
+/// first message: it goes in only after the name has been sent.
+final class CodexLaunch {
+  CodexLaunch({
+    required this.name,
+    required this.at,
+    this.sectionId,
+    this.prompt,
+  });
+
+  final String name;
+  final DateTime at;
+  final String? sectionId;
+  final String? prompt;
+
+  /// The row of its window was marked Saqlume's and put in its section.
+  var marked = false;
+
+  /// `/rename <name>` was typed into its window, with no Return yet.
+  var typed = false;
+
+  /// When codex was first seen to read it: see `codexComposerReads`.
+  DateTime? read;
+
+  /// Its Return was typed too.
+  var named = false;
+
+  /// The [prompt] went into the composer: sent, or only put there.
+  var prompted = false;
+}
+
+/// Whether [terminal] shows codex's composer, where `/rename` can be typed:
+/// the last line on its screen that opens with `›`, when it is no list's
+/// entry. Codex's lists mark the chosen entry the same way, but numbered:
+/// `› 1. Trust and continue` on its folder screen, `› 3. Skip until next
+/// version` on its update one, `› 1. Yes, proceed` on an approval. A key
+/// typed there chooses, and the `n` of `/rename` would close codex. Such a
+/// list hides the composer; a message sent above keeps its `›` and is no
+/// composer. The lists codex opens over a composer it still shows — its
+/// commands, mentions, skills — stand above it. The composer takes keys from
+/// its first frame on, as a draft codex sends once its conversation is up.
+/// Its list of agents, see [showsCodexAgentList], marks the chosen task with
+/// an unnumbered `›`, and is no composer either.
+bool showsCodexComposer(Terminal terminal) => _composerLine(terminal) != null;
+
+/// The line of codex's composer on [terminal]'s screen, see
+/// [showsCodexComposer].
+int? _composerLine(Terminal terminal) {
+  if (showsCodexAgentList(terminal)) return null;
+  final buffer = terminal.buffer;
+  final first = (buffer.height - terminal.viewHeight).clamp(0, buffer.height);
+  for (var y = buffer.height - 1; y >= first; y--) {
+    final line = buffer.lines[y].getText().trim();
+    if (line == '›') return y;
+    if (line.startsWith('› ')) return _listEntry.hasMatch(line) ? null : y;
+  }
+  return null;
+}
+
+/// Whether codex's composer on [terminal]'s screen reads [text] and nothing
+/// else: codex has read the keys typed into it. A codex just started draws
+/// its composer before it reads the keyboard, and keys typed meanwhile wait
+/// in the terminal and reach it at once, as a paste, with a Return among
+/// them a new line of it rather than a send — the owner's word of
+/// 2026-10-26, 01:16, «появилось /rename bubble-2, но сообщение не
+/// отправилось».
+bool codexComposerReads(Terminal terminal, String text) {
+  final composer = _composerLine(terminal);
+  if (composer == null) return false;
+  final buffer = terminal.buffer;
+  if (buffer.lines[composer].getText().trim() != '› $text') return false;
+  // A paste's new line stands as a line of its own under it.
+  final next = composer + 1;
+  return next >= buffer.height || buffer.lines[next].getText().trim().isEmpty;
+}
+
+/// Whether codex's composer on [terminal]'s screen holds words of the
+/// owner's: its line, see [showsCodexComposer], and the lines under it up to the blank one over the footer, have a cell
+/// past the `›` that is neither blank nor faint. An empty composer shows its
+/// hint faint, `Ask Codex to do anything`. Codex's own wrap and a blank line
+/// of the draft cannot be told from the screen: this says whether there is
+/// a draft, not what it is — `takeCodexDraft` asks codex for that.
+bool showsCodexDraft(Terminal terminal) {
+  final composer = _composerLine(terminal);
+  if (composer == null) return false;
+  final buffer = terminal.buffer;
+  for (var y = composer; y < buffer.height; y++) {
+    final line = buffer.lines[y];
+    if (y > composer && line.getText().trim().isEmpty) break;
+    var x = 0;
+    if (y == composer) {
+      while (x < line.length && line.getCodePoint(x) != _mark) {
+        x++;
+      }
+      x++;
+    }
+    for (; x < line.length; x++) {
+      final code = line.getCodePoint(x);
+      if (code == 0 || code == 0x20) continue;
+      if (line.getAttributes(x) & CellAttr.faint != 0) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
+/// `›`, codex's mark of its composer.
+const _mark = 0x203A;
+
+/// Whether [terminal] shows codex's list of agents, the screen `←` opens
+/// over its conversation: `Agent command center` at its top and `esc back`
+/// among the keys at its bottom. The window takes it for codex left. See
+/// `docs/records/2026-10-22-agent-window-leaves-design.md`.
+bool showsCodexAgentList(Terminal terminal) {
+  var title = false;
+  var back = false;
+  for (final line in _screenLines(terminal)) {
+    title = title || line.startsWith('Agent command center');
+    back = back || line.contains('esc back');
+  }
+  return title && back;
+}
+
+/// The lines on [terminal]'s screen, trimmed.
+Iterable<String> _screenLines(Terminal terminal) sync* {
+  final buffer = terminal.buffer;
+  final first = (buffer.height - terminal.viewHeight).clamp(0, buffer.height);
+  for (var y = first; y < buffer.height; y++) {
+    yield buffer.lines[y].getText().trim();
+  }
+}
+
+final _listEntry = RegExp(r'^› \d+\. ');
+
+/// What [ShellTerminal.taskNote] holds: told the whole of the words that
+/// wait for the Return each time more is pasted after them, and that they
+/// were not sent when no composer was there for the Return.
+abstract interface class TaskNote {
+  void grew(String whole);
+  void unsent();
+}

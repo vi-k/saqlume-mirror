@@ -1,0 +1,13 @@
+{
+  "session_id": "claude-session-start",
+  "transcript_path": "/private/tmp/SYNTHETIC_TRANSCRIPT_CANARY.jsonl",
+  "cwd": "/Users/example/work/saqlume",
+  "hook_event_name": "SessionStart",
+  "agent_id": "claude-agent-42",
+  "agent_type": "my-plugin:security-reviewer",
+  "source": "startup",
+  "model": "SYNTHETIC_SECRET_CANARY",
+  "prompt": "SYNTHETIC_PROMPT_CANARY",
+  "environment": {"TOKEN": "SYNTHETIC_ENV_CANARY"},
+  "synthetic_test_canaries": ["SYNTHETIC_TRANSCRIPT_CANARY", "SYNTHETIC_SECRET_CANARY", "SYNTHETIC_PROMPT_CANARY", "SYNTHETIC_ENV_CANARY"]
+}

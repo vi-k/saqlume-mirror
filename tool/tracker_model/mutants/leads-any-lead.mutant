@@ -1,0 +1,11 @@
+# The desk takes any session for the epic's lead while the epic has one. Review: round 4.
+# Since task 65 the lead's right is MayMove's alone: words in the epic's feed count for
+# whoever moves the epic's task, as the desk reads them since task 63. GateHeld,
+# NoForwardOnReview and GateNotSkippedInInteractive catch it first: a stranger passes the
+# task's gate on the owner's word, and since task 127 passes over the gate ahead those
+# words name.
+in: MayMove
+property: AgentDoneOnlyOnOwnersWord
+without: GateHeld NoForwardOnReview GateNotSkippedInInteractive
+-     \/ i = T /\ holder[E] = s /\ holder[T] = None
++     \/ i = T /\ holder[E] # None /\ holder[T] = None

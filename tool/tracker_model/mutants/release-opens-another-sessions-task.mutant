@@ -1,0 +1,5 @@
+# The release of the epic turns working to open on its task another session holds. Review: round 4.
+in: Release
+property: ReleaseLetsGoOfTheTask
+-                             IF holder[T] = h /\ @ = "working" THEN "open" ELSE @]
++                             IF @ = "working" THEN "open" ELSE @]

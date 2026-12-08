@@ -1,0 +1,51 @@
+{
+  "ok": true,
+  "result": [
+    {
+      "update_id": 40,
+      "message": {
+        "message_id": 700,
+        "date": 1787299200,
+        "chat": {"id": -1000000000040, "type": "private"},
+        "from": {"id": 9000000000040, "is_bot": false, "username": "TAINT_USERNAME"},
+        "text": "/status",
+        "entities": [{"type": "bot_command", "offset": 0, "length": 7}]
+      }
+    },
+    {
+      "update_id": 41,
+      "message": {
+        "message_id": 701,
+        "date": 1787299201,
+        "chat": {"id": -1000000000040, "type": "private"},
+        "from": {"id": 9000000000040, "is_bot": false, "first_name": "TAINT_DISPLAY_NAME"},
+        "text": "/agents",
+        "entities": [{"type": "bot_command", "offset": 0, "length": 7}]
+      }
+    },
+    {
+      "update_id": 41,
+      "message": {
+        "message_id": 701,
+        "date": 1787299201,
+        "chat": {"id": -1000000000040, "type": "private"},
+        "from": {"id": 9000000000040, "is_bot": false},
+        "text": "/agents",
+        "entities": [{"type": "bot_command", "offset": 0, "length": 7}]
+      }
+    },
+    {
+      "update_id": 42,
+      "callback_query": {
+        "id": "opaque-callback-42",
+        "from": {"id": 9000000000040, "is_bot": false},
+        "message": {
+          "message_id": 702,
+          "date": 1787299202,
+          "chat": {"id": -1000000000040, "type": "private"}
+        },
+        "data": "1.AAECAwQFBgcICQoLDA0ODw.1787299800"
+      }
+    }
+  ]
+}

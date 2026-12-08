@@ -1,0 +1,385 @@
+------------------------- MODULE TrackerStageLimits -------------------------
+(***************************************************************************)
+(* The limits of a stage (task 72): its rounds and its time. The design is *)
+(* docs/records/2026-12-07-stage-limits-design.md; the desk is             *)
+(* TrackerDesk.agentStage, agentStatus (set_task review with reason),      *)
+(* answerStop, returnToStage and stageClock in                             *)
+(* native/Sources/SaqlumeCore/Runtime/TrackerDesk.swift, the counts        *)
+(* TrackerStageLimits in Domain/TrackerStageLimits.swift.                  *)
+(*                                                                         *)
+(* The gates, the modes, the holders and the epic are TrackerStages.tla:   *)
+(* the limits stand beside them and read none of them, so this model has   *)
+(* one task, held by one session, on a cycle with no gate.                 *)
+(*                                                                         *)
+(* Abstractions:                                                           *)
+(*  - the cycle Cycle; the stage Limited has a limit of Rounds rounds and  *)
+(*    a time limit; the others have none, so only Limited's count is kept  *)
+(*    (rounds, extra: the rounds the owner added);                         *)
+(*  - there is no clock: spent says the stage's time, with what the owner  *)
+(*    added, is used up. The clock's tick (Tick) may use it up whenever    *)
+(*    the session works on Limited; the desk then stops the task for time  *)
+(*    (the tick's flushClock, or agentStage meeting it first);             *)
+(*  - the owner's "continue" in the feed since the stop is word: the       *)
+(*    session's set_stage with it quoted goes on as after "Anew"; their    *)
+(*    Stop after it is their later word, and takes it away;                *)
+(*  - halted is the owner's Stop on a stop for time, or the session's     *)
+(*    call after it, which the desk reads from the feed                    *)
+(*    (TrackerDesk.heldForOwner): it holds the task let go (open) and      *)
+(*    taken again too;                                                     *)
+(*  - set_stage is one step: the session, the only holder, reads and the   *)
+(*    desk writes or refuses with nothing written (a refusal is a stutter);*)
+(*    a round refused past the limit writes the stop and is refused;       *)
+(*  - the owner presses on the stop the desk shows; a stale press is the   *)
+(*    desk's tests' (TrackerStageLimitDeskTests), not this model's;        *)
+(*  - the ghosts begun and granted keep the design's count of rounds by    *)
+(*    their own copy of its words: a round begins when a step of the       *)
+(*    session lands on Limited; the owner grants Rounds, one more on "One  *)
+(*    more round" of a stop that is not for time, and counts anew on       *)
+(*    "Anew", on "continue" and on a Return to Limited or before it. The   *)
+(*    desk's own count (rounds, extra) only RoundsWithinLimit reads.       *)
+(***************************************************************************)
+EXTENDS Naturals, Sequences, FiniteSets
+
+CONSTANTS
+    Cycle,      \* the stages, in order
+    Limited,    \* the stage with limits
+    Rounds,     \* its limit of rounds
+    MostExtra   \* how many rounds the owner adds at most: the world's bound
+
+Keys == {Cycle[n] : n \in 1..Len(Cycle)}
+Idx(k) == CHOOSE n \in 1..Len(Cycle) : Cycle[n] = k
+After(k) == IF Idx(k) < Len(Cycle) THEN Cycle[Idx(k) + 1] ELSE k
+
+ASSUME Limited \in Keys /\ Rounds \in 1..3 /\ MostExtra \in 0..2
+
+Reasons == {"none", "rounds", "time", "stuck"}
+
+VARIABLES
+    stage,      \* the task's stage
+    status,     \* working, review (it waits for the owner), open (let go) or returned
+    over,       \* why the task stopped, "none" when it did not
+    overStage,  \* the stage it stopped at
+    rounds,     \* the rounds counted on Limited
+    extra,      \* the rounds the owner added on Limited
+    spent,      \* the time of Limited is used up
+    word,       \* the owner said "continue" since the stop
+    halted,     \* the owner pressed Stop on the stop for time, or the session called
+    begun,      \* ghost: rounds of Limited begun since the owner's count
+    granted,    \* ghost: rounds of Limited the owner allows
+    acted       \* ghost: the last action, for the properties on a step
+
+vars == <<stage, status, over, overStage, rounds, extra, spent, word, halted, begun, granted, acted>>
+
+TypeOK ==
+    /\ stage \in Keys
+    /\ status \in {"working", "review", "open", "returned"}
+    /\ over \in Reasons
+    /\ overStage \in Keys
+    /\ rounds \in 0..(Rounds + MostExtra)
+    /\ extra \in 0..MostExtra
+    /\ spent \in BOOLEAN
+    /\ word \in BOOLEAN
+    /\ halted \in BOOLEAN
+    /\ begun \in Nat
+    /\ granted \in Nat
+    /\ acted \in {"init", "step", "held", "stop", "call", "release", "take", "tick",
+                  "say", "halt", "more", "anew", "return"}
+
+Init ==
+    /\ stage = Cycle[1]
+    /\ status = "working"
+    /\ over = "none"
+    /\ overStage = Cycle[1]
+    /\ rounds = 0
+    /\ extra = 0
+    /\ spent = FALSE
+    /\ word = FALSE
+    /\ halted = FALSE
+    /\ begun = 0
+    /\ granted = Rounds
+    /\ acted = "init"
+
+(* The count after the owner's "Anew" or "continue" (TrackerStageLimits.anew): *)
+(* the round the session is in stays one; a round the limit refused was never  *)
+(* begun.                                                                      *)
+Anew(reason) == IF reason = "rounds" THEN 0 ELSE 1
+
+(***************************************************************************)
+(* The session                                                             *)
+(***************************************************************************)
+
+(* set_stage k (TrackerDesk.agentStage). A stop the owner has not answered *)
+(* holds every step while the task waits for them or they pressed Stop,    *)
+(* and a new round of the stage whose time ran out; the owner's "continue" *)
+(* quoted counts the stopped stage anew and lets the step go. A new round  *)
+(* of Limited whose time is used up stops the task for time, a step back   *)
+(* onto it from another stage too (the codex review of task 72, finding    *)
+(* 2), and after the session's own call; the owner's word for another    *)
+(* stage counts that stage anew, not this one (the codex review of task   *)
+(* 72, round 2). One past the limit stops it for rounds; both are         *)
+(* refused. A step on from Limited whose time ran out ends that stop.     *)
+Step(k) ==
+    /\ status \in {"working", "review"}
+    /\ k \in Keys
+    /\ LET resume == over # "none" /\ word
+           held == over # "none" /\ ~word
+                   /\ (status = "review" \/ halted \/ (over = "time" /\ k = overStage))
+           counted == resume /\ overStage = Limited
+           r0 == IF counted THEN Anew(over) ELSE rounds
+           x0 == IF counted THEN 0 ELSE extra
+           s0 == IF counted THEN FALSE ELSE spent
+           o0 == IF resume THEN "none" ELSE over
+           timeOut == o0 \in {"none", "stuck"} /\ k = Limited /\ s0
+           pastLimit == k = Limited /\ r0 + 1 > Rounds + x0
+       IN
+       IF held
+       THEN /\ acted' = "held"
+            /\ UNCHANGED <<stage, status, over, overStage, rounds, extra, spent, word, halted, begun, granted>>
+       ELSE
+         /\ halted' = FALSE
+         \* The ghosts: "continue" counts anew as the design says.
+         /\ granted' = IF resume /\ overStage = Limited THEN Rounds ELSE granted
+         /\ IF timeOut
+            THEN /\ over' = "time"
+                 /\ overStage' = Limited
+                 /\ word' = FALSE
+                 /\ acted' = "stop"
+                 /\ UNCHANGED <<stage, status, rounds, extra, spent, begun>>
+            ELSE IF pastLimit
+            THEN /\ status' = "review"
+                 /\ over' = "rounds"
+                 /\ overStage' = Limited
+                 /\ rounds' = r0
+                 /\ extra' = x0
+                 /\ spent' = s0
+                 /\ word' = FALSE
+                 /\ acted' = "stop"
+                 /\ begun' = IF resume /\ overStage = Limited THEN Anew(over) ELSE begun
+                 /\ UNCHANGED stage
+            ELSE /\ stage' = k
+                 /\ status' = "working"
+                 /\ rounds' = IF k = Limited THEN r0 + 1 ELSE r0
+                 /\ extra' = x0
+                 /\ spent' = s0
+                 /\ over' = IF o0 = "time" /\ stage = overStage /\ k # overStage /\ Idx(k) > Idx(stage)
+                            THEN "none" ELSE o0
+                 /\ overStage' = overStage
+                 /\ word' = IF resume THEN FALSE ELSE word
+                 /\ acted' = "step"
+                 /\ begun' = (IF resume /\ overStage = Limited THEN Anew(over) ELSE begun)
+                             + (IF k = Limited THEN 1 ELSE 0)
+
+(* set_task review with a reason: the session calls the owner on any stage *)
+(* (TrackerDesk.agentStatus, task 72). A stop the owner has not answered   *)
+(* stays the stop, their Stop with it (the codex review of task 72, round  *)
+(* 2); the call on a stop for time waits for their word as their Stop      *)
+(* does (round 3).                                                         *)
+Call ==
+    /\ status = "working"
+    /\ status' = "review"
+    /\ over' = IF over = "none" THEN "stuck" ELSE over
+    /\ overStage' = IF over = "none" THEN stage ELSE overStage
+    /\ halted' = (halted \/ over = "time")
+    /\ word' = FALSE
+    /\ acted' = "call"
+    /\ UNCHANGED <<stage, rounds, extra, spent, begun, granted>>
+
+(* set_task open: the session lets the task go; a stop stays. *)
+Release ==
+    /\ status \in {"working", "review"}
+    /\ status' = "open"
+    /\ acted' = "release"
+    /\ UNCHANGED <<stage, over, overStage, rounds, extra, spent, word, halted, begun, granted>>
+
+(* take_task of a task let go or returned. A task let go while it waited  *)
+(* for the owner waits on, now held: a stop for rounds or a call, or one   *)
+(* for time they pressed Stop on (the codex review of task 72, round 2).   *)
+Take ==
+    /\ status \in {"open", "returned"}
+    /\ status' = IF over # "none" /\ (over # "time" \/ halted) THEN "review" ELSE "working"
+    /\ acted' = "take"
+    /\ UNCHANGED <<stage, over, overStage, rounds, extra, spent, word, halted, begun, granted>>
+
+(***************************************************************************)
+(* The clock                                                               *)
+(***************************************************************************)
+
+(* The time of Limited runs out while the session works on it with no stop *)
+(* (TrackerDesk.flushClock): the task stays at work and stops for time.    *)
+Tick ==
+    /\ status = "working"
+    /\ stage = Limited
+    /\ over = "none"
+    /\ spent' = TRUE
+    /\ over' = "time"
+    /\ overStage' = Limited
+    /\ word' = FALSE
+    /\ halted' = FALSE
+    /\ acted' = "tick"
+    /\ UNCHANGED <<stage, status, rounds, extra, begun, granted>>
+
+(***************************************************************************)
+(* The owner                                                               *)
+(***************************************************************************)
+
+(* "continue" in the task's feed since the stop. *)
+Say ==
+    /\ over # "none"
+    /\ ~word
+    /\ word' = TRUE
+    /\ acted' = "say"
+    /\ UNCHANGED <<stage, status, over, overStage, rounds, extra, spent, halted, begun, granted>>
+
+(* "Stop", for a stop for time the session still works on: the owner's    *)
+(* later word, a "continue" before it no longer counts.                   *)
+Halt ==
+    /\ over = "time"
+    /\ status = "working"
+    /\ status' = "review"
+    /\ halted' = TRUE
+    /\ word' = FALSE
+    /\ acted' = "halt"
+    /\ UNCHANGED <<stage, over, overStage, rounds, extra, spent, begun, granted>>
+
+(* "Continue › One more round" (TrackerStageLimits.oneMore): a round more  *)
+(* past a stop that is not for time, and half an hour; a call of the       *)
+(* session goes on with its count as it is.                                *)
+More ==
+    /\ over # "none"
+    /\ status \in {"working", "review"}
+    /\ over = "rounds" => extra < MostExtra
+    /\ LET limitedStop == overStage = Limited /\ over # "stuck"
+       IN /\ extra' = IF limitedStop /\ over # "time" THEN extra + 1 ELSE extra
+          /\ spent' = IF limitedStop THEN FALSE ELSE spent
+          /\ granted' = IF overStage = Limited /\ over = "rounds" THEN granted + 1 ELSE granted
+    /\ over' = "none"
+    /\ status' = "working"
+    /\ word' = FALSE
+    /\ halted' = FALSE
+    /\ acted' = "more"
+    /\ UNCHANGED <<stage, overStage, rounds, begun>>
+
+(* "Continue › Anew": the stopped stage's count from nothing. *)
+AnewPress ==
+    /\ over # "none"
+    /\ status \in {"working", "review"}
+    /\ rounds' = IF overStage = Limited THEN Anew(over) ELSE rounds
+    /\ extra' = IF overStage = Limited THEN 0 ELSE extra
+    /\ spent' = IF overStage = Limited THEN FALSE ELSE spent
+    /\ begun' = IF overStage = Limited THEN Anew(over) ELSE begun
+    /\ granted' = IF overStage = Limited THEN Rounds ELSE granted
+    /\ over' = "none"
+    /\ status' = "working"
+    /\ word' = FALSE
+    /\ halted' = FALSE
+    /\ acted' = "anew"
+    /\ UNCHANGED <<stage, overStage>>
+
+(* "Return" to k, the stage or one before it: the counts from k on begin   *)
+(* anew, the return being k's first round, and a stop goes with it.        *)
+Return(k) ==
+    /\ status \in {"working", "review"}
+    /\ k \in Keys
+    /\ Idx(k) <= Idx(stage)
+    /\ stage' = k
+    /\ status' = "returned"
+    /\ over' = "none"
+    /\ word' = FALSE
+    /\ halted' = FALSE
+    /\ IF Idx(k) <= Idx(Limited)
+       THEN /\ rounds' = IF k = Limited THEN 1 ELSE 0
+            /\ extra' = 0
+            /\ spent' = FALSE
+       ELSE UNCHANGED <<rounds, extra, spent>>
+    /\ begun' = IF Idx(k) <= Idx(Limited) THEN (IF k = Limited THEN 1 ELSE 0) ELSE begun
+    /\ granted' = IF Idx(k) <= Idx(Limited) THEN Rounds ELSE granted
+    /\ acted' = "return"
+    /\ UNCHANGED overStage
+
+SessionNext == (\E k \in Keys : Step(k)) \/ Call \/ Release \/ Take
+OwnerNext == Say \/ Halt \/ More \/ AnewPress \/ (\E k \in Keys : Return(k))
+Next == SessionNext \/ Tick \/ OwnerNext
+
+Spec == Init /\ [][Next]_vars
+
+(***************************************************************************)
+(* Properties                                                              *)
+(***************************************************************************)
+
+(* The desk never counts more rounds than the limit and what the owner    *)
+(* added.                                                                  *)
+RoundsWithinLimit == rounds <= Rounds + extra
+
+(* A round past the limit begins only on the owner's word: more rounds     *)
+(* begun since their count than they allowed never.                       *)
+NoRoundPastTheLimitWithoutOwner == begun <= granted
+
+(* While the task waits for the owner at a stop, the session moves it      *)
+(* nowhere without their word.                                             *)
+StopHoldsTheSession ==
+    [][(status = "review" /\ over # "none" /\ ~word /\ acted' \in {"step", "held", "stop"})
+       => stage' = stage /\ status' = status]_vars
+
+(* A round the owner allows is taken: at work with no stop and time left,  *)
+(* the session steps onto Limited and a round begins.                      *)
+AllowedRoundTaken ==
+    (status = "working" /\ over = "none" /\ begun < granted /\ ~spent)
+        => ENABLED (Step(Limited) /\ acted' = "step" /\ begun' = begun + 1)
+
+(* Time out, no new round of the stage begins without the owner.           *)
+TimeOverHoldsARound ==
+    [][(over = "time" /\ ~word /\ acted' = "step") => begun' = begun]_vars
+
+(* The time used up, no round of Limited begins without the owner: not on *)
+(* the stage, nor coming back to it from another (the codex review of task *)
+(* 72, finding 2).                                                         *)
+SpentHoldsARound ==
+    [][(acted' = "step" /\ begun' > begun /\ ~(over # "none" /\ word)) => ~spent]_vars
+
+(* The owner's Stop holds the session's every step till their word, the    *)
+(* task let go and taken again too (the codex review of task 72, finding   *)
+(* 6).                                                                     *)
+HaltHoldsTheSession ==
+    [][(halted /\ ~word /\ acted' \in {"step", "held", "stop"}) => stage' = stage]_vars
+
+(* The time used up, the session steps onto Limited only on the owner's    *)
+(* word for Limited: their word for another stage is not it (the codex     *)
+(* review of task 72, round 2).                                           *)
+SpentNeedsWordForLimited ==
+    [][(acted' = "step" /\ spent /\ stage' = Limited)
+       => (over # "none" /\ overStage = Limited /\ word)]_vars
+
+(* The session's call keeps a stop the owner has not answered (the codex   *)
+(* review of task 72, round 3).                                            *)
+CallKeepsTheStop ==
+    [][(acted' = "call" /\ over # "none") => (over' = over /\ overStage' = overStage)]_vars
+
+(* After the session's call on a stop for time, let go and taken again,    *)
+(* the session moves the task nowhere without the owner's word (the codex  *)
+(* review of task 72, round 3).                                            *)
+CallOnTimeHoldsTheSession ==
+    [][(over = "time" /\ acted' = "call") => halted']_vars
+
+(* A task let go while it waited for the owner, taken again, waits on.     *)
+TakeKeepsTheWait ==
+    [][(acted' = "take" /\ over # "none" /\ (over # "time" \/ halted)) => status' = "review"]_vars
+
+(* Time out, going on to the next stage is open and taken.                 *)
+TimeOverKeepsForward ==
+    (over = "time" /\ status = "working" /\ ~halted /\ stage = overStage /\ After(stage) # stage)
+        => ENABLED (Step(After(stage)) /\ stage' = After(stage))
+
+(* The owner's Return counts Limited anew when it goes to it or before it. *)
+ReturnResets ==
+    [][acted' = "return" /\ Idx(stage') <= Idx(Limited)
+       => /\ rounds' = (IF stage' = Limited THEN 1 ELSE 0)
+          /\ extra' = 0
+          /\ ~spent'
+          /\ over' = "none"]_vars
+
+(* A session's step back and forth keeps the count: only the owner resets  *)
+(* it.                                                                     *)
+SessionKeepsTheCount ==
+    [][acted' \in {"step", "stop", "held"} /\ ~(over # "none" /\ word)
+       => rounds' >= rounds]_vars
+=============================================================================

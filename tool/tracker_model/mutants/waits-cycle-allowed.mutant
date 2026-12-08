@@ -1,0 +1,5 @@
+# The desk does not look for a circle of waits. Task 135.
+in: WaitList
+property: NoWaitCycle
+-     /\ t \notin Reach(w)
++     /\ TRUE

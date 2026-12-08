@@ -1,0 +1,280 @@
+import 'package:flutter/foundation.dart';
+
+import 'picker_questions.dart';
+
+/// Which conversation of a session's own history its row is, and how long
+/// it is now: the window asks for it by [key] (`describe_conversation`) and
+/// asks again when [length] or [dropped] changes. See
+/// `docs/records/2026-11-12-conversation-history-design.md`.
+@immutable
+final class ConversationMark {
+  const ConversationMark({
+    required this.key,
+    required this.length,
+    this.dropped = 0,
+  });
+
+  final String key;
+  final int length;
+
+  /// How many of its oldest entries went past the most the helper keeps: a
+  /// conversation kept at its most is as long after one more entry.
+  final int dropped;
+
+  /// The mark the helper sent, or nothing when it is not whole.
+  static ConversationMark? fromJson(Object? json) => switch (json) {
+    {'key': final String key, 'length': final int length} when key.isNotEmpty =>
+      ConversationMark(
+        key: key,
+        length: length,
+        dropped: switch (json['dropped']) {
+          final int dropped => dropped,
+          _ => 0,
+        },
+      ),
+    _ => null,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is ConversationMark &&
+      other.key == key &&
+      other.length == length &&
+      other.dropped == dropped;
+
+  @override
+  int get hashCode => Object.hash(key, length, dropped);
+
+  @override
+  String toString() => 'ConversationMark($key, $length, $dropped)';
+}
+
+/// What one entry of a conversation is: the owner's message, the agent's
+/// answer at the end of its turn, the picker's [question] with its ways
+/// right before the owner's answer to it, «сейчас в беседе мы показываем
+/// только ответы. нужен вопрос» (the owner's task 75, 2026-12-03), or what
+/// the session says of its work (`set_summary`): its [task] and what it does
+/// [now], «Задача» and «Сейчас» (the owner, 2026-11-12), and the ways to go
+/// on it gave, a line each, after the answer that ends its turn
+/// ([suggestions]): «добавь подсказки в историю» (the owner, 2026-11-26).
+/// And the error an API failure ended a turn on, as Claude Code wrote it
+/// ([failure]): its words, not the session's, «мне было бы интересно
+/// увидеть саму ошибку в Беседе» (the owner's task 130, 2026-12-06).
+enum ConversationEntryKind {
+  prompt,
+  answer,
+  question,
+  task,
+  now,
+  suggestions,
+  failure,
+}
+
+/// Which of a conversation's entries History shows: «добавить в Историю
+/// фильтрацию: вся переписка / только сводка сессии / только задачи
+/// сессии», and «промпты четвёртым фильтром» (the owner, 2026-11-16). Then
+/// «убери фильтр "Задачи", а Сводку переименуй в "Задачи". перед "Всё"
+/// добавь "Сводка" - теперь это будет режим показа только сводки без
+/// истории. любой другой фильтр включает в себя сводку» (2026-11-27).
+/// «Сводка» left the filters for a height of History's drawer of its own
+/// by «из фильтров убери кнопку сводки» (the owner, 2026-11-28), and went
+/// with the drawer (2026-12-04).
+enum HistoryFilter {
+  /// Every entry: the whole conversation.
+  all,
+
+  /// What the session says of its work, its tasks and its steps
+  /// (`set_summary`): «Задачи». Where «Сводка» was before 2026-11-27, as
+  /// the tasks alone were.
+  tasks,
+
+  /// The owner's prompts, and a picker's questions the answers to which
+  /// they are: «нужно вопросы перенести и в фильтр промптов. без вопросов
+  /// ответы непонятны» (the owner's task 75, 2026-12-03).
+  prompts;
+
+  /// Whether an entry of [kind] is shown.
+  bool shows(ConversationEntryKind kind) => switch (this) {
+    all => true,
+    tasks =>
+      kind == ConversationEntryKind.task || kind == ConversationEntryKind.now,
+    prompts =>
+      kind == ConversationEntryKind.prompt ||
+          kind == ConversationEntryKind.question,
+  };
+
+  /// The filter written as [name]; [all] for anything else, «Сводка» of
+  /// a build before 2026-11-28 too.
+  static HistoryFilter fromName(Object? name) =>
+      values.where((filter) => filter.name == name).firstOrNull ?? all;
+}
+
+/// One message of a session's conversation, as its hook gave it.
+@immutable
+final class ConversationEntry {
+  const ConversationEntry({
+    required this.kind,
+    required this.text,
+    required this.at,
+  });
+
+  final ConversationEntryKind kind;
+  final String text;
+  final DateTime at;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ConversationEntry &&
+      other.kind == kind &&
+      other.text == text &&
+      other.at == at;
+
+  @override
+  int get hashCode => Object.hash(kind, text, at);
+
+  @override
+  String toString() => 'ConversationEntry(${kind.name}, $text, $at)';
+}
+
+/// The entries of the helper's answer to `describe_conversation`, in order;
+/// one of a kind this build cannot name, or not whole, is left out. A
+/// prompt's text pasted in it stands without the marks Claude Code puts
+/// round it ([unmarkPasted]).
+List<ConversationEntry> conversationEntriesFromJson(
+  Map<String, Object?> json,
+) => conversationEntriesInPlace(json).nonNulls.toList();
+
+/// The entries of the helper's answer as [conversationEntriesFromJson]
+/// reads them, each in its place: null for one left out. A reader going
+/// on from where the helper's last page stopped counts these places, not
+/// the entries it knows: counting those, a window older than a kind of
+/// entry asked again for what it had and showed it twice (the codex review
+/// of task 130, 2026-12-06).
+List<ConversationEntry?> conversationEntriesInPlace(
+  Map<String, Object?> json,
+) => [
+  if (json['entries'] case final List entries)
+    for (final entry in entries)
+      switch (entry) {
+        {
+          'kind': final String kind,
+          'text': final String text,
+          'at': final String at,
+        } =>
+          switch ((
+            ConversationEntryKind.values.asNameMap()[kind],
+            DateTime.tryParse(at),
+          )) {
+            (final kind?, final at?) => ConversationEntry(
+              kind: kind,
+              text: kind == ConversationEntryKind.prompt
+                  ? unmarkPasted(text)
+                  : text,
+              at: at,
+            ),
+            _ => null,
+          },
+        _ => null,
+      },
+];
+
+/// [entries] with each answer to a picker under its question: «а если
+/// написать ответы на своих местах? т.е. сразу после вопроса.
+/// соответственно, без "Следующее →"» (the owner's task 75, 2026-12-03).
+///
+/// The helper keeps a picker's questions, a paragraph each, right before
+/// the owner's answer to them, one prompt naming each question
+/// ([pickerAnswers]). Here they part: each question its own entry, and
+/// under it the way picked for it, a prompt of the same moment, with no
+/// name before it. A question is named as the helper names it: its short
+/// name in bold over it, or the question itself. When an answer finds no
+/// question of that name left, two questions of one name are not each
+/// answered, or the answer was cut so that a question lost its answer, the
+/// pair stays as the helper keeps it. Done for the page alone: where an
+/// entry stands in the helper's conversation counts the entries as it
+/// keeps them.
+///
+/// [entries] itself when there is nothing to place.
+List<ConversationEntry> pickerAnswersInPlace(List<ConversationEntry> entries) {
+  List<ConversationEntry>? placed;
+  for (var index = 0; index < entries.length; index++) {
+    final entry = entries[index];
+    final parts =
+        entry.kind == ConversationEntryKind.question &&
+            index + 1 < entries.length
+        ? _answeredInPlace(entry, entries[index + 1])
+        : null;
+    if (parts == null) {
+      placed?.add(entry);
+      continue;
+    }
+    (placed ??= [...entries.take(index)]).addAll(parts);
+    index++;
+  }
+  return placed == null ? entries : List.unmodifiable(placed);
+}
+
+/// The questions of [asked] each with its answer of [picked] under it;
+/// null when [picked] is no answer to [asked].
+List<ConversationEntry>? _answeredInPlace(
+  ConversationEntry asked,
+  ConversationEntry picked,
+) {
+  if (picked.kind != ConversationEntryKind.prompt) return null;
+  final answers = pickerAnswers(picked.text);
+  if (answers == null) return null;
+  final questions = asked.text.split('\n\n');
+  final names = [
+    for (final question in questions)
+      switch (_named.firstMatch(question)) {
+        final named? => named.group(1)!,
+        null => question.split('\n').first,
+      },
+  ];
+  // Two questions of one name, not each answered: whose answer is whose,
+  // nobody knows.
+  for (final name in names.toSet()) {
+    if (names.where((each) => each == name).length > 1 &&
+        answers.where((each) => each.name == name).length !=
+            names.where((each) => each == name).length) {
+      return null;
+    }
+  }
+  final answerOf = List<String?>.filled(questions.length, null);
+  for (final (:name, :answer) in answers) {
+    final at = names.indexed
+        .where((each) => each.$2 == name && answerOf[each.$1] == null)
+        .firstOrNull
+        ?.$1;
+    if (at == null) return null;
+    answerOf[at] = answer;
+  }
+  // Cut in an answer, the helper's ellipsis in place of the rest: the
+  // questions after it lost theirs, and would stand as if left unanswered.
+  if (answerOf.contains(null) && answers.last.answer.endsWith('…')) {
+    return null;
+  }
+  return [
+    for (final (index, question) in questions.indexed) ...[
+      ConversationEntry(kind: asked.kind, text: question, at: asked.at),
+      if (answerOf[index] case final answer?)
+        ConversationEntry(kind: picked.kind, text: answer, at: picked.at),
+    ],
+  ];
+}
+
+/// A question's short name in bold, on its first line.
+final _named = RegExp(r'^\*\*(.+)\*\*(?:\n|$)');
+
+/// [prompt] without the marks Claude Code puts round a text pasted into it,
+/// `<pasted_content id="…">` on a line before it and `</pasted_content
+/// id="…">` on one after: the text alone, as it was pasted. «после
+/// вставки в промпт в истории появляется <\pasted_content id="8897">»
+/// (the owner, 2026-11-26).
+String unmarkPasted(String prompt) {
+  if (!prompt.contains('pasted_content')) return prompt;
+  return prompt.replaceAll(_pastedStart, '').replaceAll(_pastedEnd, '').trim();
+}
+
+final _pastedStart = RegExp(r'<pasted_content(?: id="[^"\n]*")?>[ \t]*\n?');
+final _pastedEnd = RegExp(r'\n?[ \t]*</pasted_content(?: id="[^"\n]*")?>');

@@ -1,0 +1,329 @@
+import 'package:flutter/foundation.dart';
+
+import 'tracker_model.dart';
+import 'tracker_search.dart';
+
+/// A block of the tracker's tab that stands tasks by shelf (task 125):
+/// «Бэклог», «Отложенные», «Архив»; which one holds a task, [TrackerPlacing]
+/// says. Each has its own filter.
+enum TrackerShelf {
+  backlog,
+  deferred,
+  archive;
+
+  /// The key [project]'s filter of this block is kept by, in the window's
+  /// layout and in the book: the backlog keeps the project's own, which the
+  /// one tracker block kept before task 125.
+  String keyOf(String project) => this == backlog ? project : '$project@$name';
+}
+
+/// The block a task in no live epic stands in by its status (task 125):
+/// «Бэклог» the open and the waiting ones, «Отложенные» the deferred ones,
+/// «Архив» the closed ones; none for one at work, on review or returned:
+/// «работающие это уже не бэклог» (the owner, task 125), they stand in
+/// «В работе».
+TrackerShelf? _shelfByStatus(TrackerItem item) => switch (item.status) {
+  TrackerStatus.working ||
+  TrackerStatus.review ||
+  TrackerStatus.returned => null,
+  TrackerStatus.deferred => TrackerShelf.deferred,
+  TrackerStatus.done || TrackerStatus.dropped => TrackerShelf.archive,
+  // A waiting task is not at work: it stands with the open ones, its stage
+  // strip saying how far it got (task 135).
+  TrackerStatus.open || TrackerStatus.waiting || null => TrackerShelf.backlog,
+};
+
+/// The block a live [epic] stands in by its own state, whatever its tasks
+/// (task 168, «эпик располагается в блоках только по своему статусу, а не
+/// по статусу задач», the owner): closed, the Archive; led by a session or
+/// waiting at a gate, none — In progress; otherwise the Backlog. Its pill
+/// says the same state.
+TrackerShelf? trackerEpicShelf(TrackerItem epic) {
+  if (epic.closed != null) return TrackerShelf.archive;
+  if (epic.session != null || epic.atGate != null) return null;
+  return TrackerShelf.backlog;
+}
+
+/// Whether [task] is under way: at work, on review or returned.
+bool trackerUnderWay(TrackerItem task) => switch (task.status) {
+  TrackerStatus.working ||
+  TrackerStatus.review ||
+  TrackerStatus.returned => true,
+  _ => false,
+};
+
+/// Whether [task] is closed: done or dropped.
+bool trackerTaskClosed(TrackerItem task) =>
+    task.status == TrackerStatus.done || task.status == TrackerStatus.dropped;
+
+/// Where the blocks of the tracker's tab stand the things of a list (task
+/// 168): an epic by its own state ([trackerEpicShelf]), every task of a
+/// live epic with it, whatever its status, «все задачи эпика, вне
+/// зависимости от состояния, идут за эпиком»; a task in no live epic by its
+/// status. A task under way of an epic in the Backlog stands there under
+/// its epic and, apart from it, in In progress too ([apart]): «задача
+/// работает вне эпика, она отделяется от эпика и уходит в блок "В работе"
+/// отдельно без эпика» (the owner). An archived task of a live epic stands
+/// with it, an archived one of any other in the Archive.
+final class TrackerPlacing {
+  TrackerPlacing.of(TrackerList list) : _epics = _epicsOf(list);
+
+  /// The live epics by number: two folders may carry one.
+  final Map<int, List<TrackerItem>> _epics;
+
+  static Map<int, List<TrackerItem>> _epicsOf(TrackerList list) {
+    final epics = <int, List<TrackerItem>>{};
+    for (final item in list.items) {
+      if (item.isEpic) (epics[item.number] ??= []).add(item);
+    }
+    return epics;
+  }
+
+  /// The live epic [task] is in: of an epic number two folders carry, the
+  /// one whose folder holds it; none for a task in no epic, in one the list
+  /// lacks, or outside each folder of its number.
+  TrackerItem? epicOf(TrackerItem task) {
+    if (task.isEpic || task.isRelease) return null;
+    final epics = _epics[task.epic];
+    if (epics == null) return null;
+    if (epics.length == 1 && !epics.single.duplicate) return epics.single;
+    for (final epic in epics) {
+      if (task.folder.startsWith('${epic.folder}/')) return epic;
+    }
+    return null;
+  }
+
+  /// The live epic of the archived task [row]: of an epic number two
+  /// folders carry, the one whose folder its path was in, else the first.
+  TrackerItem? epicOfArchived(TrackerArchiveRow row) {
+    if (row.isEpic || row.isRelease) return null;
+    final epics = _epics[row.epic];
+    if (epics == null) return null;
+    for (final epic in epics) {
+      if (row.path.startsWith('${epic.folder}/')) return epic;
+    }
+    return epics.first;
+  }
+
+  /// The block [item] stands in: an epic by its state, a task with its
+  /// live epic, else by its status; none is In progress. A release stands
+  /// in none of these blocks: none too.
+  TrackerShelf? shelfOf(TrackerItem item) {
+    if (item.isRelease) return null;
+    if (item.isEpic) return trackerEpicShelf(item);
+    final epic = epicOf(item);
+    return epic == null ? _shelfByStatus(item) : trackerEpicShelf(epic);
+  }
+
+  /// The block the archived task [row] stands in: with its live epic,
+  /// else the Archive. None is In progress.
+  TrackerShelf? shelfOfArchived(TrackerArchiveRow row) {
+    final epic = epicOfArchived(row);
+    return epic == null ? TrackerShelf.archive : trackerEpicShelf(epic);
+  }
+
+  /// Whether [task] stands in In progress apart from its epic as well: it
+  /// is under way and its live epic stands in the Backlog (task 168).
+  bool apart(TrackerItem task) {
+    if (!trackerUnderWay(task)) return false;
+    final epic = epicOf(task);
+    return epic != null && trackerEpicShelf(epic) == TrackerShelf.backlog;
+  }
+
+  /// Whether In progress holds the live task [item]: with its epic there,
+  /// apart from its epic, or by its status in no epic.
+  bool atWork(TrackerItem item) =>
+      !item.isEpic && !item.isRelease && (shelfOf(item) == null || apart(item));
+
+  /// Whether [shelf]'s block holds the live task [item].
+  bool holds(TrackerShelf shelf, TrackerItem item) =>
+      !item.isEpic && !item.isRelease && shelfOf(item) == shelf;
+
+  /// Whether [shelf]'s block holds the archived task [row].
+  bool holdsArchived(TrackerShelf shelf, TrackerArchiveRow row) =>
+      !row.isEpic && !row.isRelease && shelfOfArchived(row) == shelf;
+}
+
+/// What a block of the tracker shows of its tasks (tasks 82 and 125): every
+/// kind but [hiddenTypes] (null is «Без типа»), the tasks with any of
+/// [tags] or every task when none is ticked, and those [search] finds by the
+/// archive's rule ([trackerFound]). Which tasks the block holds is its
+/// shelf's ([TrackerShelf]).
+@immutable
+final class TrackerFilter {
+  const TrackerFilter({
+    this.hiddenTypes = const {},
+    this.tags = const {},
+    this.search = '',
+  });
+
+  final Set<TrackerTaskType?> hiddenTypes;
+  final Set<String> tags;
+  final String search;
+
+  /// Whether it hides nothing: every kind, no tag and no words.
+  bool get usual => !narrows;
+
+  /// Whether it hides a task: a kind hidden, a tag ticked or words typed.
+  /// An epic left with none of its tasks shown goes then
+  /// ([trackerRowEntries]).
+  bool get narrows =>
+      hiddenTypes.isNotEmpty || tags.isNotEmpty || search.trim().isNotEmpty;
+
+  /// Whether a live task [item] is shown.
+  bool shows(TrackerItem item) =>
+      _passes(item.number, item.title, item.type, item.tags);
+
+  /// Whether an archived task's [row] is shown.
+  bool showsArchived(TrackerArchiveRow row) =>
+      _passes(row.number, row.title, row.type, row.tags);
+
+  bool _passes(
+    int number,
+    String title,
+    TrackerTaskType? type,
+    List<String> tags,
+  ) {
+    if (hiddenTypes.contains(type)) return false;
+    if (this.tags.isNotEmpty) {
+      final ticked = {for (final tag in this.tags) tag.toLowerCase()};
+      if (!tags.any((tag) => ticked.contains(tag.toLowerCase()))) return false;
+    }
+    return trackerFound(
+      [(number, title)],
+      search,
+      numberOf: (row) => row.$1,
+      titleOf: (row) => row.$2,
+    ).isNotEmpty;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is TrackerFilter &&
+      setEquals(hiddenTypes, other.hiddenTypes) &&
+      setEquals(tags, other.tags) &&
+      search == other.search;
+
+  @override
+  int get hashCode => Object.hash(
+    Object.hashAllUnordered(hiddenTypes),
+    Object.hashAllUnordered(tags),
+    search,
+  );
+}
+
+/// The tasks [shelf]'s block of [list] holds ([TrackerPlacing]): the live
+/// ones, then, with [archived], the archived ones of [archive] the list
+/// does not have live, each as its kind, its tags and whether [filter]
+/// shows it. The headings count the live ones and the Archive's archived
+/// ones; the funnel's menus offer what any of them carries.
+Iterable<({TrackerTaskType? type, List<String> tags, bool shown})> _held(
+  TrackerList list,
+  List<TrackerArchiveRow> archive,
+  TrackerShelf shelf,
+  TrackerFilter filter, {
+  required bool archived,
+}) sync* {
+  final placing = TrackerPlacing.of(list);
+  final live = <int>{};
+  for (final item in list.items) {
+    if (item.isEpic || item.isRelease) continue;
+    live.add(item.number);
+    if (placing.holds(shelf, item)) {
+      yield (type: item.type, tags: item.tags, shown: filter.shows(item));
+    }
+  }
+  if (!archived) return;
+  for (final row in archive) {
+    if (live.contains(row.number) || !placing.holdsArchived(shelf, row)) {
+      continue;
+    }
+    yield (type: row.type, tags: row.tags, shown: filter.showsArchived(row));
+  }
+}
+
+/// How many tasks [shelf]'s block of [list] holds, whatever its filter
+/// hides: the heading's count. The live ones ([TrackerPlacing]); the
+/// Archive counts its archived ones of [archive] too, each number once: an
+/// archived task of an epic not closed stands under it, among its closed
+/// ones, and is not counted.
+int trackerShelfCount(
+  TrackerList list,
+  List<TrackerArchiveRow> archive,
+  TrackerShelf shelf,
+) => _held(
+  list,
+  archive,
+  shelf,
+  const TrackerFilter(),
+  archived: shelf == TrackerShelf.archive,
+).length;
+
+/// How many tasks of [shelf]'s block [filter] keeps out of sight: «· скрыто
+/// M» in the block's heading, of those [trackerShelfCount] counts. Epics
+/// and releases are not counted.
+int trackerHiddenCount(
+  TrackerList list,
+  List<TrackerArchiveRow> archive,
+  TrackerShelf shelf,
+  TrackerFilter filter,
+) => _held(
+  list,
+  archive,
+  shelf,
+  filter,
+  archived: shelf == TrackerShelf.archive,
+).where((task) => !task.shown).length;
+
+/// The tags of the tasks of [shelf]'s block in [list] and [archive], each
+/// with how many tasks carry it: the more carried first, then by name,
+/// whatever its case. A tag is counted once a task, whatever its case,
+/// under the spelling first met.
+List<(String, int)> trackerTagCounts(
+  TrackerList list,
+  List<TrackerArchiveRow> archive,
+  TrackerShelf shelf,
+) {
+  final counts = <String, int>{};
+  final spelling = <String, String>{};
+  for (final (:tags, type: _, shown: _) in _held(
+    list,
+    archive,
+    shelf,
+    const TrackerFilter(),
+    archived: true,
+  )) {
+    for (final key in {for (final tag in tags) tag.toLowerCase()}) {
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
+    for (final tag in tags) {
+      spelling.putIfAbsent(tag.toLowerCase(), () => tag);
+    }
+  }
+  final sorted = [
+    for (final MapEntry(:key, :value) in counts.entries)
+      (spelling[key]!, value),
+  ];
+  sorted.sort((a, b) {
+    final byCount = b.$2.compareTo(a.$2);
+    return byCount != 0
+        ? byCount
+        : a.$1.toLowerCase().compareTo(b.$1.toLowerCase());
+  });
+  return sorted;
+}
+
+/// Whether a task with no kind stands in [shelf]'s block of [list] and
+/// [archive]: «Без типа» stands in the funnel's menu only then (task 82),
+/// the tasks made before the kinds.
+bool trackerTypelessAmong(
+  TrackerList list,
+  List<TrackerArchiveRow> archive,
+  TrackerShelf shelf,
+) => _held(
+  list,
+  archive,
+  shelf,
+  const TrackerFilter(),
+  archived: true,
+).any((task) => task.type == null);

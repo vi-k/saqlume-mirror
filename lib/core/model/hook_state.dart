@@ -1,0 +1,177 @@
+import 'package:flutter/foundation.dart' show listEquals;
+
+import '../ipc/protocol_codec.dart';
+import 'agent_session.dart';
+import 'protocol_values.dart';
+
+/// What the helper found in a vendor's hook configuration.
+///
+/// The list is held to `protocol/fixtures/hook-states.json` from both sides. The
+/// panel used to offer «Install» and «Repair» beside each other because nothing
+/// on the wire said which word was true; both call the same idempotent
+/// operation, so the missing piece was never the action.
+enum HookInstallationState {
+  /// Nothing of saqlume's stands in the vendor's configuration.
+  absent,
+
+  /// A handler stands on every event this build knows, points at the published
+  /// bridge, and the bridge is the one the running helper ships.
+  ready,
+
+  /// A handler stands, but something about it is wrong. The reasons say what.
+  needsRepair,
+
+  /// The configuration does not parse. Installing and removing would fail on it
+  /// too, so the owner is told instead of being offered a button that refuses.
+  unreadable,
+
+  /// A word from a later helper. Never sent, only read.
+  unknown;
+
+  static HookInstallationState fromWire(Object? value) =>
+      enumFromWireName(value, values) ?? unknown;
+}
+
+/// Why a standing hook still needs a hand.
+///
+/// The list is held to `protocol/fixtures/hook-repair-reasons.json` from both
+/// sides. Several can hold at once, so this arrives as a list.
+enum HookRepairReason {
+  /// The configuration names a bridge that is not there.
+  bridgeMissing,
+
+  /// The published bridge is not the one the running helper ships. It is
+  /// republished only when a button is pressed, so it lags every rebuild until
+  /// then — which is exactly the state that used to be invisible.
+  bridgeStale,
+
+  /// The handler points somewhere other than the bridge this helper publishes.
+  commandElsewhere,
+
+  /// The handler stands on some of this build's events but not all: an older
+  /// build wrote it, and it knew fewer.
+  eventsMissing,
+
+  /// The event handlers stand and the phone guard beside them does not, or
+  /// stands in a shape that stops nothing: commands aimed at a phone someone
+  /// else holds go through.
+  guardMissing,
+
+  /// Codex hooks are switched off in `config.toml` by an explicit `false`.
+  hooksDisabledInConfig,
+
+  /// Codex has not been shown this hook, so it will not run it. It stands in
+  /// the file and counts as enabled all the same, which is what used to read
+  /// as a working installation.
+  hooksNotTrusted,
+
+  /// The event handlers stand and Claude Code's picker guard beside them
+  /// does not: the picker is answered only in the terminal, not in the
+  /// session's conversation.
+  pickerGuardMissing,
+
+  /// The event handlers stand and Claude Code's status line does not run
+  /// saqlume's bridge: the user's own line stands unwrapped, or saqlume's
+  /// names another bridge, or there is none. The rate limits Claude Code
+  /// hands only to its status line do not reach the helper.
+  statusLineMissing,
+
+  /// The event handlers stand and the summary's stop guard beside them does
+  /// not: a session whose summary failed ends its turn without trying again.
+  stopGuardMissing,
+
+  /// A word from a later helper. Never sent, only read.
+  unknown;
+
+  static HookRepairReason fromWire(Object? value) =>
+      enumFromWireName(value, values) ?? unknown;
+}
+
+/// Whether Saqlume's MCP server stands in a vendor's own list of servers.
+///
+/// The list is held to `protocol/fixtures/mcp-server-states.json` from both
+/// sides. One press installs it beside the hook, and either may stand without
+/// the other.
+enum McpServerState {
+  /// A server named `saqlume` runs the published `saqlume-mcp`.
+  installed,
+
+  /// No server named `saqlume`.
+  missing,
+
+  /// A server named `saqlume` that is not Saqlume's. Left as it stands.
+  conflict,
+
+  /// Saqlume does not install its server into this vendor.
+  unsupported,
+
+  /// A word from a later helper, or none from an earlier one.
+  unknown;
+
+  static McpServerState fromWire(Object? value) =>
+      enumFromWireName(value, values) ?? unknown;
+}
+
+/// One vendor's hook, as `describe_hooks` describes it.
+class HookState {
+  const HookState({
+    required this.vendor,
+    required this.state,
+    required this.reasons,
+    required this.configPath,
+    this.mcp = McpServerState.unknown,
+  });
+
+  final AgentVendor vendor;
+  final HookInstallationState state;
+
+  /// In the order the helper sent them, which is the order the vocabulary
+  /// declares. Nothing here sorts them again.
+  final List<HookRepairReason> reasons;
+
+  /// The file the owner would open to see this for himself.
+  final String configPath;
+
+  /// Saqlume's MCP server for this vendor.
+  final McpServerState mcp;
+
+  factory HookState.fromJson(Map<String, Object?> json) {
+    final reasons = json['reasons'];
+    if (reasons != null && reasons is! List) throw invalidProtocolMessage();
+    return HookState(
+      vendor: agentVendorFromJson(requiredString(json, 'vendor')),
+      state: HookInstallationState.fromWire(json['state']),
+      reasons: List.unmodifiable(
+        (reasons as List? ?? const [])
+            .map(HookRepairReason.fromWire)
+            .toList(growable: false),
+      ),
+      configPath: requiredString(json, 'config_path'),
+      mcp: McpServerState.fromWire(json['mcp']),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is HookState &&
+      other.vendor == vendor &&
+      other.state == state &&
+      listEquals(other.reasons, reasons) &&
+      other.configPath == configPath &&
+      other.mcp == mcp;
+
+  @override
+  int get hashCode =>
+      Object.hash(vendor, state, Object.hashAll(reasons), configPath, mcp);
+
+  static List<HookState> listFromJson(Map<String, Object?> json) {
+    final hooks = json['hooks'];
+    if (hooks is! List) throw invalidProtocolMessage();
+    return List.unmodifiable(
+      hooks.map((hook) {
+        if (hook is! Map<String, Object?>) throw invalidProtocolMessage();
+        return HookState.fromJson(hook);
+      }).toList(growable: false),
+    );
+  }
+}

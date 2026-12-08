@@ -1,0 +1,46 @@
+[
+  {
+    "pid": 410,
+    "ppid": 200,
+    "startTime": 1777000000000000,
+    "uid": 501,
+    "resolvedExecutablePath": "/opt/homebrew/lib/node_modules/@openai/codex/vendor/aarch64-apple-darwin/bin/codex",
+    "cwd": "/Users/example/development/saqlume",
+    "cpuPercent": 12.5,
+    "residentBytes": 104857600,
+    "basename": "codex"
+  },
+  {
+    "pid": 411,
+    "ppid": 410,
+    "startTime": 1777000001000000,
+    "uid": 501,
+    "resolvedExecutablePath": "/bin/zsh",
+    "cwd": "/Users/example/development/saqlume",
+    "cpuPercent": 2.25,
+    "residentBytes": 10485760,
+    "basename": "zsh"
+  },
+  {
+    "pid": 412,
+    "ppid": 411,
+    "startTime": 1777000002000000,
+    "uid": 501,
+    "resolvedExecutablePath": "/usr/bin/rg",
+    "cwd": "/Users/example/development/saqlume",
+    "cpuPercent": 0.75,
+    "residentBytes": 5242880,
+    "basename": "rg"
+  },
+  {
+    "pid": 413,
+    "ppid": 410,
+    "startTime": 1777000003000000,
+    "uid": 502,
+    "resolvedExecutablePath": "/bin/zsh",
+    "cwd": "/Users/other",
+    "cpuPercent": 80.0,
+    "residentBytes": 1073741824,
+    "basename": "zsh"
+  }
+]

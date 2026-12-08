@@ -1,0 +1,214 @@
+import Foundation
+
+/// What a tracker folder holds: a task, an epic or a release.
+enum TrackerItemKind: Sendable { case task, epic, release }
+
+/// One task, epic or release of a project's tracker, as the scan sees it.
+struct TrackerItem: Equatable, Sendable, Codable {
+    let number: Int
+    /// The folder, relative to `.tracker/` (`14-name` or `3-epic/14-name`).
+    let folder: String
+    let isEpic: Bool
+    /// A release: a folder with `release.md`, no tasks inside it. It has no
+    /// `status`; its tasks name it by their own `release`.
+    var isRelease = false
+    /// The number of the epic this task belongs to.
+    let epic: Int?
+    let title: String
+    let status: TrackerStatus?
+    let order: Int
+    let created: String?
+    let closed: String?
+    let entries: Int
+    let images: Int
+    let headerBroken: Bool
+    /// Another live folder has the same number.
+    let duplicate: Bool
+    /// The holder, `<vendor> <session id>`; the lead for an epic.
+    let session: String?
+    let mode: TrackerMode
+    /// The owner's tags of a task, in the order they were written
+    /// (`TrackerDocument.tags`); none for an epic.
+    var tags: [String] = []
+    /// A task's type (`TrackerDocument.taskType`); none for an epic or a
+    /// release. On the wire too, left out while nil.
+    var type: TrackerTaskType? = nil
+    /// The current stage's key; nil before the first.
+    var stage: String? = nil
+    /// The stages entered in this cycle, and those skipped.
+    var entered: [String] = []
+    var skipped: [String] = []
+    /// The gate the owner accepted since the item last entered it. On the
+    /// wire too, left out while nil: a window shows a task accepted on its
+    /// last stage as waiting for its session, not for the owner. An older
+    /// window reads past the key, a newer one takes none from an older
+    /// helper as no acceptance.
+    var accepted: String? = nil
+    /// The session told of the owner's acceptance of a task's last stage
+    /// (`TrackerDocument.heard`): a window shows the task accepted while it
+    /// lives. On the wire too, left out while nil; with none, from an older
+    /// helper too, a window asks after the holder.
+    var heard: String? = nil
+    /// The gate an epic or a release waits at.
+    var atGate: String? = nil
+    /// Whether the header carries the `workflow` mark (a new item).
+    var marked = false
+    /// The number of the wait the item is in (`TrackerDocument.waitSince`).
+    var waitSince: Int? = nil
+    /// The number of the release a task is in (the header's `release`).
+    var release: Int? = nil
+    /// Whether a release is the next one (the header's `next`).
+    var next = false
+    /// The number of the release a task was found in (the header's
+    /// `found_in`).
+    var foundIn: Int? = nil
+    /// The tasks a waiting task waits on still (`TrackerDocument.waits`,
+    /// task 135); none for any other.
+    var waits: [Int] = []
+    /// When the task's wait ended with nobody to tell
+    /// (`TrackerDocument.woke`): the window shows it to the owner.
+    var woke: String? = nil
+    /// The item's offers to the owner, each with where it stands
+    /// (`TrackerDocument.offers`, task 167), in their order; nil for none,
+    /// which the wire leaves out.
+    var offers: [TrackerItemOffer]? = nil
+    /// The item's file and the names in its folder, as the scan found them
+    /// (`TrackerScan.stamp`): another stamp is another text, header or
+    /// file of this item, whatever wrote it. An edit made in an editor
+    /// changes nothing else the scan reads, and the window reads a tab's
+    /// task again by its own stamp, not on a change of a neighbour's (task
+    /// 159). Nil for an archived item, which nothing edits; optional
+    /// so that a decoded item without it reads, as an older one does.
+    var stamp: String? = nil
+    /// A task's counts on the stage with limits it stands on or stopped at
+    /// (task 72); nil when it has none, which the wire leaves out.
+    var limits: TrackerItemLimits? = nil
+
+    /// A new field of the item goes here too, or it is lost from the wire.
+    private enum CodingKeys: String, CodingKey {
+        case number, folder, isEpic, epic, title, status, order, created, closed, entries
+        case images, headerBroken, duplicate, session, mode, tags, type
+        case stage, entered, skipped, accepted, heard, atGate, marked, waitSince
+        case isRelease, release, next, foundIn, waits, woke, offers, stamp, limits
+    }
+
+    /// The numbers of the offers that wait for the owner's decision.
+    var openOffers: [Int] { (offers ?? []).filter { $0.state == .open }.map(\.number) }
+}
+
+/// A task's counts on one stage (task 72), as the list carries them: the
+/// stage it stopped at, else the one it stands on; the round it is in, the
+/// seconds of work the header holds (the clock's last ten minutes not yet
+/// in), what the owner added, and why it stopped, when it did. The stage's
+/// limits are the workflow's (`rounds`, `limit` of its marks).
+struct TrackerItemLimits: Equatable, Sendable, Codable {
+    let stage: String
+    let round: Int
+    let worked: Int
+    let extraRounds: Int
+    let extraSeconds: Int
+    let over: String?
+
+    /// The counts of task [doc], nil when it has none on its stage and has
+    /// not stopped.
+    init?(_ doc: TrackerDocument) {
+        let stop = doc.over
+        guard let stage = stop?.stage ?? doc.stage else { return nil }
+        let count = doc.stageCounts[stage]
+        guard count != nil || stop != nil else { return nil }
+        self.stage = stage
+        round = TrackerStageLimits.rounds(count, onIt: doc.stage == stage)
+        worked = count?.worked ?? 0
+        extraRounds = count?.extraRounds ?? 0
+        extraSeconds = count?.extraSeconds ?? 0
+        over = stop?.reason.rawValue
+    }
+}
+
+/// One offer of an item as the list carries it (task 167): its number and
+/// where it stands.
+struct TrackerItemOffer: Equatable, Sendable, Codable {
+    let number: Int
+    let state: TrackerOfferState
+
+    /// [states] as the list carries them, in the offers' order; nil for none.
+    static func list(_ states: [Int: TrackerOfferState]) -> [TrackerItemOffer]? {
+        states.isEmpty ? nil : states.keys.sorted().map { TrackerItemOffer(number: $0, state: states[$0]!) }
+    }
+}
+
+/// Whether a tracker can keep its history (`TrackerHistory`), which every
+/// change of it needs.
+enum TrackerGitState: String, Sendable {
+    case ok
+    /// No git on this Mac: the tracker is read, not changed.
+    case missing
+    /// The project's own git tracks `.tracker`, so no history of its own is
+    /// started there.
+    case inProjectGit = "in_project_git"
+}
+
+/// The result of scanning `<project>/.tracker/`.
+struct TrackerIndex: Equatable, Sendable {
+    let project: String
+    let exists: Bool
+    /// Epics and loose tasks in order, each epic followed by its tasks.
+    let items: [TrackerItem]
+    /// Old folder path to new folder path, both relative to `.tracker/`.
+    let aliases: [String: String]
+    /// The largest number seen: folders, symbolic links and `.last-number`.
+    /// It gives no number out; an old tracker's first `.last-number` is it.
+    let highestNumber: Int
+    /// The highest number given out, as `.last-number` says; nil when the
+    /// file is missing or does not read as a number.
+    let lastNumber: Int?
+    let notes: String?
+    /// The names in each item's folder, by the folder, sorted: never on the
+    /// wire, only so that a file laid or taken away by hand is a change and
+    /// an open tab reads its folder again (codex review 2026-11-30,
+    /// finding 6).
+    var contents: [String: [String]] = [:]
+    /// What the desk found of git; the scan alone says `ok`.
+    var git: TrackerGitState = .ok
+    /// The archive index the desk read; nil before it is read, or when it
+    /// is broken and no version of it in the history reads.
+    var archive: TrackerArchive? = nil
+    /// Whether changes that write the archive index may go: false while it
+    /// is broken.
+    var archiveWritable = true
+    /// The size, modification time and inode of `.tracker/workflow.md`, or
+    /// of the file a link there leads to; nil when there is none. Never on
+    /// the wire: an edit of the file outside is a change of the index, as an
+    /// edit of a task is.
+    var workflowFile: [Int64]? = nil
+
+    func item(_ number: Int) -> TrackerItem? {
+        items.first { $0.number == number }
+    }
+
+    /// The deferred tasks a session's search finds, by the archive's rule
+    /// (`TrackerArchive.search`): nothing lists them all, `12` or `#12` the
+    /// number, other words a part of the title in any case; the larger
+    /// number first, at most [limit] (task 76).
+    func deferredTasks(matching query: String, limit: Int) -> [TrackerItem] {
+        let text = query.trimmingCharacters(in: .whitespaces)
+        let deferred = items.filter { !$0.isEpic && !$0.isRelease && $0.status == .deferred }
+            .sorted { $0.number > $1.number }
+        let found: [TrackerItem]
+        if text.isEmpty {
+            found = deferred
+        } else if let number = Int(text.hasPrefix("#") ? String(text.dropFirst()) : text) {
+            found = deferred.filter { $0.number == number }
+        } else {
+            let needle = text.lowercased()
+            found = deferred.filter { $0.title.lowercased().contains(needle) }
+        }
+        return Array(found.prefix(max(limit, 0)))
+    }
+
+    /// The number the next task or epic gets.
+    func nextNumber() -> Int {
+        let last = lastNumber ?? 0
+        return last == Int.max ? Int.max : last + 1
+    }
+}

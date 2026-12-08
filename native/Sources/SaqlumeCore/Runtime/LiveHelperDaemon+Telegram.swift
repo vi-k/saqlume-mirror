@@ -1,0 +1,324 @@
+import Foundation
+
+// Everything the daemon does with Telegram: owning a session, moving ownership to
+// a new token, giving it up, and answering the stop button it draws.
+//
+// The daemon is one actor by design — its stages share pending buffers and a
+// single settings snapshot, and splitting them into separate actors would put two
+// hops on the sampling path. What was wrong was not that the state is shared but
+// that twenty areas were written out in one file, so any change here meant reading
+// all of it. These are the same actor; only the reading is separated.
+
+extension LiveHelperDaemon {
+    /// Where a rule transition is announced. Telegram is the only one, by decision
+    /// rather than by oversight, and this is the whole of what the fan-out needs to
+    /// know about it.
+    ///
+    /// The remaining barrier to a second channel is not here: the outbox has no
+    /// channel dimension, and acknowledging a row removes it for everyone. A
+    /// transition delivered to one channel and refused by another would be lost or
+    /// repeated. Adding a second channel means migrating that table first.
+    var notificationChannels: [any NotificationChannel] {
+        guard shared.settings().telegramEnabled else { return [] }
+        // Resolved here, where the settings are, and carried: the channel is
+        // built once per fan-out, so this is the moment the owner's current
+        // choice becomes the language of everything this fan-out sends.
+        return [TelegramNotificationChannel(
+            session: telegramSession,
+            language: resolvedLanguage()
+        )]
+    }
+
+    func startTelegram() async throws {
+        // Before the guard, deliberately. What the keychain holds is worth showing
+        // whether or not the owner has the channel switched on — a token saved and
+        // then forgotten about is exactly the state the panel used to hide.
+        await credentials.publishChannelState()
+        guard shared.settings().telegramEnabled else { return }
+        // The actor suspends inside `session.start()`, so without an explicit
+        // in-progress flag a second caller passes the nil check and starts a
+        // parallel poller on the same token.
+        guard telegramSession == nil, !isStartingTelegram else { return }
+        guard let token = try credentials.token() else { throw LiveHelperDaemonError.telegramTokenMissing }
+        let persistence = try requireStore().persistence
+        isStartingTelegram = true
+        defer { isStartingTelegram = false }
+        let session = try makeTelegramSession(token: token, persistence: persistence)
+        try await session.start()
+        telegramSession = session
+    }
+
+    func makeTelegramSession(
+        token: String,
+        persistence: PersistenceMode
+    ) throws -> any LiveTelegramRuntimeSession {
+        if let factory = dependencies.makeTelegramSession {
+            return try factory(token)
+        }
+        ensureStopCoordinator()
+        let api = try TelegramAPI(token: token)
+        let queue = TelegramDeliveryQueue(persistence: persistence)
+        // The language is a closure rather than a value: the session outlives any
+        // one setting, and a bot that answered in the language the channel was
+        // opened in would ignore the owner until he restarted the helper. The
+        // shared state is safe to read from anywhere; the preference list is
+        // fixed for the life of the process.
+        let preferred = dependencies.preferredLanguages.preferredLanguages
+        let language: @Sendable () -> AppLanguage.Resolved = { [shared] in
+            shared.settings().language.resolved(preferring: preferred)
+        }
+        let commandRouter = TelegramCommandRouter(
+            provider: LiveTelegramDataProvider(shared: shared, language: language),
+            bindingStore: credentials,
+            securityEvents: persistence,
+            language: language
+        )
+        let processor = LiveTelegramProcessor(
+            router: commandRouter,
+            binding: binding,
+            prepareStop: { [weak self] sessionID, identity in
+                await self?.prepareTelegramStop(sessionID: sessionID, identity: identity)
+                    ?? .message(TelegramPhrasebook.say(.stopUnpreparable, in: language()))
+            },
+            handleCallback: { [weak self] data, identity in
+                await self?.handleTelegramStopCallback(data: data, identity: identity)
+            },
+            language: language
+        )
+        let poller = TelegramPoller(api: api, queue: queue, processor: processor)
+        return DefaultLiveTelegramRuntimeSession(
+            poller: poller,
+            queue: queue,
+            sender: TelegramAPIDeliverySender(api: api),
+            binding: { [credentials] in try await credentials.binding() }
+        )
+    }
+
+    func stopTelegramInput() async {
+        await telegramSession?.stopAccepting()
+        await invalidateTelegramCallbacks()
+    }
+
+    func flushTelegramAccepted() async throws {
+        try await telegramSession?.flushAccepted()
+    }
+
+    func shutdownTelegramOwnership() async {
+        await telegramSession?.shutdown()
+        telegramSession = nil
+    }
+
+    func stopTelegramOwnership() async throws {
+        guard telegramSession != nil else {
+            await invalidateTelegramCallbacks()
+            return
+        }
+        await stopTelegramInput()
+        do {
+            try await flushTelegramAccepted()
+        } catch {
+            await shutdownTelegramOwnership()
+            throw error
+        }
+        await shutdownTelegramOwnership()
+    }
+
+    func invalidateTelegramCallbacks() async {
+        let challengeIDs = await telegramCallbacks.invalidateAll()
+        for challengeID in challengeIDs {
+            await stopCoordinator?.invalidate(challengeID: challengeID)
+        }
+        await binding.cancelPending()
+    }
+
+    func prepareTelegramStop(
+        sessionID: String,
+        identity: TelegramIdentity
+    ) async -> BotAction {
+        guard let stopCoordinator else { return .message(say(.stopUnpreparable)) }
+        let challenge = await stopCoordinator.prepare(
+            sessionID: sessionID,
+            channel: .telegram(identity)
+        )
+        guard challenge.state == .ready,
+              let challengeID = challenge.id,
+              let expiresAt = challenge.expiresAt,
+              let summary = challenge.summary else {
+            return .message(say(.stopRejected))
+        }
+        do {
+            let confirm = try await telegramCallbacks.issue(
+                sessionID: challengeID,
+                identity: identity,
+                expiresAt: expiresAt
+            )
+            let cancel = try await telegramCallbacks.issueCancellation(
+                sessionID: challengeID,
+                identity: identity,
+                expiresAt: expiresAt
+            )
+            return .confirmation(
+                message: say(.stopQuestion(
+                    processes: summary.processCount,
+                    memory: Self.byteCount(summary.residentBytes)
+                )),
+                confirmCallbackData: confirm,
+                cancelCallbackData: cancel,
+                confirmLabel: say(.confirmButton),
+                cancelLabel: say(.cancelButton)
+            )
+        } catch {
+            await stopCoordinator.invalidate(challengeID: challengeID)
+            return .message(say(.stopUnconfirmable))
+        }
+    }
+
+    func handleTelegramStopCallback(
+        data: String,
+        identity: TelegramIdentity
+    ) async -> String? {
+        guard let stopCoordinator else { return nil }
+        if let challengeID = await telegramCallbacks.consumeCancellation(
+            data: data,
+            identity: identity
+        ) {
+            await stopCoordinator.invalidate(challengeID: challengeID)
+            return say(.stopCancelled)
+        }
+        guard let result = await stopCoordinator.confirmTelegramCallback(
+            data: data,
+            identity: identity,
+            registry: telegramCallbacks
+        ) else { return nil }
+        return switch result.state {
+        case .completed:
+            say(.stopCompleted(exited: result.exited.count))
+        case .partial:
+            say(.stopPartial(
+                exited: result.exited.count,
+                remaining: result.remaining.count
+            ))
+        case .rejected:
+            say(.stopRefused)
+        case .cancelled:
+            say(.stopCancelled)
+        }
+    }
+
+    func replaceTelegramToken(with token: String) async throws {
+        let persistence = try requireStore().persistence
+        let candidate = try makeTelegramSession(token: token, persistence: persistence)
+        let oldToken = try credentials.token()
+        do {
+            try await stopTelegramOwnership()
+            try credentials.setToken(token)
+            if Self.botIdentity(of: oldToken) != Self.botIdentity(of: token) {
+                // Update identifiers are private to a bot and start over for a new
+                // one. Keeping the old cursor would acknowledge and discard every
+                // update below it, leaving the new bot silent.
+                try await persistence.commitTelegramNextOffset(0, deliveredUpdateIDs: [])
+            }
+            try await candidate.start()
+            telegramSession = candidate
+        } catch {
+            let transitionError = error
+            await candidate.shutdown()
+            telegramSession = nil
+            guard await restoreTelegramOwnership(token: oldToken, persistence: persistence) else {
+                let disabled = Self.withTelegramEnabled(false, from: shared.settings())
+                try? persist(settings: disabled)
+                shared.set(settings: disabled)
+                throw LiveHelperDaemonError.telegramTransitionFailed
+            }
+            throw transitionError
+        }
+    }
+
+    static func botIdentity(of token: String?) -> String? {
+        guard let token, let separator = token.firstIndex(of: ":") else { return nil }
+        return String(token[token.startIndex..<separator])
+    }
+
+    func transitionTelegramToDisabled(_ settings: Settings) async throws {
+        let oldToken = try credentials.token()
+        do {
+            try await stopTelegramOwnership()
+            // The bot lets go over the network, and the panel's routes are
+            // served in that wait: the owner's sections are written as they
+            // are now, not as they were when this write began.
+            let settings = settings.keepingAgentSections(of: shared.settings())
+            try persist(settings: settings)
+            shared.set(settings: settings)
+        } catch {
+            let transitionError = error
+            guard let persistence = store?.persistence,
+                  await restoreTelegramOwnership(token: oldToken, persistence: persistence) else {
+                let disabled = Self.withTelegramEnabled(false, from: settings)
+                    .keepingAgentSections(of: shared.settings())
+                try? persist(settings: disabled)
+                shared.set(settings: disabled)
+                throw LiveHelperDaemonError.telegramTransitionFailed
+            }
+            throw transitionError
+        }
+    }
+
+    func restoreTelegramOwnership(
+        token: String?,
+        persistence: PersistenceMode
+    ) async -> Bool {
+        guard let token else {
+            try? credentials.removeToken()
+            return false
+        }
+        do {
+            try credentials.setToken(token)
+            let restored = try makeTelegramSession(token: token, persistence: persistence)
+            try await restored.start()
+            telegramSession = restored
+            return true
+        } catch {
+            telegramSession = nil
+            return false
+        }
+    }
+
+    static func withTelegramEnabled(_ enabled: Bool, from settings: Settings) -> Settings {
+        settings.withTelegramEnabled(enabled)
+    }
+
+    /// What language to write in right now.
+    ///
+    /// Read at the moment a sentence is composed rather than held: the owner may
+    /// move the setting between one notification and the next, and the one he
+    /// gets after moving it should be in the language he just chose.
+    /// One phrase in the language the owner has chosen right now.
+    func say(_ phrase: BotPhrase) -> String {
+        TelegramPhrasebook.say(phrase, in: resolvedLanguage())
+    }
+
+    func resolvedLanguage() -> AppLanguage.Resolved {
+        shared.settings().language.resolved(
+            preferring: dependencies.preferredLanguages.preferredLanguages
+        )
+    }
+}
+
+protocol NotificationChannel: Sendable {
+    func announce(_ transition: RuleTransition) async throws
+}
+
+/// Announcing through the Telegram session the daemon currently owns. A missing
+/// session while Telegram is enabled is a failure to report, not a reason to stay
+/// quiet: the transition stays in the outbox and the log says the fan-out failed.
+struct TelegramNotificationChannel: NotificationChannel {
+    let session: (any LiveTelegramRuntimeSession)?
+    /// Carried rather than read here: only the daemon holds the settings, and a
+    /// channel that reached for them would need the daemon anyway.
+    let language: AppLanguage.Resolved
+
+    func announce(_ transition: RuleTransition) async throws {
+        guard let session else { throw LiveHelperDaemonError.telegramTransitionFailed }
+        try await session.accept(transition: transition, language: language)
+    }
+}

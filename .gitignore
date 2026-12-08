@@ -1,0 +1,89 @@
+# Miscellaneous
+*.class
+*.log
+*.pyc
+*.swp
+.DS_Store
+.atom/
+.build/
+.buildlog/
+.history
+.svn/
+.swiftpm/
+migrate_working_dir/
+
+# IntelliJ related
+*.iml
+*.ipr
+*.iws
+.idea/
+
+# The .vscode folder contains launch configuration and tasks you configure in
+# VS Code which you may wish to be included in version control, so this line
+# is commented out by default.
+#.vscode/
+
+# Flutter/Dart/Pub related
+**/doc/api/
+**/ios/Flutter/.last_build_id
+.dart_tool/
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+/build/
+/coverage/
+
+# What a failed golden comparison writes beside the test that failed.
+test/**/failures/
+
+# Symbolication related
+app.*.symbols
+
+# Obfuscation related
+app.*.map.json
+
+# Android Studio will place build artifacts here
+/android/app/debug
+/android/app/profile
+/android/app/release
+
+# Widget Preview related
+.widget_preview/
+
+# Output of scripts/check.sh
+.check.log
+
+# Written by `flutter pub get` from lib/l10n/*.arb, byte for byte, on every
+# checkout and every build. Kept out of the tree because the generator's output
+# changes with the SDK: stored, three files worth some four thousand lines went
+# «modified» in the middle of an upgrade, saying nothing about anything anyone
+# had written. `scripts/check.sh` and CI both ask for them first.
+lib/l10n/app_localizations.dart
+lib/l10n/app_localizations_en.dart
+lib/l10n/app_localizations_ru.dart
+
+# This Mac's signing identity (docs/development.md, «Подпись»): without it the
+# build signs ad-hoc, and another Mac names its own.
+macos/Runner/Configs/Signing.local.xcconfig
+
+# The agents' own checkouts (EnterWorktree, AGENTS.md «Git»): each is a whole
+# copy of the tree on its own branch, not something to commit.
+/.claude/worktrees/
+
+# The owner's own list of tasks, kept beside the code and out of its history.
+/TODO.md
+
+# Node packages of the Prism grammar generator.
+/tool/prism/node_modules/
+
+# What tool/lease_model/check.sh downloads and writes: the pinned TLC jar,
+# each run's output and TLC's working files.
+/tool/lease_model/build/
+/tool/tracker_model/build/
+/tool/notice_model/build/
+/tool/lease_store_model/build/
+/tool/sleep_model/build/
+/tool/delivery_model/build/
+/tool/picker_model/build/
+/tool/event_model/build/
+/.tracker

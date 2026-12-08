@@ -1,0 +1,504 @@
+import CryptoKit
+import Darwin
+import Foundation
+
+protocol HookConfigurationEditing {
+    func installedVendors(bridgeURL: URL) throws -> Set<AgentVendor>
+    func inspect(vendor: AgentVendor, bridgeURL: URL) -> HookConfigurationReading
+    func install(vendor: AgentVendor, bridgeURL: URL, statusLine: StatusLineOnInstall) throws
+    func remove(vendor: AgentVendor, bridgeURL: URL, statusLine: StatusLineOnRemove) throws
+    func serverState(vendor: AgentVendor, serverURL: URL) -> MCPServerState
+    func installServer(vendor: AgentVendor, serverURL: URL) throws
+    func removeServer(vendor: AgentVendor, serverURL: URL) throws
+
+    /// One short word for «the hook configurations are what they were».
+    ///
+    /// Travels on every snapshot so the panel can ask what stands in them when
+    /// something moved, and only then: the answer itself costs four files and
+    /// the fingerprint of a seven-megabyte bridge, which is why it is asked for
+    /// rather than streamed.
+    func configurationStamp() -> String
+}
+
+extension HookConfigurationEditing {
+    func installedVendors(bridgeURL _: URL) throws -> Set<AgentVendor> { [] }
+
+    /// A double that models no files has nothing that can move.
+    func configurationStamp() -> String { "" }
+
+    /// A double that does not model configuration files says nothing stands in
+    /// them, which is what a test about publishing the bridge means by silence.
+    func inspect(vendor _: AgentVendor, bridgeURL _: URL) -> HookConfigurationReading {
+        HookConfigurationReading(state: .absent, configPath: "")
+    }
+
+    /// A double about hooks has no server in it to speak of.
+    func serverState(vendor _: AgentVendor, serverURL _: URL) -> MCPServerState { .unsupported }
+    func installServer(vendor _: AgentVendor, serverURL _: URL) throws {}
+    func removeServer(vendor _: AgentVendor, serverURL _: URL) throws {}
+}
+
+extension HookConfigurationEditor: HookConfigurationEditing {}
+
+enum StableHookError: Error, Equatable, Sendable {
+    case unavailable
+    case unsafeArtifact
+    case prewarmFailed
+    case identityChanged
+    case copyFailed
+    case rollbackFailed
+}
+
+struct StableHookManager: @unchecked Sendable {
+    typealias Prewarm = @Sendable (URL) throws -> Int32
+
+    private struct FileIdentity: Equatable {
+        let device: dev_t
+        let inode: ino_t
+    }
+
+    private let sourceURL: URL
+    private let bridgeURL: URL
+    private let editor: any HookConfigurationEditing
+    private let prewarm: Prewarm
+
+    init(
+        bridgeURL: URL,
+        editor: any HookConfigurationEditing = HookConfigurationEditor(),
+        prewarm: @escaping Prewarm = { try StableHookManager.runSilentPrewarm($0) }
+    ) {
+        sourceURL = bridgeURL
+        self.bridgeURL = bridgeURL
+        self.editor = editor
+        self.prewarm = prewarm
+    }
+
+
+    init(
+        sourceURL: URL,
+        destinationURL: URL,
+        editor: any HookConfigurationEditing = HookConfigurationEditor(),
+        prewarm: @escaping Prewarm = { try StableHookManager.runSilentPrewarm($0) }
+    ) {
+        self.sourceURL = sourceURL
+        bridgeURL = destinationURL
+        self.editor = editor
+        self.prewarm = prewarm
+    }
+
+    /// Installing is also repairing: the write is idempotent, and it republishes
+    /// the bridge whenever the published one is not the one this build ships. The
+    /// two used to be separate names for this same call, which is how the panel
+    /// came to offer two buttons that did one thing.
+    ///
+    /// The same press puts Saqlume's MCP server beside the hook, published
+    /// first: a configuration naming a file that is not there would have the
+    /// agent fail to start it at every session.
+    ///
+    /// This is the owner's press — on a row, or the first launch of a new
+    /// installation — and for Claude Code it wraps his status line. A press
+    /// on another vendor's row leaves Claude's line as it stands.
+    func install(vendor: AgentVendor) throws {
+        try activate(vendor: vendor, statusLine: .wrap)
+        _ = try publishMCP()
+        if try optionalIdentity(at: mcpURL) != nil {
+            try editor.installServer(vendor: vendor, serverURL: mcpURL)
+        }
+    }
+
+    /// What the owner would be told about this vendor's hook without touching it.
+    ///
+    /// The configuration half comes from the editor; the bridge half is this
+    /// type's own, because publishing it is. A hook that is not installed says
+    /// only that: a complaint about the bridge under a hook that does not exist
+    /// would put «Repair» where «Install» belongs.
+    func state(vendor: AgentVendor) -> HookState {
+        let reading = editor.inspect(vendor: vendor, bridgeURL: bridgeURL)
+        let mcp = editor.serverState(vendor: vendor, serverURL: mcpURL)
+        guard reading.state == .ready || reading.state == .needsRepair else {
+            return HookState(
+                vendor: vendor,
+                state: reading.state,
+                reasons: reading.reasons,
+                configPath: reading.configPath,
+                mcp: mcp
+            )
+        }
+        let reasons = Self.ordered(reading.reasons + bridgeReasons())
+        return HookState(
+            vendor: vendor,
+            state: reasons.isEmpty ? .ready : .needsRepair,
+            reasons: reasons,
+            configPath: reading.configPath,
+            mcp: mcp
+        )
+    }
+
+    /// Publishes this build's bridge when the one the installed hooks call is
+    /// not it. True when something was published.
+    ///
+    /// Asked of every vendor's state rather than of the file: a bridge is
+    /// faulted only under a hook that stands, so one whose hooks the owner
+    /// removed is left as it lies, and a vendor he removed gets nothing back —
+    /// publishing rewrites the configurations that are installed and no other.
+    ///
+    /// Nor is it his press: Claude Code's status line stays as he left it.
+    /// A line of his is not wrapped — the row goes on asking for the one
+    /// press that does — and ours is not given back; ours naming another
+    /// bridge is only moved to this one.
+    func mendBridge() throws -> Bool {
+        let faults: Set<HookRepairReason> = [.bridgeMissing, .bridgeStale]
+        guard let vendor = AgentVendor.installationOrder.first(where: {
+            !faults.isDisjoint(with: state(vendor: $0).reasons)
+        }) else { return false }
+        try activate(vendor: vendor, statusLine: .repathOurs)
+        return true
+    }
+
+    private func bridgeReasons() -> [HookRepairReason] {
+        guard let published = try? optionalIdentity(at: bridgeURL), published != nil else {
+            return [.bridgeMissing]
+        }
+        // In the one-file arrangement the bridge is the shipped file, so there is
+        // nothing for it to lag behind.
+        guard sourceURL != bridgeURL else { return [] }
+        guard let matches = try? fingerprint(sourceURL) == fingerprint(bridgeURL) else {
+            // The bundle is where this helper runs from. If its copy cannot be
+            // read, the owner is not the one who can act on that, and inventing a
+            // fault out of it would send him pressing a button that cannot help.
+            return []
+        }
+        return matches ? [] : [.bridgeStale]
+    }
+
+    /// In the order the vocabulary declares them, so the panel prints them
+    /// without sorting and two runs read the same.
+    private static func ordered(_ reasons: [HookRepairReason]) -> [HookRepairReason] {
+        HookRepairReason.allCases.filter(Set(reasons).contains)
+    }
+
+    /// The hook and the server beside it, as one press installed them, and
+    /// for Claude Code its status line given back.
+    func remove(vendor: AgentVendor) throws {
+        try editor.remove(vendor: vendor, bridgeURL: bridgeURL, statusLine: .unwrap)
+        try editor.removeServer(vendor: vendor, serverURL: mcpURL)
+    }
+
+    /// Where agents' MCP configurations find `saqlume-mcp`: beside the
+    /// bridge, for the same reason — the bundle may be moved or replaced, and
+    /// a configuration pointing into it would break with it.
+    var mcpURL: URL {
+        bridgeURL.deletingLastPathComponent().appendingPathComponent("saqlume-mcp")
+    }
+
+    /// Publishes this build's `saqlume-mcp` at `mcpURL` when the copy there is
+    /// not it. True when something was published.
+    ///
+    /// Unlike the bridge, nothing is rewired around it: a configuration names
+    /// the path and never the file, and a server that is running keeps the
+    /// file it started from when a new one is renamed over it. A build that
+    /// ships none — the helper alone, as the cases build it — publishes none.
+    func publishMCP() throws -> Bool {
+        let shipped = sourceURL.deletingLastPathComponent().appendingPathComponent("saqlume-mcp")
+        guard sourceURL != bridgeURL, let sourceIdentity = try optionalIdentity(at: shipped) else {
+            return false
+        }
+        if try optionalIdentity(at: mcpURL) != nil, try fingerprint(shipped) == fingerprint(mcpURL) {
+            return false
+        }
+        let stagedURL = try stage(shipped, as: mcpURL, sourceIdentity: sourceIdentity)
+        defer { _ = unlink(stagedURL.path) }
+        guard Darwin.rename(stagedURL.path, mcpURL.path) == 0 else { throw StableHookError.copyFailed }
+        return true
+    }
+
+    private func prepareStableArtifact() throws {
+        let before = try identity()
+        guard try prewarm(bridgeURL) == 0 else { throw StableHookError.prewarmFailed }
+        guard try identity() == before else { throw StableHookError.identityChanged }
+    }
+
+    /// Installs `vendor`'s hooks at this build's bridge, republishing the
+    /// bridge first when the one there is not it.
+    ///
+    /// `statusLine` is what the call does to Claude Code's status line when
+    /// `vendor` is Claude: `.wrap` for the owner's press, `.repathOurs` for
+    /// the helper's mend. A swap takes every installed vendor's hooks off
+    /// and puts them back, and none of that touches the line: the swap and
+    /// its rollback write the hooks `.untouched`, and the line is written
+    /// once, after the swap has committed — Claude's by `statusLine` when it
+    /// is the vendor pressed, `.repathOurs` when it only stood beside it. A
+    /// swap that fails therefore leaves the line exactly as it was, and a
+    /// line that fails its own write fails alone, as an atomic write: the
+    /// bridge and the hooks are in by then, the line as it was.
+    private func activate(vendor: AgentVendor, statusLine: StatusLineOnInstall) throws {
+        guard sourceURL != bridgeURL else {
+            try prepareStableArtifact()
+            try editor.install(vendor: vendor, bridgeURL: bridgeURL, statusLine: statusLine)
+            return
+        }
+
+        let sourceIdentity = try identity(at: sourceURL)
+        if let finalIdentity = try optionalIdentity(at: bridgeURL),
+           try fingerprint(sourceURL) == fingerprint(bridgeURL) {
+            guard try identity(at: sourceURL) == sourceIdentity,
+                  try identity(at: bridgeURL) == finalIdentity else {
+                throw StableHookError.identityChanged
+            }
+            try prepareStableArtifact()
+            try editor.install(vendor: vendor, bridgeURL: bridgeURL, statusLine: statusLine)
+            return
+        }
+
+        let stagedURL = try stageSource(sourceIdentity: sourceIdentity)
+        defer { _ = unlink(stagedURL.path) }
+        let oldIdentity = try optionalIdentity(at: bridgeURL)
+        let installed = try editor.installedVendors(bridgeURL: bridgeURL)
+        let enabled = installed.union([vendor])
+        let claudesLine: StatusLineOnInstall = vendor == .claude ? statusLine : .repathOurs
+        var disabled: [AgentVendor] = []
+        do {
+            for installedVendor in Self.ordered(installed) {
+                try editor.remove(vendor: installedVendor, bridgeURL: bridgeURL, statusLine: .untouched)
+                disabled.append(installedVendor)
+            }
+        } catch {
+            let originalError = error
+            guard restoreConfiguration(Set(disabled)) else {
+                throw StableHookError.rollbackFailed
+            }
+            throw originalError
+        }
+
+        guard let oldIdentity else {
+            var publishedIdentity: FileIdentity?
+            do {
+                guard renamex_np(stagedURL.path, bridgeURL.path, UInt32(RENAME_EXCL)) == 0 else {
+                    throw StableHookError.copyFailed
+                }
+                publishedIdentity = try identity(at: bridgeURL)
+                try prepareStableArtifact()
+                try enableConfiguration(enabled)
+            } catch {
+                let originalError = error
+                for installedVendor in Self.ordered(enabled) {
+                    try? editor.remove(vendor: installedVendor, bridgeURL: bridgeURL, statusLine: .untouched)
+                }
+                let removedNew = publishedIdentity == nil
+                    ? (try? optionalIdentity(at: bridgeURL)) == nil
+                    : unlinkIfOwned(bridgeURL, identity: publishedIdentity)
+                let configRestored = restoreConfiguration(installed)
+                guard removedNew, configRestored else {
+                    throw StableHookError.rollbackFailed
+                }
+                throw originalError
+            }
+            try settleStatusLine(of: enabled, claudesLine)
+            return
+        }
+
+        let backupURL = bridgeURL.deletingLastPathComponent().appendingPathComponent(
+            ".\(bridgeURL.lastPathComponent).rollback-\(UUID().uuidString)"
+        )
+        // A throw from inside a guard condition leaves through the function, not
+        // through the else branch, so the hooks removed above would stay removed.
+        guard (try? identity(at: bridgeURL)) == oldIdentity,
+              Darwin.rename(bridgeURL.path, backupURL.path) == 0 else {
+            guard restoreConfiguration(Set(disabled)) else {
+                throw StableHookError.rollbackFailed
+            }
+            throw StableHookError.identityChanged
+        }
+        var publishedIdentity: FileIdentity?
+        do {
+            guard renamex_np(stagedURL.path, bridgeURL.path, UInt32(RENAME_EXCL)) == 0 else {
+                throw StableHookError.copyFailed
+            }
+            publishedIdentity = try identity(at: bridgeURL)
+            try prepareStableArtifact()
+            try enableConfiguration(enabled)
+            guard unlink(backupURL.path) == 0 else { throw StableHookError.copyFailed }
+        } catch {
+            let originalError = error
+            for installedVendor in Self.ordered(enabled) {
+                try? editor.remove(vendor: installedVendor, bridgeURL: bridgeURL, statusLine: .untouched)
+            }
+            let removedNew = unlinkIfOwned(bridgeURL, identity: publishedIdentity)
+            let restoredOld = Darwin.rename(backupURL.path, bridgeURL.path) == 0
+                && (try? identity(at: bridgeURL)) == oldIdentity
+            let configRestored = removedNew && restoredOld && restoreConfiguration(installed)
+            guard removedNew, restoredOld, configRestored else {
+                throw StableHookError.rollbackFailed
+            }
+            throw originalError
+        }
+        try settleStatusLine(of: enabled, claudesLine)
+    }
+
+    /// The hooks put back after a swap, the status line left alone: it is
+    /// written once the swap has committed (`settleStatusLine`).
+    private func enableConfiguration(_ vendors: Set<AgentVendor>) throws {
+        for installedVendor in Self.ordered(vendors) {
+            try editor.install(vendor: installedVendor, bridgeURL: bridgeURL, statusLine: .untouched)
+        }
+    }
+
+    /// The hooks put back by a rollback, the status line left exactly as the
+    /// swap found it.
+    private func restoreConfiguration(_ vendors: Set<AgentVendor>) -> Bool {
+        var restored = true
+        for vendor in Self.ordered(vendors) {
+            do {
+                try editor.install(vendor: vendor, bridgeURL: bridgeURL, statusLine: .untouched)
+            } catch {
+                restored = false
+            }
+        }
+        return restored
+    }
+
+    /// Claude Code's status line, once a swap has committed and Claude's
+    /// hooks stand at the new bridge: written by `edit` in a write of its
+    /// own, which finds the hooks already in place and changes the line
+    /// alone. Past the commit there is nothing to roll back; a write that
+    /// fails leaves the line as it was, and the call fails with it.
+    private func settleStatusLine(of enabled: Set<AgentVendor>, _ edit: StatusLineOnInstall) throws {
+        guard enabled.contains(.claude) else { return }
+        try editor.install(vendor: .claude, bridgeURL: bridgeURL, statusLine: edit)
+    }
+
+    private func stageSource(sourceIdentity: FileIdentity) throws -> URL {
+        try stage(sourceURL, as: bridgeURL, sourceIdentity: sourceIdentity)
+    }
+
+    /// A copy of `sourceURL` in the folder of `destinationURL`, under a name nobody
+    /// else uses, checked byte for byte against the file it was read from.
+    private func stage(_ sourceURL: URL, as destinationURL: URL, sourceIdentity: FileIdentity) throws -> URL {
+        let directory = destinationURL.deletingLastPathComponent()
+        var directoryStatus = stat()
+        guard lstat(directory.path, &directoryStatus) == 0,
+              directoryStatus.st_mode & S_IFMT == S_IFDIR else {
+            throw StableHookError.unsafeArtifact
+        }
+        let stagedURL = directory.appendingPathComponent(
+            ".\(destinationURL.lastPathComponent).stage-\(UUID().uuidString)"
+        )
+        let source = Darwin.open(sourceURL.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        guard source >= 0 else { throw StableHookError.unavailable }
+        defer { Darwin.close(source) }
+        var sourceStatus = stat()
+        guard fstat(source, &sourceStatus) == 0,
+              sourceStatus.st_mode & S_IFMT == S_IFREG,
+              sourceStatus.st_mode & 0o111 != 0,
+              FileIdentity(device: sourceStatus.st_dev, inode: sourceStatus.st_ino) == sourceIdentity
+        else { throw StableHookError.unsafeArtifact }
+        let permissions = sourceStatus.st_mode & 0o777
+        let destination = Darwin.open(
+            stagedURL.path,
+            O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
+            permissions
+        )
+        guard destination >= 0 else { throw StableHookError.copyFailed }
+        var copySucceeded = false
+        defer {
+            Darwin.close(destination)
+            if !copySucceeded { _ = unlink(stagedURL.path) }
+        }
+        var buffer = [UInt8](repeating: 0, count: 64 * 1_024)
+        while true {
+            let count = buffer.withUnsafeMutableBytes {
+                Darwin.read(source, $0.baseAddress, $0.count)
+            }
+            if count < 0, errno == EINTR { continue }
+            guard count >= 0 else { throw StableHookError.copyFailed }
+            if count == 0 { break }
+            var offset = 0
+            while offset < count {
+                let written = buffer.withUnsafeBytes {
+                    Darwin.write(destination, $0.baseAddress?.advanced(by: offset), count - offset)
+                }
+                if written < 0, errno == EINTR { continue }
+                guard written > 0 else { throw StableHookError.copyFailed }
+                offset += written
+            }
+        }
+        guard fchmod(destination, permissions) == 0,
+              fsync(destination) == 0,
+              try identity(at: sourceURL) == sourceIdentity,
+              try fingerprint(sourceURL) == fingerprint(stagedURL) else {
+            throw StableHookError.identityChanged
+        }
+        copySucceeded = true
+        return stagedURL
+    }
+
+    private func optionalIdentity(at url: URL) throws -> FileIdentity? {
+        var status = stat()
+        guard lstat(url.path, &status) == 0 else {
+            if errno == ENOENT { return nil }
+            throw StableHookError.unavailable
+        }
+        guard status.st_mode & S_IFMT == S_IFREG,
+              status.st_mode & 0o111 != 0 else {
+            throw StableHookError.unsafeArtifact
+        }
+        return FileIdentity(device: status.st_dev, inode: status.st_ino)
+    }
+
+    private func identity(at url: URL) throws -> FileIdentity {
+        guard let identity = try optionalIdentity(at: url) else {
+            throw StableHookError.unavailable
+        }
+        return identity
+    }
+
+    private func fingerprint(_ url: URL) throws -> SHA256.Digest {
+        SHA256.hash(data: try Data(contentsOf: url, options: [.mappedIfSafe]))
+    }
+
+    @discardableResult
+    private func unlinkIfOwned(_ url: URL, identity: FileIdentity?) -> Bool {
+        guard let identity, (try? self.identity(at: url)) == identity else { return false }
+        return unlink(url.path) == 0
+    }
+
+    private static func ordered(_ vendors: Set<AgentVendor>) -> [AgentVendor] {
+        AgentVendor.installationOrder.filter(vendors.contains)
+    }
+
+    private func identity() throws -> FileIdentity {
+        try identity(at: bridgeURL)
+    }
+
+    /// Gatekeeper evaluates a fresh inode on first execution, which takes seconds,
+    /// and a wedged child would otherwise be waited on forever.
+    static let prewarmTimeout: TimeInterval = 30
+
+    static func runSilentPrewarm(
+        _ url: URL,
+        timeout: TimeInterval = prewarmTimeout
+    ) throws -> Int32 {
+        let process = Process()
+        process.executableURL = url
+        process.arguments = ["--prewarm"]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        let finished = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in finished.signal() }
+        do {
+            try process.run()
+        } catch {
+            throw StableHookError.prewarmFailed
+        }
+        guard finished.wait(timeout: .now() + timeout) == .success else {
+            process.terminate()
+            if finished.wait(timeout: .now() + 1) != .success {
+                kill(process.processIdentifier, SIGKILL)
+                _ = finished.wait(timeout: .now() + 1)
+            }
+            throw StableHookError.prewarmFailed
+        }
+        return process.terminationStatus
+    }
+}

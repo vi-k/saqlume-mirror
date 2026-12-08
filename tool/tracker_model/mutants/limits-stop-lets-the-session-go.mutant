@@ -1,0 +1,5 @@
+# A stop the owner has not answered holds no step of the session. Task 72.
+in: Step
+property: StopHoldsTheSession
+-                    /\ (status = "review" \/ halted \/ (over = "time" /\ k = overStage))
++                    /\ (halted \/ (over = "time" /\ k = overStage))

@@ -1,0 +1,3508 @@
+import 'dart:io';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show RendererBinding;
+import 'package:flutter/services.dart' show LogicalKeyboardKey, MethodChannel;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:saqlume/app/localization_delegates.dart';
+import 'package:saqlume/console/chosen_ways.dart';
+import 'package:saqlume/console/console_link.dart';
+import 'package:saqlume/console/console_palette.dart';
+import 'package:saqlume/console/conversation_view.dart';
+import 'package:saqlume/console/drawer_colour.dart'
+    show historyPaint, questionPaint, tasksPaint;
+import 'package:saqlume/console/drawer_line.dart'
+    show DrawerLineColours, drawerLineColours;
+import 'package:saqlume/console/project_files.dart' show findInProjectNow;
+import 'package:saqlume/console/session_words.dart' show HeldTask, HeldTasks;
+import 'package:saqlume/core/model/agent_session.dart';
+import 'package:saqlume/core/model/conversation.dart';
+import 'package:saqlume/core/native/native_control.dart';
+import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/markdown/md_doc.dart'
+    show MdDoc, MdFrame, MdGround, MdLook;
+import 'package:saqlume/markdown/md_find_bar.dart' show MdFindBar;
+import 'package:saqlume/markdown/md_glyphs.dart' show MdGlyphs, MdPaint;
+import 'package:saqlume/markdown/md_grid_view.dart';
+import 'package:saqlume/markdown/md_inline.dart' show MdInk, mdPlain, mdRuns;
+import 'package:saqlume/markdown/md_layout.dart' show MdLayout;
+
+import '../markdown/md_grid_helpers.dart';
+import '../support/snapshot_fixtures.dart';
+
+/// The owner's word of 2026-11-12: «если история сдвинута наверх, то
+/// сохранять позицию в истории и добавить кнопку как в claude: Jump to
+/// bottom (click). только по-русски».
+void main() {
+  final opener = _Opener();
+  var beeps = 0;
+  final links = ConsoleLinks(
+    opener: opener,
+    home: '/tmp',
+    hostNames: const {},
+    note: (_) {},
+    beep: () => beeps++,
+  );
+  final session = AgentSession.fromJson({
+    ...agentSessionJson(state: 'idleInferred'),
+    'conversation': {'key': 'claude:abc', 'length': 60},
+  });
+  final entries = [
+    for (var i = 0; i < 60; i++)
+      ConversationEntry(
+        kind: ConversationEntryKind.answer,
+        text: 'ответ $i',
+        at: DateTime.utc(2026, 11, 12, 10, i),
+      ),
+  ];
+
+  Future<void> show(
+    WidgetTester tester, {
+    int? place,
+    ValueChanged<int?>? onPlace,
+    List<ConversationEntry>? said,
+    AgentSession? of,
+    Color? edge,
+    DrawerLineColours? colours,
+    DrawerLineColours? tasks,
+    HistoryFilter filter = HistoryFilter.all,
+    ValueChanged<int>? onWhole,
+    int? lit,
+    ValueNotifier<ConversationShow?>? shownAsked,
+    ConversationTasks? trackerTasks,
+    HeldTasks? heldTasks,
+    ConsoleLinks? ownLinks,
+    double height = 300,
+    Brightness brightness = Brightness.light,
+  }) async {
+    tester.view
+      ..physicalSize = Size(600, height)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('ru'),
+        localizationsDelegates: localizationDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        theme: brightness == Brightness.dark
+            ? ThemeData(brightness: Brightness.dark)
+            : null,
+        home: Material(
+          child: ConversationView(
+            session: of ?? session,
+            read: (_) async => said ?? entries,
+            links: ownLinks ?? links,
+            place: place,
+            onPlace: onPlace ?? (_) {},
+            edge: edge,
+            colours: colours,
+            tasks: tasks,
+            filter: filter,
+            onWhole: onWhole,
+            lit: lit,
+            shownAsked: shownAsked,
+            trackerTasks: trackerTasks,
+            heldTasks: heldTasks,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+  }
+
+  /// A step's ground in History, brighter than History 2's [stepGround]:
+  /// «"Сейчас" сделай чуть поярче» (the owner, 2026-11-26).
+  Color historyStep(Brightness brightness, Color task) =>
+      Color.lerp(answerGround(brightness), task, 0.5)!;
+
+  /// How high the page's place is: the view's.
+  double placeOf(WidgetTester tester) => 300;
+
+  ScrollPosition scrolled(WidgetTester tester) => tester
+      .state<ScrollableState>(
+        find.descendant(
+          of: find.byType(MdGridView),
+          matching: find.byType(Scrollable),
+        ),
+      )
+      .position;
+
+  /// Where the scroll stands with the page's last line on the bottom,
+  /// short of the end of a page that scrolls past it.
+  double textEnd(WidgetTester tester) =>
+      mdGridUnder(tester, find.byType(MdGridView)).textEnd;
+
+  final jump = find.text('Перейти вниз');
+
+  /// How wide the map on the page's right is: a character of the page,
+  /// «сделай карту шириной в 1 символ» (the owner, 2026-11-26).
+  double map(WidgetTester tester) =>
+      mdGridUnder(tester, find.byType(MdGridView)).cellSize.width;
+  final mapKey = find.byKey(const ValueKey('conversation-map'));
+
+  // A conversation of their own: the pages read are kept by key, and the
+  // cases after them read [session]'s.
+  final ofTasks = AgentSession.fromJson({
+    ...agentSessionJson(state: 'idleInferred'),
+    'conversation': {'key': 'claude:tasks', 'length': 1},
+  });
+
+  // «нужен вариант печати номера задачи так, чтобы, встречая его, ты мог
+  // его разворачивать - выводить название и оборачивать ссылкой, как это
+  // делается в Jira» (the owner, 2026-11-28); «оставить ссылкой, но выводить
+  // только в виде #NNN» (the owner's task 159, 2026-12-06).
+  testWidgets("a task's number stands as a link, the number alone, ⌘-click "
+      'opens it', (tester) async {
+    final said = [
+      ConversationEntry(
+        kind: ConversationEntryKind.answer,
+        text: 'see #3 and #4',
+        at: DateTime.utc(2026, 11, 12, 10),
+      ),
+    ];
+    final tasks = _Tasks({3: 'Heading'});
+    await show(tester, said: said, of: ofTasks, trackerTasks: tasks);
+    MdGridView shownGrid() =>
+        tester.widget<MdGridView>(find.byType(MdGridView));
+    String? link(int number) => shownGrid().numbers?.target(number);
+    // The words as written; the page's Markdown links a number the tracker
+    // has, not one it does not.
+    expect(shownGrid().text, 'see #3 and #4');
+    expect(link(3), 'saqlume-task:3');
+    expect(link(4), isNull);
+
+    final view = tester.state<MdGridViewState>(find.byType(MdGridView));
+    final grid = tester.getRect(find.byType(MdGridView));
+    final cell = mdGridUnder(tester, find.byType(MdGridView)).cellSize;
+    final page = conversationPage(said, time: (_) => '');
+    final words = view.linesBetween(page.frames[0].start, null)!;
+    // On «#3», after «see ».
+    final at = Offset(
+      grid.left + (MdFrame.lead + 5.5) * cell.width,
+      grid.top + words.top + cell.height / 2,
+    );
+    await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(tasks.opened, isEmpty);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(tasks.opened, [3]);
+
+    // A title changed: the link stays the number alone.
+    final numbers = shownGrid().numbers;
+    tasks.retitle(3, 'Another');
+    await tester.pump();
+    expect(shownGrid().text, 'see #3 and #4');
+    expect(link(3), 'saqlume-task:3');
+    // A number the tracker comes to know is made a link at once.
+    tasks.retitle(4, 'Other');
+    await tester.pump();
+    expect(shownGrid().text, 'see #3 and #4');
+    expect(link(4), 'saqlume-task:4');
+    expect(shownGrid().numbers, isNot(numbers));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  // The owner's task 86: «сессия может в своём ответе сослаться на файл из
+  // своей задачи. но этот файл не открывается по нажатию, saqlume не
+  // находит его».
+  group("a file of the task the session holds", () {
+    /// A project on disk with a worktree, the session's, and two tasks'
+    /// `requirements.md` in its tracker, which git leaves out of the
+    /// worktree: [task]'s of an epic, the session's, and another's a level
+    /// higher. `docs/design.md` lies in the main checkout alone.
+    ({String main, String worktree, String task}) tree() {
+      final root = Directory.systemTemp.createTempSync('task-file-').path;
+      addTearDown(() => Directory(root).deleteSync(recursive: true));
+      final main = '$root/app';
+      final worktree = '$main/.claude/worktrees/w';
+      final task = '$main/.tracker/207-epic/160-task';
+      for (final folder in [
+        '$main/.git/worktrees/w',
+        '$main/docs',
+        worktree,
+        task,
+        '$main/.tracker/1-other',
+      ]) {
+        Directory(folder).createSync(recursive: true);
+      }
+      File('$worktree/.git')
+          .writeAsStringSync('gitdir: $main/.git/worktrees/w\n');
+      File('$task/requirements.md').writeAsStringSync('# Mine\n');
+      File('$main/.tracker/1-other/requirements.md')
+          .writeAsStringSync('# Not\n');
+      File('$main/docs/design.md').writeAsStringSync('# Design\n');
+      return (main: main, worktree: worktree, task: task);
+    }
+
+    /// The page of [text], an answer of a session in [worktree] holding
+    /// [task]; what a Command-click at [column] of the answer's [line]
+    /// opens. [beep] hears the beep of a click that opens nothing.
+    Future<List<Uri>> cmdClick(
+      WidgetTester tester,
+      String text, {
+      required String worktree,
+      required String task,
+      required int line,
+      required int column,
+      void Function()? beep,
+    }) async {
+      final opener = _Opener();
+      final own = ConsoleLinks(
+        opener: opener,
+        home: '/nonexistent-home',
+        hostNames: const {},
+        note: (_) {},
+        beep: beep ?? () => fail('beeped'),
+        find: (root, tail) async => findInProjectNow(root, tail),
+      );
+      final said = [
+        ConversationEntry(
+          kind: ConversationEntryKind.answer,
+          text: text,
+          at: DateTime.utc(2026, 12, 4, 10, 43),
+        ),
+      ];
+      final of = AgentSession.fromJson({
+        ...agentSessionJson(state: 'idleInferred', cwd: worktree),
+        'conversation': {'key': 'claude:task-file', 'length': 1},
+      });
+      await show(
+        tester,
+        said: said,
+        of: of,
+        ownLinks: own,
+        heldTasks: _Held([task]),
+      );
+      final view = tester.state<MdGridViewState>(find.byType(MdGridView));
+      final grid = tester.getRect(find.byType(MdGridView));
+      final cell = mdGridUnder(tester, find.byType(MdGridView)).cellSize;
+      final page = conversationPage(said, time: (_) => '');
+      final words = view.linesBetween(page.frames[0].start, null)!;
+      final at = Offset(
+        grid.left + (MdFrame.lead + column + 0.5) * cell.width,
+        grid.top + words.top + (line + 0.5) * cell.height,
+      );
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump(const Duration(milliseconds: 500));
+      return opener.opened;
+    }
+
+    // The words are a session's of 2026-12-04, in a worktree, right after
+    // `put_file` laid `requirements.md` in its task's folder. The search of
+    // the main checkout stopped at the shallowest task with such a file: a
+    // task of an epic lies a level deeper and was never offered, and
+    // another task's file opened in its place.
+    testWidgets('named alone, it opens from the folder of the task', (
+      tester,
+    ) async {
+      final (:main, :worktree, :task) = tree();
+      expect(
+        await cmdClick(
+          tester,
+          'требования лежат в задаче файлом `requirements.md`.',
+          worktree: worktree,
+          task: task,
+          // Shown without its backticks on the second line: the time of the
+          // answer takes the first one's end.
+          line: 1,
+          column: 'файлом '.length + 3,
+        ),
+        [Uri.file('$task/requirements.md')],
+      );
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    // The session's folder was asked first, and the project's own
+    // `requirements.md` opened in the place of the task's (codex's review of
+    // task 86, finding 1).
+    testWidgets("named alone, it opens from the task's folder before the "
+        "session's", (tester) async {
+      final (:main, :worktree, :task) = tree();
+      File('$worktree/requirements.md').writeAsStringSync('# Project\n');
+      expect(
+        await cmdClick(
+          tester,
+          'требования лежат в задаче файлом `requirements.md`.',
+          worktree: worktree,
+          task: task,
+          line: 1,
+          column: 'файлом '.length + 3,
+        ),
+        [Uri.file('$task/requirements.md')],
+      );
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets("a path with folders opens from the session's folder before "
+        "the task's", (tester) async {
+      final (:main, :worktree, :task) = tree();
+      Directory('$task/docs').createSync();
+      File('$task/docs/design.md').writeAsStringSync('# Not\n');
+      Directory('$worktree/docs').createSync();
+      File('$worktree/docs/design.md').writeAsStringSync('# Design\n');
+      expect(
+        await cmdClick(
+          tester,
+          'см. `docs/design.md`',
+          worktree: worktree,
+          task: task,
+          line: 0,
+          column: 'см. '.length + 2,
+        ),
+        [Uri.file('$worktree/docs/design.md')],
+      );
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    // `put_file` takes a name with no extension; the words in backticks were
+    // asked of the session's folder alone, and no pattern takes such a name
+    // for a path (codex's review of task 86, finding 2).
+    testWidgets('named alone in backticks with no extension, it opens', (
+      tester,
+    ) async {
+      final (:main, :worktree, :task) = tree();
+      File('$task/REVIEWREADME').writeAsStringSync('review\n');
+      expect(
+        await cmdClick(
+          tester,
+          '`REVIEWREADME` лежит в задаче',
+          worktree: worktree,
+          task: task,
+          line: 0,
+          column: 3,
+        ),
+        [Uri.file('$task/REVIEWREADME')],
+      );
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    // A task's folder is no session's: `../neighbor.md` from it named the
+    // file beside it, its epic's, and it opened (codex's review of task 86,
+    // finding 3). Nothing of the name is the session's, and the click beeps.
+    testWidgets("nothing out of the task's folder opens from it", (
+      tester,
+    ) async {
+      final (:main, :worktree, :task) = tree();
+      File('$main/.tracker/207-epic/neighbor.md').writeAsStringSync('# N\n');
+      var beeps = 0;
+      expect(
+        await cmdClick(
+          tester,
+          'см. [neighbor](../neighbor.md)',
+          worktree: worktree,
+          task: task,
+          line: 0,
+          column: 'см. '.length + 2,
+          beep: () => beeps++,
+        ),
+        isEmpty,
+      );
+      expect(beeps, 1);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    // A Markdown link's relative address was made whole from the session's
+    // folder, a worktree, and was read nowhere else: the main checkout and
+    // the task's folder a bare path is read from were not asked.
+    testWidgets('a link with a relative address is read as a bare path', (
+      tester,
+    ) async {
+      final (:main, :worktree, :task) = tree();
+      const text =
+          'см. [design.md](docs/design.md) и [requirements.md](requirements.md)';
+      expect(
+        await cmdClick(
+          tester,
+          text,
+          worktree: worktree,
+          task: task,
+          line: 0,
+          column: 'см. '.length + 2,
+        ),
+        [Uri.file('$main/docs/design.md')],
+      );
+      expect(
+        await cmdClick(
+          tester,
+          text,
+          worktree: worktree,
+          task: task,
+          // On the second line: the time takes the first one's end.
+          line: 1,
+          column: 3,
+        ),
+        [Uri.file('$task/requirements.md')],
+      );
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+  });
+
+  // Not in the owner's words: «[Image #1]» is a picture's mark, a command
+  // is as typed (codex's review of task 159, finding 1).
+  testWidgets("a task's number links in the agent's words only", (
+    tester,
+  ) async {
+    final said = [
+      ConversationEntry(
+        kind: ConversationEntryKind.prompt,
+        text: "вижу [Image #3], !echo '#3'",
+        at: DateTime.utc(2026, 11, 12, 10),
+      ),
+      ConversationEntry(
+        kind: ConversationEntryKind.answer,
+        text: 'see #3',
+        at: DateTime.utc(2026, 11, 12, 10, 1),
+      ),
+    ];
+    final tasks = _Tasks({3: 'Heading'});
+    await show(tester, said: said, of: ofTasks, trackerTasks: tasks);
+    final grid = tester.widget<MdGridView>(find.byType(MdGridView));
+    final doc = MdDoc.parse(
+      grid.text,
+      frames: grid.frames,
+      numbers: grid.numbers,
+    );
+    expect(
+      [
+        for (var node = 0; node < doc.nodes.length; node++)
+          for (final run in mdRuns(doc, node))
+            if (run.target case final target?) '${run.text} $target',
+      ],
+      ['#3 saqlume-task:3'],
+    );
+    final numbered = <(int, int)>[];
+    final page = conversationPage(said, time: (_) => '', numbered: numbered);
+    expect(numbered, hasLength(1));
+    expect(
+      page.text.substring(numbered.single.$1, numbered.single.$2),
+      contains('see #3'),
+    );
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets("without a tracker a task's number stays as it is", (
+    tester,
+  ) async {
+    final said = [
+      ConversationEntry(
+        kind: ConversationEntryKind.answer,
+        text: 'see #3',
+        at: DateTime.utc(2026, 11, 12, 10),
+      ),
+    ];
+    await show(tester, said: said, of: ofTasks);
+    expect(tester.widget<MdGridView>(find.byType(MdGridView)).text, 'see #3');
+    // Nor before its tracker is read.
+    await show(
+      tester,
+      said: said,
+      of: ofTasks,
+      trackerTasks: _Tasks({3: 'Heading'}, read: false),
+    );
+    expect(tester.widget<MdGridView>(find.byType(MdGridView)).text, 'see #3');
+  });
+
+  // «при полностью раскрытой беседе после рестарта saqlume история
+  // не загрузилась. после уменьшения беседы - текст появился» (the owner,
+  // 2026-11-27): the first read went to a helper whose place was taken.
+  testWidgets('a read that failed is read again with the next snapshot, '
+      'one that did not is not', (tester) async {
+    tester.view
+      ..physicalSize = const Size(600, 300)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var reads = 0;
+    Future<void> showOf(AgentSession of) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('ru'),
+          localizationsDelegates: localizationDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Material(
+            child: ConversationView(
+              session: of,
+              read: (_) async => ++reads == 1 ? null : entries,
+              links: links,
+              onPlace: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+    }
+
+    AgentSession snapshot() => AgentSession.fromJson({
+      ...agentSessionJson(state: 'idleInferred'),
+      'conversation': {'key': 'claude:abc', 'length': 60},
+    });
+    final first = snapshot();
+    await showOf(first);
+    expect(reads, 1);
+    expect(find.byType(MdGridView), findsNothing);
+    // The same widget again, with no snapshot: not read again.
+    await showOf(first);
+    expect(reads, 1);
+    // The next snapshot, the same conversation said.
+    await showOf(snapshot());
+    expect(reads, 2);
+    expect(
+      mdGridDrawn(tester, find.byType(MdGridView)).join('\n'),
+      contains('ответ 59'),
+    );
+    await showOf(snapshot());
+    expect(reads, 2, reason: 'read, it waits for the conversation to move');
+  });
+
+  testWidgets('scrolled up, the page says where, and a press takes it down', (
+    tester,
+  ) async {
+    final places = <int?>[];
+    await show(tester, onPlace: places.add);
+    final position = scrolled(tester);
+    expect(position.pixels, textEnd(tester));
+    expect(jump, findsNothing);
+
+    position.jumpTo(0);
+    await tester.pump();
+    expect(places.last, 0);
+    expect(jump, findsOneWidget);
+    // «кнопке "Перейти вниз" добавь тень» (the owner, 2026-11-13).
+    final ground = tester.widget<DecoratedBox>(
+      find.ancestor(of: jump, matching: find.byType(DecoratedBox)).first,
+    );
+    expect((ground.decoration as BoxDecoration).boxShadow, isNotEmpty);
+
+    await tester.tap(jump);
+    await tester.pump();
+    await tester.pump();
+    expect(position.pixels, textEnd(tester));
+    expect(places.last, isNull, reason: 'at the end there is no place');
+    expect(jump, findsNothing);
+  });
+
+  // The owner's word of 2026-11-12: «не верх, а низ является началом для
+  // текста».
+  testWidgets('the page is held by its bottom', (tester) async {
+    await show(tester);
+    expect(tester.widget<MdGridView>(find.byType(MdGridView)).endHolds, isTrue);
+  });
+
+  // TODO.md, the owner's, 2026-11-13: «пока история небольшая, пусть она
+  // прижимается к низу, а не к верху».
+  testWidgets('a short page rests on the bottom', (tester) async {
+    await show(tester, said: entries.take(2).toList());
+    final short = tester.getRect(find.byType(MdGridView));
+    final grid = mdGridUnder(tester, find.byType(MdGridView));
+    expect(short.bottom, placeOf(tester), reason: 'on the bottom');
+    expect(
+      short.height,
+      (grid.mdLayout!.lineCount + 7) * grid.cellSize.height,
+      reason: 'as tall as its lines, the state and the room under it',
+    );
+    expect(short.top, greaterThan(0));
+    expect(jump, findsNothing);
+  });
+
+  testWidgets('a short page grown past its place goes on at its end', (
+    tester,
+  ) async {
+    AgentSession sized(int length) => AgentSession.fromJson({
+      ...agentSessionJson(state: 'idleInferred'),
+      'conversation': {'key': 'claude:abc', 'length': length},
+    });
+    await show(tester, said: entries.take(2).toList(), of: sized(2));
+    await show(tester, of: sized(60));
+    expect(
+      tester.getRect(find.byType(MdGridView)),
+      // The map and its line beside it, a point of its own.
+      Rect.fromLTWH(0, 0, 600 - map(tester) - 1, placeOf(tester)),
+    );
+    final position = scrolled(tester);
+    expect(position.maxScrollExtent, greaterThan(0));
+    expect(position.pixels, textEnd(tester));
+    expect(jump, findsNothing);
+  });
+
+  // «внизу истории всегда должна быть пустая строка», «скролл истории
+  // сделай до границ содержимого - т.е. не поднимай историю выше нижней
+  // границы» (the owner, 2026-11-26): a blank line under the text, the
+  // agent's state, five blank lines under it, «вместо 7 строк сделай 5
+  // строк» (2026-11-27), and the scroll ends there.
+  testWidgets('a long page ends five lines under its state, and scrolls '
+      'no further', (tester) async {
+    await show(tester);
+    final position = scrolled(tester);
+    final grid = mdGridUnder(tester, find.byType(MdGridView));
+    expect(position.pixels, textEnd(tester));
+    expect(position.maxScrollExtent, textEnd(tester));
+    expect(
+      textEnd(tester),
+      (grid.mdLayout!.lineCount + 7) * grid.cellSize.height - grid.size.height,
+      reason: 'a blank line, the state and five blank lines under the text',
+    );
+    expect(
+      mdGridDrawn(tester, find.byType(MdGridView)).last,
+      contains('ответ 59'),
+    );
+    expect(jump, findsNothing);
+  });
+
+  // «кнопка "перейти вниз" переходит в самый низ. но надо сделать так,
+  // чтобы при узком окне состояние и строка над ним не уходили за верхнюю
+  // границу» (the owner, 2026-11-27).
+  testWidgets('a page lower than the lines under its text goes down with the '
+      'button only till the line over the state stands at its top', (
+    tester,
+  ) async {
+    final agentState = find.byKey(const ValueKey('conversation-agent-state'));
+    await show(tester, height: 100);
+    final position = scrolled(tester);
+    final grid = mdGridUnder(tester, find.byType(MdGridView));
+    final line = grid.cellSize.height;
+    final lines = grid.mdLayout!.lineCount;
+    final page = tester.getRect(find.byType(MdGridView));
+    expect(page.height, lessThan(7 * line));
+    expect(position.pixels, lines * line, reason: 'opened at its end');
+    expect(position.maxScrollExtent, lines * line, reason: 'and no further');
+    expect(tester.getRect(agentState).top, closeTo(page.top + line, 0.5));
+
+    position.jumpTo(0);
+    await tester.pump();
+    await tester.tap(jump);
+    await tester.pump();
+    await tester.pump();
+    expect(position.pixels, lines * line);
+    expect(tester.getRect(agentState).top, closeTo(page.top + line, 0.5));
+    expect(jump, findsNothing);
+  });
+
+  // «полосу прокрутки из беседы можно убрать. её заменяет окно на карте»
+  // (the owner, 2026-11-27).
+  testWidgets('the page has no scrollbar: the map shows where it stands', (
+    tester,
+  ) async {
+    await show(tester);
+    expect(scrolled(tester).maxScrollExtent, greaterThan(0));
+    expect(find.byWidgetPredicate((w) => w is RawScrollbar), findsNothing);
+    expect(mapKey, findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a short page does not scroll past its end', (tester) async {
+    await show(tester, said: entries.take(2).toList());
+    expect(scrolled(tester).maxScrollExtent, 0);
+  });
+
+  // «добавь в историю текущее состояние агента», «состояние строкой в конце
+  // истории, как в панели», «состояние пусть будет прям в истории. но
+  // добавь пустую строку перед ним» (the owner, 2026-11-26); taken away
+  // that day, «убери состояние и истории», and back: «верни состояние
+  // агента в беседу» (2026-11-27).
+  testWidgets('the agent\'s state stands in the page a blank line under its '
+      'text and over its end, its row\'s sign before its words, and follows '
+      'the session', (tester) async {
+    final words = lookupAppLocalizations(const Locale('ru'));
+    final agentState = find.byKey(const ValueKey('conversation-agent-state'));
+    await show(tester);
+    expect(
+      find.descendant(
+        of: agentState,
+        matching: find.text(words.agentStateIdle),
+      ),
+      findsOne,
+    );
+    expect(
+      find.descendant(of: agentState, matching: find.byType(FittedBox)),
+      findsOne,
+      reason: 'the sign of its row on the panel',
+    );
+    // At the page's end: its text, a blank line, the state, five blank
+    // lines on the bottom.
+    final grid = mdGridUnder(tester, find.byType(MdGridView));
+    final line = grid.cellSize.height;
+    final page = tester.getRect(find.byType(MdGridView));
+    expect(
+      tester.getRect(agentState).top,
+      closeTo(page.bottom - 6 * line, 0.5),
+    );
+    expect(tester.getRect(agentState).height, closeTo(line, 0.5));
+    // Two characters in, the sign in the marks' column after them, the
+    // words two more on: «сделай у состояние отступ в два символа» (the
+    // owner, 2026-11-26).
+    final state = find.descendant(
+      of: agentState,
+      matching: find.text(words.agentStateIdle),
+    );
+    expect(
+      tester.getRect(state).left - page.left,
+      closeTo(4 * grid.cellSize.width, 0.5),
+    );
+    // Each letter in its cell: «в состоянии буквы должны быть в своих
+    // ячейках. сейчас строка шире, чем должна быть» (the owner,
+    // 2026-11-27).
+    expect(
+      tester.getSize(state).width,
+      closeTo(words.agentStateIdle.length * grid.cellSize.width, 0.5),
+    );
+    // Up the page, it goes down with the text.
+    final position = scrolled(tester);
+    position.jumpTo(position.pixels - 7 * line);
+    await tester.pump();
+    expect(tester.getRect(agentState).top, closeTo(page.bottom + line, 0.5));
+
+    final working = AgentSession.fromJson({
+      ...agentSessionJson(state: 'working'),
+      'conversation': {'key': 'claude:abc', 'length': 60},
+    });
+    await show(tester, of: working);
+    expect(
+      find.descendant(
+        of: agentState,
+        matching: find.text(words.agentStateWorking),
+      ),
+      findsOne,
+    );
+  });
+
+  // «состояние наложилось на подсказки» (the owner, 2026-11-30, task 31):
+  // on the picture, the word found lit in the ways, the find bar open over
+  // the page, and the state over the last of them, as high as the bar is.
+  for (final (name, count) in [('long', 60), ('short', 2)]) {
+    testWidgets('on a $name page with the find bar open the state stands a '
+        'blank line under the text, not the bar\'s height over it', (
+      tester,
+    ) async {
+      final agentState = find.byKey(const ValueKey('conversation-agent-state'));
+      await show(tester, said: entries.take(count).toList());
+      tester.state<MdGridViewState>(find.byType(MdGridView)).openFind();
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('markdown-find')), findsOne);
+      final grid = mdGridUnder(tester, find.byType(MdGridView));
+      final line = grid.cellSize.height;
+      final view = tester.getRect(find.byKey(const ValueKey('markdown-grid')));
+      final pixels = tester
+          .state<ScrollableState>(
+            find.descendant(
+              of: find.byKey(const ValueKey('markdown-grid')),
+              matching: find.byType(Scrollable),
+            ),
+          )
+          .position
+          .pixels;
+      final textBottom = view.top + grid.mdLayout!.lineCount * line - pixels;
+      expect(tester.getRect(agentState).top, closeTo(textBottom + line, 0.5));
+    });
+  }
+
+  /// «при нажатии на ответы переместить на первый ответ» (the owner,
+  /// 2026-11-28): asked from the summary's «ответов: N», the page takes the
+  /// first answer since the owner's last message to its first line and
+  /// lights it up, as the map's press on an entry with another filter does.
+  testWidgets('asked for the answers, the page takes the first since the '
+      'last prompt to its top and lights it', (tester) async {
+    final said = [
+      ConversationEntry(
+        kind: ConversationEntryKind.prompt,
+        text: 'первый вопрос',
+        at: DateTime.utc(2026, 11, 12, 9),
+      ),
+      for (var i = 0; i < 10; i++)
+        ConversationEntry(
+          kind: ConversationEntryKind.answer,
+          text: 'прежний ответ $i',
+          at: DateTime.utc(2026, 11, 12, 9, i),
+        ),
+      ConversationEntry(
+        kind: ConversationEntryKind.prompt,
+        text: 'последний вопрос',
+        at: DateTime.utc(2026, 11, 12, 10),
+      ),
+      for (var i = 0; i < 40; i++)
+        ConversationEntry(
+          kind: ConversationEntryKind.answer,
+          text: 'ответ $i',
+          at: DateTime.utc(2026, 11, 12, 10, i),
+        ),
+    ];
+    final asked = ValueNotifier<ConversationShow?>(null);
+    addTearDown(asked.dispose);
+    await show(tester, said: said, shownAsked: asked);
+    final position = scrolled(tester);
+    expect(position.pixels, textEnd(tester), reason: 'at its end');
+    final grid = mdGridUnder(tester, find.byType(MdGridView));
+    expect(grid.flash, isNull);
+
+    asked.value = ConversationShow.answers;
+    await tester.pump();
+    await tester.pump();
+    expect(asked.value, isNull, reason: 'taken');
+    final view = tester.widget<MdGridView>(find.byType(MdGridView));
+    final first = view.frames[12].start;
+    expect(grid.flash, (start: first, end: view.frames[13].start));
+    expect(
+      view.text.substring(first, view.frames[13].start),
+      contains('ответ 0'),
+    );
+    final at = tester
+        .state<MdGridViewState>(find.byType(MdGridView))
+        .map([first])!
+        .at
+        .single!;
+    expect(position.pixels, moreOrLessEquals(at), reason: 'its first line');
+    expect(at, lessThan(textEnd(tester)), reason: 'up from the end');
+    await tester.pump();
+    expect(position.pixels, moreOrLessEquals(at), reason: 'stays there');
+    expect(jump, findsOneWidget);
+  });
+
+  testWidgets('a long page fills its place', (tester) async {
+    await show(tester);
+    expect(
+      tester.getRect(find.byType(MdGridView)),
+      // The map and its line beside it, a point of its own.
+      Rect.fromLTWH(0, 0, 600 - map(tester) - 1, placeOf(tester)),
+    );
+  });
+
+  testWidgets('a page left scrolled up opens there, with its button', (
+    tester,
+  ) async {
+    await show(tester, place: 0);
+    final position = scrolled(tester);
+    expect(position.pixels, 0);
+    expect(jump, findsOneWidget);
+  });
+
+  // TODO.md, the owner's, 2026-11-15: «у истории сделать mini-map справа.
+  // задача: быстро переходить по промптам и сводкам из set_summary».
+  // «в сводке беседы Задачу и Промпты сделай ссылками» (the owner,
+  // 2026-11-29).
+  test('the summary names the latest task, a prompt from the end, the first '
+      'answer since the last prompt', () {
+    ConversationEntry entry(ConversationEntryKind kind, String text) =>
+        ConversationEntry(kind: kind, text: text, at: DateTime.utc(2026));
+    final said = [
+      entry(ConversationEntryKind.task, 'старая задача'),
+      entry(ConversationEntryKind.prompt, 'первый'),
+      entry(ConversationEntryKind.answer, 'ответ один'),
+      entry(ConversationEntryKind.task, 'задача'),
+      entry(ConversationEntryKind.prompt, 'второй'),
+      entry(ConversationEntryKind.prompt, 'третий'),
+      entry(ConversationEntryKind.answer, 'ответ два'),
+      entry(ConversationEntryKind.answer, 'ответ три'),
+    ];
+    expect(ConversationShow.task.indexIn(said), 3);
+    expect(const ConversationShow.prompt().indexIn(said), 5);
+    expect(const ConversationShow.prompt(1).indexIn(said), 4);
+    expect(const ConversationShow.prompt(2).indexIn(said), 1);
+    expect(const ConversationShow.prompt(3).indexIn(said), isNull);
+    expect(ConversationShow.answers.indexIn(said), 6);
+    expect(ConversationShow.task.indexIn(said.sublist(1, 3)), isNull);
+    expect(const ConversationShow.prompt().endIn(said, 5), 6);
+  });
+
+  // The summary has a picker's answer one message of the owner's, and the
+  // page its answers each under its question (task 75, 2026-12-03): the
+  // whole picker is the one prompt, from its first question to its last
+  // answer.
+  test('a picker\'s answers under their questions are one prompt of the '
+      'summary\'s', () {
+    final picked = DateTime.utc(2026, 12, 3, 13, 33);
+    ConversationEntry at(
+      ConversationEntryKind kind,
+      String text,
+      DateTime at,
+    ) => ConversationEntry(kind: kind, text: text, at: at);
+    final said = [
+      at(ConversationEntryKind.prompt, 'покажи пикер', DateTime.utc(2026)),
+      at(ConversationEntryKind.question, 'Первый?', picked),
+      at(ConversationEntryKind.prompt, 'Да', picked),
+      at(ConversationEntryKind.question, 'Второй?', picked),
+      at(ConversationEntryKind.prompt, 'Нет', picked),
+      at(ConversationEntryKind.answer, 'Принял.', picked),
+    ];
+    expect(const ConversationShow.prompt().indexIn(said), 1);
+    expect(const ConversationShow.prompt().endIn(said, 1), 5);
+    expect(const ConversationShow.prompt(1).indexIn(said), 0);
+    expect(const ConversationShow.prompt().endIn(said, 0), 1);
+    expect(const ConversationShow.prompt(2).indexIn(said), isNull);
+    expect(ConversationShow.answers.indexIn(said), 5);
+  });
+
+  group('the map', () {
+    final talk = [
+      for (var i = 0; i < 20; i++) ...[
+        ConversationEntry(
+          kind: ConversationEntryKind.prompt,
+          text: 'вопрос $i\nвторая строка',
+          at: DateTime.utc(2026, 11, 12, 10, i),
+        ),
+        ConversationEntry(
+          kind: i.isEven
+              ? ConversationEntryKind.answer
+              : ConversationEntryKind.now,
+          text: 'ответ $i',
+          at: DateTime.utc(2026, 11, 12, 10, i),
+        ),
+      ],
+    ];
+    final page = conversationPage(talk, time: (_) => '10:00');
+
+    /// Where the page stands on the map: two lines of the page a point of it,
+    /// as History 2's map, «в истории 2 видимая часть карты ограничена.
+    /// давай сделаем также в истории» (the owner, 2026-11-26).
+    HistoryMapFrame frameOf(WidgetTester tester) {
+      final grid = tester.state<MdGridViewState>(find.byType(MdGridView));
+      final place = grid.map(const [])!;
+      return HistoryMapFrame(
+        whole: place.whole,
+        view: place.view,
+        top: place.top,
+        height: tester.getSize(mapKey).height,
+        // Two lines of the page a point: «сожми карту вдвое» (the owner,
+        // 2026-11-26).
+        scale:
+            1 /
+            (2 * mdGridUnder(tester, find.byType(MdGridView)).cellSize.height),
+      );
+    }
+
+    /// Where the entry at [source] in the page stands on the map.
+    double onMap(WidgetTester tester, int source) {
+      final grid = tester.state<MdGridViewState>(find.byType(MdGridView));
+      return frameOf(tester).mapY(grid.map([source])!.at.single!);
+    }
+
+    /// Where entry [index] of [talk] stands on the map, from its top.
+    double strokeOf(WidgetTester tester, int index) =>
+        onMap(tester, page.frames[index].start);
+
+    // «при нажатии на minimap точка пусть становится центром окна, а не
+    // верхом» (the owner, 2026-11-15), on a stroke too: «не выравнивай окно
+    // на карте» (the owner, 2026-11-26), where a press on a step's stroke
+    // took it to the top.
+    testWidgets('a press on a stroke takes the place pressed to the middle '
+        'of the part in sight', (tester) async {
+      await show(tester, said: talk);
+      expect(tester.getSize(mapKey), Size(map(tester), placeOf(tester)));
+      // The strokes, then the part in sight.
+      expect(
+        find.descendant(of: mapKey, matching: find.byType(CustomPaint)),
+        paints
+          ..rect()
+          ..rect()
+          ..rect(),
+      );
+      final position = scrolled(tester);
+      expect(position.pixels, textEnd(tester));
+
+      // The sixth step: entry 23.
+      final y = strokeOf(tester, 23) + 1;
+      final frame = frameOf(tester);
+      final middle = frame.inPage(y) - frame.view / 2;
+      expect(middle, inExclusiveRange(0, position.maxScrollExtent));
+      await tester.tapAt(tester.getTopLeft(mapKey) + Offset(5, y));
+      await tester.pump();
+      // On a whole line: «выравнивай окно так, чтобы при открытии не было
+      // половинок строк» (the owner, 2026-11-26).
+      final cell = mdGridUnder(tester, find.byType(MdGridView)).cellSize;
+      expect(
+        position.pixels,
+        moreOrLessEquals((middle / cell.height).round() * cell.height),
+      );
+      expect((position.pixels - middle).abs(), lessThanOrEqualTo(cell.height));
+      expect(
+        position.pixels / cell.height,
+        moreOrLessEquals((position.pixels / cell.height).roundToDouble()),
+        reason: 'no line cut on the top',
+      );
+      expect(jump, findsOneWidget);
+    });
+
+    // The backlog's «мини-карта Истории при открытой полосе» (2026-11-19):
+    // the find bar over the page, the map beside both. The map draws the
+    // page at its own scale, so the bar only makes the part in sight
+    // shorter.
+    testWidgets('with the find bar open a press on a stroke takes the place '
+        'pressed to the middle of the words in sight', (tester) async {
+      await show(tester, said: talk);
+      tester.state<MdGridViewState>(find.byType(MdGridView)).openFind();
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(MdFindBar), findsOne);
+      final grid = tester.state<MdGridViewState>(find.byType(MdGridView));
+      final view = grid.map(const [])!.view;
+      final bar = tester.getSize(find.byType(MdFindBar)).height;
+      expect(bar, MdFindBar.height);
+      // The words in sight: the page's height less the bar.
+      expect(
+        view,
+        moreOrLessEquals(tester.getSize(find.byType(MdGridView)).height - bar),
+      );
+      final y = strokeOf(tester, 23) + 0.5;
+      await tester.tapAt(tester.getTopLeft(mapKey) + Offset(5, y));
+      await tester.pump();
+      final cell = mdGridUnder(tester, find.byType(MdGridView)).cellSize;
+      final line = grid.linesBetween(page.frames[23].start, null)!.top;
+      // Its line in the middle of the words under the bar, a line off at
+      // the most: the window's top goes to a whole line.
+      expect((line - (bar + view / 2)).abs(), lessThanOrEqualTo(cell.height));
+      // And on the map, where it was pressed: in the window's middle.
+      final frame = frameOf(tester);
+      expect(
+        (strokeOf(tester, 23) - (frame.windowTop + frame.windowHeight / 2))
+            .abs(),
+        lessThanOrEqualTo(1),
+      );
+    });
+
+    // «при нажатии ничего не подчеркивай цветом в истории» (the owner,
+    // 2026-11-26), where the entry a stroke took to the top lit and faded.
+    testWidgets('a press on a stroke lights nothing on the page', (
+      tester,
+    ) async {
+      await show(tester, said: talk);
+      final render = mdGridUnder(tester, find.byType(MdGridView));
+      final position = scrolled(tester);
+      final layout = render.mdLayout!;
+      final y = strokeOf(tester, 23);
+      await tester.tapAt(tester.getTopLeft(mapKey) + Offset(5, y + 1));
+      await tester.pump();
+      expect(position.pixels, lessThan(textEnd(tester)), reason: 'moved');
+      for (var i = 0; i < layout.lineCount; i++) {
+        expect(render.flashOf(layout.line(i)), 0, reason: 'line $i');
+      }
+    });
+
+    /// Whether [colour] is the window's over the part in sight: a ground
+    /// alone, «убери рамку окна, оставь только фон» (the owner,
+    /// 2026-11-26).
+    bool isWindow(Color colour) =>
+        colour.toARGB32() & 0xFFFFFF == historyMapWindow.toARGB32() & 0xFFFFFF;
+
+    /// An answer's band on the map as it was: the page's words, faint, on
+    /// the map's ground.
+    Color answerBand(WidgetTester tester) {
+      final theme = Theme.of(tester.element(mapKey));
+      return Color.alphaBlend(
+        consoleTheme(theme.brightness).foreground.withValues(alpha: 0.12),
+        theme.colorScheme.surfaceDim,
+      );
+    }
+
+    /// The map's strokes as its painter draws them, its frame, its ground
+    /// and the line beside it, drawn on its own, apart.
+    ({
+      List<Rect> strokes,
+      Paint? frame,
+      Paint? window,
+      Paint? ground,
+      Paint? rule,
+    })
+    drawn(WidgetTester tester) {
+      final painter = find.descendant(
+        of: mapKey,
+        matching: find.byType(CustomPaint),
+      );
+      final strokes = <Rect>[];
+      Paint? frame;
+      Paint? window;
+      Paint? ground;
+      final whole = Offset.zero & tester.getSize(mapKey);
+      Paint? rule;
+      expect(
+        find.byKey(const ValueKey('conversation-map-rule')),
+        paints..everything((method, arguments) {
+          if (method == #drawRect) rule = arguments[1] as Paint;
+          return true;
+        }),
+      );
+      expect(
+        painter,
+        paints..everything((method, arguments) {
+          if (method == #drawRect) {
+            final paint = arguments[1] as Paint;
+            if (paint.style == PaintingStyle.stroke) {
+              frame = paint;
+            } else if (isWindow(paint.color)) {
+              window = paint;
+            } else if (arguments[0] == whole) {
+              ground = paint;
+            } else {
+              strokes.add(arguments[0] as Rect);
+            }
+          }
+          return true;
+        }),
+      );
+      return (
+        strokes: strokes,
+        frame: frame,
+        window: window,
+        ground: ground,
+        rule: rule,
+      );
+    }
+
+    /// The windows the map draws: one, over the part in sight or where
+    /// a press under the pointer takes it.
+    List<Rect> sightsOf(WidgetTester tester, {bool outlined = false}) {
+      final sights = <Rect>[];
+      expect(
+        find.descendant(of: mapKey, matching: find.byType(CustomPaint)),
+        paints..everything((method, arguments) {
+          final paint = arguments.length > 1 ? arguments[1] : null;
+          if (method == #drawRect &&
+              paint is Paint &&
+              isWindow(paint.color) &&
+              (paint.style == PaintingStyle.stroke) == outlined) {
+            sights.add(arguments[0] as Rect);
+          }
+          return true;
+        }),
+      );
+      return sights;
+    }
+
+    /// Where the map draws the stroke of [said]'s entry [index].
+    double at(WidgetTester tester, List<ConversationEntry> said, int index) =>
+        onMap(
+          tester,
+          conversationPage(said, time: (_) => '10:00').frames[index].start,
+        );
+
+    /// The task and its step, then [talk].
+    List<ConversationEntry> tasked(List<ConversationEntry> talk) => [
+      ConversationEntry(
+        kind: ConversationEntryKind.task,
+        text: 'задача',
+        at: DateTime.utc(2026, 11, 12, 10),
+      ),
+      ConversationEntry(
+        kind: ConversationEntryKind.now,
+        text: 'первый шаг',
+        at: DateTime.utc(2026, 11, 12, 10),
+      ),
+      ...talk,
+    ];
+
+    // «окно выделяй цветом блока истории без заливки. пункты тонкой
+    // линией», «линию Сейчас под Задача убирай только к том случае, если
+    // она в miniMap сливается с Задачей» (the owner, 2026-11-15), then
+    // «добавим туда линии промптов (прижаты вправо, размер у всех линий
+    // одинаковый). линии "Сейчас" прижми влево, но с отступом» (the owner,
+    // 2026-11-26).
+    testWidgets('the task a thin line across, a step on the left, a prompt '
+        'on the right, all one length, the part in sight under History 2\'s '
+        'window', (tester) async {
+      final said = tasked(talk);
+      const edge = Color(0xFFA65A24);
+      await show(tester, said: said, edge: edge);
+      final width = map(tester);
+      final (:strokes, :frame, :window, :ground, :rule) = drawn(tester);
+      final stroke = (width - 1) / 2;
+      // Two lines of the page a point of the map: the step a line under
+      // its task runs into it, and is left out.
+      expect(at(tester, said, 1) - at(tester, said, 0), 0.5);
+      expect(strokes, [
+        Rect.fromLTWH(0, at(tester, said, 0), width, 1),
+        for (var i = 2; i < said.length; i++)
+          if (said[i].kind == ConversationEntryKind.prompt)
+            Rect.fromLTWH(width - stroke, at(tester, said, i), stroke, 1)
+          else if (said[i].kind == ConversationEntryKind.now)
+            Rect.fromLTWH(0, at(tester, said, i), stroke, 1),
+      ]);
+      expect(strokes, hasLength(1 + 20 + 10), reason: 'no answer marked');
+      // The part in sight under History 2's window, a light grey ground it
+      // lets through: «окно в карте сделай как в истории 2», its frame
+      // gone: «убери рамку окна, оставь только фон» (the owner,
+      // 2026-11-26).
+      expect(frame, isNull);
+      expect(
+        window?.color.toARGB32(),
+        historyMapWindow.withValues(alpha: 0.3).toARGB32(),
+      );
+      // As clear under the pointer: it stands where a press takes it then
+      // ([_aimed]), not faint over the part in sight.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getTopLeft(mapKey) + const Offset(5, 1));
+      await tester.pump();
+      // The window kept, an outline of its ground where a press under the
+      // pointer takes it: «текущее окно с карты не убирай. окно под
+      // указателем показывай в виде контура без фона. цвета контура - как
+      // цвет фона текущего окна» (the owner, 2026-11-26).
+      final over = drawn(tester);
+      expect(
+        over.frame?.color.toARGB32(),
+        historyMapWindow.withValues(alpha: 0.3).toARGB32(),
+      );
+      expect(
+        over.window?.color.toARGB32(),
+        historyMapWindow.withValues(alpha: 0.3).toARGB32(),
+      );
+      await mouse.moveTo(Offset.zero);
+      await tester.pump();
+      // «сделай фон minimap таким же как фон статус бара» (the owner,
+      // 2026-11-15).
+      final scheme = Theme.of(tester.element(mapKey)).colorScheme;
+      expect(ground?.color.toARGB32(), scheme.surfaceDim.toARGB32());
+      // «добавь в miniMap границу слева цветом как граница у панелей» (the
+      // owner, 2026-11-15): a [VerticalDivider]'s colour in this theme.
+      expect(rule?.color.toARGB32(), scheme.outlineVariant.toARGB32());
+      // A line of its own beside the map, not over it: «левая сторона окна
+      // в minimap перекрашивается серой границей. ... сделай её
+      // самостоятельной, вне поля minimap» (the owner's TODO.md,
+      // 2026-11-16). The frame and the strokes keep the map's every point.
+      final line = tester.getRect(
+        find.byKey(const ValueKey('conversation-map-rule')),
+      );
+      expect(line.width, 1);
+      expect(line.right, tester.getTopLeft(mapKey).dx);
+      expect(line.height, tester.getSize(mapKey).height);
+    });
+
+    /// «на каждом "сейчас" показывай курсор и тултип» (the owner,
+    /// 2026-11-16): drawn, the tip and the press to it gone since.
+    testWidgets('a second step under its task is drawn', (tester) async {
+      final said = [
+        ...tasked(const []),
+        ConversationEntry(
+          kind: ConversationEntryKind.now,
+          text: 'второй шаг',
+          at: DateTime.utc(2026, 11, 12, 10),
+        ),
+        ...talk,
+      ];
+      await show(tester, said: said);
+      final width = map(tester);
+      final (:strokes, frame: _, window: _, ground: _, rule: _) = drawn(tester);
+      // The first step runs into its task, a point apart, and is left out;
+      // the second is drawn.
+      final step = at(tester, said, 2);
+      expect(step - at(tester, said, 0), 1);
+      expect(
+        strokes,
+        contains(Rect.fromLTWH(0, step, (width - 1) / 2, 1)),
+        reason: 'drawn',
+      );
+    });
+
+    testWidgets('a step beside its task, or after a step, is left out where '
+        'their lines run together', (tester) async {
+      final said = tasked([for (var i = 0; i < 40; i++) ...talk]);
+      await show(tester, said: said);
+      // The lines above the end counted, a little at a time.
+      bool complete() =>
+          mdGridUnder(tester, find.byType(MdGridView)).mdLayout!.complete;
+      for (var i = 0; i < 2000 && !complete(); i++) {
+        await tester.pump(Duration.zero);
+      }
+      expect(complete(), isTrue);
+      // The page's start, on the map's top.
+      scrolled(tester).jumpTo(0);
+      await tester.pump();
+      final task = at(tester, said, 0);
+      final step = at(tester, said, 1);
+      // A blank line over the first entry, the page's start: «наверху
+      // сделай оступ в одну строку» (the owner, 2026-11-29).
+      expect(task, lessThan(1));
+      expect(step - task, lessThan(2), reason: 'a line under it');
+      final (:strokes, frame: _, window: _, ground: _, rule: _) = drawn(tester);
+      expect(strokes.first.top, task);
+      final steps = strokes
+          .where((rect) => rect.left == 0 && rect.width < map(tester))
+          .toList();
+      expect(steps.where((rect) => rect.top == step), isEmpty);
+      // Of the talk's steps one after another, the ones a point and more
+      // apart, the last one drawn: «двойные Сейчас показывай также как
+      // Задачу и Сейчас - только если между ними есть 1 pt» (the owner,
+      // 2026-11-15).
+      final dots = [for (final rect in steps) rect.top];
+      expect(dots.length, inExclusiveRange(1, 40 * 10));
+      for (var i = 1; i < dots.length; i++) {
+        expect(dots[i] - dots[i - 1], greaterThanOrEqualTo(2));
+      }
+      // The page slid under the map: nothing drawn off it.
+      final height = tester.getSize(mapKey).height;
+      // One across an edge is drawn and cut there: the map clips its
+      // canvas, and a line is half a point.
+      expect(strokes.every((rect) => rect.bottom > 0), isTrue);
+      expect(strokes.every((rect) => rect.top < height), isTrue);
+      expect(at(tester, said, said.length - 1), greaterThan(height));
+    });
+
+    // «если по каким-то причинам нет ни Задач, ни Сейчас, показывай
+    // Промпты цветом текста» (the owner, 2026-11-15), on the right since
+    // «добавим туда линии промптов (прижаты вправо, размер у всех линий
+    // одинаковый)» (the owner, 2026-11-26).
+    testWidgets('with no task or step, the prompts on the right in the '
+        'page\'s text colour', (tester) async {
+      final said = [
+        for (final entry in talk)
+          if (entry.kind == ConversationEntryKind.now)
+            ConversationEntry(
+              kind: ConversationEntryKind.answer,
+              text: entry.text,
+              at: entry.at,
+            )
+          else
+            entry,
+      ];
+      await show(tester, said: said);
+      final width = map(tester);
+      final strokes = <(Rect, int)>[];
+      final whole = Offset.zero & tester.getSize(mapKey);
+      expect(
+        find.descendant(of: mapKey, matching: find.byType(CustomPaint)),
+        paints..everything((method, arguments) {
+          final paint = arguments.length > 1 ? arguments[1] : null;
+          if (method == #drawRect &&
+              paint is Paint &&
+              paint.style == PaintingStyle.fill &&
+              arguments[0] != whole &&
+              arguments[0] != Rect.fromLTWH(0, 0, 1, whole.height) &&
+              !isWindow(paint.color)) {
+            strokes.add((arguments[0] as Rect, paint.color.toARGB32()));
+          }
+          return true;
+        }),
+      );
+      // A prompt's band on the page: «цвета линий приведи в соответствие
+      // с цветами в истории» (the owner, 2026-11-26).
+      final band = promptGround(Theme.of(tester.element(mapKey)).brightness)
+          .toARGB32();
+      final stroke = (width - 1) / 2;
+      expect(strokes, [
+        for (var i = 0; i < said.length; i += 2)
+          (Rect.fromLTWH(width - stroke, at(tester, said, i), stroke, 1), band),
+      ]);
+    });
+
+    // «полоса промпта показывает сейчас только первую строку. сделай все
+    // строки промпта» (the owner, 2026-11-26).
+    testWidgets('a prompt\'s stroke is as high as all its lines', (
+      tester,
+    ) async {
+      final said = [
+        ...talk.take(4),
+        ConversationEntry(
+          kind: ConversationEntryKind.prompt,
+          text: [for (var i = 0; i < 12; i++) 'строка $i'].join('\n'),
+          at: DateTime.utc(2026, 11, 12, 11),
+        ),
+        ...talk.skip(4),
+      ];
+      await show(tester, said: said);
+      final page = conversationPage(said, time: (_) => '10:00');
+      final grid = tester.state<MdGridViewState>(find.byType(MdGridView));
+      final place = grid.map(
+        [page.frames[4].start],
+        ends: [page.frames[5].start],
+      )!;
+      final frame = frameOf(tester);
+      final top = frame.mapY(place.at.single!);
+      final high = (place.till.single - place.at.single!) * frame.scale;
+      expect(high, greaterThanOrEqualTo(6), reason: 'twelve lines and more');
+      final (:strokes, frame: _, window: _, ground: _, rule: _) = drawn(tester);
+      final width = map(tester);
+      final stroke = (width - 1) / 2;
+      expect(
+        strokes,
+        contains(Rect.fromLTWH(width - stroke, top, stroke, high)),
+      );
+    });
+
+    // «#196 в карте сделай как у промптов - если ошибка занимает несколько
+    // строк, то пусть это будет видно в карте. проверь и цели с шагами -
+    // это общий принцип» (the owner, 2026-12-08).
+    testWidgets('a task\'s, a step\'s and an error\'s stroke are as high as '
+        'all their lines', (tester) async {
+      String lines(String word) =>
+          [for (var i = 0; i < 12; i++) '$word $i'].join('\n');
+      final said = [
+        ConversationEntry(
+          kind: ConversationEntryKind.task,
+          text: lines('задача'),
+          at: DateTime.utc(2026, 11, 12, 10),
+        ),
+        ...talk.take(4),
+        ConversationEntry(
+          kind: ConversationEntryKind.now,
+          text: lines('шаг'),
+          at: DateTime.utc(2026, 11, 12, 11),
+        ),
+        ...talk.skip(4).take(6),
+        ConversationEntry(
+          kind: ConversationEntryKind.failure,
+          text: lines('API Error'),
+          at: DateTime.utc(2026, 11, 12, 12),
+        ),
+        ...talk.skip(10),
+      ];
+      const task = 0, step = 5, failure = 12;
+      await show(tester, said: said);
+      final page = conversationPage(said, time: (_) => '10:00');
+      final grid = tester.state<MdGridViewState>(find.byType(MdGridView));
+      final frame = frameOf(tester);
+      final width = map(tester);
+      final stroke = (width - 1) / 2;
+      Rect band(int index, double left, double wide) {
+        final place = grid.map(
+          [page.frames[index].start],
+          ends: [page.frames[index + 1].start],
+        )!;
+        final high = (place.till.single - place.at.single!) * frame.scale;
+        expect(high, greaterThanOrEqualTo(6), reason: 'twelve lines and more');
+        return Rect.fromLTWH(left, frame.mapY(place.at.single!), wide, high);
+      }
+
+      final (:strokes, frame: _, window: _, ground: _, rule: _) = drawn(tester);
+      expect(strokes, contains(band(task, 0, width)));
+      expect(strokes, contains(band(step, 0, stroke)));
+      expect(strokes, contains(band(failure, 0, stroke)));
+    });
+
+    // The layout counts a long page up from its end a bit at a time; a mark
+    // above what is counted had line 0 and stood at the top of the map, all
+    // of them in one place, till the count came to it.
+    testWidgets('a mark not counted yet is not on the map', (tester) async {
+      final said = [
+        for (var i = 0; i < 300; i++) ...[
+          ConversationEntry(
+            kind: ConversationEntryKind.prompt,
+            text: 'вопрос $i',
+            at: DateTime.utc(2026, 11, 12, 10),
+          ),
+          ConversationEntry(
+            kind: ConversationEntryKind.now,
+            text: 'шаг $i',
+            at: DateTime.utc(2026, 11, 12, 10),
+          ),
+        ],
+      ];
+      await show(tester, said: said);
+      final layout = mdGridUnder(tester, find.byType(MdGridView)).mdLayout!;
+      expect(layout.complete, isFalse, reason: 'still counting up');
+      final page = conversationPage(said, time: (_) => '10:00');
+      final grid = tester.state<MdGridViewState>(find.byType(MdGridView));
+      final at = grid.map([for (final frame in page.frames) frame.start])!.at;
+      expect(at.first, isNull);
+      expect(at.last, isNotNull);
+      final (:strokes, frame: _, window: _, ground: _, rule: _) = drawn(tester);
+      expect(strokes, isNotEmpty);
+      expect(strokes.toSet(), hasLength(strokes.length), reason: 'no pile');
+      final counted = at.where((at) => at != null).length;
+      expect(strokes.length, lessThanOrEqualTo(counted));
+      while (!layout.complete) {
+        await tester.pump(Duration.zero);
+      }
+      expect(grid.map([page.frames.first.start])!.at.single, isNotNull);
+    });
+
+    // «убери с карты ответы» (the owner, 2026-11-26), where each was a faint
+    // band on the left under the steps.
+    testWidgets('no answer on the map', (tester) async {
+      await show(tester);
+      final colours = <int>{};
+      expect(
+        find.descendant(of: mapKey, matching: find.byType(CustomPaint)),
+        paints..everything((method, arguments) {
+          final paint = arguments.length > 1 ? arguments[1] : null;
+          if (method == #drawRect && paint is Paint) {
+            colours.add(paint.color.toARGB32());
+          }
+          return true;
+        }),
+      );
+      expect(colours, isNotEmpty);
+      expect(colours, isNot(contains(answerBand(tester).toARGB32())));
+    });
+
+    // «сейчас в беседе мы показываем только ответы. нужен вопрос» (the
+    // owner's task 75, 2026-12-03): the picker's question is the agent's
+    // words, and the map has none of them.
+    testWidgets('no picker\'s question on the map', (tester) async {
+      await show(tester, said: talk);
+      final answered = drawn(tester).strokes;
+      // A view made anew reads its conversation anew.
+      await tester.pumpWidget(const SizedBox());
+      await show(
+        tester,
+        said: [
+          for (final entry in talk)
+            entry.kind == ConversationEntryKind.answer
+                ? ConversationEntry(
+                    kind: ConversationEntryKind.question,
+                    text: entry.text,
+                    at: entry.at,
+                  )
+                : entry,
+        ],
+      );
+      expect(answered, isNotEmpty);
+      expect(drawn(tester).strokes, answered);
+    });
+
+    // «цвета линий приведи в соответствие с цветами в истории» (the owner,
+    // 2026-11-26): each stroke in its entry's band on the page, History's
+    // own colours from its menu.
+    testWidgets('a task, a step and a prompt each in its band\'s colour', (
+      tester,
+    ) async {
+      const colours = (
+        line: Color(0xFF3060C0),
+        fill: Color(0xFF203040),
+        words: Color(0xFFE0E8F0),
+      );
+      const tasks = (
+        line: Color(0xFF40B040),
+        fill: Color(0xFF204020),
+        words: Color(0xFFC0F0C0),
+      );
+      final said = tasked(talk);
+      await show(tester, said: said, colours: colours, tasks: tasks);
+      // Keyed by where a stroke starts and how long it is.
+      final colourOf = <(double, double), int>{};
+      final width = map(tester);
+      final stroke = (width - 1) / 2;
+      expect(
+        find.descendant(of: mapKey, matching: find.byType(CustomPaint)),
+        paints..everything((method, arguments) {
+          final rect = arguments.isEmpty ? null : arguments[0];
+          final paint = arguments.length > 1 ? arguments[1] : null;
+          if (method == #drawRect &&
+              rect is Rect &&
+              paint is Paint &&
+              rect.height == 1) {
+            colourOf[(rect.left, rect.width)] = paint.color.toARGB32();
+          }
+          return true;
+        }),
+      );
+      final brightness = Theme.of(tester.element(mapKey)).brightness;
+      expect(colourOf, {
+        // The line down its band: «сделай линию Задачи на карте ярче» (the
+        // owner, 2026-11-26).
+        (0.0, width): tasks.line.toARGB32(),
+        // Brighter than its band: «"Сейчас" сделай чуть поярче» (the
+        // owner, 2026-11-26).
+        (0.0, stroke): historyStep(brightness, tasks.fill).toARGB32(),
+        (width - stroke, stroke): colours.fill.toARGB32(),
+      });
+    });
+
+    // «добавь заодно красную линию в карту Беседы размером как Шаг» (the
+    // owner's task 196, 2026-12-08): the error that ended a turn, a stroke
+    // in the red of its ∷ on the page.
+    for (final brightness in Brightness.values) {
+      testWidgets('an error that ended a turn is a stroke as long as a '
+          'step\'s, in its ∷\'s red, where it stands, and the steps are left '
+          'out as before (${brightness.name})', (tester) async {
+        // Right under a step, a point apart at the most, and on its own.
+        List<ConversationEntry> saying(ConversationEntryKind kind) => [
+          ...talk.take(4),
+          ConversationEntry(
+            kind: kind,
+            text: 'API Error: Connection lost mid-response.',
+            at: DateTime.utc(2026, 11, 12, 11),
+          ),
+          ...talk.skip(4).take(20),
+          ConversationEntry(
+            kind: kind,
+            text: 'API Error: Overloaded.',
+            at: DateTime.utc(2026, 11, 12, 12),
+          ),
+          ...talk.skip(24),
+        ];
+        final failed = saying(ConversationEntryKind.failure);
+        final answered = saying(ConversationEntryKind.answer);
+        final failures = [
+          for (final (index, entry) in failed.indexed)
+            if (entry.kind == ConversationEntryKind.failure) index,
+        ];
+
+        /// The strokes in the order drawn, each with its colour.
+        List<(Rect, int)> strokes(WidgetTester tester) {
+          final whole = Offset.zero & tester.getSize(mapKey);
+          final drawn = <(Rect, int)>[];
+          expect(
+            find.descendant(of: mapKey, matching: find.byType(CustomPaint)),
+            paints..everything((method, arguments) {
+              final paint = arguments.length > 1 ? arguments[1] : null;
+              if (method == #drawRect &&
+                  paint is Paint &&
+                  paint.style == PaintingStyle.fill &&
+                  arguments[0] != whole &&
+                  !isWindow(paint.color)) {
+                drawn.add((arguments[0] as Rect, paint.color.toARGB32()));
+              }
+              return true;
+            }),
+          );
+          return drawn;
+        }
+
+        await show(tester, said: answered, brightness: brightness);
+        final before = strokes(tester);
+        // A view made anew reads its conversation anew.
+        await tester.pumpWidget(const SizedBox());
+        await show(tester, said: failed, brightness: brightness);
+        expect(Theme.of(tester.element(mapKey)).brightness, brightness);
+        final red = MdPaint(brightness, claudeLinks: true).failure.toARGB32();
+        final width = map(tester);
+        final stroke = (width - 1) / 2;
+        final drawn = strokes(tester);
+        final reds = [
+          for (final (rect, colour) in drawn)
+            if (colour == red) rect,
+        ];
+        expect(reds, [
+          for (final index in failures)
+            Rect.fromLTWH(0, at(tester, failed, index), stroke, 1),
+        ]);
+        // The first a point at the most under its step, both drawn, the red
+        // over it.
+        expect(
+          at(tester, failed, failures.first) - at(tester, failed, 3),
+          lessThan(2),
+        );
+        expect(
+          drawn.map((stroke) => stroke.$1),
+          contains(Rect.fromLTWH(0, at(tester, failed, 3), stroke, 1)),
+        );
+        expect(
+          drawn.skip(drawn.length - reds.length).map((stroke) => stroke.$2),
+          [for (final _ in reds) red],
+        );
+        // Every other stroke as with an answer in its place.
+        expect(drawn.where((stroke) => stroke.$2 != red).toList(), before);
+      });
+    }
+
+    testWidgets('a press between the strokes takes the part in sight there', (
+      tester,
+    ) async {
+      await show(tester, said: talk);
+      final position = scrolled(tester);
+      final top = tester.getTopLeft(mapKey);
+      // Over the short page drawn on the map's bottom, away from every
+      // stroke.
+      final first = strokeOf(tester, 0);
+      expect(first, greaterThan(10));
+      await tester.tapAt(top + Offset(5, first / 2));
+      await tester.pump();
+      expect(position.pixels, 0, reason: 'as near the top as it goes');
+
+      // The window, at the page's start now, taken along to the map's
+      // bottom from a stroke in it: the page at its end, the last line on
+      // the bottom, not past it.
+      await tester.dragFrom(
+        top + Offset(5, strokeOf(tester, 0) + 0.5),
+        const Offset(0, 200),
+      );
+      await tester.pump();
+      expect(position.pixels, textEnd(tester));
+    });
+
+    // «на карте на указателе не выделяй строку истории, а показывай всё
+    // окно (текущее окно прячь). тултип убери» (the owner, 2026-11-26).
+    // «текущее окно с карты не убирай. окно под указателем показывай в виде
+    // контура без фона» (the owner, 2026-11-26).
+    testWidgets('under the pointer an outline stands where a press there '
+        'takes the part in sight, its middle on the pointer, the window '
+        'kept', (tester) async {
+      await show(tester, said: talk);
+      final position = scrolled(tester);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      final width = map(tester);
+      final here = sightsOf(tester).single;
+      // On a step, on a prompt, on an answer's band and off the strokes.
+      for (final (what, point) in [
+        ('a step', Offset(5, strokeOf(tester, 3) + 1)),
+        ('a prompt', Offset(width - 1, strokeOf(tester, 4) + 0.5)),
+        (
+          'between the strokes',
+          Offset(5, (strokeOf(tester, 20) + strokeOf(tester, 21)) / 2),
+        ),
+      ]) {
+        final frame = frameOf(tester);
+        await mouse.moveTo(tester.getTopLeft(mapKey) + point);
+        await tester.pump();
+        expect(sightsOf(tester), [here], reason: '$what: the window kept');
+        final sights = sightsOf(tester, outlined: true);
+        expect(sights, hasLength(1), reason: '$what: an outline');
+        expect(
+          find.byKey(const ValueKey('conversation-map-says')),
+          findsNothing,
+          reason: '$what: no words beside the map',
+        );
+        await tester.tapAt(tester.getTopLeft(mapKey) + point);
+        await tester.pump();
+        expect(
+          sights.single.top,
+          moreOrLessEquals(frame.mapY(position.pixels) + 0.5),
+          reason: '$what: where the press took the page',
+        );
+        expect(
+          sights.single.height,
+          moreOrLessEquals(frame.windowHeight - 1),
+          reason: '$what: the whole window',
+        );
+        // Not to a stroke's entry: «не выравнивай окно на карте» (the
+        // owner, 2026-11-26).
+        // Within half a line of it, its top on a whole line.
+        final cell = mdGridUnder(tester, find.byType(MdGridView)).cellSize;
+        expect(
+          sights.single.center.dy,
+          closeTo(point.dy, cell.height * frame.scale / 2 + 1e-9),
+          reason: '$what: its middle on the pointer',
+        );
+        await mouse.moveTo(Offset.zero);
+        await tester.pump();
+        position.jumpTo(textEnd(tester));
+        await tester.pump();
+      }
+      // Off the map, the window alone.
+      expect(sightsOf(tester).single, here);
+      expect(sightsOf(tester, outlined: true), isEmpty);
+    });
+
+    // «сделай скролл по карте быстрее, чем в истории» (the owner,
+    // 2026-11-26).
+    testWidgets('the wheel and the trackpad over the map take the page four '
+        'times as far as over the page', (tester) async {
+      await show(tester, said: talk);
+      final position = scrolled(tester);
+      final middle = tester.getCenter(mapKey);
+      var from = position.pixels;
+      tester.binding.handlePointerEvent(
+        PointerScrollEvent(position: middle, scrollDelta: const Offset(0, -40)),
+      );
+      await tester.pump();
+      expect(from - position.pixels, moreOrLessEquals(4 * 40), reason: 'wheel');
+
+      final pad = await tester.createGesture(kind: PointerDeviceKind.trackpad);
+      await pad.panZoomStart(middle);
+      await pad.panZoomUpdate(middle, pan: const Offset(0, 30));
+      await tester.pump();
+      from = position.pixels;
+      await pad.panZoomUpdate(middle, pan: const Offset(0, 50));
+      await tester.pump();
+      expect(
+        from - position.pixels,
+        moreOrLessEquals(4 * 20),
+        reason: 'trackpad',
+      );
+      await pad.panZoomEnd();
+      await tester.pump();
+    });
+
+    // «сейчас скролл на карте работает рывками, а в истории он плавный,
+    // не прерывается, когда я перестаю скроллить, а плавно доезжает» (the
+    // owner, 2026-11-27): the trackpad over the map drags the page as over
+    // the page, one scroll till the fingers leave and a fling after.
+    testWidgets('the trackpad over the map flings the page on as over the '
+        'page, keeps it still under resting fingers, and two fingers down '
+        'stop the fling', (tester) async {
+      await show(tester, said: talk);
+      final position = scrolled(tester);
+      final middle = tester.getCenter(mapKey);
+      var at = Duration.zero;
+      Future<TestGesture> flick(Offset by) async {
+        final pad = await tester.createGesture(
+          kind: PointerDeviceKind.trackpad,
+        );
+        await pad.panZoomStart(middle, timeStamp: at);
+        var pan = Offset.zero;
+        for (var i = 0; i < 6; i++) {
+          at += const Duration(milliseconds: 8);
+          pan += by;
+          await pad.panZoomUpdate(middle, pan: pan, timeStamp: at);
+          await tester.pump(const Duration(milliseconds: 8));
+        }
+        return pad;
+      }
+
+      // Resting on the trackpad, the page stays where the fingers took it:
+      // no scroll's end under them, nor a line it is taken on to.
+      final resting = await flick(const Offset(0, 7));
+      final still = position.pixels;
+      expect(still, lessThan(textEnd(tester)), reason: 'moved');
+      // Frame by frame: a line the page was taken on to moved it in them.
+      for (var i = 0; i < 25; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(position.pixels, still, reason: 'under resting fingers');
+      expect(position.isScrollingNotifier.value, isTrue, reason: 'one scroll');
+      await resting.panZoomEnd(timeStamp: at += const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+
+      // Flicked, it goes on after the fingers leave, and comes to rest.
+      final pad = await flick(const Offset(0, 10));
+      await pad.panZoomEnd(timeStamp: at += const Duration(milliseconds: 8));
+      final left = position.pixels;
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(position.pixels, lessThan(left), reason: 'flung on');
+
+      // Two fingers down again stop it where it is.
+      final stop = await tester.createGesture(kind: PointerDeviceKind.trackpad);
+      await stop.panZoomStart(middle, timeStamp: at);
+      await tester.pump(const Duration(milliseconds: 16));
+      final held = position.pixels;
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(position.pixels, held, reason: 'held');
+      await stop.panZoomEnd(timeStamp: at += const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('the view taken away under the trackpad over the map lets '
+        'the page go', (tester) async {
+      await show(tester, said: talk);
+      final middle = tester.getCenter(mapKey);
+      final pad = await tester.createGesture(kind: PointerDeviceKind.trackpad);
+      await pad.panZoomStart(middle);
+      for (var i = 1; i <= 6; i++) {
+        await pad.panZoomUpdate(middle, pan: Offset(0, 7.0 * i));
+        await tester.pump(const Duration(milliseconds: 8));
+      }
+      await tester.pumpWidget(const SizedBox());
+      await pad.panZoomEnd();
+      await tester.pump(const Duration(seconds: 1));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('past the page\'s end, the part in sight stays on the map', (
+      tester,
+    ) async {
+      // «при скролле вниз за нижнюю границы окно сейчас выходит за пределы
+      // окна истории» (the owner, 2026-11-16): the page springs past its
+      // end, and the frame went past the map's bottom with it.
+      await show(tester, said: talk);
+      final position = scrolled(tester);
+      final height = tester.getSize(mapKey).height;
+      Rect? frame() {
+        Rect? rect;
+        expect(
+          find.descendant(of: mapKey, matching: find.byType(CustomPaint)),
+          paints..everything((method, arguments) {
+            if (method == #drawRect &&
+                isWindow((arguments[1] as Paint).color)) {
+              rect = arguments[0] as Rect;
+            }
+            return true;
+          }),
+        );
+        return rect;
+      }
+
+      final atEnd = frame()!;
+      position.jumpTo(position.maxScrollExtent + 120);
+      await tester.pump();
+      expect(frame(), atEnd);
+      expect(atEnd.bottom, lessThanOrEqualTo(height));
+      position.jumpTo(-120);
+      await tester.pump();
+      expect(frame()!.top, greaterThanOrEqualTo(0));
+    });
+
+    testWidgets('a page that fits has nothing on its map', (tester) async {
+      await show(tester, said: talk.take(2).toList());
+      expect(
+        find.descendant(of: mapKey, matching: find.byType(CustomPaint)),
+        isNot(paints..rect()),
+      );
+    });
+  });
+
+  // «добавить в Историю фильтрацию: вся переписка / только сводка сессии /
+  // только задачи сессии», «промпты четвёртым фильтром», «при нажатии
+  // открывать это место в Истории» (the owner, 2026-11-16).
+  group('filtered', () {
+    ConversationEntry entry(ConversationEntryKind kind, String text, int at) =>
+        ConversationEntry(
+          kind: kind,
+          text: text,
+          at: DateTime.utc(2026, 11, 16, 10, at),
+        );
+    final mixed = [
+      entry(ConversationEntryKind.prompt, 'промпт один', 0),
+      entry(ConversationEntryKind.task, 'задача один', 1),
+      entry(ConversationEntryKind.answer, 'ответ один', 2),
+      entry(ConversationEntryKind.now, 'сейчас один', 3),
+      entry(ConversationEntryKind.prompt, 'промпт два', 4),
+      entry(ConversationEntryKind.answer, 'ответ два', 5),
+    ];
+    String text(WidgetTester tester) =>
+        tester.widget<MdGridView>(find.byType(MdGridView)).text;
+
+    testWidgets('a page shows the entries of its filter alone', (tester) async {
+      final said = {
+        HistoryFilter.all: [
+          'промпт один',
+          'задача один',
+          'ответ один',
+          'сейчас один',
+          'промпт два',
+          'ответ два',
+        ],
+        HistoryFilter.tasks: ['задача один', 'сейчас один'],
+        HistoryFilter.prompts: ['промпт один', 'промпт два'],
+      };
+      // «Сводка» is no filter since «из фильтров убери кнопку сводки» (the
+      // owner, 2026-11-28): the summary alone is a height of History's.
+      expect(HistoryFilter.values, [
+        HistoryFilter.all,
+        HistoryFilter.tasks,
+        HistoryFilter.prompts,
+      ]);
+      expect(HistoryFilter.fromName('summary'), HistoryFilter.all);
+      for (final MapEntry(key: filter, value: shown) in said.entries) {
+        await show(tester, said: mixed, filter: filter);
+        final page = text(tester);
+        for (final each in mixed) {
+          expect(
+            page.contains(each.text),
+            shown.contains(each.text),
+            reason: '${each.text} under ${filter.name}',
+          );
+        }
+      }
+    });
+
+    testWidgets('a step stands right under its task and the step before it', (
+      tester,
+    ) async {
+      // «строки "Сейчас" прижми друг к другу и своей Задаче» (the owner,
+      // 2026-11-16).
+      final said = [
+        entry(ConversationEntryKind.task, 'задача', 0),
+        entry(ConversationEntryKind.now, 'шаг один', 1),
+        entry(ConversationEntryKind.now, 'шаг два', 2),
+        entry(ConversationEntryKind.prompt, 'промпт', 3),
+        entry(ConversationEntryKind.now, 'шаг три', 4),
+        entry(ConversationEntryKind.task, 'задача два', 5),
+      ];
+      await show(tester, said: said);
+      final layout = mdGridUnder(tester, find.byType(MdGridView)).mdLayout!;
+      final page = conversationPage(said, time: (_) => '');
+      int line(int index) => layout.lineOfNodeAt(page.frames[index].start);
+      expect(line(1) - line(0), 1, reason: 'under its task');
+      expect(line(2) - line(1), 1, reason: 'under the step before it');
+      expect(line(3) - line(2), 2, reason: 'a prompt a line apart');
+      expect(line(4) - line(3), 2, reason: 'a step after a prompt too');
+      expect(line(5) - line(4), 2, reason: 'and the next task');
+    });
+
+    // «добавь подсказки в историю. после выбора подсказки помечай тусклым.
+    // когда агент уйдёт работать, все помечай тусклым, но не удаляй из
+    // истории» (the owner, 2026-11-26).
+    test('the ways to go on stand a line each, quiet once chosen or spent', () {
+      final said = [
+        entry(ConversationEntryKind.answer, 'готово', 0),
+        entry(ConversationEntryKind.suggestions, 'да, собери\nпочини тесты', 1),
+      ];
+      MdFrame ways(
+        List<ConversationEntry> said, {
+        Set<String> chosen = const {},
+        bool working = false,
+      }) => conversationPage(
+        said,
+        time: (_) => '10:00',
+        chosen: chosen,
+        working: working,
+      ).frames[1];
+      final page = conversationPage(said, time: (_) => '10:00');
+      expect(
+        page.text.substring(page.frames[1].start),
+        'да, собери  \nпочини тесты',
+      );
+      // In History's colour quieted: «подсказки - цвет из палитры для
+      // истории. при нажатии и после запуска - обычные серые» (the owner,
+      // 2026-11-27), «и сделай их все приглушёнными» (2026-11-29).
+      const lit = MdInk.said | MdInk.quiet;
+      final first = page.text.indexOf('да, собери');
+      final start = page.text.indexOf('почини тесты');
+      final fresh = ways(said);
+      expect(fresh.mark, '›');
+      expect(fresh.aside, isNull, reason: 'no time of their own');
+      expect(fresh.ink & MdInk.quiet, 0);
+      expect(fresh.spans, [
+        (start: first, end: first + 'да, собери'.length, ink: lit),
+        (start: start, end: start + 'почини тесты'.length, ink: lit),
+      ]);
+
+      // The way chosen alone grey.
+      final chosen = ways(said, chosen: {'почини тесты'});
+      expect(chosen.ink & MdInk.quiet, 0);
+      expect(chosen.spans, [
+        (start: start, end: start + 'почини тесты'.length, ink: MdInk.quiet),
+        (start: first, end: first + 'да, собери'.length, ink: lit),
+      ]);
+
+      // All of them once the agent works, or the owner wrote after them.
+      expect(ways(said, working: true).ink & MdInk.quiet, isNot(0));
+      expect(ways(said, working: true).spans, isEmpty);
+      final after = [...said, entry(ConversationEntryKind.prompt, 'сам', 2)];
+      expect(ways(after).ink & MdInk.quiet, isNot(0));
+      // Kept on the page all the same.
+      expect(conversationPage(after, time: (_) => '').frames, hasLength(3));
+
+      // The same ways under the next answer: the latest alone lit, «не
+      // вижу подсказок» (the owner, 2026-11-27).
+      final again = [
+        ...said,
+        entry(ConversationEntryKind.answer, 'проверил', 2),
+        entry(ConversationEntryKind.suggestions, 'да, собери\nпочини тесты', 3),
+      ];
+      final twice = conversationPage(again, time: (_) => '10:00').frames;
+      expect(twice[1].ink & MdInk.quiet, isNot(0));
+      expect(twice[3].ink & MdInk.quiet, 0);
+    });
+
+    // «как будто у подсказок пропали звездочки у рекомендуемых» (the owner,
+    // 2026-11-27).
+    test('a way recommended wears a star, a draft a pencil, as the field '
+        'had them', () {
+      final said = [
+        entry(ConversationEntryKind.answer, 'готово', 0),
+        entry(ConversationEntryKind.suggestions, 'да, собери\nпочини тесты', 1),
+      ];
+      final page = conversationPage(
+        said,
+        time: (_) => '',
+        recommended: const ['да, собери'],
+        drafts: const ['почини тесты'],
+        chosen: const {'почини тесты'},
+      );
+      expect(
+        page.text.substring(page.frames[1].start),
+        '★ да, собери  \n✎ почини тесты',
+      );
+      final start = page.text.indexOf('✎');
+      final star = page.text.indexOf('★');
+      const lit = MdInk.said | MdInk.quiet;
+      expect(page.frames[1].spans, [
+        (start: start, end: start + '✎ почини тесты'.length, ink: MdInk.quiet),
+        (start: star, end: star + '★ да, собери'.length, ink: lit),
+      ]);
+    });
+
+    // «у подсказок - если есть хоть один со значком, сдвигай все без
+    // значком на два символа вправо» (the owner, 2026-11-27).
+    test('with one way signed, a way with no sign stands two cells further '
+        'in; with none signed, none does', () {
+      final said = [
+        entry(ConversationEntryKind.answer, 'готово', 0),
+        entry(ConversationEntryKind.suggestions, 'да, собери\nпочини тесты', 1),
+      ];
+      String ways({List<String> recommended = const []}) {
+        final page = conversationPage(
+          said,
+          time: (_) => '',
+          recommended: recommended,
+        );
+        return page.text.substring(page.frames[1].start);
+      }
+
+      expect(
+        ways(recommended: const ['да, собери']),
+        '★ да, собери  \n\u00A0\u00A0почини тесты',
+      );
+      expect(ways(), 'да, собери  \nпочини тесты');
+    });
+
+    testWidgets('a click on a way under its star hands the way alone', (
+      tester,
+    ) async {
+      final taken = <(String, bool)>[];
+      void take(String text, {required bool send}) => taken.add((text, send));
+      chosenWays.offer(session.id, take);
+      addTearDown(() => chosenWays.withdraw(session.id, take));
+      final said = [
+        entry(ConversationEntryKind.answer, 'готово', 0),
+        entry(ConversationEntryKind.suggestions, 'да, собери\nпочини тесты', 1),
+      ];
+      final starred = AgentSession.fromJson({
+        ...agentSessionJson(state: 'idleInferred'),
+        'conversation': {'key': 'claude:abc', 'length': 60},
+        'summary': {
+          'now': 'жду',
+          'suggestions': ['да, собери', 'почини тесты'],
+          'recommended': ['да, собери', 'почини тесты'],
+          'at': '2026-11-13T06:40:00.000Z',
+        },
+      });
+      await show(tester, said: said, of: starred);
+      final view = tester.state<MdGridViewState>(find.byType(MdGridView));
+      final grid = tester.getRect(find.byType(MdGridView));
+      final cell = mdGridUnder(tester, find.byType(MdGridView)).cellSize;
+      final page = conversationPage(
+        said,
+        time: (_) => '',
+        recommended: const ['да, собери', 'почини тесты'],
+      );
+      final ways = view.linesBetween(page.frames[1].start, null)!;
+      // Near the end of the second line: past where it would end unstarred.
+      await tester.tapAt(
+        Offset(
+          grid.left + (2 + '★ почини тест'.length) * cell.width,
+          grid.top + ways.top + 1.5 * cell.height,
+        ),
+        kind: PointerDeviceKind.mouse,
+      );
+      expect(taken, [('почини тесты', true)]);
+    });
+
+    testWidgets('a way chosen at the console goes quiet in History', (
+      tester,
+    ) async {
+      final said = [
+        entry(ConversationEntryKind.answer, 'готово', 0),
+        entry(ConversationEntryKind.suggestions, 'да, собери\nпочини тесты', 1),
+      ];
+      await show(tester, said: said);
+      MdFrame ways() =>
+          tester.widget<MdGridView>(find.byType(MdGridView)).frames[1];
+      bool grey(MdFrame frame) =>
+          frame.spans.any((span) => span.ink == MdInk.quiet);
+      expect(grey(ways()), isFalse);
+      chosenWays.choose(session.id, 'да, собери');
+      await tester.pump();
+      expect(
+        ways().spans.where((span) => span.ink == MdInk.quiet),
+        hasLength(1),
+      );
+
+      // The agent at work: every way quiet.
+      await show(
+        tester,
+        said: said,
+        of: AgentSession.fromJson({
+          ...agentSessionJson(state: 'working'),
+          'conversation': {'key': 'claude:abc', 'length': 60},
+        }),
+      );
+      expect(ways().ink & MdInk.quiet, isNot(0));
+    });
+
+    // «какой смысл в подсказках, если они не нажимаются?» (the owner,
+    // 2026-11-26).
+    testWidgets('a click on a way hands it to the console, as the field does', (
+      tester,
+    ) async {
+      final taken = <(String, bool)>[];
+      void take(String text, {required bool send}) => taken.add((text, send));
+      chosenWays.offer(session.id, take);
+      addTearDown(() => chosenWays.withdraw(session.id, take));
+      final said = [
+        entry(ConversationEntryKind.answer, 'готово', 0),
+        entry(ConversationEntryKind.suggestions, 'да, собери\nпочини тесты', 1),
+      ];
+      await show(tester, said: said);
+      final view = tester.state<MdGridViewState>(find.byType(MdGridView));
+      final grid = tester.getRect(find.byType(MdGridView));
+      final cell = mdGridUnder(tester, find.byType(MdGridView)).cellSize;
+      final page = conversationPage(said, time: (_) => '');
+      final ways = view.linesBetween(page.frames[1].start, null)!;
+      Offset way(int line) => Offset(
+        grid.left + 6 * cell.width,
+        grid.top + ways.top + (line + 0.5) * cell.height,
+      );
+
+      await tester.tapAt(way(1), kind: PointerDeviceKind.mouse);
+      expect(taken, [('почини тесты', true)]);
+
+      // Command held: into the prompt, a line of its own.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.tapAt(way(0), kind: PointerDeviceKind.mouse);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      expect(taken.last, ('да, собери\n', false));
+
+      // The answer above takes no press.
+      await tester.tapAt(
+        Offset(way(0).dx, grid.top + ways.top - 1.5 * cell.height),
+        kind: PointerDeviceKind.mouse,
+      );
+      expect(taken, hasLength(2));
+
+      // Past its words, the line's empty rest takes no press: «сделай
+      // подсказки кнопками не на всю ширину» (the owner, 2026-11-29).
+      final past = Offset(
+        grid.left + (6 + 'почини тесты'.length) * cell.width,
+        way(1).dy,
+      );
+      await tester.tapAt(past, kind: PointerDeviceKind.mouse);
+      expect(taken, hasLength(2));
+
+      // Its words under the pointer lit, to say they are pressed, not the
+      // whole line.
+      final lit = find.byKey(const ValueKey('conversation-way-lit'));
+      expect(lit, isNot(paints..rect()));
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(way(1));
+      await tester.pump();
+      final words = view.wordsAcross(
+        way(1),
+        page.frames[1].start,
+        page.text.length,
+      )!;
+      expect(
+        words.right - words.left,
+        moreOrLessEquals('почини тесты'.length * cell.width),
+      );
+      expect(
+        lit,
+        paints..rect(
+          rect: Rect.fromLTRB(
+            words.left - grid.left,
+            ways.top + cell.height,
+            words.right - grid.left,
+            ways.top + 2 * cell.height,
+          ),
+        ),
+      );
+      await mouse.moveTo(past);
+      await tester.pump();
+      expect(lit, isNot(paints..rect()));
+    });
+
+    testWidgets('ways the owner went on from stay but take no press', (
+      tester,
+    ) async {
+      // «прошлые варианты подсказок пусть остаются, но не будут кнопками»
+      // (the owner, 2026-11-29).
+      final taken = <(String, bool)>[];
+      void take(String text, {required bool send}) => taken.add((text, send));
+      chosenWays.offer(session.id, take);
+      addTearDown(() => chosenWays.withdraw(session.id, take));
+      final said = [
+        entry(ConversationEntryKind.answer, 'готово', 0),
+        entry(ConversationEntryKind.suggestions, 'да, собери\nпочини тесты', 1),
+        entry(ConversationEntryKind.prompt, 'да, собери', 2),
+        entry(ConversationEntryKind.answer, 'собрал', 3),
+        entry(ConversationEntryKind.suggestions, 'покажи\nзакоммить', 4),
+      ];
+      await show(tester, said: said);
+      final view = tester.state<MdGridViewState>(find.byType(MdGridView));
+      final grid = tester.getRect(find.byType(MdGridView));
+      final cell = mdGridUnder(tester, find.byType(MdGridView)).cellSize;
+      final page = conversationPage(said, time: (_) => '');
+      Offset wayOf(int frame) {
+        final next = frame + 1 < page.frames.length
+            ? page.frames[frame + 1].start
+            : null;
+        final lines = view.linesBetween(page.frames[frame].start, next)!;
+        return Offset(
+          grid.left + 6 * cell.width,
+          grid.top + lines.top + 0.5 * cell.height,
+        );
+      }
+
+      expect(page.text, contains('да, собери'));
+      await tester.tapAt(wayOf(1), kind: PointerDeviceKind.mouse);
+      expect(taken, isEmpty, reason: 'the ways before a prompt are spent');
+      await tester.tapAt(wayOf(4), kind: PointerDeviceKind.mouse);
+      expect(taken, [('покажи', true)]);
+    });
+
+    // «нажимать старые подсказки через Cmd-click» (the owner, 2026-12-01).
+    testWidgets('a spent way takes a click with Command, into the prompt', (
+      tester,
+    ) async {
+      final taken = <(String, bool)>[];
+      void take(String text, {required bool send}) => taken.add((text, send));
+      chosenWays.offer(session.id, take);
+      addTearDown(() => chosenWays.withdraw(session.id, take));
+      final said = [
+        entry(ConversationEntryKind.answer, 'готово', 0),
+        entry(ConversationEntryKind.suggestions, 'да, собери\nпочини тесты', 1),
+        entry(ConversationEntryKind.prompt, 'да, собери', 2),
+        entry(ConversationEntryKind.answer, 'собрал', 3),
+        entry(ConversationEntryKind.suggestions, 'покажи\nзакоммить', 4),
+      ];
+      await show(tester, said: said);
+      final view = tester.state<MdGridViewState>(find.byType(MdGridView));
+      final grid = tester.getRect(find.byType(MdGridView));
+      final cell = mdGridUnder(tester, find.byType(MdGridView)).cellSize;
+      final page = conversationPage(said, time: (_) => '');
+      final lines = view.linesBetween(
+        page.frames[1].start,
+        page.frames[2].start,
+      )!;
+      final spent = Offset(
+        grid.left + 6 * cell.width,
+        grid.top + lines.top + 1.5 * cell.height,
+      );
+
+      final lit = find.byKey(const ValueKey('conversation-way-lit'));
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(spent);
+      await tester.pump();
+      expect(lit, isNot(paints..rect()), reason: 'no Command, no button');
+
+      // Command pressed over it: lit, as a way to press is.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump();
+      expect(lit, paints..rect());
+      await tester.tapAt(spent, kind: PointerDeviceKind.mouse);
+      expect(taken, [('почини тесты\n', false)]);
+
+      // Let go: out again, the hand too, and a plain click takes nothing.
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump();
+      expect(lit, isNot(paints..rect()));
+      expect(
+        // A mouse of a test is device 1.
+        RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1),
+        isNot(SystemMouseCursors.click),
+      );
+      await tester.tapAt(spent, kind: PointerDeviceKind.mouse);
+      expect(taken, hasLength(1));
+
+      // The pointer gone off the page: Command lights nothing it left.
+      await mouse.moveTo(Offset(spent.dx, grid.bottom + 20));
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump();
+      expect(lit, isNot(paints..rect()));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump();
+
+      // Nor what a drag set out from: Command lights where it ended, the
+      // answer above, and no way.
+      await mouse.moveTo(spent);
+      await tester.pump();
+      await mouse.down(spent);
+      await mouse.moveTo(Offset(spent.dx, grid.top + lines.top - cell.height));
+      await mouse.up();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump();
+      expect(lit, isNot(paints..rect()));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump();
+      expect(taken, hasLength(1));
+    });
+
+    // «в подсказках не открывать ссылки и файлы» (the owner's task 66,
+    // 2026-12-02): a link or a path in a way's words is no link. Before,
+    // a Command-click on one opened it and let the way be.
+    testWidgets('a Command-click on a link or a path in a way takes the way', (
+      tester,
+    ) async {
+      final room = Directory.systemTemp.createTempSync('saqlume-ways');
+      addTearDown(() => room.deleteSync(recursive: true));
+      final note = '${room.path}/notes.md';
+      File(note).writeAsStringSync('# notes\n');
+      final taken = <(String, bool)>[];
+      void take(String text, {required bool send}) => taken.add((text, send));
+      chosenWays.offer(session.id, take);
+      addTearDown(() => chosenWays.withdraw(session.id, take));
+      opener.opened.clear();
+      beeps = 0;
+      final said = [
+        entry(ConversationEntryKind.answer, 'готово', 0),
+        entry(
+          ConversationEntryKind.suggestions,
+          'https://example.org/check\n$note',
+          1,
+        ),
+        entry(ConversationEntryKind.prompt, 'почини тесты', 2),
+        entry(ConversationEntryKind.answer, 'починил', 3),
+        entry(
+          ConversationEntryKind.suggestions,
+          'https://example.org/next\n$note',
+          4,
+        ),
+      ];
+      await show(tester, said: said);
+      final view = tester.state<MdGridViewState>(find.byType(MdGridView));
+      final grid = tester.getRect(find.byType(MdGridView));
+      final render = mdGridUnder(tester, find.byType(MdGridView));
+      final cell = render.cellSize;
+      final page = conversationPage(said, time: (_) => '');
+      // The way's [line] in [frame], at its eighth column: in the address,
+      // in the path.
+      Offset wayOf(int frame, int line) {
+        final next = frame + 1 < page.frames.length
+            ? page.frames[frame + 1].start
+            : null;
+        final lines = view.linesBetween(page.frames[frame].start, next)!;
+        return Offset(
+          grid.left + 8 * cell.width,
+          grid.top + lines.top + (line + 0.5) * cell.height,
+        );
+      }
+
+      // Command over the address points no link.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: wayOf(4, 0));
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump();
+      expect(render.pointed, isNull);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump();
+
+      // A spent way and the latest alike.
+      for (final (frame, line) in [(1, 0), (1, 1), (4, 0), (4, 1)]) {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.tapAt(wayOf(frame, line), kind: PointerDeviceKind.mouse);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+      expect(taken, [
+        ('https://example.org/check\n', false),
+        ('$note\n', false),
+        ('https://example.org/next\n', false),
+        ('$note\n', false),
+      ]);
+      expect(opener.opened, isEmpty);
+      expect(beeps, 0);
+
+      // A plain click on the latest sends it.
+      taken.clear();
+      await tester.tapAt(wayOf(4, 1), kind: PointerDeviceKind.mouse);
+      expect(taken, [(note, true)]);
+      expect(opener.opened, isEmpty);
+    });
+
+    // Ways can read as a table, and a Command-click in a table takes its
+    // cell: on a way, it takes the way alone, on its address or not.
+    testWidgets('a Command-click on a way drawn as a table takes no cell', (
+      tester,
+    ) async {
+      final taken = <(String, bool)>[];
+      void take(String text, {required bool send}) => taken.add((text, send));
+      chosenWays.offer(session.id, take);
+      addTearDown(() => chosenWays.withdraw(session.id, take));
+      opener.opened.clear();
+      beeps = 0;
+      const address = 'https://example.org/check';
+      final said = [
+        entry(ConversationEntryKind.answer, 'готово', 0),
+        entry(
+          ConversationEntryKind.suggestions,
+          '| file |\n| --- |\n| $address |',
+          1,
+        ),
+      ];
+      await show(tester, said: said, height: 600);
+      final render = mdGridUnder(tester, find.byType(MdGridView));
+      final layout = render.mdLayout!;
+      final rows = [for (var i = 0; i < layout.lineCount; i++) layout.line(i)];
+      // The middle of [words] in its row of the table.
+      Offset at(String words) {
+        final row = rows.singleWhere(
+          (row) => row.table != null && row.text.contains(words),
+        );
+        final column = row.columns[row.text.indexOf(words) + words.length ~/ 2];
+        return render.localToGlobal(
+          Offset(
+            render.left + (column + 0.5) * render.cellSize.width,
+            (rows.indexOf(row) + 0.5) * render.cellSize.height -
+                scrolled(tester).pixels,
+          ),
+        );
+      }
+
+      for (final words in [address, 'file']) {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.tapAt(at(words), kind: PointerDeviceKind.mouse);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+      expect(taken, [('| $address |\n', false), ('| file |\n', false)]);
+      expect(render.cells, isEmpty);
+      expect(opener.opened, isEmpty);
+      expect(beeps, 0);
+    });
+
+    // «команда /end не работает как кнопка» (the owner, 2026-12-01): a
+    // command looks like a path, and a path is a link to a Command-click.
+    testWidgets('a command like a path, /end, is a way to press', (
+      tester,
+    ) async {
+      final taken = <(String, bool)>[];
+      void take(String text, {required bool send}) => taken.add((text, send));
+      chosenWays.offer(session.id, take);
+      addTearDown(() => chosenWays.withdraw(session.id, take));
+      opener.opened.clear();
+      final said = [
+        entry(ConversationEntryKind.answer, 'готово', 0),
+        entry(ConversationEntryKind.suggestions, '/end\nпочини тесты', 1),
+        entry(ConversationEntryKind.prompt, 'почини тесты', 2),
+        entry(ConversationEntryKind.answer, 'починил', 3),
+        entry(ConversationEntryKind.suggestions, '/end\nзакоммить', 4),
+      ];
+      await show(tester, said: said);
+      final view = tester.state<MdGridViewState>(find.byType(MdGridView));
+      final grid = tester.getRect(find.byType(MdGridView));
+      final cell = mdGridUnder(tester, find.byType(MdGridView)).cellSize;
+      final page = conversationPage(said, time: (_) => '');
+      Offset endOf(int frame) {
+        final next = frame + 1 < page.frames.length
+            ? page.frames[frame + 1].start
+            : null;
+        final lines = view.linesBetween(page.frames[frame].start, next)!;
+        return Offset(
+          grid.left + (MdFrame.lead + 2.5) * cell.width,
+          grid.top + lines.top + 0.5 * cell.height,
+        );
+      }
+
+      beeps = 0;
+      await tester.tapAt(endOf(4), kind: PointerDeviceKind.mouse);
+      expect(taken, [('/end', true)]);
+      for (final frame in [4, 1]) {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.tapAt(endOf(frame), kind: PointerDeviceKind.mouse);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+      expect(taken, [('/end', true), ('/end\n', false), ('/end\n', false)]);
+      expect(opener.opened, isEmpty);
+      expect(beeps, 0, reason: 'no path named /end to beep at');
+    });
+
+    testWidgets("a spent way that comes under a pointer standing still takes "
+        "Command at once", (tester) async {
+      final taken = <(String, bool)>[];
+      void take(String text, {required bool send}) => taken.add((text, send));
+      chosenWays.offer(session.id, take);
+      addTearDown(() => chosenWays.withdraw(session.id, take));
+      final said = [
+        entry(ConversationEntryKind.answer, 'готово', 0),
+        entry(ConversationEntryKind.suggestions, 'да, собери\nпочини тесты', 1),
+        entry(ConversationEntryKind.prompt, 'да, собери', 2),
+      ];
+      // The pointer stands where the page will come, before it does.
+      tester.view
+        ..physicalSize = const Size(600, 300)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(const SizedBox());
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: const Offset(1, 1));
+      await show(tester, said: said);
+      final view = tester.state<MdGridViewState>(find.byType(MdGridView));
+      final grid = tester.getRect(find.byType(MdGridView));
+      final cell = mdGridUnder(tester, find.byType(MdGridView)).cellSize;
+      final page = conversationPage(said, time: (_) => '');
+      final lines = view.linesBetween(
+        page.frames[1].start,
+        page.frames[2].start,
+      )!;
+      final spent = Offset(
+        grid.left + 6 * cell.width,
+        grid.top + lines.top + 0.5 * cell.height,
+      );
+      await mouse.moveTo(spent);
+      await tester.pumpWidget(const SizedBox());
+      await show(tester, said: said);
+      await tester.pump();
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('conversation-way-lit')),
+        paints..rect(),
+      );
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    });
+
+    testWidgets('with the agent at work its last ways take a click with '
+        'Command alone', (tester) async {
+      final taken = <(String, bool)>[];
+      void take(String text, {required bool send}) => taken.add((text, send));
+      chosenWays.offer(session.id, take);
+      addTearDown(() => chosenWays.withdraw(session.id, take));
+      final said = [
+        entry(ConversationEntryKind.answer, 'готово', 0),
+        entry(ConversationEntryKind.suggestions, 'да, собери\nпочини тесты', 1),
+      ];
+      await show(
+        tester,
+        said: said,
+        of: AgentSession.fromJson({
+          ...agentSessionJson(state: 'working'),
+          'conversation': {'key': 'claude:abc', 'length': 60},
+        }),
+      );
+      final view = tester.state<MdGridViewState>(find.byType(MdGridView));
+      final grid = tester.getRect(find.byType(MdGridView));
+      final cell = mdGridUnder(tester, find.byType(MdGridView)).cellSize;
+      final page = conversationPage(said, time: (_) => '');
+      final ways = view.linesBetween(page.frames[1].start, null)!;
+      final first = Offset(
+        grid.left + 6 * cell.width,
+        grid.top + ways.top + 0.5 * cell.height,
+      );
+      await tester.tapAt(first, kind: PointerDeviceKind.mouse);
+      expect(taken, isEmpty);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.tapAt(first, kind: PointerDeviceKind.mouse);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      expect(taken, [('да, собери\n', false)]);
+    });
+
+    testWidgets('prompts with no answer between them are one block', (
+      tester,
+    ) async {
+      // «в фильтре промптов соединяй промпты, идущие друг за другом», «я
+      // имел в виду промпты, между которыми нет ответов агента» (the owner,
+      // 2026-11-16).
+      final said = [
+        entry(ConversationEntryKind.prompt, 'промпт один', 0),
+        entry(ConversationEntryKind.prompt, 'промпт два', 1),
+        entry(ConversationEntryKind.task, 'задача', 2),
+        entry(ConversationEntryKind.prompt, 'промпт три', 3),
+        entry(ConversationEntryKind.answer, 'ответ', 4),
+        entry(ConversationEntryKind.prompt, 'промпт четыре', 5),
+      ];
+      await show(tester, said: said, filter: HistoryFilter.prompts);
+      final layout = mdGridUnder(tester, find.byType(MdGridView)).mdLayout!;
+      final page = conversationPage([
+        for (final each in said)
+          if (each.kind == ConversationEntryKind.prompt) each,
+      ], time: (_) => '');
+      int line(int index) => layout.lineOfNodeAt(page.frames[index].start);
+      expect(line(1) - line(0), 1, reason: 'one after another');
+      expect(line(2) - line(1), 1, reason: 'a task between is no answer');
+      expect(line(3) - line(2), 2, reason: 'answered between: apart');
+      // On the summary's ground, one ground for the prompts that stand
+      // together, a plain line between those apart: «промптам добавь фон
+      // как у сводки» (the owner, 2026-11-29).
+      for (var at = line(0); at <= line(3); at++) {
+        expect(
+          layout.line(at).ground,
+          at == line(3) - 1 ? MdGround.none : MdGround.said,
+          reason: 'line $at',
+        );
+      }
+
+      // On the whole page a prompt after a task stands apart, as ever.
+      await show(tester, said: said);
+      final whole = conversationPage(said, time: (_) => '');
+      final all = mdGridUnder(tester, find.byType(MdGridView)).mdLayout!;
+      int wholeLine(int index) => all.lineOfNodeAt(whole.frames[index].start);
+      expect(wholeLine(1) - wholeLine(0), 1);
+      expect(wholeLine(3) - wholeLine(2), 2);
+    });
+
+    // «нужно вопросы перенести и в фильтр промптов. без вопросов ответы
+    // непонятны. но тут без вариантов ответов. только название, вопрос
+    // и мой ответ» (the owner's task 75, 2026-12-03).
+    testWidgets('the prompts show a picker\'s question without its ways, its '
+        'answer right under it', (tester) async {
+      final said = [
+        entry(ConversationEntryKind.prompt, 'промпт один', 0),
+        entry(
+          ConversationEntryKind.question,
+          '**Имя**\nКак назвать блок?\n- Копия — слово\n- Worktree',
+          1,
+        ),
+        entry(ConversationEntryKind.prompt, '\u001CИмя →\u001D Копия', 1),
+      ];
+      await show(tester, said: said, filter: HistoryFilter.prompts);
+      expect(text(tester), contains('Как назвать блок?'));
+      expect(text(tester), isNot(contains('Worktree')));
+      expect(text(tester), isNot(contains('Имя →')));
+      final layout = mdGridUnder(tester, find.byType(MdGridView)).mdLayout!;
+      final page = conversationPage(
+        pickerAnswersInPlace(said),
+        time: (_) => '',
+        ways: false,
+      );
+      int line(int index) => layout.lineOfNodeAt(page.frames[index].start);
+      expect(line(1) - line(0), 2, reason: 'asked: apart');
+      expect(
+        line(2) - line(1),
+        2,
+        reason: 'its name and itself, then the answer',
+      );
+
+      // The whole conversation keeps the ways.
+      await tester.pumpWidget(const SizedBox());
+      await show(tester, said: said);
+      expect(text(tester), contains('- Worktree'));
+      expect(text(tester), isNot(contains('Имя →')));
+    });
+
+    testWidgets('the entry under the pointer is lit up, to say it is pressed', (
+      tester,
+    ) async {
+      // «в фильтрах выделяй строку при ведении мышью. чтобы было видно, что
+      // на неё можно нажать» (the owner, 2026-11-16).
+      await show(
+        tester,
+        said: mixed,
+        filter: HistoryFilter.tasks,
+        onWhole: (_) {},
+      );
+      final lit = find.byKey(const ValueKey('conversation-lit'));
+      expect(lit, isNot(paints..rect()));
+      final grid = tester.getRect(find.byType(MdGridView));
+      final view = tester.state<MdGridViewState>(find.byType(MdGridView));
+      final page = conversationPage([mixed[1], mixed[3]], time: (_) => '');
+      final step = view.linesBetween(page.frames[1].start, null)!;
+      final cell = mdGridUnder(tester, find.byType(MdGridView)).cellSize;
+      expect(step.bottom - step.top, cell.height, reason: 'one line');
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(
+        Offset(grid.center.dx, grid.top + step.top + cell.height / 2),
+      );
+      await tester.pump();
+      expect(
+        lit,
+        paints..rect(rect: Rect.fromLTRB(0, step.top, grid.width, step.bottom)),
+      );
+      await mouse.moveTo(Offset.zero);
+      await tester.pump();
+      expect(lit, isNot(paints..rect()));
+
+      // The whole conversation lights nothing: a press there opens nothing.
+      await show(tester, said: mixed, onWhole: (_) {});
+      expect(lit, findsNothing);
+    });
+
+    testWidgets('a filter that leaves nothing says so', (tester) async {
+      await show(
+        tester,
+        said: [mixed.first, mixed[2]],
+        filter: HistoryFilter.tasks,
+      );
+      expect(find.byType(MdGridView), findsNothing);
+      expect(find.text('Таких записей пока нет'), findsOneWidget);
+    });
+
+    testWidgets('a click on an entry tells where it starts in the whole '
+        'conversation', (tester) async {
+      final told = <int>[];
+      await show(
+        tester,
+        said: mixed,
+        filter: HistoryFilter.tasks,
+        onWhole: told.add,
+      );
+      // A short page rests on the bottom: its last line is the step's.
+      final grid = tester.getRect(find.byType(MdGridView));
+      final whole = conversationPage(mixed, time: (_) => '');
+      await tester.tapAt(
+        Offset(grid.center.dx, grid.bottom - 2),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      expect(told, [whole.frames[3].start]);
+      await tester.tapAt(
+        Offset(grid.center.dx, grid.top + 2),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      expect(told, [whole.frames[3].start, whole.frames[1].start]);
+    });
+
+    testWidgets('a drag chooses words and tells nothing; the whole '
+        'conversation takes no clicks', (tester) async {
+      final told = <int>[];
+      await show(
+        tester,
+        said: mixed,
+        filter: HistoryFilter.tasks,
+        onWhole: told.add,
+      );
+      final grid = tester.getRect(find.byType(MdGridView));
+      final drag = await tester.startGesture(
+        Offset(grid.left + 40, grid.bottom - 2),
+        kind: PointerDeviceKind.mouse,
+      );
+      await drag.moveBy(const Offset(60, 0));
+      await drag.up();
+      await tester.pump();
+      expect(told, isEmpty);
+
+      await show(tester, said: mixed, onWhole: told.add);
+      await tester.tapAt(
+        tester.getRect(find.byType(MdGridView)).center,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      expect(told, isEmpty);
+    });
+
+    testWidgets('a double click chooses a word and opens nothing; a click '
+        'opens once the Mac\'s wait of a double click is out', (tester) async {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel(NativeControl.channelName),
+        (call) async => call.method == 'doubleClickInterval' ? 0.3 : null,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel(NativeControl.channelName),
+          null,
+        ),
+      );
+      final told = <int>[];
+      await show(
+        tester,
+        said: mixed,
+        filter: HistoryFilter.tasks,
+        onWhole: told.add,
+      );
+      final at =
+          tester.getRect(find.byType(MdGridView)).bottomLeft +
+          const Offset(40, -2);
+      await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(seconds: 1));
+      expect(told, isEmpty);
+
+      await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(told, isEmpty, reason: 'a second click may still come');
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(told, hasLength(1));
+    });
+  });
+
+  group('the page', () {
+    const task = ConversationEntryKind.task;
+    const now = ConversationEntryKind.now;
+    const prompt = ConversationEntryKind.prompt;
+    const answer = ConversationEntryKind.answer;
+    List<ConversationEntry> answers(String of, int hour) => [
+      for (var i = 0; i < 40; i++)
+        ConversationEntry(
+          kind: answer,
+          text: '$of $i',
+          at: DateTime.utc(2026, 11, 12, hour, 3 + i),
+        ),
+    ];
+    // 0 the prompt, 1 a task, 2 its step, 3–42 their answers; 43 the next
+    // prompt, 44 its task, 45 its step, 46–85 theirs.
+    final two = [
+      ConversationEntry(
+        kind: prompt,
+        text: 'почини панель',
+        at: DateTime.utc(2026, 11, 12, 9),
+      ),
+      ConversationEntry(
+        kind: task,
+        text: 'Чиню панель',
+        at: DateTime.utc(2026, 11, 12, 10),
+      ),
+      ConversationEntry(
+        kind: now,
+        text: 'читаю тесты',
+        at: DateTime.utc(2026, 11, 12, 10, 1),
+      ),
+      ...answers('панель', 10),
+      ConversationEntry(
+        kind: prompt,
+        text: 'почини окно',
+        at: DateTime.utc(2026, 11, 12, 10, 59),
+      ),
+      ConversationEntry(
+        kind: task,
+        text: 'Чиню окно',
+        at: DateTime.utc(2026, 11, 12, 11),
+      ),
+      ConversationEntry(
+        kind: now,
+        text: 'читаю окно',
+        at: DateTime.utc(2026, 11, 12, 11, 1),
+      ),
+      ...answers('окно', 11),
+    ];
+
+    // «Задачи и Сейчас без фона - цвет букв из палитры для задач» (the
+    // owner, 2026-11-27); the step in its own: «не пойму, почему Задача
+    // и Сейчас одного цвета» (2026-11-27).
+    // The prompt on the summary's ground: «промптам добавь фон как
+    // у сводки» (the owner, 2026-11-29), where the ways to go on, in its
+    // colour, were taken for prompts.
+    test('the page draws the prompt on its ground in its ink, the task and '
+        'its step on none in the tasks\' ink, the step\'s its own, an answer '
+        'on none', () {
+      final page = conversationPage(two, time: (_) => '');
+      expect(
+        [
+          for (final frame in page.frames)
+            (frame.mark, frame.ground, frame.ink),
+        ],
+        containsAllInOrder([
+          ('❯', MdGround.said, MdInk.said),
+          ('◆', MdGround.none, MdInk.accent),
+          ('◇', MdGround.none, MdInk.accent | MdInk.step),
+        ]),
+      );
+      expect(
+        page.frames.where((frame) => frame.mark == '⏺').map((f) => f.ground),
+        everyElement(MdGround.none),
+      );
+    });
+
+    // «мне было бы интересно увидеть саму ошибку в Беседе» (the owner's
+    // task 130, 2026-12-06), behind Claude Code's own sign for it: «вот
+    // этот знак ∷ claude ставит перед ошибкой вместо нашей большой средней
+    // точки ⏺️» (the owner's task 196, 2026-12-08).
+    test('the error that ended a turn stands as Claude Code wrote it, behind '
+        'its ∷ a column wide, all in the failure\'s ink, and only the whole '
+        'conversation shows it', () {
+      const error = 'API Error: Connection lost mid-response.';
+      final page = conversationPage([
+        ConversationEntry(
+          kind: ConversationEntryKind.failure,
+          text: error,
+          at: DateTime.utc(2026, 12, 6, 14),
+        ),
+      ], time: (_) => '');
+      expect(page.text, error);
+      final frame = page.frames.single;
+      expect(
+        (frame.mark, frame.ink, frame.markInk),
+        ('∷', MdInk.failure, MdInk.failure),
+      );
+      final line = MdLayout(
+        MdDoc.parse(page.text, frames: page.frames),
+        look: MdLook.text,
+        columns: 100,
+      ).line(0);
+      expect(line.text, startsWith('∷'));
+      expect(line.columns[line.text.indexOf('API')], MdFrame.lead);
+      expect(HistoryFilter.all.shows(ConversationEntryKind.failure), isTrue);
+      expect(HistoryFilter.tasks.shows(ConversationEntryKind.failure), isFalse);
+      expect(
+        HistoryFilter.prompts.shows(ConversationEntryKind.failure),
+        isFalse,
+      );
+    });
+
+    // Both found by the codex review of task 130 (2026-12-06).
+    test('the error is red whole, its link too, and a fence it left open '
+        'takes nothing after it', () {
+      MdLayout laid(List<ConversationEntry> entries) {
+        final page = conversationPage(entries, time: (_) => '');
+        return MdLayout(
+          MdDoc.parse(page.text, frames: page.frames),
+          look: MdLook.text,
+          columns: 100,
+        );
+      }
+
+      ConversationEntry said(ConversationEntryKind kind, String text) =>
+          ConversationEntry(
+            kind: kind,
+            text: text,
+            at: DateTime.utc(2026, 12, 6),
+          );
+      final linked = laid([
+        said(
+          ConversationEntryKind.failure,
+          'API Error: see https://example.org/billing',
+        ),
+      ]).line(0);
+      final glyphs = MdGlyphs(
+        MdPaint(Brightness.dark, claudeLinks: true),
+        TextScaler.noScaling,
+      );
+      addTearDown(glyphs.dispose);
+      for (final word in ['API', 'https']) {
+        expect(
+          glyphs.styleOf(linked.inks[linked.text.indexOf(word)]).color,
+          glyphs.paint.failure,
+          reason: word,
+        );
+      }
+      final open = laid([
+        said(
+          ConversationEntryKind.failure,
+          'API Error: invalid input\n```\npartial',
+        ),
+        said(ConversationEntryKind.prompt, 'continue'),
+      ]);
+      final prompt = [for (var i = 0; i < open.lineCount; i++) open.line(i)]
+          .firstWhere((line) => line.text.contains('continue'));
+      expect(prompt.ground, MdGround.said);
+    });
+
+    test('a picker answer stands on the page a line a question, its '
+        'questions in the questions\' ink', () {
+      final page = conversationPage([
+        ConversationEntry(
+          kind: prompt,
+          text: '\u001CФрукт →\u001D Яблоко; \u001CЦвет →\u001D Зелёный',
+          at: DateTime.utc(2026, 11, 12, 9),
+        ),
+      ], time: (_) => '');
+      expect(page.text, 'Фрукт → Яблоко  \nЦвет → Зелёный');
+      expect(
+        [
+          for (final span in page.frames.single.spans)
+            (page.text.substring(span.start, span.end), span.ink),
+        ],
+        [('Фрукт →', MdInk.question), ('Цвет →', MdInk.question)],
+      );
+    });
+
+    // «сами названия вопросов, которые сейчас жирным. жирный можно будет
+    // тогда убрать» (the owner's task 100, 2026-12-04).
+    test('a picker\'s question stands with its short name in the questions\' '
+        'ink, not bold, its ? in that ink and bold, with its ways and '
+        'without', () {
+      const asked =
+          '**Имя_1**\nКак назвать блок?\n- Копия — слово\n- Worktree'
+          '\n\nЕщё вопрос без имени?\n- Да\n\n**Цвет**\nКакой?\n- **Синий**';
+      for (final ways in [true, false]) {
+        final page = conversationPage(
+          [
+            ConversationEntry(
+              kind: ConversationEntryKind.question,
+              text: asked,
+              at: DateTime.utc(2026, 12, 4, 9),
+            ),
+          ],
+          time: (_) => '',
+          ways: ways,
+        );
+        final frame = page.frames.single;
+        expect(frame.mark, '?');
+        // «знак вопроса от пикера в Беседе сделать тоже бирюзовым», «и
+        // сделай знак вопроса жирным» (the owner's task 120, 2026-12-05).
+        expect(frame.markInk, MdInk.question | MdInk.bold);
+        expect(frame.ink, 0, reason: 'its words in their own ink');
+        expect(
+          [
+            for (final span in frame.spans)
+              if (span.ink != MdInk.quiet)
+                (page.text.substring(span.start, span.end), span.ink),
+          ],
+          [(r'Имя\_1', MdInk.question), ('Цвет', MdInk.question)],
+          reason: 'ways: $ways',
+        );
+        expect(page.text, isNot(contains('**Имя')));
+        expect(page.text, isNot(contains('\u001C')));
+        expect(page.text, isNot(contains('\u001D')));
+        expect(page.text, contains('Как назвать блок?'));
+        expect(page.text.contains('**Синий**'), ways, reason: 'an option');
+      }
+
+      // An answer's words keep what they hold.
+      final answered = conversationPage([
+        ConversationEntry(
+          kind: ConversationEntryKind.answer,
+          text: '**Имя**\nслово',
+          at: DateTime.utc(2026, 12, 4, 9),
+        ),
+      ], time: (_) => '');
+      expect(answered.text, startsWith('**Имя**'));
+      expect(answered.frames.single.spans, isEmpty);
+      expect(answered.frames.single.markInk, 0, reason: 'its ⏺ as it was');
+
+      // A task's number in the name stays a link, its other marks escaped.
+      final numbered = conversationPage([
+        ConversationEntry(
+          kind: ConversationEntryKind.question,
+          text: '**#97 [x]**\nВзять?\n- Да',
+          at: DateTime.utc(2026, 12, 4, 9),
+        ),
+      ], time: (_) => '');
+      final span = numbered.frames.single.spans.singleWhere(
+        (span) => span.ink == MdInk.question,
+      );
+      expect(numbered.text.substring(span.start, span.end), startsWith('#97 '));
+      expect(numbered.text.substring(span.start, span.end), endsWith(r'\[x\]'));
+    });
+
+    // «в вопросах Пикера в Беседе ответы показывай серым, как подсказки»
+    // (the owner's task 123, 2026-12-05).
+    test('a picker\'s question has its ways grey, as spent ways to go on, '
+        'its name and itself as they were', () {
+      // A question whose words open as a list stays the question, with a
+      // name before it or not; the picker's entry after another one.
+      const asked =
+          '**Имя**\nКак назвать блок?\n- Копия — слово\n- **Worktree**'
+          '\n\n- Ещё вопрос без имени?\n- Да\n\n**Цвет**\n- Какой?\n- Синий'
+          '\n\n**Пусто**\nБез вариантов?';
+      ({String text, List<MdFrame> frames}) page({required bool ways}) =>
+          conversationPage(
+            [
+              ConversationEntry(
+                kind: ConversationEntryKind.answer,
+                text: 'Спрошу.',
+                at: DateTime.utc(2026, 12, 5, 9),
+              ),
+              ConversationEntry(
+                kind: ConversationEntryKind.question,
+                text: asked,
+                at: DateTime.utc(2026, 12, 5, 9),
+              ),
+            ],
+            time: (_) => '',
+            ways: ways,
+          );
+      List<String> grey(({String text, List<MdFrame> frames}) page) => [
+        for (final span in page.frames.last.spans)
+          if (span.ink == MdInk.quiet)
+            page.text.substring(span.start, span.end),
+      ];
+
+      expect(grey(page(ways: true)), [
+        '- Копия — слово',
+        '- **Worktree**',
+        '- Да',
+        '- Синий',
+      ]);
+      // Drawn grey to the list's marker, the question's own `-` not: the
+      // layout draws an item's marker apart from its words.
+      final shown = page(ways: true);
+      final layout = MdLayout(
+        MdDoc.parse(shown.text, frames: shown.frames),
+        look: MdLook.text,
+        columns: 80,
+      );
+      final markers = <(String, bool)>[];
+      for (var i = 0; i < layout.lineCount; i++) {
+        final line = layout.line(i);
+        final dash = line.text.indexOf('-');
+        if (dash < 0) continue;
+        final words = line.text.substring(dash).trim();
+        markers.add((words, line.inks[dash] & MdInk.quiet != 0));
+      }
+      expect(markers, [
+        ('- Копия — слово', true),
+        ('- Worktree', true),
+        ('- Ещё вопрос без имени?', false),
+        ('- Да', true),
+        ('- Какой?', false),
+        ('- Синий', true),
+      ]);
+      // The ways the spent ways to go on wear.
+      final spent = conversationPage(
+        [
+          ConversationEntry(
+            kind: ConversationEntryKind.suggestions,
+            text: 'дальше',
+            at: DateTime.utc(2026, 12, 5, 9),
+          ),
+        ],
+        time: (_) => '',
+        working: true,
+      );
+      expect(spent.frames.single.ink, MdInk.quiet);
+      // No ways, no grey: the Prompts' page.
+      expect(grey(page(ways: false)), isEmpty);
+
+      // An answer's list keeps its ink.
+      final answered = conversationPage([
+        ConversationEntry(
+          kind: ConversationEntryKind.answer,
+          text: 'Вот:\n- одно\n- другое',
+          at: DateTime.utc(2026, 12, 5, 9),
+        ),
+      ], time: (_) => '');
+      expect(answered.frames.single.spans, isEmpty);
+    });
+
+    test('the page\'s questions are in the questions\' paint, apart from the '
+        'prompts\' and the tasks\'', () {
+      for (final brightness in Brightness.values) {
+        final inks = conversationPageInks(
+          conversationInks(
+            brightness,
+            history: drawerLineColours(brightness, historyPaint),
+            tasks: drawerLineColours(brightness, tasksPaint),
+          ),
+          brightness,
+        );
+        expect(
+          inks.question,
+          drawerLineColours(brightness, questionPaint).line,
+        );
+        expect(inks.question, isNot(inks.said));
+        expect(inks.question, isNot(inks.task));
+      }
+    });
+
+    // «можем ли мы отслеживать промпты, начинающиеся с !», then «делай,
+    // только команду» (the owner, 2026-11-27). Its `!` the mark, the
+    // command after it: «команды пиши не как "> !ls", а как "! ls"»
+    // (2026-11-28).
+    test('a command the owner ran with ! stands as he typed it', () {
+      final page = conversationPage([
+        ConversationEntry(
+          kind: prompt,
+          text: '!ls *.dart *.md | grep _test_\n  echo `date` # [x](y) <b>',
+          at: DateTime.utc(2026, 11, 27, 18, 38),
+        ),
+      ], time: (_) => '');
+      expect(page.frames.single.mark, '!');
+      expect(page.text.split('  \n').map(mdPlain), [
+        'ls *.dart *.md | grep _test_',
+        '\u00A0\u00A0echo `date` # [x](y) <b>',
+      ]);
+
+      // Typed with a space after its `!`, the command stands as close.
+      final spaced = conversationPage([
+        ConversationEntry(
+          kind: prompt,
+          text: '! ls',
+          at: DateTime.utc(2026, 11, 28, 1, 36),
+        ),
+      ], time: (_) => '');
+      expect(spaced.frames.single.mark, '!');
+      expect(mdPlain(spaced.text), 'ls');
+    });
+  });
+  // «возьми из бэклога сдвиг места при смене названий задач и звёзд» (the
+  // owner's task 97, 2026-12-04): the page writes titles and signs as they
+  // are now, and the place kept at its offset went off by what they
+  // changed above it.
+  group('the place keeps its words as the text above it changes', () {
+    AgentSession drifting({List<String> recommended = const []}) =>
+        AgentSession.fromJson({
+          ...agentSessionJson(state: 'idleInferred'),
+          'conversation': {'key': 'claude:drift', 'length': 120},
+          'summary': {
+            'now': 'жду',
+            'suggestions': ['дальше', 'стоп'],
+            'recommended': recommended,
+            'at': '2026-12-04T06:40:00.000Z',
+          },
+        });
+    final said = [
+      for (var i = 0; i < 60; i++) ...[
+        ConversationEntry(
+          kind: ConversationEntryKind.answer,
+          text: 'drift $i: see #3, #4 and #5, then the words of entry $i',
+          at: DateTime.utc(2026, 12, 4, 10, i),
+        ),
+        ConversationEntry(
+          kind: ConversationEntryKind.suggestions,
+          text: 'дальше\nстоп',
+          at: DateTime.utc(2026, 12, 4, 10, i, 30),
+        ),
+      ],
+    ];
+
+    /// The words at the top of the page, up to the title in its line.
+    String top(WidgetTester tester) {
+      final at = mdGridUnder(tester, find.byType(MdGridView)).topSource!;
+      final text = tester.widget<MdGridView>(find.byType(MdGridView)).text;
+      return text.substring(at, (at + 12).clamp(0, text.length));
+    }
+
+    // A number the tracker comes to know, as the archive read late, is
+    // made a link by the page's Markdown: the text stays as it is, and so
+    // the place.
+    testWidgets('a number known, a way starred, and the page opened again '
+        'after another number known', (tester) async {
+      final tasks = _Tasks({3: 'Heading'});
+      final places = <int?>[];
+      await show(
+        tester,
+        said: said,
+        of: drifting(),
+        trackerTasks: tasks,
+        onPlace: places.add,
+      );
+      final cell = mdGridUnder(tester, find.byType(MdGridView)).cellSize;
+      scrolled(tester).jumpTo(cell.height * 150);
+      await tester.pump();
+      final words = top(tester);
+      expect(words, contains('drift'));
+      expect(places.last, isNotNull);
+
+      tasks.retitle(4, 'Other');
+      await tester.pump();
+      await tester.pump();
+      expect(top(tester), words, reason: 'the links above grew');
+      // Told where it is now: the page opens there again.
+      expect(
+        places.last,
+        mdGridUnder(tester, find.byType(MdGridView)).topSource,
+      );
+
+      await show(
+        tester,
+        said: said,
+        of: drifting(recommended: const ['дальше']),
+        trackerTasks: tasks,
+        onPlace: places.add,
+      );
+      expect(top(tester), words, reason: 'the ways above got their star');
+
+      // Closed, a number comes to be known, and the page opens at its place
+      // again.
+      await tester.pumpWidget(const SizedBox());
+      tasks.retitle(5, 'Third');
+      await show(
+        tester,
+        place: places.last,
+        said: said,
+        of: drifting(recommended: const ['дальше']),
+        trackerTasks: tasks,
+        onPlace: places.add,
+      );
+      expect(top(tester), words, reason: 'opened again, more links above');
+      // The lines above counted to the end, the place still there.
+      await tester.pumpAndSettle();
+      expect(top(tester), words);
+    });
+  });
+
+  group('a place carried into the page made again', () {
+    final at = DateTime.utc(2026, 12, 4, 11);
+    ConversationEntry entry(
+      ConversationEntryKind kind,
+      String text,
+      int minute,
+    ) => ConversationEntry(
+      kind: kind,
+      text: text,
+      at: at.add(Duration(minutes: minute)),
+    );
+    const answer = ConversationEntryKind.answer;
+
+    test('finds its entry with entries let go above it, and stands where an '
+        'entry gone stood', () {
+      final kept = [for (var i = 0; i < 4; i++) entry(answer, 'answer $i', i)];
+      final question = entry(
+        ConversationEntryKind.question,
+        '**Next**\nWhich one?\n- A\n- B\n\nWhat else?\n- C\n- D',
+        10,
+      );
+      final picked = ConversationEntry(
+        kind: ConversationEntryKind.prompt,
+        text: '\u001CNext →\u001D A; \u001CWhat else? →\u001D D',
+        at: question.at,
+      );
+      final was = [...kept, question];
+      final now = pickerAnswersInPlace([...kept.skip(2), question, picked]);
+      expect(now.length, 6, reason: 'the question parted under its answers');
+      final before = conversationPage(was, time: (_) => '');
+      final after = conversationPage(now, time: (_) => '');
+      int carried(int source) =>
+          conversationPlaceCarried(before, was, after, now, source);
+
+      final third = before.text.indexOf('answer 3') + 'answer '.length;
+      expect(after.text.substring(carried(third)), startsWith('3'));
+      // In the question gone: at its place, the first question parted.
+      final asked = before.text.indexOf('What else');
+      expect(carried(asked), after.frames[2].start);
+    });
+
+    test('stands at the same words in the last entry as an entry comes in '
+        'under it', () {
+      final was = [
+        entry(answer, 'first', 0),
+        entry(
+          answer,
+          [
+            'last: see #3 then',
+            for (var line = 1; line <= 40; line++) 'line $line of the last',
+          ].join('\n'),
+          1,
+        ),
+      ];
+      final now = [...was, entry(answer, 'one more', 2)];
+      final before = conversationPage(was, time: (_) => '');
+      final after = conversationPage(now, time: (_) => '');
+      final carried = conversationPlaceCarried(
+        before,
+        was,
+        after,
+        now,
+        before.text.indexOf('line 30 '),
+      );
+      expect(after.text.substring(carried), startsWith('line 30 '));
+    });
+
+    test('finds its own entry of two equal ones by the entry above it', () {
+      final same = entry(answer, 'yes', 5);
+      final was = [
+        for (var i = 0; i < 3; i++) entry(answer, 'answer $i', i),
+        same,
+        entry(answer, 'between', 6),
+        same,
+        entry(answer, 'after', 7),
+      ];
+      final now = was.skip(1).toList();
+      final before = conversationPage(was, time: (_) => '');
+      final after = conversationPage(now, time: (_) => '');
+      expect(
+        conversationPlaceCarried(
+          before,
+          was,
+          after,
+          now,
+          before.frames[3].start,
+        ),
+        after.frames[2].start,
+      );
+    });
+  });
+}
+
+/// The tasks a session holds, by their folders alone.
+final class _Held extends ChangeNotifier implements HeldTasks {
+  _Held(this.folders);
+
+  @override
+  final List<String> folders;
+
+  @override
+  List<HeldTask> get tasks => const [];
+}
+
+class _Opener implements LinkOpener {
+  /// What it was asked to open, in order.
+  final opened = <Uri>[];
+
+  @override
+  Future<bool> open(Uri target) async {
+    opened.add(target);
+    return true;
+  }
+
+  @override
+  Future<bool> select(String path) async => true;
+}
+
+/// A tracker's tasks by number, read or not, that remembers the tabs
+/// opened.
+final class _Tasks extends ChangeNotifier implements ConversationTasks {
+  _Tasks(this._titles, {bool read = true}) : _revision = read ? 1 : null;
+
+  final Map<int, String> _titles;
+  int? _revision;
+  final opened = <int>[];
+
+  void retitle(int number, String title) {
+    _titles[number] = title;
+    _revision = (_revision ?? 0) + 1;
+    notifyListeners();
+  }
+
+  @override
+  Object? get revision => _revision;
+
+  @override
+  String? titleOf(int number) => _titles[number];
+
+  @override
+  void open(int number) => opened.add(number);
+}

@@ -1,0 +1,10 @@
+{
+  "session_id": "codex-session-end",
+  "transcript_path": "/private/tmp/SYNTHETIC_TRANSCRIPT_CANARY.jsonl",
+  "cwd": "/Users/example/work/saqlume",
+  "hook_event_name": "SessionEnd",
+  "reason": "other",
+  "prompt": "SYNTHETIC_PROMPT_CANARY",
+  "environment": {"TOKEN": "SYNTHETIC_SECRET_CANARY"},
+  "synthetic_test_canaries": ["SYNTHETIC_TRANSCRIPT_CANARY", "SYNTHETIC_PROMPT_CANARY", "SYNTHETIC_SECRET_CANARY"]
+}

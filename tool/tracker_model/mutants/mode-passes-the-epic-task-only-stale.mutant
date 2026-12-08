@@ -1,0 +1,6 @@
+# A change to auto passes the epic's task only, not L; without AutoNoMiddleWait Mode's own rule in seenOver catches it. Review: m18.
+in: Mode
+property: StaleClickWritesNothing
+without: AutoNoMiddleWait
+-         passes == /\ m = "auto" /\ status[t] = "review"
++         passes == /\ m = "auto" /\ status[t] = "review" /\ x = E

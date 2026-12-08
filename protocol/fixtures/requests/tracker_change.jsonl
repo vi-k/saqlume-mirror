@@ -1,0 +1,44 @@
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"create"}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"add_task","epic":3,"title":"Fix the login form","body":"It forgets the email.","after":12}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"add_epic","title":"Payments","body":"Cards and refunds.","after":3}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"add_task","title":"Fix the login form","slug":"login-form","tags":["auth","ios"]}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"add_epic","title":"Payments","slug":"cards"}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"edit","number":14,"title":"Fix the login form on iOS","body":"It forgets the email on iOS."}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"set_status","number":14,"status":"review"}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"comment","number":14,"text":"Still there after the update.","images":["/private/var/folders/xy/T/saqlume-paste-1.png"],"files":["/Users/owner/Desktop/notes.md"]}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"place","number":14,"epic":null,"after":2}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"rename_folder","number":14,"slug":"login-form"}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"import_todo","epics":[{"title":"Payments","tasks":[{"title":"Refunds","body":"From the bank's side."},{"title":"Receipts"}]}],"tasks":[{"title":"Update the README"}]}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"delete_entry","number":14,"entry":2,"at":"2026-11-20 12:30","author":"owner"}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"delete_file","number":14,"name":"plan.md"}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"comment","number":14,"text":"Yes, that one.","reply":{"entry":1,"at":"2026-11-20 12:30","author":"session app"}}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"edit_entry","number":14,"entry":2,"at":"2026-11-20 12:30","author":"owner","text":"Fixed the typo.","keep":["img-1.png"],"images":["/Users/owner/Desktop/shot.png"],"files":["/Users/owner/Desktop/log.txt"]}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"remove","number":14}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"remove","number":3,"with_tasks":true}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"set_tags","number":14,"tags":["ui","login"]}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"set_type","number":14,"type":"bug"}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"set_status","number":14,"status":"deferred"}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"add_task","epic":3,"title":"Tidy the parser","tags":["parser"],"type":"debt","deferred":true}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"reopen","number":12}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"forget","number":8,"with_tasks":true}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"set_mode","number":3,"mode":"auto","delivered":false}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"release","epic":3}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"release_holder","holder":"claude 4b1f9a2c-0000"}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"comment","number":3,"text":"Start with the refunds.","delivered":false}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"accept_stage","number":14,"stage":"design","since":3}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"return_to_stage","number":14,"stage":"requirements","text":"Ask the owner first."}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"set_status","number":3,"status":"done","seen":[14,15]}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"new_release","title":"Hotfix 0.5.1"}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"move_to_release","number":14,"release":5}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"move_to_release","number":14,"release":"next"}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"move_to_release","number":14,"release":null}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"set_found_in","number":14,"release":5}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"set_found_in","number":14,"release":null}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"accept_stage","number":5,"stage":"acceptance","since":2,"composition":[12,15]}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"retitle_release","number":5,"title":"0.6.0"}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"set_waits","number":11,"waits":[10]}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"looked_at","number":11}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"decide_offer","number":167,"offer":1,"decision":"task"}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"decide_offer","number":167,"offer":2,"decision":"fix"}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"decide_offer","number":167,"offer":3,"decision":"drop"}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"comment","number":14,"text":"Refunds first."},"typing":"claude 019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b"}}

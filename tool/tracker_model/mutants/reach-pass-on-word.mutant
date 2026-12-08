@@ -1,0 +1,6 @@
+# The pass on the owner's word is reachable: without its exception the property sees it. Task 65,
+# the codex review, finding 5.
+in: NoForwardOnReview
+property: NoForwardOnReview
+-     [][/\ \A t \in Tasks : status[t] = "review" /\ ~OnOwnersWord(t) => ~Forward(t)
++     [][/\ \A t \in Tasks : status[t] = "review" => ~Forward(t)

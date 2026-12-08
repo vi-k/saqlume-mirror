@@ -1,0 +1,13 @@
+{
+  "comment": "Why the helper would not issue a stop confirmation. The Swift side holds StopChallengeReason to this list; the panel side holds StopRefusalReason, which carries one case more — `unknown`, for a word a later helper may send and this build has no sentence for. This vocabulary is not the one a stop *result* uses: the panel once translated both through this one table, and seven of the result's reasons came out as the general sentence.",
+  "reasons": [
+    "sessionNotFound",
+    "targetNotFound",
+    "snapshotUnavailable",
+    "unsafeTarget",
+    "secureIdentifierUnavailable",
+    "noRemainingTargets",
+    "previousResultUnavailable",
+    "capacityUnavailable"
+  ]
+}

@@ -1,0 +1,1986 @@
+import Foundation
+
+/// The six routes of the phone lease: an agent takes, gives back and looks at
+/// test phones, the owner takes and frees them from the panel, and the hook
+/// bridge asks whether a command may touch one. See
+/// `docs/records/2026-11-04-device-lease-design.md`.
+///
+/// The rules are `DeviceLeaseBook`'s and the order of decisions is the desk's
+/// (`DeviceLeaseDesk`); what is here is who the caller is, which phone a name
+/// means, and how an answer reads. A lease is for every session, the owner's
+/// or not: unlike `run_in_app` it lends nothing, it only tells sessions apart.
+extension LiveHelperDaemon {
+    // MARK: - Lifecycle
+
+    /// Makes the desk over `store` and reads what the last run left.
+    ///
+    /// The desk is subscribed to before it loads, so the leases the load
+    /// settles reach the snapshot like any other change. A load that fails
+    /// leaves an empty desk standing: leasing must not wait on a database the
+    /// rest of the helper already works without. The sampling cycle reads the
+    /// store again until it can (`settleTheDeviceLeases`).
+    ///
+    /// The journal of installs made without a lease starts the same way, over
+    /// `journalStore`, and a load of it that fails leaves an empty journal.
+    func startDeviceLeases(
+        in store: any DeviceLeaseStore, journal journalStore: any DeviceLeaseJournalStore
+    ) async {
+        let registry = sessionRegistry
+        let box = leaseNoticeBox
+        let preferred = dependencies.preferredLanguages.preferredLanguages
+        let language: @Sendable () -> AppLanguage.Resolved = { [shared] in
+            shared.settings().language.resolved(preferring: preferred)
+        }
+        let desk = DeviceLeaseDesk(
+            store: store,
+            clock: dependencies.clock,
+            isLive: { [shared] in Self.isLive($0, in: registry, rows: shared.snapshot()?.agents ?? []) },
+            oneCaller: { Self.oneCaller($0, $1, in: registry) },
+            granted: { leases in
+                for lease in leases {
+                    Self.tell(lease.holder, Self.grantNotice(lease, in: language()), in: box)
+                }
+            }
+        )
+        let journal = DeviceLeaseJournal(store: journalStore, clock: dependencies.clock)
+        let changes = await desk.changes()
+        let recorded = await journal.changes()
+        do {
+            try await loadDeviceLeases(into: desk)
+        } catch {
+            logFailure(component: "device_lease", operation: "load", error: error)
+        }
+        do {
+            try await journal.load()
+        } catch {
+            logFailure(component: "device_lease_journal", operation: "load", error: error)
+        }
+        deviceLeaseState.set(desk: desk, journal: journal)
+        deviceLeaseWatch = Task { [weak self] in
+            for await _ in changes {
+                guard let self else { return }
+                await self.republishDeviceLeases()
+            }
+        }
+        deviceLeaseJournalWatch = Task { [weak self] in
+            for await _ in recorded {
+                guard let self else { return }
+                await self.republishDeviceLeases()
+            }
+        }
+    }
+
+    /// Reads what the last run left into `desk` and drops the leases kept
+    /// under an emulator's port.
+    private func loadDeviceLeases(into desk: DeviceLeaseDesk) async throws {
+        try await desk.load()
+        let ports = try await desk.dropLeases {
+            $0.platform == .android && LeasablePhone.isEmulatorSerial($0.device)
+        }
+        if !ports.isEmpty {
+            // Kept by a build that leased an emulator by its port: the
+            // port names whichever emulator runs there now, not the one
+            // taken (2026-11-05).
+            try? foundation?.logger.log(
+                level: .info,
+                event: "runtime.device_lease.port_leases_dropped",
+                fields: [
+                    "component": .string("device_lease"),
+                    "operation": .string("load"),
+                    "status": .string("dropped"),
+                    "count": .number(Double(ports.count)),
+                ]
+            )
+        }
+    }
+
+    func stopDeviceLeases() {
+        deviceLeaseWatch?.cancel()
+        deviceLeaseWatch = nil
+        deviceLeaseJournalWatch?.cancel()
+        deviceLeaseJournalWatch = nil
+        deviceLeaseState.set(desk: nil, journal: nil)
+    }
+
+    // MARK: - Routes
+
+    func takeDevice(_ take: DeviceTakeRequest, context: RequestContext) async throws -> HelperRouteResponse {
+        let term = try Self.leaseDuration(take.term, longest: DeviceLeaseBook.longestTerm)
+        // Any wait queues: a place lasts while the phone is held ahead of it,
+        // however long the caller meant to wait (the owner's word of
+        // 2026-12-01, «бери вариант 3»). The word is still checked as a
+        // duration, so a typo is told and not taken for a wish to queue.
+        let queue = try Self.leaseDuration(take.wait, longest: .infinity) != nil
+        let holder = try await callerLeaseHolder(context)
+        let desk = try requireDeviceLeaseDesk()
+        let phone = try await phone(named: take.device, at: desk, for: holder)
+        let (outcome, stored) = try await saved {
+            try await desk.take(phone, by: holder, for: term, apps: take.apps, queue: queue)
+        }
+        // The desk took it for the id the caller lives under now, which a
+        // cycle between the naming and the desk may have changed, or for
+        // another id of the same session that holds or waits for the phone.
+        let caller = await desk.caller(holder, at: phone.key)
+        let answer = await takeAnswer("device_take", outcome, device: phone.key, caller: caller, desk: desk)
+        return Self.marked(answer, saved: stored)
+    }
+
+    func dropDevice(_ device: String?, context: RequestContext) async throws -> HelperRouteResponse {
+        let holder = try await callerLeaseHolder(context)
+        let desk = try requireDeviceLeaseDesk()
+        guard let device else {
+            let (choice, stored) = try await saved { try await desk.dropOnly(by: holder) }
+            switch choice {
+            case let .success(dropped):
+                return Self.marked(Self.dropAnswer("device_drop", dropped: dropped), saved: stored)
+            case let .failure(.whichDevice(candidates)):
+                throw DeviceLeaseRefusal.whichLease(candidates)
+            }
+        }
+        guard let key = try await leaseKey(named: device, at: desk) else {
+            throw DeviceLeaseRefusal.noSuchDevice
+        }
+        let (outcome, stored) = try await saved { try await desk.dropOrUnqueue(device: key, by: holder) }
+        guard case let .dropped(dropped) = outcome else {
+            // A place in the queue, not a lease: the phone is still whoever's
+            // it was, and the agent waits for it no more.
+            return Self.marked(HelperRouteResponse(type: "device_drop", payload: [
+                "result": .string("unqueued"), "device": .string(key),
+            ]), saved: stored)
+        }
+        let caller = await desk.current(holder)
+        if dropped == nil,
+           let other = await desk.snapshot().leases.first(where: { $0.device == key }),
+           other.holder != caller, !Self.oneCaller(other.holder, caller, in: sessionRegistry) {
+            // Someone else's: the lease stands, and the agent is told whose it
+            // is rather than told it dropped something it never held.
+            let namer = leaseHolderNamer(rows: shared.snapshot()?.agents ?? [])
+            return Self.marked(HelperRouteResponse(type: "device_drop", payload: [
+                "result": .string("held"),
+                "device": .string(key),
+                "holder": Self.wire(namer.view(other.holder)),
+                "until": .string(Self.leaseMoment(other.until)),
+                "until_local": .string(Self.leaseClock(other.until)),
+            ]), saved: stored)
+        }
+        return Self.marked(Self.dropAnswer("device_drop", dropped: dropped), saved: stored)
+    }
+
+    func describeDevices(context: RequestContext) async throws -> HelperRouteResponse {
+        let holder = try await callerLeaseHolder(context)
+        let desk = try requireDeviceLeaseDesk()
+        let phones = try await leasablePhones()
+        let (leases, queues, handovers) = await desk.snapshot()
+        let namer = leaseHolderNamer(rows: shared.snapshot()?.agents ?? [])
+        let held = Dictionary(leases.map { ($0.device, $0) }, uniquingKeysWith: { first, _ in first })
+        // A leased phone the helper no longer sees is still on the list: the
+        // lease stands, and an agent looking for whose it is must find it.
+        let seen = Set(phones.map(\.key))
+        let unseen = leases.filter { !seen.contains($0.device) }.map {
+            LeasablePhone(key: $0.device, platform: $0.platform, names: [$0.device], title: nil, connected: false)
+        }
+        let devices = (phones + unseen).sorted { $0.key < $1.key }.map { phone -> JSONValue in
+            var entry: [String: JSONValue] = [
+                "device": .string(phone.key),
+                "platform": .string(phone.platform.rawValue),
+                "connected": .bool(phone.connected),
+            ]
+            if let title = phone.title { entry["title"] = .string(title) }
+            if phone.simulator { entry["kind"] = .string("simulator") }
+            if let lease = held[phone.key] {
+                entry["lease"] = .object([
+                    "holder": Self.wire(namer.view(lease.holder)),
+                    "until": .string(Self.leaseMoment(lease.until)),
+                    "until_local": .string(Self.leaseClock(lease.until)),
+                    "apps": .array(lease.apps.map(JSONValue.string)),
+                    "yours": .bool(Self.ours(lease.holder, holder, in: sessionRegistry)),
+                ].merging(Self.handoverField(handovers[phone.key])) { $1 })
+            }
+            let queue = queues[phone.key] ?? []
+            entry["waiting"] = .array(queue.map { Self.waiterEntry($0, namer: namer) })
+            if let index = queue.firstIndex(where: { Self.ours($0.holder, holder, in: sessionRegistry) }) {
+                entry["place"] = .number(Double(index + 1))
+            }
+            return .object(entry)
+        }
+        return HelperRouteResponse(type: "devices", payload: ["devices": .array(devices)])
+    }
+
+    /// The owner's press: the phone is his for the panel's term. A phone a
+    /// session holds is answered `held`, not taken from it: freeing it is the
+    /// other press, and the owner makes it knowing whose lease it ends.
+    func setDeviceLease(_ device: String, context: RequestContext) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw DeviceLeaseRefusal.ownerOnly }
+        let desk = try requireDeviceLeaseDesk()
+        let phone = try await phone(named: device, at: desk, for: .owner)
+        let (outcome, stored) = try await saved {
+            try await desk.take(phone, by: .owner, for: DeviceLeaseBook.defaultTerm, apps: nil, queue: false)
+        }
+        let answer = await takeAnswer("device_lease_set", outcome, device: phone.key, caller: .owner, desk: desk)
+        return Self.marked(answer, saved: stored)
+    }
+
+    /// The owner's other press: the phone is free, whoever held it. A name
+    /// the helper cannot place is taken as the key itself, so a lease on a
+    /// phone that has since left every list can still be ended.
+    func dropDeviceLease(_ device: String, context: RequestContext) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw DeviceLeaseRefusal.ownerOnly }
+        let desk = try requireDeviceLeaseDesk()
+        let key = try await leaseKey(named: device, at: desk) ?? device
+        let (dropped, stored) = try await saved { try await desk.drop(device: key, by: nil) }
+        return Self.marked(Self.dropAnswer("device_lease_dropped", dropped: dropped), saved: stored)
+    }
+
+    /// «Забрать»: the phone is the owner's now for the panel's term, whoever
+    /// held it and whoever waits. A session that held it is told on its next
+    /// tool call that its commands to the phone will be refused, and the
+    /// answer carries those words as `notice` for the panel to type into the
+    /// session as the owner's prompt, and whose box they are in
+    /// ([noticeHolder]) for the panel to take them out of first
+    /// (`take_lease_notice`).
+    func seizeDeviceLease(_ device: String, context: RequestContext) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw DeviceLeaseRefusal.ownerOnly }
+        let desk = try requireDeviceLeaseDesk()
+        let phone = try await phone(named: device, at: desk, for: .owner)
+        let before = await desk.snapshot().leases.first { $0.device == phone.key }
+        let (lease, stored) = try await saved { try await desk.seize(device: phone.key, platform: phone.platform) }
+        var notice: [String: JSONValue] = [:]
+        if let before, case .session = before.holder {
+            let words = Self.seizeNotice(lease, in: resolvedLanguage())
+            Self.tell(goesBy(before.holder), words, in: leaseNoticeBox)
+            notice = Self.noticeHolder(before.holder).merging(["notice": .string(words)]) { $1 }
+        }
+        let answer = Self.marked(await takeAnswer(
+            "device_lease_seized", .taken(lease), device: phone.key, caller: .owner, desk: desk), saved: stored)
+        guard !notice.isEmpty else { return answer }
+        return HelperRouteResponse(type: answer.type, payload: answer.payload.merging(notice) { $1 })
+    }
+
+    /// The window types into a session's console a note about a phone that
+    /// the helper left in its box (tasks 45 and 48 of the tracker): the same
+    /// note comes out of the box, so that it does not come twice, and its
+    /// words are the answer's `notice` for the window to type. No `notice`
+    /// when no such note is in the box: the session's own call took it, and
+    /// it knows, or the lease has moved on since and the note with it.
+    ///
+    /// With `back` the console did not take the words after all: the note
+    /// goes back into the box, once, when it is still one of the notes the
+    /// helper would leave the session about the phone ([leaseNotices]). Other
+    /// words are not the helper's to post.
+    ///
+    /// The window names the holder its answer named; since then `/clear`
+    /// may have handed the session on, and its notes with it ([goesBy]).
+    func takeLeaseNotice(
+        _ device: String, of named: LeaseHolder, back: String?, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw DeviceLeaseRefusal.ownerOnly }
+        let holder = goesBy(named)
+        let desk = try requireDeviceLeaseDesk()
+        let key = try await leaseKey(named: device, at: desk) ?? device
+        var payload: [String: JSONValue] = ["device": .string(key)]
+        guard case let .session(vendor, sessionID) = holder, let box = leaseNoticeBox else {
+            return HelperRouteResponse(type: "lease_notice", payload: payload)
+        }
+        let notices = await leaseNotices(about: key, for: holder, at: desk)
+        if let back {
+            if notices.contains(back) {
+                _ = box.withdraw(back, vendor: vendor, sessionID: sessionID)
+                try? box.post(back, vendor: vendor, sessionID: sessionID)
+            }
+        } else if let notice = notices.first(where: { box.withdraw($0, vendor: vendor, sessionID: sessionID) }) {
+            payload["notice"] = .string(notice)
+        }
+        return HelperRouteResponse(type: "lease_notice", payload: payload)
+    }
+
+    /// The notes about the phone `key` the helper leaves `holder` as the
+    /// leases stand now: the phone is its claim ([grantNotice]), it is asked
+    /// to give the phone up ([handoverNotice]), or the owner took it
+    /// ([seizeNotice]: the owner's lease now, taken when the note says).
+    func leaseNotices(about key: String, for holder: LeaseHolder, at desk: DeviceLeaseDesk) async -> [String] {
+        let (leases, _, handovers) = await desk.snapshot()
+        guard let lease = leases.first(where: { $0.device == key }) else { return [] }
+        let language = resolvedLanguage()
+        var notices: [String] = []
+        if Self.same(lease.holder, holder) {
+            if lease.claim { notices.append(Self.grantNotice(lease, in: language)) }
+            if let handover = handovers[key] { notices.append(Self.handoverNotice(lease, handover, in: language)) }
+        }
+        if case .owner = lease.holder { notices.append(Self.seizeNotice(lease, in: language)) }
+        return notices
+    }
+
+    /// «Забрать после» and «Отпустить»: the session holding the phone is
+    /// given `DeviceLeaseBook.handoverGrace` to finish and told so, after
+    /// which the phone goes to the owner or to the next in line. A holder
+    /// that is gone, or the owner, gives it up at once. The words it is told
+    /// come back as `notice`, as from «Забрать».
+    func handOverDeviceLease(
+        _ device: String, to target: HandoverTarget, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw DeviceLeaseRefusal.ownerOnly }
+        let desk = try requireDeviceLeaseDesk()
+        let key = try await leaseKey(named: device, at: desk) ?? device
+        let (outcome, stored) = try await saved { try await desk.handOver(device: key, to: target) }
+        let type = "device_lease_handover"
+        let answer: HelperRouteResponse
+        switch outcome {
+        case let .handingOver(lease, handover):
+            let notice = Self.handoverNotice(lease, handover, in: resolvedLanguage())
+            Self.tell(goesBy(lease.holder), notice, in: leaseNoticeBox)
+            var payload: [String: JSONValue] = [
+                "result": .string("handing_over"),
+                "device": .string(lease.device),
+                "until": .string(Self.leaseMoment(lease.until)),
+                "until_local": .string(Self.leaseClock(lease.until)),
+            ]
+            if case .session = lease.holder {
+                payload["notice"] = .string(notice)
+                payload.merge(Self.noticeHolder(lease.holder)) { $1 }
+            }
+            payload.merge(Self.handoverField(handover)) { $1 }
+            answer = HelperRouteResponse(type: type, payload: payload)
+        case let .seized(lease):
+            answer = await takeAnswer(type, .taken(lease), device: lease.device, caller: .owner, desk: desk)
+        case let .dropped(lease):
+            answer = Self.dropAnswer(type, dropped: lease)
+        case .free:
+            answer = Self.dropAnswer(type, dropped: nil)
+        }
+        return Self.marked(answer, saved: stored)
+    }
+
+    /// The guard's question, ported from the `verdict` and `package_blocker`
+    /// of the device-lease skill's hook, with the reasons in English and the
+    /// advice in the words of the tools Saqlume gives.
+    ///
+    /// Never in this actor (see `handle(_:context:)`): it reads the desk, the
+    /// sessions the last cycle saw and the phones last listed, each under a
+    /// lock or an actor of its own, and lists nothing itself. The bridge waits
+    /// a second in all; a cycle holds this actor up to three, and adb asked
+    /// afresh can take longer than both. A phone the last take, describe or
+    /// cycle listed is found by any of its names; one never listed is matched
+    /// by the name as written, the spelling a lease on it would be kept under.
+    ///
+    /// The guard demands only a lease take_device could give. With monitoring
+    /// off none can be taken, so every command goes. A name no phone listed
+    /// goes by and no lease is kept under (a stopped simulator, a name
+    /// take_device would answer `no_such_device` to) is no phone the lease
+    /// guards: any
+    /// command on it goes, but an install or uninstall, which may be a held
+    /// phone in another spelling, is checked against every lease someone else
+    /// holds. A command naming no phone goes to a connected phone its tool
+    /// reaches (`reaches(_:_:)`): adb's an Android one, flutter's any. From a
+    /// session that holds none, it goes while the helper lists no such phone:
+    /// a phone only remembered, or known only from a lease, cannot receive
+    /// it. With one connected it needs the lease. A session's own lease
+    /// covers it while none of those phones is someone else's and one is the
+    /// session's; among free phones alone it needs the lease of one, as it
+    /// would without a lease. The bridge's placeholder is denied as before,
+    /// except an install or uninstall no other lease stands in the way of:
+    /// the agent can name the phone plainly.
+    ///
+    /// A Claude Code session the last cycle saw run no `saqlume-mcp` has no
+    /// take_device to call, so it is demanded no lease: only a phone someone
+    /// else holds is closed to it, and its denials send it to the owner. A
+    /// command naming no phone is judged on the one its tool reaches; with
+    /// several and one held, it is asked to name the phone.
+    ///
+    /// A command that goes leaves its installs and uninstalls onto a phone the
+    /// caller holds no lease on in the journal (`DeviceLeaseJournal`), handed
+    /// over without waiting. Only on a phone the guard knows: by a name it
+    /// resolves, or, for a command naming none, the one phone connected that
+    /// its tool reaches.
+    nonisolated func checkDeviceCommand(_ check: DeviceCommandCheck) async throws -> HelperRouteResponse {
+        let allow = HelperRouteResponse(type: "device_command_verdict", payload: ["verdict": .string("allow")])
+        let settings = shared.settings()
+        guard settings.monitoringEnabled else { return allow }
+        // Said in the window's language, as the notices to sessions are.
+        let language = settings.language.resolved(preferring: dependencies.preferredLanguages.preferredLanguages)
+        func refuse(_ refusal: AgentNotices.Refusal, _ touch: DeviceCommandTouch) -> HelperRouteResponse {
+            Self.deny(AgentNotices.refusal(refusal, of: touch.what, in: language))
+        }
+        let desk = try requireDeviceLeaseDesk()
+        let leases = await desk.snapshot().leases
+        let held = Dictionary(leases.map { ($0.device, $0) }, uniquingKeysWith: { first, _ in first })
+        let caller = LeaseHolder.session(vendor: check.vendor, sessionID: check.sessionID)
+        // A lease of another id of the caller's session is its own: a Codex
+        // window on two threads after `/new` (`oneCaller(_:_:in:)`).
+        let registry = sessionRegistry
+        let mine = Set(leases.filter { Self.ours($0.holder, caller, in: registry) }.map(\.device))
+        let others = leases.filter { !Self.ours($0.holder, caller, in: registry) }
+        let listed = deviceLeaseState.phones
+        let phones = Self.guardPhones(
+            listed: listed, leases: leases,
+            identifiers: deviceLeaseState.coreDeviceIdentifiers,
+            spellings: deviceLeaseState.coreDeviceSpellings
+        )
+        let namer = leaseHolderNamer(rows: shared.snapshot()?.agents ?? [])
+        let connected = phones.filter(\.connected)
+        let now = dependencies.clock()
+        var journal: [DeviceLeaseJournalRecord] = []
+        // A session with no take_device to call: a free phone is its to use,
+        // and no denial asks it for a tool it does not have.
+        let tools = !Self.hasNoLeaseTools(check, registry: sessionRegistry, state: deviceLeaseState)
+
+        let booted = phones.filter { $0.simulator && $0.connected }
+        for original in check.touches {
+            let touch = Self.readingBooted(original, booted: booted)
+            // The connected phones a command naming none may go to: those its
+            // tool reaches (`reaches(_:_:)`).
+            let reach = touch.device == nil ? connected.filter { Self.reaches(touch.what, $0) } : []
+            var key: String?
+            var unknown = false
+            // The phone a journal record would be written on: one the guard
+            // knows by this name, or the one connected phone a command naming
+            // none can go to. Never a name the helper does not know, nor the
+            // bridge's placeholder.
+            var known: LeasablePhone?
+            if let name = touch.device {
+                var found = await Self.key(of: name, among: phones, desk: desk)
+                // A name no phone goes by exactly may be one in the spelling
+                // the tool takes: flutter's case-blind prefix, adb's address
+                // without its port, a devicectl ECID. One phone it fits is
+                // that phone; several are denied while someone else holds
+                // one of them, the tool's choice among them being unknown.
+                if found == nil, held[name] == nil {
+                    let fits = PhoneSpelling.phones(
+                        named: name, by: PhoneSpelling.reader(of: touch.what), among: phones
+                    )
+                    if fits.count == 1 {
+                        found = fits[0].key
+                    } else if let busy = others.first(where: { lease in fits.contains { $0.key == lease.device } }) {
+                        return refuse(Self.severalPhonesReason(
+                            name: name, fits: fits.map(\.key), lease: busy, namer: namer
+                        ), touch)
+                    }
+                }
+                key = found ?? name
+                unknown = found == nil && held[name] == nil
+                if let found, found != DeviceCommandParser.unreadablePhone {
+                    known = phones.first { $0.key == found }
+                }
+            } else if reach.count == 1 {
+                known = reach[0]
+            }
+            // Written down only if the whole command goes: a denial returns
+            // below, and these are dropped with it.
+            if touch.packageOnly, let known, !mine.contains(known.key) {
+                journal.append(DeviceLeaseJournalRecord(
+                    device: known.key, platform: known.platform, at: now, what: touch.what,
+                    app: touch.app, vendor: check.vendor, sessionID: check.sessionID
+                ))
+            }
+            // The bridge's placeholder is some phone the bridge could not
+            // name, whatever a phone or a lease happens to be called: no
+            // lease of the caller's covers it. An install or uninstall is
+            // checked against every lease someone else holds, as one that
+            // names no phone is; anything else needs a phone named.
+            if key == DeviceCommandParser.unreadablePhone {
+                if touch.packageOnly {
+                    if Self.packageBlocker(
+                        touch, key: nil, held: [:], leases: others, namer: namer, tools: tools
+                    ) == nil {
+                        continue
+                    }
+                }
+                return refuse(.unreadablePhone(tools: tools), touch)
+            }
+            // A name no phone goes by in any spelling its tool takes, and no
+            // lease is kept under, may still be a held phone the helper has
+            // not listed: one listed by no one yet right after the helper
+            // started, or an iPhone by an ECID Xcode has not been asked for.
+            // Before the first listing, while someone else holds a lease,
+            // the command waits for it. An install or uninstall is checked as
+            // one on the placeholder is. Anything else goes: take_device
+            // could not lease a phone by that name, so none is demanded.
+            if unknown, let name = touch.device {
+                if listed == nil, !touch.packageOnly, !others.isEmpty {
+                    return refuse(.unlistedPhones(name: name), touch)
+                }
+                guard touch.packageOnly else { continue }
+                if Self.packageBlocker(
+                    touch, key: nil, held: [:], leases: others, namer: namer, tools: tools
+                ) == nil {
+                    continue
+                }
+                return refuse(.unknownPhone(name: name, tools: tools), touch)
+            }
+            if let key, mine.contains(key) { continue }
+            // Nor can a command naming no phone be placed before the first
+            // listing: the helper knows no phone its tool reaches, and while
+            // someone else holds a lease the one it goes to may be theirs.
+            // It waits for the listing, as an unknown name does. An install
+            // or uninstall is checked against every lease below.
+            if key == nil, listed == nil, !touch.packageOnly, !others.isEmpty {
+                return refuse(.unlistedPhones(name: nil), touch)
+            }
+            // A command naming no phone, from a session that holds one, goes
+            // to a phone its tool reaches: one of the session's own is
+            // covered, one someone else holds stays closed, as an install
+            // that would disturb its holder does. Among phones nobody holds
+            // it is judged as for a session holding none.
+            if key == nil, !mine.isEmpty {
+                let theirs = reach.compactMap { held[$0.key] }.filter { !mine.contains($0.device) }
+                if touch.packageOnly {
+                    if let reason = Self.packageBlocker(
+                        touch, key: nil, held: [:], leases: theirs, namer: namer, tools: tools
+                    ) {
+                        return refuse(reason, touch)
+                    }
+                    continue
+                }
+                if let lease = theirs.first {
+                    if reach.count == 1 {
+                        return refuse(
+                            Self.heldReason(key: lease.device, lease: lease, namer: namer, tools: tools), touch)
+                    }
+                    return refuse(Self.severalConnectedReason(lease: lease, namer: namer), touch)
+                }
+                if reach.isEmpty || reach.contains(where: { mine.contains($0.key) }) { continue }
+            }
+            // No phone named and none connected that its tool reaches: a
+            // remembered phone cannot take the command, and take_device would
+            // only ask which, with nothing to pick.
+            if key == nil, !touch.packageOnly, reach.isEmpty { continue }
+            if touch.packageOnly {
+                if let reason = Self.packageBlocker(
+                    touch, key: key, held: held, leases: leases, namer: namer, tools: tools
+                ) {
+                    return refuse(reason, touch)
+                }
+                continue
+            }
+            if let key, let lease = held[key] {
+                return refuse(Self.heldReason(key: key, lease: lease, namer: namer, tools: tools), touch)
+            }
+            // No lease to take: a phone nobody holds goes. A command naming
+            // none goes to the one its tool reaches, or asks to be named when
+            // one of several is someone else's.
+            if !tools {
+                guard key == nil,
+                      let busy = reach.first(where: { held[$0.key] != nil && !mine.contains($0.key) }),
+                      let lease = held[busy.key] else { continue }
+                if reach.count == 1 {
+                    return refuse(
+                        Self.heldReason(key: busy.key, lease: lease, namer: namer, tools: false), touch)
+                }
+                return refuse(Self.severalConnectedReason(lease: lease, namer: namer), touch)
+            }
+            // A command naming none, with one phone its tool reaches, goes
+            // to that one: the take names it.
+            return refuse(.noLease(target: key ?? (reach.count == 1 ? reach[0].key : nil)), touch)
+        }
+        record(journal)
+        return allow
+    }
+
+    /// Hands what the guard let through to the journal without waiting for
+    /// it: the bridge waits a second for the verdict, and the journal's write
+    /// is no part of it. Behind a slow store these records reach the snapshot
+    /// late (`DeviceLeaseState.chainRecording(_:)`); the verdict never waits.
+    private nonisolated func record(_ records: [DeviceLeaseJournalRecord]) {
+        guard !records.isEmpty, let journal = deviceLeaseJournal else { return }
+        deviceLeaseState.chainRecording { [weak self] in
+            do {
+                try await journal.record(records)
+            } catch {
+                await self?.logFailure(component: "device_lease_journal", operation: "record", error: error)
+            }
+        }
+    }
+
+    /// Waits until every record the guard has handed over so far is in the
+    /// journal and written to its store. Nothing in the helper waits on this;
+    /// a test does, to say what the journal holds after a check.
+    nonisolated func settleDeviceLeaseJournal() async {
+        await deviceLeaseState.lastRecording?.value
+        await deviceLeaseJournal?.drained()
+    }
+
+    // MARK: - The caller
+
+    /// Hands what a Claude Code session held and waited for to the session its
+    /// process went on as. `/clear` and `/resume` give the process another id
+    /// in place; the lease stayed under the old one, and the guard refused the
+    /// holder its own phone while the panel called the session ended. A cycle
+    /// late at most: the guard reads the book, not the tracker. See
+    /// `ClaudeRowConversations`.
+    ///
+    /// [moves] are `claudeConversationMoves(of:now:)` of the same cycle, told
+    /// to the registry with its sessions: the old ids stay live there until
+    /// this hands what they held on, and then no longer.
+    ///
+    /// A Codex window's `/new` and `/resume` go the same way, by the thread
+    /// the window showed (`threadMoves`, `CodexWindowThreads`), told to the
+    /// registry with the moves of Claude Code: no window shows the old
+    /// thread by then, yet it stays live until this hands what it held on.
+    /// Otherwise its phone would have gone to the queue `goneGrace` later,
+    /// away from the window that still works with it, and another session
+    /// could take its task in between (tool/tracker_model, rule 4).
+    func handTheLeasesToTheirNewSessions(
+        _ moves: [ClaudeRowConversations.Move],
+        threadMoves: [CodexWindowThreads.Move] = [],
+        sessions: [TrackedAgentSession], processes: [ProcessSnapshot]
+    ) async {
+        guard !moves.isEmpty || !threadMoves.isEmpty else { return }
+        defer { sessionRegistry.handedOn(Set((moves + threadMoves).map(\.from))) }
+        let all = moves.map { (AgentVendor.claude, $0) } + threadMoves.map { (AgentVendor.codex, $0) }
+        // First, before any wait: a note told to the old id meanwhile goes
+        // to the new one, whose calls read it.
+        for (vendor, move) in all { handNotices(vendor: vendor, from: move.from, to: move.to) }
+        if let desk = deviceLeaseDesk {
+            for (vendor, move) in all {
+                do {
+                    _ = try await desk.rekey(
+                        from: .session(vendor: vendor, sessionID: move.from),
+                        to: .session(vendor: vendor, sessionID: move.to))
+                } catch {
+                    logFailure(component: "device_lease", operation: "rekey", error: error)
+                }
+            }
+            // The desk told the old id of a phone granted it until the rekey
+            // (`granted`, outside the helper's turn): that note goes too.
+            for (vendor, move) in all {
+                leaseNoticeBox?.handOn(vendor: vendor, from: move.from, to: move.to)
+            }
+        }
+        for (vendor, move) in all {
+            await handTheTrackerToTheNewSession(move, vendor: vendor, sessions: sessions, processes: processes)
+        }
+    }
+
+    /// The desk's turn in the cycle, once the registry knows this cycle's
+    /// sessions: a holder the tracker no longer sees is counted gone, and its
+    /// phones go to the queue `goneGrace` later; a waiter that died since goes
+    /// from the queue, and what failed to be written is written again.
+    func settleTheDeviceLeases() async {
+        guard let desk = deviceLeaseDesk else { return }
+        if await desk.unread {
+            // The start could not read the store: read it again. Its failure
+            // was logged at the start, so a read that fails again is not.
+            do {
+                try await loadDeviceLeases(into: desk)
+                try? foundation?.logger.log(
+                    level: .info,
+                    event: "runtime.device_lease.loaded_late",
+                    fields: [
+                        "component": .string("device_lease"),
+                        "operation": .string("load"),
+                        "status": .string("loaded"),
+                    ]
+                )
+            } catch {}
+        }
+        do {
+            try await desk.tick()
+            deviceLeaseTickFailing = false
+        } catch {
+            if !deviceLeaseTickFailing {
+                logFailure(component: "device_lease", operation: "tick", error: error)
+            }
+            deviceLeaseTickFailing = true
+        }
+    }
+
+    /// The Codex windows of this cycle that went on under another thread
+    /// since the last, with `codexWindowThreads` brought up to them.
+    func codexThreadMoves(
+        of sessions: [TrackedAgentSession], shape: ProcessTreeShape
+    ) -> [CodexWindowThreads.Move] {
+        codexWindowThreads.moves(
+            windows: sessions.filter { $0.vendor == .codex }.map(\.rootIdentity), shape: shape)
+    }
+
+    /// The Claude Code rows of this cycle that went on under another id since
+    /// the last, with `claudeRowConversations` brought up to them.
+    func claudeConversationMoves(
+        of sessions: [TrackedAgentSession], now: Date
+    ) -> [ClaudeRowConversations.Move] {
+        claudeRowConversations.moves(
+            of: sessions.map {
+                ClaudeRowConversations.Row(
+                    id: $0.id, vendor: $0.vendor, conversation: $0.agentSessionID)
+            },
+            now: now)
+    }
+
+    /// What the old session held in its project's tracker, tasks and epics
+    /// alike, goes to the new one: a lead keeps its epic through `/clear`,
+    /// and a Codex window's through `/new`.
+    /// The project is the one the session's folder is in; one without a
+    /// tracker has nothing to hand over, and none is made for it.
+    private func handTheTrackerToTheNewSession(
+        _ move: ClaudeRowConversations.Move, vendor: AgentVendor,
+        sessions: [TrackedAgentSession], processes: [ProcessSnapshot]
+    ) async {
+        let (_, shape) = sessionRegistry.sessionsAndShape()
+        guard let session = Self.tracked(vendor, move.to, sessions: sessions, shape: shape),
+              let folder = processes.first(where: { $0.identity == session.rootIdentity })?.cwd,
+              let project = Self.trackerProject(of: folder) else { return }
+        if trackerState.desks[project] == nil, !TrackerScan.scan(project: project).exists { return }
+        do {
+            let desk = try sessionTrackerDesk(project: project)
+            _ = try await desk.apply(
+                .rekeyHolder(from: "\(vendor.rawValue) \(move.from)", to: "\(vendor.rawValue) \(move.to)"))
+            await noteTrackerRevision(project: project, revision: await desk.revision)
+        } catch {
+            logFailure(component: "tracker", operation: "rekey_holder", error: error)
+        }
+    }
+
+    /// An id the lease desk or a tracker handed on that names a live session
+    /// of this cycle again — the conversation `/resume`d in another process,
+    /// a thread another window shows — holds for itself: the desks no longer
+    /// send its calls on to the id it was handed on to. Run every cycle,
+    /// after the hand-overs.
+    func forgetTheHandOvers(sessions: [TrackedAgentSession]) async {
+        let (_, shape) = sessionRegistry.sessionsAndShape()
+        if let desk = deviceLeaseDesk {
+            let live = await desk.handedOnHolders.filter { holder in
+                guard case let .session(vendor, id) = holder else { return false }
+                return Self.tracked(vendor, id, sessions: sessions, shape: shape) != nil
+            }
+            if !live.isEmpty { await desk.forgetHandOvers(of: Set(live)) }
+        }
+        // A note to such an id is its own again.
+        notesHandedOn = notesHandedOn.filter { old, _ in
+            guard case let .session(vendor, id) = old else { return false }
+            return Self.tracked(vendor, id, sessions: sessions, shape: shape) == nil
+        }
+        for desk in trackerState.desks.values {
+            let live = await desk.handedOnHolders.filter { holder in
+                guard case let .session(vendor, id)? = Self.trackerHolder(holder) else { return false }
+                return Self.tracked(vendor, id, sessions: sessions, shape: shape) != nil
+            }
+            if !live.isEmpty { await desk.forgetHandOvers(of: Set(live)) }
+        }
+    }
+
+    /// The name of the program that gives a session its lease tools.
+    static let leaseToolsProgram = "saqlume-mcp"
+
+    /// The rows of Claude Code sessions with no `saqlume-mcp` among the
+    /// children of their root: Claude Code starts every MCP server of a
+    /// session as a child of its own, and one without this server — taken
+    /// out of its configuration, or run with `--strict-mcp-config` — has no
+    /// take_device to call. Codex is not judged by its tree: the servers of
+    /// threads on a shared server hang under the server, not under a window.
+    /// It is judged by its configuration instead
+    /// (`codexHasLeaseTools(_:)`).
+    nonisolated static func sessionsWithoutLeaseTools(
+        _ sessions: [TrackedAgentSession], processes: [ProcessSnapshot], tree: ProcessTreeBuilder
+    ) -> Set<String> {
+        let tools = Set(processes.filter { $0.basename == leaseToolsProgram }.map(\.identity))
+        return Set(sessions.filter { session in
+            session.vendor == .claude
+                && !tree.children(of: session.rootIdentity).contains(where: tools.contains)
+        }.map(\.id))
+    }
+
+    /// Whether Codex's sessions have the lease tools, by what Codex's
+    /// configuration says of the server: Codex starts the servers its
+    /// `config.toml` lists for every conversation, on the shared server as
+    /// in a window of its own, so none without `[mcp_servers.saqlume]` has
+    /// take_device to call. A server of that name that is not ours gives
+    /// none either. A state nobody can tell — a double that models no
+    /// files — leaves Codex judged as having them, as before the rule.
+    ///
+    /// The configuration now, not the one a session started with: a session
+    /// started before the server was installed is taken to have it, and one
+    /// given the server on its command line (`-c mcp_servers.saqlume…`)
+    /// with none in the file is taken to have none.
+    nonisolated static func codexHasLeaseTools(_ state: MCPServerState) -> Bool {
+        switch state {
+        case .installed, .unsupported: true
+        case .missing, .conflict: false
+        }
+    }
+
+    /// Codex's server state read again only when the hook configurations
+    /// moved (`configurationStamp()`): the file is read and parsed at most
+    /// once a change, not once a cycle.
+    func readCodexLeaseTools() {
+        let editor = dependencies.hookEditor
+        let stamp = editor.configurationStamp()
+        if let known = codexLeaseToolsReading, known.stamp == stamp { return }
+        guard let serverURL = foundation?.hookManager.mcpURL else { return }
+        let tools = Self.codexHasLeaseTools(editor.serverState(vendor: .codex, serverURL: serverURL))
+        codexLeaseToolsReading = (stamp, tools)
+        deviceLeaseState.set(codexWithoutLeaseTools: !tools)
+    }
+
+    /// The holder the caller takes a lease as: the session it runs in, named
+    /// the way its agent names it, so that the hook the agent fires later
+    /// names the same holder.
+    ///
+    /// A caller under Codex's shared server with a thread named is that
+    /// thread, whether or not a window shows it. Nothing else is a holder: a
+    /// program in no session cannot be told apart from the next one.
+    ///
+    /// With monitoring off the helper sees no sessions to tell apart, as
+    /// `standingWithJob` finds for the agent desk, and says so rather than
+    /// calling a session's agent nobody.
+    ///
+    /// A session the helper sees under no id yet is a session all the same:
+    /// a helper just restarted knows its id only once the session's hook or
+    /// its file names it, and its caller is told to ask again, not that it is
+    /// in none (`sessionNotNamed`).
+    func callerLeaseHolder(_ context: RequestContext) async throws -> LeaseHolder {
+        guard shared.settings().monitoringEnabled else { throw DeviceLeaseRefusal.monitoringOff }
+        guard sessionRegistry.hasCycled else { throw LiveHelperDaemonError.stageUnavailable }
+        guard let (place, _) = try await placeOfCaller(context) else {
+            throw DeviceLeaseRefusal.notInASession
+        }
+        switch place {
+        case let .session(found):
+            // A Codex caller that names its thread is that thread: the hook it
+            // fires later names the thread it runs in, while the session's id
+            // is what the tracker last read of the process, which a thread
+            // switched within the same process leaves behind.
+            if found.vendor == .codex, let thread = context.thread {
+                return .session(vendor: .codex, sessionID: thread)
+            }
+            guard let sessionID = found.agentSessionID else { throw DeviceLeaseRefusal.sessionNotNamed }
+            return .session(vendor: found.vendor, sessionID: sessionID)
+        case .threadServer:
+            guard let thread = context.thread else { throw DeviceLeaseRefusal.notInASession }
+            return .session(vendor: .codex, sessionID: thread)
+        case .nowhere:
+            throw DeviceLeaseRefusal.notInASession
+        case .unsettled:
+            throw LiveHelperDaemonError.sessionUnsettled
+        }
+    }
+
+    /// Whether a holder is still somewhere the helper can see it, as of the
+    /// last sampling cycle: a session of that vendor under that id, a Codex
+    /// thread a window or a row shows, or an id the cycle under way hands on
+    /// (`LiveStopSessionRegistry.isGoingOn`). Read without waiting for a cycle.
+    /// `rows` are the last snapshot's, for a thread the shape does not place:
+    /// one two windows show.
+    nonisolated static func isLive(
+        _ holder: LeaseHolder, in registry: LiveStopSessionRegistry, rows: [AgentSession] = []
+    ) -> Bool {
+        let (sessions, shape) = registry.sessionsAndShape()
+        return isLive(holder, sessions: sessions, shape: shape, rows: rows, goingOn: registry.isGoingOn)
+    }
+
+    /// The one answer to «is this holder still there», for the desk and the
+    /// panel alike: what the book keeps a phone or a place for is what the
+    /// card calls live (2026-11-28; the card had called a thread with a row
+    /// of its own ended while the book kept it).
+    nonisolated static func isLive(
+        _ holder: LeaseHolder, sessions: [TrackedAgentSession], shape: ProcessTreeShape,
+        rows: [AgentSession], goingOn: (String) -> Bool
+    ) -> Bool {
+        guard case let .session(vendor, sessionID) = holder else { return true }
+        if goingOn(sessionID) { return true }
+        if tracked(vendor, sessionID, sessions: sessions, shape: shape) != nil { return true }
+        guard vendor == .codex else { return false }
+        let thread = sessionID.lowercased()
+        if (shape.rootByThread[thread] ?? shape.rowByThread[thread]) != nil { return true }
+        return rows.contains { $0.vendor == .codex && $0.threadId.map { same($0, sessionID) } == true }
+    }
+
+    /// Every holder `isLive` calls live but for an id a cycle under way hands
+    /// on, written as a tracker writes its holder and in lower case, sorted:
+    /// a session by the id its agent gave it, and for Codex a thread a window
+    /// or a row of its own shows, or a row of `rows` names. The snapshot
+    /// names them (`Snapshot.liveSessions`) for the window to judge a holder
+    /// by.
+    nonisolated static func liveHolders(
+        sessions: [TrackedAgentSession], shape: ProcessTreeShape, rows: [AgentSession]
+    ) -> [String] {
+        func holder(_ vendor: AgentVendor, _ id: String) -> String { "\(vendor.rawValue) \(id.lowercased())" }
+        var live = Set<String>()
+        for session in sessions {
+            if let id = session.agentSessionID { live.insert(holder(session.vendor, id)) }
+        }
+        for thread in Array(shape.rootByThread.keys) + Array(shape.rowByThread.keys) {
+            live.insert(holder(.codex, thread))
+        }
+        for row in rows where row.vendor == .codex {
+            if let thread = row.threadId { live.insert(holder(.codex, thread)) }
+        }
+        return live.sorted()
+    }
+
+    /// The tracked session a holder names: by the id its agent gave it, or for
+    /// Codex by the thread a window or a row shows.
+    nonisolated static func tracked(
+        _ vendor: AgentVendor, _ sessionID: String,
+        sessions: [TrackedAgentSession], shape: ProcessTreeShape
+    ) -> TrackedAgentSession? {
+        let named = sessions
+            .filter { $0.vendor == vendor && $0.agentSessionID.map { same($0, sessionID) } == true }
+            .min { $0.id < $1.id }
+        if let named { return named }
+        guard vendor == .codex else { return nil }
+        let thread = sessionID.lowercased()
+        guard let root = shape.rootByThread[thread] ?? shape.rowByThread[thread] else { return nil }
+        return sessions.filter { $0.rootIdentity == root }.min { $0.id < $1.id }
+    }
+
+    /// Whether two holders are one session now, for the lease desk and its
+    /// guard: the id the cycle under way hands one on to is the other, or
+    /// both are threads of one Codex window. A window stands on its old
+    /// thread beside the new one after `/new` for a cycle or more, and what
+    /// either holds is the window's own: the phone of one is not another's
+    /// for the other to queue behind or be kept off (tool/lease_model,
+    /// `OneCaller`; the tracker's rule is the same, `heldElsewhere`).
+    nonisolated static func oneCaller(
+        _ one: LeaseHolder, _ other: LeaseHolder, in registry: LiveStopSessionRegistry
+    ) -> Bool {
+        goesOn(one, to: other, in: registry) || goesOn(other, to: one, in: registry)
+            || onOneWindow(one, other, in: registry)
+    }
+
+    /// Whether what `holder` holds is `caller`'s: the same id, or another id
+    /// of the same session (`oneCaller(_:_:in:)`).
+    nonisolated static func ours(
+        _ holder: LeaseHolder, _ caller: LeaseHolder, in registry: LiveStopSessionRegistry
+    ) -> Bool {
+        same(holder, caller) || oneCaller(holder, caller, in: registry)
+    }
+
+    /// Session ids compared without case: Codex writes its threads in lower
+    /// case and the router lowers a thread it is told, but nothing promises
+    /// that a hook does.
+    nonisolated static func same(_ one: String, _ other: String) -> Bool {
+        one.caseInsensitiveCompare(other) == .orderedSame
+    }
+
+    nonisolated static func same(_ one: LeaseHolder, _ other: LeaseHolder) -> Bool {
+        switch (one, other) {
+        case (.owner, .owner):
+            true
+        case let (.session(vendor, id), .session(otherVendor, otherID)):
+            vendor == otherVendor && same(id, otherID)
+        default:
+            false
+        }
+    }
+
+    // MARK: - Phones
+
+    /// Every phone the helper knows, attached or remembered, each under the
+    /// key its lease is kept by.
+    ///
+    /// Android from what `describe_adb` answers: the server's list, what the
+    /// phones said of themselves, and the addresses a press remembered. The
+    /// key is the serial printed on the phone where it is known — the cable's
+    /// name for it, or what a phone on the network answered — so a cable and
+    /// an address are one phone. iOS from what `usbmuxd` lists and what the
+    /// helper remembers of phones it has seen, without asking Xcode: a lease
+    /// must not start `devicectl`, and the UDID is all a lease needs. What
+    /// Xcode last said, when the devices block asked it, still counts for
+    /// whether an iPhone is within reach, and gives the phone its CoreDevice
+    /// identifier as one more name.
+    ///
+    /// The answer is kept for the guard, which lists nothing itself.
+    func leasablePhones() async throws -> [LeasablePhone] {
+        let listing = deviceLeaseState.beginPhoneListing()
+        let android = Self.androidPhones(await adbFacts())
+        let actions = dependencies.iosActions
+        let attached = await Self.awayFromActor { (try? actions.devices()) ?? [] }
+        let remembered = (try? await requireStore().persistence.rememberedIosDevices()) ?? []
+        var titles: [String: String] = [:]
+        for row in remembered { titles[row.udid] = row.details.name }
+        for (udid, memory) in iosDetails { titles[udid] = memory.details?.name ?? titles[udid] }
+        let present = Set(attached.map(\.udid))
+        let udids = present.union(titles.keys).union(remembered.map(\.udid))
+        let iPhones = udids.sorted().map { udid in
+            LeasablePhone(
+                key: udid,
+                platform: .ios,
+                names: [udid],
+                title: titles[udid],
+                connected: present.contains(udid) || xcodeSaid[udid]?.reach != nil
+            )
+        }
+        let leased = Set(await deviceLeaseDesk?.snapshot().leases.map(\.device) ?? [])
+        // Beside the iPhones, so that a name an iPhone and a simulator share
+        // names neither.
+        let ios = Self.namedByTitle(iPhones + Self.simulatorPhones(await simulators(), leased: leased))
+        let phones = Self.naming(
+            android + ios, identifiers: deviceLeaseState.coreDeviceIdentifiers,
+            spellings: deviceLeaseState.coreDeviceSpellings
+        )
+        deviceLeaseState.set(phones: phones, at: dependencies.clock(), listing: listing)
+        return phones
+    }
+
+    /// How old the last listing may grow while no lease or queue stands
+    /// before the cycle lists the phones again.
+    static let idlePhoneRelisting: TimeInterval = 60
+
+    /// The phones listed again beside the cycle, so that the guard finds a
+    /// phone by a name it learned since the last take: a cable plugged in,
+    /// an address connected.
+    ///
+    /// Every cycle while a lease or a queue stands. While none does, once
+    /// the last listing is `idlePhoneRelisting` old, or there has been none:
+    /// the lease journal writes down an install onto a free phone only when
+    /// the guard knows the phone, and a helper nobody has asked about phones
+    /// since it started would know none (2026-11-05).
+    ///
+    /// Never awaited by the cycle, and one at a time: adb may take longer
+    /// than a cycle, and a listing that waits for the one before it is a
+    /// listing nobody needs.
+    func relistLeasablePhones(for book: DeviceLeaseDesk.Book?) {
+        guard let book else { return }
+        if book.leases.isEmpty && book.queues.isEmpty {
+            if let listed = deviceLeaseState.listedAt,
+               dependencies.clock().timeIntervalSince(listed) < Self.idlePhoneRelisting { return }
+        }
+        guard deviceLeaseState.beginListing() else { return }
+        let state = deviceLeaseState
+        let iPhones = book.leases.filter { $0.platform == .ios }.map(\.device)
+        state.noteListing(Task { [weak self] in
+            defer { state.endListing() }
+            await self?.askXcode(ofHeld: iPhones)
+            _ = try? await self?.leasablePhones()
+        })
+    }
+
+    /// CoreDevice's names of each held iPhone, asked of Xcode when it has
+    /// not said one's identifier since the helper started. Until then the
+    /// guard knows such an iPhone by its UDID and its own name alone, and a
+    /// command naming it by its identifier, ECID or DNS name went by. The
+    /// panel's block asks Xcode every three seconds while it is open; this
+    /// asks at most once a minute, only while a held iPhone lacks its
+    /// identifier, and before the listing, so that the first listing after
+    /// a start already carries what Xcode said.
+    ///
+    /// A simulator is skipped: CoreDevice does not list one. An iPhone
+    /// CoreDevice does not know is asked of once a minute while it is held.
+    func askXcode(ofHeld held: [String]) async {
+        let simulators = Set((deviceLeaseState.phones ?? []).filter(\.simulator).map(\.key))
+        let known = deviceLeaseState.coreDeviceIdentifiers
+        guard held.contains(where: { !simulators.contains($0) && known[$0] == nil }),
+              deviceLeaseState.beginXcodeAsk(at: dependencies.clock(), every: Self.idlePhoneRelisting)
+        else { return }
+        let coreDevice = dependencies.coreDevice
+        guard case let .success(said) = await Self.awayFromActor({ Result { try coreDevice.coreDeviceListing() } })
+        else { return }
+        deviceLeaseState.noteCoreDeviceIdentifiers(said.identifiers)
+        deviceLeaseState.noteCoreDeviceSpellings(said.spellings)
+    }
+
+    /// What the guard matches names against: the phones last listed, or none
+    /// yet, and every leased phone among them — a lease outlives the phone's
+    /// place on any list — each with the CoreDevice identifier it is known by.
+    nonisolated static func guardPhones(
+        listed: [LeasablePhone]?, leases: [DeviceLease], identifiers: [String: String],
+        spellings: [String: Set<String>] = [:]
+    ) -> [LeasablePhone] {
+        let listed = listed ?? []
+        let known = Set(listed.map(\.key))
+        let unlisted = leases.filter { !known.contains($0.device) }.map {
+            LeasablePhone(key: $0.device, platform: $0.platform, names: [$0.device], title: nil, connected: false)
+        }
+        return naming(listed + unlisted, identifiers: identifiers, spellings: spellings)
+    }
+
+    /// Each iPhone with its own name (`Ivan's iPhone`) among its names, as
+    /// `flutter run -d` and `devicectl --device` take it. Only a name one
+    /// iPhone alone goes by: two phones called `iPhone` would otherwise let
+    /// a command to one be judged against the lease of the other, so such a
+    /// name names neither and the agent is sent to the UDID. Nor the bridge's
+    /// `DeviceCommandParser.unreadablePhone`, which must name no phone.
+    ///
+    /// The names are as of the last listing: an iPhone renamed since is
+    /// found by its old name, and a second iPhone given that name is judged
+    /// as the first until the phones are listed again.
+    nonisolated static func namedByTitle(_ phones: [LeasablePhone]) -> [LeasablePhone] {
+        var count: [String: Int] = [:]
+        for title in phones.compactMap(\.title) { count[title, default: 0] += 1 }
+        return phones.map { phone in
+            guard let title = phone.title, count[title] == 1, LeasablePhone.isPhoneName(title),
+                  title != DeviceCommandParser.unreadablePhone,
+                  !phone.names.contains(title) else { return phone }
+            return phone.adding(name: title)
+        }
+    }
+
+    /// Each iPhone with its CoreDevice identifier among its names, where
+    /// Xcode has said one, and the rest Xcode said of it among its
+    /// spellings. An agent copies whichever `devicectl` printed.
+    nonisolated static func naming(
+        _ phones: [LeasablePhone], identifiers: [String: String], spellings: [String: Set<String>] = [:]
+    ) -> [LeasablePhone] {
+        phones.map { phone in
+            guard phone.platform == .ios else { return phone }
+            var named = phone
+            if let identifier = identifiers[phone.key], !phone.names.contains(identifier) {
+                named = named.adding(name: identifier)
+            }
+            if let spelled = spellings[phone.key] { named = named.adding(spellings: spelled) }
+            return named
+        }
+    }
+
+    /// The iOS simulators the lease knows: every booted one, by the owner's
+    /// choice of 2026-11-05 («запущенные и арендованные»), and a stopped one
+    /// while a lease is kept under it, so that its answers still give its
+    /// name. Each is kept under its UDID: names repeat from one iOS to the
+    /// next, and `namedByTitle` adds a name only one device goes by.
+    nonisolated static func simulatorPhones(
+        _ simulators: [IosSimulatorFact], leased: Set<String>
+    ) -> [LeasablePhone] {
+        simulators
+            .filter { $0.booted || leased.contains($0.udid) }
+            .sorted { $0.udid < $1.udid }
+            .map {
+                LeasablePhone(
+                    key: $0.udid, platform: .ios, names: [$0.udid], title: $0.name,
+                    connected: $0.booted, simulator: true
+                )
+            }
+    }
+
+    /// One phone per key, every name it goes by gathered under it.
+    ///
+    /// An emulator is kept under its AVD (`Pixel_4`), which stays the same
+    /// from one run to the next, and goes by its port too. One that has not
+    /// named its AVD is no phone yet: the port alone would let a lease
+    /// outlive the emulator and fall to the next one started on that port.
+    static func androidPhones(_ facts: AdbFacts) -> [LeasablePhone] {
+        var order: [String] = []
+        var names: [String: Set<String>] = [:]
+        var titles: [String: String] = [:]
+        var connected: [String: Bool] = [:]
+        var spellings: [String: Set<String>] = [:]
+        func add(key: String, names more: [String?], title: String?, live: Bool, spelled: Set<String>) {
+            if names[key] == nil { order.append(key) }
+            names[key, default: []].formUnion(more.compactMap { $0 }.filter { !$0.isEmpty })
+            if titles[key] == nil, let title { titles[key] = title }
+            connected[key] = (connected[key] ?? false) || live
+            spellings[key, default: []].formUnion(spelled)
+        }
+        for device in facts.devices {
+            let emulator = device.link == AdbDeviceLink.other.rawValue
+                && LeasablePhone.isEmulatorSerial(device.serial)
+            if emulator && device.avdName == nil { continue }
+            add(
+                key: device.avdName ?? device.phoneSerial ?? device.serial,
+                names: [device.serial, device.address, device.phoneSerial, device.avdName],
+                title: device.avdName ?? device.phoneName ?? device.model,
+                live: device.state == AdbDeviceState.device.wireName,
+                spelled: PhoneSpelling.android(
+                    model: device.model, devpath: device.devpath, product: device.product,
+                    codename: device.codename
+                )
+            )
+        }
+        for row in facts.remembered {
+            add(
+                key: row.serial, names: [row.serial, row.address], title: row.phoneName ?? row.model,
+                live: false, spelled: PhoneSpelling.android(model: row.model)
+            )
+        }
+        return order.sorted().map {
+            LeasablePhone(
+                key: $0, platform: .android, names: names[$0] ?? [$0],
+                title: titles[$0], connected: connected[$0] ?? false, spellings: spellings[$0] ?? []
+            )
+        }
+    }
+
+    /// The phone a take means. A name the helper cannot place is still a
+    /// phone when a lease is kept under it: the phone has left every list, and
+    /// its holder may extend or its waiters queue all the same.
+    private func phone(
+        named name: String?, at desk: DeviceLeaseDesk, for holder: LeaseHolder
+    ) async throws -> LeasablePhone {
+        let phones = try await leasablePhones()
+        do {
+            if let found = try await desk.resolve(name, among: phones, holder: holder) { return found }
+        } catch let DeviceChoiceError.whichDevice(candidates) {
+            throw DeviceLeaseRefusal.whichDevice(candidates)
+        }
+        if let name, let lease = await desk.snapshot().leases.first(where: { $0.device == name }) {
+            return LeasablePhone(
+                key: lease.device, platform: lease.platform, names: [lease.device],
+                title: nil, connected: false
+            )
+        }
+        throw DeviceLeaseRefusal.noSuchDevice
+    }
+
+    /// The key a name means for a drop: a phone the helper knows, or a lease
+    /// kept under the name itself; nil for neither.
+    private func leaseKey(named name: String, at desk: DeviceLeaseDesk) async throws -> String? {
+        let phones = try await leasablePhones()
+        if let found = try? await desk.resolve(name, among: phones, holder: nil) { return found.key }
+        let leases = await desk.snapshot().leases
+        return leases.contains { $0.device == name } ? name : nil
+    }
+
+    /// The guard's key for a name: the phone's key, or a lease kept under the
+    /// name (every leased phone is among `phones`); nil for a name no phone
+    /// the guard knows goes by, which the guard then keys as written. The
+    /// bridge's `DeviceCommandParser.unreadablePhone` stays itself and names
+    /// no phone.
+    private static func key(
+        of name: String, among phones: [LeasablePhone], desk: DeviceLeaseDesk
+    ) async -> String? {
+        if name == DeviceCommandParser.unreadablePhone { return name }
+        return (try? await desk.resolve(name, among: phones, holder: nil))??.key
+    }
+
+    private nonisolated func requireDeviceLeaseDesk() throws -> DeviceLeaseDesk {
+        guard let deviceLeaseDesk else { throw LiveHelperDaemonError.stageUnavailable }
+        return deviceLeaseDesk
+    }
+
+    /// A desk call, and whether its decision reached the store. One whose
+    /// phone's row was not written stands all the same, until the helper
+    /// restarts, so the caller is answered what was decided, marked
+    /// `saved: false` ([marked]), rather than refused: a refusal left it not
+    /// knowing whether it held the phone, waited for it or found it held, and
+    /// left a session the owner took the phone from untold (the lease store
+    /// model's `NoBlindAnswer`).
+    private func saved<Value: Sendable>(
+        _ body: () async throws -> Value
+    ) async throws -> (value: Value, saved: Bool) {
+        do {
+            return (try await body(), true)
+        } catch let unsaved as DeviceLeaseUnsaved<Value> {
+            logFailure(component: "device_lease", operation: "save", error: unsaved.cause)
+            return (unsaved.outcome, false)
+        }
+    }
+
+    /// `answer`, with `saved: false` when its decision was not written.
+    private static func marked(_ answer: HelperRouteResponse, saved: Bool) -> HelperRouteResponse {
+        guard !saved else { return answer }
+        return HelperRouteResponse(
+            type: answer.type, payload: answer.payload.merging(["saved": .bool(false)]) { $1 })
+    }
+
+    // MARK: - The snapshot
+
+    /// The leases in force as the snapshot carries them, holders named from
+    /// `rows`, and each phone by the name a listing last gave it.
+    ///
+    /// The name rides with the lease because the panel lists the phones by a
+    /// question of its own, and that answer can be missing while the snapshot
+    /// is not: on 2026-11-18 a stalled helper left the window with the lease
+    /// of the simulator «HisBible bench» and no list to find its name in, and
+    /// the row said only its UDID.
+    func deviceLeaseEntries(
+        _ book: DeviceLeaseDesk.Book?,
+        rows: [AgentSession]
+    ) -> [DeviceLeaseEntry] {
+        guard let book else { return [] }
+        let namer = leaseHolderNamer(rows: rows)
+        let titles = deviceLeaseState.titles
+        return book.leases.map { lease in
+            DeviceLeaseEntry(
+                device: lease.device,
+                title: titles[lease.device],
+                platform: lease.platform,
+                holder: namer.view(lease.holder),
+                until: lease.until,
+                apps: lease.apps,
+                waiting: (book.queues[lease.device] ?? []).map {
+                    LeaseWaiterEntry(holder: namer.view($0.holder), until: $0.until)
+                },
+                handover: book.handovers[lease.device].map {
+                    LeaseHandoverEntry(to: $0.to, until: $0.until)
+                }
+            )
+        }
+    }
+
+    /// The lease journal as the snapshot carries it, newest first, each
+    /// session named from `rows` as a lease holder is.
+    func deviceLeaseJournalEntries(
+        _ records: [DeviceLeaseJournalRecord]?, rows: [AgentSession]
+    ) -> [DeviceLeaseJournalEntry] {
+        guard let records, !records.isEmpty else { return [] }
+        let namer = leaseHolderNamer(rows: rows)
+        return records.map { record in
+            DeviceLeaseJournalEntry(
+                device: record.device,
+                platform: record.platform,
+                at: record.at,
+                what: record.what,
+                app: record.app,
+                holder: namer.view(record.holder)
+            )
+        }
+    }
+
+    /// The desk's book and the journal's records for a snapshot, read in turn.
+    ///
+    /// The two are two actor hops, and three tasks publish them: the cycle
+    /// and the two watches. Two that overlap can publish in the wrong order:
+    /// the journal watch reads the old book and waits on the journal, the
+    /// lease watch publishes the new book, and the journal watch then puts the
+    /// old one back up until the next change. So one task reads at a time, and
+    /// keeps the turn until what it read is published: the caller hands it on
+    /// with `releaseLeaseTurn()`, to the waiters in the order they asked. The
+    /// turn orders what the helper keeps as the newest snapshot; the order in
+    /// which the router gets them is kept by the number `publish(_:)` gives
+    /// each, the same for every publisher.
+    func takeLeaseTurn() async -> (
+        book: DeviceLeaseDesk.Book?,
+        journal: [DeviceLeaseJournalRecord]?
+    ) {
+        if leaseTurnTaken {
+            await withCheckedContinuation { leaseTurnWaiters.append($0) }
+        } else {
+            leaseTurnTaken = true
+        }
+        let book = await deviceLeaseDesk?.snapshot()
+        let journal = await deviceLeaseJournal?.snapshot()
+        return (book, journal)
+    }
+
+    /// Ends a turn `takeLeaseTurn()` gave, handing it to the next waiter.
+    func releaseLeaseTurn() {
+        if leaseTurnWaiters.isEmpty {
+            leaseTurnTaken = false
+        } else {
+            leaseTurnWaiters.removeFirst().resume()
+        }
+    }
+
+    /// The same cycle again with the leases as the desk has them now: a take,
+    /// a drop, or a hand-over the desk's timer made with no route to answer;
+    /// or with a record the journal has gained. The desk and the journal are
+    /// read in turn (`takeLeaseTurn()`), and the turn is kept until the
+    /// snapshot is published; nothing awaits between reading the last
+    /// snapshot and publishing the new one.
+    func republishDeviceLeases() async {
+        let (book, journal) = await takeLeaseTurn()
+        defer { releaseLeaseTurn() }
+        guard let current = shared.snapshot() else { return }
+        let snapshot = Snapshot(
+            capturedAt: current.capturedAt,
+            host: current.host,
+            agents: current.agents,
+            incidents: current.incidents,
+            settings: shared.settings(),
+            telegram: shared.telegramChannel(),
+            sleep: shared.sleepState(),
+            topConsumers: current.topConsumers,
+            systemProcessesVisible: current.systemProcessesVisible,
+            pinned: current.pinned,
+            ownerTerminal: sessions?.ownerTerminal,
+            hookConfigurationStamp: current.hookConfigurationStamp,
+            unloadedSessions: current.unloadedSessions,
+            viewers: current.viewers,
+            deviceLeases: deviceLeaseEntries(book, rows: current.agents),
+            deviceLeaseJournal: deviceLeaseJournalEntries(journal, rows: current.agents),
+            trackers: trackerEntries,
+            trackerWorkflowMark: trackerState.workflowMark,
+            rateLimits: rateLimitBook.entries
+        )
+        await publish(snapshot)
+    }
+
+    nonisolated func leaseHolderNamer(rows: [AgentSession]) -> LeaseHolderNamer {
+        let (sessions, shape) = sessionRegistry.sessionsAndShape()
+        return LeaseHolderNamer(
+            sessions: sessions, shape: shape, rows: rows, goingOn: sessionRegistry.isGoingOn)
+    }
+
+    // MARK: - Notices
+
+    /// The box the hook bridge's guard reads, beside the socket; nil before
+    /// the helper has its folders.
+    var leaseNoticeBox: LeaseNoticeBox? {
+        foundation.map { LeaseNoticeBox(socketURL: $0.paths.socketURL) }
+    }
+
+    /// The box of the reminders of a session's line «Сейчас», beside the
+    /// lease's; nil before the helper has its folders.
+    var summaryNoticeBox: LeaseNoticeBox? {
+        foundation.map { LeaseNoticeBox(socketURL: $0.paths.socketURL, folder: LeaseNoticeBox.summaryFolder) }
+    }
+
+    /// The box of what the owner did in the tracker, for the session it
+    /// concerns (`trackerNote`); nil before the helper has its folders.
+    var trackerNoticeBox: LeaseNoticeBox? {
+        foundation.map { LeaseNoticeBox(socketURL: $0.paths.socketURL, folder: LeaseNoticeBox.trackerFolder) }
+    }
+
+    /// The box of the writing systems of the owner's last messages
+    /// (`SummaryStopGuard`).
+    var ownerScriptBox: LeaseNoticeBox? {
+        foundation.map { LeaseNoticeBox(socketURL: $0.paths.socketURL, folder: LeaseNoticeBox.ownerScriptFolder) }
+    }
+
+    /// The box of the summaries due at the end of a turn (`SummaryStopGuard`).
+    var summaryDueBox: LeaseNoticeBox? {
+        foundation.map { LeaseNoticeBox(socketURL: $0.paths.socketURL, folder: LeaseNoticeBox.summaryDueFolder) }
+    }
+
+    /// What a session is told of its line «Сейчас» standing still
+    /// (`SessionSummaryBook.staleStep`): in its own words, as the reminder
+    /// of the owner's message is, in the language of the window.
+    static func staleStepNotice(
+        _ stale: StaleStep, at moment: Date, in language: AppLanguage.Resolved = .en
+    ) -> String {
+        AgentNotices.staleStep(stale, at: moment, in: language)
+    }
+
+    /// The id [holder] goes by now: the one a cycle handed it on to
+    /// (`/clear`), or its own. A note to it goes there, where its calls read.
+    func goesBy(_ holder: LeaseHolder) -> LeaseHolder {
+        notesHandedOn[holder] ?? holder
+    }
+
+    /// Session [old] went on as [new]: the notes of the lease and the
+    /// tracker waiting for it go to the new id, and so does every note told
+    /// to it from now on, an event the window did not print among them
+    /// (tool/event_model, world clear).
+    func handNotices(vendor: AgentVendor, from old: String, to new: String) {
+        let from = LeaseHolder.session(vendor: vendor, sessionID: old)
+        let to = LeaseHolder.session(vendor: vendor, sessionID: new)
+        for (earlier, later) in notesHandedOn where later == from {
+            notesHandedOn[earlier] = to
+        }
+        notesHandedOn[from] = to
+        leaseNoticeBox?.handOn(vendor: vendor, from: old, to: new)
+        trackerNoticeBox?.handOn(vendor: vendor, from: old, to: new)
+    }
+
+    /// Leaves `text` for a session's next tool call. The owner reads the
+    /// panel, not notices. A notice that cannot be written is not sent: the
+    /// lease's own end still holds, and the guard's refusal says the rest.
+    /// Whether the note reached the box: a box that cannot be written
+    /// leaves the holder none (codex review of task 181, round 4).
+    @discardableResult
+    nonisolated static func tell(_ holder: LeaseHolder, _ text: String, in box: LeaseNoticeBox?) -> Bool {
+        guard case let .session(vendor, sessionID) = holder, let box else { return false }
+        return (try? box.post(text, vendor: vendor, sessionID: sessionID)) != nil
+    }
+
+    /// Whose box a notice of an answer went to: `notice_vendor` and
+    /// `notice_session_id`, as `take_lease_notice` asks for them.
+    static func noticeHolder(_ holder: LeaseHolder) -> [String: JSONValue] {
+        guard case let .session(vendor, sessionID) = holder else { return [:] }
+        return ["notice_vendor": .string(vendor.rawValue), "notice_session_id": .string(sessionID)]
+    }
+
+    static func handoverNotice(
+        _ lease: DeviceLease, _ handover: LeaseHandover, in language: AppLanguage.Resolved = .en
+    ) -> String {
+        AgentNotices.handover(
+            device: lease.device, toOwner: handover.to == .owner, until: leaseClock(handover.until), in: language
+        )
+    }
+
+    static func seizeNotice(_ lease: DeviceLease, in language: AppLanguage.Resolved = .en) -> String {
+        AgentNotices.seize(device: lease.device, at: leaseClock(lease.takenAt), in: language)
+    }
+
+    static func grantNotice(_ lease: DeviceLease, in language: AppLanguage.Resolved = .en) -> String {
+        AgentNotices.grant(device: lease.device, until: leaseClock(lease.until), in: language)
+    }
+
+    // MARK: - Answers
+
+    private func takeAnswer(
+        _ type: String, _ outcome: TakeOutcome, device: String, caller: LeaseHolder, desk: DeviceLeaseDesk
+    ) async -> HelperRouteResponse {
+        let namer = leaseHolderNamer(rows: shared.snapshot()?.agents ?? [])
+        var payload: [String: JSONValue] = ["device": .string(device)]
+        let handover = await desk.snapshot().handovers[device]
+        func describe(_ lease: DeviceLease) {
+            payload["until"] = .string(Self.leaseMoment(lease.until))
+            payload["until_local"] = .string(Self.leaseClock(lease.until))
+            payload["apps"] = .array(lease.apps.map(JSONValue.string))
+            if !Self.same(lease.holder, caller) { payload["holder"] = Self.wire(namer.view(lease.holder)) }
+            payload.merge(Self.handoverField(handover)) { $1 }
+        }
+        func queue(_ waiting: [LeaseWaiter]) {
+            payload["waiting"] = .array(waiting.map { Self.waiterEntry($0, namer: namer) })
+        }
+        switch outcome {
+        case let .taken(lease):
+            payload["result"] = .string("taken")
+            describe(lease)
+            queue(await desk.snapshot().queues[device] ?? [])
+        case let .extended(lease):
+            payload["result"] = .string("extended")
+            describe(lease)
+            queue(await desk.snapshot().queues[device] ?? [])
+        case let .kept(lease, waiting):
+            payload["result"] = .string("kept")
+            describe(lease)
+            queue(waiting)
+        case let .held(lease, waiting):
+            payload["result"] = .string("held")
+            if let lease { describe(lease) }
+            queue(waiting)
+        case let .queued(place, waiting):
+            payload["result"] = .string("queued")
+            payload["place"] = .number(Double(place))
+            if let lease = await desk.snapshot().leases.first(where: { $0.device == device }) {
+                describe(lease)
+            }
+            queue(waiting)
+        }
+        return HelperRouteResponse(type: type, payload: payload)
+    }
+
+    /// The hand-over of a lease as an agent reads it: `handover` with whom
+    /// the phone goes to and when, or nothing while none is under way.
+    private static func handoverField(_ handover: LeaseHandover?) -> [String: JSONValue] {
+        guard let handover else { return [:] }
+        return ["handover": .object([
+            "to": .string(handover.to.rawValue),
+            "until": .string(leaseMoment(handover.until)),
+            "until_local": .string(leaseClock(handover.until)),
+        ])]
+    }
+
+    private static func dropAnswer(_ type: String, dropped: DeviceLease?) -> HelperRouteResponse {
+        var payload: [String: JSONValue] = ["result": .string("dropped")]
+        if let dropped { payload["device"] = .string(dropped.device) }
+        return HelperRouteResponse(type: type, payload: payload)
+    }
+
+    private static func waiterEntry(_ waiter: LeaseWaiter, namer: LeaseHolderNamer) -> JSONValue {
+        .object([
+            "holder": wire(namer.view(waiter.holder)),
+            "until": .string(leaseMoment(waiter.until)),
+            "until_local": .string(leaseClock(waiter.until)),
+        ])
+    }
+
+    private static func wire(_ view: LeaseHolderView) -> JSONValue {
+        (try? ProtocolCodec.encodeDomain(view)).map(JSONValue.object) ?? .object(["kind": .string(view.kind)])
+    }
+
+    private static func deny(_ reason: String) -> HelperRouteResponse {
+        HelperRouteResponse(type: "device_command_verdict", payload: [
+            "verdict": .string("deny"), "reason": .string(reason),
+        ])
+    }
+
+    /// Why an install or uninstall would disturb whoever holds the phone, or
+    /// nil when it cannot: a holder who declared the applications it works
+    /// with is disturbed only by the same one. A touch that names no phone is
+    /// checked against every lease, as the skill's guard did; one on the
+    /// bridge's placeholder, or on a name the helper does not know, is asked
+    /// with `key` nil and the leases of others.
+    ///
+    /// `tools` false: the caller has no take_device, and is sent to the owner.
+    private static func packageBlocker(
+        _ touch: DeviceCommandTouch, key: String?, held: [String: DeviceLease],
+        leases: [DeviceLease], namer: LeaseHolderNamer, tools: Bool
+    ) -> AgentNotices.Refusal? {
+        let concerned = key.map { held[$0].map { [$0] } ?? [] } ?? leases
+        for lease in concerned {
+            let who = who(lease.holder, namer: namer)
+            let until = leaseClock(lease.until)
+            if lease.apps.isEmpty {
+                return .heldWithNoApps(device: lease.device, holder: who, until: until, tools: tools)
+            }
+            guard let app = touch.app else {
+                return .heldWithAppUnread(device: lease.device, holder: who, apps: lease.apps, until: until)
+            }
+            if lease.apps.contains(app) {
+                return .heldWithSameApp(device: lease.device, holder: who, until: until, app: app, tools: tools)
+            }
+        }
+        return nil
+    }
+
+    /// A `simctl` touch on `booted` as the simulator it means: the one booted
+    /// simulator, the placeholder when several are booted (`simctl` picks
+    /// any of them), and `booted` as written — a name no phone goes by —
+    /// when none is.
+    nonisolated static func readingBooted(
+        _ touch: DeviceCommandTouch, booted: [LeasablePhone]
+    ) -> DeviceCommandTouch {
+        guard touch.device == "booted", touch.what.hasPrefix("simctl "), !booted.isEmpty else { return touch }
+        let device = booted.count == 1 ? booted[0].key : DeviceCommandParser.unreadablePhone
+        return DeviceCommandTouch(what: touch.what, device: device, packageOnly: touch.packageOnly, app: touch.app)
+    }
+
+    /// Why a name that fits several phones, one of them someone else's, is
+    /// denied: which of them the tool goes to is the tool's choice.
+    private static func severalPhonesReason(
+        name: String, fits: [String], lease: DeviceLease, namer: LeaseHolderNamer
+    ) -> AgentNotices.Refusal {
+        .severalPhones(
+            name: name, fits: fits, device: lease.device,
+            holder: who(lease.holder, namer: namer), until: leaseClock(lease.until)
+        )
+    }
+
+    /// Why a phone someone else holds is closed to the caller.
+    private static func heldReason(
+        key: String, lease: DeviceLease, namer: LeaseHolderNamer, tools: Bool
+    ) -> AgentNotices.Refusal {
+        .held(device: key, holder: who(lease.holder, namer: namer), until: leaseClock(lease.until), tools: tools)
+    }
+
+    /// Why a command naming no phone is denied while several phones its tool
+    /// reaches are connected and `lease` holds one of them for someone else.
+    private static func severalConnectedReason(lease: DeviceLease, namer: LeaseHolderNamer) -> AgentNotices.Refusal {
+        .severalConnected(
+            device: lease.device, holder: who(lease.holder, namer: namer), until: leaseClock(lease.until)
+        )
+    }
+
+    /// Whether `phone` is one a command of `what`'s tool naming no phone can
+    /// go to: adb and Gradle reach Android phones and emulators, devicectl
+    /// iPhones, simctl simulators, flutter and the rest any phone.
+    nonisolated static func reaches(_ what: String, _ phone: LeasablePhone) -> Bool {
+        if what.hasPrefix("adb ") || what.hasPrefix("gradlew ") { return phone.platform == .android }
+        if what.hasPrefix("devicectl ") { return phone.platform == .ios && !phone.simulator }
+        if what.hasPrefix("simctl ") { return phone.simulator }
+        return true
+    }
+
+    /// Whether the session the hook names is a Claude Code session the last
+    /// cycle saw run no `saqlume-mcp`, or a Codex session while Codex's
+    /// configuration lists no `saqlume` server of ours.
+    nonisolated private static func hasNoLeaseTools(
+        _ check: DeviceCommandCheck, registry: LiveStopSessionRegistry, state: DeviceLeaseState
+    ) -> Bool {
+        if check.vendor == .codex { return state.codexWithoutLeaseTools }
+        guard check.vendor == .claude else { return false }
+        let toolless = state.sessionsWithoutLeaseTools
+        guard !toolless.isEmpty else { return false }
+        let (sessions, shape) = registry.sessionsAndShape()
+        guard let session = tracked(check.vendor, check.sessionID, sessions: sessions, shape: shape) else {
+            return false
+        }
+        return toolless.contains(session.id)
+    }
+
+    /// A holder as a refusal names it to another agent.
+    private static func who(_ holder: LeaseHolder, namer: LeaseHolderNamer) -> AgentNotices.Holder {
+        let view = namer.view(holder)
+        if view.kind == "owner" { return .owner }
+        if let name = view.name { return .session(name) }
+        return .unnamed(vendor: view.vendor?.rawValue)
+    }
+
+    // MARK: - Durations and moments
+
+    /// A duration as the lease takes it: a whole number of seconds, minutes
+    /// or hours, `^\d+[smh]$`, above nought and within `longest`. Absent is
+    /// nil, for the book's default.
+    static func leaseDuration(_ word: String?, longest: TimeInterval) throws -> TimeInterval? {
+        guard let word else { return nil }
+        guard let unit = word.last, "smh".contains(unit) else { throw DeviceLeaseRefusal.badDuration }
+        let digits = word.dropLast()
+        guard !digits.isEmpty, digits.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let count = Double(digits), count > 0 else {
+            throw DeviceLeaseRefusal.badDuration
+        }
+        let seconds = count * (unit == "s" ? 1 : unit == "m" ? 60 : 3_600)
+        guard seconds <= longest else { throw DeviceLeaseRefusal.badDuration }
+        return seconds
+    }
+
+    /// A moment as an agent reads it: ISO 8601 with this Mac's own offset,
+    /// because the agent compares it with the clock it sees, not with UTC.
+    static func leaseMoment(_ date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = .current
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.string(from: date)
+    }
+
+    /// The same moment as a person says it: `14:05`, this Mac's time.
+    static func leaseClock(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = "HH:mm"
+        return formatter.string(from: date)
+    }
+}
+
+/// Names lease holders from one cycle's sessions and one snapshot's rows.
+struct LeaseHolderNamer {
+    let sessions: [TrackedAgentSession]
+    let shape: ProcessTreeShape
+    let rows: [AgentSession]
+    /// The registry's word on a Claude Code id or a Codex window's thread
+    /// whose holdings have not followed it to its new one yet
+    /// (`LiveStopSessionRegistry.isGoingOn`).
+    var goingOn: (String) -> Bool = { _ in false }
+
+    /// A session's row is found through its tracked session; a Codex thread
+    /// no tracked session claims is still found by the thread its row shows.
+    func view(_ holder: LeaseHolder) -> LeaseHolderView {
+        guard case let .session(vendor, sessionID) = holder else { return .owner }
+        let tracked = LiveHelperDaemon.tracked(vendor, sessionID, sessions: sessions, shape: shape)
+        let row = tracked.flatMap { session in rows.first { $0.id == session.id } }
+            ?? (vendor == .codex
+                ? rows.first { $0.vendor == .codex && $0.threadId.map { LiveHelperDaemon.same($0, sessionID) } == true }
+                : nil)
+        return LeaseHolderView(
+            kind: "session",
+            vendor: vendor,
+            name: row?.name ?? tracked?.name,
+            cwd: row?.cwd,
+            rowId: row?.id,
+            live: LiveHelperDaemon.isLive(
+                holder, sessions: sessions, shape: shape, rows: rows, goingOn: goingOn)
+        )
+    }
+}
+
+/// What the phone lease keeps outside the daemon's actor, for the guard.
+///
+/// The hook bridge asks before each command that touches a phone and waits a
+/// second; a sampling cycle holds the actor up to three. So the guard reads
+/// the desk (an actor of its own), the phones last listed and the CoreDevice
+/// identifiers from here, and the actor only writes them.
+final class DeviceLeaseState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var heldDesk: DeviceLeaseDesk?
+    private var heldJournal: DeviceLeaseJournal?
+    private var listedPhones: [LeasablePhone]?
+    private var listedMoment: Date?
+    /// The number of the last listing begun, and of the one `phones` came
+    /// from (`beginPhoneListing()`).
+    private var listingsBegun = 0
+    private var listedNumber = 0
+    private var knownTitles: [String: String] = [:]
+    private var identifiers: [String: String] = [:]
+    private var spelled: [String: Set<String>] = [:]
+    private var xcodeAskedAt: Date?
+    private var listing = false
+    private var listingClosed = false
+    private var listingUnderWay: Task<Void, Never>?
+    private var recordingTail: Task<Void, Never>?
+    private var toolless: Set<String> = []
+    private var codexToolless = false
+
+    var desk: DeviceLeaseDesk? { lock.withLock { heldDesk } }
+
+    var journal: DeviceLeaseJournal? { lock.withLock { heldJournal } }
+
+    func set(desk: DeviceLeaseDesk?, journal: DeviceLeaseJournal?) {
+        lock.withLock {
+            heldDesk = desk
+            heldJournal = journal
+            if desk == nil {
+                listedPhones = nil
+                listedMoment = nil
+            }
+        }
+    }
+
+    /// The last answer of `leasablePhones()`; nil until the first.
+    var phones: [LeasablePhone]? { lock.withLock { listedPhones } }
+
+    /// When that answer was given; nil until the first.
+    var listedAt: Date? { lock.withLock { listedMoment } }
+
+    /// Keeps `phones` as a listing begun now: a list a case sets by hand.
+    func set(phones: [LeasablePhone], at moment: Date) {
+        set(phones: phones, at: moment, listing: beginPhoneListing())
+    }
+
+    /// The number of a listing about to ask adb and usbmuxd, for
+    /// `set(phones:at:listing:)`.
+    func beginPhoneListing() -> Int {
+        lock.withLock {
+            listingsBegun += 1
+            return listingsBegun
+        }
+    }
+
+    /// Keeps what listing `number` found, unless a listing begun after it
+    /// has already been kept: listings run side by side (a take, the cycle,
+    /// `describe_devices`), and one that asked adb earlier but answered
+    /// later would put back a phone already unplugged. Returns whether it
+    /// was kept.
+    @discardableResult
+    func set(phones: [LeasablePhone], at moment: Date, listing number: Int) -> Bool {
+        lock.withLock {
+            guard number > listedNumber else { return false }
+            listedNumber = number
+            listedPhones = phones
+            listedMoment = moment
+            for phone in phones {
+                if let title = phone.title { knownTitles[phone.key] = title }
+            }
+            return true
+        }
+    }
+
+    /// The name each phone went by when a listing last named it, by the key
+    /// its lease is kept under. A phone gone from every list since keeps the
+    /// name it had: its lease still stands, and the panel names its row by it.
+    var titles: [String: String] { lock.withLock { knownTitles } }
+
+    /// Whether a listing beside the cycle is under way.
+    var isListing: Bool { lock.withLock { listing } }
+
+    /// The rows of Claude Code sessions the last cycle saw run no
+    /// `saqlume-mcp`: they have no take_device to call. Empty until the
+    /// first cycle, so a session not seen yet is one with the tools. See
+    /// `LiveHelperDaemon.sessionsWithoutLeaseTools`.
+    var sessionsWithoutLeaseTools: Set<String> { lock.withLock { toolless } }
+
+    func set(sessionsWithoutLeaseTools rows: Set<String>) {
+        lock.withLock { toolless = rows }
+    }
+
+    /// Whether Codex's configuration lists no `saqlume` server of ours, so
+    /// that no Codex session has take_device to call. False until the first
+    /// cycle reads it. See `LiveHelperDaemon.codexHasLeaseTools(_:)`.
+    var codexWithoutLeaseTools: Bool { lock.withLock { codexToolless } }
+
+    func set(codexWithoutLeaseTools toolless: Bool) {
+        lock.withLock { codexToolless = toolless }
+    }
+
+    /// Runs `body` after the journal records handed over before it, so the
+    /// journal gets them in the order the guard let them through, and keeps
+    /// the task as the one `settleDeviceLeaseJournal()` waits for.
+    ///
+    /// Each `body` returns once the store has its records, so a slow store
+    /// delays when the records handed over after them reach the snapshot. It
+    /// never delays the guard's answer: the guard hands over and returns.
+    func chainRecording(_ body: @escaping @Sendable () async -> Void) {
+        lock.withLock {
+            let previous = recordingTail
+            recordingTail = Task {
+                await previous?.value
+                await body()
+            }
+        }
+    }
+
+    /// The last record handed over, done or not.
+    var lastRecording: Task<Void, Never>? { lock.withLock { recordingTail } }
+
+    /// CoreDevice's identifier of each iPhone, by UDID, as `devicectl list
+    /// devices` last said. A failed question keeps what the last one said:
+    /// an identifier does not change, and a lease guarded by it should not
+    /// lose it to one slow answer.
+    var coreDeviceIdentifiers: [String: String] { lock.withLock { identifiers } }
+
+    func noteCoreDeviceIdentifiers(_ said: [String: String]) {
+        lock.withLock { identifiers.merge(said) { _, new in new } }
+    }
+
+    /// The rest of what `devicectl --device` takes for each iPhone, by UDID
+    /// (`CoreDeviceListing.spellings`), kept as the identifiers are. A
+    /// phone renamed keeps its old name here too: a denial too many is
+    /// the cheaper mistake.
+    var coreDeviceSpellings: [String: Set<String>] { lock.withLock { spelled } }
+
+    func noteCoreDeviceSpellings(_ said: [String: Set<String>]) {
+        lock.withLock { spelled.merge(said) { old, new in old.union(new) } }
+    }
+
+    /// Whether the cycle may ask Xcode of a held iPhone now: false within
+    /// `interval` of its last question (`LiveHelperDaemon.askXcode(ofHeld:)`).
+    func beginXcodeAsk(at now: Date, every interval: TimeInterval) -> Bool {
+        lock.withLock {
+            if let asked = xcodeAskedAt, now.timeIntervalSince(asked) < interval { return false }
+            xcodeAskedAt = now
+            return true
+        }
+    }
+
+    /// Whether a listing beside the cycle may start: false while one runs,
+    /// and for good once the sampling stopped (`closeListing()`).
+    func beginListing() -> Bool {
+        lock.withLock {
+            guard !listing, !listingClosed else { return false }
+            listing = true
+            return true
+        }
+    }
+
+    func endListing() {
+        lock.withLock { listing = false }
+    }
+
+    /// The listing just begun, for `closeListing()` to hand to the shutdown.
+    func noteListing(_ task: Task<Void, Never>) {
+        lock.withLock { listingUnderWay = task }
+    }
+
+    /// No listing beside the cycle starts from now on; the one last begun
+    /// is returned, for the shutdown to wait for. The last pass of a
+    /// shutdown (`LiveHelperDaemon.flushSampling()`) is a sampling cycle
+    /// too, and while a lease stood it started a listing that asked Xcode
+    /// of the held iPhone after the helper had stopped, for nobody; so did
+    /// a listing the cycle had begun just before. The cycle does not await
+    /// its listing, and the question came after the shutdown returned.
+    func closeListing() -> Task<Void, Never>? {
+        lock.withLock {
+            listingClosed = true
+            return listingUnderWay
+        }
+    }
+}
+
+/// Why a lease route refused. Fixed sentences, apart from the list of phones
+/// in `which_device`, which holds only keys the helper read itself.
+enum DeviceLeaseRefusal: Error, Equatable, Sendable {
+    case notInASession
+    /// The caller is in a session the helper sees, under no id yet.
+    case sessionNotNamed
+    /// No phone named, and not exactly one connected.
+    case whichDevice([String])
+    /// No phone named to give back, and the caller holds several.
+    case whichLease([String])
+    case badDuration
+    case noSuchDevice
+    /// Saqlume watches no sessions, so it cannot tell whose a lease is.
+    case monitoringOff
+    /// A lease route of the owner's window, asked by someone else.
+    case ownerOnly
+}
+
+extension DeviceLeaseRefusal: HelperRouteFailure, DiagnosticallyNameable {
+    var routeFailureCode: String {
+        switch self {
+        case .notInASession: "not_in_a_session"
+        case .sessionNotNamed: "session_not_named"
+        case .whichDevice, .whichLease: "which_device"
+        case .badDuration: "bad_duration"
+        case .noSuchDevice: "no_such_device"
+        case .monitoringOff: "monitoring_off"
+        case .ownerOnly: "owner_only"
+        }
+    }
+
+    var routeFailureMessage: String {
+        switch self {
+        case .notInASession:
+            "Phone leases are for agent sessions, and this caller is in none that saqlume sees."
+        case .sessionNotNamed:
+            "saqlume sees this session but has not learnt its id yet, as just after the helper "
+                + "starts. Ask again after your next tool call: its hook names the session."
+        case let .whichDevice(candidates) where candidates.isEmpty:
+            "No phone is connected. Name one with `device`: describe_devices lists the phones saqlume knows."
+        case let .whichDevice(candidates):
+            "Several phones are connected. Name one with `device`: \(candidates.joined(separator: ", "))."
+        case let .whichLease(candidates):
+            "This session holds several phones. Name one with `device`: \(candidates.joined(separator: ", "))."
+        case .badDuration:
+            "A duration is a whole number with s, m or h, like 90m: above zero, and at most 24h for `for`."
+        case .noSuchDevice:
+            "saqlume knows no phone by that name. describe_devices lists the ones it knows."
+        case .monitoringOff:
+            "Saqlume's monitoring is off; the owner can turn it on"
+        case .ownerOnly:
+            "only the owner's window may change a lease by hand"
+        }
+    }
+
+    var diagnosticReason: String { routeFailureCode }
+}

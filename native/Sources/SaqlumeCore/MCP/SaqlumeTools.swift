@@ -1,0 +1,1097 @@
+import Foundation
+
+/// The tools the server lists, each one of the helper's agent routes under
+/// the same name, and what an agent is told when one is refused. The five
+/// owner tools go to an own session only; the three lease tools, the nine
+/// tracker tools, `set_summary` and `ready_to_end` go to every session the
+/// helper can place.
+///
+/// The arguments go to the helper as the agent wrote them, the one default
+/// below aside: the helper checks them and says what is wrong, so the schemas
+/// here only guide the agent and never decide.
+enum SaqlumeTools {
+    static let names: Set<String> = ["capture_screen", "describe_app", "run_in_app", "describe_run", "stop_run"]
+
+    /// The phone-lease tools, listed to every session the helper can place in
+    /// one, the owner's own or not: the lease needs sessions in every project
+    /// and gives no right over the window.
+    static let leaseNames: [String] = ["take_device", "drop_device", "describe_devices"]
+
+    /// The tools every session the helper can place is listed: the lease, the
+    /// project's tracker to read and to write, the summary the field under
+    /// its console shows, and its word that it may be ended.
+    static let everyoneNames: [String] = leaseNames + trackerNames + ["set_summary", "ready_to_end"]
+
+    /// The tracker's tools: one to read, thirteen to write.
+    static let trackerNames: [String] = [
+        "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task",
+        "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release",
+    ]
+
+    /// Every tool a call may name; the helper decides who may use which.
+    static let allNames: Set<String> = names.union(everyoneNames)
+
+    /// The longest instructions a session is told. Claude Code 2.1.333 cuts a
+    /// stdio server's instructions at 4096 characters unless its user sets
+    /// `CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH`; 5529 of them cut the
+    /// paragraph on the summary away from every session, and the owner asked
+    /// why a session ended its turn with no suggestions (task 56 of the
+    /// tracker). They are told every session's context, so they say only what
+    /// a session needs before its first call; the rest is in the tools'
+    /// descriptions. The owner's word of 2026-12-01: «кажется, и 3 тыс это
+    /// много», and then «да, сокращай до 1,5 тыс.».
+    static let maximumLength = 1800
+
+    /// What every session is told about its summary, the owner's or not. The
+    /// owner reads it in Russian; a session is told to write in the language
+    /// the owner writes to it, which is the same thing said for every owner.
+    static let summaryInstructions = """
+        Keep the line under your console in Saqlume's window current with set_summary: call \
+        it when you take up a task and whenever your step changes, and as a turn's last step, \
+        when the owner has ways to go on, pass them as suggestions.
+        """
+
+    /// What every session is told about the project's tracker. A session
+    /// asked «прочитай задачу 1» found the task's folder and read its files,
+    /// and the owner saw no check and it no edited entry (2026-11-21): only the
+    /// tool's reading does either.
+    ///
+    /// The order of work is the project's workflow, told stage by stage in
+    /// the answers of take_task and set_stage; this says only how the tools
+    /// and the gates go (`docs/records/2026-11-30-tracker-stages-design.md`,
+    /// "Helper and tools"). The holder's own set_task working on review is
+    /// refused (`tracker_gate`): the way back is set_stage to an earlier
+    /// stage.
+    static let trackerInstructions = """
+        Read the tracker with describe_tracker, write with take_task, \
+        post_task, set_task, add_task, offer_task and put_file, never by opening or editing \
+        its files. take_task first, then follow the text take_task and set_stage return. At a \
+        gate in interactive mode (not auto) or on the last stage, set_task review and wait; \
+        once the owner accepts the last, clean up as told and set_task done. To redo, \
+        set_stage back. Notes starting "Saqlume: the owner" or words typed \
+        in your console are the owner's: follow them. Started on an epic, call \
+        describe_tracker {epic} first; a release, {release}.
+        """
+
+    /// How the lead of an epic works: told in the answer to
+    /// `describe_tracker {epic}`, which a session started on an epic reads
+    /// first, rather than to every session at its start. Claude Code cuts a
+    /// server's instructions at 4096 characters
+    /// (`CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH`), and with this in them the
+    /// paragraph on the summary fell past the cut: no session saw it (task 56
+    /// of the tracker).
+    static let leadInstructions = """
+        To lead this epic, take_task {epic}: you become its lead; then post_task your \
+        plan into the epic's feed. If take_task {epic} answers tracker_taken, another session leads the epic: \
+        tell the owner so and stop; do not work on it. The epic goes by its own stages as \
+        its tasks go by theirs: set_stage moves it, and at a gate the epic's mode \
+        (describe_tracker says it) holds, set_task review on the epic waits for the owner. \
+        You move the stages of a task of the epic no other live session holds. In either \
+        mode a task is done only on the owner's word: once you have checked a task's work, \
+        set_task review on it and ask the owner to look, one task at a time or several \
+        together, as suits the work. When they approve, in your console or in a feed, \
+        clean up after those tasks as the project's rules say and set_task done on each \
+        the approval covers, quote their words; when they ask for changes, set_stage the task back (one with no stage: \
+        set_task working) and go on. The lead \
+        may hand tasks to subagents; the statuses are set by the lead. A comment of the \
+        owner's is told, not quoted: read it with describe_tracker. \
+        While you lead an epic, after a turn that answered the owner's words in your \
+        console, post_task into the epic a line or two of what you decided or are doing: \
+        otherwise it stays in your session and goes with it. The owner's words \
+        themselves Saqlume puts into the epic's feed on its own. \
+        If the owner released the epic, stop working on it and on its tasks. At the end \
+        post a summary into the epic's feed; the owner closes the epic.
+        """
+
+    /// How the lead of a release works: told in the answer to
+    /// `describe_tracker {release}` for an open release while releases are
+    /// on, as `leadInstructions` is for an epic. A release is no epic: it is
+    /// taken with take_release, its tasks are done and only the owner moves
+    /// them, its gate before the last stage holds in auto mode too, and its
+    /// lead closes it (`docs/records/2026-11-30-tracker-stages-design.md`,
+    /// «Цикл выпуска»).
+    static let releaseLeadInstructions = """
+        To lead this release, take_release {release}: you become its lead. If it answers \
+        tracker_taken, another session leads the release: tell the owner so and stop. Then \
+        follow the text set_stage returns on each stage. Leave the release's tasks as they \
+        are: they are done, and moving one to another release is the owner's. At the gate \
+        before the last stage, set_task {release, status: review} and wait, in auto mode \
+        too: there the owner accepts the release's composition. Set the version with \
+        set_release {release, title} when a stage's text asks for it; on the last stage, \
+        once its work is done, close the release with set_release {release, closed: true}. \
+        A comment of the owner's is told, not quoted: read it with describe_tracker. After \
+        a turn that answered the owner's words in your console, post_task into the release \
+        a line or two of what you decided or are doing.
+        """
+
+    /// What a session that is not the owner's is told: the lease, the
+    /// summary and the tracker, nothing that invites it to try the owner's
+    /// tools. The summary comes before the tracker, so that a cut of the
+    /// instructions takes the tracker's end first (`maximumLength`).
+    static let foreignInstructions = """
+        \(leaseInstructions)
+
+        \(summaryInstructions)
+
+        \(trackerInstructions)
+        """
+
+    /// What a session of any standing is told about the lease; an own session
+    /// has it after the instructions above, a foreign one has nothing else.
+    static let leaseInstructions = """
+        Saqlume leases this Mac's phones, emulators and simulators. Before a command that \
+        touches one (installing, launching, adb shell, flutter run, device logs), call \
+        take_device on its own and read the answer: "held" means someone else has it — do not \
+        touch it: queue with wait at once and tell the owner. Call drop_device as soon as you \
+        are done with it or stop waiting for it (name the phone to leave its queue), and \
+        before you report. A note from Saqlume that the owner took a \
+        phone or wants it back is the owner's word: follow it.
+        """
+
+    /// Said on `initialize` to an own session. A foreign session is told only
+    /// the lease paragraph, so that nothing in its context invites it to try
+    /// the owner's tools.
+    static let instructions = """
+        Saqlume is the macOS app this session is one of. \
+        \(whatTheToolsDo)
+
+        \(leaseInstructions)
+
+        \(summaryInstructions)
+
+        \(trackerInstructions)
+        """
+
+    /// Said on `initialize` to a server Codex started for its threads, which
+    /// cannot know yet which thread it serves: Codex names the thread with
+    /// each call and reads the tools once, so they are listed to every thread
+    /// and the helper refuses a call from one that is not the owner's.
+    static let threadInstructions = """
+        Saqlume is a macOS app that watches its owner's agent sessions. \
+        \(whatTheToolsDo) They work only in a Codex session the owner made Saqlume's; \
+        anywhere else they answer foreign_session: then ask the owner to make this session \
+        Saqlume's, and do not try again until they say it is.
+
+        \(leaseInstructions)
+
+        \(summaryInstructions)
+
+        \(trackerInstructions)
+        """
+
+    private static let whatTheToolsDo = """
+        Its tools picture the screen (capture_screen), name the running build \
+        (describe_app) and run a command as the window where your session cannot \
+        (run_in_app, describe_run, stop_run).
+        """
+
+    static let list: [JSONValue] = [
+        tool(
+            "capture_screen",
+            "A PNG picture of the main display, or of the topmost window of one app, as the owner "
+                + "sees it. Unless the owner allowed pictures for good or for this session, they "
+                + "are asked first, and the call waits up to two minutes for their answer.",
+            properties: [
+                "app": .object([
+                    "type": .string("string"),
+                    "description": .string(
+                        "The app whose window to picture, as its menu shows it or by its bundle id; "
+                            + "the whole screen when left out."
+                    ),
+                ]),
+                "title": .object([
+                    "type": .string("string"),
+                    "description": .string("A part of the window's title, to choose among the app's windows."),
+                ]),
+                "scale": .object([
+                    "type": .string("integer"),
+                    "enum": .array([.number(1), .number(2)]),
+                    "description": .string(
+                        "Pixels per point: 1 by default; 2 for a Retina picture four times the size."
+                    ),
+                ]),
+            ]
+        ),
+        tool(
+            "describe_app",
+            "Which build of saqlume the window runs, and since when.",
+            properties: [:]
+        ),
+        tool(
+            "run_in_app",
+            "Runs a command as the saqlume app, where this session cannot: on the local network, "
+                + "for one. The owner allows or denies it; the answer is a run id and a status, "
+                + "awaiting_owner until they decide. Ask describe_run for what became of it. Before "
+                + "you call it, write in this session what you will run and why: the owner answers "
+                + "after reading it.",
+            properties: [
+                "argv": .object([
+                    "type": .string("array"),
+                    "items": .object(["type": .string("string")]),
+                    "minItems": .number(1),
+                    "description": .string("The program and its arguments; no shell."),
+                ]),
+                "cwd": .object([
+                    "type": .string("string"),
+                    "description": .string("The absolute folder to run in."),
+                ]),
+                "reason": .object([
+                    "type": .string("string"),
+                    "description": .string("One sentence for the owner: why this run is needed."),
+                ]),
+            ],
+            required: ["argv", "cwd", "reason"]
+        ),
+        tool(
+            "describe_run",
+            "What became of a run this session started with run_in_app: its status, exit code "
+                + "and output so far.",
+            properties: ["run_id": runID],
+            required: ["run_id"]
+        ),
+        tool(
+            "stop_run",
+            "Stops a run this session started with run_in_app.",
+            properties: ["run_id": runID],
+            required: ["run_id"]
+        ),
+    ] + leaseTools + trackerTools + [summaryTool, readyTool]
+
+    /// The lease tools, the tracker, the summary and the word that the
+    /// session may be ended, as a foreign session lists them.
+    static var leaseList: [JSONValue] { leaseTools + trackerTools + [summaryTool, readyTool] }
+
+    /// The tracker is read by every session: it is the project's, not the
+    /// owner's window's. The project is the one the session stands in.
+    /// Loaded with the session, as the summary is (below): a session that
+    /// had only its name read the task's files instead (2026-11-21).
+    private static let trackerTool = tool(
+        "describe_tracker",
+        "Read this project's task tracker: epics, tasks, a task's request and "
+            + "conversation. The list has what is open; closed tasks and epics are in the archive. "
+            + "archive finds them by title or by number (12 or #12), newest first, at most 50; "
+            + "task or epic reads a closed one too, with archived: true; only the owner reopens it. "
+            + "Tasks the owner deferred are left out of the list, which counts them in deferred; "
+            + "deferred finds them by title or by number, the larger number first, at most 50, "
+            + "and an epic's answer lists its own. In the list, yours: true marks the open items "
+            + "you hold or lead, and you names you; without you it could not tell who you are. "
+            + "Give at most one of task, epic, release, archive and deferred. Reading a task or an epic "
+            + "marks the "
+            + "owner's entries in its conversation read: the owner sees a check by them. An entry the "
+            + "owner changed after a session read it comes with edited: true, once: this reading "
+            + "reads it again. The owner's entries no session had read before this reading come "
+            + "with new: true: words for you to answer with post_task there before other work. The "
+            + "answer's notes is the path of the project's free notes file; an epic's answer "
+            + "includes the epic's tasks and, for an open epic, lead: how the epic's lead works; a "
+            + "release's, its tasks with their requests and, for an open release, lead. "
+            + "A task's or an epic's answer says its stages: stages (each with its state), stage, "
+            + "stage_text (what the stage must end with) or, on no stage yet or one the workflow no longer "
+            + "has, first_thing, and "
+            + "workflow (whose file they come from); its offers, the offers made to the owner on it and "
+            + "where each stands. "
+            + "The tracker is changed with take_task before you work on a task, set_stage to move "
+            + "it on, post_task to answer the owner in a conversation or say what you did, set_task, "
+            + "add_task for a task the owner asks for, offer_task to offer the owner a finding beyond "
+            + "your task, add_epic for a new epic, move_task to move a "
+            + "task into an epic or out of one, set_type for a task's kind, set_request to correct "
+            + "the request of a task or an epic, and put_file for a design, plan or report.",
+        properties: [
+            "epic": .object([
+                "type": .string("integer"),
+                "minimum": .number(1),
+                "description": .string("An epic's number: the epic with its request, conversation and tasks."),
+            ]),
+            "task": .object([
+                "type": .string("integer"),
+                "minimum": .number(1),
+                "description": .string("A task's number: its request, conversation and files."),
+            ]),
+            "release": .object([
+                "type": .string("integer"),
+                "minimum": .number(1),
+                "description": .string(
+                    "A release's number: its stages, conversation and tasks, each with its number, "
+                        + "title, status, archived and request; a closed release lists what it shipped."),
+            ]),
+            "archive": .object([
+                "type": .string("string"),
+                "maxLength": .number(1024),
+                "description": .string(
+                    "Words of a closed task's or epic's title, or its number: the archive's rows that "
+                        + "match. An empty string lists the newest."),
+            ]),
+            "deferred": .object([
+                "type": .string("string"),
+                "maxLength": .number(1024),
+                "description": .string(
+                    "Words of a deferred task's title, or its number: the deferred tasks that match, the "
+                        + "larger number first, at most 50. An empty string lists the first 50 of them all; "
+                        + "the list's deferred says how many there are."),
+            ]),
+        ],
+        alwaysLoad: true
+    )
+
+    /// The tracker's reading and writing tools, in the order they are listed.
+    /// The writers are not loaded with the session: `describe_tracker`'s
+    /// description names them all, `trackerInstructions` the five a session
+    /// needs on every task (the instructions keep within 1800 characters).
+    private static var trackerTools: [JSONValue] {
+        [
+            trackerTool, postTaskTool, takeTaskTool, setTaskTool, setStageTool, addTaskTool, offerTaskTool,
+            addEpicTool, moveTaskTool, setTypeTool, setRequestTool, putFileTool, takeReleaseTool, setReleaseTool,
+        ]
+    }
+
+    private static let releaseNumber: JSONValue = .object([
+        "type": .string("integer"),
+        "minimum": .number(1),
+        "description": .string("A release's number."),
+    ])
+
+    private static let taskNumber: JSONValue = .object([
+        "type": .string("integer"),
+        "minimum": .number(1),
+        "description": .string("A task's number."),
+    ])
+
+    private static let epicNumber: JSONValue = .object([
+        "type": .string("integer"),
+        "minimum": .number(1),
+        "description": .string("An epic's number."),
+    ])
+
+    private static let slugField: JSONValue = .object([
+        "type": .string("string"),
+        "description": .string("A short name for the task's folder, when it has none yet."),
+    ])
+
+    private static let postTaskTool = tool(
+        "post_task",
+        "Adds an entry by this session to the conversation of a task or an epic: to answer the owner "
+            + "there, or to say what you did. Write it for the owner: a few plain lines in their words "
+            + "of what you did and what comes next, with no commits, hashes, file paths or test "
+            + "runs; those belong in a file you put with put_file. Name a task or an epic by its "
+            + "number alone, as #12: the window makes it a link to it. Give exactly one of task and "
+            + "epic, or release. The text is 1 to 20000 characters after trimming.",
+        properties: [
+            "task": taskNumber,
+            "epic": .object([
+                "type": .string("integer"),
+                "minimum": .number(1),
+                "description": .string("An epic's number."),
+            ]),
+            "release": releaseNumber,
+            "text": .object([
+                "type": .string("string"),
+                "minLength": .number(1),
+                "maxLength": .number(20000),
+                "description": .string("The entry."),
+            ]),
+        ],
+        required: ["text"]
+    )
+
+    private static let takeTaskTool = tool(
+        "take_task",
+        "Takes a task up before you work on it: it becomes working, held by this session. Give "
+            + "exactly one of task and epic. A task another live session holds is refused "
+            + "(tracker_taken); a done or dropped one is refused (tracker_closed). Taking an epic "
+            + "makes this session the epic's lead; an epic another live session leads is refused "
+            + "(tracker_taken), as a task is. The answer's owner_unread, when there, is how many of the "
+            + "owner's entries no session has read: read them with describe_tracker and answer them "
+            + "before anything else. The answer says where the item stands: stage and stage_text, "
+            + "the text of its stage to follow, or, on no stage yet or one the workflow no longer has, "
+            + "first_thing to read before you "
+            + "choose the first stage with set_stage; stages lists them all. Your own task on review "
+            + "is not taken again (tracker_gate): set_stage it back instead. A release is taken with "
+            + "take_release. open_offers, when there, are the offers of it the owner has not decided yet; "
+            + "offers, when there, are all of them and where each stands: one the owner wants fixed here "
+            + "(fix) is yours to do before you hand the task over.",
+        properties: ["task": taskNumber, "epic": epicNumber, "slug": slugField]
+    )
+
+    private static let setTaskTool = tool(
+        "set_task",
+        "Moves a task you took to working, review (ready for the owner to look at) or open "
+            + "(released). Give exactly one of task and epic, or release: a release takes only review, "
+            + "which its lead sets at a gate as an epic's does. A task hands over with review on a "
+            + "gate of its workflow in interactive mode or on its last stage, else tracker_gate; "
+            + "with reason it hands over on any stage in any mode, to call the owner when you are "
+            + "stuck or need their decision, and the task waits for them. "
+            + "On an epic, open lets the lead go, and review on an epic at a gate waits there for "
+            + "the owner. done closes a task on its last stage waiting for review once the owner "
+            + "has spoken since it was handed over, in its feed (your console's words land "
+            + "there) or, for its epic's lead, in the epic's feed: the session holding it or "
+            + "the lead closes it then, in any mode, if the owner's words approve it, quoting them; "
+            + "words count for the task they name (#48), words naming none only while it is the one "
+            + "task on review you may close. Its answer's event_text says what is left to do. Before "
+            + "that done, like dropped and returned, is the owner's: refused with owner_only. "
+            + "waiting, with waits, lets go of a task that cannot go on until other tasks of this "
+            + "tracker close: the task you hold at work, on any stage; one on review only on the "
+            + "owner's words since you handed it over, which you quote; as an epic's lead, an open "
+            + "task of the epic nobody holds. It keeps its stage, nobody takes it (tracker_waiting), "
+            + "and it opens again by itself once the last of them closes, the epic's lead hearing "
+            + "of it; the owner can lift the wait sooner. A task does not wait on itself, a closed "
+            + "task (tracker_bad_wait) or one that waits on it (tracker_wait_cycle). The answer's "
+            + "open_offers, when there, are your offers the owner has not decided: list them to the "
+            + "owner when you hand over; the task does not close with them.",
+        properties: [
+            "task": taskNumber,
+            "epic": epicNumber,
+            "release": releaseNumber,
+            "status": .object([
+                "type": .string("string"),
+                "enum": .array([
+                    .string("working"), .string("review"), .string("open"), .string("done"),
+                    .string("waiting"),
+                ]),
+                "description": .string("The new status."),
+            ]),
+            "quote": .object([
+                "type": .string("string"),
+                "description": .string(
+                    "With done on the owner's words: the words that approve the task, copied as the "
+                        + "owner wrote them; the feed's note of closing shows them (tracker_quote). With "
+                        + "waiting on a task on review: the owner's words it waits on."),
+            ]),
+            "waits": .object([
+                "type": .string("array"),
+                "items": .object(["type": .string("integer"), "minimum": .number(1)]),
+                "minItems": .number(1),
+                "maxItems": .number(100),
+                "description": .string(
+                    "With waiting, and only with it: the numbers of the tasks the task waits on."),
+            ]),
+            "reason": .object([
+                "type": .string("string"),
+                "maxLength": .number(500),
+                "description": .string(
+                    "With review of a task, and only with it: why you call the owner, one line the "
+                        + "feed shows them."),
+            ]),
+        ],
+        required: ["status"]
+    )
+
+    private static let setStageTool = tool(
+        "set_stage",
+        "Moves a task or an epic onto a stage of the project's workflow, by the stage's key, and "
+            + "answers the stage's text to follow, with the stages and their states. Give exactly one "
+            + "of task and epic, or release: a release's lead moves the release. Take it with take_task "
+            + "first, a release with take_release (tracker_not_held); an epic's lead also "
+            + "moves a task of the epic no other live session holds. Forward, every stage passed over "
+            + "must be optional and never entered, and skip says why in at most 500 characters "
+            + "(tracker_stage_skip). In interactive mode no gate is passed over, whatever the "
+            + "reason: enter it and put there the proposal to skip it or the options for the "
+            + "owner (tracker_gate_skip); only a gate marked gate_entered, such as the trial, is "
+            + "skipped with a reason like an optional stage, and once entered it waits like any "
+            + "gate. Leaving a gate on the owner's words, the step also passes over the gates "
+            + "ahead that the quoted words name, by the stage's name in its usual forms or "
+            + "its key (\"принимаю, проектирование пропускай\"). A required stage behind the item it never went through "
+            + "(the workflow changed) is gone through first (tracker_stage_missed). "
+            + "A gate you entered in interactive mode waits for the owner: "
+            + "set_task review there, and move on once they accept (tracker_gate): their Accept "
+            + "stage, or, on a task's gate before its last stage, their words since you handed it "
+            + "over that accept the stage, in its feed (your console's words land there) or in its "
+            + "epic's feed, which you quote. Words count for the task they "
+            + "name (#48), words naming none only when said to it. Back is open, and on "
+            + "review it takes the task back to working. A stage with rounds counts each step onto "
+            + "it, onto the stage you stand on too, as a round; one past its rounds is refused "
+            + "(tracker_stage_limit) and the task waits for the owner, every step held until they "
+            + "answer. When a stage's time ran out, finish what runs and start no new round: going "
+            + "on to the next stage is open. The owner's \"continue\" («продолжай») since the "
+            + "stop, quoted, goes on as their Continue does.",
+        properties: [
+            "task": taskNumber,
+            "epic": epicNumber,
+            "release": releaseNumber,
+            "stage": .object([
+                "type": .string("string"),
+                "minLength": .number(1),
+                "maxLength": .number(40),
+                "description": .string("The stage's key, as stages lists it."),
+            ]),
+            "skip": .object([
+                "type": .string("string"),
+                "maxLength": .number(500),
+                "description": .string("Why the optional stages passed over are skipped."),
+            ]),
+            "quote": .object([
+                "type": .string("string"),
+                "description": .string(
+                    "Forward from a gate the task waits at, on the owner's words: the words that "
+                        + "accept the stage, copied as the owner wrote them; the feed's note of the "
+                        + "acceptance shows them (tracker_quote). At a stage's limit: the owner's "
+                        + "words since the stop that say \"continue\" («продолжай»)."),
+            ]),
+        ],
+        required: ["stage"]
+    )
+
+    /// `set_type`: the kind of a live task (the owner, 2026-12-04).
+    private static let setTypeTool = tool(
+        "set_type",
+        "Sets the kind of a live task: feature, bug or debt (tech debt). Any task not in the archive, "
+            + "taken by a session or not; the feed says nothing of it, as when the owner sets it in "
+            + "Saqlume's window. An epic, a release and a task in the archive are refused.",
+        properties: [
+            "task": taskNumber,
+            "type": .object([
+                "type": .string("string"),
+                "enum": .array([.string("feature"), .string("bug"), .string("debt")]),
+                "description": .string("The task's kind."),
+            ]),
+        ],
+        required: ["task", "type"]
+    )
+
+    /// `set_request`: the request of a live task or epic, with a note of
+    /// the edit in its feed (task 155).
+    private static let setRequestTool = tool(
+        "set_request",
+        "Replaces the request of a live task or epic with text, when it says what the owner wants "
+            + "wrongly or no longer: a correction the owner gave, so that a session opening it reads "
+            + "the right request first. Give exactly one of task and epic. Any session may, unless "
+            + "another live session holds the task or leads the epic (tracker_taken): leave it to "
+            + "that one. The feed gets a note with your name, reason and what changed, line by line, "
+            + "which the owner sees; the same text again changes nothing (changed: false). A closed "
+            + "item and a release are refused.",
+        properties: [
+            "task": taskNumber,
+            "epic": epicNumber,
+            "text": .object([
+                "type": .string("string"),
+                "minLength": .number(1),
+                "description": .string("The whole new request, as add_task takes it; not empty."),
+            ]),
+            "reason": .object([
+                "type": .string("string"),
+                "minLength": .number(1),
+                "maxLength": .number(500),
+                "description": .string(
+                    "Why, in one line the feed shows: whose words the new request follows and where they "
+                        + "were said, as \"the owner's correction in entry 2026-12-06 17:53 of this epic\"."),
+            ]),
+        ],
+        required: ["text", "reason"]
+    )
+
+    /// `add_epic`: a new epic, last among the epics (task 106).
+    private static let addEpicTool = tool(
+        "add_epic",
+        "Adds an epic, last among the epics, for the tasks the owner asks to gather; move_task puts "
+            + "tasks into it. The title must not be empty. Adding it does not make you its lead: "
+            + "take_task {epic} does.",
+        properties: [
+            "title": .object([
+                "type": .string("string"),
+                "minLength": .number(1),
+                "description": .string("The epic's title."),
+            ]),
+            "text": .object([
+                "type": .string("string"),
+                "description": .string("The epic's request: what its tasks are for."),
+            ]),
+            "slug": .object([
+                "type": .string("string"),
+                "description": .string("A short name for the epic's folder; the title's when left out."),
+            ]),
+        ],
+        required: ["title"]
+    )
+
+    /// `move_task`: a live task into an epic, out of one or along its place
+    /// (task 106).
+    private static let moveTaskTool = tool(
+        "move_task",
+        "Moves a live task into epic epic, from one epic into another, or out of the epics with epic "
+            + "0; last there, or right after task after of that place. Any task not closed, deferred "
+            + "or in the archive moves, taken by a session or not: its session and the leads of both "
+            + "epics hear of it, and a move into another epic is noted in the task's conversation.",
+        properties: [
+            "task": taskNumber,
+            "epic": .object([
+                "type": .string("integer"),
+                "minimum": .number(0),
+                "description": .string("The epic the task goes into; 0 for out of the epics."),
+            ]),
+            "after": .object([
+                "type": .string("integer"),
+                "minimum": .number(1),
+                "description": .string(
+                    "A task of that place to put the task right after; last when left out."),
+            ]),
+        ],
+        required: ["task", "epic"]
+    )
+
+    private static let addTaskTool = tool(
+        "add_task",
+        "Adds a task, in an epic when one is given. The title must not be empty. A lead's split of "
+            + "its epic goes in open. A deferred task, put off for the owner to plan, and a task into "
+            + "another project go in only when the owner's words to you ask for them, which you quote "
+            + "(tracker_owner_word); a finding beyond your task you offer the owner with offer_task "
+            + "instead. With project, the absolute path of another project's folder, the task goes into "
+            + "that project's tracker, always deferred; its feed says which project it came from, and "
+            + "epic, when given, is an epic of that project.",
+        properties: [
+            "epic": .object([
+                "type": .string("integer"),
+                "minimum": .number(1),
+                "description": .string("The epic to add the task to; none when left out."),
+            ]),
+            "project": .object([
+                "type": .string("string"),
+                "description": .string(
+                    "The absolute path of another project's folder, or, in a git project, of a folder "
+                        + "inside it, to add the task to that project's tracker; this project's when left out."),
+            ]),
+            "title": .object([
+                "type": .string("string"),
+                "minLength": .number(1),
+                "description": .string("The task's title."),
+            ]),
+            "text": .object([
+                "type": .string("string"),
+                "description": .string("The task's request."),
+            ]),
+            "slug": slugField,
+            "type": .object([
+                "type": .string("string"),
+                "enum": .array([.string("feature"), .string("bug"), .string("debt")]),
+                "description": .string("The kind of task: a feature, a bug or tech debt; a feature when left out."),
+            ]),
+            "tags": .object([
+                "type": .string("array"),
+                "items": .object(["type": .string("string")]),
+                "maxItems": .number(20),
+                "description": .string("The task's tags, at most 20 of at most 40 characters each."),
+            ]),
+            "deferred": .object([
+                "type": .string("boolean"),
+                "description": .string(
+                    "true puts the task off: no session takes it until the owner puts it in the plan."),
+            ]),
+            "quote": .object([
+                "type": .string("string"),
+                "description": .string(
+                    "The owner's words to you that ask for this task, copied as they wrote them: needed "
+                        + "with deferred: true and with project."),
+            ]),
+        ],
+        required: ["title"]
+    )
+
+    /// `offer_task`: a finding beyond the task a session holds goes to the
+    /// owner, who decides it with a press (task 167); the session hears of
+    /// each decision (task 181).
+    private static let offerTaskTool = tool(
+        "offer_task",
+        "Offers the owner a task for a finding beyond the task you hold: what it is, why not here, "
+            + "what it risks. The owner decides with a press: a task for later, fix it here, or drop "
+            + "it; until each offer of a task is decided, the task does not close (tracker_offers_open). "
+            + "Each decision reaches whoever holds the task then (its epic's lead when nobody does), "
+            + "typed into its console or left as a note, both starting \"Saqlume:\"; it is newer than "
+            + "any open_offers you were answered before. "
+            + "A finding within your task you fix there instead. project: another project's folder, "
+            + "for a bug of a tool or library you use. Give exactly one of task, which you hold at "
+            + "work or on review, and epic, which you lead; the answer names the offer and the offers "
+            + "still open.",
+        properties: [
+            "task": taskNumber,
+            "epic": epicNumber,
+            "title": .object([
+                "type": .string("string"),
+                "minLength": .number(1),
+                "description": .string("The title of the task offered."),
+            ]),
+            "text": .object([
+                "type": .string("string"),
+                "minLength": .number(1),
+                "description": .string("What it is, why not in this task, and what it risks left undone."),
+            ]),
+            "project": .object([
+                "type": .string("string"),
+                "description": .string(
+                    "The absolute path of another project's folder the task would go into; this "
+                        + "project's when left out."),
+            ]),
+        ],
+        required: ["title", "text"]
+    )
+
+    private static let putFileTool = tool(
+        "put_file",
+        "Puts a file, such as a design, plan or report, into the folder of a task, an epic or a "
+            + "release. Give exactly one of task and epic, or release, and exactly one of path and text. "
+            + "path is an ABSOLUTE "
+            + "path of a regular file inside this project (the main checkout, the worktrees inside it "
+            + "and .git/wip; a worktree elsewhere is outside) of at most 20 MB; text is the content, at "
+            + "most 1 MB. name is "
+            + "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$ and not task.md, epic.md, release.md, notes.md or "
+            + "img-<number>.*, nor ending in .saqlume-taken-back or .saqlume-putting-back. "
+            + "A taken name that is not yours gets -2, -3 before the extension. The feed then says "
+            + "the file was put and shows it, a picture as the picture and another file as a link: "
+            + "do not show it again in post_task. With project, the path of another project's folder, "
+            + "the file goes into a task you added there with add_task {project}, and no other; path "
+            + "is still a file of this project.",
+        properties: [
+            "task": taskNumber,
+            "project": .object([
+                "type": .string("string"),
+                "description": .string(
+                    "The absolute path of another project's folder, to put the file into a task you "
+                        + "added to its tracker; this project's when left out."),
+            ]),
+            "epic": .object([
+                "type": .string("integer"),
+                "minimum": .number(1),
+                "description": .string("An epic's number."),
+            ]),
+            "release": releaseNumber,
+            "name": .object([
+                "type": .string("string"),
+                "pattern": .string("^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$"),
+                "description": .string("The file's name in the folder."),
+            ]),
+            "path": .object([
+                "type": .string("string"),
+                "description": .string("The absolute path of the file to copy."),
+            ]),
+            "text": .object([
+                "type": .string("string"),
+                "description": .string("The content to write, instead of path."),
+            ]),
+        ],
+        required: ["name"]
+    )
+
+    /// `take_release`: a session becomes a release's lead, as `take_task`
+    /// makes it an epic's (`docs/records/2026-11-30-tracker-stages-design.md`,
+    /// «Цикл выпуска»).
+    private static let takeReleaseTool = tool(
+        "take_release",
+        "Makes this session the lead of a release, as take_task makes it an epic's: read the "
+            + "release with describe_tracker {release} first. A release another live session leads is "
+            + "refused (tracker_taken), a closed one too (tracker_closed), and any while releases are "
+            + "switched off in the workflow (tracker_releases_off). The answer says where the release "
+            + "stands, as take_task's does: stage and stage_text, or first_thing on no stage yet, and "
+            + "stages. Move it with set_stage {release}, hand it over at a gate with set_task {release, "
+            + "status: review}, and name and close it with set_release.",
+        properties: ["release": releaseNumber],
+        required: ["release"]
+    )
+
+    /// `set_release`: the lead names its release or closes it.
+    private static let setReleaseTool = tool(
+        "set_release",
+        "The lead of a release names it or closes it; take it with take_release first "
+            + "(tracker_not_held). Give exactly one of title and closed. title is the version the "
+            + "release ships, 1 to 60 characters on one line; the feed notes it. closed: true closes "
+            + "the release into the archive, on its last stage only (tracker_stage_not_last), with its "
+            + "tasks done and the owner's acceptance standing for them (tracker_gate).",
+        properties: [
+            "release": releaseNumber,
+            "title": .object([
+                "type": .string("string"),
+                "minLength": .number(1),
+                "maxLength": .number(60),
+                "description": .string("The release's title: the version it ships."),
+            ]),
+            "closed": .object([
+                "type": .string("boolean"),
+                "description": .string("true: close the release, on its last stage."),
+            ]),
+        ],
+        required: ["release"]
+    )
+
+    /// Loaded with the session, not deferred behind Claude Code's tool search:
+    /// a deferred tool is a name the agent has to look up before it can call
+    /// it, and a session that saw the reminder and skipped the lookup never
+    /// said a word, «почему ты не использовал set_summary?» — «инструмент был
+    /// отложенным» (the owner and a session, 2026-11-09). Claude Code 2.1.319
+    /// reads `_meta` `anthropic/alwaysLoad` on a listed tool; Codex lists
+    /// every tool already and passes over the key.
+    private static let summaryTool = tool(
+        "set_summary",
+        "Says, for the field under this session's console in Saqlume's window, what this session "
+            + "works on (overall) and what it is doing now (now): one plain sentence each, at most 300 "
+            + "characters, in the language the owner writes to you: what and why in their words, not "
+            + "commands, hashes or file paths unless the path is the point. A line left out keeps "
+            + "what you said before. These lines are not an answer to the owner: what the owner asked "
+            + "you answer with text in the chat. Call it when you take up a task and whenever your step "
+            + "changes. Before "
+            + "you end a turn, pass suggestions: what the owner might send you next, in the order you "
+            + "think best, and by their numbers in recommended the ones you recommend and in drafts "
+            + "the ones the owner has to correct before sending.",
+        properties: [
+            "overall": .object([
+                "type": .string("string"),
+                "maxLength": .number(Double(SessionSummary.longestLine)),
+                "description": .string("What this session works on as a whole, in one sentence."),
+            ]),
+            "now": .object([
+                "type": .string("string"),
+                "maxLength": .number(Double(SessionSummary.longestLine)),
+                "description": .string("What you are doing at the moment, in one sentence."),
+            ]),
+            "suggestions": .object([
+                "type": .string("array"),
+                "maxItems": .number(Double(SessionSummary.mostSuggestions)),
+                "uniqueItems": .bool(true),
+                "items": .object([
+                    "type": .string("string"),
+                    "maxLength": .number(Double(SessionSummary.longestLine)),
+                ]),
+                "description": .string(
+                    "Messages the owner might send you next, a few ways to go on, each one line "
+                        + "as they would write it to you, in their manner as their own messages in "
+                        + "this conversation read: their capitals or none, their length, their words, "
+                        + "in their language. Each is a button; a "
+                        + "click sends it to you as it is, a Command-click puts it into your prompt "
+                        + "for the owner to finish, followed by a new line, so several gathered come "
+                        + "to you as one message, a line each: write each so it still reads right beside "
+                        + "the others. Replaces the ones before; an empty list takes them away; the owner's next message clears them."
+                ),
+            ]),
+            "recommended": .object([
+                "type": .string("array"),
+                "maxItems": .number(Double(SessionSummary.mostSuggestions)),
+                "uniqueItems": .bool(true),
+                "items": .object([
+                    "type": .string("integer"),
+                    "minimum": .number(1),
+                    "maximum": .number(Double(SessionSummary.mostSuggestions)),
+                ]),
+                "description": .string(
+                    "The suggestions you recommend, by their numbers in suggestions of the same "
+                        + "call, the first being 1. The window puts a star before them and keeps "
+                        + "your order of suggestions; left out, none is recommended."
+                ),
+            ]),
+            "drafts": .object([
+                "type": .string("array"),
+                "maxItems": .number(Double(SessionSummary.mostSuggestions)),
+                "uniqueItems": .bool(true),
+                "items": .object([
+                    "type": .string("integer"),
+                    "minimum": .number(1),
+                    "maximum": .number(Double(SessionSummary.mostSuggestions)),
+                ]),
+                "description": .string(
+                    "The suggestions the owner has to correct or fill in before sending, such as one "
+                        + "with a placeholder to replace, by their numbers in suggestions of the same "
+                        + "call, the first being 1. A click on one puts it into your prompt for the owner to edit "
+                        + "and never sends it; left out, every suggestion is sent as it is."
+                ),
+            ]),
+        ],
+        alwaysLoad: true
+    )
+
+    /// Loaded with the session, as the summary is: the window names it in
+    /// the words it types into a session the owner ends, and the session
+    /// must not have to look it up first.
+    private static let readyTool = tool(
+        "ready_to_end",
+        "Tells Saqlume's window that this session has wrapped up and may be ended. Call it only "
+            + "when the window told you the owner is ending this session, once you have cleaned up "
+            + "after yourself as the project's rules say; then end your turn, and the window ends "
+            + "the session. The owner's next message to you takes it back.",
+        properties: [:],
+        alwaysLoad: true
+    )
+
+    /// A duration word: digits and a unit, never zero.
+    static let durationPattern = "^0*[1-9]\\d*[smh]$"
+
+    private static let leaseTools: [JSONValue] = [
+        tool(
+            "take_device",
+            "Takes the lease of a test phone, Android emulator or iOS simulator, or asks who has it. "
+                + "The answer says taken, extended, "
+                + "kept, held or queued. \"held\" means someone else has the phone: do not touch it; "
+                + "call again with wait to queue for it, and tell the owner. "
+                + "Calling again as the holder extends the lease while nobody waits for the phone; "
+                + "\"kept\" means others wait, so the lease keeps its end: finish by until and drop "
+                + "it. Pass apps (the app ids you work "
+                + "with) to let other sessions install other apps beside you. With wait, a session "
+                + "that finds the phone held joins the queue, and its place lasts at least until the "
+                + "lease ahead of it ends, however long that is; when the phone frees, the first in the "
+                + "queue gets a 10-minute claim, so ask again (take_device or describe_devices) and "
+                + "start your term with a plain take_device call once you start, even with others "
+                + "waiting behind you. An answer with handover "
+                + "means the owner wants the phone back: stop what you started on it, start nothing "
+                + "new and drop it before handover.until, when it passes on by itself. Drop the "
+                + "phone as soon as you are done and before you report. \"saved\": false means "
+                + "saqlume could not write the answer down: it holds all the same, until saqlume "
+                + "restarts.",
+            properties: [
+                "device": .object([
+                    "type": .string("string"),
+                    "description": .string(
+                        "The phone, as adb or Xcode names it: a serial, an address, an iPhone's name, "
+                            + "an emulator's emulator-5554 or its AVD name, or a simulator's UDID or name. "
+                            + "Left out, it is the one connected phone; several or none is refused."
+                    ),
+                ]),
+                "for": .object([
+                    "type": .string("string"),
+                    "pattern": .string(durationPattern),
+                    "description": .string(
+                        "How long to keep it, like 30m or 4h; not zero, at most 24h. 4h when left out."
+                    ),
+                ]),
+                "apps": .object([
+                    "type": .string("array"),
+                    "items": .object([
+                        "type": .string("string"), "minLength": .number(1), "maxLength": .number(200),
+                    ]),
+                    "maxItems": .number(20),
+                    "description": .string(
+                        "Ids of the apps you work with (Android packages, bundle ids): other "
+                            + "sessions may install other apps beside you."
+                    ),
+                ]),
+                "wait": .object([
+                    "type": .string("string"),
+                    "pattern": .string(durationPattern),
+                    "description": .string(
+                        "Join the queue if the phone is held, like 30m. Any duration queues alike: "
+                            + "the place stays until the phone comes to this session, the session "
+                            + "ends or it calls drop_device on the phone."
+                    ),
+                ]),
+            ],
+        ),
+        tool(
+            "drop_device",
+            "Gives the lease back. Call it as soon as the phone is no longer needed, and before "
+                + "you report. The next session in the queue gets the phone. If you wait in the "
+                + "queue for the named phone, your place there goes and the answer is \"unqueued\"; "
+                + "left out, the device names only a phone you hold, and no queue is left. "
+                + "If the named phone is leased to someone else and you do not wait for it, the "
+                + "answer is \"held\" with the holder, and nothing is dropped. \"saved\": false "
+                + "means saqlume could not write it down: it holds until saqlume restarts.",
+            properties: [
+                "device": .object([
+                    "type": .string("string"),
+                    "description": .string("The phone to give back; the one you hold when left out."),
+                ]),
+            ]
+        ),
+        tool(
+            "describe_devices",
+            "Which test phones, Android emulators and booted iOS simulators are connected, who holds each, "
+                + "until when, with which apps, who waits in the queue, and a handover when the owner "
+                + "wants the phone back; a simulator has kind \"simulator\". "
+                + "Remembered phones that are not connected, and leased phones "
+                + "the helper does not see (connected: false), are listed too.",
+            properties: [:]
+        ),
+    ]
+
+    /// The arguments the helper is asked with. A capture is a scale-1 picture
+    /// unless the agent asks for more: half the pixels of a Retina one, every
+    /// word still readable, and a quarter of the agent's context spent on it.
+    static func arguments(of tool: String, _ given: [String: JSONValue]) -> [String: JSONValue] {
+        guard tool == "capture_screen", given["scale"] == nil else { return given }
+        return given.merging(["scale": .number(1)]) { mine, _ in mine }
+    }
+
+    /// How long a tool's answer is waited for. A capture may wait for the
+    /// owner, and the window gives them two minutes; every other route answers
+    /// at once. The same as `scripts/saqlume-ask.py`.
+    static func patience(of tool: String) -> Duration {
+        tool == "capture_screen" ? .seconds(130) : .seconds(10)
+    }
+
+    /// What the agent can do about a refusal, where there is something.
+    static func advice(for code: String) -> String? {
+        switch code {
+        case "awaiting_owner": "Tell the owner you are waiting and ask again later."
+        case "foreign_session": "Ask the owner to make this session saqlume's."
+        case "screen_recording_needed":
+            "The owner has a plaque that opens System Settings › Privacy & Security › "
+                + "Screen & System Audio Recording: ask them to turn saqlume on there, "
+                + "then to quit and reopen saqlume."
+        case "no_such_window":
+            "Name the app as its menu shows it or by its bundle id; the window must "
+                + "be on the screen, not minimised."
+        case "tracker_gate":
+            "Hand over with set_task review on a gate or on the last stage, then wait for the "
+                + "owner; to work on it again, go back a stage with set_stage, where there is one."
+        case "tracker_stage_skip":
+            "Go through that stage, or give a reason in skip when it is optional and never entered."
+        case "tracker_stage_limit":
+            "The owner answers with Continue in the window, and with Stop as well when the stage's "
+                + "time ran out; once they wrote \"continue\" («продолжай») in the task's feed, give "
+                + "their words in quote of set_stage."
+        case "tracker_stage_missed":
+            "Go back to that stage with set_stage, then on through the stages after it."
+        case "tracker_gate_skip":
+            "Enter the gate, put the proposal to skip it or the options there for the owner, hand "
+                + "over with set_task review and wait."
+        case "tracker_stage_not_last":
+            "Move the task on to its last stage with set_stage, or ask the owner to close it."
+        case "tracker_no_such_stage":
+            "Read the stages the workflow lists with describe_tracker and use one of their keys."
+        case "tracker_quote":
+            "Quote the owner's words that approve the task; if none do, ask the owner."
+        case "tracker_not_held":
+            "Take the task with take_task first, a release with take_release, or leave it to the "
+                + "session that holds it."
+        case "tracker_stage_stale":
+            "Read the item again with describe_tracker: it has changed since."
+        case "tracker_releases_off":
+            "Releases are switched off in this project's workflow: leave the releases as they are, "
+                + "or ask the owner to switch them on."
+        case "tracker_deferred":
+            "Leave the task alone and tell the owner: only they put a deferred task back in the plan."
+        case "tracker_waiting":
+            "Leave the task alone: it opens by itself once the tasks it waits on close, or when the "
+                + "owner lifts the wait. Ask the owner if it cannot wait."
+        case "tracker_bad_wait", "tracker_wait_cycle":
+            "Fix the list of tasks to wait on, or tell the owner what the task waits for."
+        case "tracker_release_unfinished":
+            "Finish the tasks the refusal names, or ask the owner to move them to another release, "
+                + "then try again."
+        case "tracker_offers_open":
+            "The owner decides each offer first: list them to the owner and wait."
+        case "tracker_owner_word":
+            "Offer it with offer_task on the task you hold, or ask the owner and quote their words."
+        case "tracker_offer_decided":
+            "Read the item again with describe_tracker: the owner's decision stands."
+        default: nil
+        }
+    }
+
+    private static let runID: JSONValue = .object([
+        "type": .string("string"),
+        "description": .string("The run id run_in_app answered with."),
+    ])
+
+    private static func tool(
+        _ name: String,
+        _ description: String,
+        properties: [String: JSONValue],
+        required: [String] = [],
+        alwaysLoad: Bool = false
+    ) -> JSONValue {
+        var schema: [String: JSONValue] = [
+            "type": .string("object"),
+            "properties": .object(properties),
+            "additionalProperties": .bool(false),
+        ]
+        if !required.isEmpty { schema["required"] = .array(required.map(JSONValue.string)) }
+        var listed: [String: JSONValue] = [
+            "name": .string(name),
+            "description": .string(description),
+            "inputSchema": .object(schema),
+        ]
+        if alwaysLoad { listed["_meta"] = .object(["anthropic/alwaysLoad": .bool(true)]) }
+        return .object(listed)
+    }
+}

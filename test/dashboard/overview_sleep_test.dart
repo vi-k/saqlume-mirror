@@ -1,0 +1,196 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:saqlume/app/app_controller.dart';
+import 'package:saqlume/core/ipc/helper_client.dart';
+
+import '../support/centre_app.dart';
+import '../support/fake_helper.dart';
+import '../support/fake_native_host.dart';
+import '../support/snapshot_fixtures.dart';
+
+/// The sleep tile says what is being held, not what was asked for.
+///
+/// It used to read the mode out of the settings, so a lid hold that had been let
+/// go for heat or a low battery looked exactly like one that was standing — and
+/// a hold nobody can see is the case where the Mac quietly warms up in a bag.
+void main() {
+  late FakeHelper helper;
+
+  setUp(() {
+    helper = FakeHelper();
+    FakeNativeHost()
+      ..reply('helperStatus', 'enabled')
+      ..reply('mainAppLoginStatus', 'not_registered')
+      ..reply('setMenuWords', null);
+  });
+
+  Future<void> open(WidgetTester tester, Map<String, Object?> snapshot) async {
+    tester.view.physicalSize = const Size(1400, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final controller = AppController(
+      client: HelperClient(transport: helper, delay: helper.waitBeforeReconnect),
+      clock: () => DateTime.parse(fixedCapturedAt),
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(CentreApp(controller: controller));
+    await tester.pumpAndSettle();
+    helper.publish(snapshot);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('a Mac nothing is being done to is free to sleep', (tester) async {
+    await open(tester, snapshotJson());
+
+    expect(find.text('Free to sleep'), findsOneWidget);
+  });
+
+  testWidgets('the assertion alone reads as held awake', (tester) async {
+    await open(
+      tester,
+      snapshotJson(sleep: sleepStateJson(isPreventingSystemSleep: true)),
+    );
+
+    expect(find.text('Held awake'), findsOneWidget);
+    expect(find.text('Monitoring on'), findsOneWidget);
+  });
+
+  testWidgets('a lid that is held says so', (tester) async {
+    await open(
+      tester,
+      snapshotJson(
+        settings: settingsJson(lidHoldEnabled: true),
+        sleep: sleepStateJson(
+          isPreventingSystemSleep: true,
+          isHoldingLid: true,
+          lidRefusal: null,
+        ),
+      ),
+    );
+
+    expect(find.text('Held awake, lid included'), findsOneWidget);
+  });
+
+  /// The three refusals worth a line of their own: the owner asked for the lid
+  /// and is not getting it, and he would not have guessed why.
+  for (final (refusal, line) in const [
+    ('thermal', 'Lid let go: too hot'),
+    ('battery', 'Lid let go: battery low'),
+    ('unsupported', 'This Mac refuses a lid hold'),
+    ('time_limit', 'Lid let go: time is up'),
+  ]) {
+    testWidgets('a lid let go for $refusal says so', (tester) async {
+      await open(
+        tester,
+        snapshotJson(
+          settings: settingsJson(lidHoldEnabled: true),
+          sleep: sleepStateJson(
+            isPreventingSystemSleep: true,
+            lidRefusal: refusal,
+          ),
+        ),
+      );
+
+      expect(find.text(line), findsOneWidget);
+    });
+  }
+
+  /// The two firmnesses worth a line: the owner is getting a hold weaker than
+  /// the one he asked for, and unlike heat or a low battery there is something
+  /// he can do about it.
+  for (final (firmness, line) in const [
+    ('fragile_no_grant', 'Fragile: no grant'),
+    ('fragile_failed', 'Fragile: command failed'),
+  ]) {
+    testWidgets('a hold that is $firmness says so', (tester) async {
+      await open(
+        tester,
+        snapshotJson(
+          settings: settingsJson(lidHoldEnabled: true),
+          sleep: sleepStateJson(
+            isPreventingSystemSleep: true,
+            isHoldingLid: true,
+            lidRefusal: null,
+            lidHoldFirmness: firmness,
+          ),
+        ),
+      );
+
+      expect(find.text(line), findsOneWidget);
+    });
+  }
+
+  testWidgets('a firm hold draws the ordinary line', (tester) async {
+    await open(
+      tester,
+      snapshotJson(
+        settings: settingsJson(lidHoldEnabled: true),
+        sleep: sleepStateJson(
+          isPreventingSystemSleep: true,
+          isHoldingLid: true,
+          lidRefusal: null,
+          lidHoldFirmness: 'firm',
+        ),
+      ),
+    );
+
+    expect(find.text('Held awake, lid included'), findsOneWidget);
+    expect(find.text('Monitoring on'), findsOneWidget);
+  });
+
+  /// Forward compatibility, mirroring the refusal this build cannot name: a
+  /// helper newer than the panel must not stop the tile from drawing.
+  testWidgets('a firmness this build cannot name draws the ordinary line', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      snapshotJson(
+        settings: settingsJson(lidHoldEnabled: true),
+        sleep: sleepStateJson(
+          isPreventingSystemSleep: true,
+          isHoldingLid: true,
+          lidRefusal: null,
+          lidHoldFirmness: 'held_by_a_word_from_the_future',
+        ),
+      ),
+    );
+
+    expect(find.text('Monitoring on'), findsOneWidget);
+  });
+
+  /// Agents finishing is the whole of what the value above already says, so the
+  /// line goes back to what it always carried.
+  testWidgets('agents finishing is not worth a line of its own', (tester) async {
+    await open(
+      tester,
+      snapshotJson(
+        settings: settingsJson(lidHoldEnabled: true),
+        sleep: sleepStateJson(lidRefusal: 'no_agents'),
+      ),
+    );
+
+    expect(find.text('Free to sleep'), findsOneWidget);
+    expect(find.text('Monitoring on'), findsOneWidget);
+  });
+
+  /// A later helper may name a reason this build has never heard of. An unknown
+  /// word is not a reason to fail to draw, and not a reason to invent a cause.
+  testWidgets('a refusal this build cannot name draws the ordinary line', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      snapshotJson(
+        settings: settingsJson(lidHoldEnabled: true),
+        sleep: sleepStateJson(
+          isPreventingSystemSleep: true,
+          lidRefusal: 'a_later_build',
+        ),
+      ),
+    );
+
+    expect(find.text('Held awake'), findsOneWidget);
+    expect(find.text('Monitoring on'), findsOneWidget);
+  });
+}

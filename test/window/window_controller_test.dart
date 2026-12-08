@@ -1,0 +1,450 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:saqlume/app/dashboard_section.dart';
+import 'package:saqlume/core/model/settings.dart';
+import 'package:saqlume/core/model/sign_style.dart';
+import 'package:saqlume/panel/block_arrangement.dart';
+import 'package:saqlume/window/panel_tab.dart';
+import 'package:saqlume/window/window_controller.dart';
+import 'package:saqlume/window/window_layout.dart';
+
+import '../support/list_memory.dart';
+
+Settings panelSaid(List<CompactBlockChoice> blocks) =>
+    Settings(sleepMode: SleepMode.agentsOnly, compactBlocks: blocks);
+
+void main() {
+  /// `docs/backlog.md`, To Do: «Блок перестраивается на каждое изменение
+  /// `WindowController`».
+  test('a part of the layout tells its listeners when it changes, and only '
+      'then', () {
+    final controller = WindowController(memory: ListMemory());
+    addTearDown(controller.dispose);
+    final files = controller.watch((layout) => layout.todoFiles);
+    var told = 0;
+    void hear() => told++;
+    files.addListener(hear);
+
+    controller.toggleTab(PanelTab.health, world: false);
+    controller.resize(WindowSide.right, 420, windowWidth: 3000);
+    controller.setTodoDoneOpen(!controller.layout.todoDoneOpen);
+    expect(told, 0, reason: 'nothing of the files changed');
+    expect(files.value, isEmpty);
+
+    controller.setTodoFile('/p', '/p/TODO.md');
+    expect(told, 1);
+    expect(files.value, {'/p': '/p/TODO.md'});
+    controller.setTodoFile('/p', '/p/TODO.md');
+    expect(told, 1, reason: 'the same file again');
+
+    files.removeListener(hear);
+    controller.setTodoFile('/q', null);
+    expect(told, 1);
+    expect(files.value, {'/p': '/p/TODO.md', '/q': null}, reason: 'read now');
+  });
+
+  test('loads what the memory holds', () async {
+    final stored = WindowLayout.initial
+        .carriedToLeft(CompactBlockKind.devices)
+        .encode();
+    final window = await WindowController.load(ListMemory(stored));
+    expect(window.layout.left, [CompactBlockKind.devices]);
+  });
+
+  test(
+    'a memory that fails or holds nothing readable gives the first layout',
+    () async {
+      final failing = ListMemory()..refuses = true;
+      expect(
+        (await WindowController.load(failing)).layout.encode(),
+        WindowLayout.initial.encode(),
+      );
+      expect(
+        (await WindowController.load(ListMemory('{{'))).layout.encode(),
+        WindowLayout.initial.encode(),
+      );
+    },
+  );
+
+  test('every change is told and written down', () async {
+    final memory = ListMemory();
+    final window = WindowController(memory: memory);
+    var told = 0;
+    window.addListener(() => told += 1);
+
+    window.carryBlockToTab(
+      CompactBlockKind.devices,
+      PanelTab.health,
+      beside: CompactBlockKind.processes,
+      before: true,
+    );
+    window.carryBlockToLeft(CompactBlockKind.processes);
+    window.carryBlockToTab(CompactBlockKind.charts, PanelTab.todo);
+    window.toggleTab(PanelTab.health, world: false);
+    window.showCentre(DashboardSection.settings);
+    await pumpEventQueue();
+
+    expect(told, 5);
+    expect(memory.writes, hasLength(5));
+    final last = WindowLayout.decode(memory.writes.last)!;
+    expect(last.blocksOf(PanelTab.health), [
+      CompactBlockKind.alerts,
+      CompactBlockKind.devices,
+    ]);
+    expect(last.blocksOf(PanelTab.todo), [
+      CompactBlockKind.trackerReleases,
+      CompactBlockKind.trackerWorking,
+      CompactBlockKind.todo,
+      CompactBlockKind.trackerDeferred,
+      CompactBlockKind.trackerArchive,
+      CompactBlockKind.charts,
+    ]);
+    expect(last.left, [CompactBlockKind.processes]);
+    expect(last.rightShut, isTrue);
+    expect(last.centre, DashboardSection.settings);
+  });
+
+  test('the signs are stilled and started again, and written down', () async {
+    final memory = ListMemory();
+    final window = WindowController(memory: memory);
+    var told = 0;
+    window.addListener(() => told += 1);
+
+    window.toggleSignMotion();
+    expect(window.layout.signsMove, isFalse);
+    window.toggleSignMotion();
+    await pumpEventQueue();
+
+    expect(window.layout.signsMove, isTrue);
+    expect(told, 2);
+    expect(
+      [for (final text in memory.writes) WindowLayout.decode(text)!.signsMove],
+      [false, true],
+    );
+  });
+
+  test('the sign style is changed and written down', () async {
+    final memory = ListMemory();
+    final window = WindowController(memory: memory);
+    var told = 0;
+    window.addListener(() => told += 1);
+
+    window.setSignStyle(SignStyle.cups);
+    await pumpEventQueue();
+
+    expect(window.layout.signStyle, SignStyle.cups);
+    expect(told, 1);
+    expect(
+      [for (final text in memory.writes) WindowLayout.decode(text)!.signStyle],
+      [SignStyle.cups],
+    );
+  });
+
+  test('the console font is changed and written down', () async {
+    final memory = ListMemory();
+    final window = WindowController(memory: memory);
+
+    window.setConsoleFont('JetBrains Mono');
+    await pumpEventQueue();
+
+    expect(window.layout.consoleFont, 'JetBrains Mono');
+    expect(
+      [
+        for (final text in memory.writes)
+          WindowLayout.decode(text)!.consoleFont,
+      ],
+      ['JetBrains Mono'],
+    );
+  });
+
+  test('the console weight is changed and written down', () async {
+    final memory = ListMemory();
+    final window = WindowController(memory: memory);
+
+    window.setConsoleWeight(300);
+    await pumpEventQueue();
+
+    expect(window.layout.consoleWeight, 300);
+    expect(
+      [
+        for (final text in memory.writes)
+          WindowLayout.decode(text)!.consoleWeight,
+      ],
+      [300],
+    );
+  });
+
+  test('the bold weight is changed and written down', () async {
+    final memory = ListMemory();
+    final window = WindowController(memory: memory);
+
+    window.setConsoleBold(800);
+    await pumpEventQueue();
+
+    expect(window.layout.consoleBold, 800);
+    expect(
+      [
+        for (final text in memory.writes)
+          WindowLayout.decode(text)!.consoleBold,
+      ],
+      [800],
+    );
+  });
+
+  test('the todo choices are changed and written down', () async {
+    final memory = ListMemory();
+    final window = WindowController(memory: memory);
+    var told = 0;
+    window.addListener(() => told += 1);
+
+    window.setTodoFile('/p', '/p/todo.md');
+    window.setTodoDoneOpen(true);
+    await pumpEventQueue();
+
+    expect(told, 2);
+    expect(memory.writes, hasLength(2));
+    final last = WindowLayout.decode(memory.writes.last)!;
+    expect(last.todoFiles, {'/p': '/p/todo.md'});
+    expect(last.todoDoneOpen, isTrue);
+  });
+
+  /// Review fix: a block moved onto a folded side vanished with no sign of
+  /// where it went. The ⋯ sends a block into a tab through here, and opens
+  /// the folded panel on it.
+  test('a block sent into a tab of a folded panel unfolds it', () async {
+    final memory = ListMemory();
+    final window = WindowController(memory: memory);
+    window.toggleTab(PanelTab.health, world: false);
+
+    window.carryBlockToLeft(CompactBlockKind.devices);
+    window.sendBlockToTab(CompactBlockKind.devices, PanelTab.health);
+    await pumpEventQueue();
+
+    expect(
+      window.layout.blocksOf(PanelTab.health).last,
+      CompactBlockKind.devices,
+    );
+    expect(window.layout.rightShut, isFalse);
+    final written = WindowLayout.decode(memory.writes.last)!;
+    expect(written.blocksOf(PanelTab.health).last, CompactBlockKind.devices);
+    expect(written.rightShut, isFalse);
+  });
+
+  test('a change to the same layout says nothing', () async {
+    final memory = ListMemory();
+    final window = WindowController(memory: memory);
+    var told = 0;
+    window.addListener(() => told += 1);
+
+    window.carryBlockToTab(CompactBlockKind.devices, PanelTab.health);
+    window.showCentre(DashboardSection.overview);
+    await pumpEventQueue();
+
+    expect(told, 0);
+    expect(memory.writes, isEmpty);
+  });
+
+  test('a drag is drawn at once and written once it ends', () async {
+    final memory = ListMemory();
+    final window = WindowController(memory: memory);
+    var told = 0;
+    window.addListener(() => told += 1);
+
+    window.resize(WindowSide.left, 320, windowWidth: 2000);
+    window.resize(WindowSide.left, 340, windowWidth: 2000);
+    await pumpEventQueue();
+    expect(told, 2);
+    expect(memory.writes, isEmpty);
+
+    window.resizeEnded();
+    await pumpEventQueue();
+    expect(WindowLayout.decode(memory.writes.single)!.leftWidth, 340);
+  });
+
+  test(
+    'the seed comes once and only before the owner arranged anything',
+    () async {
+      final memory = ListMemory();
+      final window = WindowController(memory: memory);
+
+      window.seedFrom(
+        panelSaid([const CompactBlockChoice(id: 'processes', shown: false)]),
+      );
+      window.seedFrom(
+        panelSaid([const CompactBlockChoice(id: 'devices', shown: false)]),
+      );
+      await pumpEventQueue();
+
+      // Hidden then, last in its tab now.
+      expect(window.layout.blocksOf(PanelTab.health), [
+        CompactBlockKind.charts,
+        CompactBlockKind.alerts,
+        CompactBlockKind.devices,
+        CompactBlockKind.processes,
+      ]);
+      expect(memory.writes, hasLength(1));
+    },
+  );
+
+  test('the seed does not undo what the owner did first', () async {
+    final window = WindowController(memory: ListMemory());
+    window.carryBlockToLeft(CompactBlockKind.processes);
+
+    window.seedFrom(
+      panelSaid([const CompactBlockChoice(id: 'processes', shown: false)]),
+    );
+
+    expect(window.layout.left, [CompactBlockKind.processes]);
+    expect(window.layout.tabOf(CompactBlockKind.processes), isNull);
+  });
+
+  test('a resize before the first snapshot does not cost the seed', () async {
+    final window = WindowController(memory: ListMemory());
+    window.resize(WindowSide.left, 400, windowWidth: 2000);
+    window.resizeEnded();
+
+    window.seedFrom(
+      panelSaid([const CompactBlockChoice(id: 'processes', shown: false)]),
+    );
+
+    expect(
+      window.layout.blocksOf(PanelTab.health).last,
+      CompactBlockKind.processes,
+    );
+    expect(window.layout.leftWidth, 400);
+  });
+
+  test('the console in the centre is written down, and a page takes its '
+      'place', () async {
+    final memory = ListMemory();
+    final window = WindowController(memory: memory);
+
+    window.showCentre(DashboardSection.overview, job: '975e0f1b');
+    window.showCentre(DashboardSection.overview, job: '975e0f1b');
+    window.showCentre(DashboardSection.alerts);
+    await pumpEventQueue();
+
+    expect(memory.writes, hasLength(2));
+    expect(WindowLayout.decode(memory.writes.first)!.centreJob, '975e0f1b');
+    expect(WindowLayout.decode(memory.writes.last)!.centreJob, isNull);
+    expect(window.layout.centre, DashboardSection.alerts);
+  });
+
+  test('the place of the centre is drawn at once and never written', () async {
+    final memory = ListMemory();
+    final window = WindowController(memory: memory);
+    addTearDown(window.dispose);
+    var told = 0;
+    window.addListener(() => told += 1);
+
+    window.showPlace('/p');
+    window.showPlace('/p');
+    await pumpEventQueue();
+
+    expect(window.layout.place, '/p');
+    expect(told, 1);
+    expect(memory.writes, isEmpty);
+  });
+
+  test('a tab pressed is remembered at the place and written down', () async {
+    final memory = ListMemory();
+    final window = WindowController(memory: memory);
+    addTearDown(window.dispose);
+
+    window.showPlace('/p');
+    window.toggleTab(PanelTab.source, world: false);
+    window.toggleTab(PanelTab.source, world: false);
+    await pumpEventQueue();
+
+    expect(window.layout.memoryAt(world: false), (
+      tab: PanelTab.source,
+      folded: true,
+    ));
+    expect(memory.writes, hasLength(2));
+    expect(WindowLayout.decode(memory.writes.last)!.tabMemory, {
+      '/p': (tab: PanelTab.source, folded: true),
+    });
+
+    window.showPlace(noProjectPlace);
+    expect(window.layout.memoryAt(world: false), (
+      tab: PanelTab.health,
+      folded: false,
+    ));
+  });
+
+  test('a tab opened opens the panel and never folds it', () async {
+    final memory = ListMemory();
+    final window = WindowController(memory: memory);
+    addTearDown(window.dispose);
+    window.toggleTab(PanelTab.health, world: false);
+
+    window.openTab(PanelTab.todo);
+    window.openTab(PanelTab.todo);
+    await pumpEventQueue();
+
+    expect(window.layout.memoryAt(world: false), (
+      tab: PanelTab.todo,
+      folded: false,
+    ));
+    expect(memory.writes, hasLength(2), reason: 'the second changed nothing');
+  });
+
+  test('a write the memory refuses does not escape the press', () async {
+    final memory = ListMemory()..refuses = true;
+    final window = WindowController(memory: memory);
+
+    window.carryBlockToTab(
+      CompactBlockKind.processes,
+      PanelTab.health,
+      beside: CompactBlockKind.charts,
+      before: true,
+    );
+    await pumpEventQueue();
+
+    expect(
+      window.layout.blocksOf(PanelTab.health)[1],
+      CompactBlockKind.processes,
+    );
+  });
+
+  test('file tabs are told and written down', () async {
+    final memory = ListMemory();
+    final window = WindowController(memory: memory);
+    addTearDown(window.dispose);
+    const key = 'job:0123abcd';
+    window.openFileTab(key, '/p/a.md');
+    window.openFileTab(key, '/p/b.md');
+    window.moveFileTab(key, '/p/b.md', 0);
+    await pumpEventQueue();
+    expect(WindowLayout.decode(memory.writes.last)!.fileTabs[key]!.files, [
+      '/p/b.md',
+      '/p/a.md',
+    ]);
+    window.showFileTab(key, null);
+    window.closeFileTab(key, '/p/a.md');
+    window.keepFileTabs((_) => true);
+    await pumpEventQueue();
+    expect(memory.writes, hasLength(5));
+    final last = WindowLayout.decode(memory.writes.last)!;
+    expect(last.fileTabs[key], const FileTabs(files: ['/p/b.md']));
+    window.keepFileTabs((_) => false);
+    await pumpEventQueue();
+    expect(WindowLayout.decode(memory.writes.last)!.fileTabs, isEmpty);
+  });
+
+  test("a row's History is written down and goes with it", () async {
+    final memory = ListMemory();
+    final window = WindowController(memory: memory);
+    addTearDown(window.dispose);
+    const key = 'job:0123abcd';
+    window.setHistoryDrawerOf(key, const HistoryDrawerPlace(full: true));
+    await pumpEventQueue();
+    expect(
+      WindowLayout.decode(memory.writes.last)!.sessionPanes[key],
+      const SessionPanes(historyFull: true),
+    );
+    window.keepFileTabs((_) => true);
+    window.keepFileTabs((_) => false);
+    await pumpEventQueue();
+    expect(WindowLayout.decode(memory.writes.last)!.sessionPanes, isEmpty);
+  });
+}

@@ -1,0 +1,3253 @@
+import 'dart:async';
+import 'dart:io' show Platform;
+import 'dart:math' as math;
+
+import 'package:clock/clock.dart';
+import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
+import 'package:flutter/gestures.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../app/app_controller.dart';
+import '../app/app_dialog.dart';
+import '../app/dashboard_section.dart';
+import '../app/formatting.dart';
+import '../app/localized_app.dart';
+import '../console/bottom_memory.dart';
+import '../console/busy_question.dart';
+import '../console/codex_draft.dart';
+import '../console/console_conductor.dart';
+import '../console/console_font.dart';
+import '../console/console_keys.dart';
+import '../console/console_launch.dart';
+import '../console/console_link.dart';
+import '../console/console_metrics.dart';
+import '../console/console_palette.dart';
+import '../console/console_session.dart';
+import '../console/conversation_prompt.dart' show conversationPromptDrafts;
+import '../console/picker_card.dart' show PickerCard;
+import '../console/project_history.dart';
+import '../console/session_words.dart' show heldTaskWords;
+import '../console/shell_terminal.dart';
+import '../core/model/agent_session.dart';
+import '../core/model/own_rules.dart';
+import '../core/model/protocol_values.dart';
+import '../core/model/settings.dart';
+import '../core/model/sign_style.dart';
+import '../core/model/snapshot.dart';
+import '../core/native/native_control.dart';
+import '../l10n/app_localizations.dart';
+import '../launch/launch_controller.dart';
+import '../launch/launching_row.dart';
+import '../launch/new_session_dialog.dart';
+import '../launch/new_session_flow.dart';
+import '../launch/new_session_rules.dart';
+import '../panel/block_arrangement.dart';
+import '../panel/block_carry.dart';
+import '../panel/block_colour.dart';
+import '../panel/block_menu.dart';
+import '../panel/blocks/agent_marks.dart' show AgentMark, AgentSign;
+import '../panel/blocks/agents_block.dart'
+    show
+        SessionHeldCards,
+        isCalling,
+        markLamp,
+        markMoving,
+        panelLabel,
+        sessionMark;
+import '../panel/blocks/git_block.dart' show gitFolderOf;
+import '../panel/blocks/session_sections.dart';
+import '../panel/blocks/todo_block.dart';
+import '../panel/compact_block.dart' show quietedFurther;
+import '../panel/compact_panel.dart';
+import '../panel/panel_host.dart';
+import '../project/git_watch.dart';
+import '../shared/dialogs/show_session_dialog.dart';
+import '../todo/todo_book.dart';
+import '../todo/todo_pane.dart';
+import '../todo/todo_text.dart';
+import '../tracker/tracker_book.dart';
+import '../tracker/tracker_model.dart' show trackerPageKey, trackerTabOf;
+import '../tracker/tracker_row_parts.dart'
+    show trackerTypeColour, trackerTypeSign;
+import '../tracker/tracker_task_view.dart';
+import '../world/view/chronicle_panel.dart';
+import '../world/world_runner.dart';
+import 'agent_versions.dart';
+import 'centre.dart';
+import 'code_editors.dart';
+import 'consent_request.dart';
+import 'edit_menu.dart';
+import 'file_drop.dart';
+import 'lease_grant_teller.dart';
+import 'old_versions_strip.dart';
+import 'panel_tab.dart';
+import 'quit_plaque.dart';
+import 'recent_stops.dart';
+import 'status_bar.dart';
+import 'stop_switcher.dart';
+import 'tab_rail.dart';
+import 'tracker_held_tabs.dart';
+import 'window_controller.dart';
+import 'window_layout.dart';
+import 'window_tracker_sessions.dart';
+
+/// The app's one window: the agents and the blocks moved beside them on the
+/// left, the other blocks on the right, and in the centre the page the owner
+/// opened.
+///
+/// It owns what the floating panel and the dashboard each did for itself:
+/// starting the controller, answering the host, remembering the theme. Two
+/// sides of one controller must not start it twice, and must not tell the
+/// host the theme twice.
+class SaqlumeWindow extends StatefulWidget {
+  const SaqlumeWindow({
+    super.key,
+    required this.controller,
+    required this.window,
+    required this.consoles,
+    required this.links,
+    required this.bottoms,
+    required this.todo,
+    required this.launches,
+    required this.chooseFolder,
+    required this.world,
+    this.watchGit,
+    this.native = const NativeControl(),
+    this.builtAt,
+    this.showBuildMoments = true,
+    this.agentVersions,
+  });
+
+  final AppController controller;
+  final WindowController window;
+
+  /// The consoles of background jobs the centre shows: the window opens the
+  /// one it showed last, and lets every one go at Cmd-Q.
+  final ConsoleConductor consoles;
+  final ConsoleLinks links;
+
+  /// How each agent's bottom terminal was left, open and how high.
+  final BottomMemory bottoms;
+
+  /// The task files the consoles show, written at Cmd-Q.
+  final TodoBook todo;
+
+  /// What a new session is launched with and remembered by, and how it
+  /// asks for a folder.
+  final LaunchController launches;
+  final FolderChooser chooseFolder;
+
+  /// The world of the «World» page, which the app owns.
+  final WorldRunner world;
+
+  /// Makes the window's own watch of the console's checkout, which the
+  /// Source Control button counts the changes of; none, a real one.
+  final GitWatch Function()? watchGit;
+  final NativeControl native;
+
+  /// When this build was made, for the About panel; null when nothing could
+  /// say.
+  final DateTime? builtAt;
+
+  /// Whether the About panel is told when this build and its helper were
+  /// made: a debug build's question, never a release's.
+  final bool showBuildMoments;
+
+  /// The unused old versions of Claude Code and Codex the Health tab
+  /// offers to clear, and the bundle's script that clears them; none, no
+  /// line.
+  final AgentVersions? agentVersions;
+
+  /// What Cmd-Q does with the keys before the files are written: a To Do
+  /// row's field lets them go and puts its words in. Not a picker's card's:
+  /// its draft keeps the field to give them back to after the restart,
+  /// «курсор в консоли» (the owner, 2026-12-02).
+  static void letTheKeysGoForQuit() {
+    if (PickerCard.holdsKeys()) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+  }
+
+  @override
+  State<SaqlumeWindow> createState() => _SaqlumeWindowState();
+}
+
+class _SaqlumeWindowState extends State<SaqlumeWindow> {
+  /// The section every session stands in, which the Agents block tells and
+  /// the line of state wears: see [SessionSections].
+  final _sections = SessionSections();
+
+  /// What the host tells the window: a section asked for by the menu bar,
+  /// the «View» menu or a banner; a tab of the right panel to open or fold,
+  /// by ⌃⌘H, ⌃⌘G, ⌃⌘T or ⌃⌘W of «View → Panels», told as `toggleTab`
+  /// ([_toggleTab]); the terminal the owner is looking at, which the host
+  /// watches and the window relays to the helper; a console to open or
+  /// show, from a banner; a new session, from the «File» menu; and Cmd-Q,
+  /// which waits for the consoles' viewers to be let go.
+  static const _fromHost = MethodChannel('saqlume/window');
+
+  late final WindowPanelHost _host = WindowPanelHost(
+    widget.controller,
+    widget.consoles,
+    widget.native,
+    _startNewSession,
+    _openTerminal,
+    const SystemLinkOpener(),
+    () => widget.launches.shownLogins,
+    _codeEditors,
+    BookTrackerHolding(_tracker),
+  );
+
+  /// Follows the checkout of the console the centre shows, for the number on
+  /// the Source Control button. The Git block keeps a watch of its own, for
+  /// as long as it is built; this one runs while the window does.
+  late final GitWatch _git = (widget.watchGit ?? GitWatch.new)();
+
+  /// The window's task files, which the To Do count is read from.
+  late final ValueListenable<Map<String, String?>> _todoFiles = widget.window
+      .watch((layout) => layout.todoFiles);
+
+  /// The task file of the project the centre shows, which the To Do count
+  /// is read from; none while it shows none, or the project has no file.
+  /// Opened here, never by the column's build: [TodoBook.open] makes the
+  /// document and starts watching its file.
+  final _todoDocument = ValueNotifier<TodoDocument?>(null);
+
+  /// The task trackers of the window's projects, which the To Do block
+  /// shows and the To Do count is read from for a project that has one.
+  late final TrackerBook _tracker = TrackerBook(widget.controller);
+
+  /// The file tabs under a tracker folder the helper renamed, moved after it.
+  late final TrackerTabsFollower _trackerTabs;
+
+  /// Each session's current tasks pinned beside its console.
+  late final TrackerHeldTabs _heldTabs;
+
+  /// Tells a session at rest that the phone it queued for is its now.
+  late final LeaseGrantTeller _grants = LeaseGrantTeller(
+    sessions: () => _tracker.sessions,
+    take: widget.controller.takeLeaseNotice,
+  );
+
+  /// The projects whose tracker the window has started keeping current, by
+  /// [TrackerBook.watch], once each.
+  final _trackersWatched = <String>{};
+
+  TodoDocument? _shownTodoDocument() {
+    final project = widget.todo.shownProject;
+    if (project != null &&
+        _tracker.hasFolder(project) &&
+        _trackersWatched.add(project)) {
+      unawaited(_tracker.watch(project));
+    }
+    final path = project == null ? null : _todoFiles.value[project];
+    return path == null ? null : widget.todo.open(path);
+  }
+
+  /// The centre went to another project, or the window to another file of
+  /// its own: the count follows. After the frame if one is being built, as
+  /// [_followPlace] does: the column listens to what is set.
+  void _followTodoFile() {
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _followTodoFile();
+      });
+      return;
+    }
+    _todoDocument.value = _shownTodoDocument();
+  }
+
+  /// Control-Tab's order of what the centre has shown: see [RecentStops].
+  final _recent = RecentStops();
+
+  /// Control-Tab where the keys are, and in a console, which asks for it by
+  /// [TurnCentreIntent] rather than sending the key to its program.
+  late final _turn = CallbackAction<TurnCentreIntent>(
+    onInvoke: (intent) {
+      _turnCentre(back: intent.back);
+      return null;
+    },
+  );
+
+  /// The code editors of the Mac, asked for once the window is up and again
+  /// at each press; the one remembered is the layout's.
+  late final _codeEditors = CodeEditors.native(widget.window, widget.native)
+    ..refresh()
+    ..addListener(_tellFolderMenu);
+
+  /// A Cmd-click on a text file in a console opens it with [_codeEditors].
+  late final _consoleEditor = CodeEditorForConsole(
+    _codeEditors,
+    isText: widget.native.isTextFile,
+    context: () => mounted ? context : null,
+  );
+
+  /// «Choose file…» and «Create…» of the tasks: the host's panels.
+  late final TodoChooser _chooseTodo = (
+    file: (startingAt) => widget.native.chooseTodoFile(startingAt: startingAt),
+    newFile: (startingAt, name) =>
+        widget.native.chooseNewTodoFile(startingAt: startingAt, name: name),
+  );
+
+  /// «+» on a side and the «File» menu both start here: one flow, so a
+  /// second press while the picker is open finds it taken.
+  late final _flow = NewSessionFlow(
+    launches: widget.launches,
+    chooseFolder: widget.chooseFolder,
+    ask: (ask) => showNewSessionDialog(context, ask),
+    rows: _rows,
+    launch: _launch,
+  );
+
+  /// The owner's sections launches go into: by the request of a launch with
+  /// no job yet, the same one «Ещё раз» launches again, then by the job it
+  /// found, until the helper shows its row.
+  final _launchSections = Map<LaunchRequest, String>.identity();
+  final _jobSections = <String, String>{};
+
+  /// The sections asked for a job's row and not yet in the settings: the
+  /// row stands there meanwhile. Gone once the settings place it, or once
+  /// the helper refused.
+  final _sentSections = <String, String>{};
+
+  /// The jobs of the window's launches made Saqlume's, or being made so: a
+  /// refused mark leaves, and the next report asks again.
+  final _markedOwn = <String>{};
+
+  /// The jobs whose mark the helper refused at least once: the banner said
+  /// so, and the tries after it go to the journal only.
+  final _markRefused = <String>{};
+
+  /// For each console on a job: the job it shows and the snapshot it first
+  /// showed it under. A snapshot from before is no word on the job: the
+  /// question that made it Saqlume's opens the console before the helper's
+  /// next look.
+  final _shownUnder = <ConsoleSession, (String, Snapshot?)>{};
+
+  /// The jobs whose console the window is closing.
+  final _closingForeign = <String>{};
+
+  /// The id each launch's row goes by, for the life of its console.
+  final _launchIds = Expando<String>();
+  var _launchCount = 0;
+
+  /// The launches whose job's row a snapshot has shown: the helper's from
+  /// then on.
+  final _seenLaunches = Expando<bool>();
+
+  /// Whether the window is in the owner's sight, as the host says: asked
+  /// once at start, told on every change after. In sight until it says
+  /// otherwise. The «World» page draws its map only while it is.
+  final _windowInSight = ValueNotifier<bool>(true);
+
+  /// What the recent folders were last made of: the launches remembered and
+  /// the rows' folders and starts. The disk is asked about them on a change
+  /// only, not at every snapshot.
+  List<Object?>? _recentFrom;
+
+  /// The recent folders as the host was last told them; null when the host
+  /// did not take them. None until there are some.
+  List<({String path, String title})>? _toldRecent = const [];
+
+  /// What the host has been told, so it is told again only on a change: the
+  /// controller notifies on every snapshot, five seconds apart.
+  AppTheme? _toldTheme;
+  String? _toldTitle;
+  double? _toldMinimum;
+
+  /// What «View → Terminal» was last said to be; null before the first word
+  /// and after a host that did not take it.
+  bool? _toldTerminalMenu;
+
+  /// «File → Open in Code Editor» and «Show in Finder» as the host was last
+  /// told them; null when it did not take them.
+  ({bool editor, bool finder})? _toldFolderMenu;
+
+  /// «Tools → Delete the Tracker of …» as the host was last told it: its
+  /// title, or none for unavailable. Unset till told, and when it did not
+  /// take it.
+  ({String? title})? _toldTrackerMenu;
+
+  /// What «View → Animation» was last said to be, the same way.
+  bool? _toldSignMotion;
+
+  /// What «View → Signs» was last said to be, the same way.
+  SignStyle? _toldSignStyle;
+
+  /// Whether a world exists, and with it the World's tab of the right
+  /// panel.
+  late bool _hasWorld;
+  late int _seenCreations;
+
+  /// What «View → Panels → World» was last said to be, the same way as
+  /// [_toldTerminalMenu].
+  bool? _toldWorldMenu;
+
+  /// «New task» of the To Do block in the right panel: the window holds
+  /// it, so that ⌃⌘T, opening the To Do tab, hands the field the keys.
+  final _newTask = FocusNode(debugLabel: 'new-task');
+
+  /// The About panel's lines as the host was last told them; null when the
+  /// host did not take them, so the next change tells them again. None
+  /// until there is something to say.
+  List<String>? _toldAbout = const [];
+
+  /// The mirror as the host was last told it; null when the host did not
+  /// take it, so the next change tells it whole.
+  List<String>? _toldTtys = const [];
+  String? _toldShown;
+  var _toldWindowTerminals = 0;
+  List<String> _toldWindowTtys = const [];
+
+  /// The snapshot the consoles were last told of: the controller notifies
+  /// for much else.
+  Snapshot? _followed;
+
+  /// The consent plaque as the host was last told it, for its panel in a
+  /// corner of the screen. None until there is one: the host has nothing to
+  /// take down at launch.
+  ConsentPanelText? _toldPlaque;
+
+  /// False when the host did not take the last plaque, so the next look
+  /// tells it again whatever it is.
+  var _plaqueTold = true;
+
+  /// True while [initState] runs: what [_followConsoles] hears meanwhile
+  /// waits for the end of the first frame, whether the window is built in a
+  /// frame, as in the cases, or before any, as at a real start.
+  var _starting = true;
+
+  @override
+  void initState() {
+    super.initState();
+    // The window's terminals as it left them: rows now, shells when shown.
+    // Before anything is heard: the console of the centre opening tells the
+    // layout what terminals there are, and there were none yet.
+    widget.consoles.restoreTerminals(widget.window.layout.terminals);
+    widget.links.editor = _consoleEditor;
+    _trackerTabs = TrackerTabsFollower(book: _tracker, window: widget.window);
+    _heldTabs = TrackerHeldTabs(
+      book: _tracker,
+      window: widget.window,
+      controller: widget.controller,
+      consoles: widget.consoles,
+      // The centre follows the item it shows to its place (task 125).
+      place: (project, number) =>
+          widget.links.trackerItem?.call(project, number),
+    );
+    // ▶ of the tracker's rows, and the owner's words typed to its sessions.
+    _tracker.sessions = windowTrackerSessions(
+      widget.controller,
+      widget.consoles,
+      _host,
+      widget.native,
+      openRow: _openSessionRow,
+    );
+    _hasWorld = widget.world.world != null;
+    _seenCreations = widget.world.creations;
+    widget.world.addListener(_followWorldData);
+    widget.controller.addListener(_followController);
+    _paintTerminals();
+    widget.window.addListener(_followWindow);
+    widget.consoles.addListener(_followConsoles);
+    widget.todo.addListener(_followPlace);
+    widget.todo.addListener(_followCheckout);
+    _followCheckout();
+    widget.todo.addListener(_followTodoFile);
+    widget.todo.addListener(_tellTrackerMenu);
+    _tracker
+      ..addListener(_tellTrackerMenu)
+      ..addListener(_announceStageStops)
+      ..addListener(_keepStops);
+    _todoFiles.addListener(_followTodoFile);
+    _todoDocument.value = _shownTodoDocument();
+    widget.launches.addListener(_tellRecentFolders);
+    widget.controller.runs?.addListener(_tellConsentPlaque);
+    widget.controller.beforeLocalDataGoes(_letGoBeforeDataGoes);
+    widget.controller.captures?.addListener(_tellConsentPlaque);
+    widget.controller.privacyPrompts?.addListener(_tellConsentPlaque);
+    _fromHost.setMethodCallHandler(_answerTheHost);
+    // After the handler, so a change told meanwhile is heard: the answer is
+    // as new as any word the host sent before it.
+    unawaited(
+      widget.native.windowInSight().then((shown) {
+        if (mounted) _windowInSight.value = shown;
+      }, onError: (Object _) {}),
+    );
+    HardwareKeyboard.instance.addHandler(_watchKeys);
+    FocusManager.instance.addEarlyKeyEventHandler(_keysFirst);
+    // The console the centre showed when the window was last closed, before
+    // the first frame: `main` handed it in only when its job is still there.
+    if (widget.controller.centreJob case final job?) widget.consoles.open(job);
+    // The terminal in the centre comes back there, over the page under it.
+    if (widget.window.layout.centreTerminal case final id?
+        when widget.controller.centreJob == null) {
+      widget.controller.showTerminal(id);
+    }
+    // The codex conversation the centre showed comes back by `codex resume`
+    // in a terminal opened for it.
+    if (widget.window.layout.centreThread case (:final folder, :final thread)
+        when widget.controller.centreJob == null) {
+      _host.resumeThread(folder, thread);
+    }
+    unawaited(widget.controller.start());
+    _followController();
+    _followWindow();
+    _followConsoles();
+    _starting = false;
+  }
+
+  @override
+  void dispose() {
+    _sections.dispose();
+    _codexWatch?.cancel();
+    _fromHost.setMethodCallHandler(null);
+    HardwareKeyboard.instance.removeHandler(_watchKeys);
+    FocusManager.instance.removeEarlyKeyEventHandler(_keysFirst);
+    _switcherDue?.cancel();
+    widget.world.removeListener(_followWorldData);
+    widget.controller.removeListener(_followController);
+    widget.window.removeListener(_followWindow);
+    widget.consoles.removeListener(_followConsoles);
+    widget.todo.removeListener(_followPlace);
+    widget.todo.removeListener(_followCheckout);
+    widget.todo.removeListener(_followTodoFile);
+    widget.todo.removeListener(_tellTrackerMenu);
+    _tracker
+      ..removeListener(_tellTrackerMenu)
+      ..removeListener(_announceStageStops)
+      ..removeListener(_keepStops);
+    _todoFiles.removeListener(_followTodoFile);
+    _todoDocument.dispose();
+    _trackerTabs.dispose();
+    _heldTabs.dispose();
+    _tracker.dispose();
+    _git.dispose();
+    widget.launches.removeListener(_tellRecentFolders);
+    if (identical(widget.links.editor, _consoleEditor)) {
+      widget.links.editor = null;
+    }
+    _codeEditors.dispose();
+    _windowInSight.dispose();
+    _newTask.dispose();
+    _quitPlacesWatch?.cancel();
+    // A window gone answers its question: the quit is not left waiting.
+    _quitAsking
+      ..answer(false)
+      ..dispose();
+    widget.controller.runs?.removeListener(_tellConsentPlaque);
+    widget.controller.captures?.removeListener(_tellConsentPlaque);
+    widget.controller.privacyPrompts?.removeListener(_tellConsentPlaque);
+    super.dispose();
+  }
+
+  /// The colour of the Agents block's section of terminals, as the
+  /// settings hold it, told to what wears it: see
+  /// [SessionSections.terminals].
+  void _paintTerminals() => _sections.paintTerminals(
+    terminalsPaint(widget.controller.settings.sectionColours),
+  );
+
+  void _followController() {
+    // The session's folder may have moved with the helper's answer.
+    _followCheckout();
+    // A page can notify while it is being built, and the layout must not be
+    // changed under a build that is running: the change waits for the frame
+    // to end, as the language does in `LocalizedApp`.
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _followController();
+      });
+      return;
+    }
+    final controller = widget.controller;
+    _paintTerminals();
+    _recent.shown(_centreStop);
+    _keepStops();
+    // A page in the centre: the console it showed goes out of sight, and one
+    // whose viewer has left goes for good, as does a launch.
+    if (!controller.centreHoldsConsole && widget.consoles.shown != null) {
+      widget.consoles.hide();
+    }
+    // The helper alone reads what a viewer shows; each new snapshot is
+    // passed on, and no snapshot keeps what the consoles knew.
+    final snapshot = controller.snapshot;
+    if (snapshot != null && !identical(snapshot, _followed)) {
+      _followed = snapshot;
+      widget.consoles.follow(snapshot.agentRows);
+      unawaited(_grants.follow(snapshot.deviceLeases, snapshot.agentRows));
+      _placeLaunched();
+      _watchCodex();
+      _tellCodexIn();
+    }
+    _keepFileTabs();
+    _reportLaunches();
+    _tellRecentFolders();
+    _reportCentre();
+    _tellTerminals();
+    _tellTerminalMenu();
+    _tellFolderMenu();
+    _reportShellTerminals();
+    final job = controller.centreJob;
+    widget.window.showCentre(
+      controller.section,
+      job: job == null ? null : controller.centreConsole.job ?? job,
+      terminal: controller.centreTerminal,
+      item: controller.centreItem,
+    );
+    _retitle();
+    _tellAbout();
+    _tellConsentPlaque();
+    _followPlace();
+    if (controller.snapshot == null) return;
+    // The panel's old arrangement, the first time the window is opened: the
+    // controller of the layout knows whether it has already been arranged.
+    widget.window.seedFrom(controller.settings);
+    _rememberTheme(controller.settings.theme);
+  }
+
+  void _followConsoles() {
+    if (_starting ||
+        SchedulerBinding.instance.schedulerPhase ==
+            SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance
+        ..addPostFrameCallback((_) {
+          if (mounted) _followConsoles();
+        })
+        ..ensureVisualUpdate();
+      return;
+    }
+    // The job a launch found: the centre holds its console from now on, and
+    // the layout remembers it.
+    if (widget.controller.centreLaunches) {
+      if (widget.consoles.shown?.job case final job?) {
+        widget.controller.showConsole(job);
+      }
+    }
+    // The console in the centre closed, its viewer gone to Claude Code's
+    // list or ended: the centre shows what it showed before, as for codex.
+    if (widget.consoles.takeShownLeft() &&
+        widget.controller.centreHoldsConsole) {
+      _showBefore(
+        leaving: switch (widget.controller.centreJob) {
+          final job? => ConsoleStop(job),
+          null => null,
+        },
+      );
+    }
+    _letCodexGo();
+    _watchCodex();
+    _tellCodexIn();
+    // The terminal in the centre closed, by its «×» or its shell's `exit`:
+    // the centre goes back to what it showed before it.
+    if (widget.controller.centreTerminal case final id?
+        when widget.consoles.terminal(id) == null) {
+      if (widget.controller.terminalClosed(id) case final job?) {
+        widget.consoles.open(job);
+      }
+    }
+    _reportShellTerminals();
+    _placeLaunched();
+    _reportLaunches();
+    _reportCentre();
+    _tellTerminals();
+    _tellTerminalMenu();
+    _tellFolderMenu();
+    _retitle();
+    _followPlace();
+    _keepStops();
+  }
+
+  /// Points the window's watch at the checkout of the console's session,
+  /// where the Git block looks: [gitFolderOf]. [GitWatch.follow] reads files
+  /// and tells no one, so it is safe while a frame is built.
+  void _followCheckout() => _git.follow(
+    gitFolderOf(
+      widget.todo,
+      widget.controller.agentRows,
+      Platform.environment['HOME'] ?? '',
+    ),
+  );
+
+  /// What the buttons of the column count: the changes of the console's
+  /// checkout, and the open tasks of its project.
+  Widget _rail(Widget Function(Map<PanelTab, int> counts) build) =>
+      ListenableBuilder(
+        // The book too: the centre may go to a project with a tracker while
+        // the file shown stays none.
+        listenable: Listenable.merge([
+          _git,
+          _todoDocument,
+          _tracker,
+          widget.todo,
+        ]),
+        builder: (context, _) {
+          final document = _todoDocument.value;
+          final project = widget.todo.shownProject;
+          Widget counted() {
+            final items = switch (document?.state) {
+              TodoReady() || TodoConflict() => todoItems(document!.text),
+              _ => null,
+            };
+            return build({
+              PanelTab.source: _git.facts.status?.length ?? 0,
+              PanelTab.todo: project != null && _tracker.hasFolder(project)
+                  ? _tracker.list(project)?.openCount() ?? 0
+                  : items?.where((item) => !item.done).length ?? 0,
+            });
+          }
+
+          return document == null
+              ? counted()
+              : ListenableBuilder(
+                  listenable: document,
+                  builder: (context, _) => counted(),
+                );
+        },
+      );
+
+  /// Each place of the centre keeps the right panel's tab and fold apart:
+  /// the World's page, the project of the console shown, or a centre with
+  /// none. The layout is told where the centre is; the project comes from
+  /// the book of tasks, which the console tells after its frame. The owner's
+  /// word of 2026-11-06, «вкладку теперь надо будет хранить отдельно для
+  /// каждого проекта, Мира в том числе».
+  void _followPlace() {
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _followPlace();
+      });
+      return;
+    }
+    widget.window.showPlace(
+      centreShowsWorld(widget.controller, widget.consoles)
+          ? worldPlace
+          : widget.todo.shownProject ?? noProjectPlace,
+    );
+  }
+
+  /// A world coming or going brings the World's tab or takes it away; a
+  /// newly created one opens it where the centre is, the panel folded or
+  /// not, as a new world's chronicle is what the owner made it for. A saved
+  /// world keeps the tabs as they were.
+  void _followWorldData() {
+    final hasWorld = widget.world.world != null;
+    final created = widget.world.creations != _seenCreations;
+    _seenCreations = widget.world.creations;
+    if (created) widget.window.openTab(PanelTab.world);
+    if (hasWorld == _hasWorld) return;
+    setState(() => _hasWorld = hasWorld);
+    _followWindow();
+  }
+
+  /// What the centre shows, as Control-Tab counts it: a console, a
+  /// terminal, a tracker item's page or a section's page (task 166). A
+  /// launch is no stop.
+  CentreStop? get _centreStop {
+    final controller = widget.controller;
+    if (controller.centreTerminal case final id?) return TerminalStop(id);
+    if (controller.centreJob case final job?) return ConsoleStop(job);
+    if (controller.centreLaunches) return null;
+    if (controller.centreItem case final path?) return ItemStop(path);
+    return SectionStop(controller.section);
+  }
+
+  /// What Control-Tab goes through: the conversations the window has a
+  /// console on and its terminals, codex's among them, in the order they
+  /// were opened, then the pages the centre has shown that are still there
+  /// (task 166). A page has no close: it is open once shown.
+  ///
+  /// A session the owner does not watch is passed by, its console or the
+  /// terminal it runs in: his word of 2026-10-27, «Ctrl-Tab пусть
+  /// не переключает на неотслеживаемую сессию». A terminal opened for a
+  /// codex conversation is asked by the conversation too: until the helper
+  /// sees codex in it and hands the silence on, the silence stands on the
+  /// conversation's own row, which has no terminal.
+  List<CentreStop> get _openStops => _stops(watchedOnly: true);
+
+  /// What the window still has, whether the owner watches it or not: what
+  /// [_keepStops] keeps the stack to. A session he stops watching for a
+  /// while is passed by and keeps its place; only what closes loses it
+  /// (the second review of task 166).
+  List<CentreStop> get _standingStops => _stops(watchedOnly: false);
+
+  List<CentreStop> _stops({required bool watchedOnly}) {
+    final snapshot = widget.controller.snapshot;
+    final muted = watchedOnly
+        ? widget.controller.settings.mutedSessions.toSet()
+        : const <String>{};
+    final unwatched = [
+      for (final row in snapshot?.agentRows ?? const <AgentSession>[])
+        if (muted.contains(row.id)) row,
+    ];
+    bool watched(ShellTerminal terminal) => !unwatched.any(
+      (row) =>
+          (row.tty != null && row.tty == terminal.shell.tty) ||
+          (row.threadId != null && row.threadId == terminal.resumed),
+    );
+    return [
+      for (final console in widget.consoles.consoles)
+        if (console.job case final job?
+            when !unwatched.any((row) => row.jobId == job))
+          ConsoleStop(job),
+      for (final terminal in widget.consoles.shellTerminals)
+        if (watched(terminal)) TerminalStop(terminal.id),
+      for (final stop in _recent.order)
+        if (stop is ItemStop || stop is SectionStop)
+          if (_stillOpen(stop)) stop,
+    ];
+  }
+
+  /// One press of Control-Tab, [back] with Shift: the centre shows the stop
+  /// at once, as a press on its row would.
+  ///
+  /// The first press of a round sets [_switcherWait] going: Control held
+  /// past it shows the whole round ([StopSwitcher]); a quick Control-Tab
+  /// there and back does not flash it.
+  void _turnCentre({required bool back}) {
+    final first = !_recent.turning;
+    if (_recent.step(
+          open: _openStops,
+          standing: _standingStops,
+          current: _centreStop,
+          back: back,
+        )
+        case final stop?) {
+      _showStop(stop);
+    }
+    if (first && _recent.turning) {
+      _switcherDue?.cancel();
+      _switcherDue = Timer(_switcherWait, () {
+        if (mounted &&
+            _recent.turning &&
+            HardwareKeyboard.instance.isControlPressed) {
+          setState(() => _switcherShown = true);
+        }
+      });
+    } else if (_switcherShown) {
+      setState(() {});
+    }
+  }
+
+  /// How long Control is held after the first Control-Tab before the list
+  /// of the round shows: long enough for a quick Control-Tab there and back
+  /// not to flash it, short enough not to be waited for. A constant of the
+  /// window, as ⌘Tab's own pause is the system's: macOS gives no setting for
+  /// it to read.
+  static const _switcherWait = Duration(milliseconds: 200);
+
+  /// The list of the round coming once [_switcherWait] is out.
+  Timer? _switcherDue;
+
+  /// Whether [StopSwitcher] stands over the window.
+  var _switcherShown = false;
+
+  /// The list of the round goes, or does not come.
+  void _endSwitcher() {
+    _switcherDue?.cancel();
+    _switcherDue = null;
+    if (_switcherShown && mounted) setState(() => _switcherShown = false);
+  }
+
+  /// Control-Tab's stack kept to what the window still has, as soon as
+  /// something closes or a session takes a task's page: [RecentStops.keep].
+  /// The list, if it stands, shows the round as it is now.
+  void _keepStops() {
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _keepStops();
+      });
+      return;
+    }
+    if (_recent.keep(
+          _standingStops,
+          walked: _openStops,
+          current: _centreStop,
+        ) &&
+        _switcherShown &&
+        mounted) {
+      setState(() {});
+    }
+  }
+
+  /// A press on a row of the list, [stop] its stop: it is shown, and the
+  /// round ends with it the latest, as Control let go there would. A stop
+  /// closed under the pointer is shown no more, and the row that took its
+  /// place is not pressed for it: each row is keyed by its stop
+  /// ([SwitcherRow.stop]).
+  void _pickStop(Object stop) {
+    if (stop is! CentreStop ||
+        !(_recent.round?.contains(stop) ?? false) ||
+        !_openStops.contains(stop)) {
+      return;
+    }
+    _showStop(stop);
+    _recent.settle(stop);
+    _endSwitcher();
+  }
+
+  /// The rows of [StopSwitcher], one for each stop of the round in hand,
+  /// each in the sign and colour the panel gives it: «задачи небесными,
+  /// сессии своим цветом, значок реальный из панели» (the owner, task 166).
+  /// [context] is under the window's [SessionSectionsScope] and the sides'
+  /// theme, where the panel's rows take theirs.
+  List<SwitcherRow> _switcherRows(BuildContext context) {
+    final words = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final brightness = theme.brightness;
+    final controller = widget.controller;
+    final rows = controller.agentRows;
+    final muted = SessionSectionsScope.mutedOf(context);
+    // The colour of a mark that asks nothing, as the To Do rows draw a
+    // session's.
+    final still = quietedFurther(theme, theme.textTheme.bodySmall)?.color;
+    String? lastPart(String? path) =>
+        switch (path?.split('/').where((part) => part.isNotEmpty).lastOrNull) {
+          final part? when part != '~' => part,
+          _ => null,
+        };
+    SwitcherRow row(CentreStop stop) {
+      switch (stop) {
+        // The session's mark as its row in the Agents block draws it, its
+        // name in the colour of the section it stands in there.
+        case ConsoleStop(:final job):
+          final console = widget.consoles.consoles
+              .where((console) => console.job == job)
+              .firstOrNull;
+          final agent = rows.where((row) => row.jobId == job).firstOrNull;
+          return (
+            stop: stop,
+            sign:
+                switch (agent) {
+                  final agent? => sessionMark(
+                    agent,
+                    theme,
+                    isMuted: muted.contains(agent.id),
+                    unseen: isCalling(agent, muted: muted),
+                    still: still,
+                    mutedAccent: still,
+                  ),
+                  null => null,
+                } ??
+                AgentMark(AgentSign.cup, color: still),
+            name: console == null
+                ? (agent == null ? job : panelLabel(agent))
+                : consoleAgentName(console, rows),
+            colour: sessionNameColour(context, agent?.id),
+            where: lastPart(agent?.cwd ?? console?.folder),
+          );
+        // As the terminal's row draws it: lit while its shell runs
+        // something, quiet at the prompt; its name in the colour of the
+        // terminals' section.
+        case TerminalStop(:final id):
+          final terminal = controller.terminalRows
+              .where((row) => row.id == id)
+              .firstOrNull;
+          return (
+            stop: stop,
+            sign: terminal?.running != null
+                ? AgentMark(
+                    AgentSign.shellLit,
+                    color: markMoving(brightness),
+                    accent: markLamp(brightness),
+                  )
+                : AgentMark(AgentSign.shell, color: still),
+            name:
+                widget.consoles.shellTerminalNames[id] ?? terminal?.name ?? id,
+            colour: SessionSectionsScope.terminalsOf(context).words(brightness),
+            where: terminal?.facts?.project ?? lastPart(terminal?.folder),
+          );
+        // The sign of its type in its colour, as its tracker row has it; its
+        // name in a tracker task's sky, as its tab's.
+        case ItemStop(:final path):
+          final tab = trackerTabOf(path);
+          final item = tab == null
+              ? null
+              : _tracker
+                    .list(tab.project)
+                    ?.items
+                    .where((item) => item.number == tab.number)
+                    .firstOrNull;
+          final type = item == null || item.isEpic || item.isRelease
+              ? null
+              : item.type;
+          return (
+            stop: stop,
+            sign: type == null
+                ? AgentMark(AgentSign.checklist, color: still)
+                : AgentMark(
+                    trackerTypeSign(type),
+                    color: trackerTypeColour(type, brightness),
+                  ),
+            name: trackerTabLabel(words, _tracker, path),
+            colour: heldTaskWords(brightness),
+            where: lastPart(tab?.project),
+          );
+        case SectionStop(:final section):
+          return (
+            stop: stop,
+            sign: AgentMark(switch (section) {
+              DashboardSection.overview => AgentSign.chart,
+              DashboardSection.alerts => AgentSign.warning,
+              DashboardSection.world => AgentSign.globe,
+              DashboardSection.settings => AgentSign.sliders,
+            }, color: still),
+            name: section.label(words),
+            colour: null,
+            where: null,
+          );
+      }
+    }
+
+    return [
+      for (final stop in _recent.round ?? const <CentreStop>[]) row(stop),
+    ];
+  }
+
+  /// The centre shows [stop], as a press on its row would.
+  void _showStop(CentreStop stop) {
+    switch (stop) {
+      case ConsoleStop(:final job):
+        unawaited(_host.openConsole(job));
+      case TerminalStop(:final id):
+        _host.showTerminal(id);
+      // The page as it was left, on the tab it showed: not as a press on
+      // its row, which shows the item's own tab.
+      case ItemStop(:final path):
+        widget.controller.showItem(path);
+      // On the file open over it, if one was: not as ⌘1 to ⌘3, which show
+      // the page itself.
+      case SectionStop(:final section):
+        widget.controller.openSection(section);
+    }
+  }
+
+  /// ⌘1, ⌘2 or ⌘3, or their items in the «View» menu. From a console or a
+  /// terminal: [section]'s page, the centre remembering what it showed.
+  /// Over [section]'s own page: back to what it remembered, while that is
+  /// still open. Anything else opens the page, as a banner would. The
+  /// owner's word of 2026-10-28, «нажатие ⌘1, ⌘2, ⌘3 запоминало текущую
+  /// сессию и при повторном нажатии возвращало к ней». The button at the end
+  /// of a session's heading comes here too, with the card it is about
+  /// ([anchor]), so that ⌘, goes back from it.
+  ///
+  /// The page itself every time, a file open over it kept as its tab
+  /// ([_pageItself]): over that file the key shows the page, and only the
+  /// next goes back.
+  void _pagePressed(DashboardSection section, {DashboardAnchor? anchor}) {
+    final controller = widget.controller;
+    final fileOver =
+        widget.window.layout.fileTabs[pageFilesKey(section)]?.shown != null;
+    if (_centreStop case final here?
+        when here is ConsoleStop || here is TerminalStop) {
+      _underPage = here;
+    } else if (controller.section == section &&
+        !controller.centreLaunches &&
+        !fileOver &&
+        _underPage != null &&
+        _stillOpen(_underPage!)) {
+      _showStop(_underPage!);
+      return;
+    }
+    _pageItself(section);
+    controller.openSection(section, anchor: anchor);
+  }
+
+  /// [section]'s page shown itself, not a file open over it, which stays
+  /// its tab: a page asked for from the menu bar, ⌘, and ⌘1 to ⌘3, and a
+  /// banner. «⌘, пусть всегда сначала
+  /// показывает сами Настройки» (the owner, task 77, 2026-12-04). A press on
+  /// a page inside the window leaves its file shown, as a row leaves its own.
+  void _pageItself(DashboardSection section) {
+    final key = pageFilesKey(section);
+    if (widget.window.layout.fileTabs[key]?.shown != null) {
+      widget.window.showFileTab(key, null);
+    }
+  }
+
+  /// What the centre showed when [_pagePressed] last took it to a page.
+  CentreStop? _underPage;
+
+  /// Whether the window still has [stop]: a console on its job, watched or
+  /// not, the terminal, a section, or an item's page, while the item's place
+  /// is its own page and its project has a tracker. A task taken by a
+  /// session is at its console, and a task of an epic at the epic's page:
+  /// the item has one place (task 125), and Control-Tab's stop is that
+  /// place.
+  bool _stillOpen(CentreStop stop) => switch (stop) {
+    ConsoleStop(:final job) => widget.consoles.consoles.any(
+      (console) => console.job == job,
+    ),
+    TerminalStop(:final id) => widget.consoles.terminal(id) != null,
+    ItemStop(:final path) => switch (trackerTabOf(path)) {
+      final tab? =>
+        _tracker.hasFolder(tab.project) &&
+            trackerPlaceOf(path, widget.window.layout, _tracker) ==
+                trackerPageKey(path),
+      null => false,
+    },
+    SectionStop(:final section) =>
+      section != DashboardSection.world || widget.controller.worldShown,
+  };
+
+  /// The session in the centre ended, [leaving] its stop: the centre shows
+  /// the latest other stop of Control-Tab's that is still open, «Overview»
+  /// when there is none. «при закрытии сессии открывай окно из стека, а не
+  /// Обзор, как сейчас» (the owner, task 166, 2026-12-07).
+  void _showBefore({CentreStop? leaving}) {
+    final open = _openStops;
+    final before = _recent.order
+        .where((stop) => stop != leaving && open.contains(stop))
+        .firstOrNull;
+    if (before == null) {
+      widget.controller.openSection(DashboardSection.overview);
+    } else {
+      _showStop(before);
+    }
+  }
+
+  /// The window's watch over the keys, before whoever has them: Control let
+  /// go ends a round of Control-Tab, and what the centre shows then is the
+  /// latest. That it only watches: the key goes on, and what a watch of
+  /// [HardwareKeyboard] answers does not keep a key from the one holding the
+  /// keys anyway — see [_keysFirst].
+  bool _watchKeys(KeyEvent event) {
+    if (_recent.turning && !HardwareKeyboard.instance.isControlPressed) {
+      _recent.settle(_centreStop);
+      _endSwitcher();
+    }
+    return false;
+  }
+
+  /// The keys the window takes before whoever holds them, as the focus
+  /// manager's first handler: what it answers [KeyEventResult.handled] goes
+  /// to no one else. The watch of [HardwareKeyboard] said it had the list's
+  /// arrows and Esc, and the terminal in the centre had them typed all the
+  /// same (the review of task 166).
+  ///
+  /// The list up: the arrows walk it, where macOS lets Control-↑ and
+  /// Control-↓ through (by default they are Mission Control's), and Esc ends
+  /// the round where it began.
+  ///
+  /// Control-Tab with no one in the window holding the keys — over a page,
+  /// where nothing took them, only the route's scope has them — is the
+  /// window's: the [Shortcuts] of the window, under that scope, never hears
+  /// it. A page is a stop of Control-Tab since task 166, and a round must
+  /// go on from one. A console, a field or a dialog holding the keys hears
+  /// it as before.
+  KeyEventResult _keysFirst(KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    if (_switcherShown) {
+      switch (event.logicalKey) {
+        case LogicalKeyboardKey.arrowUp:
+          _turnCentre(back: true);
+          return KeyEventResult.handled;
+        case LogicalKeyboardKey.arrowDown:
+          _turnCentre(back: false);
+          return KeyEventResult.handled;
+        case LogicalKeyboardKey.escape:
+          final began = _recent.cancel();
+          _endSwitcher();
+          if (began != null && _standingStops.contains(began)) {
+            _showStop(began);
+          }
+          return KeyEventResult.handled;
+      }
+    }
+    final keyboard = HardwareKeyboard.instance;
+    if (event.logicalKey != LogicalKeyboardKey.tab ||
+        !keyboard.isControlPressed ||
+        keyboard.isAltPressed ||
+        keyboard.isMetaPressed ||
+        !_keysUnheld) {
+      return KeyEventResult.ignored;
+    }
+    _turnCentre(back: keyboard.isShiftPressed);
+    return KeyEventResult.handled;
+  }
+
+  /// Whether no one in the window holds the keys: none at all, or only the
+  /// scope of the window's route, over everything in it.
+  bool get _keysUnheld {
+    final keys = FocusManager.instance.primaryFocus;
+    return keys == null || keys == FocusScope.of(context);
+  }
+
+  /// The rows on the left, the window's launches among them.
+  List<AgentSession> _rows() => widget.controller.snapshot == null
+      ? [...widget.controller.fallbackRows, ...widget.controller.agentRows]
+      : widget.controller.agentRows;
+
+  /// A picker the host could not open is a press that did nothing: there is
+  /// no page left to say it on. Any other failure is a bug, and goes on to
+  /// Flutter's report.
+  void _startNewSession(NewSessionStart start) => unawaited(
+    _flow
+        .start(start)
+        .catchError(
+          (Object _) {},
+          test: (error) =>
+              error is PlatformException || error is MissingPluginException,
+        ),
+  );
+
+  /// The owner's choice, remembered and launched in a console of the centre.
+  void _launch(NewSessionLaunch launch) {
+    final login = launch.login;
+    if (launch.agent == AgentVendor.codex || login == null) {
+      return _launchCodex(launch);
+    }
+    widget.launches.remember(launch.folder, login);
+    final request = LaunchRequest(
+      folder: launch.folder,
+      storage: login.storage,
+      name: launch.name,
+      prompt: launch.prompt,
+    );
+    if (launch.sectionId case final section?) {
+      _launchSections[request] = section;
+    }
+    // The centre is the launch's before its console is: the console tells
+    // of itself as it opens, and a centre that held none yet would put it
+    // out of sight.
+    widget.controller.showLaunching();
+    widget.consoles.launch(request);
+  }
+
+  /// Codex has no background of its own: its window starts in a terminal of
+  /// the window, in the centre, as a press on a conversation's row resumes
+  /// one. The terminal remembers the launch until [_settleCodexLaunches] has
+  /// marked its row Saqlume's and named its conversation.
+  void _launchCodex(NewSessionLaunch launch) {
+    widget.launches.rememberCodex(launch.folder);
+    final terminal = widget.consoles.openTerminal(launch.folder)
+      ..launching = CodexLaunch(
+        name: launch.name,
+        at: clock.now(),
+        sectionId: launch.sectionId,
+        prompt: launch.prompt,
+      )
+      ..forCodex = true;
+    terminal.shell.runAtPrompt('codex');
+    widget.controller.showTerminal(terminal.id);
+    _watchCodex();
+  }
+
+  /// Looks at the codex terminals while any is: codex draws its composer
+  /// and its list of agents with no word to the helper, and a snapshot need
+  /// not follow either. A codex the owner started by hand in a terminal is
+  /// one too: its composer is looked at for [_noteCodexDrafts].
+  Timer? _codexWatch;
+
+  void _watchCodex() {
+    final rows = widget.controller.snapshot?.agentRows ?? const [];
+    final watched = widget.consoles.shellTerminals.any(
+      (terminal) =>
+          terminal.launching != null ||
+          terminal.forCodex ||
+          codexThreadOn(terminal, rows) != null,
+    );
+    if (!watched) {
+      _codexWatch?.cancel();
+      _codexWatch = null;
+    } else {
+      _codexWatch ??= Timer.periodic(_codexLook, (_) {
+        _letCodexGo();
+        // Settles the codex launches too, and says those the helper shows
+        // no row of yet.
+        _reportLaunches();
+        // A terminal's tty comes as its shell starts, with no word of the
+        // consoles': the row of codex's window is lit by it.
+        _reportShellTerminals();
+        _giveCodexDrafts();
+        _noteCodexDrafts();
+        _watchCodex();
+      });
+    }
+  }
+
+  /// Codex leaving a terminal opened for it closes the terminal, and the
+  /// centre that showed it shows what it showed before ([_showBefore]),
+  /// «Overview» when nothing: the owner's word of 2026-10-22, «закрываем
+  /// терминал. убираем выделение ряда и показываем Обзор», and of task 166,
+  /// «при закрытии сессии открывай окно из стека». It
+  /// leaves by its end with status 0 — Ctrl-C, `/quit` — or by `←`, which
+  /// draws its list of agents over the conversation in the same process
+  /// ([showsCodexAgentList]); the conversation goes on in codex's server
+  /// either way. A codex that ended with another status, a start that
+  /// failed, leaves its words on the screen, and the terminal goes back to
+  /// «Terminals». See
+  /// `docs/records/2026-10-22-agent-window-leaves-design.md`.
+  void _letCodexGo() {
+    for (final terminal in [...widget.consoles.shellTerminals]) {
+      if (!terminal.forCodex) continue;
+      final shell = terminal.shell;
+      final ended = shell.commandSince == null ? shell.lastCommand : null;
+      final listed = showsCodexAgentList(shell.terminal);
+      if (ended == null && !listed) continue;
+      if (!listed && ended?.status != 0) {
+        terminal
+          ..forCodex = false
+          ..resumed = null
+          ..threadSeen = null;
+        continue;
+      }
+      if (widget.controller.centreTerminal == terminal.id) {
+        _showBefore(leaving: TerminalStop(terminal.id));
+      }
+      unawaited(
+        widget.native.consoleNote('terminal ${terminal.id}: codex left'),
+      );
+      widget.consoles.closeTerminal(terminal.id);
+    }
+  }
+
+  static const _codexLook = Duration(milliseconds: 500);
+
+  /// How long a codex launch waits for its row and its composer: a codex
+  /// that showed neither by then, gone or held at a screen of its own, is
+  /// the owner's to name, and anything typed later could land in a line the
+  /// owner has begun.
+  static const _codexPatience = Duration(minutes: 1);
+
+  /// Between codex reading `/rename <name>` ([codexComposerReads]) and its
+  /// Return: codex takes keys that come faster than a hand as a paste, and a
+  /// Return within 120 ms of one as a new line of it
+  /// (`PASTE_ENTER_SUPPRESS_WINDOW` in
+  /// `codex-rs/tui/src/bottom_pane/paste_burst.rs`). Counted from the
+  /// typing, it ran out while a codex just started had read nothing yet.
+  static const _renamePause = Duration(milliseconds: 500);
+
+  /// A codex the window launched: named by `/rename <name>` typed into its
+  /// window as soon as it shows its composer ([showsCodexComposer]), and,
+  /// once its window's row comes on the terminal's tty, marked Saqlume's and
+  /// put in its section at once, as a console's job is ([_markLaunchesOwn]).
+  /// The owner's choice of 2026-10-22: codex has no flag for a name. Its
+  /// conversation needs no id for it: codex saves a new one on its name
+  /// before the first turn
+  /// (`codex-rs/thread-store/src/local/update_thread_metadata.rs`).
+  ///
+  /// The name waits for no row: a codex just started loads the processor,
+  /// and its row reads at work for seconds — the owner's word of 2026-10-26,
+  /// «много времени проходят до переименования». Only a turn its hooks say
+  /// is going holds it.
+  ///
+  /// The line is cleared first (Ctrl-U): typed after a line of the owner's,
+  /// the Return would send the owner's words to the model with ours.
+  void _settleCodexLaunches() {
+    final rows = widget.controller.snapshot?.agentRows ?? const [];
+    final now = clock.now();
+    final terminals = widget.consoles.shellTerminals;
+    for (final terminal in terminals) {
+      final launch = terminal.launching;
+      if (launch == null) continue;
+      if (now.difference(launch.at) > _codexPatience) {
+        terminal.launching = null;
+        _putPrompt(terminal, launch);
+        if (!launch.named) terminal.unnamed = launch.name;
+        unawaited(
+          widget.native.consoleNote(
+            launch.named
+                ? 'codex launch with no row: ${terminal.id}'
+                : 'codex launch not named: ${terminal.id}',
+          ),
+        );
+        _reportShellTerminals();
+        continue;
+      }
+      final tty = terminal.shell.tty;
+      final row = tty == null
+          ? null
+          : rows
+                .where(
+                  (row) =>
+                      row.vendor == AgentVendor.codex &&
+                      row.tty == tty &&
+                      !row.isThreadRow,
+                )
+                .firstOrNull;
+      if (row != null && !launch.marked) {
+        launch.marked = true;
+        if (row.own != true) {
+          unawaited(
+            widget.controller.setSessionOwn(sessionId: row.id, own: true),
+          );
+        }
+        if (launch.sectionId case final section?) {
+          unawaited(widget.controller.setSessionSection(row.id, section));
+        }
+      }
+      final screen = terminal.shell.terminal;
+      if (!launch.typed &&
+          !_turnGoing.contains(row?.state) &&
+          showsCodexComposer(screen)) {
+        launch.typed = true;
+        terminal.shell.type('\x15/rename ${launch.name}');
+      } else if (launch.typed && !launch.named) {
+        // The Return waits for codex to have read the name, and then for
+        // a pause: see [codexComposerReads] and [_renamePause].
+        if (!codexComposerReads(screen, '/rename ${launch.name}')) {
+          launch.read = null;
+        } else if (launch.read case final read?
+            when now.difference(read) >= _renamePause) {
+          launch.named = true;
+          terminal.shell.type('\r');
+          unawaited(
+            widget.native.consoleNote(
+              'terminal ${terminal.id}: codex named after '
+              '${now.difference(launch.at).inMilliseconds} ms',
+            ),
+          );
+        } else {
+          launch.read ??= now;
+        }
+      }
+      // The first message follows the name: sent where the composer is
+      // empty and no turn is going, never before `/rename` was typed and
+      // never into a line of the owner's.
+      if (launch.named &&
+          launch.prompt != null &&
+          !launch.prompted &&
+          !_turnGoing.contains(row?.state) &&
+          !_codexEnded(terminal) &&
+          showsCodexComposer(screen) &&
+          !showsCodexDraft(screen) &&
+          terminal.sendTask(launch.prompt!)) {
+        launch.prompted = true;
+      }
+      if (launch.named &&
+          launch.marked &&
+          (launch.prompt == null || launch.prompted)) {
+        terminal.launching = null;
+      }
+    }
+  }
+
+  /// A launch that outlived [_codexPatience] with its first message unsent:
+  /// put into codex's composer with no Return, for the owner to send, when
+  /// the name went and the composer is empty. Nothing otherwise: an unnamed
+  /// codex may hold a line the owner has begun. A prompt not put sounds the
+  /// alert and goes to the app's log.
+  void _putPrompt(ShellTerminal terminal, CodexLaunch launch) {
+    final prompt = launch.prompt;
+    if (prompt == null || launch.prompted) return;
+    final screen = terminal.shell.terminal;
+    final reason = !launch.named
+        ? 'the name was not sent'
+        : _codexEnded(terminal)
+        ? 'codex is gone'
+        : showsCodexDraft(screen)
+        ? 'the composer holds a line'
+        : null;
+    if (reason == null && terminal.putTask(prompt)) {
+      launch.prompted = true;
+      return;
+    }
+    // The new session has no task: the owner hears it, as a word of the
+    // tracker's not typed (`TrackerSessions.missed`).
+    unawaited(SystemSound.play(SystemSoundType.alert));
+    unawaited(
+      widget.native.consoleNote(
+        'codex prompt not put: ${reason ?? 'no composer shown'} '
+        '(terminal ${terminal.id})',
+      ),
+    );
+  }
+
+  /// Codex, started by the launch, has ended in [terminal]: the shell is
+  /// at its prompt, and what is typed now goes to it, not to codex.
+  bool _codexEnded(ShellTerminal terminal) =>
+      !terminal.forCodex ||
+      (terminal.shell.commandSince == null &&
+          terminal.shell.lastCommand != null);
+
+  /// The states in which codex's hooks say a turn is going: the owner's line
+  /// sent, which a name typed now would follow into codex's queue.
+  static const _turnGoing = {
+    AgentSessionState.working,
+    AgentSessionState.waitingPermission,
+    AgentSessionState.runningSubagents,
+  };
+
+  /// A conversation resumed in a terminal of the window gets back the draft
+  /// its composer held when the app last quit ([CodexDrafts]), in a terminal
+  /// opened for it or by a `codex resume` the owner typed: typed in by
+  /// Ctrl-G as soon as codex shows its composer, whatever its row says:
+  /// codex opens its editor at work too, and a codex just resumed loads the
+  /// processor long enough for its row to read at work for seconds — the
+  /// owner's word of 2026-10-23, «прошло несколько секунд от момента
+  /// появления сессии. это слишком долго». Codex lets Ctrl-G pass for up to
+  /// a second after it shows its composer, and under a list: typed again
+  /// every tenth of a second ([giveCodexDraft]) for [_givePatience] — «в
+  /// большинстве случаев быстро, но иногда секунда/две где-то проходит», by
+  /// a retry every two seconds. The draft stays kept until codex has taken
+  /// it.
+  void _giveCodexDrafts() {
+    final rows = widget.controller.snapshot?.agentRows ?? const [];
+    final terminals = widget.consoles.shellTerminals;
+    final live = {for (final terminal in terminals) terminal.id};
+    _draftsGiven.removeWhere((id, _) => !live.contains(id));
+    final drafts = widget.consoles.codexDrafts;
+    for (final terminal in terminals) {
+      final thread = codexThreadOn(terminal, rows);
+      if (thread == null || _draftsGiven[terminal.id] == thread) continue;
+      final text = drafts.of(thread);
+      if (text != null && !showsCodexComposer(terminal.shell.terminal)) {
+        continue;
+      }
+      _draftsGiven[terminal.id] = thread;
+      // Told by the stub as the shell starts, so asked only once codex is
+      // up: a `codex` of the owner's own would open the owner's editor.
+      if (text == null || !codexDraftReachable(terminal.directory)) continue;
+      unawaited(_giveCodexDraft(terminal, thread, text));
+    }
+  }
+
+  Future<void> _giveCodexDraft(
+    ShellTerminal terminal,
+    String thread,
+    String text,
+  ) async {
+    final given = await giveCodexDraft(terminal.directory, text, (keys) {
+      if (mounted && widget.consoles.shellTerminals.contains(terminal)) {
+        terminal.shell.type(keys);
+      }
+    }, within: _givePatience);
+    // Not taken, it stays kept for the next resume.
+    if (given) widget.consoles.codexDrafts.drop(thread);
+    unawaited(
+      widget.native.consoleNote(
+        'terminal ${terminal.id}: codex draft ${given ? 'given back' : 'not taken'}',
+      ),
+    );
+  }
+
+  /// Whether codex's composer held words the last time it showed, by
+  /// terminal id: a list over the composer — an approval, a question,
+  /// `/model` — hides it, and keeps it as it was, as no key reaches it. Cmd-Q
+  /// warns of a draft under such a list, which Ctrl-G cannot take.
+  void _noteCodexDrafts() {
+    final rows = widget.controller.snapshot?.agentRows ?? const [];
+    final terminals = widget.consoles.shellTerminals;
+    final live = {for (final terminal in terminals) terminal.id};
+    _draftsShown.removeWhere((id, _) => !live.contains(id));
+    for (final terminal in terminals) {
+      if (codexThreadOn(terminal, rows) == null) continue;
+      final screen = terminal.shell.terminal;
+      if (!showsCodexComposer(screen)) continue;
+      _draftsShown[terminal.id] = showsCodexDraft(screen);
+    }
+  }
+
+  final _draftsShown = <String, bool>{};
+
+  /// The conversation whose kept draft is in codex's composer, on its way
+  /// there, or will not be this time, by terminal id: a codex the owner
+  /// resumes in the same terminal later may show another.
+  final _draftsGiven = <String, String>{};
+
+  /// How long Ctrl-G is typed for a draft given back before it is left
+  /// kept: codex lets it pass while a list is over its composer.
+  static const _givePatience = Duration(seconds: 10);
+
+  /// The drafts Cmd-Q took from codex's windows, by conversation, kept once
+  /// the quit goes on ([_keepQuitDrafts]): taken at the question, and taken
+  /// anew at the plaque's «Выйти». A quit the owner cancels keeps none: the
+  /// windows still hold them.
+  var _quitDrafts = <String, String>{};
+
+  /// What Cmd-Q's question found, for the plaque the host asks for next.
+  QuitAsk? _quitAsked;
+
+  /// The quit's question while it waits for the owner, over the centre.
+  final _quitAsking = QuitAsking();
+
+  /// Asks the places anew while the plaque waits: a command the owner went
+  /// to end leaves it.
+  Timer? _quitPlacesWatch;
+  static const _quitPlacesEvery = Duration(seconds: 2);
+  var _refreshingQuitPlaces = false;
+
+  /// Where the bottom terminals and the window's terminals run something,
+  /// each asked now. A second for each shell's answer: one the host does not
+  /// answer for by then is not named. A terminal codex runs in is named by
+  /// codex's row, and one whose conversation codex's server keeps is not
+  /// named at all ([terminalBusy]).
+  Future<List<QuitPlace>> _busyPlaces() async {
+    const within = Duration(seconds: 1);
+    final (busy, terminals) = await (
+      widget.consoles.busyBottoms(within: within),
+      widget.consoles.busyTerminals(within: within),
+    ).wait;
+    final rows = widget.controller.snapshot?.agentRows ?? const [];
+    final names = widget.consoles.shellTerminalNames;
+    return [
+      for (final (:console, :programs) in busy)
+        ConsoleBottomPlace(
+          name: consoleAgentName(console, rows),
+          programs: programs,
+          console: console,
+        ),
+      for (final (:terminal, :programs, :bottom) in terminals)
+        if (terminalBusy(terminal, programs, rows: rows, names: names)
+            case (:final agent, programs: final named) when named.isNotEmpty)
+          TerminalPlace(
+            name: agent,
+            programs: named,
+            id: terminal.id,
+            bottom: bottom,
+          ),
+    ];
+  }
+
+  Future<void> _refreshQuitPlaces() async {
+    if (_refreshingQuitPlaces || _quitAsking.ask == null) return;
+    _refreshingQuitPlaces = true;
+    try {
+      final places = await _busyPlaces();
+      if (mounted) _quitAsking.update(places);
+    } finally {
+      _refreshingQuitPlaces = false;
+    }
+  }
+
+  /// A press on a place of the quit's plaque: the centre shows its console
+  /// or terminal, a file over it put aside, and the keys go to the terminal
+  /// the command runs in — the bottom one opened when it is there.
+  void _goToQuitPlace(QuitPlace place) {
+    final consoles = widget.consoles;
+    final bottom = switch (place) {
+      ConsoleBottomPlace(:final console) => () {
+        final job = console.job;
+        if (job == null || !consoles.consoles.contains(console)) return null;
+        widget.controller.showConsole(job);
+        consoles.show(console);
+        return true;
+      }(),
+      TerminalPlace(:final id, :final bottom) => () {
+        if (consoles.terminal(id) == null) return null;
+        widget.controller.showTerminal(id);
+        return bottom;
+      }(),
+    };
+    if (bottom == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (centreTabsKey(widget.controller, consoles) case final key?
+          when widget.window.layout.fileTabs[key]?.shown != null) {
+        widget.window.showFileTab(key, null);
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        (bottom ? consoles.bottomShow : consoles.focusShown)?.call();
+      });
+    });
+  }
+
+  /// Cmd-Q, before the question: the draft of every codex window of the
+  /// window whose conversation codex's server keeps, asked of codex by
+  /// Ctrl-G ([takeCodexDraft]). No other key is typed: codex passes Ctrl-G
+  /// by while a list or a window is open, and Esc, which would close one,
+  /// refuses an approval, stops the turn on a question, quits codex on its
+  /// folder screen, and in the codex of another version does what no screen
+  /// promises — the owner's word of 2026-10-28, «если есть сомнения, лучше
+  /// не делать».
+  /// [kept]: the drafts codex handed over, empty ones too, by conversation.
+  /// [lost]: the windows that showed words in their composer and did not
+  /// hand them over, by name — a `codex` of the owner's own, a window started
+  /// before this build, one with a list open over its composer or one whose
+  /// composer a window hides ([_noteCodexDrafts]) — for the question to warn
+  /// of. A window whose kept draft is on its way back keeps that one.
+  Future<({Map<String, String> kept, List<String> lost})> _takeCodexDrafts(
+    List<AgentSession> rows,
+  ) async {
+    final names = widget.consoles.shellTerminalNames;
+    final kept = <String, String>{};
+    final lost = <String>[];
+    Future<void> take(ShellTerminal terminal, String thread) async {
+      final directory = terminal.directory;
+      final screen = terminal.shell.terminal;
+      final name = codexWindowName(terminal, rows, names: names);
+      if (!codexDraftGiven(directory)) return;
+      if (!showsCodexComposer(screen)) {
+        if (_draftsShown[terminal.id] ?? false) lost.add(name);
+        return;
+      }
+      final text = codexDraftReachable(directory)
+          ? await takeCodexDraft(
+              directory,
+              terminal.shell.type,
+              within: _draftPatience,
+            )
+          : null;
+      if (text != null) {
+        kept[thread] = text;
+      } else if (showsCodexDraft(screen)) {
+        lost.add(name);
+      }
+    }
+
+    await [
+      for (final terminal in widget.consoles.shellTerminals)
+        if (codexThreadOn(terminal, rows) case final thread?)
+          take(terminal, thread),
+    ].wait;
+    return (kept: kept, lost: lost);
+  }
+
+  /// How long Cmd-Q waits for codex to hand its draft over: codex opens its
+  /// editor on its next frame, and the host waits three seconds in all.
+  static const _draftPatience = Duration(milliseconds: 1500);
+
+  /// The quit goes on: the drafts Cmd-Q took are kept, an empty one
+  /// forgetting the conversation's last.
+  void _keepQuitDrafts() {
+    final drafts = widget.consoles.codexDrafts;
+    for (final MapEntry(key: thread, value: text) in _quitDrafts.entries) {
+      drafts.keep(thread, text);
+    }
+    _quitDrafts = {};
+  }
+
+  /// A launch from a section of the owner's goes into it once: when its
+  /// console has found the job and the snapshot has the job's row. A launch
+  /// let go with no job places nothing, and nor does a restart of the app
+  /// before the row came.
+  void _placeLaunched() {
+    _settleSent();
+    if (_launchSections.isEmpty && _jobSections.isEmpty) return;
+    final consoles = widget.consoles.consoles;
+    for (final MapEntry(key: request, value: section) in [
+      ..._launchSections.entries,
+    ]) {
+      final console = consoles
+          .where((console) => identical(console.launch, request))
+          .firstOrNull;
+      if (console == null) {
+        _launchSections.remove(request);
+      } else if (console.job case final job?) {
+        _launchSections.remove(request);
+        _jobSections[job] = section;
+      }
+    }
+    final rows = widget.controller.snapshot?.agentRows ?? const [];
+    for (final MapEntry(key: job, value: section) in [
+      ..._jobSections.entries,
+    ]) {
+      final id = launchedRow(rows, job);
+      if (id == null) continue;
+      _jobSections.remove(job);
+      _sentSections[job] = section;
+      unawaited(
+        widget.controller.setSessionSection(id, section).then((placed) {
+          if (placed || !mounted) return;
+          if (_sentSections[job] == section) _sentSections.remove(job);
+          _reportLaunches();
+        }),
+      );
+    }
+  }
+
+  /// A section asked for is the settings' to say once they say it: from
+  /// then on the row stands where they put it, wherever the owner moves it.
+  void _settleSent() {
+    if (_sentSections.isEmpty) return;
+    final rows = widget.controller.snapshot?.agentRows ?? const [];
+    final placed = widget.controller.settings.sessionSections;
+    _sentSections.removeWhere((job, section) {
+      final id = launchedRow(rows, job);
+      return id != null && placed[id] == section;
+    });
+  }
+
+  /// The launches among the consoles, for the side to stand each in its
+  /// place before the helper shows it: a launch that failed, or whose
+  /// console is going, has no row. See
+  /// `docs/records/2026-10-18-launching-row-design.md`.
+  void _reportLaunches() {
+    final shown = widget.consoles.shown;
+    final rows = widget.controller.snapshot?.agentRows ?? const [];
+    for (final console in widget.consoles.consoles) {
+      if (console.job case final job? when launchedRow(rows, job) != null) {
+        _seenLaunches[console] = true;
+      }
+    }
+    _markLaunchesOwn();
+    _markResumedOwn();
+    _settleCodexLaunches();
+    _closeForeignConsoles();
+    widget.controller.reportLaunches([
+      for (final console in widget.consoles.consoles)
+        if (console.launch case final request?
+            when !console.isLeaving &&
+                (console.state is ConsoleStarting ||
+                    console.state is ConsoleLive))
+          LaunchingSession(
+            id: _launchIds[console] ??= 'launch:${++_launchCount}',
+            folder: request.folder,
+            name: request.name,
+            storage: request.storage,
+            job: console.job,
+            sectionId: _sectionGoing(request, console.job),
+            shown: identical(console, shown),
+            seen: _seenLaunches[console] ?? false,
+            startedAt: console.startedAt,
+          ),
+      // A codex launch until the helper's row of its window comes: see
+      // [LaunchingSession]. The centre showing its terminal lights it by
+      // the tty.
+      for (final terminal in widget.consoles.shellTerminals)
+        if (terminal.launching case final launch?)
+          LaunchingSession(
+            id: 'launch:${terminal.id}',
+            folder: terminal.folder,
+            name: launch.name,
+            vendor: AgentVendor.codex,
+            tty: terminal.shell.tty,
+            sectionId: launch.sectionId,
+            shown: widget.controller.centreTerminal == terminal.id,
+            seen: launch.marked,
+            startedAt: launch.at,
+          ),
+    ], home: widget.launches.home);
+  }
+
+  /// A session the window launched is Saqlume's from the moment its console
+  /// reads its job, before the helper shows a row for it: the agent may ask
+  /// Saqlume something in its first turn. A console the owner opened on a job
+  /// already running is not a launch, and marks nothing.
+  ///
+  /// A refusal puts up one banner per job, and every refusal is a line in
+  /// the journal: the next report asks again, and a banner on each would
+  /// cover everything else. The owner's choice of 2026-10-21.
+  ///
+  /// The job is in the layout until the helper takes the mark: a window that
+  /// quits first leaves it to the next, which marks it with the launches it
+  /// has. Nothing is asked while the helper is away — the question could
+  /// only fail, and said «the helper did not answer» over a launch the
+  /// connection coming back marks anyway (2026-10-30).
+  void _markLaunchesOwn() {
+    for (final console in widget.consoles.consoles) {
+      if (console.launch == null) continue;
+      if (console.job case final job? when !_markedOwn.contains(job)) {
+        widget.window.keepUnmarkedLaunch(job, unmarked: true);
+      }
+    }
+    if (!widget.controller.isConnected) return;
+    for (final job in widget.window.layout.unmarkedLaunches) {
+      if (!_markedOwn.add(job)) continue;
+      final asking = widget.controller.setSessionOwn(
+        jobId: job,
+        own: true,
+        banner: !_markRefused.contains(job),
+      );
+      unawaited(
+        asking.then((marked) {
+          if (marked) {
+            if (mounted) widget.window.keepUnmarkedLaunch(job, unmarked: false);
+            return;
+          }
+          _markedOwn.remove(job);
+          _markRefused.add(job);
+          unawaited(widget.native.consoleNote('launch mark refused: $job'));
+        }),
+      );
+    }
+  }
+
+  /// A codex window the owner opened from its conversation's row is
+  /// Saqlume's at once: the press was his word for it, as for a launch. Its
+  /// row is codex's on the terminal's tty. Asked once: the terminal forgets
+  /// the conversation then, so a codex started there later is the owner's
+  /// to mark, and a refusal is the banner's to say.
+  void _markResumedOwn() {
+    final rows = widget.controller.snapshot?.agentRows ?? const [];
+    for (final terminal in widget.consoles.shellTerminals) {
+      final tty = terminal.shell.tty;
+      if (terminal.resuming == null || tty == null) continue;
+      final row = rows
+          .where((row) => row.vendor == AgentVendor.codex && row.tty == tty)
+          .firstOrNull;
+      if (row == null) continue;
+      terminal.resuming = null;
+      if (row.own == true) continue;
+      unawaited(widget.controller.setSessionOwn(sessionId: row.id, own: true));
+    }
+  }
+
+  /// Saqlume's terminal shows Saqlume's sessions only: a console on a job
+  /// that a snapshot taken after it opened calls foreign closes, and the job
+  /// works on with no terminal; a press on its row asks again. The owner's
+  /// choice of 2026-10-20, for «сессия my сейчас с нарушением: фоновая,
+  /// открывается здесь, но не своя». A launch is left alone while it shows
+  /// its own job: it is Saqlume's by being launched here, and
+  /// [_markLaunchesOwn] gives it its mark. Another conversation picked there
+  /// after `←` is a console's job like any. See
+  /// `docs/records/2026-10-20-own-means-our-terminal-design.md`.
+  ///
+  /// Nor does a console whose bottom terminal runs a command close: nobody
+  /// pressed anything to be asked, and closing would end it. The next
+  /// snapshot tries again, and the console goes once the command has ended.
+  void _closeForeignConsoles() {
+    final consoles = widget.consoles.consoles;
+    _shownUnder.removeWhere((console, _) => !consoles.contains(console));
+    final snapshot = widget.controller.snapshot;
+    final rows = widget.controller.agentRows;
+    for (final console in consoles) {
+      final job = console.showing;
+      final alive = switch (console.state) {
+        ConsoleStarting() || ConsoleLive() => true,
+        _ => false,
+      };
+      final itsLaunch =
+          console.launch != null && (console.job == null || job == console.job);
+      if (itsLaunch || job == null || !alive) {
+        _shownUnder.remove(console);
+        continue;
+      }
+      final under = _shownUnder[console];
+      if (under == null || under.$1 != job) {
+        _shownUnder[console] = (job, snapshot);
+        continue;
+      }
+      if (identical(under.$2, snapshot)) continue;
+      final row = rows.where((row) => row.jobId == job).firstOrNull;
+      if (row?.own != false || !_closingForeign.add(job)) continue;
+      unawaited(_closeForeign(job));
+    }
+  }
+
+  Future<void> _closeForeign(String job) async {
+    try {
+      if ((await _host.busyCommandsShowing(job)).isEmpty) {
+        await _host.closeConsoleShowing(job);
+      }
+    } on Object catch (_) {
+      // The console stays; the next snapshot asks again.
+    } finally {
+      _closingForeign.remove(job);
+    }
+  }
+
+  /// The section of the owner's a launch is going into, while it is.
+  String? _sectionGoing(LaunchRequest request, String? job) =>
+      _launchSections[request] ??
+      (job == null ? null : _jobSections[job] ?? _sentSections[job]);
+
+  /// The «File» menu's recent folders, told on a change only.
+  void _tellRecentFolders() {
+    final launches = widget.launches;
+    final from = <Object?>[launches.memory.launches];
+    final made = _recentFrom;
+    if (made != null && listEquals(made, from)) return;
+    _recentFrom = from;
+    final folders = recentFolderTitles(
+      launches.recentFolders(),
+      home: launches.home,
+    );
+    final told = _toldRecent;
+    if (told != null && listEquals(told, folders)) return;
+    _toldRecent = folders;
+    unawaited(
+      widget.native.setRecentFolders(folders).catchError((Object _) {
+        if (identical(_toldRecent, folders)) _toldRecent = null;
+      }),
+    );
+  }
+
+  /// What the console in the centre shows, for the side's ground and the
+  /// title. Only while the centre holds a console and the conductor shows
+  /// one: a console shown under a page is about to be hidden.
+  void _reportCentre() {
+    final shown = widget.consoles.shown;
+    if (widget.controller.centreJob == null || shown == null) return;
+    widget.controller.reportCentreConsole(job: shown.showing, tty: shown.tty);
+  }
+
+  /// The window's terminals with no agent: their rows for the side, the list
+  /// for the window's memory, and the terminals they run on for whose
+  /// sessions may be made Saqlume's, each said on a change only.
+  ///
+  /// A terminal codex runs in has no row of its own: the row of codex's
+  /// window stands for it, from its opening for codex until codex leaves,
+  /// and while the helper sees a codex window on its tty. The owner's
+  /// choice of 2026-10-22. See
+  /// `docs/records/2026-10-22-agent-window-leaves-design.md`.
+  void _reportShellTerminals() {
+    final terminals = widget.consoles.shellTerminals;
+    // The conversation of each codex, as the helper names it: it stands
+    // while the helper has lost the window's row for a while
+    // ([ShellTerminal.threadSeen]).
+    final seen = widget.controller.snapshot?.agentRows ?? const [];
+    for (final terminal in terminals) {
+      if (!terminal.forCodex) continue;
+      if (codexWindowThread(terminal, seen) case final thread?) {
+        terminal.threadSeen = thread;
+      }
+    }
+    final names = widget.consoles.shellTerminalNames;
+    final folders = widget.consoles.shellTerminalFolders;
+    final codex = {
+      for (final row
+          in widget.controller.snapshot?.agentRows ?? const <AgentSession>[])
+        if (row.vendor == AgentVendor.codex && !row.isThreadRow) ?row.tty,
+    };
+    widget.controller.reportTerminalRows([
+      for (final terminal in terminals)
+        if (!terminal.forCodex && !codex.contains(terminal.shell.tty))
+          (
+            id: terminal.id,
+            name: names[terminal.id] ?? terminal.id,
+            folder: folders[terminal.id] ?? terminal.folder,
+            running: terminal.shell.isBusy
+                ? terminal.shell.busy.join(', ')
+                : null,
+            asleep: terminal.shell.asleep,
+            facts: terminal.facts,
+          ),
+    ]);
+    // One opened for codex comes back as the conversation it showed, not
+    // as an empty shell: the conversation goes on on codex's server.
+    final centre = terminals
+        .where((terminal) => terminal.id == widget.controller.centreTerminal)
+        .firstOrNull;
+    widget.window.keepTerminals(
+      [
+        for (final terminal in terminals)
+          if (!terminal.forCodex) (id: terminal.id, folder: terminal.folder),
+      ],
+      centreThread: centre != null && centre.forCodex
+          ? switch (codexThreadOn(
+              centre,
+              widget.controller.snapshot?.agentRows ?? const [],
+            )) {
+              final thread? => (folder: centre.folder, thread: thread),
+              null => null,
+            }
+          : null,
+    );
+    // A name codex has taken is no longer the card's to offer.
+    final rows = widget.controller.snapshot?.agentRows ?? const [];
+    for (final terminal in terminals) {
+      final name = terminal.unnamed;
+      if (name == null) continue;
+      if (!terminal.forCodex ||
+          rows.any(
+            (row) =>
+                row.vendor == AgentVendor.codex &&
+                row.tty == terminal.shell.tty &&
+                row.name == name,
+          )) {
+        terminal.unnamed = null;
+      }
+    }
+    widget.controller.reportWindowTerminals(
+      {for (final terminal in terminals) terminal.id: ?terminal.shell.tty},
+      resumed: {
+        for (final terminal in terminals)
+          if (terminal.forCodex) terminal.id: ?terminal.resumed,
+      },
+      unnamed: {
+        for (final terminal in terminals) terminal.id: ?terminal.unnamed,
+      },
+    );
+  }
+
+  /// ⌘T, «File → New Terminal» and the button beside «+»: a terminal at
+  /// home, and the centre shows it. At home whatever the centre shows, by the
+  /// owner's word of 2026-10-22: «терминал начал с папки saqlume. сделай
+  /// с папки ~».
+  void _openTerminal() {
+    final terminal = widget.consoles.openTerminal(widget.launches.home);
+    widget.controller.showTerminal(terminal.id);
+  }
+
+  /// A tool of «Tools»: [script] run in a new terminal at home, the centre
+  /// showing it. The script asks its own questions there and the shell stays
+  /// when it ends, its report on the screen: the owner's word of 2026-11-09
+  /// «вполне допустимо запускать прям в терминале».
+  void _runTool(String script) {
+    final terminal = widget.consoles.openTerminal(widget.launches.home);
+    // Done, the terminal goes with its shell (the owner, 2026-11-09: «нужно
+    // автоматическое закрытие терминала после выполнения команды»), once a
+    // key is pressed after the report («надо сделать паузу, чтобы можно было
+    // прочитать»); a script that failed leaves it open on what it said.
+    // It speaks the window's language, Russian or English.
+    final lang = Localizations.localeOf(context).languageCode == 'ru'
+        ? 'ru'
+        : 'en';
+    terminal.shell.runAtPrompt(
+      '${_shellQuoted(script)} --pause --lang=$lang && exit',
+    );
+    widget.controller.showTerminal(terminal.id);
+    // What the owner deletes there leaves the Health tab's line soon.
+    widget.agentVersions?.lookSoon();
+  }
+
+  /// The Health tab's line of unused old versions, while there are any.
+  Widget? _oldVersions() {
+    final versions = widget.agentVersions;
+    if (versions == null) return null;
+    return ListenableBuilder(
+      listenable: versions,
+      builder: (context, _) => versions.free.isEmpty
+          ? const SizedBox.shrink()
+          : OldVersionsStrip(
+              free: versions.free,
+              onPress: () => _runTool(versions.script),
+            ),
+    );
+  }
+
+  final _fileTabsWatch = FileTabsWatch();
+
+  /// The files open beside the consoles of rows that are gone go with them,
+  /// and so do their History drawers and summaries
+  /// ([WindowLayout.sessionPanes]); before the helper's first list nothing is
+  /// known gone, and nothing goes.
+  /// A row is gone once the lists have missed it for [fileTabsPatience]
+  /// ([FileTabsWatch]). The row the centre shows keeps its files whatever
+  /// the list says.
+  void _keepFileTabs() {
+    final controller = widget.controller;
+    final snapshot = controller.snapshot;
+    if (snapshot == null) return;
+    final shown = centreTabsKey(controller, widget.consoles);
+    final terminals = {
+      for (final terminal in widget.consoles.shellTerminals) terminal.id,
+      for (final terminal in widget.window.layout.terminals) terminal.id,
+    };
+    final threads = {
+      for (final terminal in widget.consoles.shellTerminals)
+        ?codexThreadOn(terminal, controller.agentRows),
+    };
+    final layout = widget.window.layout;
+    final gone = _fileTabsWatch.gone(
+      {...layout.fileTabs.keys, ...layout.sessionPanes.keys},
+      live: (key) =>
+          key == shown ||
+          fileTabsLive(
+            key,
+            rows: controller.agentRows,
+            terminals: terminals,
+            threads: threads,
+          ),
+      at: snapshot.capturedAt,
+    );
+    widget.window.keepFileTabs((key) => !gone.contains(key));
+  }
+
+  /// The host's mirror, told on a change only: the conductor tells of every
+  /// turn of every console.
+  void _tellTerminals() {
+    final terminals = widget.consoles.terminals;
+    widget.controller.reportConsoleTerminals(terminals.ttys);
+    final windowTerminals = widget.consoles.shellTerminals.length;
+    final windowTtys = [
+      for (final terminal in widget.consoles.shellTerminals)
+        ?terminal.shell.tty,
+    ];
+    // A terminal of the window in the centre is shown as a console is: a
+    // codex in it waits for the owner on its tty, and the host takes the
+    // shown tty for his. Told only a console, the owner sitting in that
+    // codex was in no terminal, and its wait went on calling him.
+    final shown = switch (widget.controller.centreTerminal) {
+      final id? => widget.consoles.terminal(id)?.shell.tty,
+      null => terminals.shown,
+    };
+    final told = _toldTtys;
+    if (told != null &&
+        listEquals(told, terminals.ttys) &&
+        shown == _toldShown &&
+        windowTerminals == _toldWindowTerminals &&
+        listEquals(windowTtys, _toldWindowTtys)) {
+      return;
+    }
+    _toldTtys = terminals.ttys;
+    _toldShown = shown;
+    _toldWindowTerminals = windowTerminals;
+    _toldWindowTtys = windowTtys;
+    unawaited(
+      widget.native
+          .tellConsoleTerminals(
+            ttys: terminals.ttys,
+            shown: shown,
+            windowTerminals: windowTerminals,
+            windowTtys: windowTtys,
+          )
+          .catchError((Object _) => _toldTtys = null),
+    );
+  }
+
+  /// The terminals codex is in, for their bottom shells: one codex left
+  /// lets its shell go. Not before the helper has said anything, its rows
+  /// being what names a codex typed in a terminal.
+  void _tellCodexIn() {
+    if (widget.controller.snapshot == null) return;
+    final rows = widget.controller.agentRows;
+    widget.consoles.codexIn({
+      for (final terminal in widget.consoles.shellTerminals)
+        if (runsCodex(terminal, rows)) terminal,
+    });
+  }
+
+  /// «View → Terminal» and ⌘J: available while the centre shows a console
+  /// with a job, or a terminal with codex in it or with the bottom shell
+  /// codex left running, told on a change only.
+  void _tellTerminalMenu() {
+    final available =
+        codexInCentre(widget.controller, widget.consoles) != null ||
+        bottomOutlivesCodexInCentre(widget.controller, widget.consoles) ||
+        widget.controller.centreHoldsConsole &&
+            widget.consoles.shown?.job != null;
+    if (available == _toldTerminalMenu) return;
+    _toldTerminalMenu = available;
+    unawaited(
+      widget.native.setTerminalMenuAvailable(available).catchError((Object _) {
+        if (_toldTerminalMenu == available) _toldTerminalMenu = null;
+      }),
+    );
+  }
+
+  /// «View → Panels → World»: there while a world exists, and gone with
+  /// it, as the World's tab is. Told on a change only.
+  void _tellWorldMenu() {
+    final available = _hasWorld;
+    if (available == _toldWorldMenu) return;
+    _toldWorldMenu = available;
+    unawaited(
+      widget.native.setWorldMenu(available: available).catchError((Object _) {
+        if (_toldWorldMenu == available) _toldWorldMenu = null;
+      }),
+    );
+  }
+
+  /// The folder of the conversation in the console in the centre: its row's,
+  /// as the card's buttons have it, or the console's own while the row has
+  /// none. Nothing over a page or a terminal with no agent.
+  String? get _consoleFolder {
+    final console = widget.consoles.shown;
+    final job = console?.job;
+    if (!widget.controller.centreHoldsConsole || console == null) return null;
+    if (job == null) return null;
+    final row = widget.controller.agentRows
+        .where((row) => row.jobId == job)
+        .firstOrNull;
+    return row?.cwd ?? console.folder ?? console.launch?.folder;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // The item's words follow the window's language too.
+    _tellTrackerMenu();
+  }
+
+  /// The project the window shows, when it has a tracker «Tools → Delete
+  /// the Tracker of …» can delete: the To Do tab's ([TodoBook.shownProject]).
+  String? get _trackerProject {
+    final project = widget.todo.shownProject;
+    if (project == null) return null;
+    return _tracker.hasFolder(project) ? project : null;
+  }
+
+  /// The banners of the tasks whose stage's time ran out (task 72).
+  void _announceStageStops() =>
+      widget.controller.announceStageStops(_tracker.lists);
+
+  /// «Tools → Delete the Tracker of …», naming the project shown, or
+  /// unavailable: told on a change only. Out of the backlog's ⋯: «"Удалить
+  /// трекер" перенеси в Инструменты» (the owner, task 125).
+  void _tellTrackerMenu() {
+    if (!mounted) return;
+    final project = _trackerProject;
+    final told = (
+      title: project == null
+          ? null
+          : AppLocalizations.of(context)!
+                .menuRemoveTrackerOf(todoBaseName(projectOf(project))),
+    );
+    if (told == _toldTrackerMenu) return;
+    _toldTrackerMenu = told;
+    unawaited(
+      widget.native.setTrackerMenu(told.title).catchError((Object _) {
+        if (_toldTrackerMenu == told) _toldTrackerMenu = null;
+      }),
+    );
+  }
+
+  /// Asks the owner and deletes the tracker of the project shown; what
+  /// went wrong in a dialog of its own.
+  Future<void> _removeTracker() async {
+    final project = _trackerProject;
+    if (project == null) return;
+    final failed = await askToRemoveTracker(context, project, _tracker);
+    if (failed == null || !mounted) return;
+    final words = AppLocalizations.of(context)!;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AppDialog(
+        title: words.todoTrackerRemove,
+        actions: [
+          FilledButton(
+            autofocus: true,
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(words.stopClose),
+          ),
+        ],
+        children: [Text(failed)],
+      ),
+    );
+  }
+
+  /// «File → Open in Code Editor» (⌘O) and «Show in Finder» (⌥⌘R):
+  /// available while the conversation in the console has a folder, the
+  /// first only while the Mac has an editor. Told on a change only.
+  void _tellFolderMenu() {
+    final folder = _consoleFolder != null;
+    final told = (
+      editor: folder && _codeEditors.installed.isNotEmpty,
+      finder: folder,
+    );
+    if (told == _toldFolderMenu) return;
+    _toldFolderMenu = told;
+    unawaited(
+      widget.native
+          .setFolderMenu(editor: told.editor, finder: told.finder)
+          .catchError((Object _) {
+            if (_toldFolderMenu == told) _toldFolderMenu = null;
+          }),
+    );
+  }
+
+  /// The product's name in the letters the app is named in, and what the
+  /// centre shows. A title the host could not set is not asked again every
+  /// five seconds: the next change asks anew.
+  void _retitle() {
+    final controller = widget.controller;
+    final words = lookupAppLocalizations(controller.resolvedLocale);
+    final title = centreTitle(
+      controller,
+      widget.consoles,
+      words,
+      tracker: _tracker,
+    );
+    if (title == _toldTitle) return;
+    _toldTitle = title;
+    unawaited(widget.native.setWindowTitle(title).catchError((Object _) {}));
+  }
+
+  /// When this build and the helper on the other end were made, under the
+  /// version in the About panel. A debug build's question only: whether what
+  /// is on the screen carries the change just made. A release tells nothing,
+  /// and AppKit's panel names its version by itself. The helper's moment
+  /// comes with the handshake and the words with the language, so the lines
+  /// are told on a change.
+  void _tellAbout() {
+    if (!widget.showBuildMoments) return;
+    final words = lookupAppLocalizations(widget.controller.resolvedLocale);
+    final lines = [
+      if (widget.builtAt case final made?)
+        words.aboutBuiltAt(formatDayAndTime(words, made)),
+      if (widget.controller.helperBuiltAt case final made?)
+        words.aboutHelperBuiltAt(formatDayAndTime(words, made)),
+    ];
+    final told = _toldAbout;
+    if (told != null && listEquals(told, lines)) return;
+    _toldAbout = lines;
+    unawaited(
+      widget.native.setAboutLines(lines).catchError((Object _) {
+        if (identical(_toldAbout, lines)) _toldAbout = null;
+      }),
+    );
+  }
+
+  /// The plaque, for the panel the host shows in a corner of the screen
+  /// while the window is hidden: the same request the centre's plaque shows,
+  /// in the same words. Told on a change only — the runs and the language —
+  /// and null once no request waits.
+  void _tellConsentPlaque() {
+    if (widget.controller.runs == null) return;
+    final words = lookupAppLocalizations(widget.controller.resolvedLocale);
+    final plaque = consentRequestOf(widget.controller)?.panelText(words);
+    if (_plaqueTold && plaque == _toldPlaque) return;
+    _toldPlaque = plaque;
+    _plaqueTold = true;
+    unawaited(
+      widget.native.setConsentPlaque(plaque).catchError((Object _) {
+        if (_toldPlaque == plaque) _plaqueTold = false;
+      }),
+    );
+  }
+
+  void _rememberTheme(AppTheme theme) {
+    if (theme == _toldTheme) return;
+    // Counted as told while the call is on its way, so two notifications in
+    // one beat do not tell it twice; a host that refused has not been told,
+    // and the next snapshot tells it again. Left as told, the next launch
+    // would open in the old theme with nothing left to say otherwise.
+    _toldTheme = theme;
+    unawaited(
+      widget.native.rememberTheme(theme).catchError((Object _) {
+        if (_toldTheme == theme) _toldTheme = null;
+      }),
+    );
+  }
+
+  void _followWindow() {
+    _keepStops();
+    _tellSignMotion();
+    _tellSignStyle();
+    _tellWorldMenu();
+    final minimum = widget.window.layout.minimumWindowWidth();
+    if (minimum == _toldMinimum) return;
+    _toldMinimum = minimum;
+    unawaited(
+      widget.native.setMinimumWindowWidth(minimum).catchError((Object _) {}),
+    );
+  }
+
+  /// «View → Animation»'s tick: the host ticks it until told otherwise, so a
+  /// layout that stilled the signs says so at start.
+  void _tellSignMotion() {
+    final on = widget.window.layout.signsMove;
+    if (on == _toldSignMotion) return;
+    _toldSignMotion = on;
+    unawaited(
+      widget.native.setSignMotionMenu(on).catchError((Object _) {
+        if (_toldSignMotion == on) _toldSignMotion = null;
+      }),
+    );
+  }
+
+  /// «View → Signs»' tick: the host ticks robots until told otherwise, so a
+  /// layout that chose cups says so at start.
+  void _tellSignStyle() {
+    final style = widget.window.layout.signStyle;
+    if (style == _toldSignStyle) return;
+    _toldSignStyle = style;
+    unawaited(
+      widget.native.setSignStyleMenu(style).catchError((Object _) {
+        if (_toldSignStyle == style) _toldSignStyle = null;
+      }),
+    );
+  }
+
+  /// ⌃⌘H, ⌃⌘G, ⌃⌘T or ⌃⌘W of «View → Panels», or [tab]'s button in the column:
+  /// [tab] opened with the panel unfolded, or the panel folded if it is the
+  /// one open.
+  /// The World's is nothing while no world exists. ⌃⌘T opening the To Do
+  /// tab hands «New task» the keys, or the offer of files standing in its
+  /// place ([TodoNewTaskFocus]). A tracker's block has neither, and the
+  /// keys stay where they are: opening the tab opens no new task, which is
+  /// the block's «+» («при переключении на вкладку трекера всегда
+  /// открывается новая задача», task 67 of the tracker). The To Do tab
+  /// going while either has them gives them back to the console in the
+  /// centre; keys elsewhere stay where they are.
+  void _toggleTab(PanelTab tab) {
+    if (tab == PanelTab.world && !_hasWorld) return;
+    final held = _newTask.hasFocus;
+    widget.window.toggleTab(tab, world: _hasWorld);
+    final memory = widget.window.layout.memoryAt(world: _hasWorld);
+    final todoShown = !memory.folded && memory.tab == PanelTab.todo;
+    // Before the frame that takes the field away: losing the keys while it
+    // is still there adds what was typed in it.
+    if (held && !todoShown) widget.consoles.focusShown?.call();
+    if (tab != PanelTab.todo || !todoShown) return;
+    // After the frame that builds the tab. The node has a parent only while
+    // its field is there: the To Do block may stand in another tab, or say
+    // that there are no tasks to add to.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _newTask.parent != null) _newTask.requestFocus();
+    });
+  }
+
+  /// Set once the owner has sent the app's data to the Trash: the quit that
+  /// follows writes nothing there.
+  var _dataGoes = false;
+
+  /// What writes into the app's data stops before the data goes: the
+  /// terminals close, keeping no screen, and the world stops being written.
+  Future<void> _letGoBeforeDataGoes() async {
+    _dataGoes = true;
+    await (
+      widget.consoles.letGoBeforeDataGoes(),
+      widget.world.forget().onError((_, _) {}),
+    ).wait;
+  }
+
+  Future<Object?> _answerTheHost(MethodCall call) async {
+    // Cmd-Q, with nothing to say: the host waits for the answer, at most
+    // three seconds, before the app goes. The world is otherwise written
+    // every thirty seconds; one that cannot be written now is lost, and the
+    // quit goes on all the same.
+    if (call.method == 'beforeQuit' && _dataGoes) {
+      // The data went to the Trash: no screen, world or draft is kept, or
+      // the folder would come back with them. The owner's projects keep
+      // what was typed into them.
+      await widget.todo.flushAll().onError((_, _) {});
+      return null;
+    }
+    if (call.method == 'beforeQuit') {
+      _keepQuitDrafts();
+      // History's prompts' drafts go to the disk now, not as each letter is
+      // typed: «можно не сохранять на каждой правке, а только при выходе?»
+      // (the owner's task 119, 2026-12-05). Once more as the consoles let
+      // go: a prompt one never typed comes back into its draft then, at
+      // once, not after the world and the tracker are written, which may
+      // outlast the host's three seconds (the review of task 119, finding
+      // 2).
+      final prompts = widget.consoles.promptDrafts;
+      conversationPromptDrafts.saveTo(prompts);
+      // The keys leave the fields of the To Do rows: what they hold goes to
+      // the files before they are written, «New task» too (the owner's word
+      // of 2026-11-01, «сохраняй сразу при выходе»). The focus moves in a
+      // microtask, and the rows put the words in after it.
+      SaqlumeWindow.letTheKeysGoForQuit();
+      await Future<void>.value();
+      await Future<void>.value();
+      final released = widget.consoles.releaseAll();
+      conversationPromptDrafts.saveTo(prompts);
+      await (
+        released,
+        widget.world.save().onError((_, _) {}),
+        // A conflict is written too, both sides between markers.
+        widget.todo.flushAll().onError((_, _) {}),
+        // A comment left unsent in a tracker tab goes as it is: «1 -
+        // отправляй» (2026-11-20).
+        _tracker.sendDrafts().onError((_, _) {}),
+      ).wait;
+      // And a prompt a shell gave back later, if the host waits for it.
+      conversationPromptDrafts.saveTo(prompts);
+      return null;
+    }
+    // Cmd-Q, before that: what the bottom terminals run, asked anew, as the
+    // question the host shows. A second for the answer: a shell the host
+    // does not answer for by then is not named. Codex's windows hand over
+    // their drafts meanwhile, and one that does not is named too.
+    if (call.method == 'quitQuestion') {
+      final (places, drafts) = await (
+        _busyPlaces(),
+        _takeCodexDrafts(widget.controller.snapshot?.agentRows ?? const []),
+      ).wait;
+      if (!mounted) return null;
+      final words = AppLocalizations.of(context)!;
+      // A new tracker task or epic written and not made goes with the
+      // window too: its tab is named, as a codex window's words are.
+      final unsent = [
+        ...drafts.lost,
+        for (final path in _tracker.newDraftsWithText)
+          trackerTabLabel(words, _tracker, path),
+      ];
+      _quitDrafts = drafts.kept;
+      _quitAsked = QuitAsk(places: places, unsent: unsent);
+      return quitQuestion(words, [
+        for (final place in places)
+          for (final program in place.programs)
+            (agent: place.name, program: program),
+      ], unsent: unsent);
+    }
+    // Cmd-Q, once the question above has something to ask: the plaque over
+    // the centre, answered when the owner chooses. The window stays his
+    // meanwhile; see [QuitPlaque].
+    if (call.method == 'quitAsk') {
+      final ask = _quitAsked;
+      if (ask == null || !mounted) return false;
+      _quitPlacesWatch?.cancel();
+      _quitPlacesWatch = Timer.periodic(_quitPlacesEvery, (_) {
+        unawaited(_refreshQuitPlaces());
+      });
+      final quit = await _quitAsking.open(ask);
+      _quitPlacesWatch?.cancel();
+      _quitPlacesWatch = null;
+      _quitAsked = null;
+      // The window was the owner's while the plaque waited: what he typed
+      // into codex meanwhile is taken anew. A window that does not hand its
+      // draft over now keeps the one taken at the question.
+      if (quit && mounted) {
+        final (:kept, lost: _) = await _takeCodexDrafts(
+          widget.controller.snapshot?.agentRows ?? const [],
+        );
+        _quitDrafts = {..._quitDrafts, ...kept};
+      }
+      return quit;
+    }
+    // ⌘T and «File → New Terminal».
+    if (call.method == 'newTerminal') {
+      _openTerminal();
+      return null;
+    }
+    final arguments = call.arguments;
+    // «Tools → Claude and Codex Versions…» says the bundle's script.
+    if (call.method == 'agentVersions') {
+      final script = arguments is Map ? arguments['script'] : null;
+      if (script is String && script.isNotEmpty) _runTool(script);
+      return null;
+    }
+    // «File → New Session…» says nothing more; a recent folder of the menu
+    // says its path.
+    if (call.method == 'newSession') {
+      final folder = arguments is Map ? arguments['folder'] : null;
+      _startNewSession(
+        folder is String
+            ? NewSessionInFolder(folder)
+            : const NewSessionAtHome(),
+      );
+      return null;
+    }
+    if (arguments is! Map) return null;
+    // Files dragged from the Finder and let go over the window.
+    if (call.method == 'dropFiles') {
+      final paths = arguments['paths'];
+      final x = arguments['x'];
+      final y = arguments['y'];
+      if (paths is List && x is num && y is num) {
+        FileDrop.drop([
+          for (final path in paths)
+            if (path is String) path,
+        ], Offset(x.toDouble(), y.toDouble()));
+      }
+      return null;
+    }
+    switch (call.method) {
+      case 'openSection':
+        // A section or a place this build has no case for is nothing rather
+        // than a crash: the host and this side are versioned together, but
+        // they are not the same program.
+        final section = enumFromWireName(
+          arguments['section'],
+          DashboardSection.values,
+        );
+        final anchor = enumFromWireName(
+          arguments['anchor'],
+          DashboardAnchor.values,
+        );
+        final folder = arguments['folder'];
+        final session = arguments['session'];
+        // ⌘, as well as ⌘1–⌘3: the owner's word of 2026-11-01, «кнопка
+        // Cmd+, пусть возвращает обратно в сессию при повторном нажатии как
+        // Cmd+1/2/3».
+        if (section != null && arguments['by'] == 'viewMenu') {
+          _pagePressed(section);
+        } else if (section != null) {
+          _pageItself(section);
+          widget.controller.openSection(
+            section,
+            anchor: anchor,
+            folder: folder is String ? folder : null,
+            session: session is String ? session : null,
+          );
+        }
+      case 'toggleTab':
+        // A tab this build lacks changes nothing.
+        final tab = enumFromWireName(arguments['tab'], PanelTab.values);
+        if (tab != null) _toggleTab(tab);
+      case 'toggleSignMotion':
+        widget.window.toggleSignMotion();
+      case 'setSignStyle':
+        // A word this build lacks changes nothing.
+        final style = enumFromWireName(arguments['style'], SignStyle.values);
+        if (style != null) widget.window.setSignStyle(style);
+      case 'edit':
+        // «Edit» in the menu bar: see [editFromMenu].
+        final action = arguments['action'];
+        if (action is String) editFromMenu(action);
+      case 'openInEditor':
+        // «File → Open in Code Editor», ⌘O: the conversation's folder, as
+        // </> in its card opens it.
+        if (_consoleFolder case final folder?) {
+          unawaited(_host.openInEditor(context, folder));
+        }
+      case 'removeTracker':
+        // «Tools → Delete the Tracker of …».
+        unawaited(_removeTracker());
+      case 'revealFolder':
+        // «File → Show in Finder», ⌥⌘R where no terminal took the keys.
+        if (_consoleFolder case final folder?) _host.revealFolder(folder);
+      case 'toggleHistory':
+        // «View → Conversation», ⌘Y: History's tab shown, and the console's
+        // from it (the owner's task 74, 2026-12-03); over a file shown,
+        // History's, as a press on its tab does. Each session's its own.
+        // ⌥⌘Y showed and put away History's drawer under the console, and
+        // ⌘Y turned it between there and over the whole console, till «убери
+        // Беседу из Консоли» (the owner, 2026-12-04).
+        final key = centreTabsKey(widget.controller, widget.consoles);
+        final drawer = widget.window.layout.historyDrawerOf(key);
+        final file = key == null
+            ? null
+            : widget.window.layout.fileTabs[key]?.shown;
+        widget.window.setHistoryDrawerOf(
+          key,
+          drawer.copyWith(full: file != null || !drawer.full),
+        );
+        if (key != null && file != null) {
+          widget.window.showFileTab(key, null);
+        }
+      case 'toggleBottomTerminal':
+        // «View → Terminal», ⌘J: the shown console's view has the toggle,
+        // and over a page there is none.
+        widget.consoles.bottomToggle?.call();
+      case 'windowInSight':
+        if (arguments['shown'] case final bool shown) {
+          _windowInSight.value = shown;
+        }
+      case 'ownerTerminalChanged':
+        final tty = arguments['tty'];
+        await widget.controller.reportOwnerTerminal(tty is String ? tty : null);
+      case 'openConsole':
+        // A banner of a job no terminal shows. The job came back through the
+        // notification centre, and the host checks its shape too.
+        final job = arguments['job'];
+        if (job is! String) return false;
+        // A foreign one opens as a press on its row opens it, once the owner
+        // has said it may become Saqlume's, and closes again if the helper
+        // refuses the mark. The banner is taken at once: the host waits for
+        // no answer, and the question waits for the owner.
+        final row = widget.controller.agentRows
+            .where((row) => row.jobId == job)
+            .firstOrNull;
+        // A row still naming a terminal gone to another job's console has
+        // none, and asks as one with none does.
+        final terminalGone =
+            row != null && terminalGoneTo(row, _host.showsAnotherJob);
+        if (row != null && asksBeforeShowing(row, terminalGone: terminalGone)) {
+          unawaited(
+            adoptSession(
+              context,
+              widget.controller,
+              row,
+              show: () => _host.openConsole(job),
+              takeBack: () => _host.closeConsoleShowing(job),
+              showsAnotherJob: _host.showsAnotherJob,
+            ),
+          );
+          return true;
+        }
+        return _host.openConsole(job);
+      case 'showConsole':
+        // A banner of a session in a console, or the host raising the
+        // owner's terminal again: its console comes into the centre. A codex
+        // in a terminal of the window brings that terminal.
+        final tty = arguments['tty'];
+        return tty is String &&
+            (_host.showConsoleOn(tty) || _host.showTerminalOn(tty));
+      case 'openSession':
+        // A banner of a codex thread no window shows: what a press on its
+        // row does, asking first when it is foreign.
+        return _openSessionRow(arguments['session']);
+      case 'openItem':
+        // A banner of a tracker's task (task 72): what a press on its row
+        // does. A path of another shape is nothing.
+        final item = arguments['item'];
+        if (item is String) {
+          if (trackerTabOf(item) case (:final project, :final number)) {
+            widget.links.trackerItem?.call(project, number);
+          }
+        }
+      case 'answerConsent':
+        // A button of the panel in the corner of the screen, which the host
+        // shows for the plaque while the window is hidden. Answered as the
+        // plaque's own buttons answer; a session no longer waiting is not.
+        // A host before «Allow this session» sends no `forSession`.
+        final sessionId = arguments['sessionId'];
+        final allow = arguments['allow'];
+        final remember = arguments['remember'];
+        final forSession = arguments['forSession'] ?? false;
+        if (sessionId is String &&
+            allow is bool &&
+            remember is bool &&
+            forSession is bool) {
+          answerConsent(
+            widget.controller,
+            sessionId,
+            allow: allow,
+            remember: remember,
+            forSession: forSession,
+          );
+        }
+      case 'openConsentSession':
+        // A press on that panel outside its tick and buttons: the host has
+        // shown the window, and the session opens as from the plaque.
+        final sessionId = arguments['sessionId'];
+        if (sessionId is String) {
+          openConsentSession(widget.controller, _host, sessionId);
+        }
+    }
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // The sides keep the panel's small type; the centre has the dashboard's.
+    final sides = Theme.of(context).brightness == Brightness.dark
+        ? saqlumeDarkTheme
+        : saqlumeTheme;
+    // Control-Tab wherever the keys are; a console asks for it itself.
+    return Shortcuts(
+      shortcuts: const {
+        SingleActivator(LogicalKeyboardKey.tab, control: true):
+            TurnCentreIntent(back: false),
+        SingleActivator(LogicalKeyboardKey.tab, control: true, shift: true):
+            TurnCentreIntent(back: true),
+      },
+      child: Actions(
+        actions: {TurnCentreIntent: _turn},
+        child: SessionSectionsScope(
+          notifier: _sections,
+          // The consoles' font as chosen in Settings, for every console,
+          // terminal and markdown grid below.
+          child: ListenableBuilder(
+            listenable: widget.window,
+            builder: (context, child) => ConsoleFont(
+              style: consoleTextStyleFor(
+                widget.window.layout.consoleFont,
+                weight: widget.window.layout.consoleWeight,
+                bold: widget.window.layout.consoleBold,
+              ),
+              child: child!,
+            ),
+            // The list of Control-Tab's round over everything, while
+            // Control is held ([StopSwitcher]).
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                _scaffold(context, sides),
+                if (_switcherShown)
+                  Theme(
+                    data: sides,
+                    child: Builder(
+                      builder: (context) => StopSwitcher(
+                        rows: _switcherRows(context),
+                        at: _recent.at,
+                        onPick: _pickStop,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// What a press on the row of the session [id] does, asking first when it
+  /// is foreign; the overview when the panel has no such row. Says whether
+  /// the row was there.
+  bool _openSessionRow(Object? id) {
+    final row = widget.controller.agentRows
+        .where((row) => row.id == id)
+        .firstOrNull;
+    if (row == null) {
+      widget.controller.openSection(DashboardSection.overview);
+      return false;
+    }
+    unawaited(
+      openSession(
+        _host,
+        row,
+        consoleTerminals: widget.controller.consoleTerminals,
+        windowTerminals: widget.controller.windowTerminals,
+        adopt: (row, {show, takeBack}) => adoptSession(
+          context,
+          widget.controller,
+          row,
+          show: show,
+          takeBack: takeBack,
+          showsAnotherJob: _host.showsAnotherJob,
+        ),
+      ),
+    );
+    return true;
+  }
+
+  Widget _scaffold(BuildContext context, ThemeData sides) {
+    return Scaffold(
+      body: Column(
+        children: [
+          Expanded(child: _areas(sides)),
+          // Under every area, the panels' and the tab buttons' too, in the
+          // panels' theme: see [WindowStatusBar].
+          Theme(
+            data: sides,
+            // The card over the session's name on the line is its row's,
+            // buttons and all, made here as the panel makes them: «сделай
+            // так же, как с трекером» (the owner's task 74, 2026-12-04).
+            child: SessionHeldCards(
+              controller: widget.controller,
+              host: _host,
+              child: WindowStatusBar(
+                controller: widget.controller,
+                conductor: widget.consoles,
+                window: widget.window,
+                onSession: _openSessionRow,
+                // The line over it is the panels' dividers' own, as a
+                // [VerticalDivider] draws it in the window's theme: «полосу
+                // разделитель сделай цветом как разделитель у панели» (the
+                // owner, 2026-11-11).
+                rule:
+                    DividerTheme.of(context).color ??
+                    Theme.of(context).colorScheme.outlineVariant,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// The window's areas side by side: the Agents panel, the centre, the
+  /// right panel and the column of tab buttons, with the dividers between.
+  Widget _areas(ThemeData sides) {
+    return ListenableBuilder(
+      listenable: widget.window,
+      builder: (context, centre) => LayoutBuilder(
+        builder: (context, constraints) {
+          final layout = widget.window.layout;
+          final world = _hasWorld;
+          final memory = layout.memoryAt(world: world);
+          // Never narrower than the areas need. The host keeps the window
+          // at least this wide, but not for the frames before it has: a
+          // frame restored from a wider screen, a side unfolded at the edge
+          // of one. There the row is laid out at its minimum and clipped,
+          // rather than overflowing.
+          final width = math.max(
+            constraints.maxWidth,
+            layout.minimumWindowWidth(),
+          );
+          final widths = layout.fittedWidths(width);
+          Widget side(WindowSide which, double drawn, Widget child) => SizedBox(
+            key: Key('window-${which.name}'),
+            width: drawn,
+            child: Theme(data: sides, child: child),
+          );
+          final row = Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (widths.left > 0) ...[
+                side(
+                  WindowSide.left,
+                  widths.left,
+                  _blocks(WindowSide.left, layout),
+                ),
+                const _DividerLine(key: Key('divider-left-line')),
+              ],
+              Expanded(key: const Key('window-centre'), child: centre!),
+              if (widths.right > 0) ...[
+                const _DividerLine(key: Key('divider-right-line')),
+                side(
+                  WindowSide.right,
+                  widths.right,
+                  TodoNewTaskFocus(
+                    node: _newTask,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        // Blocks name themselves; only the chronicle, which
+                        // is no block, goes under its tab's name.
+                        if (memory.tab == PanelTab.world)
+                          TabHeading(
+                            key: const Key('tab-heading'),
+                            tab: memory.tab,
+                          ),
+                        if (memory.tab == PanelTab.health) ?_oldVersions(),
+                        Expanded(
+                          // The World's tab is its chronicle, which is no
+                          // block.
+                          child: memory.tab == PanelTab.world
+                              ? ChroniclePanel(runner: widget.world)
+                              : _blocks(
+                                  WindowSide.right,
+                                  layout,
+                                  tab: memory.tab,
+                                ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+              // At the window's right edge always, the panel folded or
+              // not, as VS Code's.
+              Theme(
+                data: sides,
+                child: _rail(
+                  (counts) => TabRail(
+                    counts: counts,
+                    tabs: [
+                      for (final tab in PanelTab.values)
+                        if (tab != PanelTab.world || world) tab,
+                    ],
+                    open: memory.folded ? null : memory.tab,
+                    // As its key does, keys and all.
+                    onPress: _toggleTab,
+                    panelColour: sides.colorScheme.surface,
+                    // Last in the tab, the tab opened. Not the one it
+                    // stands in: a button says «to that tab», and there it
+                    // is already.
+                    onDropBlock: widget.window.sendBlockToTab,
+                    takesBlock: (kind, tab) {
+                      final now = widget.window.layout;
+                      return now.tabOf(kind) != tab &&
+                          !identical(now.carriedToTab(kind, tab), now);
+                    },
+                    // Opened, never folded: folding the panel under the hand
+                    // would leave the block nowhere to go.
+                    onSpring: widget.window.openTab,
+                  ),
+                ),
+              ),
+            ],
+          );
+          // The grips lie over the lines, half on either neighbour: the row
+          // gives a divider its line and nothing more.
+          Widget grip(double line, Widget divider) => Positioned(
+            left:
+                line +
+                (WindowLayout.dividerWidth - WindowLayout.dividerGrip) / 2,
+            top: 0,
+            bottom: 0,
+            width: WindowLayout.dividerGrip,
+            child: divider,
+          );
+          // One cell of the consoles' font: a divider stops where the
+          // centre holds whole columns of it.
+          final column = consoleCell(style: ConsoleFont.of(context)).width;
+          final gripped = Stack(
+            fit: StackFit.expand,
+            children: [
+              row,
+              if (widths.left > 0)
+                grip(
+                  widths.left,
+                  _Divider(
+                    key: const Key('divider-left'),
+                    width: widths.left,
+                    widensRightward: true,
+                    onResize: (drawn) => widget.window.resize(
+                      WindowSide.left,
+                      drawn,
+                      windowWidth: width,
+                      column: column,
+                    ),
+                    onEnd: widget.window.resizeEnded,
+                  ),
+                ),
+              if (widths.right > 0)
+                grip(
+                  width -
+                      tabRailWidth -
+                      widths.right -
+                      WindowLayout.dividerWidth,
+                  _Divider(
+                    key: const Key('divider-right'),
+                    width: widths.right,
+                    widensRightward: false,
+                    onResize: (drawn) => widget.window.resize(
+                      WindowSide.right,
+                      drawn,
+                      windowWidth: width,
+                      column: column,
+                    ),
+                    onEnd: widget.window.resizeEnded,
+                  ),
+                ),
+            ],
+          );
+          return width == constraints.maxWidth
+              ? gripped
+              : ClipRect(
+                  child: OverflowBox(
+                    alignment: Alignment.centerLeft,
+                    minWidth: width,
+                    maxWidth: width,
+                    child: gripped,
+                  ),
+                );
+        },
+      ),
+      // Built once, outside the builder: a divider dragged notifies on every
+      // move of the pointer, and the Overview folds up to a day of samples
+      // each time it is built. The centre listens to what it shows itself.
+      child: CentrePages(
+        controller: widget.controller,
+        window: widget.window,
+        conductor: widget.consoles,
+        links: widget.links,
+        bottoms: widget.bottoms,
+        todo: widget.todo,
+        tracker: _tracker,
+        launches: widget.launches,
+        chooseFolder: widget.chooseFolder,
+        host: _host,
+        world: widget.world,
+        windowInSight: _windowInSight,
+        quitAsking: _quitAsking,
+        onQuitGo: _goToQuitPlace,
+      ),
+    );
+  }
+
+  /// The blocks of [side]: on the right, those of the open [tab]. Neither
+  /// hides any: «Скрыть» went with the tabs (the owner's word of 2026-11-06
+  /// 23:29), and a block a layout before them hid stands in its tab.
+  Widget _blocks(WindowSide side, WindowLayout layout, {PanelTab? tab}) {
+    final blocks = tab == null ? layout.left : layout.blocksOf(tab);
+    final panel = CompactPanel(
+      key: ValueKey(side),
+      controller: widget.controller,
+      host: _host,
+      blocks: [
+        // Always first on the left and nowhere else: hiding the agents is
+        // folding the side they are on.
+        if (side == WindowSide.left) CompactBlockKind.agents,
+        ...blocks,
+      ],
+      chartRows: layout.chartRows,
+      // The agents get none whatever this says: `CompactPanel` leaves them
+      // out.
+      blockMenu: (kind, {extra = const []}) =>
+          BlockMenuButton(kind: kind, window: widget.window, extra: extra),
+      // Either side takes a block carried from either: the owner's word of
+      // 2026-11-01, «перенос блоков панели мышкой». The right one puts it in
+      // the tab it shows.
+      carry: BlockCarry(
+        onDrop: (kind, at) => tab == null
+            ? widget.window.carryBlockToLeft(
+                kind,
+                beside: at.beside,
+                before: at.before,
+              )
+            : widget.window.carryBlockToTab(
+                kind,
+                tab,
+                beside: at.beside,
+                before: at.before,
+              ),
+        fits: (kind, at) {
+          final now = widget.window.layout;
+          final put = tab == null
+              ? now.carriedToLeft(kind, beside: at.beside, before: at.before)
+              : now.carriedToTab(
+                  kind,
+                  tab,
+                  beside: at.beside,
+                  before: at.before,
+                );
+          return !identical(put, now);
+        },
+      ),
+      side: side,
+      tab: tab,
+      todo: (
+        book: widget.todo,
+        window: widget.window,
+        choose: _chooseTodo,
+        links: widget.links,
+        git: _git,
+        tracker: _tracker,
+      ),
+    );
+    // The blocks' colours, the session whose colour a block may wear: the
+    // one the centre shows, as the status bar names it, and the machine's
+    // colour by the incidents open. The panel is not built again for a
+    // change of any; what wears them asks.
+    return ListenableBuilder(
+      listenable: Listenable.merge([widget.controller, widget.consoles]),
+      builder: (context, panel) => BlockColoursScope(
+        chosen: layout.blockColours,
+        onChoose: widget.window.setBlockColour,
+        session: sessionInCentre(widget.controller, widget.consoles)?.id,
+        machine: machineHue(widget.controller.machineAppearance),
+        child: panel!,
+      ),
+      child: panel,
+    );
+  }
+}
+
+/// The line between two areas, five points wide to be caught by the pointer,
+/// one drawn. Dragged, it moves the side's edge; let go, the width is written.
+///
+/// The line stands at the console's edge, not in the middle: the four points
+/// beside it are the window's ground, the panel's, and on the console's side
+/// they were a strip of the panel's colour past the line. By the owner's word
+/// of 2026-10-21, «я бы лучше просто сдвинул яркую полосу к краю».
+class _Divider extends StatefulWidget {
+  const _Divider({
+    super.key,
+    required this.width,
+    required this.widensRightward,
+    required this.onResize,
+    required this.onEnd,
+  });
+
+  /// The side's width as drawn now.
+  final double width;
+
+  /// True for the left side's divider: dragged to the right, the side grows.
+  final bool widensRightward;
+
+  /// The width the drag has brought the side to.
+  final ValueChanged<double> onResize;
+  final VoidCallback onEnd;
+
+  @override
+  State<_Divider> createState() => _DividerState();
+}
+
+class _DividerState extends State<_Divider> {
+  /// Counted from where the drag began rather than added to the width of the
+  /// last frame: two moves can come between two frames, and the second one
+  /// added to a width the first had not yet redrawn would undo the first. And
+  /// a side held at its limit follows the pointer back only once the pointer
+  /// is back, as an edge does.
+  double _from = 0;
+  double _moved = 0;
+
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+    cursor: SystemMouseCursors.resizeColumn,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      // From the point pressed, not from where the drag was recognised: the
+      // edge must not lag the pointer by the slop.
+      dragStartBehavior: DragStartBehavior.down,
+      onHorizontalDragStart: (_) {
+        _from = widget.width;
+        _moved = 0;
+      },
+      onHorizontalDragUpdate: (details) {
+        _moved += details.delta.dx;
+        widget.onResize(_from + (widget.widensRightward ? _moved : -_moved));
+      },
+      onHorizontalDragEnd: (_) => widget.onEnd(),
+      child: const SizedBox.expand(),
+    ),
+  );
+}
+
+/// What a divider draws in the row: its line, the whole of its width there.
+/// The [_Divider] the pointer takes lies over it.
+class _DividerLine extends StatelessWidget {
+  const _DividerLine({super.key});
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: WindowLayout.dividerWidth,
+    // The quieter line it always had, not the rule of the theme's menus.
+    child: VerticalDivider(
+      width: WindowLayout.dividerWidth,
+      color: Theme.of(context).colorScheme.outlineVariant,
+    ),
+  );
+}
+
+/// [word] as one word for a POSIX shell: in single quotes, a quote inside it
+/// closed, escaped and opened again. A bundle's path may hold a space.
+String _shellQuoted(String word) => "'${word.replaceAll("'", r"'\''")}'";

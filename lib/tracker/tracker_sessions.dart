@@ -1,0 +1,191 @@
+/// What the tracker knows of the sessions that hold its tasks and epics, as
+/// the window tells it: whose console is in the window, who is live, and how
+/// a session is started for an item. See «▶ в окне» and «Доставка» of
+/// `docs/records/2026-11-21-tracker-sessions-design.md`.
+library;
+
+import '../launch/new_session_rules.dart';
+import 'tracker_model.dart';
+
+/// The console or the codex terminal of the session [holder] names
+/// (`claude <id>` | `codex <thread>`) when the window has one; else null.
+typedef TrackerConsole = TrackerSessionInput? Function(String holder);
+
+/// The way into a holder's session the window has: Claude Code's console on
+/// its job, or the terminal codex runs in.
+abstract interface class TrackerSessionInput {
+  /// The session's row waits for the owner's answer in it
+  /// (`waitingPermission`): a dialog of permission or a question with
+  /// choices, which words typed with Enter would answer for the owner.
+  bool get askingOwner;
+
+  /// Whether [send] would take words now: a console of Claude Code that is
+  /// open, has none waiting to be typed and no words of the owner's in its
+  /// prompt (task 180), codex with its composer shown and empty. False for
+  /// a session the window can show and not type into.
+  bool get ready;
+
+  /// Whether the owner's own words stand in the session's prompt: words
+  /// typed or put there would be glued to them, so none are, not even
+  /// after [TrackerSessions.typingPatience], and the word goes as a note
+  /// at once (task 180).
+  bool get drafting;
+
+  /// Shows the session in the centre.
+  void open();
+
+  /// Types [text] into the session and sends it; false when it did not take
+  /// it, as codex with no composer on its screen. Words it took and sends
+  /// later, as Claude Code's console does, call [onSent] once they went
+  /// with Enter, or [onDropped] if they never go: given up on, cleared,
+  /// another conversation shown, the owner typing into the prompt, the
+  /// console let go of (tasks 178 and 180). One that types at once calls
+  /// neither: [typing] is false right after.
+  bool send(String text, {void Function()? onDropped, void Function()? onSent});
+
+  /// Whether the last text [send] took has not gone yet, and its
+  /// `onSent` or `onDropped` is still to come: Claude Code's console
+  /// waiting for its viewer's prompt or for the Enter after the paste.
+  /// False once it went or was dropped, and for an input that types at
+  /// once.
+  bool get typing;
+
+  /// Puts [text] into the session's prompt with no Enter, for the owner to
+  /// send, where that takes nothing of the owner's: codex's composer shown
+  /// and empty. False where it would not, Claude Code's console always.
+  bool put(String text);
+
+  /// Whether the window can end the session ([end]): Claude Code's job,
+  /// codex in a terminal the window opened for it. Not a conversation of
+  /// codex's server no terminal shows: codex unloads that itself.
+  bool get canEnd;
+
+  /// Whether an [end] now would cut something short: a turn going, the
+  /// owner asked, a job under the turn, words still to be typed.
+  bool get atWork;
+
+  /// Ends the session and keeps its conversation: Claude Code's job is
+  /// unloaded (`claude stop`), codex's terminal closed. A turn going is
+  /// cut off, as the red stop square of a row cuts it.
+  void end();
+
+  /// When the session said, by Saqlume's `ready_to_end`, that it has
+  /// wrapped up and may be ended; null when it has not since the owner's
+  /// last message to it.
+  DateTime? get readyToEndAt;
+
+  /// When the helper last heard the session's hooks, as of the snapshot its
+  /// row is from; null when it never has. A row heard before
+  /// [readyToEndAt] is of the turn before the word: the snapshot the word
+  /// goes out in carries the row the helper last looked at.
+  DateTime? get heardAt;
+
+  /// Ends the session for good where the window can: Claude Code's job is
+  /// removed (`claude rm`), as «Удалить» on its row removes it. A job
+  /// Claude Code keeps — a worktree with work on no remote — is unloaded
+  /// instead, and the window hears what it said. Codex's terminal is
+  /// closed, as [end] closes it: its conversation stays in codex's own
+  /// history.
+  void remove();
+}
+
+/// What the window tells the tracker of its sessions; the window's own is
+/// built where it knows its consoles.
+final class TrackerSessions {
+  const TrackerSessions({
+    required this.console,
+    required this.live,
+    required this.name,
+    required this.start,
+    required this.missed,
+    this.rowId = _noRow,
+    this.open = _noOpen,
+    this.typingPatience = const Duration(seconds: 10),
+    this.typingPause = const Duration(milliseconds: 250),
+  });
+
+  final TrackerConsole console;
+
+  /// Says that words the helper was told were typed were not, as [line]
+  /// names them: the window sounds the alert and writes [line] to its log.
+  /// The owner's words stay in the feed; no note tells the session of them.
+  /// Events of the stages are left to the helper's note ([line] says so).
+  final void Function(String line) missed;
+
+  /// How long words decided for a console wait for it to take them, asked
+  /// again every [typingPause]: as long as a console waits for its viewer
+  /// to take a text (`ConsoleSession.type`).
+  final Duration typingPatience;
+  final Duration typingPause;
+
+  /// Whether the session [holder] names is one the helper sees, as the
+  /// helper judges a holder live: its row is in the snapshot.
+  final bool Function(String holder) live;
+
+  /// The name the panel shows for the session [holder] names, or null.
+  final String? Function(String holder) name;
+
+  /// The id of the panel's row of the session [holder] names, or null: the
+  /// row's section gives the name its colour, as everywhere the window names
+  /// a session (`sessionNameColour`).
+  final String? Function(String holder) rowId;
+
+  static String? _noRow(String holder) => null;
+
+  /// Brings up what a press on the panel's row [rowId] brings up, as the name
+  /// of a session in a card does (`sessionNameSpan`).
+  final void Function(String rowId) open;
+
+  static void _noOpen(String rowId) {}
+
+  /// Starts a new session as the panel's «+» does.
+  final void Function(NewSessionStart start) start;
+}
+
+/// The vendor and the id of a holder (`claude <id>` | `codex <thread>`), or
+/// null for a value of another shape.
+({String vendor, String id})? trackerHolderOf(String holder) {
+  final space = holder.indexOf(' ');
+  if (space <= 0 || space == holder.length - 1) return null;
+  final vendor = holder.substring(0, space);
+  if (vendor != 'claude' && vendor != 'codex') return null;
+  return (vendor: vendor, id: holder.substring(space + 1).trim());
+}
+
+/// Whether the session that heard the owner's acceptance of [item] lives,
+/// as [sessions] judge it: [TrackerItem.heard], else its holder, as a helper
+/// from before `heard` told it. None is none live. Taken as live while the
+/// window has no sessions to ask, as before it knew of them.
+bool trackerHeardLive(TrackerItem item, TrackerSessions? sessions) {
+  if (sessions == null) return true;
+  final heard = item.heard ?? item.session;
+  return heard != null && sessions.live(heard);
+}
+
+/// Who is to hear of a change of item [number] of [list]: its holder when
+/// [live]; for a task of an epic whose holder is gone or none, the epic's
+/// live lead; else nobody. The rule the helper's notes follow too
+/// (`trackerRecipient` of `LiveHelperDaemon+Tracker.swift`).
+String? trackerRecipient(
+  TrackerList list,
+  int number,
+  bool Function(String holder) live,
+) {
+  String? holderOf(TrackerItem? item) => switch (item?.session) {
+    final session? when live(session) => session,
+    _ => null,
+  };
+  final item = _itemOf(list, number);
+  if (item == null) return null;
+  if (holderOf(item) case final holder?) return holder;
+  final epic = item.epic;
+  if (item.isEpic || epic == null) return null;
+  return holderOf(_itemOf(list, epic));
+}
+
+TrackerItem? _itemOf(TrackerList list, int number) {
+  for (final item in list.items) {
+    if (item.number == number) return item;
+  }
+  return null;
+}

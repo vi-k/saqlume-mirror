@@ -1,0 +1,3403 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:saqlume/app/dashboard_section.dart';
+import 'package:saqlume/console/session_heading.dart';
+import 'package:saqlume/core/model/conversation.dart';
+import 'package:saqlume/core/model/settings.dart';
+import 'package:saqlume/core/model/sign_style.dart';
+import 'package:saqlume/markdown/md_doc.dart';
+import 'package:saqlume/panel/block_arrangement.dart';
+import 'package:saqlume/tracker/tracker_filter.dart';
+import 'package:saqlume/tracker/tracker_model.dart'
+    show TrackerTaskType, trackerPageKey, trackerTabPath;
+import 'package:saqlume/window/panel_tab.dart';
+import 'package:saqlume/window/tab_rail.dart';
+import 'package:saqlume/window/window_layout.dart';
+
+import '../support/right_fold.dart';
+
+const charts = CompactBlockKind.charts;
+const alerts = CompactBlockKind.alerts;
+const processes = CompactBlockKind.processes;
+const devices = CompactBlockKind.devices;
+const agents = CompactBlockKind.agents;
+const todo = CompactBlockKind.todo;
+const trackerWorking = CompactBlockKind.trackerWorking;
+const trackerReleases = CompactBlockKind.trackerReleases;
+const trackerDeferred = CompactBlockKind.trackerDeferred;
+const trackerArchive = CompactBlockKind.trackerArchive;
+const worktrees = CompactBlockKind.worktrees;
+const changes = CompactBlockKind.changes;
+const git = CompactBlockKind.git;
+const files = CompactBlockKind.files;
+const openFiles = CompactBlockKind.openFiles;
+const mainFiles = CompactBlockKind.mainFiles;
+
+WindowLayout layout({
+  List<CompactBlockKind> left = const [],
+  double leftWidth = 300,
+  double rightWidth = 300,
+  bool rightFolded = false,
+}) => WindowLayout(
+  left: left,
+  chartRows: WindowLayout.initial.chartRows,
+  leftWidth: leftWidth,
+  rightWidth: rightWidth,
+  // The fold the window draws is the tab memory's: the panel's at the
+  // centre with no project.
+  tabMemory: {
+    if (rightFolded) noProjectPlace: (tab: PanelTab.health, folded: true),
+  },
+  // The first layout's tabs but for what stands on the left.
+  tabs: {
+    for (final MapEntry(key: tab, value: blocks)
+        in WindowLayout.initial.tabs.entries)
+      tab: [
+        for (final kind in blocks)
+          if (!left.contains(kind)) kind,
+      ],
+  },
+);
+
+void main() {
+  /// The panels' folds of the World's page and of everywhere else, the
+  /// owner's word of 2026-11-02, are the tab memory of the World's place
+  /// now: see `docs/records/2026-11-06-right-panel-tabs-design.md`.
+  group('the World\'s page is a place of its own', () {
+    test('its panel opens on the World\'s tab, and the others\' on '
+        'Health', () {
+      final first = WindowLayout.initial;
+      expect(first.memoryAt(world: true), (
+        tab: PanelTab.health,
+        folded: false,
+      ));
+      final page = first.atPlace(worldPlace);
+      expect(page.memoryAt(world: true), (tab: PanelTab.world, folded: false));
+      expect(page.rightShut, isFalse);
+      expect(page.fittedWidths(3000), (left: 300.0, right: 300.0));
+    });
+
+    test('a new world opens its tab, and narrows the centre only by a '
+        'panel that was folded, the window widened where it must be', () {
+      // The owner's world of 2026-11-04 was made for a page 1.29 wide its
+      // panel then took 304 points of.
+      final open = WindowLayout.initial.atPlace(worldPlace);
+      expect(open.newWorldNarrows(1600), 0);
+      final page = open.foldedRight();
+      expect(
+        page.newWorldNarrows(1600),
+        WindowLayout.defaultRightWidth + WindowLayout.dividerWidth,
+      );
+      expect(
+        page.centreWidth(1600) - page.newWorldNarrows(1600),
+        page.shownTab(PanelTab.world).centreWidth(1600),
+      );
+      // A window at its least with the panel folded grows to its least
+      // with the panel open, and the centre stays at its least.
+      final least = page.minimumWindowWidth();
+      expect(page.centreWidth(least), WindowLayout.centreMinimum);
+      expect(page.newWorldNarrows(least), 0);
+    });
+
+    test('a fold on the page stays on it, and one off it stays off', () {
+      final page = WindowLayout.initial.atPlace(worldPlace).foldedRight();
+      expect(page.rightShut, isTrue);
+      final away = page.atPlace(noProjectPlace);
+      expect(away.rightShut, isFalse);
+      final elsewhere = away.foldedRight();
+      final back = elsewhere.atPlace(worldPlace).foldedRight(folded: false);
+      expect(back.rightShut, isFalse);
+      expect(back.memoryAt(world: true).tab, PanelTab.world);
+      expect(back.atPlace(noProjectPlace).rightShut, isTrue);
+    });
+
+    test('both places\' folds survive a restart, and the place is not '
+        'written', () {
+      final chosen = WindowLayout.initial
+          .foldedRight()
+          .atPlace(worldPlace)
+          .toggledTab(PanelTab.health, world: true);
+      final restored = WindowLayout.decode(chosen.encode())!;
+      expect(restored.place, noProjectPlace);
+      expect(restored.tabMemory, {
+        noProjectPlace: (tab: PanelTab.health, folded: true),
+        worldPlace: (tab: PanelTab.health, folded: false),
+      });
+    });
+  });
+
+  group('the first layout', () {
+    test('puts every block in its home tab, the incidents first, and none '
+        'under the agents', () {
+      final first = WindowLayout.initial;
+      expect(first.left, isEmpty);
+      expect(first.blocksOf(PanelTab.health), [
+        alerts,
+        charts,
+        processes,
+        devices,
+      ]);
+      expect(first.blocksOf(PanelTab.source), [worktrees, changes, git]);
+      expect(first.blocksOf(PanelTab.todo), [
+        trackerReleases,
+        trackerWorking,
+        todo,
+        trackerDeferred,
+        trackerArchive,
+      ]);
+      expect(first.arranged, isFalse);
+      expect(first.centre, DashboardSection.overview);
+      expect(first.leftWidth, 300);
+      expect(first.rightWidth, 300);
+    });
+
+    test('has the six chart rows the panel had, the first three on', () {
+      final rows = WindowLayout.initial.chartRows;
+      expect(
+        [for (final row in rows) row.id],
+        ['charts1', 'charts2', 'charts3', 'charts4', 'charts5', 'charts6'],
+      );
+      expect(
+        [for (final row in rows) row.shown],
+        [true, true, true, false, false, false],
+      );
+    });
+
+    test('the agents are not a block a side can hold', () {
+      expect(WindowLayout.movable, isNot(contains(agents)));
+      expect(WindowLayout.movable.toSet(), {
+        alerts,
+        charts,
+        processes,
+        devices,
+        todo,
+        worktrees,
+        changes,
+        git,
+        files,
+        openFiles,
+        mainFiles,
+        trackerWorking,
+        trackerReleases,
+        trackerDeferred,
+        trackerArchive,
+      });
+    });
+  });
+
+  group('moving a block', () {
+    test('to the left it lands at the bottom there, and back in a tab', () {
+      final there = layout(left: [devices]).carriedToLeft(todo);
+      expect(there.left, [devices, todo]);
+      expect(there.tabOf(todo), isNull);
+      expect(there.blocksOf(PanelTab.todo), [
+        trackerReleases,
+        trackerWorking,
+        trackerDeferred,
+        trackerArchive,
+      ]);
+      final back = there.carriedToTab(devices, PanelTab.health);
+      expect(back.left, [todo]);
+      expect(back.blocksOf(PanelTab.health), [
+        alerts,
+        charts,
+        processes,
+        devices,
+      ]);
+      final source = back.carriedToTab(charts, PanelTab.source);
+      expect(source.blocksOf(PanelTab.health), [alerts, processes, devices]);
+      expect(source.blocksOf(PanelTab.source), [
+        worktrees,
+        changes,
+        git,
+        charts,
+      ]);
+      expect(source.tabOf(charts), PanelTab.source);
+      final out = source.carriedToLeft(charts);
+      expect(out.left, [todo, charts]);
+      expect(out.blocksOf(PanelTab.source), [worktrees, changes, git]);
+    });
+
+    test('onto the place it stands last in it stays where it is', () {
+      final first = layout(left: [devices]);
+      expect(identical(first.carriedToLeft(devices), first), isTrue);
+      expect(
+        identical(first.carriedToTab(processes, PanelTab.health), first),
+        isTrue,
+        reason: 'the processes stand last in Health with the devices away',
+      );
+    });
+
+    /// The owner's word of 2026-11-02, «левую панель предлагаю сделать
+    /// постоянной (не прятать)». Nothing in a layout folds it: only the
+    /// right panel's tab memory has a fold.
+    test('the left side never folds, and one written folded shows again', () {
+      final first = layout();
+      expect(first.toJson().containsKey('left_folded'), isFalse);
+      final before = WindowLayout.decode(
+        jsonEncode({...first.toJson(), 'left_folded': true}),
+      )!;
+      expect(before.fittedWidths(3000).left, 300);
+      expect(before.minimumWindowWidth(), first.minimumWindowWidth());
+    });
+
+    test('the agents never move', () {
+      final first = layout();
+      expect(identical(first.carriedToLeft(agents), first), isTrue);
+      for (final tab in PanelTab.values) {
+        expect(identical(first.carriedToTab(agents, tab), first), isTrue);
+      }
+    });
+
+    test('every change to the blocks counts as arranged by the owner', () {
+      final first = layout();
+      expect(first.carriedToLeft(processes).arranged, isTrue);
+      expect(first.carriedToTab(processes, PanelTab.todo).arranged, isTrue);
+      expect(first.withChartRows(first.chartRows).arranged, isTrue);
+    });
+
+    test('widths, folds and the centre do not count as arranging', () {
+      final first = layout();
+      expect(
+        first.resized(WindowSide.left, 400, windowWidth: 2000).arranged,
+        isFalse,
+      );
+      expect(first.foldedRight().arranged, isFalse);
+      expect(first.showing(DashboardSection.alerts).arranged, isFalse);
+    });
+  });
+
+  group('widths', () {
+    test('a side is held inside its own limits', () {
+      final first = layout();
+      expect(
+        first.resized(WindowSide.left, 100, windowWidth: 3000).leftWidth,
+        220,
+      );
+      expect(
+        first.resized(WindowSide.left, 900, windowWidth: 3000).leftWidth,
+        480,
+      );
+      expect(
+        first.resized(WindowSide.right, 100, windowWidth: 3000).rightWidth,
+        260,
+      );
+      expect(
+        first.resized(WindowSide.right, 900, windowWidth: 3000).rightWidth,
+        560,
+      );
+    });
+
+    /// The owner's task of 2026-11-11: «можем сделать изменение ширины панелей
+    /// кратным ширине символов в консоли?». A console fills the centre with
+    /// no padding, so what is not a whole column stood empty at its right.
+    test('a dragged side leaves the centre whole columns of the console', () {
+      const column = 7.8;
+      final first = layout();
+      for (final side in WindowSide.values) {
+        final (minimum, maximum) = WindowLayout.limitsOf(side);
+        for (final asked in [minimum, minimum + 1, 303.0, 333.5, maximum - 1]) {
+          final next = first.resized(
+            side,
+            asked,
+            windowWidth: 1600,
+            column: column,
+          );
+          final width = side == WindowSide.left
+              ? next.leftWidth
+              : next.rightWidth;
+          final centre = next.centreWidth(1600);
+          final reason = '$side asked $asked, got $width, centre $centre';
+          expect(
+            centre - (centre / column).floor() * column,
+            lessThan(1),
+            reason: reason,
+          );
+          // A whole point, or the divider's line is drawn blurred.
+          expect(width, width.roundToDouble(), reason: reason);
+          expect((width - asked).abs(), lessThanOrEqualTo(column));
+          expect(width, inInclusiveRange(minimum, maximum), reason: reason);
+        }
+      }
+      // No console font said: the side goes where the pointer is.
+      expect(
+        first.resized(WindowSide.left, 303, windowWidth: 1200).leftWidth,
+        303,
+      );
+    });
+
+    test('a side never takes the centre below its minimum', () {
+      // 1150 wide: the centre keeps 480, the two dividers 2, the column of
+      // tab buttons 36, the right 300.
+      final first = layout();
+      expect(
+        first.resized(WindowSide.left, 400, windowWidth: 1150).leftWidth,
+        332,
+      );
+      // No room at all: the side keeps its own minimum, the centre gives way.
+      expect(
+        first.resized(WindowSide.left, 400, windowWidth: 900).leftWidth,
+        220,
+      );
+    });
+
+    test('the right side gives way first when the window is too narrow', () {
+      // 300 + 300 + 2 + 36 + 480 = 1118 wanted, 1036 there: 82 short. The
+      // right gives 40 down to its minimum, the left the other 42.
+      expect(layout().fittedWidths(1036), (left: 258.0, right: 260.0));
+      expect(layout().fittedWidths(1124), (left: 300.0, right: 300.0));
+      // Narrower than every minimum: both at their minimums, the centre less.
+      expect(layout().fittedWidths(600), (left: 220.0, right: 260.0));
+    });
+
+    test('a folded side takes no room', () {
+      expect(layout(rightFolded: true).fittedWidths(1000), (
+        left: 300.0,
+        right: 0.0,
+      ));
+    });
+
+    test('the narrowest window is the sum of the visible minimums and the '
+        'column of tab buttons', () {
+      expect(
+        layout().minimumWindowWidth(),
+        480 + 220 + 260 + 2 * WindowLayout.dividerWidth + TabRail.width,
+      );
+      expect(
+        layout(rightFolded: true).minimumWindowWidth(),
+        480 + 220 + WindowLayout.dividerWidth + TabRail.width,
+      );
+    });
+  });
+
+  group('the seed from the panel', () {
+    List<CompactBlockChoice> panel(List<(String, bool)> rows) => [
+      for (final (id, shown) in rows) CompactBlockChoice(id: id, shown: shown),
+    ];
+
+    test('puts every block the panel had in its home tab, in its order', () {
+      final seeded = layout().seeded(
+        panel([
+          ('agents', true),
+          ('processes', true),
+          ('sleep', true),
+          ('charts', true),
+          ('alerts', true),
+          ('devices', true),
+        ]),
+      );
+      expect(seeded.left, isEmpty);
+      // The Sleep line is not taken over: it is no block any more, gone
+      // from the panel to the status bar. The incidents are, in their order.
+      expect(seeded.blocksOf(PanelTab.health), [
+        processes,
+        charts,
+        alerts,
+        devices,
+      ]);
+      expect(seeded.blocksOf(PanelTab.source), [worktrees, changes, git]);
+      expect(seeded.blocksOf(PanelTab.todo), [
+        trackerReleases,
+        trackerWorking,
+        todo,
+        trackerDeferred,
+        trackerArchive,
+      ]);
+      expect(seeded.arranged, isTrue);
+    });
+
+    test('what was hidden in the panel stands last in its tab', () {
+      final seeded = layout().seeded(
+        panel([('devices', false), ('charts', true), ('sleep', false)]),
+      );
+      expect(seeded.blocksOf(PanelTab.health).last, devices);
+    });
+
+    test('agents hidden in the panel do not fold the left side', () {
+      final seeded = layout().seeded(panel([('agents', false)]));
+      expect(seeded.left, isEmpty);
+      expect(seeded.fittedWidths(3000).left, 300);
+    });
+
+    test('keeps the chart rows of the panel', () {
+      final seeded = layout().seeded([
+        const CompactBlockChoice(
+          id: 'charts2',
+          shown: false,
+          charts: CompactChartChoice(left: 'memory'),
+        ),
+      ]);
+      final row = seeded.chartRows.firstWhere((row) => row.id == 'charts2');
+      expect(row.shown, isFalse);
+      expect(row.charts, const CompactChartChoice(left: 'memory'));
+    });
+
+    test('keeps the widths, the folds and the centre', () {
+      final before = layout(
+        leftWidth: 400,
+        rightFolded: true,
+      ).showing(DashboardSection.settings);
+      final seeded = before.seeded(panel([('alerts', true)]));
+      expect(seeded.leftWidth, 400);
+      expect(seeded.rightShut, isTrue);
+      expect(seeded.centre, DashboardSection.settings);
+    });
+
+    test('with nothing to seed from it only settles the layout', () {
+      final seeded = layout().seeded(null);
+      expect(seeded.tabs, layout().tabs);
+      expect(seeded.arranged, isTrue);
+    });
+  });
+
+  group('memory', () {
+    /// The old keys are read once, into the tabs and their memory, and never
+    /// written again: see «Перенос раскладки владельца» in
+    /// `docs/records/2026-11-06-right-panel-tabs-design.md`.
+    test('a layout written by this build has no right, console, hidden or '
+        'world folds', () {
+      final read = WindowLayout.fromJson({
+        ..._beforeTabs,
+        'right_folded': true,
+        'world_width': 400,
+        'world_folded_elsewhere': false,
+        'world_page_right_folded': false,
+        'world_page_world_folded': true,
+        'todo_width_right': 420,
+      })!;
+      for (final written in [
+        read,
+        WindowLayout.initial,
+        read.carriedToTab(charts, PanelTab.todo).atPlace(worldPlace),
+      ]) {
+        final json = written.toJson();
+        for (final old in [
+          'right',
+          'console',
+          'hidden',
+          'right_folded',
+          'world_width',
+          'world_folded_elsewhere',
+          'world_page_right_folded',
+          'world_page_world_folded',
+          'todo_width_right',
+        ]) {
+          expect(json, isNot(contains(old)), reason: old);
+        }
+        expect(json, contains('tabs'));
+        expect(json, contains('tab_memory'));
+      }
+      // What the old keys said is in the tabs and their memory.
+      final again = WindowLayout.decode(read.encode())!;
+      expect(again.left, [devices]);
+      expect(again.blocksOf(PanelTab.health), [charts, alerts, processes]);
+      expect(again.tabMemory, {
+        noProjectPlace: (tab: PanelTab.health, folded: true),
+      });
+    });
+
+    test('what is written is what is read', () {
+      final written = layout(left: [devices])
+          .carriedToTab(processes, PanelTab.todo, beside: todo, before: true)
+          .resized(WindowSide.right, 333, windowWidth: 3000)
+          .foldedRight()
+          .showing(DashboardSection.alerts);
+      final read = WindowLayout.decode(written.encode())!;
+      expect(read.encode(), written.encode());
+      expect(read.left, [devices]);
+      expect(read.blocksOf(PanelTab.todo), [
+        trackerReleases,
+        trackerWorking,
+        processes,
+        todo,
+        trackerDeferred,
+        trackerArchive,
+      ]);
+      expect(read.rightWidth, 333);
+      expect(read.rightShut, isTrue);
+      expect(read.centre, DashboardSection.alerts);
+      expect(read.arranged, isTrue);
+    });
+
+    test('the Explorer\'s open folders are kept by root', () {
+      final open = layout()
+          .withExplorerOpen('/dev/a', {'lib', '', 'docs'})
+          .withExplorerOpen('/dev/b', {''});
+      expect(open.explorerOpen, {
+        '/dev/a': ['', 'docs', 'lib'],
+        '/dev/b': [''],
+      });
+      expect(
+        identical(open.withExplorerOpen('/dev/a', {'docs', 'lib', ''}), open),
+        isTrue,
+      );
+      final read = WindowLayout.decode(open.encode())!;
+      expect(read.explorerOpen, open.explorerOpen);
+      expect(layout().toJson(), isNot(contains('explorer_open')));
+      // A root not from the root of the disk is not read.
+      final odd = WindowLayout.decode(
+        jsonEncode({
+          ...layout().toJson(),
+          'explorer_open': {
+            'here': [''],
+            '/dev/c': ['lib', 3],
+          },
+        }),
+      )!;
+      expect(odd.explorerOpen, {
+        '/dev/c': ['lib'],
+      });
+    });
+
+    test('the folded epics of each tracker are kept by project', () {
+      final folded = layout()
+          .withTrackerFolded('/dev/a', 3, folded: true)
+          .withTrackerFolded('/dev/a', 1, folded: true)
+          .withTrackerFolded('/dev/b', 2, folded: true);
+      expect(folded.trackerFolded, {
+        '/dev/a': {1, 3},
+        '/dev/b': {2},
+      });
+      expect(folded.toJson()['tracker_folded'], {
+        '/dev/a': [1, 3],
+        '/dev/b': [2],
+      });
+      final read = WindowLayout.decode(folded.encode())!;
+      expect(read.trackerFolded, folded.trackerFolded);
+      expect(
+        identical(folded.withTrackerFolded('/dev/a', 1, folded: true), folded),
+        isTrue,
+      );
+      final opened = read
+          .withTrackerFolded('/dev/b', 2, folded: false)
+          .withTrackerFolded('/dev/a', 3, folded: false);
+      expect(opened.trackerFolded, {
+        '/dev/a': {1},
+      });
+      expect(layout().toJson(), isNot(contains('tracker_folded')));
+      // What is not a number is not read.
+      final odd = WindowLayout.decode(
+        jsonEncode({
+          'left': [],
+          'tracker_folded': {
+            '/dev/a': ['x', 4],
+            '/dev/b': 'no',
+          },
+        }),
+      )!;
+      expect(odd.trackerFolded, {
+        '/dev/a': {4},
+      });
+    });
+
+    // An epic's «Closed · N», folded unless opened (task 168).
+    test('the epics whose closed tasks are shown are kept by block', () {
+      final shown = layout()
+          .withTrackerClosedShown('/dev/a', 3, shown: true)
+          .withTrackerClosedShown('/dev/a', 1, shown: true)
+          .withTrackerClosedShown('/dev/a@archive', 2, shown: true);
+      expect(shown.trackerClosedShown, {
+        '/dev/a': {1, 3},
+        '/dev/a@archive': {2},
+      });
+      expect(shown.toJson()['tracker_closed_shown'], {
+        '/dev/a': [1, 3],
+        '/dev/a@archive': [2],
+      });
+      final read = WindowLayout.decode(shown.encode())!;
+      expect(read.trackerClosedShown, shown.trackerClosedShown);
+      expect(
+        identical(
+          shown.withTrackerClosedShown('/dev/a', 1, shown: true),
+          shown,
+        ),
+        isTrue,
+      );
+      final hidden = read
+          .withTrackerClosedShown('/dev/a@archive', 2, shown: false)
+          .withTrackerClosedShown('/dev/a', 3, shown: false);
+      expect(hidden.trackerClosedShown, {
+        '/dev/a': {1},
+      });
+      expect(
+        hidden.trackerFolded,
+        isEmpty,
+        reason: 'the epics\' own folds apart',
+      );
+      expect(layout().toJson(), isNot(contains('tracker_closed_shown')));
+      final odd = WindowLayout.decode(
+        jsonEncode({
+          'left': [],
+          'tracker_closed_shown': {
+            '/dev/a': ['x', 4],
+            '/dev/b': 'no',
+          },
+        }),
+      )!;
+      expect(odd.trackerClosedShown, {
+        '/dev/a': {4},
+      });
+    });
+
+    test('the kinds each tracker hides are kept by project (task 76)', () {
+      final hidden = layout()
+          .withTrackerTypeHidden('/dev/a', TrackerTaskType.debt, hidden: true)
+          .withTrackerTypeHidden('/dev/a', TrackerTaskType.bug, hidden: true)
+          .withTrackerTypeHidden(
+            '/dev/b',
+            TrackerTaskType.feature,
+            hidden: true,
+          );
+      expect(hidden.trackerHiddenTypes, {
+        '/dev/a': {TrackerTaskType.bug, TrackerTaskType.debt},
+        '/dev/b': {TrackerTaskType.feature},
+      });
+      expect(hidden.toJson()['tracker_hidden_types'], {
+        '/dev/a': ['bug', 'debt'],
+        '/dev/b': ['feature'],
+      });
+      final read = WindowLayout.decode(hidden.encode())!;
+      expect(read.trackerHiddenTypes, hidden.trackerHiddenTypes);
+      expect(
+        identical(
+          hidden.withTrackerTypeHidden(
+            '/dev/a',
+            TrackerTaskType.bug,
+            hidden: true,
+          ),
+          hidden,
+        ),
+        isTrue,
+      );
+      final shown = read
+          .withTrackerTypeHidden(
+            '/dev/b',
+            TrackerTaskType.feature,
+            hidden: false,
+          )
+          .withTrackerTypeHidden('/dev/a', TrackerTaskType.debt, hidden: false);
+      expect(shown.trackerHiddenTypes, {
+        '/dev/a': {TrackerTaskType.bug},
+      });
+      expect(layout().toJson(), isNot(contains('tracker_hidden_types')));
+      // A kind this build does not know is not read.
+      final odd = WindowLayout.decode(
+        jsonEncode({
+          'left': [],
+          'tracker_hidden_types': {
+            '/dev/a': ['idea', 'bug', 4],
+            '/dev/b': 'no',
+            '/dev/c': ['idea'],
+          },
+        }),
+      )!;
+      expect(odd.trackerHiddenTypes, {
+        '/dev/a': {TrackerTaskType.bug},
+      });
+    });
+
+    test('each block keeps its kinds by its key (tasks 82 and 125)', () {
+      final deferred = TrackerShelf.deferred.keyOf('/dev/a');
+      final chosen = layout()
+          .withTrackerTypeHidden('/dev/a', null, hidden: true)
+          .withTrackerTypeHidden('/dev/a', TrackerTaskType.bug, hidden: true)
+          .withTrackerTypeHidden(deferred, TrackerTaskType.debt, hidden: true);
+      expect(chosen.trackerHiddenTypes, {
+        '/dev/a': {TrackerTaskType.bug, null},
+        '/dev/a@deferred': {TrackerTaskType.debt},
+      });
+      expect(chosen.toJson()['tracker_hidden_types'], {
+        '/dev/a': ['bug', 'none'],
+        '/dev/a@deferred': ['debt'],
+      });
+      final read = WindowLayout.decode(chosen.encode())!;
+      expect(read.trackerHiddenTypes, chosen.trackerHiddenTypes);
+      // The cross of one block clears that block only.
+      expect(read.withTrackerFilterUsual(deferred).trackerHiddenTypes, {
+        '/dev/a': {TrackerTaskType.bug, null},
+      });
+    });
+
+    test("an old layout's hidden kinds read as before, its statuses dropped "
+        '(tasks 82 and 125)', () {
+      final read = WindowLayout.decode(
+        jsonEncode({
+          'left': [],
+          'tracker_hidden_types': {
+            '/dev/a': ['bug', 'debt'],
+          },
+          'tracker_shown_statuses': {
+            '/dev/a': ['open', 'archived'],
+          },
+        }),
+      )!;
+      expect(read.trackerHiddenTypes, {
+        '/dev/a': {TrackerTaskType.bug, TrackerTaskType.debt},
+      });
+      expect(read.toJson(), isNot(contains('tracker_shown_statuses')));
+    });
+
+    // The panel shows only open work (task 14 of the tracker archive's
+    // plan): the switch of the closed tasks went, and what it kept is read
+    // and dropped.
+    test('the old switch of the closed tasks is read and dropped', () {
+      final read = WindowLayout.decode(
+        jsonEncode({
+          'left': [],
+          'tracker_closed_shown': ['/a'],
+          'tracker_folded': {
+            '/a': [3],
+          },
+        }),
+      )!;
+      expect(read.trackerFolded, {
+        '/a': {3},
+      });
+      expect(read.toJson(), isNot(contains('tracker_closed_shown')));
+    });
+
+    /// «View → Animation», by the owner's word of 2026-10-24: on until he
+    /// turns it off, and off from then on, whatever else changes.
+    test('the signs move until stilled, and stay as they were left', () {
+      expect(layout().signsMove, isTrue);
+      final still = layout().withSignsMove(false);
+      expect(still.signsMove, isFalse);
+      expect(still.arranged, layout().arranged);
+      expect(WindowLayout.decode(still.encode())!.signsMove, isFalse);
+      expect(WindowLayout.decode(layout().encode())!.signsMove, isTrue);
+      // A layout written before the item had none to say.
+      expect(WindowLayout.decode(jsonEncode({'left': []}))!.signsMove, isTrue);
+      final changed = still
+          .foldedRight()
+          .showing(DashboardSection.alerts)
+          .withTerminals(const [(id: 'a1b2c3d4', folder: '/tmp')])
+          .seeded(null);
+      expect(changed.signsMove, isFalse);
+    });
+
+    test('the sign style survives a round trip, and an unknown one reads as '
+        'robots', () {
+      expect(layout().signStyle, SignStyle.robots);
+      final cups = layout().withSignStyle(SignStyle.cups);
+      expect(WindowLayout.decode(cups.encode())!.signStyle, SignStyle.cups);
+      expect(cups.toJson()['sign_style'], 'cups');
+      expect(
+        WindowLayout.decode(jsonEncode({'left': []}))!.signStyle,
+        SignStyle.robots,
+      );
+      final odd = WindowLayout.decode(
+        jsonEncode({
+          ...layout().toJson(),
+          'sign_style': 'teapots',
+          'right_width': 333,
+        }),
+      )!;
+      expect(odd.signStyle, SignStyle.robots);
+      expect(odd.rightWidth, 333);
+      final changed = cups
+          .foldedRight()
+          .showing(DashboardSection.alerts)
+          .withTerminals(const [(id: 'a1b2c3d4', folder: '/tmp')])
+          .withSignsMove(false)
+          .withCodeEditor('vscode')
+          .seeded(null);
+      expect(changed.signStyle, SignStyle.cups);
+    });
+
+    /// The heading over a session's words as the owner set it in the
+    /// settings, on 2026-11-07: «нужны настройки этой линии со всеми
+    /// возможными параметрами». It stays whatever else changes.
+    test('the session heading survives a round trip and every other '
+        'change', () {
+      expect(layout().sessionHeading.shown, SessionHeadingPart.values);
+      final set = layout().withSessionHeading(
+        SessionHeading.initial
+            .withShown(SessionHeadingPart.process, false)
+            .moved(3, up: true)
+            .withExactTimes(true),
+      );
+      final read = WindowLayout.decode(set.encode())!.sessionHeading;
+      expect(read.parts, set.sessionHeading.parts);
+      expect(read.exactTimes, isTrue);
+      expect(
+        WindowLayout.decode(jsonEncode({'left': []}))!.sessionHeading.shown,
+        SessionHeadingPart.values,
+      );
+      final changed = set
+          .foldedRight()
+          .showing(DashboardSection.alerts)
+          .withTerminals(const [(id: 'a1b2c3d4', folder: '/tmp')])
+          .withSignsMove(false)
+          .withCodeEditor('vscode')
+          .seeded(null);
+      expect(changed.sessionHeading.parts, set.sessionHeading.parts);
+      expect(changed.sessionHeading.exactTimes, isTrue);
+    });
+
+    /// «настройки сделай сразу в контекстном меню (только показать/убрать)»
+    /// (the owner, 2026-11-11): every item at the status bar's end is shown
+    /// until the owner takes it off, a store written before them included,
+    /// and each keeps the rest of the line as it was. The processor and the
+    /// heat a store of the first wave hid stay hidden.
+    test('the status bar\'s items stay as the owner set them', () {
+      final before = WindowLayout.decode(
+        jsonEncode({
+          'left': [],
+          'session_heading': {'parts': [], 'exact_times': true},
+        }),
+      )!.sessionHeading;
+      for (final item in StatusBarItem.values) {
+        expect(before.shows(item), isTrue, reason: item.name);
+      }
+      expect(before.exactTimes, isTrue);
+
+      final first = WindowLayout.decode(
+        jsonEncode({
+          'left': [],
+          'session_heading': {'parts': [], 'processor': false, 'heat': false},
+        }),
+      )!.sessionHeading;
+      expect(first.shows(StatusBarItem.processor), isFalse);
+      expect(first.shows(StatusBarItem.heat), isFalse);
+      expect(first.shows(StatusBarItem.memory), isTrue);
+
+      final hidden = SessionHeading.initial
+          .withShown(SessionHeadingPart.folder, false)
+          .withItem(StatusBarItem.processor, false)
+          .withItem(StatusBarItem.incidents, false);
+      expect(hidden.shows(StatusBarItem.heat), isTrue);
+      expect(hidden.shown, isNot(contains(SessionHeadingPart.folder)));
+      final read = WindowLayout.decode(
+        layout()
+            .withSessionHeading(hidden.withItem(StatusBarItem.heat, false))
+            .encode(),
+      )!.sessionHeading;
+      expect(read.hiddenItems, {
+        StatusBarItem.processor,
+        StatusBarItem.incidents,
+        StatusBarItem.heat,
+      });
+      expect(read.parts, hidden.parts);
+      expect(read.withItem(StatusBarItem.heat, true).hiddenItems, {
+        StatusBarItem.processor,
+        StatusBarItem.incidents,
+      });
+      // The other changes keep the items as they were.
+      final moved = read.moved(0, up: false).withExactTimes(true);
+      expect(moved.hiddenItems, read.hiddenItems);
+      expect(
+        moved.withShown(SessionHeadingPart.state, false).hiddenItems,
+        read.hiddenItems,
+      );
+    });
+
+    /// `docs/records/2026-10-24-open-in-editor-design.md`: the editor
+    /// «Remember the choice» picked stays whatever else changes, and is taken
+    /// back by Settings.
+    test('the console weight stays until taken back', () {
+      expect(layout().consoleWeight, isNull);
+      final chosen = layout().withConsoleWeight(300);
+      expect(chosen.consoleWeight, 300);
+      expect(chosen.withConsoleFont('Menlo').consoleWeight, 300);
+      expect(chosen.withSignsMove(false).consoleWeight, 300);
+      expect(WindowLayout.decode(chosen.encode())!.consoleWeight, 300);
+      expect(jsonEncode(layout().toJson()), isNot(contains('console_weight')));
+      expect(chosen.withConsoleWeight(null).consoleWeight, isNull);
+      for (final odd in [250, 0, 1000, 'bold']) {
+        expect(
+          WindowLayout.decode(jsonEncode({'left': [], 'console_weight': odd}))!
+              .consoleWeight,
+          isNull,
+        );
+      }
+    });
+
+    test('the bold weight stays until taken back', () {
+      expect(layout().consoleBold, isNull);
+      final chosen = layout().withConsoleBold(800);
+      expect(chosen.consoleBold, 800);
+      expect(chosen.withConsoleFont('Menlo').consoleBold, 800);
+      expect(chosen.withConsoleWeight(300).consoleBold, 800);
+      expect(
+        chosen.withConsoleBold(800).withConsoleWeight(300).consoleWeight,
+        300,
+      );
+      expect(chosen.withSignsMove(false).consoleBold, 800);
+      expect(WindowLayout.decode(chosen.encode())!.consoleBold, 800);
+      expect(jsonEncode(layout().toJson()), isNot(contains('console_bold')));
+      expect(chosen.withConsoleBold(null).consoleBold, isNull);
+      for (final odd in [250, 0, 1000, 'bold']) {
+        expect(
+          WindowLayout.decode(jsonEncode({'left': [], 'console_bold': odd}))!
+              .consoleBold,
+          isNull,
+        );
+      }
+    });
+
+    test('the console font stays until taken back', () {
+      expect(layout().consoleFont, isNull);
+      final chosen = layout().withConsoleFont('JetBrains Mono');
+      expect(chosen.consoleFont, 'JetBrains Mono');
+      expect(chosen.withCodeEditor('cursor').consoleFont, 'JetBrains Mono');
+      expect(chosen.withSignsMove(false).consoleFont, 'JetBrains Mono');
+      expect(
+        WindowLayout.decode(chosen.encode())!.consoleFont,
+        'JetBrains Mono',
+      );
+      expect(jsonEncode(layout().toJson()), isNot(contains('console_font')));
+      expect(chosen.withConsoleFont(null).consoleFont, isNull);
+      expect(
+        WindowLayout.decode(jsonEncode({'left': [], 'console_font': 7}))!
+            .consoleFont,
+        isNull,
+      );
+    });
+
+    test('the remembered code editor stays until taken back', () {
+      expect(layout().codeEditor, isNull);
+      final chosen = layout().withCodeEditor('cursor');
+      expect(chosen.codeEditor, 'cursor');
+      expect(chosen.arranged, layout().arranged);
+      expect(WindowLayout.decode(chosen.encode())!.codeEditor, 'cursor');
+      expect(WindowLayout.decode(layout().encode())!.codeEditor, isNull);
+      expect(
+        WindowLayout.decode(jsonEncode({'left': [], 'code_editor': 7}))!
+            .codeEditor,
+        isNull,
+      );
+      final changed = chosen
+          .withSignsMove(false)
+          .foldedRight()
+          .showing(DashboardSection.alerts)
+          .withTerminals(const [(id: 'a1b2c3d4', folder: '/tmp')])
+          .seeded(null);
+      expect(changed.codeEditor, 'cursor');
+      expect(changed.withCodeEditor(null).codeEditor, isNull);
+    });
+
+    test('todo choices survive a round trip', () {
+      final layout = WindowLayout.initial
+          .withTodoFile('/p', '/p/todo.md')
+          .withTodoFile('/q', null);
+      final back = WindowLayout.decode(layout.encode())!;
+      expect(back.todoFiles, {'/p': '/p/todo.md', '/q': null});
+    });
+
+    test('a layout of before reads as no files', () {
+      expect(WindowLayout.decode('{}')!.todoFiles, isEmpty);
+    });
+
+    /// The owner's word of 2026-11-02, «почему-то меняется ширина Проекта»,
+    /// and of 2026-10-31, «блок ToDo в консоли снизу убери»: the tasks'
+    /// places, shares and widths of before are gone with the console's
+    /// panel, and the To Do tab is as wide as the panel.
+    test('the tasks\' old place, shares and width are not written again', () {
+      final written = WindowLayout.decode(
+        jsonEncode({
+          'todo_place': 'bottom',
+          'todo_share_bottom': 0.5,
+          'todo_share_right': 0.4,
+          'todo_width_right': 400,
+        }),
+      )!.toJson();
+      for (final old in [
+        'todo_place',
+        'todo_share_bottom',
+        'todo_share_right',
+        'todo_width_right',
+      ]) {
+        expect(written, isNot(contains(old)), reason: old);
+      }
+    });
+
+    test('malformed stored todo choices fall back to the defaults', () {
+      for (final json in [
+        '{"todo_files":5,"todo_place":7,"todo_share_bottom":"x",'
+            '"todo_width_right":null,"todo_done_open":"yes"}',
+        '{"todo_files":[1],"todo_place":"sideways","todo_share_bottom":[]}',
+        '{"todo_files":{"/p":3,"/q":null},"todo_width_right":{}}',
+      ]) {
+        final back = WindowLayout.decode(json)!;
+        expect(back.todoFiles.containsKey('/p'), isFalse, reason: json);
+        expect(back.todoDoneOpen, isFalse, reason: json);
+      }
+    });
+
+    test('the todo files cannot be changed from outside', () {
+      final layout = WindowLayout.initial.withTodoFile('/p', '/p/t.md');
+      expect(() => layout.todoFiles['/x'] = null, throwsUnsupportedError);
+      expect(
+        () => WindowLayout.decode(layout.encode())!.todoFiles['/x'] = null,
+        throwsUnsupportedError,
+      );
+    });
+
+    test('another change keeps the todo choices', () {
+      final layout = WindowLayout.initial.withTodoFile('/p', '/p/t.md');
+      final changed = layout
+          .withSignsMove(false)
+          .withCodeEditor('x')
+          .showing(DashboardSection.alerts)
+          .withTerminals(const [(id: 'a1b2c3d4', folder: '/tmp')])
+          .foldedRight()
+          .seeded(null);
+      expect(changed.todoFiles, {'/p': '/p/t.md'});
+    });
+
+    test('a stored layout without the block gets it in its home tab', () {
+      final read = WindowLayout.decode('{"right":["charts"]}')!;
+      expect(read.blocksOf(PanelTab.todo), [
+        trackerReleases,
+        trackerWorking,
+        todo,
+        trackerDeferred,
+        trackerArchive,
+      ]);
+      expect(read.blocksOf(PanelTab.health), [
+        alerts,
+        charts,
+        processes,
+        devices,
+      ]);
+    });
+
+    test('a layout written before the console had a panel moves the tasks '
+        'to their tab from wherever they stood, hidden or not', () {
+      for (final json in [
+        '{"left":["todo"],"right":["charts"]}',
+        '{"right":["charts","todo","alerts"],"hidden":["todo"]}',
+      ]) {
+        final read = WindowLayout.decode(json)!;
+        expect(read.tabOf(todo), PanelTab.todo, reason: json);
+        expect(read.left, isNot(contains(todo)), reason: json);
+      }
+    });
+
+    test('the console\'s panel of a stored layout is spread over the tabs, '
+        'and the left keeps what it held', () {
+      final read = WindowLayout.decode(
+        '{"left":["todo"],"right":["charts"],"console":["devices"]}',
+      )!;
+      expect(read.left, [
+        trackerReleases,
+        trackerWorking,
+        todo,
+        trackerDeferred,
+        trackerArchive,
+      ]);
+      expect(read.blocksOf(PanelTab.health), [
+        alerts,
+        charts,
+        devices,
+        processes,
+      ]);
+      expect(read.blocksOf(PanelTab.source), [worktrees, changes, git]);
+      expect(read.blocksOf(PanelTab.todo), isEmpty);
+      expect(WindowLayout.decode(read.encode())!.encode(), read.encode());
+      final empty = WindowLayout.decode(
+        '{"right":["charts","todo"],"console":[]}',
+      )!;
+      expect(empty.blocksOf(PanelTab.health), [
+        alerts,
+        charts,
+        processes,
+        devices,
+      ]);
+      expect(empty.blocksOf(PanelTab.source), [worktrees, changes, git]);
+      expect(empty.blocksOf(PanelTab.todo), [
+        trackerReleases,
+        trackerWorking,
+        todo,
+        trackerDeferred,
+        trackerArchive,
+      ]);
+    });
+
+    test('the Done fold is closed at first and survives every change', () {
+      expect(WindowLayout.decode('{}')!.todoDoneOpen, isFalse);
+      final open = WindowLayout.initial.withTodoDoneOpen(true);
+      for (final next in [
+        open,
+        open.showing(DashboardSection.alerts),
+        open.withTerminals(const []),
+        open.withCodeEditor('x'),
+        open.seeded(null),
+      ]) {
+        expect(WindowLayout.decode(next.encode())!.todoDoneOpen, isTrue);
+      }
+      expect(open.toJson()['todo_done_open'], isTrue);
+    });
+
+    // «состояние окон История и Сводка сохранять для каждой сессии
+    // отдельно» (TODO.md, the owner's, 2026-11-17).
+    group('each row keeps its own History', () {
+      const a = 'job:975e0f1b';
+      const b = 'terminal:t0000abcd';
+
+      test('a row with none has its tab not shown', () {
+        final layout = WindowLayout.initial.withHistoryDrawer(
+          const HistoryDrawerPlace(full: true),
+        );
+        expect(layout.historyDrawerOf(a).full, isFalse);
+        expect(layout.historyDrawerOf(null).full, isTrue);
+      });
+
+      // The summary has no fold of its own: «сводка отдельно не прячется!
+      // при показе беседы она есть всегда» (the owner, 2026-11-28). A fold
+      // written before is read as none and not written again, and a row
+      // that had nothing else is not kept.
+      test('a fold of the summary written before is let go', () {
+        final read = WindowLayout.decode(
+          '{"summary_folded": false, "session_panes": '
+          '{"$a": {"history_full": true, "summary_folded": true}, '
+          '"$b": {"summary_folded": true}}}',
+        )!;
+        expect(read.sessionPanes, {a: const SessionPanes(historyFull: true)});
+        expect(read.encode(), isNot(contains('summary_folded')));
+      });
+
+      test("one row's tab leaves the others' alone", () {
+        final layout = WindowLayout.initial.withHistoryDrawerOf(
+          a,
+          const HistoryDrawerPlace(full: true),
+        );
+        expect(layout.historyDrawerOf(a).full, isTrue);
+        expect(layout.historyDrawerOf(b).full, isFalse);
+        expect(layout.historyDrawer.full, isFalse);
+      });
+
+      // «высоту Истории и фильтр тоже храни для каждой сессии» (the owner,
+      // 2026-11-17).
+      test("each row's History has its own tab and filter", () {
+        final asked = DateTime.utc(2026, 11, 17);
+        final first = WindowLayout.initial.withHistoryDrawerOf(
+          a,
+          HistoryDrawerPlace(
+            full: true,
+            askedAt: asked,
+            filter: HistoryFilter.tasks,
+          ),
+        );
+        // As History sends it: b's own, filtered.
+        final layout = first.withHistoryDrawerOf(
+          b,
+          first.historyDrawerOf(b).copyWith(filter: HistoryFilter.prompts),
+        );
+        final (ofA, ofB) = (
+          layout.historyDrawerOf(a),
+          layout.historyDrawerOf(b),
+        );
+        expect((ofA.full, ofA.filter), (true, HistoryFilter.tasks));
+        expect((ofB.full, ofB.filter), (false, HistoryFilter.prompts));
+        // The asking is the window's.
+        for (final key in [a, b, null]) {
+          expect(layout.historyDrawerOf(key).askedAt, asked);
+        }
+      });
+
+      // «новая сессия пусть берёт высоту и фильтр по умолчанию, а не
+      // последние» (the owner, 2026-11-17).
+      test('a row with no History of its own starts at the defaults', () {
+        final layout = WindowLayout.initial
+            .withHistoryDrawer(
+              const HistoryDrawerPlace(full: true, filter: HistoryFilter.tasks),
+            )
+            .withHistoryDrawerOf(
+              a,
+              const HistoryDrawerPlace(full: true, filter: HistoryFilter.tasks),
+            );
+        final fresh = layout.historyDrawerOf(b);
+        expect((fresh.full, fresh.filter), (false, HistoryFilter.all));
+        // Nor does a row's change reach the window's own.
+        expect(layout.historyDrawerOf(null).filter, HistoryFilter.tasks);
+        expect(layout.sessionPanes.keys, [a]);
+      });
+
+      // «Всё» is what a row with none reads: one back on its console's tab
+      // and on «Всё» is as a row with none, and is not kept.
+      test('a row back at the defaults is kept no more', () {
+        final shown = WindowLayout.initial.withHistoryDrawerOf(
+          a,
+          const HistoryDrawerPlace(full: true, filter: HistoryFilter.tasks),
+        );
+        final back = shown.withHistoryDrawerOf(
+          a,
+          shown
+              .historyDrawerOf(a)
+              .copyWith(full: false, filter: HistoryFilter.all),
+        );
+        expect(back.sessionPanes, isEmpty);
+        // Its tab shown on «Всё» is kept, «Всё» written as none.
+        final onAll = back.withHistoryDrawerOf(
+          a,
+          const HistoryDrawerPlace(full: true),
+        );
+        expect(onAll.sessionPanes, {a: const SessionPanes(historyFull: true)});
+      });
+
+      test('they survive every change and a write', () {
+        final kept = WindowLayout.initial.withHistoryDrawerOf(
+          a,
+          const HistoryDrawerPlace(full: true, filter: HistoryFilter.tasks),
+        );
+        for (final next in [
+          kept,
+          kept.showing(DashboardSection.alerts),
+          kept.withTerminals(const []),
+          kept.withCodeEditor('x'),
+          kept.withTodoDoneOpen(true),
+          kept.seeded(null),
+        ]) {
+          final read = WindowLayout.decode(next.encode())!;
+          expect(read.sessionPanes, {
+            a: const SessionPanes(
+              historyFull: true,
+              historyFilter: HistoryFilter.tasks,
+            ),
+          });
+        }
+      });
+
+      // «убери Беседу из Консоли» (the owner, 2026-12-04): a build before
+      // kept History's drawer under the console, open or not, at its share
+      // or its lines, the summary alone, put away from over the whole
+      // agent. Read as nothing, and not written again; a row that had
+      // nothing else is not kept.
+      test('what a build before wrote of the drawer under the console is '
+          'read as nothing', () {
+        final read = WindowLayout.decode(
+          '{"history_drawer": {"open": true, "share": 0.5, "lines": 12, '
+          '"bare": true, "kept_full": true, "full": true, '
+          '"ask_no_more": true}, "session_panes": '
+          '{"$a": {"history_open": true, "history_share": 0.4, '
+          '"history_lines": 17, "history_bare": true, '
+          '"history_kept_full": true, "history_filter": "tasks"}, '
+          '"$b": {"history_open": true, "history_share": 0.3}}}',
+        )!;
+        expect(read.sessionPanes, {
+          a: const SessionPanes(historyFilter: HistoryFilter.tasks),
+        });
+        expect(
+          read.historyDrawer,
+          const HistoryDrawerPlace(full: true, askNoMore: true),
+        );
+        final written = read.encode();
+        for (final gone in ['open', 'share', 'lines', 'bare', 'kept_full']) {
+          expect(written, isNot(contains('"$gone"')), reason: gone);
+          expect(written, isNot(contains('"history_$gone"')), reason: gone);
+        }
+      });
+
+      // «Сводка» a build before 2026-11-28 wrote as a row's filter.
+      test('the filter «Сводка» written before is «Всё»', () {
+        final read = WindowLayout.decode(
+          '{"session_panes": {"$a": {"history_full": true, '
+          '"history_filter": "summary"}}}',
+        )!;
+        expect(read.sessionPanes, {a: const SessionPanes(historyFull: true)});
+        expect(read.historyDrawerOf(a).filter, HistoryFilter.all);
+        expect(read.encode(), isNot(contains('"summary"')));
+      });
+
+      // «автоматических переключений не надо» (the owner's task 74,
+      // 2026-12-03): when a way took a row down from over the whole agent,
+      // which a build before kept to go back there, is read as nothing.
+      test('a return over the whole agent a build before kept is let go', () {
+        final layout = WindowLayout.initial.withHistoryDrawerOf(
+          a,
+          const HistoryDrawerPlace(full: true),
+        );
+        final written = layout.encode().replaceFirst(
+          '"history_full":true',
+          '"history_full":true,'
+              '"history_full_after":"2026-11-27T18:00:00.000Z"',
+        );
+        expect(written, contains('history_full_after'));
+        final read = WindowLayout.decode(written)!;
+        expect(read.historyDrawerOf(a), const HistoryDrawerPlace(full: true));
+        expect(read.encode(), isNot(contains('full_after')));
+      });
+
+      test('what is read wrong is dropped', () {
+        final read = WindowLayout.decode(
+          '{"session_panes": {"nonsense": {"history_full": true}, '
+          '"job:975e0f1b": {}, "terminal:t0000abcd": 3, '
+          '"job:cccccccc": {"history_full": "yes", '
+          '"history_filter": "nonsense"}, '
+          '"thread:019a0000-0000-7000-8000-000000000000": '
+          '{"summary_folded": false, "history_full": true, '
+          '"history_filter": "nonsense"}}}',
+        )!;
+        expect(read.sessionPanes, {
+          'thread:019a0000-0000-7000-8000-000000000000': const SessionPanes(
+            historyFull: true,
+          ),
+        });
+      });
+
+      test('the rows that are gone take theirs with them', () {
+        final layout = WindowLayout.initial
+            .withHistoryDrawerOf(a, const HistoryDrawerPlace(full: true))
+            .withHistoryDrawerOf(
+              b,
+              const HistoryDrawerPlace(filter: HistoryFilter.tasks),
+            );
+        expect(layout.withSessionPanesKept((_) => true), same(layout));
+        expect(
+          layout.withSessionPanesKept((key) => key == b).sessionPanes.keys,
+          [b],
+        );
+      });
+    });
+
+    test('the folded sections are kept by file and survive every change', () {
+      expect(WindowLayout.decode('{}')!.todoFolded, isEmpty);
+      final folded = WindowLayout.initial
+          .withTodoFolded('/p/TODO.md', 'Work', folded: true)
+          .withTodoFolded('/p/TODO.md', 'Home', folded: true)
+          .withTodoFolded('/q/TODO.md', 'Later', folded: true);
+      for (final next in [
+        folded,
+        folded.showing(DashboardSection.alerts),
+        folded.withTerminals(const []),
+        folded.withCodeEditor('x'),
+        folded.seeded(null),
+      ]) {
+        expect(WindowLayout.decode(next.encode())!.todoFolded, {
+          '/p/TODO.md': ['Work', 'Home'],
+          '/q/TODO.md': ['Later'],
+        });
+      }
+      final opened = folded
+          .withTodoFolded('/p/TODO.md', 'Work', folded: false)
+          .withTodoFolded('/q/TODO.md', 'Later', folded: false);
+      expect(opened.todoFolded, {
+        '/p/TODO.md': ['Home'],
+      });
+      expect(
+        identical(
+          opened.withTodoFolded('/p/TODO.md', 'Home', folded: true),
+          opened,
+        ),
+        isTrue,
+      );
+      expect(
+        WindowLayout.initial
+            .withTodoFolded('/p/TODO.md', 'Work', folded: false)
+            .toJson(),
+        isNot(contains('todo_folded')),
+      );
+      final odd = WindowLayout.decode(
+        '{"todo_folded":{"/a":["x",3],"/b":[],"/c":"y",'
+        '"/d":[5]}}',
+      )!;
+      expect(odd.todoFolded, {
+        '/a': ['x'],
+      });
+    });
+
+    test('the marks of tasks sent are kept by file and survive every '
+        'change', () {
+      expect(WindowLayout.decode('{}')!.todoSent, isEmpty);
+      final at = DateTime.utc(2026, 11, 3, 8, 40);
+      final work = TodoSent(
+        words: 'a',
+        line: 0,
+        session: 's1',
+        name: 'fix bugs',
+        at: at,
+      );
+      final none = TodoSent(words: 'b', at: at);
+      final p = TodoMarks(text: '- [ ] a\n', marks: [work, none]);
+      final q = TodoMarks(marks: [work.placed(words: 'c', line: 3)]);
+      final sent = WindowLayout.initial
+          .withTodoSent('/p/TODO.md', p)
+          .withTodoSent('/q/TODO.md', q);
+      for (final next in [
+        sent,
+        sent.showing(DashboardSection.alerts),
+        sent.withTerminals(const []),
+        sent.withCodeEditor('x'),
+        sent.seeded(null),
+      ]) {
+        expect(WindowLayout.decode(next.encode())!.todoSent, {
+          '/p/TODO.md': p,
+          '/q/TODO.md': q,
+        });
+      }
+      expect(sent.withTodoSent('/q/TODO.md', const TodoMarks()).todoSent.keys, [
+        '/p/TODO.md',
+      ]);
+      expect(
+        WindowLayout.initial
+            .withTodoSent('/p/TODO.md', const TodoMarks())
+            .toJson(),
+        isNot(contains('todo_marks')),
+      );
+      final odd = WindowLayout.decode(
+        '{"todo_sent":{"/a":{"x":{"at":"2026-11-03T08:40:00.000Z",'
+        '"session":3},"y":{"at":"never"},"z":5},"/b":{},"/c":"y"}}',
+      )!;
+      expect(odd.todoSent, {
+        '/a': TodoMarks(
+          marks: [TodoSent(words: 'x', at: at)],
+        ),
+      }, reason: 'a build before kept the marks by their words');
+      final odder = WindowLayout.decode(
+        '{"todo_marks":{"/a":{"text":"t","marks":[{"words":"x","line":-1,'
+        '"at":"2026-11-03T08:40:00.000Z"},{"line":2,'
+        '"at":"2026-11-03T08:40:00.000Z"},7]},"/b":{"marks":[]},"/c":5}}',
+      )!;
+      expect(odder.todoSent, {
+        '/a': TodoMarks(
+          text: 't',
+          marks: [TodoSent(words: 'x', at: at)],
+        ),
+      });
+    });
+
+    test('a stored layout that is not ours reads as nothing', () {
+      expect(WindowLayout.decode(null), isNull);
+      expect(WindowLayout.decode(''), isNull);
+      expect(WindowLayout.decode('not json'), isNull);
+      expect(WindowLayout.decode('[1, 2]'), isNull);
+      expect(WindowLayout.decode('"left"'), isNull);
+    });
+
+    test('unknown and repeated names are dropped, missing blocks go last in '
+        'their home tab', () {
+      final read = WindowLayout.decode(
+        jsonEncode({
+          'left': ['devices', 'telescope', 'devices', 'agents', 3],
+          'right': ['alerts', 'sleep'],
+          'hidden': ['sleep'],
+        }),
+      )!;
+      expect(read.left, [devices]);
+      // A stored Sleep line, a block no more, is dropped, and so are the
+      // incidents, which stand over the agents now.
+      expect(read.blocksOf(PanelTab.health), [alerts, charts, processes]);
+      expect(read.blocksOf(PanelTab.source), [worktrees, changes, git]);
+      expect(read.blocksOf(PanelTab.todo), [
+        trackerReleases,
+        trackerWorking,
+        todo,
+        trackerDeferred,
+        trackerArchive,
+      ]);
+    });
+
+    test('widths out of their limits are brought inside them', () {
+      final read = WindowLayout.decode(
+        jsonEncode({'left_width': 10, 'right_width': 99999}),
+      )!;
+      expect(read.leftWidth, 220);
+      expect(read.rightWidth, 560);
+      final wrong = WindowLayout.decode(jsonEncode({'left_width': 'wide'}))!;
+      expect(wrong.leftWidth, 300);
+    });
+
+    test('an unknown centre opens the overview', () {
+      final read = WindowLayout.decode(jsonEncode({'centre': 'console'}))!;
+      expect(read.centre, DashboardSection.overview);
+    });
+
+    test('a console in the centre is remembered over its page', () {
+      final written = layout().showing(
+        DashboardSection.alerts,
+        job: '975e0f1b',
+      );
+      final read = WindowLayout.decode(written.encode())!;
+      expect(read.encode(), written.encode());
+      expect(read.centreJob, '975e0f1b');
+      expect(read.centre, DashboardSection.alerts);
+
+      final page = read.showing(DashboardSection.settings);
+      expect(page.centreJob, isNull);
+      expect(jsonDecode(page.encode()), isNot(contains('centre_job')));
+    });
+
+    /// Decision 12 of `2026-10-17-new-session-dialog-plan.md`: the page
+    /// is gone, and a layout that kept it opens the overview, with the job
+    /// a launch found over it.
+    test('the new session page a layout kept opens the overview', () {
+      final page = WindowLayout.decode(jsonEncode({'centre': 'newSession'}))!;
+      expect(page.centre, DashboardSection.overview);
+      expect(page.centreJob, isNull);
+
+      final launched = WindowLayout.decode(
+        jsonEncode({'centre': 'newSession', 'centre_job': 'ab12cd34'}),
+      )!;
+      expect(launched.centre, DashboardSection.overview);
+      expect(launched.centreJob, 'ab12cd34');
+    });
+
+    /// Review focus 3: the layout is a file anyone can write, and the job
+    /// in it becomes a command line at the next launch.
+    test('a stored centre job of the wrong shape opens the overview', () {
+      for (final wrong in <Object>[
+        '975E0F1B',
+        '975e0f1',
+        '975e0f1b0',
+        '975e0f1b\n',
+        '../../etc',
+        '975e0f1b; rm -rf ~',
+        42,
+        true,
+        <Object>[],
+      ]) {
+        final read = WindowLayout.decode(
+          jsonEncode({'centre': 'alerts', 'centre_job': wrong}),
+        )!;
+        expect(read.centreJob, isNull, reason: '$wrong');
+        expect(read.centre, DashboardSection.overview, reason: '$wrong');
+      }
+      final page = WindowLayout.decode(jsonEncode({'centre': 'alerts'}))!;
+      expect(page.centre, DashboardSection.alerts);
+    });
+
+    test('a job of the wrong shape is never written', () {
+      final shown = layout().showing(
+        DashboardSection.overview,
+        job: '975e0f1b; rm -rf ~',
+      );
+      expect(shown.centreJob, isNull);
+      expect(jsonDecode(shown.encode()), isNot(contains('centre_job')));
+    });
+
+    test('a change elsewhere keeps the console in the centre', () {
+      final shown = layout().showing(
+        DashboardSection.overview,
+        job: '975e0f1b',
+      );
+      expect(shown.foldedRight().centreJob, '975e0f1b');
+      expect(
+        shown.resized(WindowSide.right, 333, windowWidth: 3000).centreJob,
+        '975e0f1b',
+      );
+    });
+
+    test('a newer layout keeps what this build understands', () {
+      final read = WindowLayout.decode(
+        jsonEncode({
+          'version': 7,
+          'left': ['devices'],
+          'right_folded': true,
+          'tabs': ['what a later build keeps'],
+        }),
+      )!;
+      expect(read.left, [devices]);
+      expect(read.rightShut, isTrue);
+    });
+
+    test('a stored layout with no flag was never arranged', () {
+      expect(WindowLayout.decode('{}')!.arranged, isFalse);
+    });
+  });
+
+  /// `docs/records/2026-10-22-terminals-without-an-agent-design.md`,
+  /// «Память».
+  /// A tracker item's page in the centre, kept through a restart with the
+  /// tabs over it (the owner's task 125,
+  /// `docs/records/2026-12-05-tracker-tab-rework-design.md`).
+  group("a tracker item's page in the centre", () {
+    final item = trackerTabPath('/Users/owner/dev/app', 13);
+
+    test('is remembered with its tabs', () {
+      final written = layout()
+          .showing(DashboardSection.alerts, item: item)
+          .withFileOpened(trackerPageKey(item), '/Users/owner/dev/app/a.md');
+      final read = WindowLayout.decode(written.encode())!;
+      expect(read.centreItem, item);
+      expect(read.centre, DashboardSection.alerts);
+      expect(read.fileTabs[trackerPageKey(item)]?.files, [
+        '/Users/owner/dev/app/a.md',
+      ]);
+      expect(read.encode(), written.encode());
+    });
+
+    test('a console, a terminal or a page takes its place', () {
+      final shown = layout()
+          .withTerminals(const [(id: 't0000000a', folder: '/a')])
+          .showing(DashboardSection.overview, item: item);
+      expect(shown.showing(DashboardSection.alerts).centreItem, isNull);
+      expect(
+        shown
+            .showing(DashboardSection.overview, job: '975e0f1b', item: item)
+            .centreItem,
+        isNull,
+      );
+      expect(
+        shown
+            .showing(
+              DashboardSection.overview,
+              terminal: 't0000000a',
+              item: item,
+            )
+            .centreItem,
+        isNull,
+      );
+      expect(shown.foldedRight().centreItem, item);
+    });
+
+    test('a path of another shape is never the centre', () {
+      expect(
+        layout()
+            .showing(DashboardSection.overview, item: '/etc/passwd')
+            .centreItem,
+        isNull,
+      );
+      final read = WindowLayout.decode(
+        jsonEncode({'centre_item': '/etc/passwd'}),
+      )!;
+      expect(read.centreItem, isNull);
+      final under = WindowLayout.decode(
+        jsonEncode({'centre_job': '975e0f1b', 'centre_item': item}),
+      )!;
+      expect(under.centreItem, isNull);
+    });
+  });
+
+  group('the terminals of the window', () {
+    const kept = [
+      (id: 't0000000a', folder: '/a/saqlume'),
+      (id: 't0000000b', folder: '/Users/owner'),
+    ];
+
+    test('are remembered in their order, with the one in the centre', () {
+      final written = layout()
+          .withTerminals(kept)
+          .showing(DashboardSection.overview, terminal: 't0000000b');
+      final read = WindowLayout.decode(written.encode())!;
+      expect(read.terminals, kept);
+      expect(read.centreTerminal, 't0000000b');
+      expect(read.encode(), written.encode());
+    });
+
+    test('a layout with none writes nothing of them', () {
+      final stored = jsonDecode(layout().encode()) as Map;
+      expect(stored, isNot(contains('terminals')));
+      expect(stored, isNot(contains('centre_terminal')));
+    });
+
+    test('a page or a console in the centre takes the terminal off it', () {
+      final shown = layout()
+          .withTerminals(kept)
+          .showing(DashboardSection.overview, terminal: 't0000000a');
+      expect(shown.showing(DashboardSection.alerts).centreTerminal, isNull);
+      final console = shown.showing(
+        DashboardSection.overview,
+        job: '975e0f1b',
+        terminal: 't0000000a',
+      );
+      expect(console.centreTerminal, isNull);
+      expect(console.centreJob, '975e0f1b');
+      expect(console.terminals, kept);
+    });
+
+    test('a terminal it does not keep is never the centre', () {
+      final shown = layout()
+          .withTerminals(kept)
+          .showing(DashboardSection.overview, terminal: 't0000000c');
+      expect(shown.centreTerminal, isNull);
+    });
+
+    test('a closed terminal leaves the centre with its row', () {
+      final shown = layout()
+          .withTerminals(kept)
+          .showing(DashboardSection.overview, terminal: 't0000000a');
+      final closed = shown.withTerminals([kept.last]);
+      expect(closed.terminals, [kept.last]);
+      expect(closed.centreTerminal, isNull);
+    });
+
+    test('a change elsewhere keeps them', () {
+      final shown = layout()
+          .withTerminals(kept)
+          .showing(DashboardSection.overview, terminal: 't0000000a');
+      final folded = shown.foldedRight();
+      expect(folded.terminals, kept);
+      expect(folded.centreTerminal, 't0000000a');
+    });
+
+    /// The id names a directory of the app's and the folder is where a
+    /// shell starts: the layout is a file anyone can write.
+    test('one of the wrong shape, or said twice, is dropped', () {
+      final read = WindowLayout.decode(
+        jsonEncode({
+          'terminals': [
+            {'id': 't0000000a', 'folder': '/a'},
+            {'id': '../../etc', 'folder': '/b'},
+            {'id': 'T0000000B', 'folder': '/b'},
+            {'id': 't0000000c', 'folder': 'relative'},
+            {'id': 't0000000d', 'folder': 42},
+            {'id': 't0000000a', 'folder': '/again'},
+            't0000000e',
+            {'id': 't0000000f', 'folder': '/f'},
+          ],
+          'centre_terminal': '../../etc',
+        }),
+      )!;
+      expect(read.terminals, [
+        (id: 't0000000a', folder: '/a'),
+        (id: 't0000000f', folder: '/f'),
+      ]);
+      expect(read.centreTerminal, isNull);
+    });
+
+    test('a console in the centre wins over a terminal stored with it', () {
+      final read = WindowLayout.decode(
+        jsonEncode({
+          'centre_job': '975e0f1b',
+          'centre_terminal': 't0000000a',
+          'terminals': [
+            {'id': 't0000000a', 'folder': '/a'},
+          ],
+        }),
+      )!;
+      expect(read.centreJob, '975e0f1b');
+      expect(read.centreTerminal, isNull);
+    });
+  });
+
+  group('the launches not marked yet', () {
+    test('are remembered in their order until each is marked', () {
+      final written = layout()
+          .withUnmarkedLaunch('ab12cd34', unmarked: true)
+          .withUnmarkedLaunch('975e0f1b', unmarked: true);
+      final read = WindowLayout.decode(written.encode())!;
+      expect(read.unmarkedLaunches, ['ab12cd34', '975e0f1b']);
+      expect(read.encode(), written.encode());
+
+      final marked = read.withUnmarkedLaunch('ab12cd34', unmarked: false);
+      expect(marked.unmarkedLaunches, ['975e0f1b']);
+    });
+
+    test('one remembered again stays where it was', () {
+      final written = layout()
+          .withUnmarkedLaunch('ab12cd34', unmarked: true)
+          .withUnmarkedLaunch('975e0f1b', unmarked: true);
+      expect(
+        written.withUnmarkedLaunch('ab12cd34', unmarked: true),
+        same(written),
+      );
+    });
+
+    test('a layout with none writes nothing of them', () {
+      final stored = jsonDecode(layout().encode()) as Map;
+      expect(stored, isNot(contains('unmarked_launches')));
+    });
+
+    test('every other change keeps them', () {
+      final written = layout().withUnmarkedLaunch('ab12cd34', unmarked: true);
+      for (final changed in [
+        written.showing(DashboardSection.alerts, job: '975e0f1b'),
+        written.withTerminals(const [(id: 't0000000a', folder: '/a')]),
+        written.withCodeEditor('vscode'),
+        written.foldedRight(),
+        written.carriedToLeft(git),
+      ]) {
+        expect(changed.unmarkedLaunches, ['ab12cd34']);
+      }
+    });
+
+    test('only the newest are kept', () {
+      var written = layout();
+      for (var i = 0; i < WindowLayout.unmarkedLaunchesKept + 2; i++) {
+        written = written.withUnmarkedLaunch('ab12cd3$i', unmarked: true);
+      }
+      expect(written.unmarkedLaunches, hasLength(8));
+      expect(written.unmarkedLaunches.first, 'ab12cd32');
+      expect(written.unmarkedLaunches.last, 'ab12cd39');
+    });
+
+    /// A job reaches a command line: the layout is a file anyone can write.
+    test('one of the wrong shape, or said twice, is dropped', () {
+      final read = WindowLayout.decode(
+        jsonEncode({
+          'unmarked_launches': [
+            'ab12cd34',
+            '../../etc',
+            42,
+            'ab12cd34',
+            '975e0f1b',
+          ],
+        }),
+      )!;
+      expect(read.unmarkedLaunches, ['ab12cd34', '975e0f1b']);
+    });
+  });
+
+  /// The owner's word of 2026-10-23 on codex's windows at quit: «их можно
+  /// безопасно закрыть и позже восстановить».
+  group('the codex conversation in the centre', () {
+    const kept = [(id: 't0000000a', folder: '/a/saqlume')];
+    const thread = (
+      folder: '/Users/owner/work/kj',
+      thread: '01a163dc-9f7e-7c63-b187-b82275ddc239',
+    );
+
+    /// As the window reports it: its terminals, then the centre.
+    WindowLayout showingCodex() => layout()
+        .withTerminals(kept, centreThread: thread)
+        .showing(DashboardSection.overview, terminal: 't0000000c');
+
+    test('is remembered with no terminal of its own', () {
+      final written = showingCodex();
+      final read = WindowLayout.decode(written.encode())!;
+      expect(read.centreThread, thread);
+      expect(read.centreTerminal, isNull);
+      expect(read.terminals, kept);
+      expect(read.encode(), written.encode());
+    });
+
+    test('a page, a console or a kept terminal in the centre forgets it', () {
+      expect(
+        showingCodex().showing(DashboardSection.alerts).centreThread,
+        isNull,
+      );
+      expect(
+        showingCodex()
+            .showing(DashboardSection.overview, job: '975e0f1b')
+            .centreThread,
+        isNull,
+      );
+      expect(
+        showingCodex()
+            .showing(DashboardSection.overview, terminal: 't0000000a')
+            .centreThread,
+        isNull,
+      );
+      expect(showingCodex().withTerminals(kept).centreThread, isNull);
+    });
+
+    test('a change elsewhere keeps it', () {
+      expect(showingCodex().foldedRight().centreThread, thread);
+    });
+
+    /// The thread reaches a command line: the layout is a file anyone can
+    /// write.
+    test('one of the wrong shape, or stored with a console or a terminal, '
+        'is dropped', () {
+      WindowLayout read(Map<String, Object?> stored) =>
+          WindowLayout.decode(jsonEncode(stored))!;
+      final good = {'folder': thread.folder, 'thread': thread.thread};
+      expect(read({'centre_thread': good}).centreThread, thread);
+      for (final bad in [
+        {'folder': 'relative', 'thread': thread.thread},
+        {'folder': thread.folder, 'thread': '\$(rm -rf ~)'},
+        {'folder': thread.folder},
+        thread.thread,
+      ]) {
+        expect(
+          read({'centre_thread': bad}).centreThread,
+          isNull,
+          reason: '$bad',
+        );
+      }
+      expect(
+        read({'centre_thread': good, 'centre_job': '975e0f1b'}).centreThread,
+        isNull,
+      );
+      expect(
+        read({
+          'centre_thread': good,
+          'centre_terminal': 't0000000a',
+          'terminals': [
+            {'id': 't0000000a', 'folder': '/a'},
+          ],
+        }).centreThread,
+        isNull,
+      );
+    });
+  });
+
+  group('a block carried by the mouse', () {
+    const charts = CompactBlockKind.charts;
+    const todo = CompactBlockKind.todo;
+
+    test('goes over or under the block it is put down on', () {
+      final layout = WindowLayout.initial;
+      expect(
+        layout
+            .carriedToTab(todo, PanelTab.health, beside: charts, before: true)
+            .blocksOf(PanelTab.health)
+            .take(3),
+        [alerts, todo, charts],
+      );
+      expect(
+        layout
+            .carriedToTab(todo, PanelTab.health, beside: charts)
+            .blocksOf(PanelTab.health)
+            .take(3),
+        [alerts, charts, todo],
+      );
+      final left = layout.carriedToLeft(devices);
+      expect(left.carriedToLeft(charts, beside: devices, before: true).left, [
+        charts,
+        devices,
+      ]);
+      expect(left.carriedToLeft(charts, beside: devices).left, [
+        devices,
+        charts,
+      ]);
+    });
+
+    test('goes to the left, last with no block named', () {
+      final moved = WindowLayout.initial
+          .carriedToLeft(git)
+          .carriedToLeft(devices);
+      expect(moved.left, [git, devices]);
+      expect(moved.tabOf(devices), isNull);
+      expect(moved.blocksOf(PanelTab.health), [alerts, charts, processes]);
+      expect(moved.arranged, isTrue);
+    });
+
+    test('is the same layout where it stands already', () {
+      final layout = WindowLayout.initial;
+      expect(
+        identical(
+          layout.carriedToTab(processes, PanelTab.health, beside: charts),
+          layout,
+        ),
+        isTrue,
+      );
+      expect(
+        // Last with no block named, and git stands last there.
+        identical(layout.carriedToTab(git, PanelTab.source), layout),
+        isTrue,
+      );
+      final left = layout.carriedToLeft(git);
+      expect(identical(left.carriedToLeft(git), left), isTrue);
+      expect(
+        identical(layout.carriedToLeft(CompactBlockKind.agents), layout),
+        isTrue,
+        reason: 'the agents are not carried',
+      );
+      // The incidents are carried as any block since 2026-11-11.
+      expect(layout.carriedToLeft(alerts).left, [alerts]);
+    });
+  });
+
+  group('the tabs', () {
+    test(
+      'a layout stored before the tabs spreads its blocks over the tabs',
+      () {
+        final layout = WindowLayout.fromJson({
+          'version': 1,
+          'left': ['devices'],
+          'right': ['charts', 'alerts', 'processes', 'todo'],
+          'console': ['git', 'worktrees'],
+          'hidden': ['processes'],
+          'chart_rows': [],
+        })!;
+        expect(layout.left, [devices]);
+        expect(layout.blocksOf(PanelTab.health), [charts, alerts, processes]);
+        // The Changes, new to it, over the Git block: see [arrangedBlocks].
+        expect(layout.blocksOf(PanelTab.source), [changes, git, worktrees]);
+        expect(layout.blocksOf(PanelTab.todo), [
+          trackerReleases,
+          trackerWorking,
+          todo,
+          trackerDeferred,
+          trackerArchive,
+        ]);
+        expect(layout.tabOf(alerts), PanelTab.health);
+        expect(layout.left.contains(alerts), isFalse);
+      },
+    );
+
+    test('a block hidden in a stored layout stands last in its tab, the '
+        'hidden ones in their old order', () {
+      final layout = WindowLayout.fromJson({
+        'left': ['alerts'],
+        'right': ['processes', 'charts', 'devices'],
+        'console': ['todo', 'git', 'worktrees'],
+        'hidden': ['git', 'processes', 'alerts'],
+      })!;
+      expect(layout.left, isEmpty);
+      expect(layout.blocksOf(PanelTab.health), [
+        charts,
+        devices,
+        alerts,
+        processes,
+      ]);
+      expect(layout.blocksOf(PanelTab.source), [worktrees, changes, git]);
+      expect(layout.blocksOf(PanelTab.todo), [
+        trackerReleases,
+        trackerWorking,
+        todo,
+        trackerDeferred,
+        trackerArchive,
+      ]);
+    });
+
+    test('a block hidden on the left of a stored layout stands last in its '
+        'tab', () {
+      final layout = WindowLayout.fromJson({
+        'left': ['git', 'processes', 'charts'],
+        'right': ['devices'],
+        'console': ['todo', 'worktrees'],
+        'hidden': ['charts', 'git'],
+      })!;
+      expect(layout.left, [processes]);
+      expect(layout.blocksOf(PanelTab.health), [alerts, devices, charts]);
+      expect(layout.blocksOf(PanelTab.source), [worktrees, changes, git]);
+      expect(layout.blocksOf(PanelTab.todo), [
+        trackerReleases,
+        trackerWorking,
+        todo,
+        trackerDeferred,
+        trackerArchive,
+      ]);
+      // Once in tabs, the left is read as written.
+      final read = WindowLayout.decode(layout.encode())!;
+      expect(read.left, [processes]);
+      expect(read.tabs, layout.tabs);
+    });
+
+    test('every movable block stands exactly once', () {
+      for (final (name, layout) in [
+        ('initial', WindowLayout.initial),
+        ('stored before the tabs', WindowLayout.fromJson(_beforeTabs)!),
+        ('empty', WindowLayout.fromJson({})!),
+        ('tabs said wrong', WindowLayout.fromJson(_tabsSaidWrong)!),
+        (
+          'carried about',
+          WindowLayout.initial
+              .carriedToLeft(git)
+              .carriedToTab(charts, PanelTab.todo)
+              .carriedToTab(git, PanelTab.health)
+              .carriedToLeft(devices),
+        ),
+      ]) {
+        final standing = [
+          ...layout.left,
+          for (final tab in PanelTab.values) ...layout.blocksOf(tab),
+        ];
+        expect(standing.length, standing.toSet().length, reason: name);
+        expect(standing.toSet(), WindowLayout.movable.toSet(), reason: name);
+        expect(layout.tabs.keys, [
+          for (final tab in PanelTab.values)
+            if (tab.holdsBlocks) tab,
+        ], reason: name);
+      }
+    });
+
+    test('a stored tab keeps its blocks in their order, and a block it '
+        'misses stands last in its home', () {
+      final read = WindowLayout.fromJson(_tabsSaidWrong)!;
+      expect(read.left, [git]);
+      expect(read.blocksOf(PanelTab.health), [
+        charts,
+        alerts,
+        processes,
+        devices,
+      ]);
+      expect(read.blocksOf(PanelTab.source), [worktrees, changes]);
+      expect(read.blocksOf(PanelTab.todo), [
+        trackerReleases,
+        trackerWorking,
+        todo,
+        trackerDeferred,
+        trackerArchive,
+      ]);
+      expect(read.blocksOf(PanelTab.world), isEmpty);
+    });
+
+    /// Over the Git block, whose commits have no end: a block under them
+    /// is one the owner would never scroll to.
+    test('a block a stored layout misses stands last in its home tab, but '
+        'over the Git block', () {
+      final read = WindowLayout.fromJson({
+        'tabs': [
+          {
+            'id': 'health',
+            'blocks': ['devices'],
+          },
+          {
+            'id': 'source',
+            'blocks': ['git'],
+          },
+        ],
+      })!;
+      expect(read.left, isEmpty);
+      expect(read.blocksOf(PanelTab.health), [
+        alerts,
+        devices,
+        charts,
+        processes,
+      ]);
+      expect(read.blocksOf(PanelTab.source), [worktrees, changes, git]);
+      expect(read.blocksOf(PanelTab.todo), [
+        trackerReleases,
+        trackerWorking,
+        todo,
+        trackerDeferred,
+        trackerArchive,
+      ]);
+    });
+
+    test('tabs of which none can be read are no tabs: the old keys are read '
+        'instead', () {
+      for (final tabs in [
+        <Object?>[],
+        [
+          'what a later build keeps',
+          {
+            'id': 'mystery',
+            'blocks': ['charts'],
+          },
+          {
+            'id': 'world',
+            'blocks': ['processes'],
+          },
+          {'id': 'health'},
+        ],
+      ]) {
+        final read = WindowLayout.fromJson({
+          'right': ['devices', 'charts', 'git'],
+          'hidden': ['charts'],
+          'tabs': tabs,
+        })!;
+        expect(read.blocksOf(PanelTab.health), [
+          alerts,
+          devices,
+          charts,
+          processes,
+        ], reason: '$tabs');
+        expect(read.blocksOf(PanelTab.source), [worktrees, changes, git]);
+      }
+    });
+
+    // «Три блока во вкладке To Do» of
+    // `docs/records/2026-12-04-tracker-blocks-and-filters-design.md`.
+    test('an old layout gets the block above the tracker', () {
+      final made = WindowLayout(
+        chartRows: WindowLayout.initial.chartRows,
+        left: [todo],
+        tabs: {
+          PanelTab.todo: [alerts],
+        },
+      );
+      expect(made.left, [
+        trackerReleases,
+        trackerWorking,
+        todo,
+        trackerDeferred,
+        trackerArchive,
+      ]);
+      expect(made.blocksOf(PanelTab.todo), [alerts]);
+      expect(PanelTab.homeOf(trackerWorking), PanelTab.todo);
+      expect(PanelTab.homeOf(trackerReleases), PanelTab.todo);
+      expect(WindowLayout.initial.blocksOf(PanelTab.todo), [
+        trackerReleases,
+        trackerWorking,
+        todo,
+        trackerDeferred,
+        trackerArchive,
+      ]);
+    });
+
+    test(
+      'an old layout gets the block above the tracker, below In progress',
+      () {
+        final made = WindowLayout(
+          chartRows: WindowLayout.initial.chartRows,
+          tabs: {
+            PanelTab.health: [trackerWorking, alerts],
+            PanelTab.todo: [devices, todo],
+          },
+        );
+        expect(made.blocksOf(PanelTab.health).take(2), [
+          trackerWorking,
+          alerts,
+        ]);
+        expect(made.blocksOf(PanelTab.todo), [
+          devices,
+          trackerReleases,
+          todo,
+          trackerDeferred,
+          trackerArchive,
+        ]);
+        final both = WindowLayout(
+          chartRows: WindowLayout.initial.chartRows,
+          tabs: {
+            PanelTab.todo: [todo],
+          },
+        );
+        expect(both.blocksOf(PanelTab.todo), [
+          trackerReleases,
+          trackerWorking,
+          todo,
+          trackerDeferred,
+          trackerArchive,
+        ]);
+      },
+    );
+
+    // «порядок блоков: Выпуски, В работе, Бэклог, Отложенные, Архив» (the
+    // owner's task 125): once, for a layout written before the Deferred.
+    test('an old layout takes the order of task 125 once', () {
+      final old = WindowLayout(
+        chartRows: WindowLayout.initial.chartRows,
+        tabs: {
+          PanelTab.todo: [trackerWorking, devices, trackerReleases, todo],
+        },
+      );
+      expect(old.blocksOf(PanelTab.todo), [
+        devices,
+        trackerReleases,
+        trackerWorking,
+        todo,
+        trackerDeferred,
+        trackerArchive,
+      ]);
+      // The owner's own order after it stands.
+      final own = old.carriedToTab(trackerWorking, PanelTab.todo, beside: todo);
+      expect(WindowLayout.decode(own.encode())!.blocksOf(PanelTab.todo), [
+        devices,
+        trackerReleases,
+        todo,
+        trackerWorking,
+        trackerDeferred,
+        trackerArchive,
+      ]);
+      // Apart, the blocks stay where the owner put them.
+      final apart = WindowLayout(
+        chartRows: WindowLayout.initial.chartRows,
+        left: [trackerWorking],
+        tabs: {
+          PanelTab.todo: [todo, trackerReleases],
+        },
+      );
+      expect(apart.left, [trackerWorking]);
+      expect(apart.blocksOf(PanelTab.todo), [
+        todo,
+        trackerDeferred,
+        trackerArchive,
+        trackerReleases,
+      ]);
+    });
+
+    test(
+      'all releases is chosen for a project and survives a saved layout',
+      () {
+        expect(WindowLayout.decode('{}')!.trackerAllReleases, isEmpty);
+        final all = WindowLayout.initial
+            .withTrackerAllReleases('/a', true)
+            .withTrackerAllReleases('/b', true);
+        expect(all.trackerAllReleases, {'/a', '/b'});
+        expect(all.withTrackerAllReleases('/a', false).trackerAllReleases, {
+          '/b',
+        });
+        for (final next in [
+          all,
+          all.showing(DashboardSection.alerts),
+          all.withTrackerWaitingOnly(true),
+          all.seeded(null),
+        ]) {
+          expect(WindowLayout.decode(next.encode())!.trackerAllReleases, {
+            '/a',
+            '/b',
+          });
+        }
+        expect(
+          WindowLayout.initial.toJson().containsKey('tracker_all_releases'),
+          isFalse,
+        );
+      },
+    );
+
+    test('the toggle survives a saved layout', () {
+      expect(WindowLayout.decode('{}')!.trackerWaitingOnly, isFalse);
+      final only = WindowLayout.initial.withTrackerWaitingOnly(true);
+      for (final next in [
+        only,
+        only.showing(DashboardSection.alerts),
+        only.withTodoDoneOpen(true),
+        only.seeded(null),
+      ]) {
+        expect(WindowLayout.decode(next.encode())!.trackerWaitingOnly, isTrue);
+      }
+      expect(only.toJson()['tracker_waiting_only'], isTrue);
+      expect(
+        WindowLayout.initial.toJson().containsKey('tracker_waiting_only'),
+        isFalse,
+      );
+    });
+
+    // The owner, 2026-11-29: «добавь во вкладку файлов блок открытых
+    // файлов. первым блоком».
+    test('the open files, new to a layout, come first in the Explorer', () {
+      final made = WindowLayout(
+        chartRows: WindowLayout.initial.chartRows,
+        tabs: {
+          PanelTab.explorer: [files],
+        },
+      );
+      expect(made.blocksOf(PanelTab.explorer), [openFiles, mainFiles, files]);
+    });
+
+    // The owner, 2026-11-30: «при перемещении на другую вкладку любого из
+    // них перемещаются всегда оба. но можно поменять порядок между ними».
+    test('the main checkout\'s files, new to a layout, stand over the '
+        'session\'s wherever they are', () {
+      final made = WindowLayout(
+        chartRows: WindowLayout.initial.chartRows,
+        left: [files],
+        tabs: {
+          PanelTab.explorer: [openFiles],
+        },
+      );
+      expect(made.left, [mainFiles, files]);
+      expect(made.blocksOf(PanelTab.explorer), [openFiles]);
+    });
+
+    test('a pair parted in a layout is put together again', () {
+      final made = WindowLayout(
+        chartRows: WindowLayout.initial.chartRows,
+        left: [mainFiles],
+        tabs: {
+          PanelTab.explorer: [files, openFiles],
+        },
+      );
+      expect(made.left, [mainFiles, files]);
+      expect(made.blocksOf(PanelTab.explorer), [openFiles]);
+    });
+
+    test('either of the pair carried takes the other with it, in their '
+        'order', () {
+      final initial = WindowLayout.initial;
+      for (final kind in [files, mainFiles]) {
+        final moved = initial.carriedToTab(
+          kind,
+          PanelTab.source,
+          beside: worktrees,
+        );
+        expect(moved.blocksOf(PanelTab.source).take(3), [
+          worktrees,
+          mainFiles,
+          files,
+        ], reason: '$kind');
+        expect(moved.blocksOf(PanelTab.explorer), [openFiles], reason: '$kind');
+        final left = initial.carriedToLeft(kind);
+        expect(left.left, [mainFiles, files], reason: '$kind');
+      }
+    });
+
+    test('the pair change places put over or under each other', () {
+      final swapped = WindowLayout.initial.carriedToTab(
+        mainFiles,
+        PanelTab.explorer,
+        beside: files,
+      );
+      expect(swapped.blocksOf(PanelTab.explorer), [
+        openFiles,
+        files,
+        mainFiles,
+      ]);
+      expect(
+        swapped
+            .carriedToTab(files, PanelTab.source, beside: worktrees)
+            .blocksOf(PanelTab.source)
+            .take(3),
+        [worktrees, files, mainFiles],
+      );
+    });
+
+    test('a block put down between the pair goes over or under it whole', () {
+      final initial = WindowLayout.initial;
+      expect(
+        initial
+            .carriedToTab(todo, PanelTab.explorer, beside: mainFiles)
+            .blocksOf(PanelTab.explorer),
+        [openFiles, mainFiles, files, todo],
+      );
+      expect(
+        initial
+            .carriedToTab(todo, PanelTab.explorer, beside: files, before: true)
+            .blocksOf(PanelTab.explorer),
+        [openFiles, todo, mainFiles, files],
+      );
+    });
+
+    test('a layout made with tabs holds them as one read would', () {
+      final made = WindowLayout(
+        chartRows: WindowLayout.initial.chartRows,
+        left: [git, agents, git],
+        tabs: {
+          PanelTab.world: [charts],
+          PanelTab.todo: [todo, todo, git, alerts],
+          PanelTab.health: [devices],
+        },
+      );
+      expect(made.left, [git]);
+      expect(made.tabs.keys, [
+        PanelTab.health,
+        PanelTab.explorer,
+        PanelTab.source,
+        PanelTab.todo,
+      ]);
+      expect(made.blocksOf(PanelTab.explorer), [openFiles, mainFiles, files]);
+      expect(made.blocksOf(PanelTab.health), [devices, charts, processes]);
+      expect(made.blocksOf(PanelTab.source), [worktrees, changes]);
+      expect(made.blocksOf(PanelTab.todo), [
+        trackerReleases,
+        trackerWorking,
+        todo,
+        trackerDeferred,
+        trackerArchive,
+        alerts,
+      ]);
+      expect(() => made.left.add(devices), throwsUnsupportedError);
+      expect(
+        () => made.blocksOf(PanelTab.todo).add(devices),
+        throwsUnsupportedError,
+      );
+      expect(WindowLayout.decode(made.encode())!.encode(), made.encode());
+    });
+
+    test('tabs and their memory survive a write and a read', () {
+      final chosen = WindowLayout.initial
+          .carriedToTab(todo, PanelTab.health, beside: charts, before: true)
+          .carriedToTab(git, PanelTab.source, beside: worktrees, before: true)
+          .atPlace('/p')
+          .toggledTab(PanelTab.source, world: true)
+          .toggledTab(PanelTab.source, world: true)
+          .atPlace(worldPlace)
+          .toggledTab(PanelTab.health, world: true)
+          .toggledTab(PanelTab.world, world: true);
+      expect(chosen.tabMemory, {
+        '/p': (tab: PanelTab.source, folded: true),
+        'world': (tab: PanelTab.world, folded: false),
+      });
+      final read = WindowLayout.decode(chosen.encode())!;
+      expect(read.tabs, chosen.tabs);
+      expect(read.blocksOf(PanelTab.health), [
+        alerts,
+        todo,
+        charts,
+        processes,
+        devices,
+      ]);
+      expect(read.blocksOf(PanelTab.source), [git, worktrees, changes]);
+      expect(read.blocksOf(PanelTab.todo), [
+        trackerReleases,
+        trackerWorking,
+        trackerDeferred,
+        trackerArchive,
+      ]);
+      expect(read.tabMemory, chosen.tabMemory);
+      // The place is the window's to say: never written.
+      expect(read.place, noProjectPlace);
+      expect(read.atPlace(worldPlace).encode(), chosen.encode());
+      expect(chosen.encode(), isNot(contains('"place"')));
+    });
+
+    test('the tabs survive every layout copy', () {
+      final chosen = WindowLayout.initial
+          .carriedToTab(devices, PanelTab.todo)
+          .atPlace('/p')
+          .toggledTab(PanelTab.todo, world: false);
+      for (final next in [
+        chosen.showing(DashboardSection.alerts),
+        chosen.withTerminals(const []),
+        chosen.withCodeEditor('vscode'),
+        chosen.withTodoDoneOpen(true),
+        chosen.resized(WindowSide.right, 400, windowWidth: 3000),
+      ]) {
+        expect(next.tabs, chosen.tabs);
+        expect(next.tabMemory, chosen.tabMemory);
+        expect(next.place, '/p');
+      }
+    });
+
+    test('a stored fold of the right side is the fold of the centre with no '
+        'project', () {
+      final folded = WindowLayout.fromJson({'right_folded': true})!;
+      expect(folded.tabMemory, {'': (tab: PanelTab.health, folded: true)});
+      expect(folded.memoryAt(world: false), (
+        tab: PanelTab.health,
+        folded: true,
+      ));
+      expect(WindowLayout.fromJson({'right_folded': false})!.tabMemory, {});
+      // Once the memory is written, the old fold says nothing more.
+      final read = WindowLayout.fromJson({
+        'right_folded': true,
+        'tab_memory': <String, Object?>{},
+      })!;
+      expect(read.tabMemory, isEmpty);
+    });
+
+    test('a stored memory of a tab this build does not know is dropped', () {
+      final read = WindowLayout.fromJson({
+        'tab_memory': {
+          '/a': {'tab': 'source', 'folded': true},
+          '/b': {'tab': 'mystery', 'folded': true},
+          '/c': 'source',
+          '/d': {'tab': 'todo'},
+        },
+      })!;
+      expect(read.tabMemory, {
+        '/a': (tab: PanelTab.source, folded: true),
+        '/d': (tab: PanelTab.todo, folded: false),
+      });
+    });
+
+    test('a place never seen opens Health, the World page opens World', () {
+      final layout = WindowLayout.initial;
+      expect(layout.place, noProjectPlace);
+      expect(layout.memoryAt(world: false), (
+        tab: PanelTab.health,
+        folded: false,
+      ));
+      expect(layout.atPlace('/never').memoryAt(world: true), (
+        tab: PanelTab.health,
+        folded: false,
+      ));
+      expect(layout.atPlace(worldPlace).memoryAt(world: true), (
+        tab: PanelTab.world,
+        folded: false,
+      ));
+      expect(identical(layout.atPlace(noProjectPlace), layout), isTrue);
+    });
+
+    test('a remembered World without a world reads as Health', () {
+      final remembered = WindowLayout.initial
+          .atPlace('/p')
+          .toggledTab(PanelTab.world, world: true)
+          .toggledTab(PanelTab.world, world: true);
+      expect(remembered.memoryAt(world: true), (
+        tab: PanelTab.world,
+        folded: true,
+      ));
+      expect(remembered.memoryAt(world: false), (
+        tab: PanelTab.health,
+        folded: true,
+      ));
+      expect(remembered.atPlace(worldPlace).memoryAt(world: false), (
+        tab: PanelTab.health,
+        folded: false,
+      ));
+    });
+
+    test('the tab shown pressed again folds the panel, another opens it', () {
+      final first = WindowLayout.initial.atPlace('/p');
+      final folded = first.toggledTab(PanelTab.health, world: false);
+      expect(folded.memoryAt(world: false), (
+        tab: PanelTab.health,
+        folded: true,
+      ));
+      expect(
+        folded.toggledTab(PanelTab.health, world: false).memoryAt(world: false),
+        (tab: PanelTab.health, folded: false),
+      );
+      final other = folded.toggledTab(PanelTab.source, world: false);
+      expect(other.memoryAt(world: false), (
+        tab: PanelTab.source,
+        folded: false,
+      ));
+      // Each place keeps its own.
+      expect(other.atPlace('/q').memoryAt(world: false), (
+        tab: PanelTab.health,
+        folded: false,
+      ));
+      expect(other.atPlace('/q').atPlace('/p').memoryAt(world: false), (
+        tab: PanelTab.source,
+        folded: false,
+      ));
+      // The memory is not the arrangement.
+      expect(other.arranged, isFalse);
+    });
+
+    test('a tab shown opens it and never folds the panel', () {
+      final folded = WindowLayout.initial.toggledTab(
+        PanelTab.health,
+        world: false,
+      );
+      expect(folded.shownTab(PanelTab.health).memoryAt(world: false), (
+        tab: PanelTab.health,
+        folded: false,
+      ));
+      expect(folded.shownTab(PanelTab.todo).memoryAt(world: false), (
+        tab: PanelTab.todo,
+        folded: false,
+      ));
+      final open = WindowLayout.initial.shownTab(PanelTab.source);
+      expect(identical(open.shownTab(PanelTab.source), open), isTrue);
+    });
+
+    test('a block carried onto the tab it stands last in changes nothing', () {
+      final layout = WindowLayout.initial;
+      expect(
+        identical(layout.carriedToTab(devices, PanelTab.health), layout),
+        isTrue,
+      );
+      expect(
+        identical(
+          layout.carriedToTab(processes, PanelTab.health, beside: charts),
+          layout,
+        ),
+        isTrue,
+      );
+      expect(
+        layout.carriedToTab(alerts, PanelTab.todo).blocksOf(PanelTab.todo),
+        [
+          trackerReleases,
+          trackerWorking,
+          todo,
+          trackerDeferred,
+          trackerArchive,
+          alerts,
+        ],
+        reason: 'the incidents are carried as any block',
+      );
+      expect(
+        identical(layout.carriedToTab(agents, PanelTab.todo), layout),
+        isTrue,
+        reason: 'the agents are not carried',
+      );
+    });
+
+    test('a block carried onto another tab leaves its own', () {
+      final layout = WindowLayout.initial;
+      final last = layout.carriedToTab(charts, PanelTab.todo);
+      expect(last.blocksOf(PanelTab.health), [alerts, processes, devices]);
+      expect(last.blocksOf(PanelTab.todo), [
+        trackerReleases,
+        trackerWorking,
+        todo,
+        trackerDeferred,
+        trackerArchive,
+        charts,
+      ]);
+      expect(last.tabOf(charts), PanelTab.todo);
+      expect(last.arranged, isTrue);
+      final over = layout.carriedToTab(
+        devices,
+        PanelTab.source,
+        beside: git,
+        before: true,
+      );
+      expect(over.blocksOf(PanelTab.source), [
+        worktrees,
+        changes,
+        devices,
+        git,
+      ]);
+      final under = layout.carriedToTab(
+        devices,
+        PanelTab.source,
+        beside: worktrees,
+      );
+      expect(under.blocksOf(PanelTab.source), [
+        worktrees,
+        devices,
+        changes,
+        git,
+      ]);
+    });
+
+    test('the World takes no blocks', () {
+      final layout = WindowLayout.initial;
+      expect(PanelTab.world.holdsBlocks, isFalse);
+      expect(layout.tabs.containsKey(PanelTab.world), isFalse);
+      expect(layout.blocksOf(PanelTab.world), isEmpty);
+      expect(
+        identical(layout.carriedToTab(charts, PanelTab.world), layout),
+        isTrue,
+      );
+    });
+
+    test('a block carried to the left leaves its tab', () {
+      final layout = WindowLayout.initial;
+      final moved = layout.carriedToLeft(git);
+      expect(moved.left, [git]);
+      expect(moved.tabOf(git), isNull);
+      expect(moved.blocksOf(PanelTab.source), [worktrees, changes]);
+      final back = moved.carriedToTab(git, PanelTab.todo, beside: todo);
+      expect(back.left, isEmpty);
+      expect(back.blocksOf(PanelTab.todo), [
+        trackerReleases,
+        trackerWorking,
+        todo,
+        git,
+        trackerDeferred,
+        trackerArchive,
+      ]);
+    });
+
+    test('each block has its home tab', () {
+      expect(PanelTab.values, [
+        PanelTab.health,
+        PanelTab.explorer,
+        PanelTab.source,
+        PanelTab.todo,
+        PanelTab.world,
+      ]);
+      expect(PanelTab.homeOf(charts), PanelTab.health);
+      expect(PanelTab.homeOf(processes), PanelTab.health);
+      expect(PanelTab.homeOf(devices), PanelTab.health);
+      expect(PanelTab.homeOf(worktrees), PanelTab.source);
+      expect(PanelTab.homeOf(git), PanelTab.source);
+      expect(PanelTab.homeOf(todo), PanelTab.todo);
+      expect(PanelTab.homeOf(files), PanelTab.explorer);
+      expect(PanelTab.homeOf(openFiles), PanelTab.explorer);
+      expect(PanelTab.homeOf(mainFiles), PanelTab.explorer);
+      expect(PanelTab.homeOf(alerts), PanelTab.health);
+      expect(WindowLayout.movable, contains(alerts));
+    });
+  });
+
+  group('file tabs', () {
+    const job = 'job:0123abcd';
+    const other = 'terminal:t89abcdef';
+    const a = '/p/docs/a.md';
+    const b = '/p/docs/b.md';
+
+    test('a file opens once and is shown', () {
+      final opened = WindowLayout.initial
+          .withFileOpened(job, a)
+          .withFileOpened(job, a);
+      expect(opened.fileTabs[job]!.files, [a]);
+      expect(opened.fileTabs[job]!.shown, a);
+    });
+
+    test('a file opened again is shown without moving', () {
+      final opened = WindowLayout.initial
+          .withFileOpened(job, a)
+          .withFileOpened(job, b)
+          .withFileShown(job, null)
+          .withFileOpened(job, a);
+      expect(opened.fileTabs[job]!.files, [a, b]);
+      expect(opened.fileTabs[job]!.shown, a);
+    });
+
+    test('the console is shown by null, a file not open is not shown', () {
+      final opened = WindowLayout.initial.withFileOpened(job, a);
+      expect(opened.withFileShown(job, null).fileTabs[job]!.shown, isNull);
+      expect(identical(opened.withFileShown(job, b), opened), isTrue);
+    });
+
+    test('closing the shown file shows the one on its left, the console '
+        'after the first', () {
+      final opened = WindowLayout.initial
+          .withFileOpened(job, a)
+          .withFileOpened(job, b);
+      expect(opened.withFileClosed(job, b).fileTabs[job]!.shown, a);
+      final first = opened.withFileShown(job, a).withFileClosed(job, a);
+      expect(first.fileTabs[job]!.files, [b]);
+      expect(first.fileTabs[job]!.shown, isNull);
+      expect(
+        opened.withFileClosed(job, b).withFileClosed(job, a).fileTabs,
+        isEmpty,
+      );
+    });
+
+    test('a file carried to another place keeps what it had', () {
+      const c = '/p/docs/c.md';
+      final opened = WindowLayout.initial
+          .withFileOpened(job, a)
+          .withFileOpened(job, b)
+          .withFileOpened(job, c)
+          .withFileLook(job, a, MdLook.source)
+          .withFilePlace(job, a, 9);
+      final moved = opened.withFileMoved(job, a, 2);
+      expect(moved.fileTabs[job]!.files, [b, c, a]);
+      expect(moved.fileTabs[job]!.shown, c);
+      expect(moved.fileTabs[job]!.sources, {a});
+      expect(moved.fileTabs[job]!.places, {a: 9});
+      expect(moved.withFileMoved(job, a, 0).fileTabs[job]!.files, [a, b, c]);
+      expect(identical(opened.withFileMoved(job, a, 0), opened), isTrue);
+      expect(
+        identical(opened.withFileMoved(job, '/p/x.md', 1), opened),
+        isTrue,
+      );
+      expect(identical(opened.withFileMoved(other, a, 1), opened), isTrue);
+      expect(opened.withFileMoved(job, a, 7).fileTabs[job]!.files, [b, c, a]);
+    });
+
+    test('a file renamed keeps its place, its look and where it was read', () {
+      const c = '/p/docs/c.md';
+      final opened = WindowLayout.initial
+          .withFileOpened(job, a)
+          .withFileOpened(job, b)
+          .withFileLook(job, a, MdLook.source)
+          .withFilePlace(job, a, 9)
+          .withFileShown(job, a);
+      final renamed = opened.withFileRenamed(job, a, c);
+      expect(renamed.fileTabs[job]!.files, [c, b]);
+      expect(renamed.fileTabs[job]!.shown, c);
+      expect(renamed.fileTabs[job]!.sources, {c});
+      expect(renamed.fileTabs[job]!.places, {c: 9});
+      // One open at the new path already keeps its own, and the old one
+      // closes, the new shown in its stead.
+      final onto = opened.withFileRenamed(job, a, b).fileTabs[job]!;
+      expect(onto.files, [b]);
+      expect(onto.shown, b);
+      expect(onto.sources, isEmpty);
+      expect(onto.places, isEmpty);
+      expect(identical(opened.withFileRenamed(job, c, a), opened), isTrue);
+      expect(identical(opened.withFileRenamed(other, a, c), opened), isTrue);
+    });
+
+    test('closing a file not shown keeps what is shown', () {
+      final opened = WindowLayout.initial
+          .withFileOpened(job, a)
+          .withFileOpened(job, b);
+      expect(opened.withFileClosed(job, a).fileTabs[job]!.shown, b);
+    });
+
+    test('tabs survive encode and decode', () {
+      final opened = WindowLayout.initial
+          .withFileOpened(job, a)
+          .withFileOpened(job, b)
+          .withFileShown(job, a)
+          .withFileOpened(other, b)
+          .withFileShown(other, null);
+      final read = WindowLayout.decode(opened.encode())!;
+      expect(read.fileTabs, opened.fileTabs);
+      expect(read.fileTabs[other]!.shown, isNull);
+    });
+
+    test('a tab remembers its look across a restart', () {
+      final opened = WindowLayout.initial
+          .withFileOpened(job, a)
+          .withFileOpened(job, b)
+          .withFileLook(job, a, MdLook.source);
+      expect(opened.fileTabs[job]!.sources, {a});
+      expect(opened.fileTabs[job]!.shown, b);
+      final read = WindowLayout.decode(opened.encode())!;
+      expect(read.fileTabs, opened.fileTabs);
+      expect(read.fileTabs[job]!.sources, {a});
+      expect(
+        opened.withFileLook(job, a, MdLook.text).fileTabs[job]!.sources,
+        isEmpty,
+      );
+      expect(opened.withFileShown(job, a).fileTabs[job]!.sources, {a});
+      expect(opened.withFileClosed(job, a).fileTabs[job]!.sources, isEmpty);
+      expect(
+        identical(opened.withFileLook(job, '/p/c.md', MdLook.source), opened),
+        isTrue,
+      );
+      // A tab opens as text and writes no look.
+      final fresh = WindowLayout.initial.withFileOpened(job, a);
+      expect(jsonEncode(fresh.toJson()), isNot(contains('sources')));
+    });
+
+    test('a tab remembers where it was read across a restart', () {
+      // The owner's word of 2026-11-11: «да, помни через рестарт».
+      final opened = WindowLayout.initial
+          .withFileOpened(job, a)
+          .withFileOpened(job, b)
+          .withFilePlace(job, a, 120)
+          .withFilePlace(job, b, 7);
+      expect(opened.fileTabs[job]!.places, {a: 120, b: 7});
+      final read = WindowLayout.decode(opened.encode())!;
+      expect(read.fileTabs, opened.fileTabs);
+      expect(read.fileTabs[job]!.places, {a: 120, b: 7});
+      expect(
+        opened
+            .withFileShown(job, a)
+            .withFileLook(job, a, MdLook.source)
+            .fileTabs[job]!
+            .places,
+        {a: 120, b: 7},
+      );
+      expect(opened.withFileOpened(job, a).fileTabs[job]!.places[a], 120);
+      expect(opened.withFileClosed(job, a).fileTabs[job]!.places, {b: 7});
+      expect(
+        identical(opened.withFilePlace(job, '/p/c.md', 3), opened),
+        isTrue,
+      );
+      expect(identical(opened.withFilePlace(job, a, 120), opened), isTrue);
+      expect(identical(opened.withFilePlace(job, a, -1), opened), isTrue);
+      final fresh = WindowLayout.initial.withFileOpened(job, a);
+      expect(jsonEncode(fresh.toJson()), isNot(contains('places')));
+    });
+
+    test('a stored place of no open file, or no offset, is let go', () {
+      final stored = WindowLayout.initial.withFileOpened(job, a).toJson();
+      (stored['file_tabs'] as Map)[job] = {
+        'files': [a],
+        'places': {a: 5, b: 9, '/p/c.md': 'x', 'odd': -2},
+      };
+      expect(WindowLayout.decode(jsonEncode(stored))!.fileTabs[job]!.places, {
+        a: 5,
+      });
+      (stored['file_tabs'] as Map)[job] = {
+        'files': [a],
+        'places': {a: -1},
+      };
+      expect(
+        WindowLayout.decode(jsonEncode(stored))!.fileTabs[job]!.places,
+        isEmpty,
+      );
+      (stored['file_tabs'] as Map)[job] = {
+        'files': [a],
+        'places': [a],
+      };
+      expect(
+        WindowLayout.decode(jsonEncode(stored))!.fileTabs[job]!.places,
+        isEmpty,
+      );
+    });
+
+    test('the looks the builds before wrote are let go: every tab text', () {
+      final stored = WindowLayout.initial.withFileOpened(job, a).toJson();
+      (stored['file_tabs'] as Map)[job] = {
+        'files': [a],
+        'texts': [a],
+      };
+      final read = WindowLayout.decode(jsonEncode(stored))!;
+      expect(read.fileTabs[job], const FileTabs(files: [a]));
+    });
+
+    test("a tracker task's tab is kept with the files", () {
+      const task = 'tracker:/p#13';
+      final opened = WindowLayout.initial
+          .withFileOpened(job, a)
+          .withFileOpened(job, task);
+      final read = WindowLayout.decode(jsonEncode(opened.toJson()))!;
+      expect(read.fileTabs[job], const FileTabs(files: [a, task], shown: task));
+    });
+
+    // The tracker block took them over (task 82, «Вкладки „Отложенные“ и
+    // „Архив“» of
+    // `docs/records/2026-12-04-tracker-blocks-and-filters-design.md`).
+    test('a saved layout with the archive and deferred tabs opens without '
+        'them', () {
+      const archive = 'tracker-archive:/p';
+      const deferred = 'tracker-deferred:/p';
+      WindowLayout read(List<String> files, String shown) =>
+          WindowLayout.decode(
+            jsonEncode({
+              'file_tabs': {
+                job: {'files': files, 'shown': shown},
+              },
+            }),
+          )!;
+      // The one shown gives way to the tab before it.
+      expect(
+        read([a, archive, deferred, b], archive).fileTabs[job],
+        const FileTabs(files: [a, b], shown: a),
+      );
+      // None before it: the one after it.
+      expect(
+        read([deferred, archive, b], deferred).fileTabs[job],
+        const FileTabs(files: [b], shown: b),
+      );
+      // One not shown goes, the one shown stays.
+      expect(
+        read([a, deferred, b], b).fileTabs[job],
+        const FileTabs(files: [a, b], shown: b),
+      );
+      // Nothing left: no row.
+      expect(read([archive, deferred], archive).fileTabs, isEmpty);
+    });
+
+    // Its draft lives in the run that wrote it (`TrackerBook.newDraftId`):
+    // the tab is not kept over a restart, the files beside it are.
+    test("a new tracker item's tab is not kept over a restart", () {
+      const made = 'tracker-new:/p#d1';
+      const epic = 'tracker-new:/p#d2@epic';
+      final opened = WindowLayout.initial
+          .withFileOpened(job, made)
+          .withFileOpened(job, a)
+          .withFileOpened(job, epic);
+      final read = WindowLayout.decode(jsonEncode(opened.toJson()))!;
+      expect(read.fileTabs[job], const FileTabs(files: [a]));
+    });
+
+    test('no tabs, no key written', () {
+      expect(WindowLayout.initial.toJson().containsKey('file_tabs'), isFalse);
+    });
+
+    test('a stored tab of another shape is dropped', () {
+      final stored = {
+        ...WindowLayout.initial.toJson(),
+        'file_tabs': {
+          'evil:x': {
+            'files': [a],
+          },
+          'job:nothex!': {
+            'files': [a],
+          },
+          job: {
+            'files': [a, 'docs/b.md', '/p/c.csv', a, b],
+            'shown': '/p/elsewhere.md',
+          },
+          other: {'files': <String>[]},
+          'thread:0123abcd-0123-4567-89ab-0123456789ab': {
+            'files': ['/p/UP.MD'],
+            'shown': '/p/UP.MD',
+          },
+        },
+      };
+      final read = WindowLayout.fromJson(jsonDecode(jsonEncode(stored)))!;
+      expect(read.fileTabs.keys, [
+        job,
+        'thread:0123abcd-0123-4567-89ab-0123456789ab',
+      ]);
+      expect(read.fileTabs[job], const FileTabs(files: [a, b]));
+      expect(
+        read.fileTabs['thread:0123abcd-0123-4567-89ab-0123456789ab']!.shown,
+        '/p/UP.MD',
+      );
+    });
+
+    test('a picture\'s tab survives a restart', () {
+      final opened = WindowLayout.initial
+          .withFileOpened(job, '/p/shot.PNG')
+          .withFileOpened(job, '/p/b.webp')
+          .withFileOpened(job, '/p/c.tiff');
+      final read = WindowLayout.decode(opened.encode())!;
+      expect(read.fileTabs[job]!.files, ['/p/shot.PNG', '/p/b.webp']);
+    });
+
+    test('tabs of rows gone are dropped, the rest kept', () {
+      final opened = WindowLayout.initial
+          .withFileOpened(job, a)
+          .withFileOpened(other, b);
+      final kept = opened.withFileTabsKept((key) => key == job);
+      expect(kept.fileTabs.keys, [job]);
+      expect(identical(opened.withFileTabsKept((_) => true), opened), isTrue);
+    });
+
+    test('other changes keep the tabs', () {
+      final opened = WindowLayout.initial.withFileOpened(job, a);
+      expect(
+        opened.showing(DashboardSection.settings).fileTabs,
+        opened.fileTabs,
+      );
+      expect(opened.withTerminals(const []).fileTabs, opened.fileTabs);
+      expect(opened.seeded(null).fileTabs, opened.fileTabs);
+      expect(opened.withCodeEditor('x').fileTabs, opened.fileTabs);
+      expect(opened.withSignsMove(false).fileTabs, opened.fileTabs);
+    });
+
+    group('tasks held', () {
+      // Task 62 of the tracker: «показывать её вкладкой на ряду с консолью,
+      // сразу справа от неё. без крестика … если задач несколько, то все в
+      // порядке взятия в работу»; one let go no longer stays (task 125).
+      const t13 = 'tracker:/p#13';
+      const t9 = 'tracker:/p#9';
+      const t4 = 'tracker:/q#4';
+
+      test('a task taken stands first, right of the console, not shown', () {
+        final opened = WindowLayout.initial.withFileOpened(job, a);
+        final held = opened.withTasksHeld({
+          job: [t13],
+        });
+        expect(
+          held.fileTabs[job],
+          const FileTabs(files: [t13, a], shown: a, held: [t13]),
+        );
+        // A row with no tab open gets the bar with the task alone, and the
+        // console stays shown.
+        expect(
+          WindowLayout.initial.withTasksHeld({
+            other: [t13],
+          }).fileTabs[other],
+          const FileTabs(files: [t13], held: [t13]),
+        );
+      });
+
+      test('tasks stand in the order taken, not by their numbers', () {
+        final first = WindowLayout.initial.withTasksHeld({
+          job: [t13],
+        });
+        final both = first.withTasksHeld({
+          job: [t9, t13],
+        });
+        expect(both.fileTabs[job]!.held, [t13, t9]);
+        expect(both.fileTabs[job]!.files, [t13, t9]);
+        // Those that come in one list keep its order.
+        expect(
+          WindowLayout.initial
+              .withTasksHeld({
+                job: [t9, t13],
+              })
+              .fileTabs[job]!
+              .held,
+          [t9, t13],
+        );
+      });
+
+      // «Сессия отпускает пункт» of
+      // `docs/records/2026-12-05-tracker-tab-rework-design.md` (task 125).
+      test('a task let go leaves the row; shown, the console is', () {
+        final held = WindowLayout.initial.withFileOpened(job, a).withTasksHeld({
+          job: [t13, t9],
+        });
+        expect(held.fileTabs[job]!.files, [t13, t9, a]);
+        final let = held.withTasksHeld({
+          job: [t9],
+        });
+        expect(
+          let.fileTabs[job],
+          const FileTabs(files: [t9, a], shown: a, held: [t9]),
+        );
+        final shown = let.withFileShown(job, t9).withTasksHeld(const {});
+        expect(shown.fileTabs[job], const FileTabs(files: [a]));
+        // A row with nothing else open has no tabs left.
+        expect(
+          WindowLayout.initial
+              .withTasksHeld({
+                job: [t13],
+              })
+              .withTasksHeld(const {})
+              .fileTabs[job],
+          isNull,
+        );
+      });
+
+      // «Сессия берёт пункт»: its page goes into the session's (task 125).
+      test("a task taken brings its own page's tabs and leaves an epic's "
+          'page', () {
+        final page = trackerPageKey(t13);
+        final epic = trackerPageKey(t4);
+        final opened = WindowLayout.initial
+            .withFileOpened(job, a)
+            .withFileOpened(page, b)
+            .withFileLook(page, b, MdLook.source)
+            .withFilePlace(page, b, 7)
+            .withFileOpened(epic, t13)
+            .withFileOpened(epic, t9);
+        final held = opened.withTasksHeld({
+          job: [t13],
+        });
+        expect(
+          held.fileTabs[job],
+          const FileTabs(
+            files: [t13, a, b],
+            shown: a,
+            held: [t13],
+            sources: {b},
+            places: {b: 7},
+          ),
+        );
+        expect(held.fileTabs[page], isNull);
+        expect(held.fileTabs[epic], FileTabs(files: [t9], shown: t9));
+      });
+
+      test("a task's tab moves to another epic's page, not shown", () {
+        final from = trackerPageKey(t4);
+        final to = trackerPageKey('tracker:/q#5');
+        final opened = WindowLayout.initial
+            .withFileOpened(from, t13)
+            .withFileOpened(from, t9)
+            .withFileOpened(to, a);
+        final moved = opened.withTrackerTabMoved(from, t13, to);
+        expect(moved.fileTabs[from], const FileTabs(files: [t9], shown: t9));
+        expect(moved.fileTabs[to], FileTabs(files: [a, t13], shown: a));
+        expect(
+          identical(moved.withTrackerTabMoved(from, t13, to), moved),
+          isTrue,
+        );
+      });
+
+      test('a task open already as a tab goes among those held', () {
+        final opened = WindowLayout.initial
+            .withFileOpened(job, a)
+            .withFileOpened(job, t13)
+            .withFileLook(job, a, MdLook.source)
+            .withFilePlace(job, a, 5);
+        final held = opened.withTasksHeld({
+          job: [t13],
+        });
+        expect(
+          held.fileTabs[job],
+          const FileTabs(
+            files: [t13, a],
+            shown: t13,
+            held: [t13],
+            sources: {a},
+            places: {a: 5},
+          ),
+        );
+      });
+
+      test('a task taken by another session moves to its row', () {
+        final held = WindowLayout.initial.withTasksHeld({
+          job: [t13],
+        });
+        final moved = held.withTasksHeld({
+          other: [t13],
+        });
+        expect(moved.fileTabs[job], isNull);
+        expect(
+          moved.fileTabs[other],
+          const FileTabs(files: [t13], held: [t13]),
+        );
+      });
+
+      test('a task whose holder cannot be judged keeps its place', () {
+        final held = WindowLayout.initial.withTasksHeld({
+          job: [t13, t4],
+        });
+        final kept = held.withTasksHeld(
+          {
+            job: [t13],
+          },
+          unsure: {t4},
+        );
+        expect(identical(kept, held), isTrue);
+        // Kept, it does not go behind a task taken since.
+        final later = held.withTasksHeld(
+          {
+            job: [t9],
+          },
+          unsure: {t13, t4},
+        );
+        expect(later.fileTabs[job]!.held, [t13, t4, t9]);
+      });
+
+      test('nothing new, the same layout', () {
+        final held = WindowLayout.initial.withFileOpened(job, a).withTasksHeld({
+          job: [t13],
+        });
+        expect(
+          identical(
+            held.withTasksHeld({
+              job: [t13],
+            }),
+            held,
+          ),
+          isTrue,
+        );
+        final opened = WindowLayout.initial.withFileOpened(job, a);
+        expect(identical(opened.withTasksHeld(const {}), opened), isTrue);
+      });
+
+      test('a tab held is not carried, and none is carried among them', () {
+        final held = WindowLayout.initial
+            .withFileOpened(job, a)
+            .withFileOpened(job, b)
+            .withTasksHeld({
+              job: [t13, t9],
+            });
+        expect(held.fileTabs[job]!.files, [t13, t9, a, b]);
+        expect(identical(held.withFileMoved(job, t13, 3), held), isTrue);
+        expect(held.withFileMoved(job, b, 0).fileTabs[job]!.files, [
+          t13,
+          t9,
+          b,
+          a,
+        ]);
+        expect(held.withFileMoved(job, b, 2).fileTabs[job]!.files, [
+          t13,
+          t9,
+          b,
+          a,
+        ]);
+      });
+
+      test('a tab held closed or renamed leaves the held ones in order', () {
+        final held = WindowLayout.initial.withFileOpened(job, a).withTasksHeld({
+          job: [t13, t9],
+        });
+        expect(
+          held.withFileClosed(job, t13).fileTabs[job],
+          const FileTabs(files: [t9, a], shown: a, held: [t9]),
+        );
+        expect(
+          held.withFileRenamed(job, t9, t4).fileTabs[job],
+          const FileTabs(files: [t13, t4, a], shown: a, held: [t13, t4]),
+        );
+      });
+
+      test('the tasks held and their order survive a restart', () {
+        final held = WindowLayout.initial
+            .withFileOpened(job, a)
+            .withTasksHeld({
+              job: [t13],
+            })
+            .withTasksHeld({
+              job: [t13, t9],
+            });
+        final read = WindowLayout.decode(held.encode())!;
+        expect(read.fileTabs, held.fileTabs);
+        expect(read.fileTabs[job]!.held, [t13, t9]);
+        final none = WindowLayout.initial.withFileOpened(job, a);
+        expect(jsonEncode(none.toJson()), isNot(contains('held')));
+      });
+
+      test('a stored held tab must be a task open there, and stands first', () {
+        final stored = WindowLayout.initial.withFileOpened(job, a).toJson();
+        (stored['file_tabs'] as Map)[job] = {
+          'files': [a, t9, t13],
+          'held': [t13, a, t13, t4, 'x'],
+        };
+        final read = WindowLayout.decode(jsonEncode(stored))!;
+        expect(
+          read.fileTabs[job],
+          const FileTabs(files: [t13, a, t9], held: [t13]),
+        );
+      });
+    });
+
+    test('a key names a job, a thread or a terminal of the right shape', () {
+      expect(isFileTabsKey(job), isTrue);
+      expect(isFileTabsKey(other), isTrue);
+      expect(
+        isFileTabsKey('thread:0123abcd-0123-4567-89ab-0123456789ab'),
+        isTrue,
+      );
+      expect(isFileTabsKey('job:t89abcdef'), isFalse);
+      expect(isFileTabsKey('terminal:0123abcd'), isFalse);
+      expect(isFileTabsKey('0123abcd'), isFalse);
+      // A page of the centre (task 77), by its section's name.
+      for (final section in DashboardSection.values) {
+        expect(isFileTabsKey('page:${section.name}'), isTrue);
+      }
+      expect(isFileTabsKey('page:mystery'), isFalse);
+    });
+
+    /// The files open over a page outlive a restart, as a row's do (task 77,
+    /// review): Settings showed the standard, and after a restart it did not.
+    test("a page's tabs are read back", () {
+      const settings = 'page:settings';
+      const a = '/Users/owner/Library/Application Support/Saqlume/workflow.md';
+      final written = WindowLayout.initial.withFileOpened(settings, a);
+      final read = WindowLayout.decode(written.encode())!;
+      expect(read.fileTabs[settings], const FileTabs(files: [a], shown: a));
+    });
+  });
+}
+
+const _beforeTabs = {
+  'version': 1,
+  'left': ['devices'],
+  'right': ['charts', 'alerts', 'processes', 'todo'],
+  'console': ['git', 'worktrees'],
+  'hidden': ['processes'],
+  'chart_rows': [],
+};
+
+/// Tabs a build wrote that this one reads in part: a block said twice, one
+/// no tab holds, the World given a block, a tab and blocks it does not know.
+const _tabsSaidWrong = {
+  'left': ['git'],
+  'tabs': [
+    {
+      'id': 'health',
+      'blocks': ['charts', 'git', 'alerts', 'sleep'],
+    },
+    {
+      'id': 'world',
+      'blocks': ['processes'],
+    },
+    {
+      'id': 'mystery',
+      'blocks': ['devices'],
+    },
+    {
+      'id': 'todo',
+      'blocks': ['todo', 'charts', 'nonsense'],
+    },
+  ],
+};

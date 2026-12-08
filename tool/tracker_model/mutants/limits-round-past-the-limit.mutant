@@ -1,0 +1,6 @@
+# The desk forgets the limit of rounds: a round past it begins. Task 72.
+in: Step
+property: NoRoundPastTheLimitWithoutOwner
+without: RoundsWithinLimit
+-            pastLimit == k = Limited /\ r0 + 1 > Rounds + x0
++            pastLimit == FALSE

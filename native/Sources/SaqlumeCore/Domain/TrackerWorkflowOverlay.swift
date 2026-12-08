@@ -1,0 +1,495 @@
+import Foundation
+
+/// A workflow file that is an addition to its base instead of a full copy:
+/// its sections add to, replace or drop the stages of the base, or put new
+/// ones next to them. `parse` reads the text alone; `applied(to:)` composes it
+/// over a base and checks the result by the rules of a full file.
+struct TrackerWorkflowOverlay: Equatable, Sendable {
+    /// The parse-time problems only; composing adds its own to the result.
+    let warnings: [TrackerWorkflowIssue]
+
+    fileprivate let firstThing: String
+    fileprivate let releases: TrackerReleases?
+    fileprivate let cycles: [TrackerCycleKind: Cycle]
+
+    /// One `#` heading of the addition with the sections under it.
+    fileprivate struct Cycle: Equatable, Sendable {
+        let line: Int
+        var sections: [Section] = []
+        var events: [Event] = []
+    }
+
+    /// A stage section: what the heading says about itself, not yet what it
+    /// does to a base.
+    fileprivate struct Section: Equatable, Sendable {
+        let line: Int
+        let name: String
+        let id: String?
+        let gate: Bool
+        /// `gate: entered`; set only with `gate`, so `isEmpty` reads `gate`.
+        let gateOnEntry: Bool
+        let optional: Bool
+        let replace: Bool
+        let drop: Bool
+        let after: String?
+        let before: String?
+        let text: String
+        /// `except`, nil without the tag, and the texts of the section's type
+        /// sections (task 104); both only in the task cycle.
+        let except: Set<TrackerTaskType>?
+        let typeTexts: [TrackerTaskType: String]
+        /// `rounds` and `limit`, nil without the tag; only in the task cycle
+        /// (task 72). Unlike `gate` and `optional`, a section changes them
+        /// without `replace`: a limit is the stage's setting, not its shape.
+        let rounds: TrackerLimitTag?
+        let limit: TrackerLimitTag?
+
+        /// What the section is called in a message.
+        var label: String { id ?? name }
+
+        /// A skeleton heading: nothing but the stage it points at. It never
+        /// creates or changes anything.
+        var isEmpty: Bool {
+            text.isEmpty && !gate && !optional && !replace && !drop && after == nil
+                && before == nil && except == nil && typeTexts.isEmpty && rounds == nil
+                && limit == nil
+        }
+
+        /// The limits the section gives a stage of its own.
+        var limits: TrackerStageLimit { TrackerStageLimit.none.over(rounds: rounds, limit: limit) }
+    }
+
+    fileprivate struct Event: Equatable, Sendable {
+        let line: Int
+        let event: TrackerEvent
+        let replace: Bool
+        let drop: Bool
+        let after: String?
+        let before: String?
+        let text: String
+
+        var isEmpty: Bool { text.isEmpty && !replace && !drop && after == nil && before == nil }
+    }
+
+    /// Parses the text, or names the first fatal problem and its line. The
+    /// mark is not looked at: `TrackerWorkflowDocument` decides by it.
+    static func parse(_ text: String, scan known: TrackerWorkflowScan? = nil)
+        -> Result<TrackerWorkflowOverlay, TrackerWorkflowIssue>
+    {
+        guard text.utf8.count <= TrackerWorkflow.maximumBytes else {
+            return .failure(
+                TrackerWorkflowIssue(
+                    line: 1,
+                    message: "The file is longer than \(TrackerWorkflow.maximumBytes) bytes."))
+        }
+        let scan = known ?? TrackerWorkflowScan(text)
+        var warnings = scan.warnings
+        func warn(_ line: Int, _ message: String) {
+            warnings.append(TrackerWorkflowIssue(line: line, message: message))
+        }
+        func fail(_ line: Int, _ message: String)
+            -> Result<TrackerWorkflowOverlay, TrackerWorkflowIssue>
+        {
+            .failure(TrackerWorkflowIssue(line: line, message: message))
+        }
+
+        var cycles: [TrackerCycleKind: Cycle] = [:]
+        var releases: TrackerReleases?
+        var current: (kind: TrackerCycleKind, cycle: Cycle)?
+        var skipping = false
+
+        for heading in scan.headings {
+            if heading.level == 1 {
+                if let done = current { cycles[done.kind] = done.cycle }
+                current = nil
+                skipping = false
+                guard let named = TrackerWorkflowReading.cycle(heading, warn: warn) else {
+                    skipping = true
+                    continue
+                }
+                let kind = named.kind
+                if cycles[kind] != nil {
+                    return fail(heading.line, TrackerWorkflowReading.describedTwice(kind))
+                }
+                if let mode = named.releases { releases = mode }
+                current = (kind, Cycle(line: heading.line))
+                TrackerWorkflowReading.warnTypeSectionsInCycle(heading, warn: warn)
+                continue
+            }
+
+            guard !skipping, var open = current else { continue }
+            var replace = false
+            var drop = false
+            var after: String?
+            var before: String?
+            let tags = TrackerWorkflowReading.sectionTags(heading, warn: warn) { tag in
+                switch tag.key {
+                case "replace": replace = true
+                case "drop": drop = true
+                case "after", "before":
+                    guard let value = tag.value, !value.isEmpty else {
+                        warn(heading.line, "The tag \(tag.key) needs a stage; it is ignored.")
+                        return true
+                    }
+                    if tag.key == "after" { after = value } else { before = value }
+                default: return false
+                }
+                return true
+            }
+            let typed = open.kind == .task && !tags.isEvent
+            if tags.except != nil, open.kind != .task, !tags.isEvent {
+                warn(heading.line, "except is read in the task cycle alone; ignored.")
+            }
+            if tags.limits, open.kind != .task, !tags.isEvent {
+                warn(heading.line, TrackerWorkflowReading.limitsOutsideTasks)
+            }
+            let texts = TrackerWorkflowReading.texts(heading, typed: typed, warn: warn)
+            let text = texts.text
+            if tags.isEvent {
+                guard let event = TrackerWorkflowReading.event(tags, line: heading.line, warn: warn)
+                else { continue }
+                if open.cycle.events.contains(where: { $0.event == event }) {
+                    return .failure(TrackerWorkflowReading.eventTwice(event, line: heading.line))
+                }
+                open.cycle.events.append(
+                    Event(
+                        line: heading.line, event: event, replace: replace, drop: drop,
+                        after: after, before: before, text: text))
+                current = open
+                continue
+            }
+
+            if let issue = TrackerWorkflowReading.nameIssue(heading) { return .failure(issue) }
+            // A section that finds its stage needs no key of its own.
+            if let id = tags.id {
+                if let issue = TrackerWorkflowReading.keyIssue(id, line: heading.line) {
+                    return .failure(issue)
+                }
+            } else if after != nil || before != nil,
+                let issue = TrackerWorkflowReading.keyIssue(
+                    TrackerSlug.make(heading.name), line: heading.line)
+            {
+                return .failure(issue)
+            }
+            open.cycle.sections.append(
+                Section(
+                    line: heading.line, name: heading.name, id: tags.id, gate: tags.gate,
+                    gateOnEntry: tags.gateOnEntry,
+                    optional: tags.optional, replace: replace, drop: drop, after: after,
+                    before: before, text: text, except: typed ? tags.except : nil,
+                    typeTexts: texts.types, rounds: typed ? tags.rounds : nil,
+                    limit: typed ? tags.limit : nil))
+            current = open
+        }
+        if let done = current { cycles[done.kind] = done.cycle }
+
+        return .success(
+            TrackerWorkflowOverlay(
+                warnings: warnings, firstThing: TrackerWorkflowScan.joined(scan.preamble),
+                releases: releases, cycles: cycles))
+    }
+
+    // MARK: - Composing
+
+    /// The base with this addition laid over it, or the first rule the result
+    /// breaks. Warnings are the addition's: its parse and its composing, not
+    /// the base's. Stage lines point into the addition.
+    func applied(to base: TrackerWorkflow) -> Result<TrackerWorkflow, TrackerWorkflowIssue> {
+        var warnings = self.warnings
+        var composed: [TrackerCycleKind: TrackerCycle] = [:]
+        for kind in [TrackerCycleKind.task, .epic, .release] {
+            let over = cycles[kind]
+            switch (over, base.cycles[kind]) {
+            case (nil, nil):
+                continue
+            case (nil, let existing?):
+                composed[kind] = TrackerCycle(
+                    stages: existing.stages.map { $0.moved(to: 1) }, events: existing.events)
+            case (let over?, let existing?):
+                var builder = Builder(
+                    kind: kind, line: over.line,
+                    stages: existing.stages.map { $0.moved(to: over.line) },
+                    events: existing.events)
+                if let issue = builder.applyExisting(over, warnings: &warnings) {
+                    return .failure(issue)
+                }
+                switch builder.finished() {
+                case .success(let cycle): composed[kind] = cycle
+                case .failure(let issue): return .failure(issue)
+                }
+            case (let over?, nil):
+                // Only skeleton sections left: the base has no such cycle, and
+                // the addition adds none.
+                if over.sections.allSatisfy(\.isEmpty) && over.events.allSatisfy(\.isEmpty) {
+                    continue
+                }
+                var builder = Builder(kind: kind, line: over.line, stages: [], events: [:])
+                if let issue = builder.applyWhole(over, warnings: &warnings) {
+                    return .failure(issue)
+                }
+                switch builder.finished() {
+                case .success(let cycle): composed[kind] = cycle
+                case .failure(let issue): return .failure(issue)
+                }
+            }
+        }
+
+        let mode: TrackerReleases
+        if composed[.release] == nil {
+            mode = .none
+        } else if base.cycles[.release] != nil {
+            mode = releases ?? base.releases
+        } else {
+            mode = releases ?? .accumulate
+        }
+        return .success(
+            TrackerWorkflow(
+                version: base.version,
+                firstThing: Self.append(base.firstThing, firstThing),
+                cycles: composed, releases: mode, warnings: warnings))
+    }
+
+    /// Own text goes after the base's through an empty line; an empty side
+    /// leaves the other as it is.
+    private static func append(_ base: String, _ own: String) -> String {
+        if own.isEmpty { return base }
+        if base.isEmpty { return own }
+        return base + "\n\n" + own
+    }
+
+    /// One cycle while the sections go over it, each over what the ones above
+    /// it left.
+    private struct Builder {
+        let kind: TrackerCycleKind
+        let line: Int
+        var stages: [TrackerStage]
+        var events: [TrackerEvent: String]
+
+        func finished() -> Result<TrackerCycle, TrackerWorkflowIssue> {
+            if let issue = TrackerCycle.problem(kind, stages: stages, line: line) {
+                return .failure(issue)
+            }
+            return .success(TrackerCycle(stages: stages, events: events))
+        }
+
+        /// Where the section's stage is: with an id, by the id alone, so a
+        /// typo in it is not saved by the name; without one, by name without
+        /// regard to case, then by the key the name gives.
+        private func find(id: String?, name: String) -> Int? {
+            if let id { return stages.firstIndex(where: { $0.id == id }) }
+            let lowered = name.lowercased()
+            if let index = stages.firstIndex(where: { $0.name.lowercased() == lowered }) {
+                return index
+            }
+            let slug = TrackerSlug.make(name)
+            if !slug.isEmpty, let index = stages.firstIndex(where: { $0.id == slug }) {
+                return index
+            }
+            return nil
+        }
+
+        /// Puts a new stage at `index` unless that breaks a rule met on the
+        /// way, so the failure points at the section that caused it.
+        private mutating func insert(_ stage: TrackerStage, at index: Int)
+            -> TrackerWorkflowIssue?
+        {
+            if stages.contains(where: { $0.id == stage.id }) {
+                return TrackerWorkflowReading.duplicateID(stage.id, line: stage.line)
+            }
+            if stages.count == TrackerWorkflow.maximumStages {
+                return TrackerWorkflowReading.tooManyStages(line: stage.line)
+            }
+            stages.insert(stage, at: index)
+            return nil
+        }
+
+        private func newStage(_ section: Section) -> TrackerStage {
+            TrackerStage(
+                id: section.id ?? TrackerSlug.make(section.name), name: section.name,
+                gate: section.gate, optional: section.optional,
+                gateOnEntry: section.gateOnEntry, text: section.text, line: section.line,
+                except: section.except ?? [], typeTexts: section.typeTexts,
+                limits: section.limits)
+        }
+
+        mutating func applyExisting(
+            _ over: Cycle, warnings: inout [TrackerWorkflowIssue]
+        ) -> TrackerWorkflowIssue? {
+            func warn(_ line: Int, _ message: String) {
+                warnings.append(TrackerWorkflowIssue(line: line, message: message))
+            }
+            for section in over.sections {
+                if section.isEmpty { continue }
+                let label = section.label
+                if section.replace && section.drop {
+                    warn(
+                        section.line,
+                        "replace and drop do not go together; the section is skipped.")
+                    continue
+                }
+                let anchored = section.after != nil || section.before != nil
+                if section.replace || section.drop {
+                    if anchored {
+                        warn(
+                            section.line,
+                            "after and before go only with a new stage; ignored.")
+                    }
+                    guard let index = find(id: section.id, name: section.name) else {
+                        warn(
+                            section.line,
+                            "The base has no stage \(label); the section is skipped.")
+                        continue
+                    }
+                    if section.drop {
+                        stages.remove(at: index)
+                    } else {
+                        let old = stages[index]
+                        // replace takes every tag and every text: an except
+                        // of the base goes unless the section says it again.
+                        stages[index] = TrackerStage(
+                            id: old.id, name: section.name, gate: section.gate,
+                            optional: section.optional, gateOnEntry: section.gateOnEntry,
+                            text: section.text, line: section.line,
+                            except: section.except ?? [], typeTexts: section.typeTexts,
+                            limits: section.limits)
+                    }
+                } else if anchored {
+                    let side = section.after != nil
+                    let anchor = (section.after ?? section.before) ?? ""
+                    guard
+                        let at = find(id: anchor, name: anchor)
+                            ?? find(id: nil, name: anchor)
+                    else {
+                        warn(
+                            section.line,
+                            "The base has no stage \(anchor); \(label) is not added.")
+                        continue
+                    }
+                    if let issue = insert(newStage(section), at: side ? at + 1 : at) {
+                        return issue
+                    }
+                } else {
+                    guard let index = find(id: section.id, name: section.name) else {
+                        warn(
+                            section.line,
+                            "The base has no stage \(label); the section is skipped.")
+                        continue
+                    }
+                    for (flag, tag) in [(section.gate, "gate"), (section.optional, "optional")]
+                    where flag {
+                        warn(
+                            section.line,
+                            "Only replace changes a stage's tags; \(tag) is ignored.")
+                    }
+                    // An except adds to the base's, a type's text goes after
+                    // the base's text for the type (task 104).
+                    let old = stages[index]
+                    var typeTexts = old.typeTexts
+                    for (type, own) in section.typeTexts {
+                        typeTexts[type] = TrackerWorkflowOverlay.append(typeTexts[type] ?? "", own)
+                    }
+                    stages[index] = TrackerStage(
+                        id: old.id, name: old.name, gate: old.gate, optional: old.optional,
+                        gateOnEntry: old.gateOnEntry,
+                        text: TrackerWorkflowOverlay.append(old.text, section.text),
+                        line: section.line, except: old.except.union(section.except ?? []),
+                        typeTexts: typeTexts,
+                        limits: old.limits.over(rounds: section.rounds, limit: section.limit))
+                }
+            }
+            for event in over.events where !event.isEmpty {
+                for (flag, tag) in [
+                    (event.drop, "drop"), (event.after != nil, "after"),
+                    (event.before != nil, "before"),
+                ] where flag {
+                    warnings.append(
+                        TrackerWorkflowIssue(
+                            line: event.line,
+                            message: "The base has the \(kind.rawValue) cycle; \(tag) is ignored."))
+                }
+                let own = event.text
+                events[event.event] =
+                    event.replace
+                    ? own : TrackerWorkflowOverlay.append(events[event.event] ?? "", own)
+            }
+            return nil
+        }
+
+        /// A cycle the base lacks: its sections describe it whole.
+        mutating func applyWhole(
+            _ over: Cycle, warnings: inout [TrackerWorkflowIssue]
+        ) -> TrackerWorkflowIssue? {
+            func ignored(_ line: Int, _ tag: String) {
+                warnings.append(
+                    TrackerWorkflowIssue(
+                        line: line,
+                        message: "The base has no \(kind.rawValue) cycle; \(tag) is ignored."))
+            }
+            func ignoredTags(
+                _ line: Int, replace: Bool, drop: Bool, after: String?, before: String?
+            ) {
+                if replace { ignored(line, "replace") }
+                if drop { ignored(line, "drop") }
+                if after != nil { ignored(line, "after") }
+                if before != nil { ignored(line, "before") }
+            }
+            for section in over.sections where !section.isEmpty {
+                ignoredTags(
+                    section.line, replace: section.replace, drop: section.drop,
+                    after: section.after, before: section.before)
+                if let issue = TrackerWorkflowReading.keyIssue(
+                    section.id ?? TrackerSlug.make(section.name), line: section.line)
+                {
+                    return issue
+                }
+                if let issue = insert(newStage(section), at: stages.count) { return issue }
+            }
+            for event in over.events where !event.isEmpty {
+                ignoredTags(
+                    event.line, replace: event.replace, drop: event.drop, after: event.after,
+                    before: event.before)
+                events[event.event] = event.text
+            }
+            return nil
+        }
+    }
+}
+
+private extension TrackerStage {
+    func moved(to line: Int) -> TrackerStage {
+        TrackerStage(
+            id: id, name: name, gate: gate, optional: optional, gateOnEntry: gateOnEntry,
+            text: text, line: line, except: except, typeTexts: typeTexts, limits: limits)
+    }
+}
+
+/// A workflow file read by its mark: a full file, or an addition to a base.
+enum TrackerWorkflowDocument: Equatable, Sendable {
+    case full(TrackerWorkflow)
+    case overlay(TrackerWorkflowOverlay)
+
+    /// The first line that marks a file as an addition.
+    static let extendsMark = "<!-- saqlume-workflow: extends -->"
+
+    static func parse(_ text: String) -> Result<TrackerWorkflowDocument, TrackerWorkflowIssue> {
+        read(text).document
+    }
+
+    /// The document and whether the file is marked as an addition, from one
+    /// scan of the text. A text over the size limit is not scanned at all.
+    static func read(_ text: String)
+        -> (document: Result<TrackerWorkflowDocument, TrackerWorkflowIssue>, extends: Bool)
+    {
+        guard text.utf8.count <= TrackerWorkflow.maximumBytes else {
+            return (TrackerWorkflow.parse(text).map(TrackerWorkflowDocument.full), false)
+        }
+        let scan = TrackerWorkflowScan(text)
+        if scan.mark == .extends {
+            return (
+                TrackerWorkflowOverlay.parse(text, scan: scan).map(TrackerWorkflowDocument.overlay),
+                true
+            )
+        }
+        return (TrackerWorkflow.parse(text, scan: scan).map(TrackerWorkflowDocument.full), false)
+    }
+}

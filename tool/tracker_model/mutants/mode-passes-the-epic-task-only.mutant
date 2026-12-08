@@ -1,0 +1,5 @@
+# A change to auto passes the epic's task only, not L. Review: m18.
+in: Mode
+property: AutoNoMiddleWait
+-         passes == /\ m = "auto" /\ status[t] = "review"
++         passes == /\ m = "auto" /\ status[t] = "review" /\ x = E

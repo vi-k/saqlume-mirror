@@ -1,0 +1,6 @@
+# A step back leaves the target and the stages after it in skipped. Backlog, the stages
+# model's seven rules.
+in: MoveTo
+property: SkippedOnlyBehind
+-                      IF back THEN @ \cap Before(k)
++                      IF back THEN @

@@ -1,0 +1,5 @@
+# With releases off, "Accept stage" on a release still writes the acceptance (tracker_releases_off missing).
+in: Accept
+property: OffFreezes
+-     /\ on /\ Open(r) /\ stage[r] = Gate
++     /\ Open(r) /\ stage[r] = Gate

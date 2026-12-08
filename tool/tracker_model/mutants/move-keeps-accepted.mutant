@@ -1,0 +1,5 @@
+# A step does not clear accepted. Review: m1.
+in: MoveTo
+property: GateHeld
+-     /\ accepted' = [accepted EXCEPT ![i] = "none"]
++     /\ accepted' = accepted

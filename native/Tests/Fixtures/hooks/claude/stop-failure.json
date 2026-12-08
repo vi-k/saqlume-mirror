@@ -1,0 +1,13 @@
+{
+  "session_id": "claude-stop-failure",
+  "transcript_path": "/private/tmp/SYNTHETIC_TRANSCRIPT_CANARY.jsonl",
+  "cwd": "/Users/example/work/saqlume",
+  "prompt_id": "00000000-0000-4000-8000-000000000130",
+  "effort": {"level": "high"},
+  "hook_event_name": "StopFailure",
+  "error": "server_error",
+  "error_details": "SYNTHETIC_DETAILS_CANARY",
+  "last_assistant_message": "SYNTHETIC_ASSISTANT_CANARY",
+  "unknown_nested": {"secret": "SYNTHETIC_SECRET_CANARY"},
+  "synthetic_test_canaries": ["SYNTHETIC_TRANSCRIPT_CANARY", "SYNTHETIC_DETAILS_CANARY", "SYNTHETIC_SECRET_CANARY"]
+}

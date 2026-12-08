@@ -1,0 +1,1 @@
+{"protocol_version":1,"request_id":"req-policy-3","type":"hook_event","payload":{"vendor":"claude","event":"Stop","session_id":"session-1","cwd_basename":"project","timestamp":"2026-12-04T00:00:00Z","field_from_a_newer_build":"calm","ignorable":["field_from_a_newer_build"]}}

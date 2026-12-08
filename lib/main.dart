@@ -1,0 +1,419 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+
+import 'agents/desk/agent_desk.dart';
+import 'agents/desk/capture_book.dart';
+import 'agents/desk/consent.dart';
+import 'agents/desk/privacy_prompt.dart';
+import 'agents/desk/run_book.dart';
+import 'agents/desk/run_journal.dart';
+import 'agents/desk/screen_capture.dart';
+import 'app/app_controller.dart';
+import 'app/build_stamp.dart';
+import 'app/dashboard_section.dart';
+import 'app/error_log.dart';
+import 'app/fallback_agents.dart';
+import 'console/bottom_memory.dart';
+import 'console/bottom_terminal.dart';
+import 'console/claude_theme.dart';
+import 'console/console_conductor.dart';
+import 'console/console_launch.dart';
+import 'console/console_link.dart';
+import 'console/console_pty.dart';
+import 'console/console_session.dart';
+import 'console/job_removal.dart';
+import 'console/project_history.dart';
+import 'console/shell_place.dart';
+import 'core/ipc/helper_client.dart';
+import 'core/ipc/helper_endpoint.dart';
+import 'core/ipc/unix_socket_transport.dart';
+import 'core/mcp/claude_mcp_registration.dart';
+import 'core/model/settings.dart';
+import 'core/native/native_control.dart';
+import 'highlight/prism.dart' show prismLicense;
+import 'launch/claude_trust.dart';
+import 'launch/launch_controller.dart';
+import 'todo/todo_book.dart';
+import 'todo/todo_ignore.dart';
+import 'tracker/tracker_task_view.dart' show trackerFeedLog;
+import 'window/agent_versions.dart';
+import 'window/native_window_memory.dart';
+import 'window/saqlume_app.dart';
+import 'window/window_controller.dart';
+import 'world/view/person_motion.dart';
+import 'world/world_runner.dart';
+import 'world/world_store.dart';
+
+Future<void> main() async {
+  // First of all: what an agent compares with the moment of the build to
+  // tell whether the window it pictures runs the change it just made.
+  final startedAt = DateTime.now();
+  WidgetsFlutterBinding.ensureInitialized();
+  final environment = Platform.environment;
+  final home = environment['HOME'] ?? '';
+  // Read once, here: the window compares it with what the helper says in
+  // the handshake, and a helper of another release is one a reinstall left
+  // registered against a bundle that is gone.
+  final version = bundleVersion();
+  // Once, here, rather than whenever it is asked: the answer cannot change
+  // while the process runs.
+  final builtAt = buildMoment();
+  // Next, before anything can go wrong: the journal a user sends with an
+  // issue, from «Help → Save Log…».
+  final errors =
+      ErrorLog.open(
+          directory: errorLogPath(home),
+          home: home,
+          meta: errorLogMeta(version: version, builtAt: builtAt),
+          helperLogs: helperLogPath(home),
+          crashReports: crashReportPath(home),
+        )
+        ..catchErrors()
+        ..serve();
+  errors.log.i('started');
+  // A debug build says how the tracker's feed lays out and draws: «всё равно
+  // есть лаги», «при открытии страницы всегда есть дёргание» (the owner,
+  // 2026-11-20).
+  if (kDebugMode) trackerFeedLog = errors.log.createChild(name: 'feed');
+  LicenseRegistry.addLicense(() async* {
+    yield const LicenseEntryWithLineBreaks([
+      'ACCAD human motion',
+    ], PersonMotion.attribution);
+    yield const LicenseEntryWithLineBreaks(['prismjs'], prismLicense);
+  });
+  const native = NativeControl();
+  // Before the first frame: which theme to be in is the helper's to say, and
+  // it says so with the first snapshot. A window that opened in the machine's
+  // theme and turned into the owner's a moment later would flash at every
+  // launch. A host too old to answer, or never told, leaves it to the machine.
+  final remembered = await native.rememberedTheme().catchError(
+    (Object _) => null,
+  );
+  // The layout before the first frame, for the same reason: a window that
+  // came up in the first layout and rearranged itself would flash too.
+  final window = await WindowController.load(const NativeWindowMemory());
+  final claude = AgentLocator(
+    home: home,
+    shell: environment['SHELL'] ?? '/bin/zsh',
+  );
+  final codex = AgentLocator(home: home, shell: claude.shell, program: 'codex');
+  // The viewer's whole environment, built once: what a terminal of its own
+  // would give it, and nothing this process was started with.
+  final sshAgent = await launchdSshAgent();
+  final consoleVariables = consoleEnvironment(
+    home: home,
+    user: environment['USER'] ?? '',
+    path: environment['PATH'] ?? '',
+    language: consoleLanguage(
+      WidgetsBinding.instance.platformDispatcher.locale,
+    ),
+    sshAgent: sshAgent,
+  );
+  // The bottom terminals' shell gets what a terminal of the system gives it,
+  // and builds the rest from the owner's own files.
+  final ownerShell = environment['SHELL'] ?? '/bin/zsh';
+  final shellRoot = '$home/Library/Application Support/Saqlume';
+  final fishData = '$home/.local/share/fish';
+  final shells = ShellRuntime(
+    shell: ownerShell,
+    root: shellRoot,
+    history: HistoryBook(root: shellRoot, fishData: fishData),
+    environment: shellEnvironment(
+      home: home,
+      user: environment['USER'] ?? '',
+      shell: ownerShell,
+      path: consoleVariables['PATH'] ?? '',
+      language: consoleVariables['LANG'] ?? '',
+      temporary: environment['TMPDIR'] ?? '/tmp/',
+      sshAgent: sshAgent,
+    ),
+    children: native.shellChildren,
+    standsIn: native.shellFolder,
+    startedAt: startedAt,
+  );
+  // Before any shell starts: the places of folders that are gone go, the
+  // histories of jobs that are gone, and the books of projects that are.
+  try {
+    sweepShellPlaces(shells.root);
+    sweepJobHistories(
+      shells.root,
+      jobExists: (job) => jobStateExists(job, home: home),
+      fishData: fishData,
+    );
+    sweepHistories(shells.root);
+    sweepTerminalHistories(
+      shells.root,
+      kept: {for (final terminal in window.layout.terminals) terminal.id},
+      fishData: fishData,
+    );
+  } on FileSystemException {
+    // Unreadable now: the next start sweeps again.
+  }
+  final bottoms = await BottomMemory.load(
+    NativeBottomStore(native),
+    // A terminal codex was in, while the window keeps it.
+    jobExists: (job) => isTerminalId(job)
+        ? window.layout.terminals.any((terminal) => terminal.id == job)
+        : jobStateExists(job, home: home),
+  );
+  // The console the centre showed last, while Claude Code still keeps its
+  // job; a job that is gone opens the overview rather than a console that
+  // can only say it is closed.
+  final stored = window.layout.centreJob;
+  final centreJob = stored != null && jobStateExists(stored, home: home)
+      ? stored
+      : null;
+  // The app's native tests start it with all its Dart and a live helper;
+  // Claude Code is not asked there, as nothing the owner's machine does by
+  // itself is.
+  final underTests = await native.runsUnderTests();
+  if (underTests) errors.log.i('under the app\'s tests');
+  // A release does not show the World: «Мир не должен быть виден в релизе»
+  // (the owner, 2026-11-16). Its runner stays, empty, so the window needs no
+  // second shape: no world is read, so none runs, none is written, and its
+  // tab and its item in «View → Panels» never come.
+  const worldShown = !kReleaseMode;
+  // The world of the «World» page: one for the app's life, going on whenever
+  // the app runs, shown or not. Kept in memory in the test host: it is this
+  // same app on the owner's machine, and the world on his disk is his.
+  final world = WorldRunner(
+    store: underTests || !worldShown
+        ? MemoryWorldStore()
+        : FileWorldStore(worldPath(), before: plainWorldPath()),
+  );
+  if (worldShown) unawaited(world.load());
+  void note(String line) => unawaited(native.consoleNote(line));
+  final client = HelperClient(
+    transport: UnixSocketTransport(helperSocketPath()),
+    note: note,
+  );
+  errors.followHelper(client.states, version: () => client.helperVersion);
+  // The owner's setting is the helper's, and it reaches the window with the
+  // snapshot the controller keeps.
+  late final AppController controller;
+  // Not in the test host, as the desk below: it is this same app on the
+  // owner's machine, and opening the journal there would call the runs of
+  // his own window lost.
+  final runs = underTests
+      ? null
+      : RunBook(
+          journal: await RunJournal.open(Directory(runsDirectoryPath())),
+          consent: Consent(() => controller.settings.agentRunPolicy),
+          spawn: spawnRun,
+          // What a terminal of the owner's would give the command, with the
+          // PATH his login shell has: the one a bare `node` is found on.
+          // Asked now, once; a run allowed before the answer waits for it.
+          environment: runEnvironment(
+            console: consoleVariables,
+            shell: claude.shell,
+          ),
+          note: note,
+        );
+  // The pictures agents ask for under «ask», waiting for the owner on the
+  // plaque the runs use. Only where the desk below answers.
+  final captures = runs == null ? null : CaptureBook();
+  // The prompts macOS shows in Saqlume's name, on that same plaque while
+  // they are up. Only where the desk below hears of them.
+  final privacyPrompts = runs == null ? null : PrivacyPromptBook();
+  controller = AppController(
+    client: client,
+    appVersion: version,
+    // The centre opens on what it showed when the window was last closed.
+    section: stored != null && centreJob == null
+        ? DashboardSection.overview
+        : window.layout.centre,
+    worldShown: worldShown,
+    centreJob: centreJob,
+    // An item's page of the tracker, as a console, over the page (task 125).
+    centreItem: stored == null ? window.layout.centreItem : null,
+    // Until the helper has said anything at all, Claude Code's own list of
+    // its background jobs stands in for the rows.
+    fallback: underTests
+        ? null
+        : FallbackAgents(
+            home: home,
+            ask: () => askClaudeAgents(
+              claude: claude.find,
+              environment: consoleVariables,
+              home: home,
+            ),
+          ),
+    runs: runs,
+    captures: captures,
+    privacyPrompts: privacyPrompts,
+    // Counts how long the helper has sent nothing, for the strip over the
+    // panel that says it is slow.
+    silenceBeat: realTicker,
+    // Not in the test host either: it would add the server to the owner's
+    // own Claude Code.
+    claudeMcp: underTests
+        ? null
+        : ClaudeMcpRegistration(
+            claude: claude.find,
+            serverPath: mcpServerPath(),
+            environment: consoleVariables,
+            home: home,
+          ),
+    claudeThemes: underTests
+        ? null
+        : ClaudeThemeShelf(
+            claudeConfigDir(consoleVariables, home: home),
+            home: home,
+          ),
+  );
+  // Saqlume's theme of Claude Code turns with the window: its setting, told
+  // by the controller, and the system's brightness, heard by the keeper. Not
+  // in the test host: the file is the owner's Claude Code's.
+  final claudeThemes = underTests
+      ? null
+      : ClaudeThemeKeeper(
+          configDir: claudeConfigDir(consoleVariables, home: home),
+          brightness: () => _shownBrightness(controller, remembered),
+          note: note,
+        );
+  if (claudeThemes != null) {
+    controller.addListener(claudeThemes.follow);
+    claudeThemes.observe();
+  }
+  // Claude Code's global file, asked anew each time: it may move between
+  // the older `.config.json` and `.claude.json`.
+  String claudeConfig() => claudeGlobalConfigPath(
+    consoleVariables,
+    home: home,
+    fileSize: (path) {
+      final file = File(path);
+      return file.existsSync() ? file.lengthSync() : null;
+    },
+  );
+  // Before the first frame, as the layout: the window tells the host the
+  // recent folders it remembers the moment it is opened.
+  final launches = LaunchController(
+    store: const NativeLaunchStore(native),
+    home: home,
+    listHome: () => directoryNames(home),
+    agents: () => foundAgents(claude: claude.find, codex: codex.find),
+    missing: () => missingAgents(claude: claude.find, codex: codex.find),
+    claudeTrust: (folder) =>
+        readClaudeTrust(folder, claudeConfig(), home: home),
+    trustClaude: (folder) => writeClaudeTrust(folder, claudeConfig()),
+  );
+  await launches.load();
+  // Not in the test host: it is this same app on the owner's machine, beside
+  // his own, and an agent's call answered there would be answered by a window
+  // nobody looks at.
+  if (runs != null && captures != null) {
+    AgentDesk(
+      client: client,
+      capture: ScreenCapture(
+        recordingAllowed: native.screenRecordingAllowed,
+        findWindow: native.findWindow,
+        picture: native.capturePng,
+        directory: Directory(captureDirectoryPath()),
+        now: DateTime.now,
+      ),
+      facts: AppFacts(
+        pid: pid,
+        startedAt: startedAt,
+        buildAt: builtAt,
+        version: version,
+      ),
+      runs: runs,
+      captures: captures,
+      capturePolicy: () => controller.settings.agentCapturePolicy,
+      note: note,
+      privacyPrompts: privacyPrompts,
+    ).start();
+  }
+  // The bundle's script of the versions of Claude Code and Codex, beside
+  // the executable: «Tools» runs it in a terminal, the Health tab asks it
+  // what lies unused.
+  final versionsScript = File(
+    '${File(Platform.resolvedExecutable).parent.parent.path}'
+    '/Resources/agent-versions.sh',
+  );
+  final agentVersions = versionsScript.existsSync()
+      ? (AgentVersions(script: versionsScript.path)..start())
+      : null;
+  runApp(
+    SaqlumeApp(
+      agentVersions: agentVersions,
+      initialTheme: remembered,
+      window: window,
+      builtAt: builtAt,
+      showBuildMoments: !kReleaseMode,
+      signsFollowView: true,
+      // Still until Flutter repaints a part of a window on macOS: see
+      // [SaqlumeApp.signsMayMove].
+      signsMayMove: false,
+      controller: controller,
+      consoles: ConsoleConductor(
+        runtime: ConsoleRuntime(
+          spawn: spawnFlutterPty,
+          claude: claude.find,
+          claudeShell: claude.shell,
+          terminalOf: native.terminalOf,
+          viewerWord: native.viewerWord,
+          folderOf: (job) => jobFolder(job, home: home),
+          note: note,
+          home: home,
+          environment: consoleVariables,
+          brightness: () => _shownBrightness(controller, remembered),
+          remove: (job) => removeClaudeJob(
+            job,
+            claude: claude.find,
+            environment: consoleVariables,
+            home: home,
+          ),
+          unload: (job) => unloadClaudeJob(
+            job,
+            claude: claude.find,
+            environment: consoleVariables,
+            home: home,
+          ),
+          shells: shells,
+          claudeTheme: claudeThemes == null
+              ? null
+              : (brightness) async => claudeThemes.install(brightness),
+          removeThread: (thread) => removeCodexThread(
+            thread,
+            codex: codex.find,
+            environment: consoleVariables,
+            home: home,
+          ),
+        ),
+      ),
+      links: ConsoleLinks(
+        opener: const SystemLinkOpener(),
+        home: home,
+        hostNames: thisMacNames(),
+        note: note,
+        browse: native.openInBrowser,
+      ),
+      bottoms: bottoms,
+      // For the app's life: Cmd-Q writes what it holds.
+      todo: TodoBook(ignore: TodoIgnore()),
+      launches: launches,
+      chooseFolder: native.chooseFolder,
+      world: world,
+    ),
+  );
+}
+
+/// The brightness of the theme on screen, which a console with no view
+/// answers Claude Code's questions about colour by: the one the window was
+/// told to open in until the helper says, then the owner's setting, and the
+/// system's for «system». What `LocalizedApp` paints, read the same way.
+Brightness _shownBrightness(AppController controller, AppTheme? remembered) {
+  final theme = remembered != null && controller.snapshot == null
+      ? remembered
+      : controller.settings.theme;
+  return switch (theme) {
+    AppTheme.light => Brightness.light,
+    AppTheme.dark => Brightness.dark,
+    AppTheme.system =>
+      WidgetsBinding.instance.platformDispatcher.platformBrightness,
+  };
+}

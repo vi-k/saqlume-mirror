@@ -1,0 +1,144 @@
+import 'package:saqlume/launch/new_session_rules.dart';
+import 'package:saqlume/tracker/tracker_sessions.dart';
+
+/// A console of the window as the tracker sees one: what it was given.
+final class FakeSessionInput implements TrackerSessionInput {
+  FakeSessionInput({
+    this.askingOwner = false,
+    this.ready = true,
+    this.puts = true,
+    this.canEnd = true,
+    this.atWork = false,
+    this.readyToEndAt,
+  });
+
+  @override
+  bool canEnd;
+
+  @override
+  bool atWork;
+
+  /// How many times [end] was called.
+  var ended = 0;
+
+  @override
+  void end() => ended++;
+
+  @override
+  DateTime? readyToEndAt;
+
+  @override
+  DateTime? heardAt;
+
+  /// How many times [remove] was called.
+  var removed = 0;
+
+  @override
+  void remove() => removed++;
+
+  @override
+  bool askingOwner;
+
+  /// Whether the owner's words stand in its prompt.
+  @override
+  var drafting = false;
+
+  @override
+  bool ready;
+
+  /// Whether [put] takes words: codex's composer shown and empty.
+  bool puts;
+
+  final sent = <String>[];
+  final putIn = <String>[];
+  var opened = 0;
+
+  @override
+  void open() => opened++;
+
+  /// What each text [send] took is to call when given up on later.
+  final drops = <void Function()?>[];
+
+  /// Whether [send] takes a text: one that takes none keeps the book
+  /// trying, its words on their way, till its patience is over.
+  bool takes = true;
+
+  /// How many times [send] was called.
+  var tries = 0;
+
+  /// What each text [send] took is to call once it went with Enter.
+  final sends = <void Function()?>[];
+
+  @override
+  bool send(
+    String text, {
+    void Function()? onDropped,
+    void Function()? onSent,
+  }) {
+    tries++;
+    if (!takes) return false;
+    sent.add(text);
+    drops.add(onDropped);
+    sends.add(onSent);
+    return true;
+  }
+
+  /// Whether a text [send] took has not gone yet, as a console whose
+  /// viewer has not raised its prompt or taken the Enter; set by the case.
+  @override
+  bool typing = false;
+
+  /// Every text [send] took goes with Enter, as a console's does.
+  void sendAll() {
+    typing = false;
+    for (final sent in sends) {
+      sent?.call();
+    }
+    sends.clear();
+    drops.clear();
+  }
+
+  /// Gives up on every text [send] took, as a console whose viewer never
+  /// raised its prompt does.
+  void dropAll() {
+    typing = false;
+    for (final drop in drops) {
+      drop?.call();
+    }
+    drops.clear();
+    sends.clear();
+  }
+
+  @override
+  bool put(String text) {
+    if (!puts) return false;
+    putIn.add(text);
+    return true;
+  }
+}
+
+/// The window's sessions for a case: [inputs] by holder, the holders in
+/// [live] and those of [inputs] live, each named by its id. What the window
+/// was told was not typed goes to [missed]. A holder is named by its id
+/// unless [names] says otherwise; its row on the panel is the one [rows]
+/// gives it, and a press on a row goes to [opened]. A console is waited for
+/// a few milliseconds.
+TrackerSessions fakeSessions({
+  Map<String, FakeSessionInput> inputs = const {},
+  Set<String> live = const {},
+  List<NewSessionStart>? started,
+  List<String>? missed,
+  Map<String, String> names = const {},
+  Map<String, String> rows = const {},
+  List<String>? opened,
+}) => TrackerSessions(
+  console: (holder) => inputs[holder],
+  live: (holder) => live.contains(holder) || inputs.containsKey(holder),
+  name: (holder) => names[holder] ?? holder.split(' ').last,
+  rowId: (holder) => rows[holder],
+  open: (rowId) => opened?.add(rowId),
+  start: (start) => started?.add(start),
+  missed: (line) => missed?.add(line),
+  typingPatience: const Duration(milliseconds: 20),
+  typingPause: const Duration(milliseconds: 2),
+);

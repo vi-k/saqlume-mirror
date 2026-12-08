@@ -1,0 +1,6 @@
+# Dropping an offer forgets it was made. Task 167.
+in: Decide
+property: OfferNeverLost
+without: DecisionStands
+-     /\ offers' = [offers EXCEPT ![t][o] = d]
++     /\ offers' = [offers EXCEPT ![t][o] = IF d = "drop" THEN "none" ELSE d]

@@ -1,0 +1,5024 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show listEquals, mapEquals, setEquals;
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+
+import '../agents/desk/capture_book.dart';
+import '../agents/desk/privacy_prompt.dart';
+import '../agents/desk/run_book.dart';
+import '../console/claude_theme.dart';
+import '../console/console_launch.dart';
+import '../console/terminal_row.dart';
+import '../core/ipc/helper_client.dart';
+import '../core/ipc/protocol_codec.dart';
+import '../core/made_up_history.dart';
+import '../core/mcp/claude_mcp_registration.dart';
+import '../core/model/adb_facts.dart';
+import '../core/model/agent_session.dart';
+import '../core/model/binding_challenge.dart';
+import '../core/model/conversation.dart';
+import '../core/model/device_lease.dart';
+import '../core/model/device_row_kind.dart';
+import '../core/model/diagnostics.dart';
+import '../core/model/history_page.dart';
+import '../core/model/hook_state.dart';
+import '../core/model/host_sample.dart';
+import '../core/model/host_series.dart';
+import '../core/model/incident.dart';
+import '../core/model/ios_facts.dart';
+import '../core/model/lid_display_state.dart';
+import '../core/model/own_rules.dart';
+import '../core/model/pending_picker.dart';
+import '../core/model/release_status.dart';
+import '../core/model/rule_catalogue.dart';
+import '../core/model/settings.dart';
+import '../core/model/snapshot.dart';
+import '../core/model/stop.dart';
+import '../core/model/telegram_channel_state.dart';
+import '../core/model/uninstall_plan.dart';
+import '../core/native/native_control.dart';
+import '../l10n/app_localizations.dart';
+import '../launch/launching_row.dart';
+import '../tracker/tracker_model.dart';
+import 'conversation_reader.dart';
+import 'dashboard_section.dart';
+import 'fallback_agents.dart';
+import 'formatting.dart';
+
+/// Everything the windows read, and the only thing that talks to the helper.
+///
+/// It owns no monitoring and computes no state of its own: the snapshot is
+/// whatever the helper last published, and every command is a helper request. A
+/// failed command leaves the last snapshot alone — a dashboard that blanks out
+/// because a button failed is less honest than one showing data it admits is
+/// old.
+/// Calls [tick] every [period] until the returned handle is called.
+///
+/// A function rather than a `Timer` so a case can hold the beat in its hand:
+/// the thing being tested is what a beat does, not that `Timer` keeps time.
+typedef Ticker = void Function() Function(
+  Duration period,
+  void Function() tick,
+);
+
+/// What the session holding a phone was told when the owner took the phone
+/// or asked for it back: the [notice] for the panel to type, and whose box
+/// the helper left it in ([to]), for the panel to take it out of first with
+/// `takeLeaseNotice`. No [to] from a helper that does not say.
+typedef LeaseTold = ({String notice, ({String vendor, String sessionId})? to});
+
+/// The beat the application keeps time by, for what it hands in by name.
+const Ticker realTicker = _realTicker;
+
+void Function() _realTicker(Duration period, void Function() tick) {
+  final timer = Timer.periodic(period, (_) => tick());
+  return timer.cancel;
+}
+
+final class AppController extends ChangeNotifier {
+  factory AppController({
+    required HelperClient client,
+    NativeControl nativeControl = const NativeControl(),
+    DateTime Function() clock = DateTime.now,
+    Duration helperStartDeadline = const Duration(seconds: 15),
+    Duration staleGrace = defaultStaleGrace,
+    Duration chartSpan = const Duration(hours: 24),
+    bool speaksToHost = true,
+    Ticker ticker = _realTicker,
+    Ticker? silenceBeat,
+    String? appVersion,
+    DashboardSection section = DashboardSection.overview,
+    bool worldShown = true,
+    String? centreJob,
+    String? centreItem,
+    FallbackAgents? fallback,
+    RunBook? runs,
+    CaptureBook? captures,
+    PrivacyPromptBook? privacyPrompts,
+    ClaudeMcpRegistration? claudeMcp,
+    ClaudeThemeShelf? claudeThemes,
+  }) => AppController._(
+    client,
+    nativeControl,
+    clock,
+    helperStartDeadline,
+    staleGrace,
+    chartSpan,
+    speaksToHost,
+    ticker,
+    silenceBeat,
+    appVersion,
+    worldShown || section != DashboardSection.world
+        ? section
+        : DashboardSection.overview,
+    worldShown,
+    isJobName(centreJob) ? centreJob : null,
+    !isJobName(centreJob) &&
+            centreItem != null &&
+            trackerTabOf(centreItem) != null
+        ? centreItem
+        : null,
+    fallback,
+    runs,
+    captures,
+    privacyPrompts,
+    claudeMcp,
+    claudeThemes,
+  );
+
+  AppController._(
+    this._client,
+    this._native,
+    this._clock,
+    this._helperStartDeadline,
+    this._staleGrace,
+    this.chartSpan,
+    this.speaksToHost,
+    this._ticker,
+    this._silenceBeatTicker,
+    this.appVersion,
+    this._section,
+    this.worldShown,
+    this._centreJob,
+    this._centreItem,
+    this._fallback,
+    this.runs,
+    this.captures,
+    this.privacyPrompts,
+    this._claudeMcp,
+    this.claudeThemes,
+  ) {
+    _fallback?.addListener(_notify);
+  }
+
+  /// Whether this build shows the World: its page, its tab and their items
+  /// in «View». Not in a release: «Мир не должен быть виден в релизе» (the
+  /// owner, 2026-11-16). A build without it opens no World page whoever asks,
+  /// the menu, a remembered centre or a press, and its menu has no item for it.
+  final bool worldShown;
+
+  /// Which release this application is, when it could read its own bundle.
+  ///
+  /// Compared with what the helper says in the handshake, and nothing else: a
+  /// helper of another release is one a reinstall left registered against a
+  /// bundle that is gone.
+  final String? appVersion;
+
+  /// The commands agents asked the window to run, and nothing where the
+  /// window runs none (the app's own tests). Told on every snapshot which
+  /// sessions are still there and what the owner's setting is: see
+  /// [RunBook.sessionsLeft] and [RunBook.followPolicy].
+  final RunBook? runs;
+
+  /// The pictures agents asked for under «ask», waiting for the owner on the
+  /// same plaque as the runs, and nothing where the window takes none. Told
+  /// on every snapshot as [runs] is: see [CaptureBook.sessionsLeft] and
+  /// [CaptureBook.followPolicy].
+  final CaptureBook? captures;
+
+  /// The prompts macOS shows in Saqlume's name about a command, on the same
+  /// plaque, ahead of what agents ask; nothing where the window hears of
+  /// none. See [PrivacyPromptBook].
+  final PrivacyPromptBook? privacyPrompts;
+
+  /// Saqlume's MCP server in Claude Code's own list, which only Claude Code
+  /// writes; nothing where the window runs no `claude` (the app's tests).
+  final ClaudeMcpRegistration? _claudeMcp;
+
+  /// Saqlume's theme of Claude Code, which removing saqlume takes away;
+  /// none where the window writes none (the app's own tests).
+  final ClaudeThemeShelf? claudeThemes;
+
+  final HelperClient _client;
+
+  /// The conversations read, asked of the helper for what is new.
+  late final _conversations = ConversationReader(
+    (payload) => _client.request<Map<String, Object?>>(
+      type: 'describe_conversation',
+      payload: payload,
+    ),
+  );
+  final NativeControl _native;
+  final DateTime Function() _clock;
+  final Ticker _ticker;
+
+  /// Beats while the data on screen is going stale, and only then.
+  ///
+  /// Nothing else in the window keeps time: every rebuild answers a snapshot,
+  /// and a helper that went away publishes none. The age under the numbers
+  /// froze at whatever it read when the socket broke, so a dashboard left open
+  /// overnight greeted the morning with «just now» over the small hours.
+  void Function()? _stopTicking;
+  Duration? _tickingEvery;
+
+  /// How long a registration is given to produce a helper that answers.
+  ///
+  /// Named here rather than written into the wait, the way the client's
+  /// reconnection pause is: a case that drives the registration cycle would
+  /// otherwise spend half a minute waiting for a helper it never intends to
+  /// start.
+  final Duration _helperStartDeadline;
+
+  /// How long the helper may be away before the data on screen is called
+  /// stale. See [isStale].
+  static const defaultStaleGrace = Duration(seconds: 5);
+
+  final Duration _staleGrace;
+
+  /// When the connection last went down, while it stays down; nothing while
+  /// the helper answers or before it ever has.
+  DateTime? _lostAt;
+
+  /// How long the helper may go without a snapshot before the panel says it
+  /// is slow. The same minute the helper's own `helper_stalled` waits for, so
+  /// the strip that says it now and the incident that says it afterwards
+  /// agree on what a stall is.
+  static const helperSlowAfter = Duration(minutes: 1);
+
+  /// How often the silence is counted. A beat that comes much later than
+  /// this was a sleep, or the window itself standing still, and counts as at
+  /// most [_silenceBeatCap].
+  static const _silenceBeat = Duration(seconds: 5);
+  static const _silenceBeatCap = Duration(seconds: 15);
+
+  /// What counts the silence, and nothing where nobody asked for it.
+  ///
+  /// Handed in rather than defaulted: it beats for as long as the helper is
+  /// watching, healthy or not, and a widget case with a live periodic timer
+  /// fails the binding's «no pending timers» check before its teardown can
+  /// dispose the controller. The application hands in [realTicker]; a case
+  /// about the strip hands in its own.
+  final Ticker? _silenceBeatTicker;
+
+  /// When the last snapshot arrived, by the window's clock.
+  DateTime? _heardAt;
+
+  /// How long the helper has said nothing, counted only while the Mac was
+  /// awake: a lid shut for an hour is not an hour of silence, and the first
+  /// look after it would otherwise say so until the next snapshot.
+  Duration _silence = Duration.zero;
+  DateTime? _silenceBeatAt;
+  void Function()? _stopCountingSilence;
+
+  /// Whether the snapshot in hand came over the connection that stands now.
+  /// Subscribing brings none: the helper's next cycle does, and until then
+  /// the rows stay as the lost connection left them. Taken down when the
+  /// connection goes rather than when it comes back, because the first
+  /// snapshot of a new one may be read before the word that it is up.
+  bool _heardOverThisConnection = false;
+
+  DashboardSection _section;
+
+  /// Which section the dashboard window is showing.
+  ///
+  /// The window hands in the page it showed when it was last closed.
+  ///
+  /// Held here rather than in the page's state because it is no longer only the
+  /// page that moves it: the compact panel asks for a section through the host,
+  /// and the host has a controller to hand but no widget. Readable outward and
+  /// movable only through [openSection], which knows what moving it entails.
+  DashboardSection get section => _section;
+
+  /// The tracker item whose page the centre shows over [section], by its
+  /// tab's path (`trackerTabPath`); null while it shows anything else. A
+  /// console, a terminal, a launch or a page asked for takes its place
+  /// (task 125, see `docs/records/2026-12-05-tracker-tab-rework-design.md`).
+  String? get centreItem => _centreItem;
+  String? _centreItem;
+
+  /// The centre shows the page of the tracker item whose tab is [path], over
+  /// the section it showed. A path of another shape is nothing.
+  void showItem(String path) {
+    if (trackerTabOf(path) == null) return;
+    if (path == _centreItem &&
+        _centreJob == null &&
+        !_centreLaunches &&
+        _centreTerminal == null) {
+      return;
+    }
+    _centreItem = path;
+    _centreJob = null;
+    _centreConsole = null;
+    _centreLaunches = false;
+    _centreTerminal = null;
+    _notify();
+  }
+
+  /// The background job whose console the centre shows over [section]; null
+  /// when the centre shows the page.
+  ///
+  /// Held here with the section for the same reason: a row on a side, a
+  /// banner and the window's memory all move it, and the centre follows.
+  String? get centreJob => _centreJob;
+  String? _centreJob;
+
+  /// What the console in the centre shows now: the job, or null once `←`
+  /// took it to Claude Code's list, and the terminal its viewer runs on.
+  /// Before the window has said, the job it was opened on; with a page in
+  /// the centre, nothing.
+  ///
+  /// The side reads it for the row to stand on the ground of the one in
+  /// front of the owner, and the title for the name.
+  ({String? job, String? tty}) get centreConsole => _centreJob == null
+      ? (job: null, tty: null)
+      : _centreConsole ?? (job: _centreJob, tty: null);
+  ({String? job, String? tty})? _centreConsole;
+
+  /// Claude Code's own list of its background jobs, for the block of agents
+  /// while no helper has said anything at all. Null where nothing asks it:
+  /// in a case, and under the app's native tests.
+  final FallbackAgents? _fallback;
+
+  /// The rows the block of agents shows while there is no snapshot: Claude
+  /// Code's background jobs, each with a folder and a word. Empty once there
+  /// is one, which says all these say and more.
+  List<AgentSession> get fallbackRows => _snapshot != null
+      ? const []
+      : [for (final agent in _fallback?.agents ?? const []) agent.asRow];
+
+  /// The centre shows the console of [job], over the page it showed. A name
+  /// of another shape is nothing: it came from a banner or a file, and no
+  /// console is opened on it.
+  void showConsole(String job) {
+    if (!isJobName(job) || job == _centreJob) return;
+    _centreJob = job;
+    _centreItem = null;
+    _centreConsole = null;
+    _centreLaunches = false;
+    _centreTerminal = null;
+    _notify();
+  }
+
+  /// The window's terminal with no agent the centre shows, by its id; null
+  /// while it shows a console or the page. See
+  /// `docs/records/2026-10-22-terminals-without-an-agent-design.md`.
+  String? get centreTerminal => _centreTerminal;
+  String? _centreTerminal;
+
+  /// The conversation the centre showed when a terminal took it: the
+  /// terminal's end goes back to it. Null over a page or a launch.
+  String? _terminalOver;
+
+  /// The window's terminals with no agent, as their rows show them, in the
+  /// order they were opened; none until the window says.
+  List<TerminalRow> get terminalRows => _terminalRows;
+  List<TerminalRow> _terminalRows = const [];
+
+  /// Said by the window whenever its terminals change: opened, closed, gone
+  /// to another folder, or running something else. Nothing when it is what
+  /// the window said last.
+  void reportTerminalRows(List<TerminalRow> rows) {
+    if (listEquals(rows, _terminalRows)) return;
+    _terminalRows = List.unmodifiable(rows);
+    _notify();
+  }
+
+  /// The centre shows the terminal [id], over the section it showed.
+  void showTerminal(String id) {
+    if (id == _centreTerminal) return;
+    if (_centreTerminal == null) {
+      _terminalOver = _centreJob == null ? null : centreConsole.job;
+    }
+    _centreTerminal = id;
+    _centreJob = null;
+    _centreItem = null;
+    _centreConsole = null;
+    _centreLaunches = false;
+    _notify();
+  }
+
+  /// The terminal [id] was closed: if the centre showed it, it shows what
+  /// it showed before, the console of a conversation or the section. Returns
+  /// that conversation's job, for its console to be shown again.
+  String? terminalClosed(String id) {
+    if (id != _centreTerminal) return null;
+    _centreTerminal = null;
+    _centreJob = _terminalOver;
+    _terminalOver = null;
+    _notify();
+    return _centreJob;
+  }
+
+  /// A launch holds the centre, over the section it was made over, until it
+  /// has a job.
+  ///
+  /// A launch has no job to hold by: nothing but the centre leads to it,
+  /// and the window's memory keeps the page under it, not the launch.
+  bool get centreLaunches => _centreLaunches;
+  var _centreLaunches = false;
+
+  /// The centre holds a console: a job's or a launch.
+  bool get centreHoldsConsole => _centreJob != null || _centreLaunches;
+
+  /// The conversation the centre showed when a launch took it: «Close» on a
+  /// launch that failed goes back to it. Null over a page.
+  String? _launchedOver;
+
+  /// The centre shows the console just launched, over the section it showed.
+  /// A launch over a launch keeps what the first one covered.
+  void showLaunching() {
+    if (!_centreLaunches) _launchedOver = centreConsole.job ?? _centreJob;
+    _centreJob = null;
+    _centreItem = null;
+    _centreConsole = null;
+    _centreLaunches = true;
+    _centreTerminal = null;
+    _notify();
+  }
+
+  /// «Close» on a launch that failed: the centre shows what it showed before
+  /// the launch, the console of a conversation or the section.
+  void closeLaunch() {
+    if (!_centreLaunches) return;
+    _centreJob = _launchedOver;
+    _centreLaunches = false;
+    _notify();
+  }
+
+  /// The window's launches the helper has not shown yet, as the window last
+  /// told them. See `docs/records/2026-10-18-launching-row-design.md`.
+  List<LaunchingSession> get launches => _launches;
+  List<LaunchingSession> _launches = const [];
+  String _launchHome = '';
+
+  /// Said by the window whenever its consoles change: the launches among
+  /// them, and the home their folders are written from. Nothing when it is
+  /// what the window said last.
+  void reportLaunches(List<LaunchingSession> launches, {required String home}) {
+    if (home == _launchHome && listEquals(launches, _launches)) return;
+    _launches = List.unmodifiable(launches);
+    _launchHome = home;
+    _notify();
+  }
+
+  /// The rows the block of agents stands: the helper's, then a row for each
+  /// launch the helper shows no row of yet. A job «Удалить» is deleting, or
+  /// deleted, has no row.
+  ///
+  /// The row of a codex conversation a window of codex shows stands no more
+  /// once the window's does: the window's row says it carries the
+  /// conversation, or stands on the terminal the window opened to resume it.
+  /// The helper keeps the conversation's row a cycle or two longer. The
+  /// owner's word of 2026-10-23, «можем сделать так, чтобы всегда был только
+  /// один ряд?».
+  ///
+  /// A codex window's row whose launch the window could not name goes by
+  /// the name it asked for, as a job whose name Claude Code lost does
+  /// ([AgentSession.forgottenName]), until codex calls it by that name.
+  List<AgentSession> get agentRows {
+    final rows = _snapshot?.agentRows ?? const <AgentSession>[];
+    final shown = _threadsInWindows(rows);
+    final unloaded = {
+      for (final row in rows)
+        if (row.unloaded != null) ...[?row.jobId, ?row.threadId],
+    };
+    final unnamed = {
+      for (final MapEntry(key: id, value: name) in _unnamedLaunches.entries)
+        ?_terminalTtys[id]: name,
+    };
+    return withLaunching(
+      [
+        for (final row in rows)
+          if (!_removedJobs.contains(row.jobId) &&
+              !(row.vendor == AgentVendor.codex &&
+                  _removedThreads.contains(row.threadId)) &&
+              !(row.isThreadRow && shown.contains(row.threadId)))
+            if (_asStopped(row, unloaded) case final kept?)
+              _asMarked(
+                _asSeen(
+                  _underMovedLogin(switch (unnamed[kept.tty]) {
+                    final name?
+                        when kept.vendor == AgentVendor.codex &&
+                            !kept.isThreadRow &&
+                            kept.forgottenName == null &&
+                            kept.name != name =>
+                      kept.withForgottenName(name),
+                    _ => kept,
+                  }),
+                ),
+              ),
+      ],
+      _launches,
+      home: _launchHome,
+    );
+  }
+
+  /// The codex conversations a window of codex among [rows] shows: by its
+  /// own word, or by the terminal resuming one it stands on.
+  Set<String> _threadsInWindows(List<AgentSession> rows) {
+    final windows = [
+      for (final row in rows)
+        if (row.vendor == AgentVendor.codex && row.pid != null) row,
+    ];
+    if (windows.isEmpty) return const {};
+    final ttys = {for (final row in windows) ?row.tty};
+    return {
+      for (final row in windows) ?row.threadId,
+      for (final MapEntry(key: id, value: thread) in _resumedThreads.entries)
+        if (ttys.contains(_terminalTtys[id])) thread,
+    };
+  }
+
+  /// The jobs [agentRows] leaves out: the owner's word of 2026-10-20, «после
+  /// удаления ряд ещё висит какое-то время. хорошо бы его удалять сразу,
+  /// а не ждать ответа helper». Each stays until a snapshot comes without
+  /// its rows: the helper's own word that it is gone.
+  final _removedJobs = <String>{};
+
+  /// «Удалить» was confirmed on [job]: its rows go now, not when the helper
+  /// next looks.
+  void hideRemovedJob(String job) {
+    if (_removedJobs.add(job)) _notify();
+  }
+
+  /// Claude Code did not delete [job] after all: its rows are back.
+  void showUnremovedJob(String job) {
+    if (_removedJobs.remove(job)) _notify();
+  }
+
+  /// The codex threads [agentRows] leaves out, as [_removedJobs] leaves out
+  /// jobs: «Удалить» on a thread's row or on its window's, until a snapshot
+  /// comes with no row of it. A window's process outlives its close by
+  /// seconds and the helper sees it go a cycle later: the owner's word of
+  /// 2026-10-28, «после удаления сессии codex, она ещё долго висит в панели».
+  final _removedThreads = <String>{};
+
+  /// «Удалить» was confirmed on [thread]: its row goes now.
+  void hideRemovedThread(String thread) {
+    if (_removedThreads.add(thread)) _notify();
+  }
+
+  /// Codex did not delete [thread] after all: its row is back.
+  void showUnremovedThread(String thread) {
+    if (_removedThreads.remove(thread)) _notify();
+  }
+
+  /// The login each job's rows name while it is moved there, by the word a
+  /// row says it in, null for the shared one: the owner's word of 2026-10-30,
+  /// «я хочу сразу видеть результат». Each stays until a snapshot names the
+  /// same login on every row of the job, or comes with no row of it.
+  final _movedJobs = <String, String?>{};
+
+  /// A login was picked for [job]: its rows name [slot] now, not when the
+  /// helper next looks.
+  void showMovedJob(String job, String? slot) {
+    if (_movedJobs.containsKey(job) && _movedJobs[job] == slot) return;
+    _movedJobs[job] = slot;
+    _notify();
+  }
+
+  /// [job] was left under its login after all: its rows name it again.
+  void forgetMovedJob(String job) {
+    if (!_movedJobs.containsKey(job)) return;
+    _movedJobs.remove(job);
+    _notify();
+  }
+
+  AgentSession _underMovedLogin(AgentSession row) => switch (row.jobId) {
+    final job?
+        when _movedJobs.containsKey(job) &&
+            _movedJobs[job] != row.accountSlot =>
+      row.withAccountSlot(_movedJobs[job]),
+    _ => row,
+  };
+
+  /// The sections rows stand in: the settings', and the sections launches
+  /// are going into.
+  Map<String, String> get placements => launchingPlacements(
+    settings.sessionSections,
+    _snapshot?.agentRows ?? const [],
+    _launches,
+  );
+
+  /// The row of the launch the centre holds while it has no job: the row in
+  /// front of the owner, until the job takes its place. A codex launch is
+  /// in front while the centre shows its terminal, lit by its id before the
+  /// terminal's tty is told: the owner's word of 2026-10-26, «выделяется
+  /// не сразу».
+  String? get centreLaunchRow => _centreLaunches
+      ? shownLaunchRow(_launches)
+      : shownLaunchRow([
+          for (final launch in _launches)
+            if (launch.vendor == AgentVendor.codex) launch,
+        ]);
+
+  /// Said by the window whenever the console in the centre changes what it
+  /// shows. Nothing while a page is in the centre.
+  void reportCentreConsole({String? job, String? tty}) {
+    if (_centreJob == null) return;
+    final told = (job: job, tty: tty);
+    if (told == centreConsole) return;
+    _centreConsole = told;
+    _notify();
+  }
+
+  /// The terminals the app's own consoles run on, as the window last said;
+  /// null before it has. The block of agents hatches a tab of conversations
+  /// in any other terminal: another program's window.
+  Set<String>? get consoleTerminals => _consoleTerminals;
+  Set<String>? _consoleTerminals;
+
+  /// Said by the window whenever its consoles change.
+  void reportConsoleTerminals(Iterable<String> ttys) {
+    final told = ttys.toSet();
+    if (_consoleTerminals case final known? when setEquals(known, told)) {
+      return;
+    }
+    _consoleTerminals = told;
+    _notify();
+  }
+
+  /// The terminals the window's own terminals run on — the section
+  /// «Terminals», not the consoles — as the window last said; null before it
+  /// has. An agent in one of them is the owner's to make Saqlume's
+  /// (`whyNotOwn`).
+  Set<String>? get windowTerminals => _windowTerminals;
+  Set<String>? _windowTerminals;
+
+  /// The terminal the centre's terminal runs on, when the centre shows one
+  /// that has started its shell: the row of a codex running there stands on
+  /// the ground of the owner's place, as a console's does. See
+  /// `docs/records/2026-10-22-agent-window-leaves-design.md`.
+  String? get centreTerminalTty => _terminalTtys[_centreTerminal];
+  Map<String, String> _terminalTtys = const {};
+
+  /// Said by the window whenever its terminals change: the terminal each
+  /// runs on, by its id, and the codex conversation each opened for one
+  /// resumes, while codex is in it.
+  ///
+  /// [unnamed] is the name «New Session» asked for each codex it started and
+  /// could not type, by the terminal's id: see [agentRows].
+  void reportWindowTerminals(
+    Map<String, String> ttys, {
+    Map<String, String> resumed = const {},
+    Map<String, String> unnamed = const {},
+  }) {
+    final told = ttys.values.toSet();
+    if (_windowTerminals case final known?
+        when setEquals(known, told) &&
+            mapEquals(_terminalTtys, ttys) &&
+            mapEquals(_resumedThreads, resumed) &&
+            mapEquals(_unnamedLaunches, unnamed)) {
+      return;
+    }
+    _windowTerminals = told;
+    _terminalTtys = Map.unmodifiable(ttys);
+    _resumedThreads = Map.unmodifiable(resumed);
+    _unnamedLaunches = Map.unmodifiable(unnamed);
+    _notify();
+  }
+
+  /// The names codex launches did not get, by the terminal's id: see
+  /// [reportWindowTerminals].
+  Map<String, String> _unnamedLaunches = const {};
+
+  /// The codex conversation each of the window's terminals resumes, by the
+  /// terminal's id: see [reportWindowTerminals].
+  Map<String, String> _resumedThreads = const {};
+
+  /// The row of the codex conversation the centre's terminal resumes, while
+  /// no window of codex stands on that terminal: the conversation's own row
+  /// is the one in front of the owner until its window's takes its place.
+  /// The owner's word of 2026-10-23, «чтобы он сразу становился
+  /// выделенным».
+  String? get centreThreadRow {
+    final thread = _resumedThreads[_centreTerminal];
+    if (thread == null) return null;
+    final rows = agentRows;
+    final tty = centreTerminalTty;
+    if (tty != null &&
+        rows.any((row) => row.vendor == AgentVendor.codex && row.tty == tty)) {
+      return null;
+    }
+    return rows
+        .where((row) => row.isThreadRow && row.threadId == thread)
+        .firstOrNull
+        ?.id;
+  }
+
+  /// Where in the section to put the owner, when the panel said. Read by the
+  /// page that holds that place and cleared the moment it has shown it: an
+  /// address is an instruction to scroll once, not a state to be in.
+  DashboardAnchor? get anchor => _anchor;
+  DashboardAnchor? _anchor;
+
+  /// Said by the page that has just scrolled there. Quietly: the scrolling has
+  /// happened, and a rebuild would only redo the work.
+  void anchorShown() => _anchor = null;
+
+  /// The incident the panel's row was pressed for, while the Alerts page has
+  /// not yet brought it into sight: «при нажатии на происшествие переходи на
+  /// соответствующее происшествие» (the owner, 2026-11-12). Given up as
+  /// [anchor] is, by [incidentShown].
+  String? get incidentAsked => _incidentAsked;
+  String? _incidentAsked;
+
+  /// Said by the Alerts page once it has scrolled to [incidentAsked].
+  void incidentShown() => _incidentAsked = null;
+
+  /// The folder and the session «New tag…» on the panel was pressed for:
+  /// the card of his sections chooses that folder, and the section he names
+  /// there takes the session. Nothing when the window was opened for anything
+  /// else.
+  ({String folder, String session})? get sectionAsk => _sectionAsk;
+  ({String folder, String session})? _sectionAsk;
+
+  /// How many times «New tag…» has been pressed: the card takes in each
+  /// press once. The ask itself cannot tell two presses apart — the second for
+  /// the same session is equal to the first.
+  int get sectionAsks => _sectionAsks;
+  var _sectionAsks = 0;
+
+  /// How many times a page has been opened for something on it: an anchor,
+  /// an incident, a session to put into a section. The centre shows the page
+  /// for each, not a file over it, which would cover what was asked (task
+  /// 77, review).
+  int get pageAsks => _pageAsks;
+  var _pageAsks = 0;
+
+  /// Said by the card once the section is made, or once he chose another
+  /// folder and the session can no longer go into it.
+  void sectionAskTaken() {
+    if (_sectionAsk == null) return;
+    _sectionAsk = null;
+    _notify();
+  }
+
+  void openSection(
+    DashboardSection value, {
+    DashboardAnchor? anchor,
+    String? folder,
+    String? session,
+    String? incident,
+  }) {
+    if (value == DashboardSection.world && !worldShown) return;
+    _section = value;
+    _incidentAsked = value == DashboardSection.alerts ? incident : null;
+    // A page asked for is the page: the console it was under stays where
+    // the window keeps it, out of sight, and a launch is let go.
+    _centreJob = null;
+    _centreItem = null;
+    _centreConsole = null;
+    _centreLaunches = false;
+    _centreTerminal = null;
+    _anchor = anchor;
+    // Every opening says what it is about, and one that says nothing of a
+    // session is about none: an ask left over from an earlier press would put
+    // a session he has forgotten into a section he makes for another reason.
+    _sectionAsk = folder != null && session != null
+        ? (folder: folder, session: session)
+        : null;
+    if (_sectionAsk != null) _sectionAsks += 1;
+    if (anchor != null || _incidentAsked != null || _sectionAsk != null) {
+      _pageAsks += 1;
+    }
+    // Alerts reads an answer rather than the snapshot stream, and nothing pushes
+    // a new one. Opening it asks again, which costs one small query and is the
+    // difference between what recovered a minute ago and what the app happened
+    // to see when it connected.
+    if (value == DashboardSection.alerts) unawaited(refreshIncidents());
+    _notify();
+  }
+
+  /// Whether this controller talks to the AppKit host at all.
+  ///
+  /// One window owns the menus' words and the registration buttons; the other
+  /// only reads. Two windows saying the same menu's words would fight over it
+  /// and the winner would be whichever spoke last — a bug with no symptom except
+  /// a menu that disagrees with itself.
+  final bool speaksToHost;
+
+  /// How much of the past the chart covers.
+  ///
+  /// A window rather than a constant, because the two windows ask different
+  /// questions of the same route: the dashboard shows a day, and the compact
+  /// panel — which is read at a glance while working — shows the last hour.
+  final Duration chartSpan;
+
+  /// How much of the past the side panels' charts cover: the last hour, what a
+  /// glance is for. The centre's overview keeps [chartSpan], a day.
+  static const glanceSpan = Duration(hours: 1);
+
+  var _glanceSeries = HostSeries.empty;
+
+  StreamSubscription<HelperConnectionState>? _stateSubscription;
+  StreamSubscription<Snapshot>? _snapshotSubscription;
+
+  var _connectionState = HelperConnectionState.reconnecting;
+  Snapshot? _snapshot;
+  var _history = HistoryPage.empty;
+  var _hostSeries = HostSeries.empty;
+  var _incidents = const <Incident>[];
+  var _helperKnowsIncidents = true;
+  var _helperKnowsRules = true;
+  List<RuleDescription> _rules = const [];
+  var _helperKnowsHooks = true;
+  List<HookState> _hooks = const [];
+  var _helperKnowsAdb = true;
+  AdbFacts _adb = AdbFacts.unknown;
+  final Map<String, AdbPress> _adbUnderWay = {};
+  final Map<String, ({String said, DeviceRowKind? row})> _adbProblems = {};
+  var _helperKnowsIos = true;
+  IosFacts _ios = IosFacts.unknown;
+  var _helperKnowsHostSeries = true;
+  final List<HostSample> _liveSamples = [];
+  String? _operationError;
+
+  /// Whether the sentence above belongs to something the owner asked for. It is
+  /// the answer to his click, and the only place that answer is written: a
+  /// refresh he never started may neither erase it nor talk over it.
+  bool _errorHeAskedFor = false;
+
+  /// Whether the sentence above is the helper going silent under a request
+  /// ([HelperDisconnectedException]): its words say the window is connecting
+  /// again, which stops being true once it has. See [_helperIsBack].
+  bool _errorLostHelper = false;
+
+  /// Whether the sentence above says the helper answers again and what the
+  /// owner pressed while it was silent is still to be done. See
+  /// [operationErrorHelperBack].
+  bool _errorHelperBack = false;
+  NativeServiceStatus? _helperRegistration;
+  NativeServiceStatus? _loginItemRegistration;
+
+  /// How many operations are in flight, not whether one is.
+  ///
+  /// A boolean here was wrong in a way nothing noticed while nothing read it:
+  /// operations overlap — stopping and starting the helper breaks the connection
+  /// and restores it, and both crossings set refreshes going — so the first one
+  /// to finish declared the panel idle while the cycle that started it was still
+  /// running.
+  var _busyOperations = 0;
+  var _registeringHelper = false;
+  var _disposed = false;
+
+  HelperConnectionState get connectionState => _connectionState;
+
+  /// When the helper this window is talking to was built, when it says so.
+  ///
+  /// Read from the connection rather than from the file in the bundle: the
+  /// helper is raised by a registration cycle the owner runs by hand, so the file
+  /// answers which helper he *would* get and this answers which one he has.
+  DateTime? get helperBuiltAt => _client.helperBuiltAt;
+  String? get helperVersion => _client.helperVersion;
+  bool get isConnected => _connectionState == HelperConnectionState.connected;
+  Snapshot? get snapshot => _snapshot;
+  HistoryPage get history => _history;
+
+  /// Incidents from the last thirty days, newest first — the ones the snapshot
+  /// no longer carries because they recovered.
+  List<Incident> get pastIncidents => _incidents;
+  String? get operationError => _operationError;
+
+  /// Whether [operationError] is the helper back after it went silent under
+  /// something the owner pressed: good news with a request in it, drawn in the
+  /// colour of success rather than of an error. See [_helperIsBack].
+  bool get operationErrorHelperBack => _errorHelperBack;
+  NativeServiceStatus? get helperRegistration => _helperRegistration;
+  NativeServiceStatus? get loginItemRegistration => _loginItemRegistration;
+  bool get isBusy => _busyOperations > 0;
+
+  /// The last known settings: the ones just sent while the helper has not
+  /// published them back, and its last word otherwise. A switch stands where
+  /// the owner put it from the press on, and goes back only when the helper
+  /// refuses: his word of 2026-10-30, «сразу делать то, что ожидаем. и только
+  /// потом подтверждать (или отвергать)». So do the silences asked of rows
+  /// ([setSessionTracking]), the folds of the panel ([setPanelFold]), the
+  /// sections and their order ([setSessionSection], [setSectionOrder]), the
+  /// length of the list of processes ([setProcessRows]) and the sleep
+  /// ([setSleepChoices]). Before the first snapshot there is nothing to know, so the defaults
+  /// stated in the design stand in for them.
+  Settings get settings {
+    final sent =
+        _sentSettings ??
+        _snapshot?.settings ??
+        const Settings(sleepMode: SleepMode.agentsOnly);
+    final folded = _foldsAsked.isEmpty
+        ? sent
+        : sent.copyWith(
+            compactFolded: [
+              for (final name in sent.compactFolded)
+                if (_foldsAsked[name]?.folded != false) name,
+              for (final MapEntry(
+                    key: name,
+                    value: (:folded, ask: _, answered: _),
+                  )
+                  in _foldsAsked.entries)
+                if (folded && !sent.compactFolded.contains(name)) name,
+            ],
+          );
+    final pinned = _devicePinsAsked.isEmpty
+        ? folded
+        : folded.copyWith(
+            pinnedDevices: [
+              for (final device in folded.pinnedDevices)
+                if (_devicePinsAsked[device]?.pinned != false) device,
+              for (final MapEntry(
+                    key: device,
+                    value: (:pinned, ask: _, answered: _),
+                  )
+                  in _devicePinsAsked.entries)
+                if (pinned && !folded.pinnedDevices.contains(device)) device,
+            ],
+          );
+    final kept = _folderPinsAsked.isEmpty
+        ? pinned
+        : pinned.copyWith(
+            pinnedFolders: [
+              for (final folder in pinned.pinnedFolders)
+                if (_folderPinsAsked[folder]?.pinned != false) folder,
+              for (final MapEntry(
+                    key: folder,
+                    value: (pinned: wanted, ask: _, answered: _),
+                  )
+                  in _folderPinsAsked.entries)
+                if (wanted && !pinned.pinnedFolders.contains(folder)) folder,
+            ],
+          );
+    final placed = _withPlacesAsked(kept);
+    final known = _rowsAsked == null && _modeAsked == null && _lidAsked == null
+        ? placed
+        : placed.copyWith(
+            compactProcessRows: _rowsAsked?.rows,
+            sleepMode: _modeAsked?.mode,
+            lidHoldEnabled: _lidAsked?.held,
+          );
+    if (_trackingAsked.isEmpty) return known;
+    final since = Map.of(known.mutedSince);
+    final mutedNow = [
+      for (final id in known.mutedSessions)
+        if (_trackingAsked[id]?.muted != false) id,
+    ];
+    for (final MapEntry(key: id, value: (:muted, :at))
+        in _trackingAsked.entries) {
+      if (!muted) {
+        since.remove(id);
+      } else if (!mutedNow.contains(id)) {
+        mutedNow.add(id);
+        since[id] = at;
+      }
+    }
+    return known.copyWith(mutedSessions: mutedNow, mutedSince: since);
+  }
+
+  /// [settings] with the sections and the order asked of the helper and not
+  /// shown yet laid on them, as the helper lays them: a session's section
+  /// replaced or taken away, a run of sections stood where the first of them
+  /// stood ([withSectionOrder]).
+  Settings _withPlacesAsked(Settings settings) {
+    if (_sectionsAsked.isEmpty &&
+        _ordersAsked.isEmpty &&
+        _agentSectionsAsked.isEmpty) {
+      return settings;
+    }
+    final made = _agentSectionsAsked.isEmpty
+        ? settings.agentSections
+        : [
+            for (final section in settings.agentSections)
+              // Renamed in place, or gone.
+              if (_agentSectionsAsked[section.id] case final asked?)
+                ?asked.section
+              else
+                section,
+            for (final (:section, ask: _, answered: _)
+                in _agentSectionsAsked.values)
+              if (section != null &&
+                  !settings.agentSections.any((made) => made.id == section.id))
+                section,
+          ];
+    final sections = {
+      for (final MapEntry(key: session, value: section)
+          in settings.sessionSections.entries)
+        // A section deleted lets its sessions go, as the helper does.
+        if (!_agentSectionsAsked.containsKey(section) ||
+            _agentSectionsAsked[section]!.section != null)
+          session: section,
+    };
+    for (final MapEntry(key: id, value: (:section, ask: _, answered: _))
+        in _sectionsAsked.entries) {
+      if (section == null) {
+        sections.remove(id);
+      } else {
+        sections[id] = section;
+      }
+    }
+    var order = settings.sectionOrder;
+    for (final (:names, ask: _, answered: _) in _ordersAsked) {
+      order = withSectionOrder(order, names);
+    }
+    return settings.copyWith(
+      agentSections: made,
+      sessionSections: sections,
+      sectionOrder: order,
+    );
+  }
+
+  /// What the helper says about the Telegram channel. Before the first snapshot
+  /// an unconfigured channel stands in: claiming a token is stored on no
+  /// evidence is the worse of the two wrong answers.
+  TelegramChannelState get telegram =>
+      _snapshot?.telegram ?? const TelegramChannelState();
+
+  /// How old the data on screen is, or nothing when none has arrived.
+  Duration? get snapshotAge {
+    final snapshot = _snapshot;
+    if (snapshot == null) return null;
+    final age = _clock().difference(snapshot.capturedAt);
+    return age.isNegative ? Duration.zero : age;
+  }
+
+  /// Whether the screen is showing data from a helper that is no longer
+  /// answering.
+  ///
+  /// Not at the first moment it stops: on a loaded Mac a request waits its
+  /// turn behind slower ones, the client gives up on it at half a minute and
+  /// connects again a quarter of a second later. Said at once, the notice
+  /// over the console and the faded panel blinked for that moment and shook
+  /// the console's text with them (the owner, 2026-10-27). A helper that
+  /// never answered at all has no such moment and is said at once.
+  bool get isStale {
+    if (isConnected || _snapshot == null) return false;
+    final lostAt = _lostAt;
+    return lostAt == null || _clock().difference(lostAt) >= _staleGrace;
+  }
+
+  /// How long the helper has sent no snapshot, once that is past
+  /// [helperSlowAfter]; nothing while it keeps them coming.
+  ///
+  /// The connection alone does not say it. On 2026-11-04 the helper stood
+  /// still for eleven minutes: its socket still took connections and answered
+  /// the handshake, so the window reconnected each time a question timed out
+  /// and sat there «connected» over rows that had stopped moving. With
+  /// watching switched off the helper publishes nothing between changes, and
+  /// then there is nothing to count.
+  Duration? get helperSilence => _silence >= helperSlowAfter ? _silence : null;
+
+  /// When the last snapshot arrived; nothing before the first.
+  DateTime? get helperLastHeard => _heardAt;
+
+  /// Host samples in order: the hour the helper had stored when the connection
+  /// opened, followed by every sample published since.
+  ///
+  /// The two sources are kept in one list because the chart draws one line. A
+  /// gap between them would be real — the helper was not running — and it shows
+  /// as a gap rather than as an interpolation across it.
+  List<HostSample> get hostTrail {
+    final oldest = _clock().toUtc().subtract(const Duration(hours: 24));
+    final seen = <DateTime>{};
+    final trail = <HostSample>[];
+    for (final sample in [..._history.hostSamples, ..._liveSamples]) {
+      if (sample.capturedAt.isBefore(oldest)) continue;
+      if (!seen.add(sample.capturedAt)) continue;
+      trail.add(sample);
+    }
+    trail.sort((left, right) => left.capturedAt.compareTo(right.capturedAt));
+    return trail;
+  }
+
+  /// Whether both windows draw their charts from a day that never happened.
+  ///
+  /// The host keeps it in its defaults (`AppWindow.madeUpChartsKey`) and
+  /// tells both engines. It is here rather than in a widget because both
+  /// windows read it and neither owns it, and because the day it stands for is
+  /// composed here beside the real one.
+  bool get madeUpCharts => _madeUpCharts;
+  bool _madeUpCharts = false;
+
+  void showMadeUpCharts(bool on) {
+    if (on == _madeUpCharts) return;
+    _madeUpCharts = on;
+    _notify();
+  }
+
+  /// The moment the charts are read against: the snapshot's own, so a duration
+  /// on screen belongs to the data on screen. A made-up day does not come from
+  /// the helper and is read against the clock when no snapshot has arrived —
+  /// otherwise a panel asked to show one would answer «nothing measured yet».
+  DateTime? get chartNow =>
+      snapshot?.capturedAt ?? (_madeUpCharts ? _clock().toUtc() : null);
+
+  /// All the memory the chart is drawn against: the machine's, and the made-up
+  /// machine's while nothing real is known.
+  int get chartMemoryTotalBytes =>
+      snapshot?.host.memoryTotalBytes ??
+      (_madeUpCharts ? madeUpMemoryTotalBytes : 0);
+
+  /// What the charts draw, and what the strip under them draws: the machine's
+  /// own history, or the day that never happened.
+  HostSeries get chartSeries {
+    final now = chartNow;
+    if (!_madeUpCharts || now == null) return processorSeries;
+    return madeUpHostSeries(
+      end: now,
+      totalBytes: chartMemoryTotalBytes,
+      span: chartSpan,
+    );
+  }
+
+  List<Incident> get chartIncidents {
+    final now = chartNow;
+    if (!_madeUpCharts || now == null) return pastIncidents;
+    return madeUpIncidents(end: now, span: chartSpan);
+  }
+
+  /// What the charts are drawn from, for a widget to compare rather than to
+  /// draw: it is another value whenever [glanceSeries], [chartSeries] or
+  /// their incidents may have changed.
+  ///
+  /// The series themselves are folded anew at every reading, and comparing
+  /// them would fold the day once more for each word of the helper. Their
+  /// stored answers are replaced, never changed in place, so they compare by
+  /// identity; the samples published since come with a new [chartNow].
+  Object get chartsDrawnFrom => (
+    chartNow,
+    _history,
+    _hostSeries,
+    _glanceSeries,
+    _liveSamples.lastOrNull?.capturedAt,
+    _incidents,
+    _madeUpCharts,
+    _helperKnowsHostSeries,
+    loadBands,
+    chartMemoryTotalBytes,
+  );
+
+  /// What the side panels' charts draw: the last hour, or the made-up hour.
+  /// The same as [chartSeries] when this controller already shows an hour.
+  HostSeries get glanceSeries {
+    if (chartSpan == glanceSpan) return chartSeries;
+    final now = chartNow;
+    if (!_madeUpCharts || now == null) {
+      return _seriesOver(_glanceSeries, glanceSpan);
+    }
+    return madeUpHostSeries(
+      end: now,
+      totalBytes: chartMemoryTotalBytes,
+      span: glanceSpan,
+    );
+  }
+
+  List<Incident> get glanceIncidents {
+    if (chartSpan == glanceSpan) return chartIncidents;
+    final now = chartNow;
+    if (!_madeUpCharts || now == null) return pastIncidents;
+    return madeUpIncidents(end: now, span: glanceSpan);
+  }
+
+  /// What the processor chart draws: the day the helper thinned into buckets,
+  /// with every sample published since folded into the buckets it belongs to.
+  ///
+  /// The live samples win where the two overlap. They are the same measurements
+  /// the helper stored, only newer than the last answer it gave.
+  /// Network availability also retains the stored state: the live tail may
+  /// begin after a failure or an unknown interval in the same bucket.
+  HostSeries get processorSeries => _seriesOver(_hostSeries, chartSpan);
+
+  /// The stored answer for [span] with every sample published since folded
+  /// into the buckets it belongs to. See [processorSeries].
+  HostSeries _seriesOver(HostSeries stored, Duration span) {
+    final width = stored.bucketSeconds;
+    if (stored.buckets.isEmpty && !_helperKnowsHostSeries) {
+      // An older helper answers no series at all. The raw hour it does answer
+      // is still a chart, and the card says how little it covers.
+      return HostSeries(
+        bucketSeconds: 5,
+        buckets: hostTrail.map(HostSeriesBucket.ofSample).toList(),
+      );
+    }
+    final byStart = <int, HostSeriesBucket>{
+      for (final bucket in stored.buckets)
+        bucket.start.millisecondsSinceEpoch: bucket,
+    };
+    for (final bucket in _bucketed(_liveSamples, width, byStart)) {
+      byStart[bucket.start.millisecondsSinceEpoch] = bucket;
+    }
+    final floor = _windowFloor(width, span);
+    final starts = [
+      for (final start in byStart.keys)
+        if (floor == null || start >= floor) start,
+    ]..sort();
+    return HostSeries(
+      bucketSeconds: width,
+      buckets: [for (final start in starts) byStart[start]!],
+    );
+  }
+
+  /// The oldest bucket start the window still covers, or null while there is no
+  /// moment to measure it from.
+  ///
+  /// The window slides; it does not grow. The series is asked for once, when
+  /// the helper connects, and every sample published since is folded into it —
+  /// so without a floor the oldest bucket stayed where the connection left it
+  /// while the right edge followed the clock. An hour's chart drew an hour and
+  /// forty after forty minutes of uptime, and the clock labels stepped from a
+  /// quarter of an hour to half an hour to keep their count across a span that
+  /// was no longer the one the heading promised.
+  ///
+  /// The bucket the edge falls inside is kept, the way the helper's own answer
+  /// keeps the one the window starts in: dropped are those whose whole width is
+  /// behind the edge.
+  int? _windowFloor(int bucketSeconds, Duration span) {
+    final now = chartNow;
+    if (now == null) return null;
+    final width = (bucketSeconds < 1 ? 1 : bucketSeconds) * 1000;
+    final edge = now.toUtc().subtract(span).millisecondsSinceEpoch;
+    return edge - width + 1;
+  }
+
+  /// Live samples grouped the way the helper groups stored ones, so a bucket
+  /// keeps its place under the chart when the answer behind it is replaced.
+  static List<HostSeriesBucket> _bucketed(
+    List<HostSample> samples,
+    int bucketSeconds,
+    Map<int, HostSeriesBucket> stored,
+  ) {
+    if (samples.isEmpty) return const [];
+    final width = bucketSeconds < 1 ? 1 : bucketSeconds;
+    final groups = <int, List<HostSample>>{};
+    for (final sample in samples) {
+      final index = sample.capturedAt.millisecondsSinceEpoch ~/ (width * 1000);
+      groups.putIfAbsent(index, () => []).add(sample);
+    }
+    final indices = groups.keys.toList()..sort();
+    return [
+      for (final index in indices)
+        () {
+          final group = groups[index]!;
+          final cpu = group.map((sample) => sample.cpuPercent);
+          final memory = group.map((sample) => sample.memoryUsedBytes);
+          final compressed = group.map(
+            (sample) => sample.memoryCompressedBytes,
+          );
+          return HostSeriesBucket(
+            start: DateTime.fromMillisecondsSinceEpoch(
+              index * width * 1000,
+              isUtc: true,
+            ),
+            sampleCount: group.length,
+            cpuPercentAverage:
+                cpu.reduce((left, right) => left + right) / group.length,
+            cpuPercentPeak: cpu.reduce(
+              (left, right) => left > right ? left : right,
+            ),
+            memoryUsedBytesAverage:
+                memory.reduce((left, right) => left + right) ~/ group.length,
+            memoryUsedBytesPeak: memory.reduce(
+              (left, right) => left > right ? left : right,
+            ),
+            swapDeltaBytes: group
+                .map((sample) => sample.swapDeltaBytes)
+                .reduce((left, right) => left + right),
+            // Folded like the memory in use, or the orange line stopped where
+            // the helper's history ended and the live tail began.
+            memoryCompressedBytesAverage:
+                compressed.reduce((left, right) => left + right) ~/
+                group.length,
+            memoryCompressedBytesPeak: compressed.reduce(
+              (left, right) => left > right ? left : right,
+            ),
+            // The worst the kernel felt inside the bucket, on the kernel's own
+            // ladder — which is the order the enum is declared in and the order
+            // the helper's SQL ranks by. Left out, every live bucket said
+            // «unknown» and the memory chart was drawn calm from the end of the
+            // last stored answer onwards: an incident open on the strip below a
+            // chart that had gone quiet a quarter of an hour ago.
+            memoryPressure: group
+                .map((sample) => sample.memoryPressure)
+                .reduce(
+                  (left, right) => left.index > right.index ? left : right,
+                ),
+            // The machine's states, folded exactly as the helper's SQL folds
+            // them: the worst heat inside the bucket, and either flag if it was
+            // so at any point. Left out, this cost the same as the pressure
+            // above and cost it again — the machine block drew nominal heat and
+            // an open lid from the end of the stored history onwards, so an
+            // afternoon the owner spent with the lid shut was drawn open
+            // (2026-09-08). Every state a bucket carries has to be folded here;
+            // the default of an omitted one is a claim, not a blank.
+            thermalState: group
+                .map((sample) => sample.thermalState)
+                .reduce(
+                  (left, right) => left.index > right.index ? left : right,
+                ),
+            lidHeld: group.any((sample) => sample.lidHeld),
+            lidClosed: group.any((sample) => sample.lidClosed),
+            lidDisplayState: LidDisplayState.fold([
+              stored[index * width * 1000]?.lidDisplayState,
+              ...group.map((sample) => sample.lidDisplayState),
+            ]),
+            hasNameService: aggregateNameService([
+              if (stored[index * width * 1000] case final previous?)
+                previous.hasNameService,
+              ...group.map((sample) => sample.hasNameService),
+            ]),
+          );
+        }(),
+    ];
+  }
+
+  Future<void> start() async {
+    _stateSubscription ??= _client.states.listen(_acceptConnectionState);
+    _snapshotSubscription ??= _client.snapshots.listen(_acceptSnapshot);
+    await refreshRegistrations();
+    _registerIfTheMachineNeedsIt();
+    if (speaksToHost) {
+      // The tick outlives the launch, so the window has to ask what it is set
+      // to rather than assume it is off. The panel asks its own host, before
+      // its first frame; this window has no frame to be early for.
+      showMadeUpCharts(
+        await _native.madeUpCharts().catchError((Object _) => false),
+      );
+    }
+    // Before the first snapshot: it is what takes back a banner whose wait is
+    // over, and it can only take back what this window knows was said.
+    if (speaksToHost) await _recallBanners();
+    // Connecting is not awaited: the helper may be starting, stopped or waiting
+    // for the owner's approval, and the client retries for as long as that
+    // lasts. A window that waited for it would never open.
+    unawaited(
+      _client.connect().catchError((Object error) {
+        _fail(error, asked: false);
+      }),
+    );
+    _applyMenuWords();
+    if (speaksToHost) {
+      // The host may have said where the owner is looking before this engine
+      // was listening; asked once, and told to the helper when it connects.
+      unawaited(
+        _native.ownerTerminal().then(reportOwnerTerminal).catchError((
+          Object _,
+        ) {
+          // A host without the answer is a host without the watcher; nothing
+          // here depends on it.
+        }),
+      );
+    }
+  }
+
+  /// The terminal the owner is looking at — a name like `ttys041` — or none.
+  ///
+  /// The host says it as it changes; the helper is the one that knows which
+  /// session is shown there, and it marks that session's wait as seen. Only the
+  /// engine that speaks to the host relays it: the compact panel hears nothing
+  /// from the host, and two engines relaying one fact would say it twice. The
+  /// last value is said again after every reconnection, because a restarted
+  /// helper has not been told.
+  Future<void> reportOwnerTerminal(String? tty) async {
+    if (!speaksToHost) return;
+    _ownerTerminal = tty;
+    if (!isConnected) return;
+    await _tellOwnerTerminal(tty);
+  }
+
+  String? _ownerTerminal;
+
+  Future<void> _tellOwnerTerminal(String? tty) => _client
+      .request<Map<String, Object?>>(
+        type: 'set_owner_terminal',
+        payload: {'tty': tty},
+      )
+      .then((_) {})
+      .catchError((Object _) {
+        // Where he is looking is not an operation he asked for, so a refusal
+        // is not his error to see: the panel marks the row either way.
+      });
+
+  void dismissError() {
+    if (_operationError == null) return;
+    _operationError = null;
+    _errorHeAskedFor = false;
+    _errorLostHelper = false;
+    _errorHelperBack = false;
+    _notify();
+  }
+
+  /// How far back a single history request can honestly reach.
+  ///
+  /// The helper answers a window with its oldest rows first, at most two
+  /// thousand of them, and the route takes no cursor — so a wider window does
+  /// not return more of the recent past, it returns the beginning of a day
+  /// nobody asked about. An hour of five-second samples fits in one answer
+  /// together with the agent samples and incidents that share its budget.
+  static const historyWindow = Duration(hours: 1);
+
+  /// How many points the processor chart asks for over a day: one every two
+  /// minutes.
+  ///
+  /// The number decides which pauses are visible. A bucket is a gap only when
+  /// it holds no samples at all, so five-minute buckets hid a helper that was
+  /// down for three or six minutes — the pause fell between two buckets that
+  /// were still neighbours. Two minutes is under the shortest outage worth
+  /// seeing, and seven hundred rows still arrive in one answer.
+  static const chartBuckets = 720;
+
+  /// One bucket a minute, and never more buckets than the chart can draw.
+  ///
+  /// A day asks for the cap and gets two-minute buckets, which is what it always
+  /// asked for. An hour asks for sixty, because 720 buckets over an hour would
+  /// be one every five seconds — finer than the helper samples, and finer than
+  /// anything a column this narrow could show.
+  static int _bucketsFor(Duration span) =>
+      span.inMinutes < chartBuckets ? span.inMinutes : chartBuckets;
+
+  /// Asks for the incidents of the last thirty days.
+  ///
+  /// They cannot be read out of `query_history`: that answer is ordered oldest
+  /// first and capped at two thousand rows, which with several agents running
+  /// is a quarter of an hour of measurements and no incidents at all.
+  Future<void> refreshIncidents() async {
+    final to = _clock().toUtc();
+    final from = to.subtract(const Duration(days: 30));
+    try {
+      final payload = await _client.request<Map<String, Object?>>(
+        type: 'query_incidents',
+        payload: {'from': _timestamp(from), 'to': _timestamp(to), 'limit': 200},
+      );
+      _incidents = requiredObjectList(
+        payload,
+        'incidents',
+      ).map(Incident.fromJson).toList();
+      _helperKnowsIncidents = true;
+      _notify();
+    } on HelperProtocolException catch (error) {
+      if (error.code != 'unknown_request') {
+        _fail(error, asked: false);
+        return;
+      }
+      // An older helper cannot answer this. The page then shows what is open
+      // now and says nothing it cannot know.
+      _helperKnowsIncidents = false;
+      _notify();
+    } catch (error) {
+      _fail(error, asked: false);
+    }
+  }
+
+  /// A session's own conversation, by the key its row carries
+  /// ([AgentSession.conversation]); null when the helper could not say — an
+  /// older one does not know the question. The entries read before are
+  /// kept, and the helper asked for the ones after them
+  /// ([ConversationReader]).
+  Future<List<ConversationEntry>?> conversation(String key) =>
+      _conversations.read(key);
+
+  /// Whether the helper can answer for incidents that already recovered.
+  bool get knowsPastIncidents => _helperKnowsIncidents;
+
+  /// The tracker of [project] (its main checkout), as the helper lists it.
+  /// Refusals reach the caller as [HelperProtocolException].
+  Future<Map<String, Object?>> trackerList(String project) =>
+      _client.request<Map<String, Object?>>(
+        type: 'tracker_list',
+        payload: {'project': project},
+      );
+
+  /// One task or epic of [project]'s tracker as its folder holds it now.
+  Future<Map<String, Object?>> trackerTask(String project, int number) =>
+      _client.request<Map<String, Object?>>(
+        type: 'tracker_task',
+        payload: {'project': project, 'number': number},
+      );
+
+  /// A page of [project]'s archive index: the rows from [cursor] (the
+  /// `next` of the page before; none for the first) at [version], or the
+  /// rows [query] finds, or the row of [number]. The answer says `stale`
+  /// when the index is no longer at [version], with no rows.
+  Future<Map<String, Object?>> trackerArchive(
+    String project, {
+    String? version,
+    String? cursor,
+    String? query,
+    int? number,
+  }) => _client.request<Map<String, Object?>>(
+    type: 'tracker_archive',
+    payload: {
+      'project': project,
+      'version': ?version,
+      'cursor': ?cursor,
+      'query': ?query,
+      'number': ?number,
+    },
+  );
+
+  /// An archived task or epic of [project]'s tracker, as its snapshot in
+  /// the helper's cache holds it, with its row of the index; a snapshot
+  /// whose commit is gone answers `lost` with the row alone.
+  Future<Map<String, Object?>> trackerArchivedTask(
+    String project,
+    int number,
+  ) => _client.request<Map<String, Object?>>(
+    type: 'tracker_archived_task',
+    payload: {'project': project, 'number': number},
+  );
+
+  /// Makes one change to [project]'s tracker; answers with the list as it
+  /// stands after it, the number a new task, epic or release got (`made`),
+  /// the numbers the change sent into the archive (`archived`) and the
+  /// events the window is to print into their holders' consoles
+  /// (`events`). [typing] is the session whose console the window is to
+  /// type the owner's words of the change into; a helper that knows another
+  /// one to hear them leaves it a note and names it (`recipient`).
+  Future<Map<String, Object?>> trackerChange(
+    String project,
+    Map<String, Object?> change, {
+    String? typing,
+  }) => _client.request<Map<String, Object?>>(
+    type: 'tracker_change',
+    payload: {'project': project, 'change': change, 'typing': ?typing},
+  );
+
+  /// Looks at the workflow files or changes one by [action] of
+  /// `tracker_workflow`: the owner's own and the standard, and with
+  /// [project] (its main checkout) the project's copy; [scope] (`user` or
+  /// `project`) says which `replace_with_standard` writes over. Answers the
+  /// files as they are after it, and the one to open (`path`). [note]
+  /// carries a press on a stage's notes: `stage`, `task`, `at` and `text`
+  /// (task 103). Refusals reach the caller as [HelperProtocolException].
+  Future<Map<String, Object?>> trackerWorkflow(
+    String action, {
+    String? project,
+    String? scope,
+    Map<String, Object?> note = const {},
+  }) => _client.request<Map<String, Object?>>(
+    type: 'tracker_workflow',
+    payload: {'project': ?project, 'action': action, 'scope': ?scope, ...note},
+  );
+
+  /// How each stage of [project]'s task cycle goes over its [last] newest
+  /// tasks (all when null), of [type] (`feature`, `bug`, `debt`) when one
+  /// is given: `tracker_stage_stats` (task 102). Refusals reach the caller
+  /// as [HelperProtocolException].
+  Future<Map<String, Object?>> trackerStageStats(
+    String project, {
+    int? last,
+    String? type,
+  }) => _client.request<Map<String, Object?>>(
+    type: 'tracker_stage_stats',
+    payload: {'project': project, 'last': last, 'type': ?type},
+  );
+
+  /// Tells the helper the window printed the events [ids] of [project]'s
+  /// tracker into their holders' consoles: it leaves them no note.
+  Future<void> trackerEventsSeen(String project, List<String> ids) =>
+      _client.request<Map<String, Object?>>(
+        type: 'tracker_events_seen',
+        payload: {'project': project, 'ids': ids},
+      );
+
+  /// Tells the helper the window did not get the events or words [ids] of
+  /// [project]'s tracker to their holders: it leaves them as notes now
+  /// (tasks 178 and 180).
+  Future<void> trackerEventsMissed(String project, List<String> ids) =>
+      _client.request<Map<String, Object?>>(
+        type: 'tracker_events_missed',
+        payload: {'project': project, 'ids': ids},
+      );
+
+  /// What the rules are and what each is running at.
+  ///
+  /// The helper is asked rather than told: it owns the facts, this side owns the
+  /// sentences. An older helper cannot answer, and that is not an error worth
+  /// showing — the section simply says it cannot be configured from here.
+  Future<void> refreshRules() async {
+    try {
+      final payload = await _client.request<Map<String, Object?>>(
+        type: 'describe_rules',
+        payload: const {},
+      );
+      _rules = requiredObjectList(
+        payload,
+        'rules',
+      ).map(RuleDescription.fromJson).toList();
+      _helperKnowsRules = true;
+      _notify();
+    } on HelperProtocolException catch (error) {
+      if (error.code != 'unknown_request') {
+        _fail(error, asked: false);
+        return;
+      }
+      _helperKnowsRules = false;
+      _notify();
+    } catch (error) {
+      _fail(error, asked: false);
+    }
+  }
+
+  /// The rules as the helper last described them, each running at the
+  /// sensitivity the owner chose and the helper has not described yet
+  /// ([setRuleSensitivity]). Its thresholds stay the ones the helper gave:
+  /// the numbers are the helper's to say.
+  List<RuleDescription> get rules => List.unmodifiable(
+    _sensitivitiesAsked.isEmpty
+        ? _rules
+        : [
+            for (final rule in _rules)
+              switch (_sensitivitiesAsked[rule.id]) {
+                (:final value, ask: _) => rule.runningAt(value),
+                null => rule,
+              },
+          ],
+  );
+
+  /// Where the chart turns orange and red: the load rule's own thresholds at
+  /// the setting it runs at, or the rule's medium band until the helper has
+  /// said.
+  LoadBands get loadBands => LoadBands.of(_rules) ?? LoadBands.fallback;
+
+  /// Whether the helper can say what its rules are.
+  bool get knowsRules => _helperKnowsRules;
+
+  /// Moves one rule and leaves every other setting as it was written.
+  ///
+  /// The rule runs at it from the press on ([rules]), until the helper
+  /// describes the rules after its answer; a refusal takes it back.
+  Future<void> setRuleSensitivity(String ruleId, RuleSensitivity value) async {
+    final asked = (value: value, ask: ++_sensitivityAsks);
+    _sensitivitiesAsked[ruleId] = asked;
+    _notify();
+    final written = await updateSettings(
+      (settings) => settings.withRuleSensitivity(ruleId, value),
+    );
+    if (!written) {
+      if (_sensitivitiesAsked[ruleId] == asked) {
+        _sensitivitiesAsked.remove(ruleId);
+        _notify();
+      }
+      return;
+    }
+    await refreshRules();
+    // Described after the answer: what the helper says now is its word.
+    if (_sensitivitiesAsked[ruleId] == asked) {
+      _sensitivitiesAsked.remove(ruleId);
+      _notify();
+    }
+  }
+
+  /// The sensitivities chosen the helper has not described yet, by rule:
+  /// which, and which ask it was.
+  final _sensitivitiesAsked = <String, ({RuleSensitivity value, int ask})>{};
+  var _sensitivityAsks = 0;
+
+  /// Asks for [chartSpan] of host history thinned into buckets.
+  ///
+  /// A helper from before this route answers `unknown_request`. That is not an
+  /// error worth showing: the chart falls back to the hour `query_history` can
+  /// hold, and it names the span it actually got either way.
+  Future<void> refreshHostSeries() async {
+    final series = await _askHostSeries(chartSpan);
+    if (series == null) return;
+    _hostSeries = series;
+    _notify();
+  }
+
+  /// Asks for [glanceSpan] the same way, for the side panels. Nothing to ask
+  /// when [chartSpan] is that hour already.
+  Future<void> refreshGlanceSeries() async {
+    if (chartSpan == glanceSpan) return;
+    final series = await _askHostSeries(glanceSpan);
+    if (series == null) return;
+    _glanceSeries = series;
+    _notify();
+  }
+
+  /// One answer of `query_host_series`, or nothing when there is none to
+  /// keep. A helper from before the route is remembered as such and the chart
+  /// falls back to the hour `query_history` holds.
+  Future<HostSeries?> _askHostSeries(Duration span) async {
+    final to = _clock().toUtc();
+    final from = to.subtract(span);
+    try {
+      final payload = await _client.request<Map<String, Object?>>(
+        type: 'query_host_series',
+        payload: {
+          'from': _timestamp(from),
+          'to': _timestamp(to),
+          'buckets': _bucketsFor(span),
+        },
+      );
+      _helperKnowsHostSeries = true;
+      return HostSeries.fromJson(payload);
+    } on HelperProtocolException catch (error) {
+      if (error.code != 'unknown_request') {
+        _fail(error, asked: false);
+        return null;
+      }
+      _helperKnowsHostSeries = false;
+      _notify();
+      return null;
+    } catch (error) {
+      _fail(error, asked: false);
+      return null;
+    }
+  }
+
+  Future<void> refreshHistory() async {
+    final to = _clock().toUtc();
+    final from = to.subtract(historyWindow);
+    final page = await _attempt(
+      asked: false,
+      () async => HistoryPage.fromJson(
+        await _client.request<Map<String, Object?>>(
+          type: 'query_history',
+          payload: {
+            'from': _timestamp(from),
+            'to': _timestamp(to),
+            // The helper reads two thousand rows and then shares that budget
+            // between the three lists. Asking for exactly that many is what
+            // keeps it from dropping rows it has already read.
+            'limit': 2000,
+          },
+        ),
+      ),
+    );
+    if (page == null) return;
+    _history = page;
+    _notify();
+  }
+
+  /// The settings as last sent, until the helper has published them back.
+  ///
+  /// The screen shows them over the helper's last word ([settings]), and a
+  /// write takes a round trip to become that word. A change made inside that
+  /// round trip has to be laid on what was sent, not on what was last
+  /// received — laid on the latter, the second of two switches carried the
+  /// first one's old value back with it.
+  Settings? _sentSettings;
+  var _settingsWrites = 0;
+  var _settingsAwaitingSnapshot = false;
+
+  /// Changes the settings by laying [change] on the last word sent to the
+  /// helper, which is the newest word there is.
+  ///
+  /// Whole settings travel to the helper on every write, so what the caller
+  /// hands over is not one field but all of them; taking the change as a
+  /// function rather than as a finished object is what keeps a caller from
+  /// building it out of a value that is already one round trip old.
+  Future<bool> updateSettings(Settings Function(Settings) change) async {
+    final generation = ++_settingsWrites;
+    final next = change(settings);
+    _sentSettings = next;
+    _notify();
+    final written = await _command(() async {
+      try {
+        await _client.request<Map<String, Object?>>(
+          type: 'update_settings',
+          payload: next.toJson(),
+        );
+      } catch (_) {
+        // Refused: what the helper has is the truth, and the switch goes back
+        // to it rather than standing where the owner left it — before the
+        // refusal is put in words, so they are in the language back on screen.
+        // A newer write already in flight owns the answer instead.
+        if (generation == _settingsWrites) _sentSettings = null;
+        rethrow;
+      }
+    });
+    // A newer write is already in flight and owns the answer; this one has
+    // nothing left to say about what the screen should show.
+    if (generation != _settingsWrites || !written) return written;
+    _settingsAwaitingSnapshot = true;
+    return written;
+  }
+
+  /// One click to the window the work is going on in.
+  ///
+  /// Its own terminal when it has one; the terminal it was started from when it
+  /// has not. A session started by another session gets no terminal of its own —
+  /// measured 2026-09-09 — and its work happens in the tab of the one that
+  /// started it, which is where the owner asked to be taken (his word, the same
+  /// day). Which terminal that is the helper says; this side only chooses
+  /// between the two names it is given.
+  ///
+  /// The host finds the window by that name, or it does not — no terminal this
+  /// build can talk to, a closed tab — and then nothing happens at all. The
+  /// dashboard used to open in its place as the nearest thing to what was asked
+  /// for; the owner had it taken out 2026-09-12, first for the sessions with no
+  /// terminal to reach and then for every other refusal: a window he did not
+  /// press for is worse than a press that does nothing. What came of the press
+  /// is written to the system log by the host, which is where a click that did
+  /// nothing is told apart from a click that never arrived.
+  Future<void> activateSession(AgentSession session) async {
+    if (session.reachableTty case final tty?) {
+      // The channel that finds windows is served on the dashboard's engine
+      // only. Asked from the panel's, it answers `MissingPluginException`; the
+      // panel has its own way to the host, and this is the guard every other
+      // call from here already carries.
+      if (!speaksToHost) return;
+      // The answer is the host's business: nothing here acts on it, and a
+      // channel that is not there must not throw out of a press.
+      await _native.activateTerminal(tty).catchError((Object _) => false);
+    }
+  }
+
+  /// Whether macOS lets Saqlume record the screen: what the capture card
+  /// says. A host that cannot say is a no, which only offers the button.
+  Future<bool> screenRecordingAllowed() async {
+    if (!speaksToHost) return false;
+    return _native.screenRecordingAllowed().onError((_, _) => false);
+  }
+
+  /// Puts Saqlume in macOS's list of apps that may record the screen and opens
+  /// that pane of System Settings, where the owner turns it on.
+  Future<void> askForScreenRecording() async {
+    if (!speaksToHost) return;
+    // A channel that is not there must not throw out of a press.
+    await _native.askForScreenRecording().onError((_, _) {});
+  }
+
+  /// The owner's answers to [picker], one a question in its order: Saqlume's
+  /// picker guard hands them to Claude Code as the picker's own. `false`
+  /// when the picker no longer waits — the terminal answered first, the turn
+  /// ended; null when the answers did not reach it — no helper, or the
+  /// helper refused them — and the window says so.
+  Future<bool?> answerPicker(PendingPicker picker, List<String> answers) =>
+      _attempt<bool>(() async {
+        final payload = await _client.request<Map<String, Object?>>(
+          type: 'answer_picker',
+          payload: {
+            'vendor': 'claude',
+            'session_id': picker.sessionId,
+            'id': picker.id,
+            'answers': answers,
+          },
+        );
+        return payload['taken'] == true;
+      });
+
+  /// The owner has seen that this session is waiting for him.
+  ///
+  /// A row he clicked in the second the agent answered is not an error on either
+  /// side: the helper says nothing changed, and nothing did.
+  ///
+  /// The row is seen from the press on ([agentRows]), and the robot of the
+  /// status bar stops calling for it, until a snapshot says the same; a
+  /// refusal takes it back.
+  Future<void> acknowledgeSession(String sessionId) {
+    _seenAsked.add(sessionId);
+    _announceWaitingNow();
+    _notify();
+    return _attempt(() async {
+      try {
+        await _client.request<Map<String, Object?>>(
+          type: 'acknowledge_session',
+          payload: {'session_id': sessionId},
+        );
+      } catch (_) {
+        // Taken back before the refusal is put in words, as a silence is.
+        _seenAsked.remove(sessionId);
+        _announceWaitingNow();
+        rethrow;
+      }
+    });
+  }
+
+  /// The processes a stop was confirmed on, by [TopConsumer.identity]: each
+  /// leaves the list at once, until a snapshot comes without it or the stop
+  /// does not go clean. The owner's word of 2026-10-30, «сразу делать то,
+  /// что ожидаем».
+  final _stoppedProcesses = <String, TopConsumer>{};
+
+  /// The processes the panel lists: the helper's, less those a stop was
+  /// confirmed on, with the pins pressed and not yet shown ([setProcessPin])
+  /// worn and placed as the helper places them — pinned rows first, each part
+  /// by load — and cut to a shorter length asked ([setProcessRows]) as the
+  /// helper cuts: by rows ([TopConsumer.rowKey]), so many pinned rows and so
+  /// many busy ones, and every orphan.
+  List<TopConsumer> get topConsumers {
+    final placed = _placedConsumers;
+    final rows = _rowsAsked?.rows;
+    if (rows == null) return placed;
+    return _cutToRows(placed, rows).kept;
+  }
+
+  /// How many pinned rows did not fit the room the list has: the helper's
+  /// count, and those a shorter length asked cuts away.
+  int get pinnedHidden {
+    final helpers = _snapshot?.pinnedHidden ?? 0;
+    final rows = _rowsAsked?.rows;
+    if (rows == null) return helpers;
+    return helpers + _cutToRows(_placedConsumers, rows).pinnedCut;
+  }
+
+  /// [placed] cut to [rows] rows of pins and [rows] busy rows, every orphan
+  /// kept, and how many pinned rows the cut took away.
+  static ({List<TopConsumer> kept, int pinnedCut}) _cutToRows(
+    List<TopConsumer> placed,
+    int rows,
+  ) {
+    final kept = <TopConsumer>[];
+    final pinnedRows = <String>{};
+    final busyRows = <String>{};
+    final cutPinned = <String>{};
+    for (final consumer in placed) {
+      final key = consumer.rowKey;
+      // A pinned orphan stays with the pins, where the owner asked to see it.
+      final room = consumer.pinned
+          ? pinnedRows
+          : consumer.orphaned
+          ? null
+          : busyRows;
+      if (room == null || room.contains(key)) {
+        kept.add(consumer);
+      } else if (room.length < rows) {
+        room.add(key);
+        kept.add(consumer);
+      } else if (consumer.pinned) {
+        cutPinned.add(key);
+      }
+    }
+    return (kept: kept, pinnedCut: cutPinned.length);
+  }
+
+  /// [topConsumers] before a length asked cuts it.
+  List<TopConsumer> get _placedConsumers {
+    final helpers = _snapshot?.topConsumers ?? const <TopConsumer>[];
+    final consumers = _stoppedProcesses.isEmpty
+        ? helpers
+        : [
+            for (final consumer in helpers)
+              if (!_stoppedProcesses.containsKey(consumer.identity)) consumer,
+          ];
+    if (_pinsAsked.isEmpty) return consumers;
+    final worn = [
+      for (final consumer in consumers)
+        switch (_pinsAsked[consumer.programName]) {
+          (:final pinned, ask: _, answered: _) when consumer.pinned != pinned =>
+            consumer.withPinned(pinned),
+          _ => consumer,
+        },
+    ];
+    final places = {
+      for (final (place, consumer) in worn.indexed) consumer: place,
+    };
+    return worn..sort(
+      (a, b) => a.pinned != b.pinned
+          ? (a.pinned ? -1 : 1)
+          : a.cpuCores != b.cpuCores
+          ? b.cpuCores.compareTo(a.cpuCores)
+          : places[a]!.compareTo(places[b]!),
+    );
+  }
+
+  /// The pinned programs with no process running: the helper's, and a pinned
+  /// one whose last process a stop was confirmed on, as the helper will say
+  /// once it is gone.
+  List<String> get pinnedNotRunning {
+    final helpers = _snapshot?.pinnedNotRunning ?? const <String>[];
+    // A pin let go takes its line away at once.
+    final named = _pinsAsked.isEmpty
+        ? helpers
+        : [
+            for (final program in helpers)
+              if (_pinsAsked[program]?.pinned != false) program,
+          ];
+    if (_stoppedProcesses.isEmpty) return named;
+    final running = {for (final consumer in topConsumers) consumer.programName};
+    final gone = {
+      for (final process in _stoppedProcesses.values)
+        if (process.pinned && !running.contains(process.programName))
+          process.programName,
+    };
+    return [...named, ...gone.where((name) => !named.contains(name))];
+  }
+
+  /// A stop the owner confirmed on [process]: its row goes now.
+  void showStoppedProcess(TopConsumer process) {
+    final identity = process.identity;
+    if (identity == null) return;
+    _stoppedProcesses[identity] = process;
+    _notify();
+  }
+
+  /// The stop on [process] did not go clean: its row comes back.
+  void forgetStoppedProcess(TopConsumer process) {
+    if (_stoppedProcesses.remove(process.identity) == null) return;
+    _notify();
+  }
+
+  /// The sessions a stop or an unload was confirmed on, and when: each row
+  /// stands as it will once its process is gone, until a snapshot comes
+  /// without the process or the stop does not go clean. See [showStopped].
+  final _stopped = <String, DateTime>{};
+
+  /// A stop the owner confirmed on [sessionId]: its row goes now, or stands
+  /// as its conversation unloaded, rather than when the helper next looks.
+  void showStopped(String sessionId) {
+    _stopped[sessionId] = _clock();
+    _notify();
+  }
+
+  /// The stop on [sessionId] did not go clean: its row comes back as the
+  /// helper sends it.
+  void forgetStopped(String sessionId) {
+    if (_stopped.remove(sessionId) == null) return;
+    _notify();
+  }
+
+  /// [row] as a confirmed stop leaves it: its conversation unloaded, or
+  /// nothing — nothing too when the helper already sends the conversation
+  /// unloaded ([unloaded], by job and thread) beside the process it keeps a
+  /// cycle longer.
+  AgentSession? _asStopped(AgentSession row, Set<String> unloaded) {
+    final at = _stopped[row.id];
+    if (at == null || row.unloaded != null) return row;
+    if (unloaded.contains(row.jobId) || unloaded.contains(row.threadId)) {
+      return null;
+    }
+    return row.stoppedAt(at);
+  }
+
+  /// The sessions the owner said he has seen and the helper still sends
+  /// unseen: see [acknowledgeSession].
+  final _seenAsked = <String>{};
+
+  /// [row] as the owner left it: seen, if he pressed «Видел» on it and the
+  /// helper has not said so yet.
+  AgentSession _asMarked(AgentSession row) => switch (_ownAsked[row.id]) {
+    final own? when row.own != own => row.withOwn(own),
+    _ => row,
+  };
+
+  AgentSession _asSeen(AgentSession row) =>
+      row.attention == SessionAttention.unseen && _seenAsked.contains(row.id)
+      ? row.seen()
+      : row;
+
+  /// The owner stops watching this session, or watches it again.
+  ///
+  /// Asked of the helper rather than written into the settings from here: the
+  /// compact panel is where he does this, and a second window sending settings
+  /// whole would race the first for every other field in them.
+  ///
+  /// The row shows it from the press on ([settings]), until a snapshot says
+  /// the same; a refusal takes it back.
+  Future<void> setSessionTracking(String sessionId, {required bool muted}) {
+    final asked = (muted: muted, at: _clock());
+    _trackingAsked[sessionId] = asked;
+    _announceWaitingNow();
+    _notify();
+    return _attempt(() async {
+      try {
+        await _client.request<Map<String, Object?>>(
+          type: 'set_session_tracking',
+          payload: {'session_id': sessionId, 'muted': muted},
+        );
+      } catch (_) {
+        // Taken back before the refusal is put in words, as a switch is. A
+        // later press on the same row owns the row instead.
+        if (identical(_trackingAsked[sessionId], asked)) {
+          _trackingAsked.remove(sessionId);
+          _announceWaitingNow();
+        }
+        rethrow;
+      }
+    });
+  }
+
+  /// The silences asked of rows the helper has not shown yet, by session:
+  /// whether it is to be silenced, and when it was asked.
+  final _trackingAsked = <String, ({bool muted, DateTime at})>{};
+
+  /// Makes a session Saqlume's, or no longer: by its id when the owner
+  /// presses its row, by its job when the window has just launched it and
+  /// has no row yet. A job's mark the helper keeps until the job's row comes.
+  /// `false` when the helper refused it, or was not there to ask.
+  ///
+  /// With [banner] false a refusal says nothing on screen and a success
+  /// clears nothing: the window's retry of a mark already refused once.
+  ///
+  /// The [row] pressed, when there is one, wears the mark from the press on
+  /// ([agentRows]) until a snapshot says the same; a refusal takes it back.
+  Future<bool> setSessionOwn({
+    String? sessionId,
+    String? jobId,
+    String? row,
+    required bool own,
+    bool banner = true,
+  }) async {
+    assert((sessionId == null) != (jobId == null), 'one of the two, not both');
+    if (row != null) {
+      _ownAsked[row] = own;
+      _notify();
+    }
+    Future<void> mark() async {
+      try {
+        await _client.request<Map<String, Object?>>(
+          type: 'set_session_own',
+          payload: {'session_id': ?sessionId, 'job_id': ?jobId, 'own': own},
+        );
+      } catch (_) {
+        // Taken back before the refusal is put in words, as a silence is.
+        if (row != null && _ownAsked[row] == own) _ownAsked.remove(row);
+        rethrow;
+      }
+    }
+
+    if (banner) return _command(mark);
+    try {
+      await mark();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// The marks asked of rows the helper has not shown yet, by row: whether
+  /// it is to be Saqlume's. See [setSessionOwn].
+  final _ownAsked = <String, bool>{};
+
+  /// The owner pins a program to the top of the list of processes, or lets it
+  /// go. Written by the helper, like the muting above: the panel is where he
+  /// pins, and a window sending the whole settings object back would race it.
+  ///
+  /// The list wears it from the press on ([topConsumers]), until the helper
+  /// shows it; a refusal takes it back. The helper composes the list again
+  /// on a pin rather than waiting for the next measurement, so the first
+  /// snapshot after the answer is its word, as for [setPanelFold].
+  Future<void> setProcessPin(String programName, {required bool pinned}) {
+    final asked = (pinned: pinned, ask: ++_pinAsks, answered: false);
+    _pinsAsked[programName] = asked;
+    _notify();
+    return _attempt(() async {
+      try {
+        await _client.request<Map<String, Object?>>(
+          type: 'set_process_pin',
+          payload: {'program_name': programName, 'pinned': pinned},
+        );
+        if (_pinsAsked[programName] == asked) {
+          _pinsAsked[programName] = (
+            pinned: pinned,
+            ask: asked.ask,
+            answered: true,
+          );
+        }
+      } catch (_) {
+        // Taken back before the refusal is put in words. A later press on
+        // the same program owns it instead.
+        if (_pinsAsked[programName] == asked) _pinsAsked.remove(programName);
+        rethrow;
+      }
+    });
+  }
+
+  /// The pins pressed the helper has not shown yet, by program: whether it is
+  /// to be pinned, which ask it was, and whether the helper has answered it.
+  final _pinsAsked = <String, ({bool pinned, int ask, bool answered})>{};
+  var _pinAsks = 0;
+
+  /// The owner pins an emulator to the Devices block, by its AVD's name, so
+  /// that its row stays once it is closed, or lets it go. Its own route, by
+  /// the fold's reason, and shown from the press on ([settings]) the same way;
+  /// a refusal takes it back.
+  Future<void> setDevicePin(String device, {required bool pinned}) {
+    final asked = (pinned: pinned, ask: ++_devicePinAsks, answered: false);
+    _devicePinsAsked[device] = asked;
+    _notify();
+    return _attempt(() async {
+      try {
+        await _client.request<Map<String, Object?>>(
+          type: 'set_device_pin',
+          payload: {'device': device, 'pinned': pinned},
+        );
+        if (_devicePinsAsked[device] == asked) {
+          _devicePinsAsked[device] = (
+            pinned: pinned,
+            ask: asked.ask,
+            answered: true,
+          );
+        }
+      } catch (_) {
+        if (_devicePinsAsked[device] == asked) _devicePinsAsked.remove(device);
+        rethrow;
+      }
+    });
+  }
+
+  /// The device pins pressed the helper has not shown yet: see [_pinsAsked].
+  final _devicePinsAsked = <String, ({bool pinned, int ask, bool answered})>{};
+  var _devicePinAsks = 0;
+
+  /// The owner pins a folder of his sessions as a section of the agents
+  /// block, so that its heading stays with one session in it or none, or
+  /// lets it go. Its own route, by the fold's reason, and shown from the
+  /// press on ([settings]) the same way; a refusal takes it back.
+  Future<void> setFolderPin(String folder, {required bool pinned}) {
+    final asked = (pinned: pinned, ask: ++_folderPinAsks, answered: false);
+    _folderPinsAsked[folder] = asked;
+    _notify();
+    return _attempt(() async {
+      try {
+        await _client.request<Map<String, Object?>>(
+          type: 'set_folder_pin',
+          payload: {'folder': folder, 'pinned': pinned},
+        );
+        if (_folderPinsAsked[folder] == asked) {
+          _folderPinsAsked[folder] = (
+            pinned: pinned,
+            ask: asked.ask,
+            answered: true,
+          );
+        }
+      } catch (_) {
+        if (_folderPinsAsked[folder] == asked) _folderPinsAsked.remove(folder);
+        rethrow;
+      }
+    });
+  }
+
+  /// The folder pins pressed the helper has not shown yet: see [_pinsAsked].
+  final _folderPinsAsked = <String, ({bool pinned, int ask, bool answered})>{};
+  var _folderPinAsks = 0;
+
+  /// The owner folds a run of panel rows away, or opens it again.
+  ///
+  /// Its own route, like the three above: the panel is where he folds, and a
+  /// window sending the whole settings object back would race the other one.
+  /// What the name means is the panel's — see `PanelFold`.
+  ///
+  /// The panel shows it from the press on ([settings]), until a snapshot says
+  /// the same; a refusal takes it back. Asked at once, before the first
+  /// await: two folds asked one after the other change the panel in the same
+  /// frame, and reach the helper in the order they were asked.
+  Future<void> setPanelFold(String name, {required bool folded}) {
+    final asked = (folded: folded, ask: ++_foldAsks, answered: false);
+    _foldsAsked[name] = asked;
+    _notify();
+    return _attempt(() async {
+      try {
+        await _client.request<Map<String, Object?>>(
+          type: 'set_panel_fold',
+          payload: {'name': name, 'folded': folded},
+        );
+        // The helper republishes as soon as it has written, as for
+        // [updateSettings]: the first snapshot after the answer is its word.
+        if (_foldsAsked[name] == asked) {
+          _foldsAsked[name] = (folded: folded, ask: asked.ask, answered: true);
+        }
+      } catch (_) {
+        // Taken back before the refusal is put in words. A later press on
+        // the same fold owns it instead.
+        if (_foldsAsked[name] == asked) _foldsAsked.remove(name);
+        rethrow;
+      }
+    });
+  }
+
+  /// The folds asked of the panel the helper has not shown yet, by name:
+  /// whether it is to be folded, which ask it was, and whether the helper has
+  /// answered it.
+  final _foldsAsked = <String, ({bool folded, int ask, bool answered})>{};
+  var _foldAsks = 0;
+
+  /// The owner makes a section of his own inside a folder of his sessions, or
+  /// renames one. The [id] is given by the big window that makes it, and the
+  /// [folder] is the one the section lives in for good.
+  ///
+  /// The owner's sections, their places and their order travel on their own
+  /// routes, like a fold, and the whole settings object never carries them:
+  /// the helper keeps them through a whole write.
+  ///
+  /// The section stands as asked from the press on ([settings]), until the
+  /// helper shows it; a refusal takes it back. The helper writes the settings
+  /// and publishes them before it answers, as for [setPanelFold].
+  ///
+  /// A section made for a session ([taking]) holds that session from the
+  /// press too, and the session is asked into it once the section is made: a
+  /// session asked first would be refused a section the helper has not got.
+  Future<bool> setAgentSection(
+    String id, {
+    required String folder,
+    required String name,
+    String? taking,
+  }) async {
+    final placed = taking == null
+        ? null
+        : (section: id, ask: ++_placeAsks, answered: false);
+    if (taking != null) _sectionsAsked[taking] = placed!;
+    final made = await _changeAgentSection(
+      id,
+      AgentSectionChoice(id: id, folder: folder, name: name),
+    );
+    if (taking == null || _sectionsAsked[taking] != placed) return made;
+    if (made) {
+      await setSessionSection(taking, id);
+    } else {
+      _sectionsAsked.remove(taking);
+      _notify();
+    }
+    return made;
+  }
+
+  /// The section goes, and its sessions stand in their folder again — from
+  /// the press, as [setAgentSection] makes one.
+  Future<bool> deleteAgentSection(String id) => _changeAgentSection(id, null);
+
+  Future<bool> _changeAgentSection(String id, AgentSectionChoice? section) {
+    final asked = (section: section, ask: ++_agentSectionAsks, answered: false);
+    _agentSectionsAsked[id] = asked;
+    _notify();
+    return _command(() async {
+      try {
+        await _client.request<Map<String, Object?>>(
+          type: 'set_agent_section',
+          payload: section == null
+              ? {'id': id, 'name': null}
+              : {'id': id, 'folder': section.folder, 'name': section.name},
+        );
+        if (_agentSectionsAsked[id] == asked) {
+          _agentSectionsAsked[id] = (
+            section: section,
+            ask: asked.ask,
+            answered: true,
+          );
+        }
+      } catch (_) {
+        // Taken back before the refusal is put in words. A later press on the
+        // same section owns it instead.
+        if (_agentSectionsAsked[id] == asked) _agentSectionsAsked.remove(id);
+        rethrow;
+      }
+    });
+  }
+
+  /// The owner's sections asked of the helper and not shown yet, by id: the
+  /// section as asked, `null` for one deleted, which ask it was, and whether
+  /// the helper has answered it.
+  final _agentSectionsAsked =
+      <String, ({AgentSectionChoice? section, int ask, bool answered})>{};
+  var _agentSectionAsks = 0;
+
+  /// The owner moves a session into a section of its folder, or out of the
+  /// one it is in with a [sectionId] of `null`. The helper refuses a section
+  /// of another folder, so a `false` here is the panel having drawn the menu
+  /// from a world that has moved on.
+  ///
+  /// The row stands in it from the press on ([settings]), until the helper
+  /// shows it; a refusal takes it back. The helper writes the settings and
+  /// publishes them at once, so the first snapshot after the answer is its
+  /// word, as for [setPanelFold].
+  Future<bool> setSessionSection(String sessionId, String? sectionId) {
+    final asked = (section: sectionId, ask: ++_placeAsks, answered: false);
+    _sectionsAsked[sessionId] = asked;
+    _notify();
+    return _command(() async {
+      try {
+        await _client.request<Map<String, Object?>>(
+          type: 'set_session_section',
+          payload: {'session_id': sessionId, 'section_id': sectionId},
+        );
+        if (_sectionsAsked[sessionId] == asked) {
+          _sectionsAsked[sessionId] = (
+            section: sectionId,
+            ask: asked.ask,
+            answered: true,
+          );
+        }
+      } catch (_) {
+        // Taken back before the refusal is put in words. A later move of the
+        // same row owns it instead.
+        if (_sectionsAsked[sessionId] == asked) {
+          _sectionsAsked.remove(sessionId);
+        }
+        rethrow;
+      }
+    });
+  }
+
+  /// The sections asked for rows the helper has not shown yet, by session:
+  /// which section, `null` for none, which ask it was, and whether the helper
+  /// has answered it.
+  final _sectionsAsked =
+      <String, ({String? section, int ask, bool answered})>{};
+
+  /// The owner's order for a run of neighbouring sections, by the names their
+  /// folds are stored by — the whole run, so the helper puts it where the
+  /// first of them stood.
+  ///
+  /// The sections stand in it from the press on ([settings]), as
+  /// [setSessionSection] does.
+  Future<void> setSectionOrder(List<String> names) {
+    final asked = (names: names, ask: ++_placeAsks, answered: false);
+    _ordersAsked.add(asked);
+    _notify();
+    return _attempt(() async {
+      try {
+        await _client.request<Map<String, Object?>>(
+          type: 'set_section_order',
+          payload: {'names': names},
+        );
+        final at = _ordersAsked.indexWhere((order) => order.ask == asked.ask);
+        if (at >= 0) {
+          _ordersAsked[at] = (names: names, ask: asked.ask, answered: true);
+        }
+      } catch (_) {
+        _ordersAsked.removeWhere((order) => order.ask == asked.ask);
+        rethrow;
+      }
+    });
+  }
+
+  /// The orders asked of the helper and not shown yet, in the order they were
+  /// asked: each is laid on the one before.
+  final _ordersAsked = <({List<String> names, int ask, bool answered})>[];
+  var _placeAsks = 0;
+
+  /// The owner's colour for a section, a key of the panel's set; a [colour]
+  /// of `null` takes his pick away, and whether the helper took it.
+  Future<bool> setSectionColour(String name, String? colour) =>
+      _command(() async {
+        await _client.request<Map<String, Object?>>(
+          type: 'set_section_colour',
+          payload: {'name': name, 'colour': colour},
+        );
+      });
+
+  /// The owner makes the panel's list of processes longer or shorter.
+  ///
+  /// Its own route, like the four above, and for one reason more than theirs:
+  /// this is the only one of them that changes what the helper measures. A row
+  /// is a program named and naming reads another process's arguments, so the
+  /// list's length is the helper's business and the panel only asks. The rows
+  /// come back with the answer: every cycle composes the longest length the
+  /// panel offers, and a new length is a cut of what the helper has in hand.
+  ///
+  /// The panel shows the length from the press on ([settings]), and a shorter
+  /// list is cut at once ([topConsumers]); the rows of a longer one are the
+  /// helper's to send. A refusal takes it back. The first snapshot after the
+  /// answer is its word, as for [setPanelFold].
+  Future<void> setProcessRows(int rows) {
+    final asked = (rows: rows, ask: ++_rowAsks, answered: false);
+    _rowsAsked = asked;
+    _notify();
+    return _attempt(() async {
+      try {
+        await _client.request<Map<String, Object?>>(
+          type: 'set_process_rows',
+          payload: {'rows': rows},
+        );
+        if (_rowsAsked == asked) {
+          _rowsAsked = (rows: rows, ask: asked.ask, answered: true);
+        }
+      } catch (_) {
+        // Taken back before the refusal is put in words. A later press owns
+        // it instead.
+        if (_rowsAsked == asked) _rowsAsked = null;
+        rethrow;
+      }
+    });
+  }
+
+  /// The length of the list asked of the helper and not shown yet: which
+  /// length, which ask it was, and whether the helper has answered it.
+  ({int rows, int ask, bool answered})? _rowsAsked;
+  var _rowAsks = 0;
+
+  /// Whether the length the panel shows is still on its way: the list under
+  /// the pointer is not the one the owner asked for, so it is not held yet.
+  bool get processRowsAsked => _rowsAsked != null;
+
+  /// The owner switches the sleep mode, the closed-lid hold, or both, from the
+  /// compact panel.
+  ///
+  /// Its own route rather than the whole settings object, like muting and
+  /// pinning above: two windows sending settings whole would race each other for
+  /// every field in it, and the panel would hand back a theme the owner had just
+  /// changed in the other window.
+  ///
+  /// The panel shows them from the press on ([settings]), until a snapshot
+  /// says the same; a refusal takes them back. The first snapshot after the
+  /// answer is the helper's word, as for [setPanelFold].
+  Future<void> setSleepChoices({SleepMode? mode, bool? lidHoldEnabled}) {
+    final modeAsked = mode == null
+        ? null
+        : (mode: mode, ask: ++_sleepAsks, answered: false);
+    final lidAsked = lidHoldEnabled == null
+        ? null
+        : (held: lidHoldEnabled, ask: ++_sleepAsks, answered: false);
+    if (modeAsked != null) _modeAsked = modeAsked;
+    if (lidAsked != null) _lidAsked = lidAsked;
+    _notify();
+    return _attempt(() async {
+      try {
+        await _client.request<Map<String, Object?>>(
+          type: 'set_sleep_choices',
+          payload: {
+            if (mode != null) 'sleep_mode': sleepModeWireName(mode),
+            'lid_hold_enabled': ?lidHoldEnabled,
+          },
+        );
+        if (modeAsked != null && _modeAsked == modeAsked) {
+          _modeAsked = (
+            mode: modeAsked.mode,
+            ask: modeAsked.ask,
+            answered: true,
+          );
+        }
+        if (lidAsked != null && _lidAsked == lidAsked) {
+          _lidAsked = (held: lidAsked.held, ask: lidAsked.ask, answered: true);
+        }
+      } catch (_) {
+        // Taken back before the refusal is put in words. A later press owns
+        // them instead.
+        if (modeAsked != null && _modeAsked == modeAsked) _modeAsked = null;
+        if (lidAsked != null && _lidAsked == lidAsked) _lidAsked = null;
+        rethrow;
+      }
+    });
+  }
+
+  /// The sleep mode and the lid's hold asked of the helper and not shown
+  /// yet: which, which ask it was, and whether the helper has answered it.
+  ({SleepMode mode, int ask, bool answered})? _modeAsked;
+  ({bool held, int ask, bool answered})? _lidAsked;
+  var _sleepAsks = 0;
+
+  /// Writes the vendor's hook, and for Claude its MCP server too.
+  ///
+  /// What stands afterwards is the helper's to say, so the row cannot be drawn
+  /// ahead of it; it says the press is under way instead
+  /// ([isInstallingHook]), from the press until the last answer.
+  Future<void> installHook(AgentVendor vendor) =>
+      _changeHook(vendor, installing: true, () async {
+        await _client.request<Map<String, Object?>>(
+          type: 'install_hook',
+          payload: {'vendor': agentVendorToJson(vendor)},
+        );
+        // The button he just pressed is drawn from this answer, so it is asked
+        // again before he can wonder whether the press did anything.
+        await refreshHooks();
+        // The helper put the server beside every other hook; Claude's it only
+        // reads, and the window asks Claude Code to add it. Only where nothing
+        // of that name stands: one that is not ours is the owner's.
+        if (vendor == AgentVendor.claude &&
+            _serverOf(vendor) == McpServerState.missing) {
+          await _changeClaudeServer(adding: true);
+        }
+      });
+
+  /// Takes the vendor's hook out, said under way as [installHook] is
+  /// ([isRemovingHook]).
+  Future<void> removeHook(AgentVendor vendor) =>
+      _changeHook(vendor, installing: false, () async {
+        await _client.request<Map<String, Object?>>(
+          type: 'remove_hook',
+          payload: {'vendor': agentVendorToJson(vendor)},
+        );
+        await refreshHooks();
+        if (vendor == AgentVendor.claude &&
+            _serverOf(vendor) == McpServerState.installed) {
+          await _changeClaudeServer(adding: false);
+        }
+      });
+
+  Future<void> _changeHook(
+    AgentVendor vendor,
+    Future<void> Function() change, {
+    required bool installing,
+  }) async {
+    final pressed = (installing: installing, ask: ++_hookAsks);
+    _hookPresses[vendor] = pressed;
+    try {
+      await _attempt(change);
+    } finally {
+      if (_hookPresses[vendor] == pressed) {
+        _hookPresses.remove(vendor);
+        _notify();
+      }
+    }
+  }
+
+  /// The hooks being installed or removed, by vendor: which, and which ask
+  /// it was.
+  final _hookPresses = <AgentVendor, ({bool installing, int ask})>{};
+  var _hookAsks = 0;
+
+  /// Whether the vendor's hook is being installed or repaired, until every
+  /// answer it waits on is in.
+  bool isInstallingHook(AgentVendor vendor) =>
+      _hookPresses[vendor]?.installing ?? false;
+
+  /// Whether the vendor's hook is being taken out.
+  bool isRemovingHook(AgentVendor vendor) =>
+      _hookPresses[vendor]?.installing == false;
+
+  McpServerState? _serverOf(AgentVendor vendor) =>
+      _hooks.where((hook) => hook.vendor == vendor).firstOrNull?.mcp;
+
+  Future<void> _changeClaudeServer({required bool adding}) async {
+    final registration = _claudeMcp;
+    if (registration == null) return;
+    final outcome = adding
+        ? await registration.install()
+        : await registration.remove();
+    // The row says what Claude's file says now, whatever Claude answered.
+    await refreshHooks();
+    if (outcome is! McpDone) throw _ClaudeMcpFailed(outcome, adding: adding);
+  }
+
+  /// One press for every hook that needs one.
+  ///
+  /// Installing on behalf of one hook republishes the bridge and writes every
+  /// standing configuration again, so the first hook asked is usually the
+  /// last. The answer after each press says who still needs one, and no hook
+  /// is asked twice: a press that could not help it the first time will not
+  /// help it the second.
+  Future<void> repairHooks() async {
+    final asked = <AgentVendor>{};
+    while (true) {
+      final next = hooksAwaitingRepair
+          .where((vendor) => !asked.contains(vendor))
+          .firstOrNull;
+      if (next == null) return;
+      asked.add(next);
+      await installHook(next);
+    }
+  }
+
+  /// What stands in each vendor's hook configuration.
+  ///
+  /// Asked rather than streamed, for the same reason the rule catalogue is: it
+  /// changes when the owner changes it, and answering costs the helper four
+  /// files and the fingerprint of a seven-megabyte bridge. An older helper does
+  /// not know the route, and that is not an error worth showing — the section
+  /// then offers what it always offered, both words at once.
+  Future<void> refreshHooks() async {
+    try {
+      final payload = await _client.request<Map<String, Object?>>(
+        type: 'describe_hooks',
+        payload: const {},
+      );
+      _hooks = HookState.listFromJson(payload);
+      _helperKnowsHooks = true;
+      _hookStampWhenAsked = _snapshot?.hookConfigurationStamp;
+      _announceHooks();
+      _notify();
+    } on HelperProtocolException catch (error) {
+      if (error.code != 'unknown_request') {
+        _fail(error, asked: false);
+        return;
+      }
+      _helperKnowsHooks = false;
+      _notify();
+    } catch (error) {
+      _fail(error, asked: false);
+    }
+  }
+
+  /// What the adb server sees.
+  ///
+  /// Asked while the devices block is on screen and never otherwise: adb is not
+  /// a measurement of the machine, and a shut panel has no business touching a
+  /// foreign daemon. An older helper does not know the route, and that is not
+  /// an error worth showing — the block then says nothing at all.
+  Future<void> refreshAdb() async {
+    try {
+      _takeAdb(
+        AdbFacts.fromJson(
+          await _client.request<Map<String, Object?>>(
+            type: 'describe_adb',
+            payload: const {},
+          ),
+        ),
+      );
+      _helperKnowsAdb = true;
+      _notify();
+    } on HelperProtocolException catch (error) {
+      if (error.code != 'unknown_request') {
+        _fail(error, asked: false);
+        return;
+      }
+      _helperKnowsAdb = false;
+      _notify();
+    } catch (error) {
+      _fail(error, asked: false);
+    }
+  }
+
+  /// Takes a new answer about adb, and with it the sentences whose rows it no
+  /// longer has.
+  ///
+  /// A sentence answers a press on a row and lives as long as that row does.
+  /// By the owner's word of 2026-09-25, asked of a refusal on an address that
+  /// stayed under the cable the phone had just been plugged into: «нужна ли она
+  /// вообще после того, как я спешно подключился по кабелю?». The phone was
+  /// there; the press it answered was on a row that was not.
+  void _takeAdb(AdbFacts facts) {
+    _adb = facts;
+    _adbProblems.removeWhere((key, problem) => !_stillShown(key, problem.row));
+    _endEmulatorWaitsListed();
+  }
+
+  /// The same for the iOS half, whose one press — forgetting — has a sentence
+  /// to lose too: an iPhone that attaches while its refusal stands has no
+  /// forget button left for the sentence to be about.
+  void _takeIos(IosFacts facts) {
+    _ios = facts;
+    _adbProblems.removeWhere((key, problem) => !_stillShown(key, problem.row));
+    _endSimulatorWaitsBooted();
+  }
+
+  /// Whether the row a press on [key] was made on is still on the list as the
+  /// same kind of row. Told by kind as well as by name: the phone the server
+  /// lists at a remembered address goes by that address too, and a refusal
+  /// kept under it would say, beside a live phone, that nothing answers there.
+  /// A press on no row — the server's — is under nothing that could go.
+  bool _stillShown(String key, DeviceRowKind? row) =>
+      row == null || _rowOf(key) == row;
+
+  /// Which kind of row goes by [key] in either half of the block, or among
+  /// the leases. None of them can claim another's: an iPhone's row and a
+  /// lease's go by prefixed names.
+  DeviceRowKind? _rowOf(String key) =>
+      _ios.rowOf(key) ??
+      _adb.rowOf(key) ??
+      ((_snapshot?.deviceLeases.keys ?? const <String>[]).any(
+            (device) => leasedRowKey(device) == key,
+          )
+          ? DeviceRowKind.leased
+          : null);
+
+  /// What is plugged into this Mac on the iOS side.
+  ///
+  /// Asked beside [refreshAdb] and on the same terms: while the devices block is
+  /// on screen and never otherwise. A question only — `usbmuxd` belongs to macOS
+  /// and is always running, so there is no server to raise and no state of one
+  /// to report; nothing attached and no daemon to ask look the same from here,
+  /// and both mean the block says nothing about iOS.
+  Future<void> refreshIos() async {
+    try {
+      _takeIos(
+        IosFacts.fromJson(
+          await _client.request<Map<String, Object?>>(
+            type: 'describe_ios',
+            payload: const {},
+          ),
+        ),
+      );
+      _helperKnowsIos = true;
+      _notify();
+    } on HelperProtocolException catch (error) {
+      if (error.code != 'unknown_request') {
+        _fail(error, asked: false);
+        return;
+      }
+      _helperKnowsIos = false;
+      _notify();
+    } catch (error) {
+      _fail(error, asked: false);
+    }
+  }
+
+  /// Whether the helper can say anything about adb at all.
+  bool get knowsAdb => _helperKnowsAdb;
+
+  /// Whether the helper knows the iOS route. False between an app update and
+  /// the helper catching up, and then the block shows the adb half alone.
+  bool get knowsIos => _helperKnowsIos;
+
+  AdbFacts get adb => _adb;
+
+  IosFacts get ios => _ios;
+
+  /// The presses whose answer has not come back yet, by the row they were made
+  /// on. `host:connect` can sit for twelve seconds, and a button that stays
+  /// pressable for that long gets pressed five times.
+  AdbPress? adbUnderWay(String key) => _adbUnderWay[key];
+
+  /// All of [adbUnderWay] at once, as it stands now: what the devices block
+  /// is built again for.
+  Map<String, AdbPress> get adbPressesUnderWay => Map.of(_adbUnderWay);
+
+  Future<bool> connectDeviceOverWifi(String serial, {int port = 5555}) =>
+      _adbCommand(serial, AdbPress.toWifi, {
+        'serial': serial,
+        'port': port,
+      }, 'connect_device_over_wifi');
+
+  Future<bool> connectDeviceAtAddress(String address) => _adbCommand(
+    address,
+    AdbPress.connectAgain,
+    {'address': address},
+    'connect_device_at_address',
+  );
+
+  /// Takes a remembered address out of the block for good.
+  ///
+  /// Touches no adb server: what it undoes is a row in the helper's database,
+  /// which is why the button beside it stands even when no server is running.
+  Future<bool> forgetDeviceAddress(String address) => _adbCommand(
+    address,
+    AdbPress.forget,
+    {'address': address},
+    'forget_adb_address',
+  );
+
+  /// Takes a remembered iPhone out of the block for good, by the owner's word
+  /// of 2026-09-25.
+  ///
+  /// The same press as [forgetDeviceAddress], and it touches even less: no
+  /// daemon at all, only what the helper keeps of the phone. Its answers stand
+  /// with the adb ones, under the name the iPhone's row goes by — the block
+  /// draws both halves and has one place for what a press could not do.
+  Future<bool> forgetIosDevice(String udid) => _adbCommand(
+    iosRowKey(udid),
+    AdbPress.forget,
+    {'udid': udid},
+    'forget_ios_device',
+    ios: true,
+  );
+
+  /// Does to an iPhone what Xcode does before a build, when Flutter would
+  /// refuse it over Developer Mode — by the owner's word of 2026-09-26.
+  ///
+  /// On 2026-09-26 Flutter refused a phone whose Developer Mode was on, because
+  /// CoreDevice had not loaded what it keeps about the phone; `devicectl
+  /// device info details` loaded it in three seconds and the next build went
+  /// through. This is that command, and the first press that reaches an
+  /// iPhone itself. Its answers stand with the others under the phone's row.
+  Future<bool> prepareIosDevice(String udid) => _adbCommand(
+    iosRowKey(udid),
+    AdbPress.prepare,
+    {'udid': udid},
+    'prepare_ios_device',
+    ios: true,
+  );
+
+  /// Pairs an iPhone with Xcode, when Flutter would refuse it as unpaired —
+  /// by the owner's word of 2026-10-05, «а как спарить? из приложения не
+  /// можем это сделать?».
+  ///
+  /// `devicectl manage pair`, the second press that reaches an iPhone itself
+  /// and the only one that can make the phone ask whether to trust this Mac.
+  /// A phone that already trusts it is paired without a word, in 0.27 s when
+  /// measured.
+  Future<bool> pairIosDevice(String udid) => _adbCommand(
+    iosRowKey(udid),
+    AdbPress.pair,
+    {'udid': udid},
+    'pair_ios_device',
+    ios: true,
+  );
+
+  Future<bool> disconnectDevice(String address) => _adbCommand(
+    address,
+    AdbPress.disconnect,
+    {'address': address},
+    'disconnect_device',
+  );
+
+  Future<bool> startAdbServer() =>
+      _adbCommand('server', AdbPress.startServer, const {}, 'start_adb_server');
+
+  /// Takes a free phone for the owner, for the helper's four hours: agents
+  /// are then told it is held, as by any session. By the phone's own name —
+  /// `ro.serialno` or the UDID, the key its lease is kept under — which the
+  /// helper finds by any of the names it goes by; [row] is the name the
+  /// press waits under, the one the row's other presses use.
+  ///
+  /// See `docs/records/2026-11-04-device-lease-design.md`, «Панель».
+  Future<bool> setDeviceLease(String device, {required String row}) async =>
+      await _leaseCommand(
+        device,
+        row,
+        AdbPress.takeLease,
+        'set_device_lease',
+      ) !=
+      null;
+
+  /// Ends the lease on a phone, whoever holds it: the owner's hand, and the
+  /// phone goes to the next in its queue.
+  Future<bool> dropDeviceLease(String device, {required String row}) async =>
+      await _leaseCommand(
+        device,
+        row,
+        AdbPress.releaseLease,
+        'drop_device_lease',
+      ) !=
+      null;
+
+  /// «Take now»: the phone a session holds is the owner's now, past the
+  /// queue, and the session is told. What it was told comes back, for the
+  /// panel to type into it; nothing when nobody was told or the press was
+  /// refused. See `docs/records/2026-11-06-lease-handover-design.md`.
+  Future<LeaseTold?> seizeDeviceLease(
+    String device, {
+    required String row,
+  }) async => _told(
+    await _leaseCommand(device, row, AdbPress.takeLease, 'seize_device_lease'),
+  );
+
+  /// The two asks to hand a phone over: the session holding the phone
+  /// is asked to finish within the helper's grace, after which the phone
+  /// goes [to] the owner or to the next in line. What the session was told
+  /// comes back, as from [seizeDeviceLease].
+  Future<LeaseTold?> handOverDeviceLease(
+    String device, {
+    required String row,
+    required HandoverTarget to,
+  }) async => _told(
+    await _leaseCommand(
+      device,
+      row,
+      AdbPress.handOverLease,
+      'hand_over_device_lease',
+      extra: {'to': to.name},
+    ),
+  );
+
+  /// The note about the phone [device] that the helper left for the session
+  /// [sessionId] of [vendor] (`claude`, `codex`) — the phone it queued for is
+  /// its now, or the owner took it or wants it back — taken out of the
+  /// session's box for the window to type into its console, so that it does
+  /// not come twice. Nothing when no such note is in the box any more (the
+  /// session's own call took it, or the lease moved on), or the helper did
+  /// not answer: the note, if any, stays in the box. With [back], the note
+  /// taken, the console did not take the words after all, and the note goes
+  /// back into the box. Tasks 45 and 48 of the tracker.
+  Future<String?> takeLeaseNotice(
+    String device, {
+    required String vendor,
+    required String sessionId,
+    String? back,
+  }) async {
+    try {
+      return _notice(
+        await _client.request<Map<String, Object?>>(
+          type: 'take_lease_notice',
+          payload: {
+            'device': device,
+            'vendor': vendor,
+            'session_id': sessionId,
+            'back': ?back,
+          },
+        ),
+      );
+    } catch (_) {
+      // A refusal or a silence leaves the note in the box, which is the
+      // word the session gets without the window.
+      return null;
+    }
+  }
+
+  static LeaseTold? _told(Map<String, Object?>? answer) {
+    final notice = _notice(answer);
+    if (notice == null) return null;
+    return (
+      notice: notice,
+      to: switch ((answer?['notice_vendor'], answer?['notice_session_id'])) {
+        (final String vendor, final String sessionId) => (
+          vendor: vendor,
+          sessionId: sessionId,
+        ),
+        _ => null,
+      },
+    );
+  }
+
+  static String? _notice(Map<String, Object?>? answer) =>
+      switch (answer?['notice']) {
+        final String notice when notice.isNotEmpty => notice,
+        _ => null,
+      };
+
+  /// A press on a phone's lease, from the turning to the lease as the panel
+  /// then shows it, and its refusal under the phone's row.
+  ///
+  /// Not [_adbCommand]: a lease is a row in the helper's own database and
+  /// asks neither adb nor `usbmuxd` anything, so neither list is asked again
+  /// afterwards — the helper publishes a snapshot with the lease as it now
+  /// stands. Until that snapshot is in, the press stays under way: the answer
+  /// alone leaves the row's lock as it was, and a button pressable again under
+  /// an unchanged lock is pressed twice. The refusal, and the word when the
+  /// phone was taken a moment before, stand under [row], where the row's other
+  /// presses put theirs.
+  ///
+  /// The helper's answer, or nothing when the press was refused.
+  Future<Map<String, Object?>?> _leaseCommand(
+    String device,
+    String row,
+    AdbPress press,
+    String type, {
+    Map<String, Object?> extra = const {},
+  }) async {
+    _adbUnderWay[row] = press;
+    final kind = _rowOf(row);
+    _adbProblems.remove(row);
+    _notify();
+    try {
+      final answer = await _client.request<Map<String, Object?>>(
+        type: type,
+        payload: {'device': device, ...extra},
+      );
+      // A session took the phone between the snapshot the card was drawn
+      // from and the press: the helper does not take it from the session,
+      // and says who has it.
+      final held = answer['result'] == 'held';
+      if (held) {
+        _adbProblems[row] = (said: _heldBy(answer['holder']), row: kind);
+      } else if (answer['saved'] == false) {
+        // Done, and not written down: the panel shows the lease as decided,
+        // and only a restart of the helper would forget it.
+        _adbProblems[row] = (
+          said: lookupAppLocalizations(resolvedLocale).failureLeaseNotSaved,
+          row: kind,
+        );
+      }
+      // Nothing changed — a phone someone else holds, the owner's own lease
+      // that a waiting session keeps at its end (`kept`), or a release of a
+      // lease there was not (`drop_device_lease` names the device only when
+      // it dropped one) — so nothing will be published about it: the press
+      // stands again now, as after a refusal. With monitoring off there is no
+      // cycle to publish anything else either.
+      final changed = switch (type) {
+        'set_device_lease' => !held && answer['result'] != 'kept',
+        'seize_device_lease' => true,
+        _ => answer['device'] != null,
+      };
+      if (changed) {
+        _waitForLeaseSnapshot(row);
+      } else {
+        _adbUnderWay.remove(row);
+      }
+      _notify();
+      return answer;
+    } catch (error) {
+      if (_stillShown(row, kind)) {
+        _adbProblems[row] = (said: _describeLease(error, device), row: kind);
+      }
+      _adbUnderWay.remove(row);
+      _notify();
+      return null;
+    }
+  }
+
+  /// The lease presses answered and waiting for the snapshot that shows what
+  /// they did, by the name each waits under, each with the way to stop its
+  /// limit: see [_leaseCommand].
+  final Map<String, void Function()> _leasePressesAnswered = {};
+
+  /// The longest an answered lease press waits for its snapshot. The helper
+  /// publishes one as soon as the lease changes, so this is only for a
+  /// snapshot that never comes — a helper that went away between the answer
+  /// and the publishing: the button must not stay resting for good.
+  static const leaseSnapshotLimit = Duration(seconds: 5);
+
+  void _waitForLeaseSnapshot(String row) {
+    _leasePressesAnswered.remove(row)?.call();
+    _leasePressesAnswered[row] = _ticker(
+      leaseSnapshotLimit,
+      () => _endLeaseWait(row),
+    );
+  }
+
+  void _endLeaseWait(String row) {
+    _leasePressesAnswered.remove(row)?.call();
+    if (_adbUnderWay.remove(row) != null) _notify();
+  }
+
+  void _endLeaseWaits() {
+    for (final stop in _leasePressesAnswered.values) {
+      stop();
+    }
+    _leasePressesAnswered.keys.forEach(_adbUnderWay.remove);
+    _leasePressesAnswered.clear();
+  }
+
+  /// Brings the window of the emulator running [avd] forward, or starts it
+  /// when none runs — the press on an emulator's card, by the owner's word of
+  /// 2026-11-05: «нужна кнопка, чтобы показать окно эмулятора». See
+  /// `docs/records/2026-11-05-emulator-window-design.md`.
+  ///
+  /// The window does it, not the helper: only the application pressed can
+  /// hand another one the front, and an emulator the helper started would
+  /// raise adb's server where macOS keeps it off the local network. [row] is
+  /// the name the press waits under and its refusal stands under, as for the
+  /// lease.
+  ///
+  /// An emulator started stays under way until adb lists it, at most
+  /// [emulatorStartLimit]: it takes most of a minute to boot, and a button
+  /// pressable meanwhile would start a second one.
+  Future<bool> showEmulator(String avd, {required String row}) async {
+    final running = _adb.devices.any((device) => device.avdName == avd);
+    _adbUnderWay[row] = running
+        ? AdbPress.showEmulator
+        : AdbPress.startEmulator;
+    final kind = _rowOf(row);
+    _adbProblems.remove(row);
+    _notify();
+    final outcome = await _native.showEmulator(avd);
+    if (_disposed) return false;
+    if (outcome == 'started') {
+      _adbUnderWay[row] = AdbPress.startEmulator;
+      _emulatorsStarting.remove(row)?.stop();
+      _emulatorsStarting[row] = (
+        avd: avd,
+        stop: _ticker(emulatorStartLimit, () => _endEmulatorWait(row)),
+      );
+      _notify();
+      return true;
+    }
+    _adbUnderWay.remove(row);
+    final words = lookupAppLocalizations(resolvedLocale);
+    final said = switch (outcome) {
+      'shown' => null,
+      'no_window' => words.failureEmulatorNoWindow,
+      'no_emulator' => words.failureEmulatorNoSdk,
+      'failed' => words.failureEmulatorNotStarted,
+      _ => words.failureEmulatorRefused,
+    };
+    if (said != null && _stillShown(row, kind)) {
+      _adbProblems[row] = (said: said, row: kind);
+    }
+    _notify();
+    return said == null;
+  }
+
+  /// The longest a started emulator stays under way. One measured on this Mac
+  /// booted from its snapshot in under twenty seconds; a cold boot takes
+  /// longer, and one that never comes must not leave the button resting for
+  /// good.
+  static const emulatorStartLimit = Duration(seconds: 90);
+
+  /// The emulators started from the panel and not yet listed by adb, by the
+  /// name the press waits under, each with its AVD and the way to stop its
+  /// limit.
+  final Map<String, ({String avd, void Function() stop})> _emulatorsStarting =
+      {};
+
+  /// The limit ran out with no emulator of that AVD in adb's list: the press
+  /// stands again, and the row says so.
+  void _endEmulatorWait(String row) {
+    final starting = _emulatorsStarting.remove(row);
+    if (starting == null) return;
+    starting.stop();
+    _adbUnderWay.remove(row);
+    final kind = _rowOf(row);
+    if (_stillShown(row, kind)) {
+      _adbProblems[row] = (
+        said: lookupAppLocalizations(resolvedLocale).failureEmulatorSlow,
+        row: kind,
+      );
+    }
+    _notify();
+  }
+
+  /// Ends the wait of every started emulator adb now lists.
+  void _endEmulatorWaitsListed() {
+    if (_emulatorsStarting.isEmpty) return;
+    final listed = {for (final device in _adb.devices) ?device.avdName};
+    _emulatorsStarting.removeWhere((row, starting) {
+      if (!listed.contains(starting.avd)) return false;
+      starting.stop();
+      _adbUnderWay.remove(row);
+      return true;
+    });
+  }
+
+  void _endEmulatorWaits() {
+    for (final starting in _emulatorsStarting.values) {
+      starting.stop();
+    }
+    _emulatorsStarting.keys.forEach(_adbUnderWay.remove);
+    _emulatorsStarting.clear();
+    for (final starting in _simulatorsStarting.values) {
+      starting.stop();
+    }
+    _simulatorsStarting.keys.forEach(_adbUnderWay.remove);
+    _simulatorsStarting.clear();
+  }
+
+  /// Brings the booted simulator [udid] forward in Simulator, or boots it
+  /// and opens it there — the press on a simulator's row or card, the
+  /// twin of [showEmulator]. See
+  /// `docs/records/2026-11-06-simulator-lease-design.md`.
+  ///
+  /// A simulator booted stays under way until the helper lists it booted,
+  /// at most [emulatorStartLimit].
+  Future<bool> showSimulator(String udid, {required String row}) async {
+    final booted = _ios.simulators.any(
+      (simulator) => simulator.udid == udid && simulator.booted,
+    );
+    _adbUnderWay[row] = booted
+        ? AdbPress.showSimulator
+        : AdbPress.startSimulator;
+    final kind = _rowOf(row);
+    _adbProblems.remove(row);
+    _notify();
+    final outcome = await _native.showSimulator(udid);
+    if (_disposed) return false;
+    if (outcome == 'started') {
+      _adbUnderWay[row] = AdbPress.startSimulator;
+      _simulatorsStarting.remove(row)?.stop();
+      _simulatorsStarting[row] = (
+        udid: udid,
+        stop: _ticker(emulatorStartLimit, () => _endSimulatorWait(row)),
+      );
+      _notify();
+      return true;
+    }
+    _adbUnderWay.remove(row);
+    // Shown: it is up, whatever the helper has listed yet, and a start that
+    // waited for the list waits no more.
+    if (outcome == 'shown') _simulatorsStarting.remove(row)?.stop();
+    final words = lookupAppLocalizations(resolvedLocale);
+    final said = switch (outcome) {
+      'shown' => null,
+      'no_simulator' => words.failureSimulatorNoXcode,
+      'failed' => words.failureSimulatorNotStarted,
+      _ => words.failureSimulatorRefused,
+    };
+    if (said != null && _stillShown(row, kind)) {
+      _adbProblems[row] = (said: said, row: kind);
+    }
+    _notify();
+    return said == null;
+  }
+
+  /// The simulators booted from the panel and not yet listed booted, by the
+  /// name the press waits under: see [_emulatorsStarting].
+  final Map<String, ({String udid, void Function() stop})> _simulatorsStarting =
+      {};
+
+  /// The limit ran out with the simulator still listed as stopped.
+  void _endSimulatorWait(String row) {
+    final starting = _simulatorsStarting.remove(row);
+    if (starting == null) return;
+    starting.stop();
+    _adbUnderWay.remove(row);
+    final kind = _rowOf(row);
+    if (_stillShown(row, kind)) {
+      _adbProblems[row] = (
+        said: lookupAppLocalizations(resolvedLocale).failureSimulatorSlow,
+        row: kind,
+      );
+    }
+    _notify();
+  }
+
+  /// Ends the wait of every started simulator the helper now lists booted.
+  void _endSimulatorWaitsBooted() {
+    if (_simulatorsStarting.isEmpty) return;
+    final booted = {
+      for (final simulator in _ios.simulators)
+        if (simulator.booted) simulator.udid,
+    };
+    _simulatorsStarting.removeWhere((row, starting) {
+      if (!booted.contains(starting.udid)) return false;
+      starting.stop();
+      _adbUnderWay.remove(row);
+      return true;
+    });
+  }
+
+  /// Who holds a phone the owner could not take, from the helper's answer.
+  String _heldBy(Object? holder) {
+    final words = lookupAppLocalizations(resolvedLocale);
+    LeaseHolderView? view;
+    if (holder is Map<String, Object?>) {
+      try {
+        view = LeaseHolderView.fromJson(holder);
+      } on FormatException {
+        view = null;
+      }
+    }
+    return switch (view) {
+      final SessionHolder session => words.leaseAlreadyHeld(
+        leaseHolderName(words, session),
+      ),
+      OwnerHolder() => words.leaseHeldByYou,
+      null => words.leaseAlreadyHeldBySomeone,
+    };
+  }
+
+  /// A refusal of a lease press, in the owner's words. The lease routes'
+  /// codes are said here, beside [_describe] rather than in it: the phone a
+  /// refusal names is the one pressed, which only this press knows.
+  /// `protocol/fixtures/device-lease-owner-failures.json` lists every code the
+  /// owner's two routes can send.
+  String _describeLease(Object error, String device) {
+    final words = lookupAppLocalizations(resolvedLocale);
+    return switch (error) {
+      HelperProtocolException(:final code) => switch (code) {
+        'no_such_device' => words.failureLeaseNoSuchDevice(device),
+        'owner_only' => words.failureLeaseOwnerOnly,
+        // The helper is up and its lease desk is not, yet: the same as a
+        // helper not ready to answer at all.
+        'runtime_stage_unavailable' => words.failureRuntimeUnavailable,
+        _ => _describe(error),
+      },
+      _ => _describe(error),
+    };
+  }
+
+  /// What the last press on each row could not do, in the owner's language,
+  /// by the key its press went by: a serial, an address, `server`, or the
+  /// name of an iPhone's row — see [forgetIosDevice].
+  ///
+  /// Kept here rather than sent to the banner, because the panel has no banner:
+  /// only the dashboard reads [operationError], and a press in the panel that
+  /// answered nothing is exactly how this work first went wrong — the owner
+  /// pressed, his phone moved, and nothing on screen said whether it had
+  /// worked.
+  ///
+  /// One per row rather than one for the block, by the owner's word of
+  /// 2026-09-24 — «если я одновременно буду искать два телефона, то ошибка
+  /// последнего затирает ошибку первого». A press on a row clears that row's
+  /// sentence and no other; [dismissAdbProblem] clears one by hand; and a
+  /// sentence goes by itself once its row has — see [_takeAdb].
+  Map<String, String> get adbProblems => Map.unmodifiable({
+    for (final MapEntry(:key, :value) in _adbProblems.entries) key: value.said,
+  });
+
+  /// Takes the sentence under one row away once the owner has read it.
+  ///
+  /// By his word of 2026-09-24. Until then the sentence stood until the next
+  /// press, and a press is the one thing a sentence saying the phone is away
+  /// asks him not to make. Nothing is sent anywhere: the sentence is the
+  /// panel's, not adb's.
+  void dismissAdbProblem(String key) {
+    if (_adbProblems.remove(key) != null) _notify();
+  }
+
+  /// One press in the devices block, from the turning to its answer.
+  ///
+  /// [ios] for a press on an iPhone's row, whose list is the other half of the
+  /// block and is the one asked again once the answer is in.
+  Future<bool> _adbCommand(
+    String key,
+    AdbPress press,
+    Map<String, Object?> payload,
+    String type, {
+    bool ios = false,
+  }) async {
+    _adbUnderWay[key] = press;
+    // Asked before the press, from the list it was made on: the row can leave
+    // the list while the press waits — the owner plugging the cable in, say —
+    // and its answer has to know what it was said about.
+    final row = _rowOf(key);
+    _adbProblems.remove(key);
+    _notify();
+    try {
+      final answer = await _client.request<Map<String, Object?>>(
+        type: type,
+        payload: payload,
+      );
+      // `start_adb_server` answers with the whole picture, so the block is
+      // redrawn from the press itself rather than from the next ask.
+      if (answer.containsKey('server')) {
+        _takeAdb(AdbFacts.fromJson(answer));
+        _helperKnowsAdb = true;
+      }
+      return true;
+    } catch (error) {
+      // Not said at all about a row that went while the press waited: the
+      // next answer about adb would take it away anyway.
+      if (_stillShown(key, row)) {
+        _adbProblems[key] = (said: _describe(error), row: row);
+      }
+      return false;
+    } finally {
+      _adbUnderWay.remove(key);
+      _notify();
+      // The row he pressed is drawn from what the server sees, so it is asked
+      // again before he can wonder whether the press did anything.
+      if (ios) {
+        await refreshIos();
+      } else if (type != 'start_adb_server') {
+        await refreshAdb();
+      }
+    }
+  }
+
+  /// Whether the helper can say what state a hook is in.
+  bool get knowsHooks => _helperKnowsHooks;
+
+  List<HookState> get hooks => _hooks;
+
+  /// The vendors whose hook stands in the configuration and will not run
+  /// until the agent has shown it to the owner — Codex's `/hooks`.
+  ///
+  /// Read from the same answer the banner is said from, so the banner and the
+  /// row with what is open cannot disagree about which hook it is.
+  List<AgentVendor> get unshownHooks => [
+    for (final hook in _hooks)
+      if (hook.reasons.contains(HookRepairReason.hooksNotTrusted)) hook.vendor,
+  ];
+
+  /// The vendors whose hook a press here would repair.
+  ///
+  /// Trust alone is not that: Codex records it on its own screen, and it has
+  /// a row and a banner of its own. Everything else a standing hook can be
+  /// told is lifted by writing it again — the same line the settings page
+  /// draws its buttons by.
+  List<AgentVendor> get hooksAwaitingRepair => [
+    for (final hook in _hooks)
+      if (hook.state == HookInstallationState.needsRepair &&
+          (hook.reasons.isEmpty ||
+              hook.reasons.any(
+                (reason) => reason != HookRepairReason.hooksNotTrusted,
+              )))
+        hook.vendor,
+  ];
+
+  Future<bool> setTelegramToken(String token) => _command(() async {
+    await _client.request<Map<String, Object?>>(
+      type: 'set_telegram_token',
+      payload: {'token': token},
+    );
+  });
+
+  Future<BindingChallenge?> beginBinding() => _attempt(
+    () async => BindingChallenge.fromJson(
+      await _client.request<Map<String, Object?>>(
+        type: 'begin_binding',
+        payload: const {},
+      ),
+    ),
+  );
+
+  /// The sessions whose stop is under way, from the first press to the last
+  /// dialog closing.
+  final Set<String> _stopping = {};
+
+  /// Whether this session already has a stop running.
+  ///
+  /// The press is answered by a round trip to the helper and the helper waits
+  /// ten seconds between its signals, so the screen stands still exactly when a
+  /// hand reaches for the button again. A second flow would ask for a second
+  /// challenge — one issued against the tree as it stood before the first kill.
+  bool isStopping(String sessionId) => _stopping.contains(sessionId);
+
+  /// Claims the stop for this session, answering false when one is already
+  /// running. The press that claims it is the one that runs the flow.
+  bool claimStop(String sessionId) {
+    if (!_stopping.add(sessionId)) return false;
+    _notify();
+    return true;
+  }
+
+  void releaseStop(String sessionId) {
+    if (!_stopping.remove(sessionId)) return;
+    _notify();
+  }
+
+  Future<StopChallenge?> prepareStop(String sessionId) => _attempt(
+    () async => StopChallenge.fromJson(
+      await _client.request<Map<String, Object?>>(
+        type: 'prepare_stop',
+        payload: {'session_id': sessionId},
+      ),
+    ),
+  );
+
+  /// One process of the owner's own, named by the pair that says which process
+  /// it is. The helper decides whether that pair is still something it may
+  /// signal; this side only says which row was pressed.
+  Future<StopChallenge?> prepareProcessStop({
+    required int pid,
+    required DateTime startedAt,
+  }) => _attempt(
+    () async => StopChallenge.fromJson(
+      await _client.request<Map<String, Object?>>(
+        type: 'prepare_process_stop',
+        payload: {
+          'pid': pid,
+          'started_at': startedAt.toUtc().toIso8601String(),
+        },
+      ),
+    ),
+  );
+
+  /// Every process of a gathered row, each by its pair, in one stop. One
+  /// stop rather than one each: the helper answers the window's requests in
+  /// turn, and three stops of a ten-second wait held the line for thirty.
+  Future<StopChallenge?> prepareProcessesStop(
+    List<({int pid, DateTime startedAt})> processes,
+  ) => _attempt(
+    () async => StopChallenge.fromJson(
+      await _client.request<Map<String, Object?>>(
+        type: 'prepare_processes_stop',
+        payload: {
+          'processes': [
+            for (final process in processes)
+              {
+                'pid': process.pid,
+                'started_at': process.startedAt.toUtc().toIso8601String(),
+              },
+          ],
+        },
+      ),
+    ),
+  );
+
+  /// Which processes of a question the owner is reading still run.
+  ///
+  /// Asked every second while the question is up, so it is not an operation:
+  /// it neither marks the window busy nor speaks of an error. A check that
+  /// fails leaves the question as it was, and the press checks everything
+  /// again anyway.
+  Future<StopCheck?> checkStop(String challengeId) async {
+    try {
+      return StopCheck.fromJson(
+        await _client.request<Map<String, Object?>>(
+          type: 'check_stop',
+          payload: {'challenge_id': challengeId},
+        ),
+      );
+    } on Object {
+      return null;
+    }
+  }
+
+  Future<StopResult?> confirmStop(String challengeId) => _attempt(
+    () async => StopResult.fromJson(
+      await _client.request<Map<String, Object?>>(
+        type: 'confirm_stop',
+        payload: {'challenge_id': challengeId},
+      ),
+    ),
+  );
+
+  Future<StopChallenge?> prepareForceStop(String previousResultId) => _attempt(
+    () async => StopChallenge.fromJson(
+      await _client.request<Map<String, Object?>>(
+        type: 'prepare_force_stop',
+        payload: {'previous_result_id': previousResultId},
+      ),
+    ),
+  );
+
+  Future<DiagnosticManifest?> previewDiagnostics() => _attempt(
+    () async => DiagnosticManifest.fromJson(
+      await _client.request<Map<String, Object?>>(
+        type: 'preview_diagnostics',
+        payload: const {},
+      ),
+    ),
+  );
+
+  /// Exports what the owner approved, named by the hash of that exact manifest.
+  /// Returns the file name the helper wrote.
+  Future<String?> exportDiagnostics({
+    required String manifestHash,
+    required String destinationPath,
+  }) => _attempt(() async {
+    final payload = await _client.request<Map<String, Object?>>(
+      type: 'export_diagnostics',
+      payload: {
+        'manifest_hash': manifestHash,
+        'destination_path': destinationPath,
+      },
+    );
+    return payload['filename'] as String? ?? '';
+  });
+
+  Future<ReleaseStatus?> checkForUpdates() => _attempt(
+    () async => ReleaseStatus.fromJson(
+      await _client.request<Map<String, Object?>>(
+        type: 'check_for_updates',
+        payload: const {},
+      ),
+    ),
+  );
+
+  Future<UninstallPlan?> prepareUninstall() => _attempt(
+    () async => UninstallPlan.fromJson(
+      await _client.request<Map<String, Object?>>(
+        type: 'prepare_uninstall',
+        payload: const {},
+      ),
+    ),
+  );
+
+  Future<bool> removeIntegrations() => _command(() async {
+    await _client.request<Map<String, Object?>>(
+      type: 'remove_integrations',
+      payload: const {},
+    );
+  });
+
+  /// Asks the helper to stop. The answer arrives before the process is gone, so
+  /// the caller has to watch the socket rather than believe this reply.
+  Future<bool> shutdownHelper() => _command(() async {
+    await _client.request<Map<String, Object?>>(
+      type: 'shutdown',
+      payload: const {},
+    );
+  });
+
+  Future<void> refreshRegistrations() => _attempt(asked: false, () async {
+    // A window that owns no buttons has nothing to do with what the system
+    // thinks is registered, and asking would only raise an error it cannot act
+    // on.
+    if (!speaksToHost) return;
+    final helper = await _native.helperStatus();
+    final loginItem = await _native.mainAppLoginStatus();
+    _helperRegistration = helper;
+    _loginItemRegistration = loginItem;
+  });
+
+  /// Registers the helper, and first clears whatever would refuse the
+  /// registration.
+  ///
+  /// Three things have to happen and only the last one used to. Ad-hoc signing
+  /// ties the launch constraint to the file's hash, so a rebuilt helper is a
+  /// different program to the system and the standing record refuses it. That
+  /// record survives a job launchd has already given up on, so it has to be
+  /// removed; and a live job survives the removal, so it has to stop first.
+  ///
+  /// This does not make the cycle unnecessary — without a Developer ID it is
+  /// needed after every rebuild that relinks the helper. It makes it stop being
+  /// something to remember, and stop needing a terminal.
+  /// Whether the registration cycle is running.
+  ///
+  /// Told apart from [isBusy], which every operation sets: this is the one that
+  /// can take half a minute, because it waits to find out whether the helper
+  /// actually came up, and it is the one worth showing progress for.
+  bool get isRegisteringHelper => _registeringHelper;
+
+  /// Whether the registration has already been issued without being asked in
+  /// this run. Once, whatever happens next: a cycle that failed will fail again
+  /// on the next reconnection, and a person watching a window try the same
+  /// thing every few seconds has been given a fault, not a convenience.
+  var _registeredUnasked = false;
+
+  /// Registers the helper without being asked, when the machine plainly needs
+  /// it, by the owner's word of 2026-09-08: «можно и без него автоматически
+  /// цикл регистрации helper».
+  ///
+  /// Two cases and only two.
+  ///
+  /// **Nothing is registered** — a first install. The person who just opened
+  /// saqlume has no reason to know that a background item is what makes it
+  /// work, and the README asking him to find it in Settings is a step that can
+  /// be taken for him.
+  ///
+  /// **The helper answering is another release** — a reinstall. The launch
+  /// record still points at the bundle that was replaced, and without a
+  /// Developer ID the constraint is tied to the file's hash, so the helper that
+  /// comes up is the one from before or none at all. The versions say it: one
+  /// number for the application and the helper both, because they ship in one
+  /// bundle.
+  ///
+  /// What it does **not** do is act on `requiresApproval`. macOS is holding the
+  /// item and waiting for the person; issuing the registration again cannot
+  /// move that, and the window already says in words what will. Nor does it act
+  /// on the build moment, which on the owner's own machine differs almost
+  /// always and would mean a cycle after every rebuild he did not ask for.
+  ///
+  /// Only the window that owns registration does this: the panel reads.
+  void _registerIfTheMachineNeedsIt() {
+    if (!speaksToHost || _registeredUnasked || _registeringHelper) return;
+    final registration = _helperRegistration;
+    final nothingRegistered =
+        registration == NativeServiceStatus.notRegistered ||
+        registration == NativeServiceStatus.notFound;
+    final ours = appVersion;
+    final theirs = helperVersion;
+    final anotherRelease = ours != null && theirs != null && ours != theirs;
+    if (!nothingRegistered && !anotherRelease) return;
+    _registeredUnasked = true;
+    unawaited(registerHelper());
+  }
+
+  Future<void> registerHelper() => _attempt(() async {
+    _registeringHelper = true;
+    _notify();
+    try {
+      await _runRegistrationCycle();
+    } finally {
+      _registeringHelper = false;
+      _notify();
+    }
+  });
+
+  Future<void> _runRegistrationCycle() async {
+    // Two passes, and the reason is a race rather than a superstition.
+    // Unregistering returns before the system has actually invalidated the
+    // launch record: measured once, the invalidation landed ten seconds later.
+    // A registration issued in the meantime finds the record still there and
+    // reuses it — checksum of the previous binary and all — so the helper is
+    // refused by its own launch constraint. The failed attempt takes long
+    // enough for the invalidation to land, which is why a second pass finds a
+    // clean record and succeeds.
+    //
+    // Judged by outcome rather than by pausing a guessed number of seconds: the
+    // thing worth knowing is whether the helper came up, and that is a fact the
+    // panel can check.
+    for (var attempt = 0; attempt < 2; attempt++) {
+      await _stopHelperIfRunning();
+      // Not guarded: registering over a record that is still there recreates
+      // exactly the state this exists to clear.
+      _helperRegistration = await _native.unregisterHelper();
+      _helperRegistration = await _native.registerHelper();
+      // The system took the record and is waiting for the owner to allow it in
+      // Login Items. Nothing in this cycle brings the helper up until he does:
+      // a second pass would spend another deadline waiting for a program the
+      // system will not start, and end by advising him to press the button
+      // again — the one thing that cannot help. What does help is already on
+      // the screen, in the panel's own words, because the registration state
+      // says it.
+      if (_helperRegistration == NativeServiceStatus.requiresApproval) return;
+      if (await _waitForHelperToAnswer()) return;
+    }
+    throw const HelperDidNotStart();
+  }
+
+  Future<void> _stopHelperIfRunning() async {
+    if (!isConnected) return;
+    try {
+      await _client.request<Map<String, Object?>>(
+        type: 'shutdown',
+        payload: const {},
+      );
+    } on HelperProtocolException {
+      // Asking politely is the courtesy, not the mechanism. A helper too old to
+      // know this route is exactly the one this cycle exists to replace, and
+      // unregistering signals the job anyway — which is how it ended before this
+      // step existed at all.
+      return;
+    } on HelperDisconnectedException {
+      // It answers the shutdown and then goes, and the two are close enough
+      // together that the socket sometimes breaks first. A helper that left is
+      // what this step was asking for, not a reason to stop the cycle and tell
+      // the owner the helper disconnected.
+      return;
+    }
+    // The answer arrives before the process is gone, so the socket going quiet
+    // is the evidence, not the reply.
+    await waitForHelperToStop();
+  }
+
+  /// Whether the helper came up, waited for rather than assumed.
+  ///
+  /// A registration that succeeded says the record was written, not that the
+  /// program behind it was allowed to run — which is the whole failure this
+  /// exists to notice.
+  Future<bool> _waitForHelperToAnswer() async {
+    if (isConnected) return true;
+    final answered = Completer<bool>();
+    void watch() {
+      if (isConnected && !answered.isCompleted) answered.complete(true);
+    }
+
+    addListener(watch);
+    try {
+      return await answered.future.timeout(
+        _helperStartDeadline,
+        onTimeout: () => false,
+      );
+    } finally {
+      removeListener(watch);
+    }
+  }
+
+  /// Waits for the socket to go quiet, which is the only evidence that the
+  /// helper actually left. It gives up after a while rather than waiting for
+  /// good: whatever comes next reports the refusal if the helper is somehow
+  /// still there.
+  /// Answers whether the socket actually went quiet: giving up is news the
+  /// caller has to act on, not a step that silently counts as done.
+  Future<bool> waitForHelperToStop() async {
+    if (!isConnected) return true;
+    final stopped = Completer<void>();
+    void watch() {
+      if (!isConnected && !stopped.isCompleted) stopped.complete();
+    }
+
+    addListener(watch);
+    try {
+      await stopped.future.timeout(
+        const Duration(seconds: 5),
+        onTimeout: () {},
+      );
+    } finally {
+      removeListener(watch);
+    }
+    return !isConnected;
+  }
+
+  Future<bool> unregisterHelper() => _command(() async {
+    _helperRegistration = await _native.unregisterHelper();
+  });
+
+  /// What macOS answers may be its own — approval in Login Items — so the
+  /// line is not drawn ahead of it; the button says it is under way instead
+  /// ([isChangingLoginItem]).
+  Future<void> setLoginItemEnabled(bool enabled) async {
+    _changingLoginItem += 1;
+    try {
+      await _attempt(() async {
+        _loginItemRegistration = await _native.setMainAppLoginEnabled(enabled);
+      });
+    } finally {
+      _changingLoginItem -= 1;
+      _notify();
+    }
+  }
+
+  var _changingLoginItem = 0;
+
+  /// Whether opening at login is being changed and macOS has not answered.
+  bool get isChangingLoginItem => _changingLoginItem > 0;
+
+  Future<void> showLoginItemsSettings() =>
+      _attempt(_native.showLoginItemsSettings);
+
+  /// Moves the data directory to the Trash. The host refuses while the helper
+  /// is still answering, so this belongs after a shutdown, not before it.
+  Future<bool> trashLocalData() => _command(_native.trashLocalData);
+
+  /// What the window lets go of before the data directory goes: whatever of
+  /// it writes there. Set by the window as it comes up.
+  Future<void> Function()? _letGoOfLocalData;
+
+  /// [letGo] is what the window does before its data goes to the Trash.
+  void beforeLocalDataGoes(Future<void> Function() letGo) =>
+      _letGoOfLocalData = letGo;
+
+  /// The data directory to the Trash, and the app quits: the window first
+  /// lets go of its terminals and its world, which write there, and once the
+  /// data is gone nothing is left to come back to. False, with the app
+  /// staying, when the host refused to move the data.
+  ///
+  /// The owner's word of 2026-11-01: the terminals close first, then the
+  /// window.
+  Future<bool> trashLocalDataAndQuit() async {
+    await _letGoOfLocalData?.call();
+    if (!await trashLocalData()) return false;
+    await _attempt(_native.quit);
+    return true;
+  }
+
+  @override
+  void dispose() {
+    // The widget lifecycle gives `dispose` no way to say «not yet», so this one
+    // starts the closing and lets it finish on its own. Whoever can wait calls
+    // [close] instead, and is handed this same closing.
+    _closing ??= _release();
+    super.dispose();
+  }
+
+  /// Closes everything the controller owns, and answers when it is closed.
+  ///
+  /// [dispose] cannot answer that: it returns `void` because `ChangeNotifier`
+  /// says so, and what it starts — cancelling two subscriptions and unwinding
+  /// the client's connection, its reconnection loop and every request still in
+  /// flight — is asynchronous to the last step. Dropped into the void, that
+  /// work outlives whoever started it: the case that ends here goes on to kill
+  /// the helper and delete the temporary home the loop is still reconnecting
+  /// to, and a scope nobody waits for is how a test process comes to hang with
+  /// nothing left to run.
+  ///
+  /// Idempotent, and safe after [dispose]: the second caller is handed the
+  /// closing that is already under way.
+  ///
+  /// **Not for a `testWidgets` teardown.** That runs on a fake clock, and a
+  /// real future awaited there is never completed by anything: the case stops
+  /// where it is, the whole suite stops with it, and what is left behind is a
+  /// `flutter_tester` with nothing to run. Waiting is for whoever has a real
+  /// event loop — the cases in `test_integration/`, which go on to kill the
+  /// helper and delete the home this is still unwinding from.
+  Future<void> close() {
+    final closing = _closing;
+    if (closing != null) return closing;
+    dispose();
+    return _closing!;
+  }
+
+  /// What closing actually is: two subscriptions and the client, whose own
+  /// unwinding covers the connection, the reconnection loop and every request
+  /// still in flight.
+  Future<void> _release() {
+    _disposed = true;
+    _stopTicking?.call();
+    _stopTicking = null;
+    _stopCountingSilence?.call();
+    _stopCountingSilence = null;
+    _endLeaseWaits();
+    _endEmulatorWaits();
+    _fallback?.removeListener(_notify);
+    _fallback?.dispose();
+    final cancellations = [
+      ?_stateSubscription?.cancel(),
+      ?_snapshotSubscription?.cancel(),
+    ];
+    _stateSubscription = null;
+    _snapshotSubscription = null;
+    return Future.wait<void>([...cancellations, _client.disconnect()]);
+  }
+
+  /// The closing, once it has been started. Held so a second caller waits for
+  /// the first one's rather than starting another.
+  Future<void>? _closing;
+
+  /// Cancelling the subscriptions does not unwind a request already in flight,
+  /// and its answer still runs through the same code that tells the widgets to
+  /// rebuild. A window closed while the app was asking the helper something
+  /// therefore reported into a notifier that no longer exists.
+  void _notify() {
+    if (_disposed) return;
+    notifyListeners();
+  }
+
+  void _acceptConnectionState(HelperConnectionState state) {
+    final wasConnected = isConnected;
+    _connectionState = state;
+    if (state == HelperConnectionState.connected) {
+      _lostAt = null;
+    } else {
+      if (wasConnected) _lostAt = _clock();
+      _heardOverThisConnection = false;
+    }
+    if (!wasConnected && state == HelperConnectionState.connected) {
+      _helperIsBack();
+      // The handshake has just said which release is answering, and that is the
+      // one thing that tells a reinstall apart from an ordinary launch.
+      _registerIfTheMachineNeedsIt();
+      // The chart covers a day and the sections below it cover an hour. Both
+      // answers are one query each, and one connection is when to ask.
+      // The side panels' hour first, then the centre's day: two small
+      // queries, and the day answered last is the one the overview reads.
+      unawaited(refreshGlanceSeries());
+      unawaited(refreshHostSeries());
+      unawaited(refreshIncidents());
+      unawaited(refreshHistory());
+      // The chart colours its height by the load rule's thresholds, so the
+      // catalogue is asked for here and not only when the settings open.
+      unawaited(refreshRules());
+      // The owner restarts the helper from the settings page itself, and the
+      // helper he restarts may be the first one that can answer for hooks at
+      // all. Asked only when the page opened, the row would keep offering both
+      // buttons until he left the page and came back.
+      unawaited(refreshHooks());
+      if (_ownerTerminal case final tty?) {
+        unawaited(_tellOwnerTerminal(tty));
+      }
+    }
+    if (wasConnected != (state == HelperConnectionState.connected)) {
+      // Either way across the line. macOS holding the helper under Login Items
+      // looks exactly like a helper that crashed — the socket stops answering
+      // for both — and only the registration tells them apart. Asked once at
+      // start-up, it went on answering "enabled" for as long as the window
+      // stayed open, and closing the panel changed nothing: it is ordered out,
+      // not rebuilt. Asked only on the way down, the warning then outlived the
+      // condition and contradicted the live dashboard under it.
+      unawaited(refreshRegistrations());
+    }
+    if (state == HelperConnectionState.incompatible) {
+      // The versions themselves reach whoever was waiting on a request; the
+      // stream carries only the fact, so this says only what the fact means.
+      _operationError = lookupAppLocalizations(resolvedLocale)
+          .failureIncompatibleProtocol;
+      _errorLostHelper = false;
+      _errorHelperBack = false;
+    }
+    _followFallback();
+    _applyMenuWords();
+    _watchStaleness();
+    _notify();
+  }
+
+  /// Claude Code is asked only while nothing at all has come from the helper
+  /// and it does not answer. A helper that answers is about to publish; the
+  /// first snapshot ends the asking for good.
+  void _followFallback() {
+    final fallback = _fallback;
+    if (fallback == null) return;
+    if (_snapshot != null) {
+      fallback.retire();
+    } else if (isConnected) {
+      fallback.pause();
+    } else {
+      fallback.resume();
+    }
+  }
+
+  /// The pulse follows the sentence it drives: seconds while the age is counted
+  /// in seconds, and coarser once minutes and hours are what it says. A window
+  /// nobody closed must not spend the night rebuilding itself once a second to
+  /// redraw a number that changes hourly.
+  Duration get _stalePulse {
+    final age = snapshotAge ?? Duration.zero;
+    if (age.inMinutes < 1) return const Duration(seconds: 1);
+    if (age.inHours < 1) return const Duration(seconds: 30);
+    return const Duration(minutes: 5);
+  }
+
+  void _watchStaleness() {
+    if (isConnected || _snapshot == null) {
+      _stopTicking?.call();
+      _stopTicking = null;
+      _tickingEvery = null;
+      return;
+    }
+    // Within the grace the beat is what says it is over.
+    final wanted = isStale ? _stalePulse : const Duration(seconds: 1);
+    if (_tickingEvery == wanted) return;
+    _stopTicking?.call();
+    _tickingEvery = wanted;
+    _stopTicking = _ticker(wanted, () {
+      _notify();
+      _watchStaleness();
+    });
+  }
+
+  /// Starts the silence over, and keeps counting it while there is something
+  /// to wait for: a helper that publishes on every cycle.
+  void _heardFromHelper(Snapshot snapshot) {
+    _heardAt = _clock();
+    _heardOverThisConnection = true;
+    _silence = Duration.zero;
+    _silenceBeatAt = _heardAt;
+    final beat = _silenceBeatTicker;
+    if (beat == null || !snapshot.settings.monitoringEnabled) {
+      _stopCountingSilence?.call();
+      _stopCountingSilence = null;
+    } else {
+      _stopCountingSilence ??= beat(_silenceBeat, _countSilence);
+    }
+  }
+
+  void _countSilence() {
+    final now = _clock();
+    final last = _silenceBeatAt ?? now;
+    _silenceBeatAt = now;
+    var gap = now.difference(last);
+    if (gap.isNegative) gap = Duration.zero;
+    if (gap > _silenceBeatCap) gap = _silenceBeatCap;
+    final before = helperSilence;
+    _silence += gap;
+    final after = helperSilence;
+    // Said in minutes: a rebuild every beat would redraw the same words.
+    if ((before == null) != (after == null) ||
+        (after != null && before!.inMinutes != after.inMinutes)) {
+      _notify();
+    }
+  }
+
+  void _acceptSnapshot(Snapshot snapshot) {
+    if (_settingsAwaitingSnapshot) {
+      // The helper republishes as soon as it has written, so the first snapshot
+      // after the answer is its own word on the subject.
+      _settingsAwaitingSnapshot = false;
+      _sentSettings = null;
+    }
+    final departed = _snapshot?.incidents
+        .map((incident) => incident.id)
+        .toSet()
+        .difference(snapshot.incidents.map((incident) => incident.id).toSet());
+    if (departed != null && departed.isNotEmpty) {
+      // An incident leaves the snapshot when it recovers, and the incident page
+      // is the only place it exists afterwards. Without asking again it would
+      // just vanish off the page while the owner was looking at it.
+      unawaited(refreshIncidents());
+    }
+    // What stands in the hook configurations is asked for, not streamed, and
+    // until now it was asked for only at a connection, at the opening of the
+    // page, and after a button here. An application left up for a week meets
+    // none of those, so a hook that stopped running in the meantime went
+    // unsaid — and the banner about one already said stayed up after the owner
+    // had gone and fixed it.
+    if (_helperKnowsHooks &&
+        snapshot.hookConfigurationStamp != _hookStampWhenAsked) {
+      _hookStampWhenAsked = snapshot.hookConfigurationStamp;
+      unawaited(refreshHooks());
+    }
+    _snapshot = snapshot;
+    // Published after the lease changed, or with the next cycle: either way
+    // the lease on those rows is drawn as it now stands, so their presses
+    // stand again.
+    if (_leasePressesAnswered.isNotEmpty) _endLeaseWaits();
+    _heardFromHelper(snapshot);
+    if (_sectionsAsked.isNotEmpty) {
+      // Answered: the helper says the same, or has written it and says what
+      // it has now.
+      final sections = snapshot.settings.sessionSections;
+      _sectionsAsked.removeWhere(
+        (id, asked) => asked.answered || sections[id] == asked.section,
+      );
+    }
+    if (_ordersAsked.isNotEmpty) {
+      // Answered: written, or the order already stands so. An order not yet
+      // answered stays whole, and so does every one asked after it: each is
+      // laid on the one before.
+      final order = snapshot.settings.sectionOrder;
+      final kept = _ordersAsked.indexWhere(
+        (asked) =>
+            !asked.answered &&
+            !listEquals(withSectionOrder(order, asked.names), order),
+      );
+      if (kept < 0) {
+        _ordersAsked.clear();
+      } else {
+        _ordersAsked.removeRange(0, kept);
+      }
+    }
+    if (_pinsAsked.isNotEmpty) {
+      // Answered: every row of the program and its line say the same, or the
+      // helper has written it and says what it has now.
+      _pinsAsked.removeWhere(
+        (program, asked) =>
+            asked.answered ||
+            (snapshot.topConsumers.every(
+                  (consumer) =>
+                      consumer.programName != program ||
+                      consumer.pinned == asked.pinned,
+                ) &&
+                (asked.pinned || !snapshot.pinnedNotRunning.contains(program))),
+      );
+    }
+    if (_rowsAsked case (:final rows, ask: _, :final answered)
+        when answered || snapshot.settings.compactProcessRows == rows) {
+      // Answered: the helper says the same, or has written it and says what
+      // it has now — with the rows, which come with the answer.
+      _rowsAsked = null;
+    }
+    if (_modeAsked case (:final mode, ask: _, :final answered)
+        when answered || snapshot.settings.sleepMode == mode) {
+      // Answered: the helper says the same, or has written it and says what
+      // it has now.
+      _modeAsked = null;
+    }
+    if (_lidAsked case (:final held, ask: _, :final answered)
+        when answered || snapshot.settings.lidHoldEnabled == held) {
+      _lidAsked = null;
+    }
+    if (_agentSectionsAsked.isNotEmpty) {
+      // Answered: the helper says the same, or has written it and says what
+      // it has now.
+      final made = {
+        for (final section in snapshot.settings.agentSections)
+          section.id: section,
+      };
+      _agentSectionsAsked.removeWhere(
+        (id, asked) =>
+            asked.answered ||
+            switch (asked.section) {
+              null => !made.containsKey(id),
+              final section => made[id] == section,
+            },
+      );
+    }
+    if (_foldsAsked.isNotEmpty) {
+      // Answered: the helper says the same, or has written it and says what
+      // it has now.
+      final folded = snapshot.settings.compactFolded.toSet();
+      _foldsAsked.removeWhere(
+        (name, asked) =>
+            asked.answered || folded.contains(name) == asked.folded,
+      );
+    }
+    if (_devicePinsAsked.isNotEmpty) {
+      // Answered, by the rule of the folds.
+      final pinned = snapshot.settings.pinnedDevices.toSet();
+      _devicePinsAsked.removeWhere(
+        (device, asked) =>
+            asked.answered || pinned.contains(device) == asked.pinned,
+      );
+    }
+    if (_folderPinsAsked.isNotEmpty) {
+      // Answered, by the rule of the folds.
+      final pinned = snapshot.settings.pinnedFolders.toSet();
+      _folderPinsAsked.removeWhere(
+        (folder, asked) =>
+            asked.answered || pinned.contains(folder) == asked.pinned,
+      );
+    }
+    if (_trackingAsked.isNotEmpty) {
+      // Answered: the helper says the same, or the row is gone.
+      final muted = snapshot.settings.mutedSessions.toSet();
+      final rows = {for (final row in snapshot.agentRows) row.id};
+      _trackingAsked.removeWhere(
+        (id, asked) => !rows.contains(id) || muted.contains(id) == asked.muted,
+      );
+    }
+    if (_stoppedProcesses.isNotEmpty) {
+      // Answered: the process is gone from the snapshot.
+      final listed = {
+        for (final consumer in snapshot.topConsumers) consumer.identity,
+      };
+      _stoppedProcesses.removeWhere(
+        (identity, _) => !listed.contains(identity),
+      );
+    }
+    if (_stopped.isNotEmpty) {
+      // Answered: the process is gone from the snapshot.
+      final live = {
+        for (final row in snapshot.agentRows)
+          if (row.unloaded == null) row.id,
+      };
+      _stopped.removeWhere((id, _) => !live.contains(id));
+    }
+    if (_ownAsked.isNotEmpty) {
+      // Answered: the helper says the same, or the row is gone.
+      final marks = {for (final row in snapshot.agentRows) row.id: row.own};
+      _ownAsked.removeWhere(
+        (row, own) => !marks.containsKey(row) || marks[row] == own,
+      );
+    }
+    if (_seenAsked.isNotEmpty) {
+      // Answered: the row is no longer unseen, or it is gone.
+      final unseen = {
+        for (final row in snapshot.agentRows)
+          if (row.attention == SessionAttention.unseen) row.id,
+      };
+      _seenAsked.retainWhere(unseen.contains);
+    }
+    if (_removedJobs.isNotEmpty) {
+      final sent = {for (final row in snapshot.agentRows) row.jobId};
+      _removedJobs.retainWhere(sent.contains);
+    }
+    if (_removedThreads.isNotEmpty) {
+      final sent = {
+        for (final row in snapshot.agentRows)
+          if (row.vendor == AgentVendor.codex) row.threadId,
+      };
+      _removedThreads.retainWhere(sent.contains);
+    }
+    if (_movedJobs.isNotEmpty) {
+      // Still waited for: a job some row of which names another login.
+      final waited = {
+        for (final row in snapshot.agentRows)
+          if (row.jobId case final job?
+              when _movedJobs.containsKey(job) &&
+                  _movedJobs[job] != row.accountSlot)
+            job,
+      };
+      _movedJobs.removeWhere((job, _) => !waited.contains(job));
+    }
+    // `AgentSession.id` is the id the helper sends the window as a caller's
+    // `session.id`; the rows with no process of their own cannot be callers.
+    // A full list may have left out a session that waits: nobody is taken
+    // for gone on it.
+    if (snapshot.agents.length < Snapshot.agentLimit) {
+      final live = {for (final agent in snapshot.agents) agent.id};
+      runs?.sessionsLeft(live);
+      captures?.sessionsLeft(live);
+    }
+    // Here rather than where the window writes the setting: the settings page
+    // writes it too, and the snapshot is where either is first heard of.
+    unawaited(runs?.followPolicy(snapshot.settings.agentRunPolicy));
+    captures?.followPolicy(snapshot.settings.agentCapturePolicy);
+    _announceWaiting(snapshot);
+    _liveSamples.add(snapshot.host);
+    if (_liveSamples.length > _liveSampleCapacity) {
+      _liveSamples.removeRange(0, _liveSamples.length - _liveSampleCapacity);
+    }
+    _followFallback();
+    _applyMenuWords();
+    _notify();
+  }
+
+  /// Runs a command whose only news is whether it worked. `_attempt` reports a
+  /// refusal by returning null, which a `Future<void>` cannot carry — and a
+  /// caller with nothing to check ends up announcing work that never happened.
+  Future<bool> _command(Future<void> Function() operation) async =>
+      await _attempt<bool>(() async {
+        await operation();
+        return true;
+      }) ??
+      false;
+
+  /// [asked] tells whose news this is. A command the owner started owns the
+  /// banner: it clears on success and is written on refusal. A refresh that ran
+  /// by itself — on a connection, on opening a page — may only speak into an
+  /// empty banner and may only clear what another refresh put there.
+  Future<T?> _attempt<T>(
+    Future<T> Function() operation, {
+    bool asked = true,
+  }) async {
+    _busyOperations += 1;
+    _notify();
+    try {
+      final value = await operation();
+      if (asked || !_errorHeAskedFor) {
+        _operationError = null;
+        _errorHeAskedFor = false;
+        _errorLostHelper = false;
+        _errorHelperBack = false;
+      }
+      return value;
+    } catch (error) {
+      _fail(error, asked: asked);
+      return null;
+    } finally {
+      _busyOperations -= 1;
+      _notify();
+    }
+  }
+
+  /// What the helper answering again does to a sentence saying it went
+  /// silent. «Helper не ответил, окно подключается к нему заново» stood on
+  /// 2026-11-18 minutes after the reconnection was over: an answer to the
+  /// owner's own press, which nothing but his next press or «Скрыть» takes
+  /// away. Said for his press, it now says the helper is back and that what
+  /// he pressed is still to be done, in the colour of success (his word of
+  /// 2026-11-18: «делай А и цвет поменяй на успех»). Said for a refresh he
+  /// never asked for, it goes: there is nothing for him to repeat.
+  void _helperIsBack() {
+    if (!_errorLostHelper) return;
+    _errorLostHelper = false;
+    if (_errorHeAskedFor) {
+      _operationError = lookupAppLocalizations(resolvedLocale).noticeHelperBack;
+      _errorHelperBack = true;
+    } else {
+      _operationError = null;
+    }
+  }
+
+  void _fail(Object error, {bool asked = true}) {
+    if (!asked && _errorHeAskedFor) return;
+    _operationError = _describe(error);
+    _errorHeAskedFor = asked;
+    _errorLostHelper = error is HelperDisconnectedException;
+    _errorHelperBack = false;
+    _notify();
+  }
+
+  /// What the machine's state says at a glance: its light by the incidents
+  /// open, without the hooks waiting for the owner, which are the
+  /// agents' business rather than the machine's. A block chosen to wear the
+  /// machine's colour wears it (`machineHue`).
+  ///
+  /// Unmeasured, too, while the helper is silent ([helperSilence]) and after
+  /// a reconnection until its first snapshot: the incidents in hand are then
+  /// those of a moment gone by, and a block green over them would call
+  /// healthy a machine nobody is watching (the review of task 54 by codex,
+  /// 2026-12-03).
+  StatusAppearance get machineAppearance {
+    if (helperSilence != null || !_heardOverThisConnection) {
+      return StatusAppearance.disconnected;
+    }
+    return _incidentsAppearance;
+  }
+
+  /// The machine's light by the incidents in the snapshot in hand.
+  ///
+  /// A connected helper that has not published anything yet is not called
+  /// healthy: nothing has been measured, and claiming health for an unmeasured
+  /// machine is the one answer that cannot be corrected later.
+  StatusAppearance get _incidentsAppearance {
+    final snapshot = _snapshot;
+    if (!isConnected || snapshot == null) return StatusAppearance.disconnected;
+    if (!snapshot.settings.monitoringEnabled) {
+      return StatusAppearance.disconnected;
+    }
+    if (snapshot.incidents.any((incident) => incident.severity.isCritical)) {
+      return StatusAppearance.critical;
+    }
+    if (snapshot.incidents.isNotEmpty) return StatusAppearance.warning;
+    return StatusAppearance.healthy;
+  }
+
+  /// What the robot of the status bar says the owner's agents are doing.
+  ///
+  /// His own work only, by the rule the banners keep: a session a program
+  /// started or one he stopped watching is a light he can do nothing about.
+  /// Nothing at all while the helper is not connected — with no helper to
+  /// say, a robot at work would be a guess.
+  StatusAgents get statusAgents {
+    final own = _ownForStatus();
+    for (final agents in const [
+      StatusAgents.calling,
+      StatusAgents.waiting,
+      StatusAgents.working,
+    ]) {
+      if (own.any((session) => _showsStatus(session, agents))) return agents;
+    }
+    return StatusAgents.none;
+  }
+
+  /// The id of the session that has shown [statusAgents] the longest: the
+  /// first of those the robot stands for to have come to that state. The
+  /// status bar's robot opens it, «при нажатии на агента переходить
+  /// в первую сессию, которая показала этот знак» (the owner, 2026-11-11).
+  /// Null while the robot rests.
+  String? get statusAgentsSession {
+    final agents = statusAgents;
+    if (agents == StatusAgents.none) return null;
+    DateTime? since(AgentSession session) => switch (agents) {
+      StatusAgents.calling || StatusAgents.waiting =>
+        session.waitingSince ?? session.jobHeldSince ?? session.stateSince,
+      _ =>
+        session.workingSince ?? session.backgroundSince ?? session.stateSince,
+    };
+    final showing = [
+      for (final (at, session) in _ownForStatus().indexed)
+        if (_showsStatus(session, agents)) (at, since(session), session),
+    ];
+    // The earliest first; one the helper gives no time for after every
+    // timed one, in the helper's order among themselves.
+    showing.sort((a, b) {
+      final (aAt, aSince, _) = a;
+      final (bAt, bSince, _) = b;
+      if (aSince != null && bSince != null && aSince != bSince) {
+        return aSince.compareTo(bSince);
+      }
+      if ((aSince == null) != (bSince == null)) return aSince == null ? 1 : -1;
+      return aAt.compareTo(bAt);
+    });
+    return showing.firstOrNull?.$3.id;
+  }
+
+  /// The owner's own sessions the robot of the status bar speaks of: none
+  /// while the helper is not connected — with no helper to say, a robot at
+  /// work would be a guess.
+  List<AgentSession> _ownForStatus() {
+    final snapshot = _snapshot;
+    if (snapshot == null ||
+        _incidentsAppearance == StatusAppearance.disconnected) {
+      return const [];
+    }
+    // What the owner asked of a row counts from the press, as on the row.
+    final muted = settings.mutedSessions.toSet();
+    return [
+      for (final session in snapshot.agents)
+        if (session.startedBy == AgentSessionOrigin.owner &&
+            !muted.contains(session.id) &&
+            !_stopped.containsKey(session.id))
+          _asSeen(session),
+    ];
+  }
+
+  /// Whether [session] is one the robot shows [agents] for.
+  static bool _showsStatus(AgentSession session, StatusAgents agents) =>
+      switch (agents) {
+        // Calling exactly while a row calls (`isCalling` in the panel):
+        // waiting for him or holding a job past the helper's patience, and
+        // not yet seen. One rule for the row, the rings and the banner — the
+        // owner met them apart on 2026-10-28, the rings on for a job its row
+        // had stopped calling.
+        StatusAgents.calling =>
+          (session.isWaitingForOwner ||
+                  session.state == AgentSessionState.backgroundJob) &&
+              session.attention == SessionAttention.unseen,
+        StatusAgents.waiting => session.isWaitingForOwner,
+        // The states the panel draws the robot at work for; a job holding a
+        // session is work too, as the panel's robot in its window says.
+        StatusAgents.working => switch (session.state) {
+          AgentSessionState.working ||
+          AgentSessionState.runningSubagents ||
+          AgentSessionState.activeInferred ||
+          AgentSessionState.backgroundJob => true,
+          _ => false,
+        },
+        StatusAgents.none => false,
+      };
+
+  /// The episodes of waiting the owner has been told about, as `id@since`.
+  ///
+  /// One banner per episode, however many snapshots repeat it. An episode
+  /// leaves the set when it is no longer unseen — he saw it, walked into its
+  /// window, answered the agent, or stopped watching the session — and its
+  /// banner is taken back with it. A session that stops again is told about
+  /// again: that is a new episode, and he asked to hear of each.
+  final Set<String> _announcedEpisodes = {};
+
+  /// The kind of API error each episode's banner said ended its turn. The
+  /// file's `idle` may be read a cycle before the `StopFailure` that names
+  /// it: the same episode, said again quietly with its kind (the codex
+  /// review of task 130, 2026-12-06).
+  final Map<String, String?> _episodeFailures = {};
+
+  /// The banners a window before this one left in the notification centre,
+  /// taken as said by this one: the centre keeps them across launches, and the
+  /// sets of what was said live in one window. Without this a banner posted
+  /// before a restart stayed until the owner cleared it by hand — the owner's
+  /// question in TODO.md, 2026-11-13, «можем удалять системные уведомления об
+  /// ожидании, когда я зашёл в сессию или когда ожидание ушло?», and the
+  /// centre held one from 06:16 at 14:22 that day. A wait still on is then
+  /// not said a second time, with its sound, on every launch.
+  ///
+  /// A centre that does not answer within two seconds costs only this.
+  Future<void> _recallBanners() async {
+    final ids = await _native
+        .deliveredNotifications()
+        .timeout(const Duration(seconds: 2))
+        .catchError((Object _) => const <String>[]);
+    for (final id in ids) {
+      // A tracker's stop is `tracker:<project>#<N>@<wait>`; an episode is
+      // `id@since`; the hooks' banners are named without one.
+      if (id.startsWith(_stopPrefix)) {
+        _announcedStops.add(id);
+        continue;
+      }
+      (id.contains('@') ? _announcedEpisodes : _announcedHooks).add(id);
+    }
+  }
+
+  /// The stops at a stage's time said out loud (task 72), by
+  /// `tracker:<project>#<N>@<wait>`: one banner per wait.
+  final Set<String> _announcedStops = {};
+
+  /// The stops whose banner this window took back: the owner answered the
+  /// wait, and a task let go and taken again at it is no new one (the codex
+  /// review of task 72, round 2). Kept while the task's list still shows
+  /// the stop: a tracker deleted and made anew counts its waits again (the
+  /// codex review of task 72, round 3).
+  final Set<String> _answeredStops = {};
+
+  static const _stopPrefix = 'tracker:';
+
+  /// Says out loud each task of [lists] whose stage's time ran out (task
+  /// 72), once per wait, and takes back the banner of one whose wait is
+  /// over. Such a task's session works on and does not wait, so no banner
+  /// of the sessions calls the owner; a stop for rounds or a session's own
+  /// call ends its turn, and its session's banner says it. A press opens
+  /// the task. A banner of a project [lists] does not name stays: the
+  /// window does not know it now.
+  void announceStageStops(Iterable<TrackerList> lists) {
+    if (!speaksToHost || _disposed || !isConnected) return;
+    final words = lookupAppLocalizations(resolvedLocale);
+    final projects = <String>{};
+    final stopped = <String, (TrackerList, TrackerItem)>{};
+    final standing = <String>{};
+    for (final list in lists) {
+      projects.add(list.project);
+      for (final item in list.items) {
+        if (item.limits?.over != null && item.waitSince != null) {
+          standing.add(
+            '${trackerTabPath(list.project, item.number)}@${item.waitSince}',
+          );
+        }
+        if (!item.timeRanOut) continue;
+        final id =
+            '${trackerTabPath(list.project, item.number)}@${item.waitSince}';
+        stopped[id] = (list, item);
+      }
+    }
+    _answeredStops.removeWhere((id) {
+      if (standing.contains(id)) return false;
+      final project = trackerTabOf(id.substring(0, id.lastIndexOf('@')))
+          ?.project;
+      return project != null && projects.contains(project);
+    });
+    for (final id in _announcedStops.toList()) {
+      if (stopped.containsKey(id)) continue;
+      // The wait goes after the last `@`: a project's path may hold one
+      // (the codex review of task 72, finding 8).
+      final project = trackerTabOf(id.substring(0, id.lastIndexOf('@')))
+          ?.project;
+      if (project != null && !projects.contains(project)) continue;
+      _announcedStops.remove(id);
+      _answeredStops.add(id);
+      unawaited(_native.withdrawNotification(id).catchError((Object _) {}));
+    }
+    for (final MapEntry(key: id, value: (list, item)) in stopped.entries) {
+      if (_answeredStops.contains(id)) continue;
+      if (!_announcedStops.add(id)) continue;
+      final limits = item.limits!;
+      final stage = list.workflow
+          ?.cycleOf(item)
+          ?.where((mark) => mark.id == limits.stage)
+          .firstOrNull;
+      final limit = stage?.limit;
+      unawaited(
+        _native
+            .postNotification(
+              id: id,
+              title: '#${item.number} ${item.title}',
+              body: words.trackerLimitTimeLine(
+                stage?.name ?? limits.stage,
+                formatDuration(words, limits.worked),
+                formatDuration(
+                  words,
+                  limit == null ? limits.worked : limit + limits.extraTime,
+                ),
+              ),
+              item: trackerTabPath(list.project, item.number),
+            )
+            .catchError((Object _) {
+              // The next change of the list tries again.
+              _announcedStops.remove(id);
+            }),
+      );
+    }
+  }
+
+  /// The hooks already said out loud, so a second answer does not say them
+  /// twice. Keyed by vendor: one banner each, because one is one thing to fix.
+  final Set<String> _announcedHooks = {};
+
+  /// The configuration stamp the standing hook answer was taken at, so a
+  /// snapshot that says nothing moved costs nothing.
+  String? _hookStampWhenAsked;
+
+  /// The episodes of a job holding a session that the helper says have held
+  /// long enough to call him out loud, and that he has not seen.
+  ///
+  /// The row calls first, after ten minutes away; the banner follows at half
+  /// an hour if the row is still calling. Once he has seen it — pressed, or
+  /// walked into its terminal — neither calls again: the owner's word of
+  /// 2026-10-28, «пусть больше не зовёт через 10 минут», which takes back the
+  /// banner of 2026-09-13 that came «even when the window with the session is
+  /// open».
+  Map<String, AgentSession> _callingJobs(Snapshot snapshot) {
+    final muted = settings.mutedSessions.toSet();
+    final calling = <String, AgentSession>{};
+    for (final session in snapshot.agents) {
+      final since = session.jobHeldSince;
+      if (since == null || !session.jobAsksOutLoud) continue;
+      if (session.attention != SessionAttention.unseen) continue;
+      if (_seenAsked.contains(session.id)) continue;
+      if (muted.contains(session.id)) continue;
+      if (session.startedBy != AgentSessionOrigin.owner) continue;
+      calling['${session.id}@${since.toIso8601String()}'] = session;
+    }
+    return calling;
+  }
+
+  Map<String, AgentSession> _unseenWaiting(Snapshot snapshot) {
+    final muted = settings.mutedSessions.toSet();
+    final unseen = <String, AgentSession>{};
+    for (final session in snapshot.agents) {
+      final since = session.waitingSince;
+      if (since == null || !session.isWaitingForOwner) continue;
+      if (session.attention != SessionAttention.unseen) continue;
+      if (_seenAsked.contains(session.id)) continue;
+      if (muted.contains(session.id)) continue;
+      if (session.startedBy != AgentSessionOrigin.owner) continue;
+      unseen['${session.id}@${since.toIso8601String()}'] = session;
+    }
+    return unseen;
+  }
+
+  /// The banners as the owner's presses leave them: «Видел» and «Не
+  /// отслеживать» take a banner back at the press, and a refusal calls again.
+  void _announceWaitingNow() {
+    if (_snapshot case final snapshot?) _announceWaiting(snapshot);
+  }
+
+  /// Seen and silenced are read as the owner left them ([_seenAsked],
+  /// [settings]) rather than as the snapshot has them, so a snapshot the
+  /// helper made before his press does not call again.
+  void _announceWaiting(Snapshot snapshot) {
+    // The helper confirms waiting before publishing it. Only one engine owns
+    // banners; no second delay belongs in this presentation layer.
+    if (!speaksToHost || _disposed || !isConnected) return;
+    // Two kinds of episode, one queue of banners: a session is either waiting
+    // or held, so their keys cannot collide.
+    final unseen = {..._unseenWaiting(snapshot), ..._callingJobs(snapshot)};
+    for (final episode in _announcedEpisodes.difference(unseen.keys.toSet())) {
+      unawaited(
+        _native.withdrawNotification(episode).catchError((Object _) {}),
+      );
+    }
+    _announcedEpisodes.retainAll(unseen.keys);
+    _episodeFailures.removeWhere((episode, _) => !unseen.containsKey(episode));
+    final words = lookupAppLocalizations(resolvedLocale);
+    for (final entry in unseen.entries) {
+      final episode = entry.key;
+      final session = entry.value;
+      final failure = session.isWaitingForOwner ? session.turnFailure : null;
+      final told = !_announcedEpisodes.add(episode);
+      if (told && (failure == null || _episodeFailures[episode] == failure)) {
+        continue;
+      }
+      _episodeFailures[episode] = failure;
+      final toConsole = opensInOwnConsole(session, _consoleTerminals);
+      final toTerminal = resumesInOwnTerminal(session, _windowTerminals);
+      // Its own words for a job: the panel does not know that the agent is
+      // waiting for him, only how long the job has been holding the session.
+      final body = switch (session.jobHeldSince) {
+        final since? when !session.isWaitingForOwner => words.agentJobHoldsFor(
+          formatDuration(words, snapshot.capturedAt.difference(since)),
+        ),
+        // A turn an API error ended says what ended it: the owner's move
+        // after a limit is not the one after a question.
+        _ => switch (session.turnFailure) {
+          final failure? => words.agentTurnFailed(
+            turnFailureLabel(words, failure),
+          ),
+          null => words.agentWaitsForYou,
+        },
+      };
+      unawaited(
+        _native
+            .postNotification(
+              id: episode,
+              title: session.name ?? session.cwdBasename,
+              body: body,
+              // A job of Saqlume's another terminal watches opens in the
+              // app's console, as a press on its row does: Saqlume's terminal
+              // shows Saqlume's sessions only, by the owner's words of
+              // 2026-10-20.
+              tty: toConsole || toTerminal ? null : session.reachableTty,
+              // A press on the banner goes where a press on the row goes: the
+              // job opens in the app's console when no terminal shows it. A
+              // banner is only ever for the owner's own work, so that is the
+              // row's own test, `hasNoConsole`. Without the job the press
+              // opened the dashboard — their word of 2026-10-16, «нажатие
+              // уведомления открыло окно, а не консоль».
+              job: session.reachableTty == null || toConsole
+                  ? session.jobId
+                  : null,
+              // A codex thread no window shows has neither: the window does
+              // with its row what a press on it does, `codex resume`. So
+              // does an own one another program's terminal shows, which a
+              // press continues in a terminal of the window.
+              session: session.isThreadRow || toTerminal ? session.id : null,
+              quiet: told,
+            )
+            .catchError((Object _) {
+              // A later snapshot can retry if the host refused the banner.
+              if (!told) _announcedEpisodes.remove(episode);
+              _episodeFailures.remove(episode);
+            }),
+      );
+    }
+  }
+
+  /// What the answer about hooks asks of the owner, said once out loud.
+  ///
+  /// A hook the agent has not been shown stands in the configuration, counts
+  /// as enabled, and never runs, and the row that says so is on a page the
+  /// owner has no reason to open — least of all on the day he installs, which
+  /// is the day it is true. There is no terminal to send him to: the screen
+  /// that lifts this is the agent's own. A click opens where a press on the
+  /// panel's row does, the hooks card of the settings — the owner's word in
+  /// TODO.md, 2026-11-13: the banner about repair «не открыло настройки с
+  /// хуками».
+  ///
+  /// Hooks that need a press are said the same way, by the owner's word of
+  /// 2026-10-01, and once for all of them: one press repairs the bridge for
+  /// every agent, so one banner names them all.
+  void _announceHooks() {
+    if (!speaksToHost || _disposed || !isConnected) return;
+    final words = lookupAppLocalizations(resolvedLocale);
+    final awaitingRepair = hooksAwaitingRepair;
+    final said = <String, ({String title, String body})>{
+      for (final vendor in unshownHooks)
+        'hook-not-shown:${vendor.name}': (
+          title: vendorLabel(words, vendor),
+          body: words.hookNotShownBanner,
+        ),
+      if (awaitingRepair.isNotEmpty)
+        'hooks-need-repair': (
+          title: [
+            for (final vendor in awaitingRepair) vendorLabel(words, vendor),
+          ].join(', '),
+          body: words.hooksNeedRepairBanner,
+        ),
+    };
+    for (final announced in _announcedHooks.difference(said.keys.toSet())) {
+      unawaited(
+        _native.withdrawNotification(announced).catchError((Object _) {}),
+      );
+    }
+    _announcedHooks.retainAll(said.keys);
+    for (final entry in said.entries) {
+      if (!_announcedHooks.add(entry.key)) continue;
+      unawaited(
+        _native
+            .postNotification(
+              id: entry.key,
+              title: entry.value.title,
+              body: entry.value.body,
+              section: DashboardSection.settings.name,
+              anchor: DashboardAnchor.hooks.name,
+            )
+            .catchError((Object _) {
+              // The next answer can say it again if the host refused it.
+              _announcedHooks.remove(entry.key);
+            }),
+      );
+    }
+  }
+
+  /// Says the menu bar's words in the language the window speaks, once at
+  /// start and again on a change of language.
+  void _applyMenuWords() {
+    if (!speaksToHost) return;
+    final locale = resolvedLocale;
+    if (locale == _menuWordsLocale) return;
+    // Written down as asked, so that a refusal of an older ask does not wipe
+    // out a newer one.
+    final ask = ++_menuWordsAsks;
+    _menuWordsLocale = locale;
+    final words = lookupAppLocalizations(locale);
+    unawaited(
+      _native
+          .setMenuWords(
+            quit: words.menuQuit,
+            view: ViewMenuLabels(
+              overview: words.sectionOverview,
+              alerts: words.sectionAlerts,
+              world: words.sectionWorld,
+              worldShown: worldShown,
+              health: words.tabHealth,
+              preferences: words.menuSettings,
+              file: words.menuFile,
+              newSession: words.menuNewSession,
+              newSessionInFolder: words.menuNewSessionInFolder,
+              terminal: words.viewTerminal,
+              history: words.viewHistory,
+              newTerminal: words.menuNewTerminal,
+              animation: words.viewAnimation,
+              signs: words.viewSigns,
+              robots: words.viewRobots,
+              cups: words.viewCups,
+              openInEditor: words.menuOpenInEditor,
+              revealInFinder: words.menuRevealInFinder,
+              explorer: words.tabExplorer,
+              source: words.tabSourceControl,
+              todo: words.tabTodo,
+              worldTab: words.tabWorld,
+              panels: words.viewPanels,
+              tools: words.menuTools,
+              agentVersions: words.menuAgentVersions,
+              removeTracker: words.todoTrackerRemove,
+              saveLog: words.menuSaveLog,
+              revealLog: words.menuRevealLog,
+              logNotSaved: words.menuLogNotSaved,
+            ),
+            menuBar: MenuBarWords(
+              about: words.menuBarAbout,
+              services: words.menuBarServices,
+              hide: words.menuBarHide,
+              hideOthers: words.menuBarHideOthers,
+              showAll: words.menuBarShowAll,
+              edit: words.menuBarEdit,
+              undo: words.menuBarUndo,
+              redo: words.menuBarRedo,
+              cut: words.menuBarCut,
+              copy: words.menuBarCopy,
+              paste: words.menuBarPaste,
+              selectAll: words.menuBarSelectAll,
+              findMenu: words.menuBarFindMenu,
+              find: words.menuBarFind,
+              findNext: words.menuBarFindNext,
+              findPrevious: words.menuBarFindPrevious,
+              view: words.menuBarView,
+              window: words.menuBarWindow,
+              close: words.menuBarClose,
+              minimize: words.menuBarMinimize,
+              zoom: words.menuBarZoom,
+              bringAllToFront: words.menuBarBringAllToFront,
+              help: words.menuBarHelp,
+            ),
+          )
+          .catchError((Object _) {
+            // A refusal must not take the window down with it. Not said is
+            // not written down: the channel is served a moment after the
+            // window opens — the host retries for exactly that reason — and a
+            // first attempt that fell into that gap used to count as done,
+            // leaving the menus in English with nothing left to correct them.
+            if (ask != _menuWordsAsks) return;
+            _menuWordsLocale = null;
+          }),
+    );
+  }
+
+  /// The language the menus were last told their words in.
+  Locale? _menuWordsLocale;
+
+  /// How many times the menu bar has been asked, so that a refusal of an
+  /// older ask does not wipe out a newer one.
+  int _menuWordsAsks = 0;
+
+  /// Which language the interface speaks right now.
+  ///
+  /// `system` is resolved here rather than asked of the helper: the panel is the
+  /// thing standing in front of the owner, and the helper resolves its own for
+  /// Telegram. Both read the same preference from the same system, so a route
+  /// asking one to tell the other would only add a way for them to disagree.
+  Locale get resolvedLocale => switch (settings.language) {
+    AppLanguage.en => const Locale('en'),
+    AppLanguage.ru => const Locale('ru'),
+    AppLanguage.system => _systemLocale(),
+  };
+
+  /// Matched on the language subtag alone: `ru-RU`, `ru-KZ` and `ru` are one
+  /// language here, and a region we have no words for is not a reason to answer
+  /// in English.
+  static Locale _systemLocale() {
+    // The binding's dispatcher rather than the global one: a widget test drives
+    // the binding, and reading past it would make the case say nothing about
+    // what the running application does.
+    final dispatcher = WidgetsBinding.instance.platformDispatcher;
+    // The primary preference first, then the rest of the list: an owner whose
+    // first language we have no words for and whose second we do should be read
+    // in his second, not in the English we fall back to when nothing matches.
+    for (final locale in [dispatcher.locale, ...dispatcher.locales]) {
+      if (locale.languageCode == 'ru') return const Locale('ru');
+      if (locale.languageCode == 'en') return const Locale('en');
+    }
+    return const Locale('en');
+  }
+
+  /// What a failure says to the owner.
+  ///
+  /// The helper answers with a code beside its sentence, and the code is what
+  /// this side can say in the owner's language. A code this build has never
+  /// heard of falls back to the helper's own prose — English, and not ideal,
+  /// but the alternative is a failure the owner cannot read at all.
+  ///
+  /// Every code the helper can send has a word here now. It did not, and the
+  /// owner met that the first time anything went wrong in a language other than
+  /// English: he registered the helper and read an English sentence about it.
+  /// The list is closed on the helper's side, so it can be walked; what cannot
+  /// be walked is a build newer than this one, and that is what the fallback is
+  /// for.
+  String _describe(Object error) {
+    final words = lookupAppLocalizations(resolvedLocale);
+    return switch (error) {
+      HelperProtocolException(:final code, :final message) => switch (code) {
+        'release_feed_url_invalid' => words.failureReleaseFeedUrlInvalid,
+        'release_version_invalid' => words.failureReleaseVersionInvalid,
+        // The router sends this both for a failure that names itself and for
+        // anything it could not name at all, so one sentence covers both.
+        'request_failed' => words.failureRequestFailed,
+        'incompatible_protocol' => words.failureIncompatibleProtocol,
+        // Almost always a helper older than the app rather than a broken
+        // request, so the sentence says what to do about that.
+        'invalid_request' => words.failureInvalidRequest,
+        'runtime_unavailable' => words.failureRuntimeUnavailable,
+        'snapshot_unavailable' => words.failureSnapshotUnavailable,
+        'snapshot_too_large' => words.failureSnapshotTooLarge,
+        // The words adb said cannot travel over the wire — a route failure's
+        // sentence has to be a literal no payload can reach — so each code is
+        // said here instead, and adb's own sentence stays in the system log.
+        'adb_no_server' => words.failureAdbNoServer,
+        'adb_not_on_usb' => words.failureAdbNotOnUsb,
+        'adb_device_gone' => words.failureAdbDeviceGone,
+        'adb_tcpip_rejected' => words.failureAdbTcpipRejected,
+        'adb_address_unknown' => words.failureAdbAddressUnknown,
+        'adb_phone_unreachable' => words.failureAdbPhoneUnreachable,
+        'adb_another_network' => words.failureAdbAnotherNetwork,
+        'adb_wifi_silent' => words.failureAdbWifiSilent,
+        'adb_port_closed' => words.failureAdbPortClosed,
+        'adb_refused' => words.failureAdbRefused,
+        'adb_policy_blocked' => words.failureAdbPolicyBlocked,
+        'adb_timed_out' => words.failureAdbTimedOut,
+        'adb_malformed_answer' => words.failureAdbMalformedAnswer,
+        'adb_binary_not_found' => words.failureAdbBinaryNotFound,
+        'adb_launch_failed' => words.failureAdbLaunchFailed,
+        // Xcode's words go to the system log for the same reason.
+        'xcode_unavailable' => words.failureXcodeUnavailable,
+        'xcode_timed_out' => words.failureXcodeTimedOut,
+        'xcode_refused' => words.failureXcodeRefused,
+        'xcode_pair_timed_out' => words.failureXcodePairTimedOut,
+        'xcode_pair_refused' => words.failureXcodePairRefused,
+        // A move or a section the panel drew from a snapshot the helper has
+        // since moved past: said here, because what to tell the owner depends
+        // on which of them it was.
+        'agent_section_unknown' => words.failureAgentSectionUnknown,
+        'agent_section_in_another_folder' =>
+          words.failureAgentSectionInAnotherFolder,
+        'agent_session_unknown' => words.failureAgentSessionUnknown,
+        'agent_sections_full' => words.failureAgentSectionsFull,
+        'settings_too_large' => words.failureSettingsTooLarge,
+        _ => message,
+      },
+      // The socket went before the answer came. Said in the owner's language:
+      // its English sentence is for the log, and on 2026-09-24 it stood under
+      // a phone in a Russian panel.
+      HelperDisconnectedException() => words.failureHelperDisconnected,
+      // The host says what it could not do in the language it was written in;
+      // the words belong here, because the panel is what knows the owner's.
+      // Its own sentence is kept as the last resort for a code from a build
+      // this one has never met.
+      PlatformException(:final message, :final code) => switch (code) {
+        'registration_failed' => words.failureRegistrationFailed,
+        'unregistration_failed' => words.failureUnregistrationFailed,
+        'helper_still_running' => words.failureHelperStillRunning,
+        'trash_failed' => words.failureTrashFailed,
+        'bad_arguments' => words.failureNativeBadArguments,
+        _ => message ?? code,
+      },
+      // Not a code from anywhere: this side raises it when the registration was
+      // written and the program still did not come up. Its own sentence stays
+      // in English for the log; what the owner is shown is his.
+      HelperDidNotStart() => words.failureHelperDidNotStart,
+      _ClaudeMcpFailed(:final outcome, :final adding) => switch (outcome) {
+        McpRefused(:final said) when adding => words.failureClaudeMcpAddRefused(
+          said,
+        ),
+        McpRefused(:final said) => words.failureClaudeMcpRemoveRefused(said),
+        McpNoClaude() => words.failureClaudeMcpNoClaude,
+        McpNotStarted() => words.failureClaudeMcpNotStarted,
+        McpNoAnswer() || McpDone() => words.failureClaudeMcpNoAnswer,
+      },
+      _ => '$error',
+    };
+  }
+
+  static String _timestamp(DateTime value) => value.toUtc().toIso8601String();
+
+  /// A day of five-second samples is about 17 000; this holds well over a day
+  /// of them and still cannot grow without bound while the window stays open.
+  static const _liveSampleCapacity = 20000;
+}
+
+/// A `claude mcp` that did not do what the press asked.
+final class _ClaudeMcpFailed implements Exception {
+  const _ClaudeMcpFailed(this.outcome, {required this.adding});
+
+  final McpOutcome outcome;
+  final bool adding;
+
+  @override
+  String toString() => 'claude mcp ${adding ? 'add-json' : 'remove'}: $outcome';
+}

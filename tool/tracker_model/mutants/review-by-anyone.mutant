@@ -1,0 +1,5 @@
+# Any session hands over a task nobody holds. Backlog, the stages model's seven rules.
+in: ReviewOK
+property: HandOverHeld
+-     THEN /\ MayMove(s, i) /\ status[i] \in {"working", "review"}
++     THEN /\ status[i] \in {"working", "review"}

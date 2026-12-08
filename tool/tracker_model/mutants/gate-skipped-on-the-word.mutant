@@ -1,0 +1,7 @@
+# On the owner's word at one gate the desk lets a session pass over the next gate in
+# interactive, though the words do not name it: accepted requirements would skip design.
+# Tasks 116 and 127.
+in: StageOK
+property: GateNotSkippedInInteractive
+-                    /\ j \in Gates \ OnEntry => ModeOf(i) # "interactive" \/ j \in named[i]
++                    /\ TRUE

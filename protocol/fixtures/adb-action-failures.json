@@ -1,0 +1,20 @@
+{
+  "comment": "Why an action over a device can be refused, as the error code on the wire. The words adb itself said never travel — a route failure's sentence has to be a literal no payload can reach, and adb quotes the address it was handed — so the panel says each of these in the owner's language and adb's words go to the system log at `notice`. `adb_policy_blocked` is the one worth spelling out: macOS keeps that server off the local network, the network is fine, and the cure is the ritual from Terminal.app rather than anything in Saqlume.",
+  "failures": [
+    "adb_no_server",
+    "adb_not_on_usb",
+    "adb_device_gone",
+    "adb_tcpip_rejected",
+    "adb_address_unknown",
+    "adb_phone_unreachable",
+    "adb_another_network",
+    "adb_wifi_silent",
+    "adb_port_closed",
+    "adb_refused",
+    "adb_policy_blocked",
+    "adb_timed_out",
+    "adb_malformed_answer",
+    "adb_binary_not_found",
+    "adb_launch_failed"
+  ]
+}
