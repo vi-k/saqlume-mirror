@@ -788,7 +788,10 @@ class TrackerFeedState extends State<TrackerFeed> {
     // folder before the project's (task 86).
     folder: widget.project,
     fileFolder: widget.task.folder,
-    taskFolders: () => [if (widget.task.folder.isNotEmpty) widget.task.folder],
+    taskFolders: () => [
+      if (widget.task.folder.isNotEmpty)
+        (number: widget.task.item.number, folder: widget.task.folder),
+    ],
     ownsAddress: (address) => trackerTaskOfAddress(address) != null,
     onAddress: (address) {
       if (trackerTaskOfAddress(address) case final number?) {

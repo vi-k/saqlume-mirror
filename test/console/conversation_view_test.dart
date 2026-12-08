@@ -239,13 +239,15 @@ void main() {
     }
 
     /// The page of [text], an answer of a session in [worktree] holding
-    /// [task]; what a Command-click at [column] of the answer's [line]
-    /// opens. [beep] hears the beep of a click that opens nothing.
+    /// [task], task 160, or the tasks [held]; what a Command-click at
+    /// [column] of the answer's [line] opens, added to as it opens more.
+    /// [beep] hears the beep of a click that opens nothing.
     Future<List<Uri>> cmdClick(
       WidgetTester tester,
       String text, {
       required String worktree,
       required String task,
+      List<MdTaskFolder>? held,
       required int line,
       required int column,
       void Function()? beep,
@@ -275,7 +277,7 @@ void main() {
         said: said,
         of: of,
         ownLinks: own,
-        heldTasks: _Held([task]),
+        heldTasks: _Held(held ?? [(number: 160, folder: task)]),
       );
       final view = tester.state<MdGridViewState>(find.byType(MdGridView));
       final grid = tester.getRect(find.byType(MdGridView));
@@ -436,6 +438,126 @@ void main() {
         [Uri.file('$task/requirements.md')],
       );
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    // The owner, 2026-12-08: «#86 при нескольких задачах показывай меню
+    // выбора». An epic's lead holds a dozen tasks, several of them with a
+    // `review-1.md`, and a Command-click opened the first held's without a
+    // word.
+    group('in two tasks', () {
+      /// [tree] with a second task, 161, beside [task], each with a
+      /// `review-1.md` of its own; [inBoth] false, the second's alone.
+      ({String worktree, String task, String other, List<MdTaskFolder> held})
+      twoTasks({bool inBoth = true}) {
+        final (:main, :worktree, :task) = tree();
+        final other = '$main/.tracker/207-epic/161-task';
+        Directory(other).createSync(recursive: true);
+        if (inBoth) File('$task/review-1.md').writeAsStringSync('# 160\n');
+        File('$other/review-1.md').writeAsStringSync('# 161\n');
+        return (
+          worktree: worktree,
+          task: task,
+          other: other,
+          held: [(number: 160, folder: task), (number: 161, folder: other)],
+        );
+      }
+
+      const text = '`review-1.md` лежит в задаче';
+      final first = find.text('#160 review-1.md');
+      final second = find.text('#161 review-1.md');
+
+      testWidgets('a ⌘-click offers them in the order of the tasks, and '
+          "the one chosen opens its task's file", (tester) async {
+        final (:worktree, :task, :other, :held) = twoTasks();
+        final opened = await cmdClick(
+          tester,
+          text,
+          worktree: worktree,
+          task: task,
+          held: held,
+          line: 0,
+          column: 3,
+        );
+        expect(opened, isEmpty);
+        expect(first, findsOneWidget);
+        expect(second, findsOneWidget);
+        expect(tester.getRect(first).top, lessThan(tester.getRect(second).top));
+
+        await tester.tap(second);
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(opened, [Uri.file('$other/review-1.md')]);
+        expect(first, findsNothing);
+        expect(second, findsNothing);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets('Escape opens none', (tester) async {
+        final (:worktree, :task, :other, :held) = twoTasks();
+        final opened = await cmdClick(
+          tester,
+          text,
+          worktree: worktree,
+          task: task,
+          held: held,
+          line: 0,
+          column: 3,
+        );
+        expect(second, findsOneWidget);
+        // The menu has the keys: the page under it would take Escape for
+        // its own.
+        String? focused() => FocusManager.instance.primaryFocus?.debugLabel;
+        expect(focused(), contains('#160 review-1.md'));
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        // And gives them back.
+        expect(focused(), 'markdown grid');
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(first, findsNothing);
+        expect(second, findsNothing);
+        expect(opened, isEmpty);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets('a press elsewhere opens none', (tester) async {
+        final (:worktree, :task, :other, :held) = twoTasks();
+        final opened = await cmdClick(
+          tester,
+          text,
+          worktree: worktree,
+          task: task,
+          held: held,
+          line: 0,
+          column: 3,
+        );
+        expect(second, findsOneWidget);
+
+        final page = tester.getRect(find.byType(MdGridView));
+        await tester.tapAt(
+          page.bottomRight - const Offset(40, 40),
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(first, findsNothing);
+        expect(second, findsNothing);
+        expect(opened, isEmpty);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets('in one of them, it opens at once', (tester) async {
+        final (:worktree, :task, :other, :held) = twoTasks(inBoth: false);
+        final opened = await cmdClick(
+          tester,
+          text,
+          worktree: worktree,
+          task: task,
+          held: held,
+          line: 0,
+          column: 3,
+        );
+        expect(opened, [Uri.file('$other/review-1.md')]);
+        expect(second, findsNothing);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+    });
   });
 
   // Not in the owner's words: «[Image #1]» is a picture's mark, a command
@@ -1172,6 +1294,61 @@ void main() {
           conversationPage(said, time: (_) => '10:00').frames[index].start,
         );
 
+    /// How many lines of the page [said]'s entry [index] takes.
+    double linesOf(
+      WidgetTester tester,
+      List<ConversationEntry> said,
+      int index,
+    ) {
+      final frames = conversationPage(said, time: (_) => '10:00').frames;
+      final grid = tester.state<MdGridViewState>(find.byType(MdGridView));
+      final place = grid.map(
+        [frames[index].start],
+        ends: [
+          if (index + 1 < frames.length) frames[index + 1].start else null,
+        ],
+      )!;
+      final line = mdGridUnder(tester, find.byType(MdGridView)).cellSize.height;
+      return (place.till.single - place.at.single!) / line;
+    }
+
+    /// How high the map draws the stroke of [said]'s entry [index]: a point
+    /// for its first line and half a point, two lines of the page a point,
+    /// for each line after it.
+    double highOf(
+      WidgetTester tester,
+      List<ConversationEntry> said,
+      int index,
+    ) => 1 + (linesOf(tester, said, index) - 1) / 2;
+
+    /// The lines of the page above the end counted, a little at a time.
+    Future<void> countAll(WidgetTester tester) async {
+      bool complete() =>
+          mdGridUnder(tester, find.byType(MdGridView)).mdLayout!.complete;
+      for (var i = 0; i < 2000 && !complete(); i++) {
+        await tester.pump(Duration.zero);
+      }
+      expect(complete(), isTrue);
+    }
+
+    /// Slides the page under the map till [said]'s entry [index] stands at
+    /// [y] on it, the page counted whole.
+    Future<void> slide(
+      WidgetTester tester,
+      List<ConversationEntry> said,
+      int index,
+      double y,
+    ) async {
+      final frame = frameOf(tester);
+      final run = frame.whole - frame.view;
+      final over = frame.whole * frame.scale - frame.height;
+      expect(over, greaterThan(0), reason: 'the page runs past the map');
+      final inPage = frame.inPage(at(tester, said, index));
+      scrolled(tester).jumpTo((inPage * frame.scale - y) / over * run);
+      await tester.pump();
+      expect(at(tester, said, index), moreOrLessEquals(y));
+    }
+
     /// The task and its step, then [talk].
     List<ConversationEntry> tasked(List<ConversationEntry> talk) => [
       ConversationEntry(
@@ -1209,7 +1386,12 @@ void main() {
         Rect.fromLTWH(0, at(tester, said, 0), width, 1),
         for (var i = 2; i < said.length; i++)
           if (said[i].kind == ConversationEntryKind.prompt)
-            Rect.fromLTWH(width - stroke, at(tester, said, i), stroke, 1)
+            Rect.fromLTWH(
+              width - stroke,
+              at(tester, said, i),
+              stroke,
+              highOf(tester, said, i),
+            )
           else if (said[i].kind == ConversationEntryKind.now)
             Rect.fromLTWH(0, at(tester, said, i), stroke, 1),
       ]);
@@ -1377,7 +1559,15 @@ void main() {
       final stroke = (width - 1) / 2;
       expect(strokes, [
         for (var i = 0; i < said.length; i += 2)
-          (Rect.fromLTWH(width - stroke, at(tester, said, i), stroke, 1), band),
+          (
+            Rect.fromLTWH(
+              width - stroke,
+              at(tester, said, i),
+              stroke,
+              highOf(tester, said, i),
+            ),
+            band,
+          ),
       ]);
     });
 
@@ -1404,8 +1594,11 @@ void main() {
       )!;
       final frame = frameOf(tester);
       final top = frame.mapY(place.at.single!);
-      final high = (place.till.single - place.at.single!) * frame.scale;
-      expect(high, greaterThanOrEqualTo(6), reason: 'twelve lines and more');
+      // A point for its first line, the map's scale for each after it.
+      final line = mdGridUnder(tester, find.byType(MdGridView)).cellSize.height;
+      final high =
+          1 + (place.till.single - place.at.single! - line) * frame.scale;
+      expect(high, greaterThanOrEqualTo(6.5), reason: 'twelve lines and more');
       final (:strokes, frame: _, window: _, ground: _, rule: _) = drawn(tester);
       final width = map(tester);
       final stroke = (width - 1) / 2;
@@ -1447,6 +1640,7 @@ void main() {
       final page = conversationPage(said, time: (_) => '10:00');
       final grid = tester.state<MdGridViewState>(find.byType(MdGridView));
       final frame = frameOf(tester);
+      final line = mdGridUnder(tester, find.byType(MdGridView)).cellSize.height;
       final width = map(tester);
       final stroke = (width - 1) / 2;
       Rect band(int index, double left, double wide) {
@@ -1454,8 +1648,13 @@ void main() {
           [page.frames[index].start],
           ends: [page.frames[index + 1].start],
         )!;
-        final high = (place.till.single - place.at.single!) * frame.scale;
-        expect(high, greaterThanOrEqualTo(6), reason: 'twelve lines and more');
+        final high =
+            1 + (place.till.single - place.at.single! - line) * frame.scale;
+        expect(
+          high,
+          greaterThanOrEqualTo(6.5),
+          reason: 'twelve lines and more',
+        );
         return Rect.fromLTWH(left, frame.mapY(place.at.single!), wide, high);
       }
 
@@ -1463,6 +1662,346 @@ void main() {
       expect(strokes, contains(band(task, 0, width)));
       expect(strokes, contains(band(step, 0, stroke)));
       expect(strokes, contains(band(failure, 0, stroke)));
+    });
+
+    /// An entry of [kind] saying [text].
+    ConversationEntry entry(ConversationEntryKind kind, String text) =>
+        ConversationEntry(
+          kind: kind,
+          text: text,
+          at: DateTime.utc(2026, 11, 12, 11),
+        );
+
+    /// [count] lines of [word].
+    String linesSaying(String word, int count) =>
+        [for (var i = 0; i < count; i++) '$word $i'].join('\n');
+
+    // At the scale alone two lines of the page came to a point, as high as
+    // one line's stroke: an entry of two lines looked like one of a line.
+    testWidgets('a stroke of two lines stands taller than one of a line, and '
+        'one of three taller still', (tester) async {
+      final said = [
+        ...talk.take(4),
+        entry(ConversationEntryKind.prompt, 'вопрос'),
+        entry(ConversationEntryKind.answer, 'ответ'),
+        entry(ConversationEntryKind.prompt, linesSaying('вопрос', 2)),
+        entry(ConversationEntryKind.answer, 'ответ'),
+        entry(ConversationEntryKind.prompt, linesSaying('вопрос', 3)),
+        entry(ConversationEntryKind.failure, linesSaying('API Error', 2)),
+        entry(ConversationEntryKind.now, linesSaying('шаг', 2)),
+        ...talk.skip(4),
+      ];
+      await show(tester, said: said);
+      final width = map(tester);
+      final stroke = (width - 1) / 2;
+      expect(
+        [
+          for (final index in [4, 6, 8, 9, 10]) linesOf(tester, said, index),
+        ],
+        [1, 2, 3, 2, 2],
+      );
+      final (:strokes, frame: _, window: _, ground: _, rule: _) = drawn(tester);
+      expect(
+        strokes,
+        containsAll([
+          Rect.fromLTWH(width - stroke, at(tester, said, 4), stroke, 1),
+          Rect.fromLTWH(width - stroke, at(tester, said, 6), stroke, 1.5),
+          Rect.fromLTWH(width - stroke, at(tester, said, 8), stroke, 2),
+          Rect.fromLTWH(0, at(tester, said, 9), stroke, 1.5),
+          Rect.fromLTWH(0, at(tester, said, 10), stroke, 1.5),
+        ]),
+      );
+    });
+
+    // «если между ними есть хотя бы 1 pt, то оставляй» (the owner,
+    // 2026-11-15): the room is from the bottom of the stroke above, as high
+    // as its lines, not from its top.
+    testWidgets('a step is set against a tall task or step by the bottom of '
+        'its stroke, and a point apart both are drawn', (tester) async {
+      final tall = linesSaying('строка', 12);
+      // A tall task over its step, a tall step over its task, a tall step
+      // over a step, each pair a long way from the next, then a tall step
+      // a point over a step: an answer of a line between them.
+      final said = [
+        ...talk.take(4),
+        entry(ConversationEntryKind.task, tall),
+        entry(ConversationEntryKind.now, 'шаг под задачей'),
+        ...talk.skip(4).take(4),
+        entry(ConversationEntryKind.answer, 'ответ'),
+        entry(ConversationEntryKind.now, tall),
+        entry(ConversationEntryKind.task, 'задача под шагом'),
+        ...talk.skip(8).take(4),
+        entry(ConversationEntryKind.answer, 'ответ'),
+        entry(ConversationEntryKind.now, tall),
+        entry(ConversationEntryKind.now, 'шаг под шагом'),
+        ...talk.skip(12).take(4),
+        entry(ConversationEntryKind.answer, 'ответ'),
+        entry(ConversationEntryKind.now, tall),
+        entry(ConversationEntryKind.answer, 'ответ'),
+        entry(ConversationEntryKind.now, 'шаг в точке'),
+        ...talk.skip(16),
+      ];
+      const taskOver = 4, stepUnder = 5, stepOver = 11, taskUnder = 12;
+      const tallStep = 18, nextStep = 19, pointOver = 25, pointUnder = 27;
+      await show(tester, said: said);
+      await countAll(tester);
+      final width = map(tester);
+      final stroke = (width - 1) / 2;
+      final height = tester.getSize(mapKey).height;
+      expect(
+        at(tester, said, pointUnder) + 1,
+        lessThan(height),
+        reason: 'all on the map',
+      );
+      // Each pair touches: the top of the one under it a point and more
+      // under the top of the tall one, short of its bottom.
+      for (final (upper, lower) in [
+        (taskOver, stepUnder),
+        (stepOver, taskUnder),
+        (tallStep, nextStep),
+      ]) {
+        expect(
+          at(tester, said, lower) - at(tester, said, upper),
+          greaterThanOrEqualTo(6),
+        );
+        expect(
+          at(tester, said, upper) + highOf(tester, said, upper),
+          greaterThanOrEqualTo(at(tester, said, lower)),
+        );
+      }
+      // The last pair exactly a point apart.
+      expect(
+        at(tester, said, pointUnder) -
+            (at(tester, said, pointOver) + highOf(tester, said, pointOver)),
+        1,
+      );
+      final (:strokes, frame: _, window: _, ground: _, rule: _) = drawn(tester);
+      Rect stepAt(int index) => Rect.fromLTWH(
+        0,
+        at(tester, said, index),
+        stroke,
+        highOf(tester, said, index),
+      );
+      expect(
+        strokes,
+        containsAll([
+          Rect.fromLTWH(
+            0,
+            at(tester, said, taskOver),
+            width,
+            highOf(tester, said, taskOver),
+          ),
+          Rect.fromLTWH(
+            0,
+            at(tester, said, taskUnder),
+            width,
+            highOf(tester, said, taskUnder),
+          ),
+          stepAt(nextStep),
+          stepAt(pointOver),
+          stepAt(pointUnder),
+        ]),
+      );
+      for (final (what, index) in [
+        ('the step under the tall task', stepUnder),
+        ('the tall step over its task', stepOver),
+        ('the tall step over a step', tallStep),
+      ]) {
+        expect(
+          strokes.where((rect) => rect.left == 0 && rect.width == stroke),
+          isNot(contains(stepAt(index))),
+          reason: '$what: left out',
+        );
+      }
+    });
+
+    // Codex's review of task 196, round 2: a scroll of a fraction of a point
+    // shifted the map by it, the point between two steps came to 0.9999…,
+    // and the upper one was left out.
+    testWidgets('two steps a point apart are both drawn however far the page '
+        'is scrolled', (tester) async {
+      final said = [
+        entry(ConversationEntryKind.answer, 'ответ'),
+        entry(ConversationEntryKind.now, linesSaying('строка', 12)),
+        entry(ConversationEntryKind.answer, 'ответ'),
+        entry(ConversationEntryKind.now, 'шаг в точке'),
+        for (var i = 0; i < 40; i++) ...talk,
+      ];
+      const upper = 1, lower = 3;
+      await show(tester, said: said);
+      await countAll(tester);
+      final position = scrolled(tester);
+      const start = 0.0;
+      final stroke = (map(tester) - 1) / 2;
+      for (final by in [0.0, 0.3401387345049317, 0.1, 0.7, 1.3]) {
+        position.jumpTo(start + by);
+        await tester.pump();
+        final top = at(tester, said, upper);
+        expect(
+          at(tester, said, lower) - (top + highOf(tester, said, upper)),
+          closeTo(1, 1e-9),
+          reason: 'a point apart, scrolled by $by',
+        );
+        final (:strokes, frame: _, window: _, ground: _, rule: _) = drawn(
+          tester,
+        );
+        for (final (which, index) in [('upper', upper), ('lower', lower)]) {
+          final y = at(tester, said, index);
+          expect(
+            strokes.where(
+              (rect) =>
+                  rect.left == 0 &&
+                  rect.width == stroke &&
+                  (rect.top - y).abs() < 1e-9,
+            ),
+            isNotEmpty,
+            reason: 'the $which step drawn, scrolled by $by',
+          );
+        }
+      }
+    });
+
+    // A stroke past the map's bottom is no neighbour: a step there hid
+    // a tall step above it that the map showed whole, and a task there the
+    // step beside it.
+    for (final under in [
+      ConversationEntryKind.now,
+      ConversationEntryKind.task,
+    ]) {
+      testWidgets('a ${under.name} past the map\'s bottom leaves the tall step '
+          'over it drawn', (tester) async {
+        // Low on the page, for its slid drawing to take it past the map's
+        // bottom.
+        final said = [
+          for (var i = 0; i < 8; i++) ...talk,
+          entry(ConversationEntryKind.answer, 'ответ'),
+          entry(ConversationEntryKind.now, linesSaying('строка', 12)),
+          entry(under, 'под шагом'),
+          for (var i = 0; i < 2; i++) ...talk,
+        ];
+        const tall = 8 * 40 + 1;
+        await show(tester, said: said);
+        await countAll(tester);
+        final height = tester.getSize(mapKey).height;
+        await slide(tester, said, tall + 1, height + 0.25);
+        final high = highOf(tester, said, tall);
+        expect(high, 6.5);
+        final top = at(tester, said, tall);
+        // They run together: the one under it is left out by it, were it
+        // on the map.
+        expect(top + high, greaterThanOrEqualTo(height + 0.25));
+        expect(top, inExclusiveRange(0, height - high + 1), reason: 'on it');
+        final width = map(tester);
+        final (:strokes, frame: _, window: _, ground: _, rule: _) = drawn(
+          tester,
+        );
+        expect(strokes, contains(Rect.fromLTWH(0, top, (width - 1) / 2, high)));
+        expect(
+          strokes.every((rect) => rect.top < height),
+          isTrue,
+          reason: 'nothing under the map',
+        );
+      });
+    }
+
+    // One partly on the map is drawn, cut at its edge: a stroke whose top
+    // is over the map's top is not left out.
+    testWidgets('a tall red stroke across the map\'s top is drawn, cut '
+        'there', (tester) async {
+      // High on the page, for its slid drawing to take it over the map's
+      // top.
+      final said = [
+        for (var i = 0; i < 2; i++) ...talk,
+        entry(ConversationEntryKind.failure, linesSaying('API Error', 12)),
+        for (var i = 0; i < 8; i++) ...talk,
+      ];
+      const failure = 2 * 40;
+      await show(tester, said: said);
+      await countAll(tester);
+      await slide(tester, said, failure, -3);
+      final size = tester.getSize(mapKey);
+      final red = MdPaint(
+        Brightness.light,
+        claudeLinks: true,
+      ).failure.toARGB32();
+      final reds = <Rect>[];
+      final painter = find.descendant(
+        of: mapKey,
+        matching: find.byType(CustomPaint),
+      );
+      expect(
+        painter,
+        paints..everything((method, arguments) {
+          final paint = arguments.length > 1 ? arguments[1] : null;
+          if (method == #drawRect &&
+              paint is Paint &&
+              paint.color.toARGB32() == red) {
+            reds.add(arguments[0] as Rect);
+          }
+          return true;
+        }),
+      );
+      final width = map(tester);
+      expect(reds, [
+        Rect.fromLTWH(
+          0,
+          at(tester, said, failure),
+          (width - 1) / 2,
+          highOf(tester, said, failure),
+        ),
+      ]);
+      expect(reds.single.top, lessThan(0));
+      expect(reds.single.bottom, greaterThan(0));
+      expect(painter, paints..clipRect(rect: Offset.zero & size));
+    });
+
+    // The last entry ends where the page does: as high as its lines while
+    // the page is counted up from its end and once it is counted whole.
+    testWidgets('the last entry\'s stroke is as high as its lines before and '
+        'after the long page is counted whole', (tester) async {
+      final said = [
+        for (var i = 0; i < 40; i++) ...talk,
+        entry(ConversationEntryKind.failure, linesSaying('API Error', 12)),
+      ];
+      final failure = said.length - 1;
+      await show(tester, said: said);
+      final layout = mdGridUnder(tester, find.byType(MdGridView)).mdLayout!;
+      final width = map(tester);
+      Rect drawnRed() {
+        final red = MdPaint(
+          Brightness.light,
+          claudeLinks: true,
+        ).failure.toARGB32();
+        Rect? rect;
+        expect(
+          find.descendant(of: mapKey, matching: find.byType(CustomPaint)),
+          paints..everything((method, arguments) {
+            final paint = arguments.length > 1 ? arguments[1] : null;
+            if (method == #drawRect &&
+                paint is Paint &&
+                paint.color.toARGB32() == red) {
+              rect = arguments[0] as Rect;
+            }
+            return true;
+          }),
+        );
+        return rect!;
+      }
+
+      expect(layout.complete, isFalse, reason: 'still counting up');
+      expect(linesOf(tester, said, failure), 12);
+      expect(
+        drawnRed(),
+        Rect.fromLTWH(0, at(tester, said, failure), (width - 1) / 2, 6.5),
+      );
+      await countAll(tester);
+      scrolled(tester).jumpTo(textEnd(tester));
+      await tester.pump();
+      expect(linesOf(tester, said, failure), 12);
+      expect(
+        drawnRed(),
+        Rect.fromLTWH(0, at(tester, said, failure), (width - 1) / 2, 6.5),
+      );
     });
 
     // The layout counts a long page up from its end a bit at a time; a mark
@@ -1566,6 +2105,7 @@ void main() {
       await show(tester, said: said, colours: colours, tasks: tasks);
       // Keyed by where a stroke starts and how long it is.
       final colourOf = <(double, double), int>{};
+      final whole = Offset.zero & tester.getSize(mapKey);
       final width = map(tester);
       final stroke = (width - 1) / 2;
       expect(
@@ -1576,7 +2116,9 @@ void main() {
           if (method == #drawRect &&
               rect is Rect &&
               paint is Paint &&
-              rect.height == 1) {
+              paint.style == PaintingStyle.fill &&
+              rect != whole &&
+              !isWindow(paint.color)) {
             colourOf[(rect.left, rect.width)] = paint.color.toARGB32();
           }
           return true;
@@ -1661,7 +2203,12 @@ void main() {
         ];
         expect(reds, [
           for (final index in failures)
-            Rect.fromLTWH(0, at(tester, failed, index), stroke, 1),
+            Rect.fromLTWH(
+              0,
+              at(tester, failed, index),
+              stroke,
+              highOf(tester, failed, index),
+            ),
         ]);
         // The first a point at the most under its step, both drawn, the red
         // over it.
@@ -2424,7 +2971,9 @@ void main() {
           4,
         ),
       ];
-      await show(tester, said: said);
+      // Tall enough for the ways to stay in sight however long the
+      // temporary folder's path, which wraps (codex's review of task 196).
+      await show(tester, said: said, height: 600);
       final view = tester.state<MdGridViewState>(find.byType(MdGridView));
       final grid = tester.getRect(find.byType(MdGridView));
       final render = mdGridUnder(tester, find.byType(MdGridView));
@@ -2437,10 +2986,12 @@ void main() {
             ? page.frames[frame + 1].start
             : null;
         final lines = view.linesBetween(page.frames[frame].start, next)!;
-        return Offset(
+        final at = Offset(
           grid.left + 8 * cell.width,
           grid.top + lines.top + (line + 0.5) * cell.height,
         );
+        expect(grid.contains(at), isTrue, reason: 'way $frame:$line in sight');
+        return at;
       }
 
       // Command over the address points no link.
@@ -3457,12 +4008,12 @@ void main() {
   });
 }
 
-/// The tasks a session holds, by their folders alone.
+/// The tasks a session holds, by their numbers and folders alone.
 final class _Held extends ChangeNotifier implements HeldTasks {
   _Held(this.folders);
 
   @override
-  final List<String> folders;
+  final List<MdTaskFolder> folders;
 
   @override
   List<HeldTask> get tasks => const [];

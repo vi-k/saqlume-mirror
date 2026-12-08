@@ -1992,13 +1992,13 @@ void main() {
         '#13 The *feed*',
       );
       // Its folder is the page's too, which reads a file named alone there
-      // (task 86).
+      // (task 86), with its number, which a menu of several says.
       expect(
         tester
             .widget<ConversationView>(find.byType(ConversationView))
             .heldTasks
             ?.folders,
-        ['$project/.tracker/13-feed'],
+        [(number: 13, folder: '$project/.tracker/13-feed')],
       );
       // The panel's pill, as its row draws it (task 82).
       String pillWords() => tester

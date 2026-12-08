@@ -890,10 +890,11 @@ typedef HeldTask = ({
 abstract interface class HeldTasks implements Listenable {
   List<HeldTask> get tasks;
 
-  /// The folders of the tasks held, absolute, in their tabs' order, a task
-  /// whose list is not read yet left out: where `put_file` lays a task's
-  /// files, which the session's conversation names by their names alone.
-  List<String> get folders;
+  /// The folders of the tasks held, absolute, with their numbers, in their
+  /// tabs' order, a task whose list is not read yet left out: where
+  /// `put_file` lays a task's files, which the session's conversation names
+  /// by their names alone.
+  List<MdTaskFolder> get folders;
 }
 
 /// No tasks held, ever: the field's [ListenableBuilder] with none.

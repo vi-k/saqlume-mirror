@@ -48,6 +48,11 @@ void mdKeepParsed(MdDoc doc) {
   if (_parsed.length > _kept) _parsed.removeLast();
 }
 
+/// A task of the tracker the words are of, by its [number], and its
+/// [folder], absolute, where `put_file` lays its files
+/// ([MdGridView.taskFolders]).
+typedef MdTaskFolder = ({int number, String folder});
+
 /// The ink bits of a TLA+ operator drawn as its symbol: its glyph is
 /// styled without them.
 const _symbolInks = MdInk.symbol | MdInk.symbolStart;
@@ -352,8 +357,11 @@ class MdGridView extends StatefulWidget {
   /// whose files a session names by their names alone. A name alone is
   /// read from them before [folder], a path with folders when it names
   /// nothing from [folder]; either only when it names something inside
-  /// the task's folder. Asked at a press.
-  final List<String> Function()? taskFolders;
+  /// the task's folder. A Command-click on what names something in two or
+  /// more of them offers a menu, an item a task by its number: the owner,
+  /// 2026-12-08, «#86 при нескольких задачах показывай меню выбора». Asked
+  /// at a press.
+  final List<MdTaskFolder> Function()? taskFolders;
 
   /// Whether a link's address is its owner's to open: a Command-click on
   /// such a link calls [onAddress] with it, and nothing else opens it. As
@@ -1561,18 +1569,29 @@ class MdGridViewState extends State<MdGridView>
   /// project's `requirements.md` opened in the place of the task's (codex's
   /// review of task 86, finding 1). A path with folders in it is the
   /// session's when it names something there, as `lib/main.dart`.
-  String? _folderOf(String text) {
-    final session = _session;
-    final tasks = widget.taskFolders?.call() ?? const <String>[];
-    if (tasks.isEmpty) return session;
+  String? _folderOf(String text) =>
+      _tasksOf(text).firstOrNull?.folder ?? _session;
+
+  /// The tasks of [MdGridView.taskFolders] [text] is read from, as
+  /// [_folderOf] reads it, in their order: each it names something inside,
+  /// one task a file; none when it is the session's. Two or more are
+  /// offered by a Command-click to choose from: an epic's lead holds a
+  /// dozen tasks, and several of them have a `review-1.md` (the owner,
+  /// 2026-12-08, «#86 при нескольких задачах показывай меню выбора»).
+  List<MdTaskFolder> _tasksOf(String text) {
+    final tasks = widget.taskFolders?.call() ?? const <MdTaskFolder>[];
+    if (tasks.isEmpty) return const [];
     if (text.contains('/') &&
-        widget.links.target(text, folder: session) != null) {
-      return session;
+        widget.links.target(text, folder: _session) != null) {
+      return const [];
     }
-    for (final folder in tasks) {
-      if (widget.links.targetIn(text, folder: folder) != null) return folder;
-    }
-    return session;
+    final named = <Uri>{};
+    return [
+      for (final task in tasks)
+        if (widget.links.targetIn(text, folder: task.folder) case final file?
+            when named.add(file))
+          task,
+    ];
   }
 
   /// The words of the code span that covers [index] of [line] when they
@@ -1581,12 +1600,14 @@ class MdGridViewState extends State<MdGridView>
   /// `REVIEWREADME`, which no pattern takes for a path (codex's review of
   /// task 86, finding 2).
   String? _taskCodeAt(String line, int index) {
-    final tasks = widget.taskFolders?.call() ?? const <String>[];
+    final tasks = widget.taskFolders?.call() ?? const <MdTaskFolder>[];
     if (tasks.isEmpty) return null;
     final code = codeSpanAt(line, index);
     if (code == null) return null;
-    for (final folder in tasks) {
-      if (widget.links.targetIn(code, folder: folder) != null) return code;
+    for (final task in tasks) {
+      if (widget.links.targetIn(code, folder: task.folder) != null) {
+        return code;
+      }
     }
     return null;
   }
@@ -1601,6 +1622,13 @@ class MdGridViewState extends State<MdGridView>
       widget.onAddress?.call(link.text);
     } else if (link.anchor) {
       _scrollToAnchor(link.text.toLowerCase());
+    } else if (_tasksOf(link.text) case final tasks when tasks.length > 1) {
+      if (!_seeker.choose(link.text, [
+        for (final task in tasks)
+          (label: '#${task.number} ${link.text}', folder: task.folder),
+      ], global)) {
+        widget.links.journal("cmd-click: a task's file, no menu to choose");
+      }
     } else if (!_seeker.follow(
       link.text,
       global,

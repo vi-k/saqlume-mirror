@@ -47,6 +47,10 @@ class ConsoleFileMenu extends StatefulWidget {
   State<ConsoleFileMenu> createState() => _ConsoleFileMenuState();
 }
 
+/// A folder a Command-click's file is offered from
+/// ([ConsoleFileMenuController.choose]), by the words of its item.
+typedef ConsoleFolderChoice = ({String label, String folder});
+
 /// How long a search goes before it is shown: a quick one does not blink.
 const consoleSearchShownAfter = Duration(milliseconds: 150);
 
@@ -83,6 +87,19 @@ class ConsoleFileMenuController {
     menu._follow(text, position, folder: folder, above: above);
     return true;
   }
+
+  /// Offers at the global [position] the files [text] names in [folders],
+  /// an item a folder by its label, in their order; the one chosen opens
+  /// as [follow] opens [text] read from its folder. Escape or a press
+  /// elsewhere opens none. False when no menu is there to do it. Where a
+  /// session names a file several of the tasks it holds have: the owner,
+  /// 2026-12-08, «#86 при нескольких задачах показывай меню выбора».
+  bool choose(String text, List<ConsoleFolderChoice> folders, Offset position) {
+    final menu = _menu;
+    if (menu == null) return false;
+    menu._offerFolders(text, folders, position);
+    return true;
+  }
 }
 
 class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
@@ -95,6 +112,10 @@ class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
 
   /// Whether the menu offers the files found for a Command-click to open.
   var _choose = false;
+
+  /// The folders the menu offers the file [ConsoleFileMenuController.choose]
+  /// was given from, and its text and place; none when it offers files.
+  ({String text, Offset at, List<ConsoleFolderChoice> folders})? _choices;
 
   /// Set by the press that opened the menu, which reaches the terminal
   /// before the listener around it that closes the menu at every press.
@@ -228,11 +249,23 @@ class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
     _show(files, at: position, found: found, choose: open);
   }
 
+  void _offerFolders(
+    String text,
+    List<ConsoleFolderChoice> folders,
+    Offset at,
+  ) {
+    widget.links.journal(
+      'cmd-click: a name in ${folders.length} folders, a menu',
+    );
+    _show(const [], at: at, choices: (text: text, at: at, folders: folders));
+  }
+
   void _show(
     List<ConsoleFile> files, {
     required Offset at,
     ConsoleFound? found,
     bool choose = false,
+    ({String text, Offset at, List<ConsoleFolderChoice> folders})? choices,
   }) {
     final box = context.findRenderObject();
     if (box is! RenderBox) {
@@ -243,6 +276,7 @@ class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
       _files = files;
       _found = found;
       _choose = choose;
+      _choices = choices;
     });
     _menu.open(position: box.globalToLocal(at));
   }
@@ -275,6 +309,21 @@ class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
 
   List<Widget> _items(BuildContext context) {
     final links = widget.links;
+    if (_choices case (:final text, :final at, :final folders)) {
+      final item = panelMenuItemStyle(Theme.of(context));
+      return [
+        for (final (index, (:label, :folder)) in folders.indexed)
+          MenuItemButton(
+            style: item,
+            // The menu takes the keys, as a menu does: Escape closes it,
+            // which the view under it would take for its own, and the
+            // arrows and Return choose.
+            autofocus: index == 0,
+            onPressed: () => _follow(text, at, folder: folder),
+            child: Text(label),
+          ),
+      ];
+    }
     final found = _found;
     if (found == null || _files.length == 1 && !_choose) {
       return [

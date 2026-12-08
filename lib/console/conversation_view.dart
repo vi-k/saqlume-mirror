@@ -1745,39 +1745,64 @@ class _HistoryMapState extends State<_HistoryMap> {
     // at its top: the layout counts up from the end a bit at a time.
     final counted = [for (final at in map.at) at != null];
     final at = [for (final at in map.at) frame.mapY(at ?? 0)];
-    // A mark as high as all its lines, a point at the least: «полоса
-    // промпта показывает сейчас только первую строку. сделай все строки
-    // промпта» (the owner, 2026-11-26), the task, the steps and the errors
-    // too since task 196 ([_HistoryMap.banded]).
+    // A mark as high as all its lines: «полоса промпта показывает сейчас
+    // только первую строку. сделай все строки промпта» (the owner,
+    // 2026-11-26), the task, the steps and the errors too since task 196
+    // ([_HistoryMap.banded]). A point for its first line and the map's
+    // scale for each line after it, so that an entry of two lines stands
+    // taller than one of a line: at the scale alone two lines came to
+    // a point, as high as one line's stroke. The stroke so reaches a line
+    // of the page past its entry's last: over the blank line before the
+    // next entry to that one's top, and half a point into a step that
+    // stands right under its task or its step with no blank line. Strokes
+    // of entries one after another so run together below ([apart]), tall
+    // or not, as strokes of a line each always did.
     final heights = <double>[];
     var banded = 0;
     for (final (index, mark) in marks.indexed) {
       heights.add(
         _HistoryMap.banded(mark.kind)
-            ? math.max(
-                1.0,
-                (map.till[banded++] - (map.at[index] ?? 0)) * frame.scale,
-              )
+            ? 1 +
+                  math.max(
+                        0.0,
+                        map.till[banded++] - (map.at[index] ?? 0) - _line,
+                      ) *
+                      frame.scale
             : 1.0,
       );
     }
+    // On the map: counted, and partly in its height at the least. A stroke
+    // of the page slid off the map is not drawn, and is no neighbour to
+    // leave another out by: a step past the map's bottom hid a tall step
+    // above it that the map showed whole. One partly on it is drawn, cut at
+    // its edge, and is a neighbour as any.
+    final onMap = [
+      for (final (index, y) in at.indexed)
+        counted[index] && y + heights[index] > 0 && y < height,
+    ];
     // A step beside its task is left out only where their lines, a point
     // each, would run together: «линию Сейчас под Задача убирай только
     // в том случае, если она в miniMap сливается с Задачей. если между
     // ними есть хотя бы 1 pt, то оставляй» (the owner, 2026-11-15).
     // Between two strokes as high as their lines, the room from the one
-    // above's bottom to the other's top: under a point, they run together.
+    // above's bottom to the other's top: under a point, they run together,
+    // and a tall stroke that reaches the next one's top runs into it.
+    // Counted on the page, not on the map, and a hair short of a point is a
+    // point: the map's shift by a scroll of a fraction of a point took 1 pt
+    // to 0.9999… and hid a step (codex's review of task 196, round 2).
     bool apart(int upper, int lower) =>
-        at[lower] - (at[upper] + heights[upper]) >= 1;
+        ((map.at[lower] ?? 0) - (map.at[upper] ?? 0)) * frame.scale -
+            heights[upper] >=
+        1 - 1e-6;
     bool runsInto(int index, int other) =>
         other >= 0 &&
         other < marks.length &&
-        counted[other] &&
+        onMap[other] &&
         marks[other].kind == ConversationEntryKind.task &&
         !(other < index ? apart(other, index) : apart(index, other));
     final shown = [
       for (final (index, mark) in marks.indexed)
-        counted[index] &&
+        onMap[index] &&
             (!mark.beside ||
                 !(runsInto(index, index - 1) || runsInto(index, index + 1))),
     ];
@@ -1799,11 +1824,6 @@ class _HistoryMapState extends State<_HistoryMap> {
       } else {
         below = index;
       }
-    }
-    // The strokes of the page slid off the map are not drawn; one partly
-    // on it is, cut at its edge.
-    for (final (index, y) in at.indexed) {
-      if (y + heights[index] <= 0 || y >= height) shown[index] = false;
     }
     // The part in sight stays on the map when the page goes past its end
     // and springs back: «при скролле вниз за нижнюю границы окно сейчас

@@ -33,6 +33,7 @@ import '../l10n/app_localizations.dart';
 import '../launch/launch_controller.dart';
 import '../launch/new_session_rules.dart' show absoluteFolder;
 import '../markdown/md_doc.dart';
+import '../markdown/md_grid_view.dart' show MdTaskFolder;
 import '../markdown/md_view.dart';
 import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/agents_block.dart' show panelLabel;
@@ -1903,9 +1904,13 @@ final class _SessionHeld implements HeldTasks {
   ];
 
   @override
-  List<String> get folders => [
+  List<MdTaskFolder> get folders => [
     for (final path in paths)
-      if (trackerTabFiles(book, path) case final files?) files.folder,
+      if ((trackerTabOf(path), trackerTabFiles(book, path)) case (
+        final tab?,
+        final files?,
+      ))
+        (number: tab.number, folder: files.folder),
   ];
 
   /// Gives the task of [path] the kind after its [type], as its card's sign

@@ -22,6 +22,7 @@ import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/context_window.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_glyphs.dart' show MdFrameInks, MdPaint;
+import 'package:saqlume/markdown/md_grid_view.dart' show MdTaskFolder;
 import 'package:saqlume/panel/blocks/agent_marks.dart' show AgentMark;
 import 'package:saqlume/panel/blocks/agents_block.dart'
     show markCalling, markMoving;
@@ -2835,7 +2836,7 @@ final class _Held extends ChangeNotifier implements HeldTasks {
   }
 
   @override
-  List<String> get folders => const [];
+  List<MdTaskFolder> get folders => const [];
 }
 
 final class _Opener implements LinkOpener {
