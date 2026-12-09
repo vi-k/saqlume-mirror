@@ -1732,7 +1732,7 @@ final class TrackerDeskTests: XCTestCase {
                 .agentStatus(number: 1, by: self.agent, status: .review, slug: nil, expecting: nil))
         }
         // An epic hands over at a gate only: on no stage, at none.
-        XCTAssertEqual(refused, .gate(1, ""))
+        XCTAssertEqual(refused, .gate(1, "", kind: .epic))
 
         _ = try await desk.apply(
             .agentStatus(number: 1, by: agent, status: .open, slug: nil, expecting: nil))

@@ -913,7 +913,7 @@ final class TrackerReleasesTests: XCTestCase {
 
         var refused = await refusal { try await desk.apply(self.review(3)) }
 
-        XCTAssertEqual(refused, .gate(3, "changes"))
+        XCTAssertEqual(refused, .gate(3, "changes", kind: .release))
 
         try await walk(desk, 3)
         let index = try await desk.apply(review(3))
@@ -924,7 +924,7 @@ final class TrackerReleasesTests: XCTestCase {
         XCTAssertEqual(notes(release).last, "at gate acceptance by lead")
         XCTAssertEqual(index.item(3)?.waitSince, 1)
         refused = await refusal { try await desk.apply(self.review(3)) }
-        XCTAssertEqual(refused, .gate(3, "acceptance"))
+        XCTAssertEqual(refused, .gate(3, "acceptance", kind: .release))
         refused = await refusal { try await desk.apply(self.stage(3, "publish")) }
         XCTAssertEqual(refused?.routeFailureCode, "tracker_gate")
     }
@@ -1056,7 +1056,7 @@ final class TrackerReleasesTests: XCTestCase {
 
         var refused = await refusal { try await desk.apply(self.stage(3, "publish")) }
 
-        XCTAssertEqual(refused, .gate(3, "acceptance"))
+        XCTAssertEqual(refused, .gate(3, "acceptance", kind: .release))
         var index = await desk.index()
         XCTAssertEqual(index.archive?.row(4)?.release, 3)
         XCTAssertEqual(doc("3-release/release.md").accepted, "acceptance")
@@ -1077,7 +1077,7 @@ final class TrackerReleasesTests: XCTestCase {
 
         refused = await refusal { try await desk.apply(self.close(3)) }
 
-        XCTAssertEqual(refused, .gate(3, "acceptance"))
+        XCTAssertEqual(refused, .gate(3, "acceptance", kind: .release))
         index = await desk.index()
         XCTAssertEqual(index.archive?.row(5)?.release, 3)
         XCTAssertNil(index.archive?.row(3))
@@ -1107,7 +1107,7 @@ final class TrackerReleasesTests: XCTestCase {
         _ = try await desk.apply(stage(2, "build", gated))
         _ = try await desk.apply(stage(2, "acceptance", skip: "nothing to run", gated))
         var refused = await refusal { try await desk.apply(self.stage(2, "publish", self.gated)) }
-        XCTAssertEqual(refused, .gate(2, "acceptance"))
+        XCTAssertEqual(refused, .gate(2, "acceptance", kind: .release))
         _ = try await desk.apply(review(2, gated))
         XCTAssertEqual(doc("2-release/release.md").atGate, "acceptance")
 

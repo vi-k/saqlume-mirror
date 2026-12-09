@@ -138,6 +138,76 @@ final class PermissionGuardTests: XCTestCase {
         XCTAssertTrue(address.asked.isEmpty, "a query the line does not show")
     }
 
+    /// «Да» from the window allows nothing the line hides: a key of the
+    /// input outside the tool's own is shown, not answered. Bash's
+    /// `dangerouslyDisableSandbox` would run the command shown out of the
+    /// sandbox (the review of task 195, P2-1).
+    func testAKeyOfTheInputTheGuardDoesNotKnowIsNotAsked() {
+        for input: [String: Any] in [
+            ["command": "curl https://example.com", "dangerouslyDisableSandbox": true],
+            ["command": "curl https://example.com", "dangerouslyDisableSandbox": false],
+            ["command": "ls", "description": "List", "sandbox": "off"],
+        ] {
+            let line = Line(option: 0)
+            XCTAssertNil(Self.guardian(line).answer(vendor: .claude, input: Self.request(input: input)), "\(input)")
+            XCTAssertTrue(line.asked.isEmpty, "\(input)")
+        }
+        let edit = Line(option: 0)
+        XCTAssertNil(Self.guardian(edit).answer(vendor: .claude, input: Self.request(
+            tool: "Edit", input: ["file_path": "\(Self.cwd)/a.dart", "old_string": "a", "new_string": "b", "mode": "x"]
+        )))
+        XCTAssertTrue(edit.asked.isEmpty)
+    }
+
+    /// Each tool's own keys are asked: what the line shows, the body of an
+    /// edit, which it never shows — the question is the path, not the diff,
+    /// as Claude Code's own rules go by path —, and what only narrows or
+    /// shapes the call within what is shown.
+    func testEveryKeyOfAToolsOwnIsAsked() {
+        let inputs: [(String, [String: Any])] = [
+            ("Bash", ["command": "git status", "description": "Status", "timeout": 60_000, "run_in_background": true]),
+            ("Edit", ["file_path": "\(Self.cwd)/a.dart", "old_string": "a", "new_string": "b", "replace_all": true]),
+            ("MultiEdit", ["file_path": "\(Self.cwd)/a.dart", "edits": [["old_string": "a", "new_string": "b"]]]),
+            ("Write", ["file_path": "\(Self.cwd)/a.dart", "content": "x"]),
+            ("NotebookEdit", ["notebook_path": "\(Self.cwd)/n.ipynb", "cell_id": "c1", "new_source": "x",
+                              "cell_type": "code", "edit_mode": "replace"]),
+            ("Read", ["file_path": "/etc/hosts", "offset": 1, "limit": 10, "pages": "1-2"]),
+            ("Glob", ["pattern": "**/*.dart", "path": "/private/elsewhere"]),
+            ("Grep", ["pattern": "x", "path": "/private/elsewhere", "glob": "*.dart", "type": "dart",
+                      "output_mode": "content", "-A": 1, "-B": 1, "-C": 1, "context": 1, "-n": true, "-i": true,
+                      "head_limit": 5, "offset": 1, "multiline": false]),
+            ("WebFetch", ["url": "https://example.com/docs", "prompt": "Summarize"]),
+            ("WebSearch", ["query": "swift", "allowed_domains": ["swift.org"], "blocked_domains": ["x.example"]]),
+        ]
+        for (tool, input) in inputs {
+            let line = Line(option: 0)
+            XCTAssertNotNil(
+                Self.guardian(line).answer(vendor: .claude, input: Self.request(tool: tool, input: input, suggestions: [])),
+                tool
+            )
+            XCTAssertEqual(line.asked.count, 1, tool)
+        }
+        XCTAssertEqual(Set(inputs.map(\.0)), Set(PermissionGuard.tools))
+        XCTAssertEqual(Set(PermissionGuard.inputKeys.keys), Set(PermissionGuard.tools))
+    }
+
+    /// «Да, и принимать правки до конца сессии» says the session: a mode
+    /// Claude Code would write anywhere else is not offered under it (the
+    /// review of task 195, Minor-1).
+    func testEditsAreAcceptedForTheSessionAlone() throws {
+        for destination in ["localSettings", "projectSettings", "userSettings"] {
+            let line = Line(option: nil)
+            _ = Self.guardian(line).answer(vendor: .claude, input: Self.request(
+                tool: "Edit", input: ["file_path": "\(Self.cwd)/a.dart", "old_string": "a", "new_string": "b"],
+                suggestions: [["type": "setMode", "mode": "acceptEdits", "destination": destination]]
+            ))
+            let request = try XCTUnwrap(line.asked.first)
+            XCTAssertEqual(request["options"], .array([
+                .object(["kind": .string("allow")]), .object(["kind": .string("deny")]),
+            ]), destination)
+        }
+    }
+
     /// An address with nothing to take away is shown as written and asked:
     /// `URLComponents` writes a path in Cyrillic, a space, `|` or brackets
     /// in percents and a Cyrillic domain in punycode, and the line shown was

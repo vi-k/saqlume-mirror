@@ -488,7 +488,9 @@ void main() {
         {DrawerKind.terminal: const DrawerColour.hue(SectionHue.sky)},
       );
       expect(drawerColoursFromJson({'terminal': 'session'}), isEmpty);
-      // The tabs' colours over the centre, the window's (task 115).
+      // The tabs' colours over the centre, the window's (task 115). A task's
+      // tab's chosen before task 238 is read and forgotten: its block's
+      // colour is the tab's now («Вид», 8).
       expect(
         drawerColoursFromJson({
           'consoleTab': 'red',
@@ -498,9 +500,13 @@ void main() {
         {
           DrawerKind.consoleTab: const DrawerColour.hue(SectionHue.red),
           DrawerKind.historyTab: const DrawerColour.hue(SectionHue.teal),
-          DrawerKind.taskTab: const DrawerColour.hue(SectionHue.mutedViolet),
         },
       );
+      expect(DrawerKind.values.map((kind) => kind.name), [
+        'terminal',
+        'consoleTab',
+        'historyTab',
+      ]);
       // The machine's colour is a block's, never a handle's (task 54,
       // 2026-12-03).
       expect(

@@ -195,7 +195,9 @@ final class LiveHelperDaemonPermissionTests: XCTestCase {
                 timestamp: Self.now, subagentID: subagent
             )
         }
-        for name in ["PostToolUse", "Stop", "StopFailure", "SessionEnd", "UserPromptSubmit", "Interrupt"] {
+        for name in [
+            "PostToolUse", "PostToolUseFailure", "Stop", "StopFailure", "SessionEnd", "UserPromptSubmit", "Interrupt",
+        ] {
             XCTAssertTrue(LiveHelperDaemon.letsThePermissionGo(event(name)), name)
         }
         // The call's own `PreToolUse` comes just before its question.
@@ -224,16 +226,264 @@ final class LiveHelperDaemonPermissionTests: XCTestCase {
         XCTAssertNil(ask.offering(other).id)
     }
 
+    /// An older question left on the desk — its call failed, or its end
+    /// was lost — is not the one the session asks now, though its tool and
+    /// line are the same: its answers went to a hook Claude Code no longer
+    /// hears, and the window marked them taken (the review of task 195,
+    /// Minor-2). The guard and the event that names the question start
+    /// together, a moment apart.
+    func testTheRowOffersTheAnswersOfAQuestionAskedWithItAlone() {
+        let ask = PermissionAsk(tool: "Bash", what: "git add *", at: Self.now)
+        func pending(_ since: Date) -> PendingPermission {
+            PendingPermission(
+                id: "p1", sessionID: Self.session, since: since, tool: "Bash", what: "git add *", options: Self.options
+            )
+        }
+        XCTAssertNil(ask.offering(pending(Self.now.addingTimeInterval(-60))).id, "the question before")
+        XCTAssertNil(ask.offering(pending(Self.now.addingTimeInterval(60))).id, "the question after")
+        XCTAssertEqual(ask.offering(pending(Self.now.addingTimeInterval(-0.5))).id, "p1")
+        XCTAssertEqual(ask.offering(pending(Self.now.addingTimeInterval(0.5))).id, "p1")
+    }
+
+    /// A call that failed after Yes in the terminal says `PostToolUseFailure`
+    /// in place of `PostToolUse`: the question goes all the same (the review
+    /// of task 195, Minor-2).
+    func testAFailedCallLetsTheQuestionGo() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        try await Self.waitForPermission(running)
+
+        let asked = Self.ask(running.daemon)
+        _ = try await Self.rowAsk(of: running, offered: true)
+        try await Self.hook("PostToolUseFailure", running: running)
+        guard running.daemon.permissionDesk.question(Self.key) == nil else {
+            XCTFail("the failed call left the question on the desk")
+            asked.cancel()
+            _ = try? await asked.value
+            return await running.runtime.shutdown()
+        }
+        let answered = try await asked.value
+        XCTAssertEqual(answered.payload, ["option": .null])
+        XCTAssertNil(running.daemon.permissionDesk.question(Self.key))
+        // The call is over and the agent goes on with its turn.
+        fixture.clock.advance(by: 2)
+        await running.daemon.runSamplingCycle()
+        let row = try await Self.row(of: running)
+        XCTAssertEqual(row.state, AgentSessionState.working.rawValue)
+        XCTAssertNil(row.permissionAsk)
+        await running.runtime.shutdown()
+    }
+
+    /// A helper restarted under the question has lost the hooks' word for
+    /// it, and the guard asks again: while the session's own file says a
+    /// question stands on its screen since the guard asked, the row shows
+    /// the desk's question and its answers, and they are answered (the
+    /// review of task 195, Minor-3). Answered, the question leaves the row
+    /// whole: nothing but the desk named it.
+    func testAfterARestartTheRowShowsTheDesksQuestion() async throws {
+        let fixture = try Self.fixture(fileAsksAt: Self.now.addingTimeInterval(-0.3))
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        let before = try await Self.row(of: running)
+        XCTAssertNil(before.permissionAsk)
+        XCTAssertNotNil(before.askingSince)
+
+        let asked = Self.ask(running.daemon)
+        guard let ask = try await Self.rowAsk(of: running, offered: true) else {
+            asked.cancel()
+            _ = try? await asked.value
+            return await running.runtime.shutdown()
+        }
+        XCTAssertEqual(ask.tool, "Bash")
+        XCTAssertEqual(ask.what, "git add *")
+        XCTAssertEqual(ask.options, Self.options)
+        await running.daemon.runSamplingCycle()
+        let again = try await Self.row(of: running)
+        XCTAssertEqual(again.permissionAsk?.id, ask.id, "the next cycle keeps it")
+
+        let taken = try await running.daemon.handle(.answerPermission(Self.answer(ask, 0)), context: .inProcess)
+        XCTAssertEqual(taken.payload, ["taken": .bool(true)])
+        let answered = try await asked.value
+        XCTAssertEqual(answered.payload, ["option": .number(0)])
+        var after = try await Self.row(of: running)
+        for _ in 0..<500 where after.permissionAsk != nil {
+            try await Task.sleep(for: .milliseconds(2))
+            after = try await Self.row(of: running)
+        }
+        XCTAssertNil(after.permissionAsk)
+        await running.runtime.shutdown()
+    }
+
+    /// The desk's question is not shown over another the file says: one
+    /// the guard asked long before the question on the screen was answered
+    /// in the terminal while no helper heard it.
+    func testAfterARestartAnOlderQuestionIsNotShown() async throws {
+        let fixture = try Self.fixture(fileAsksAt: Self.now.addingTimeInterval(-1))
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+
+        let asked = Self.ask(running.daemon, since: Self.now.addingTimeInterval(-120))
+        for _ in 0..<500 where running.daemon.permissionDesk.count == 0 {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        XCTAssertEqual(running.daemon.permissionDesk.count, 1)
+        try await Task.sleep(for: .milliseconds(50))
+        await running.daemon.runSamplingCycle()
+        let row = try await Self.row(of: running)
+        XCTAssertNotNil(row.askingSince)
+        XCTAssertNil(row.permissionAsk)
+        asked.cancel()
+        _ = try? await asked.value
+        await running.runtime.shutdown()
+    }
+
+    /// No or Esc in the terminal says nothing but the bridge's end, not
+    /// even `Stop` (the probe of 2026-12-09): the owner's next message
+    /// starts a turn of its own. It is not glued to the message of the cut
+    /// one, and the cut one's summary is owed no more (the review of task
+    /// 195, round 2, P2-1).
+    func testNoInTheTerminalEndsTheTurnForTheNextPrompt() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await Self.cutInTheTerminal(fixture)
+
+        try await Self.hook("UserPromptSubmit", at: 3, prompt: "second", running: running)
+        let summary = running.daemon.sessionSummaries.summary(vendor: .claude, ids: [Self.session])
+        XCTAssertEqual(summary?.ask, "second")
+        XCTAssertNil(summary?.askBefore, "a new turn")
+        let due = await running.daemon.summaryDueBox?.read(vendor: .claude, sessionID: Self.session)
+        XCTAssertNil(due, "the cut turn's summary is owed no more")
+        await running.runtime.shutdown()
+    }
+
+    /// A turn the scheduler or the window starts after No in the terminal
+    /// carries no prompt: the cut turn's summary is owed no more either.
+    func testNoInTheTerminalEndsTheTurnForATurnWithoutAPrompt() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await Self.cutInTheTerminal(fixture)
+
+        try await Self.hook("UserPromptSubmit", at: 3, running: running)
+        let due = await running.daemon.summaryDueBox?.read(vendor: .claude, sessionID: Self.session)
+        XCTAssertNil(due)
+        let next = running.daemon.sessionSummaries.setAsk(
+            vendor: .claude, sessionID: Self.session, ask: "second", at: Self.now.addingTimeInterval(4)
+        )
+        XCTAssertNil(next.askBefore)
+        await running.runtime.shutdown()
+    }
+
+    /// The bridge may end for another reason than No — another hook decided
+    /// first, its patience ran out, and the terminal asked —: a call of the
+    /// session that ran after it says the turn went on, and the owner's next
+    /// message is glued to the one before as within any turn (the review of
+    /// task 195, Minor-4 of round 1, P2-1 of round 2). A `PreToolUse` alone
+    /// says it no more (round 3, Minor-1): a call that runs ends with one of
+    /// these.
+    func testACallAfterTheBridgeGoneKeepsTheTurn() async throws {
+        for call in ["PostToolUse", "PostToolUseFailure"] {
+            let fixture = try Self.fixture()
+            defer { fixture.remove() }
+            let running = try await Self.cutInTheTerminal(fixture)
+
+            try await Self.hook(call, at: 3, running: running)
+            try await Self.hook("UserPromptSubmit", at: 4, prompt: "second", running: running)
+            let summary = running.daemon.sessionSummaries.summary(vendor: .claude, ids: [Self.session])
+            XCTAssertEqual(summary?.ask, "second", call)
+            XCTAssertEqual(summary?.askBefore, "first", call)
+            let due = await running.daemon.summaryDueBox?.read(vendor: .claude, sessionID: Self.session)
+            XCTAssertEqual(due, "due", call)
+            await running.runtime.shutdown()
+        }
+    }
+
+    /// A word of the session stamped before the question — the call's own
+    /// `PreToolUse`, the `PostToolUse` of the call before, both read off the
+    /// helper's queue after the bridge's end — says nothing of how the
+    /// question went; nor does a `PreToolUse` at all: a call about to start
+    /// is no call that ran. The guess stands, and the owner's next message
+    /// starts a turn of its own (the review of task 195, round 3, Minor-1).
+    func testAWordFromBeforeTheQuestionOrACallsStartLeavesTheGuess() async throws {
+        for words in [[("PreToolUse", -1.0), ("PostToolUse", -0.5)], [("PreToolUse", 3.0)]] {
+            let fixture = try Self.fixture()
+            defer { fixture.remove() }
+            let running = try await Self.cutInTheTerminal(fixture)
+
+            for (word, seconds) in words {
+                try await Self.hook(word, at: seconds, running: running)
+            }
+            try await Self.hook("UserPromptSubmit", at: 4, prompt: "second", running: running)
+            let named = words.map(\.0).joined(separator: ", ")
+            let summary = running.daemon.sessionSummaries.summary(vendor: .claude, ids: [Self.session])
+            XCTAssertEqual(summary?.ask, "second", named)
+            XCTAssertNil(summary?.askBefore, named)
+            let due = await running.daemon.summaryDueBox?.read(vendor: .claude, sessionID: Self.session)
+            XCTAssertNil(due, named)
+            await running.runtime.shutdown()
+        }
+    }
+
+    /// A turn that ended by its own word after the bridge's end leaves
+    /// nothing for the next one: `Stop` takes the guess away.
+    func testStopAfterTheBridgeGoneLeavesTheNextTurnItsOwn() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await Self.cutInTheTerminal(fixture)
+
+        try await Self.hook("Stop", at: 3, running: running)
+        try await running.daemon.summaryDueBox?.put("due", vendor: .claude, sessionID: Self.session)
+        try await Self.hook("UserPromptSubmit", at: 4, running: running)
+        let due = await running.daemon.summaryDueBox?.read(vendor: .claude, sessionID: Self.session)
+        XCTAssertEqual(due, "due", "a turn of the scheduler withdraws only a notice")
+        await running.runtime.shutdown()
+    }
+
+    /// «Нет» from the window on a question the desk lent the row after a
+    /// helper's restart: the row stands in the file's `waitingInput`, and
+    /// the turn ends for the summary all the same (the review of task 195,
+    /// round 2, Minor-2).
+    func testNoFromTheWindowOnALentQuestionEndsTheTurn() async throws {
+        let fixture = try Self.fixture(fileAsksAt: Self.now.addingTimeInterval(-0.3))
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        running.daemon.sessionSummaries.setAsk(vendor: .claude, sessionID: Self.session, ask: "first", at: Self.now)
+        try await running.daemon.summaryDueBox?.put("due", vendor: .claude, sessionID: Self.session)
+
+        let asked = Self.ask(running.daemon)
+        guard let ask = try await Self.rowAsk(of: running, offered: true) else {
+            asked.cancel()
+            _ = try? await asked.value
+            return await running.runtime.shutdown()
+        }
+        let lent = try await Self.row(of: running)
+        XCTAssertEqual(lent.state, AgentSessionState.waitingInput.rawValue)
+        let taken = try await running.daemon.handle(.answerPermission(Self.answer(ask, 2)), context: .inProcess)
+        XCTAssertEqual(taken.payload, ["taken": .bool(true)])
+        _ = try await asked.value
+
+        let due = await running.daemon.summaryDueBox?.read(vendor: .claude, sessionID: Self.session)
+        XCTAssertNil(due)
+        let next = running.daemon.sessionSummaries.setAsk(
+            vendor: .claude, sessionID: Self.session, ask: "second", at: Self.now.addingTimeInterval(3)
+        )
+        XCTAssertNil(next.askBefore)
+        await running.runtime.shutdown()
+    }
+
     // MARK: - Fixture
 
     private static let key = PermissionDesk.Key(vendor: .claude, sessionID: session)
 
     private static func ask(
-        _ daemon: LiveHelperDaemon, by pid: Int32 = getpid()
+        _ daemon: LiveHelperDaemon, by pid: Int32 = getpid(), since: Date = now
     ) -> Task<HelperRouteResponse, any Error> {
         let ask = PermissionQuestionAsk(
             vendor: .claude, sessionID: session, pid: pid, tool: "Bash", what: "git add *", options: options,
-            since: now
+            since: since
         )
         return Task.detached { try await daemon.handle(.askPermission(ask), context: .unknown) }
     }
@@ -265,11 +515,37 @@ final class LiveHelperDaemonPermissionTests: XCTestCase {
         PermissionAnswer(vendor: .claude, sessionID: session, id: ask?.id ?? "", option: option)
     }
 
-    private static func hook(_ event: String, subagent: String? = nil, running: RunningDaemon) async throws {
+    private static func hook(
+        _ event: String, subagent: String? = nil, at seconds: TimeInterval = 1, prompt: String? = nil,
+        running: RunningDaemon
+    ) async throws {
         _ = try await running.daemon.handle(.hookEvent(HookEvent(
             vendor: .claude, event: event, sessionID: session, cwdBasename: "project",
-            timestamp: now.addingTimeInterval(1), subagentID: subagent
+            timestamp: now.addingTimeInterval(seconds), subagentID: subagent, prompt: prompt
         )), context: .unknown)
+    }
+
+    /// A session asked «first», owing its summary, whose question of
+    /// permission was answered No in the terminal: the bridge gone, the row
+    /// waits for input, and nothing else is said.
+    private static func cutInTheTerminal(_ fixture: DaemonFixture) async throws -> RunningDaemon {
+        let running = try await fixture.start()
+        try await waitForPermission(running)
+        running.daemon.sessionSummaries.setAsk(vendor: .claude, sessionID: session, ask: "first", at: now)
+        try await running.daemon.summaryDueBox?.put("due", vendor: .claude, sessionID: session)
+        let bridge = try bridge()
+
+        let asked = ask(running.daemon, by: bridge.processIdentifier)
+        _ = try await rowAsk(of: running, offered: true)
+        fixture.clock.advance(by: 2)
+        bridge.terminate()
+        _ = try await asked.value
+        let row = try await rowState(of: running, becoming: .waitingInput)
+        XCTAssertEqual(row.state, AgentSessionState.waitingInput.rawValue)
+        try await Task.sleep(for: .milliseconds(50))
+        let due = await running.daemon.summaryDueBox?.read(vendor: .claude, sessionID: session)
+        XCTAssertEqual(due, "due", "the bridge's end alone is a guess")
+        return running
     }
 
     /// The row waiting for permission on the hooks' word, with the question
@@ -304,13 +580,23 @@ final class LiveHelperDaemonPermissionTests: XCTestCase {
         return try XCTUnwrap(snapshot.agents.first { $0.pid == agent.identity.pid })
     }
 
-    private static func fixture(origin: AgentSessionOrigin = .owner) throws -> DaemonFixture {
+    /// [fileAsksAt]: the session's own file says a question stands on its
+    /// screen since then (`waiting`), as after a helper's restart, when no
+    /// hook has said anything yet.
+    private static func fixture(
+        origin: AgentSessionOrigin = .owner, fileAsksAt: Date? = nil
+    ) throws -> DaemonFixture {
         let fixture = try DaemonFixture(
             settings: Settings(sleepMode: .off, monitoringEnabled: true),
             processes: [[agent]]
         )
         fixture.sessionMetadataByPID = [
-            agent.identity.pid: AgentSessionMetadata(
+            agent.identity.pid: fileAsksAt.map {
+                AgentSessionMetadata(
+                    name: "permission-a", reportedState: .waitingInput, origin: origin, stateReportedAt: $0,
+                    sessionIDs: [session], asksForAnAnswer: true
+                )
+            } ?? AgentSessionMetadata(
                 name: "permission-a", reportedState: nil, origin: origin, sessionID: session
             ),
         ]

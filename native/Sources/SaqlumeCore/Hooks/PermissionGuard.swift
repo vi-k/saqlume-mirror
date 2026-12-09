@@ -16,7 +16,13 @@ import Foundation
 /// Yes in the terminal runs the call and leaves the hook to its timeout, so
 /// the helper lets the question go on the session's next `PostToolUse` and
 /// the guard ends saying nothing; No or Esc there ends the hook (SIGTERM),
-/// and the helper lets go on the bridge's exit.
+/// and the helper lets go on the bridge's exit. Claude Code says nothing
+/// else of that turn, not even `Stop`: the helper cuts the row's turn at
+/// once and keeps a guess that the turn was cut, which the session's next
+/// word settles — a call (`PreToolUse`, `PostToolUse`,
+/// `PostToolUseFailure`) says it went on, the next prompt that it ended
+/// (`LiveHelperDaemon.bridgeGone`, `settleTheCutGuess`). «Нет» from the
+/// window ends the turn at once.
 ///
 /// The window says a number and nothing else: the guard keeps Claude Code's
 /// own suggestions and gives back the one the owner chose as Claude Code
@@ -50,6 +56,39 @@ struct PermissionGuard: Sendable {
     /// whole.
     static let tools = [
         "Bash", "Edit", "MultiEdit", "Write", "NotebookEdit", "Read", "Glob", "Grep", "WebFetch", "WebSearch",
+    ]
+
+    /// The keys of each tool's input an answer from the window may allow
+    /// (the review of task 195, P2-1): a call with any other is shown, not
+    /// answered, for «Да» would allow what the line hides — Bash's
+    /// `dangerouslyDisableSandbox` runs the command shown out of the
+    /// sandbox. Three kinds are here, by Claude Code 2.1.340's tools:
+    ///
+    /// - what the line shows ([PermissionAsk.said]): the command, the path,
+    ///   the pattern and its folder, the address, the query;
+    /// - the body of a file's edit — the strings, `replace_all`, the cells,
+    ///   the content —, which the line never shows: the question is the
+    ///   file, not the diff, as Claude Code's own rules go by path, and
+    ///   `Write` with a content unseen may already rewrite the whole file,
+    ///   so `replace_all` allows nothing more;
+    /// - what only narrows or shapes the call within what is shown: a
+    ///   command's description, timeout and running in the background, a
+    ///   read's lines and pages, a search's filters and output, a fetch's
+    ///   prompt, a web search's domains.
+    static let inputKeys: [String: Set<String>] = [
+        "Bash": ["command", "description", "timeout", "run_in_background"],
+        "Edit": ["file_path", "old_string", "new_string", "replace_all"],
+        "MultiEdit": ["file_path", "edits"],
+        "Write": ["file_path", "content"],
+        "NotebookEdit": ["notebook_path", "cell_id", "new_source", "cell_type", "edit_mode"],
+        "Read": ["file_path", "offset", "limit", "pages"],
+        "Glob": ["pattern", "path"],
+        "Grep": [
+            "pattern", "path", "glob", "type", "output_mode", "-A", "-B", "-C", "context", "-n", "-i",
+            "head_limit", "offset", "multiline",
+        ],
+        "WebFetch": ["url", "prompt"],
+        "WebSearch": ["query", "allowed_domains", "blocked_domains"],
     ]
 
     /// The most answers a question has: yes, no, and Claude Code's
@@ -152,9 +191,11 @@ struct PermissionGuard: Sendable {
     }
 
     /// The line the Conversation shows of [call], when it is all of the
-    /// call: not folded, nothing masked, not cut. Nothing else.
+    /// call: not folded, nothing masked, not cut, and no key of the input
+    /// but the tool's own ([inputKeys]). Nothing else.
     static func shownWhole(_ call: Call, home: String) -> String? {
-        guard let said = PermissionAsk.said(tool: call.tool, vendor: .claude, input: call.input, cwd: call.cwd, home: home),
+        guard let keys = inputKeys[call.tool], Set(call.input.keys).isSubset(of: keys),
+              let said = PermissionAsk.said(tool: call.tool, vendor: .claude, input: call.input, cwd: call.cwd, home: home),
               PermissionAsk.what(tool: call.tool, vendor: .claude, input: call.input, cwd: call.cwd, home: home) == said
         else { return nil }
         return said
@@ -224,7 +265,9 @@ struct PermissionGuard: Sendable {
             let shown = folders.compactMap { $0 as? String }.map { PermissionAsk.shortPath($0, cwd: nil, home: home) }
             option = PermissionOption(kind: .directory, text: shown.joined(separator: ", "))
         case "setMode":
-            guard suggestion["mode"] as? String == "acceptEdits" else { return nil }
+            // The window says «до конца сессии»: a mode written to settings
+            // would hold past it (the review of task 195, Minor-1).
+            guard suggestion["mode"] as? String == "acceptEdits", destination == "session" else { return nil }
             option = PermissionOption(kind: .acceptEdits)
         default:
             return nil

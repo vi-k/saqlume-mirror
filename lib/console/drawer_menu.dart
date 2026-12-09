@@ -45,21 +45,6 @@ SectionPaint drawerPaint(
   _ => byDefault,
 };
 
-/// The paint of a tracker task's tab and of the lines its page wears
-/// ([DrawerKind.taskTab]): the owner's choice or a tracker task's sky
-/// ([trackerTaskPaint]) on a tab [held] by the session, its muted one on
-/// a tab with a close ([trackerTaskClosedPaint] the sky's).
-SectionPaint trackerTaskTabPaint(BuildContext context, {required bool held}) {
-  final paint = drawerPaint(
-    context,
-    DrawerKind.taskTab,
-    byDefault: trackerTaskPaint,
-  );
-  if (held) return paint;
-  if (!paint.byOwner) return trackerTaskClosedPaint;
-  return SectionPaint(hue: paint.hue.mutedOne, step: 0, byOwner: true);
-}
-
 /// An item of a handle's menu over its colours: what the drawer does, with
 /// the key that does it too, a tick before a switch that is on. With no
 /// [onPressed] it stands greyed out.

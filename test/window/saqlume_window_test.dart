@@ -18,6 +18,8 @@ import 'package:saqlume/console/console_session.dart';
 import 'package:saqlume/console/console_view.dart';
 import 'package:saqlume/console/conversation_prompt.dart'
     show conversationPromptDrafts;
+import 'package:saqlume/console/drawer_colour.dart' show DrawerColour;
+import 'package:saqlume/console/drawer_line.dart' show drawerLineColours;
 import 'package:saqlume/console/history_list.dart';
 import 'package:saqlume/console/project_history.dart';
 import 'package:saqlume/console/prompt_drafts.dart';
@@ -605,7 +607,172 @@ void main() {
           FileTabs(files: [task, notes], shown: task, held: [task]),
         );
         expect(opened.window.layout.fileTabs[trackerPageKey(task)], isNull);
+        // On its tab, not on the Conversation: the window follows the item
+        // as a link does, not as a press (task 238, requirement 10).
+        expect(opened.window.layout.historyDrawerOf(job).full, isFalse);
         await opened.consoles.conductor.releaseAll();
+        await closeTodoBook(tester, book);
+      });
+
+      // Task 238, requirement 11: «Баннер задачи работает как нажатие в
+      // панели».
+      testWidgets("a banner of a task a session holds: its Conversation, "
+          'then its tab', (tester) async {
+        final (opened, book) = await openOn(
+          tester,
+          WindowLayout.initial.showing(
+            DashboardSection.overview,
+            job: 'aaaa0001',
+          ),
+          holder: 'claude conv-1',
+        );
+        opened.controller.openSection(DashboardSection.overview);
+        await tester.pumpAndSettle();
+        expect(opened.controller.centreJob, isNull);
+
+        await hostAsks(tester, 'openItem', {'item': task});
+        await tester.pumpAndSettle();
+        expect(opened.controller.centreJob, 'aaaa0001');
+        expect(opened.window.layout.historyDrawerOf(job).full, isTrue);
+        expect(opened.window.layout.fileTabs[job]?.shown, isNull);
+
+        await hostAsks(tester, 'openItem', {'item': task});
+        await tester.pumpAndSettle();
+        expect(opened.window.layout.fileTabs[job]?.shown, task);
+        await opened.consoles.conductor.releaseAll();
+        await closeTodoBook(tester, book);
+      });
+
+      // Task 238, requirement 12: «Цвет вкладки и её текста — цвет блока
+      // панели, в котором стоит пункт», the window's choice for the block;
+      // the line under the tabs wears the tab's shown.
+      testWidgets("its tab over the centre wears the colour of its block", (
+        tester,
+      ) async {
+        final (opened, book) = await openOn(
+          tester,
+          WindowLayout.initial
+              .showing(DashboardSection.overview, job: 'aaaa0001')
+              .withBlockColour(
+                CompactBlockKind.trackerWorking,
+                const DrawerColour.hue(SectionHue.red),
+              ),
+          holder: 'claude conv-1',
+        );
+        opened.window.showFileTab(job, task);
+        await tester.pumpAndSettle();
+        final line = find.descendant(
+          of: find.byKey(const ValueKey('file-tabs-line')),
+          matching: find.byType(ColoredBox),
+        );
+        final brightness = Theme.of(tester.element(line)).brightness;
+        expect(
+          tester.widget<ColoredBox>(line).color,
+          drawerLineColours(
+            brightness,
+            const SectionPaint(hue: SectionHue.red, step: 0, byOwner: true),
+          ).line,
+        );
+        await opened.consoles.conductor.releaseAll();
+        await closeTodoBook(tester, book);
+      });
+
+      // Task 238, requirement 8: the tab closed stays closed across a
+      // restart while the session holds the task.
+      testWidgets('its tab closed stays closed after a restart', (
+        tester,
+      ) async {
+        final shape = WindowLayout.initial
+            .showing(DashboardSection.overview, job: 'aaaa0001')
+            .withTasksHeld({
+              job: [task],
+            })
+            .withFileClosed(job, task);
+        final (opened, book) = await openOn(
+          tester,
+          WindowLayout.decode(shape.encode())!,
+          holder: 'claude conv-1',
+        );
+        expect(
+          opened.window.layout.fileTabs[job],
+          FileTabs(files: const [], held: [task]),
+        );
+        expect(
+          find.descendant(
+            of: find.byType(FileTabsBar),
+            matching: find.text('#13'),
+          ),
+          findsNothing,
+        );
+        await opened.consoles.conductor.releaseAll();
+        await closeTodoBook(tester, book);
+      });
+
+      // Task 238, requirement 9: «Страница вместе с открытыми на ней
+      // вкладками уходит из стека Ctrl-Tab. Центр показывает то, что было
+      // перед ней в стеке ... Нажатие на пункт открывает её снова и снова
+      // ставит в стек».
+      testWidgets("its page closed leaves Control-Tab's round with its tabs, "
+          'and a press brings it back', (tester) async {
+        final notes = '${room.path}/notes.md';
+        File(notes).writeAsStringSync('# Notes\n');
+        final (opened, book) = await openOn(
+          tester,
+          WindowLayout.initial
+              .showing(DashboardSection.overview, item: task)
+              .withFileOpened(trackerPageKey(task), notes)
+              .withFileShown(trackerPageKey(task), null),
+        );
+        await hostAsks(tester, 'openConsole', {'job': 'aaaa0001'});
+        await tester.pumpAndSettle();
+        await controlTab(tester);
+        expect(opened.controller.centreItem, task);
+
+        final close = find.descendant(
+          of: find.byKey(const ValueKey('file-tab-page')),
+          matching: find.byType(BlockAction),
+        );
+        await tester.tap(close, kind: PointerDeviceKind.mouse);
+        await tester.pumpAndSettle();
+        expect(opened.controller.centreItem, isNull);
+        expect(opened.controller.centreJob, 'aaaa0001', reason: 'before it');
+        expect(opened.window.layout.fileTabs[trackerPageKey(task)], isNull);
+        await controlTab(tester);
+        expect(opened.controller.centreItem, isNull);
+
+        await hostAsks(tester, 'openItem', {'item': task});
+        await tester.pumpAndSettle();
+        expect(opened.controller.centreItem, task);
+        expect(opened.window.layout.fileTabs[trackerPageKey(task)], isNull);
+        await controlTab(tester);
+        expect(opened.controller.centreItem, isNull);
+        await controlTab(tester);
+        expect(opened.controller.centreItem, task);
+
+        // Alone in the round, closed: Overview.
+        await opened.consoles.conductor.releaseAll();
+        await tester.pumpAndSettle();
+        await closeTodoBook(tester, book);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets("its page closed with nothing before it: Overview", (
+        tester,
+      ) async {
+        final (opened, book) = await openOn(
+          tester,
+          WindowLayout.initial.showing(DashboardSection.settings, item: task),
+        );
+        expect(opened.controller.centreItem, task);
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const ValueKey('file-tab-page')),
+            matching: find.byType(BlockAction),
+          ),
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.pumpAndSettle();
+        expect(opened.controller.centreItem, isNull);
+        expect(opened.controller.section, DashboardSection.overview);
         await closeTodoBook(tester, book);
       });
 
@@ -985,10 +1152,10 @@ void main() {
       });
 
       // The review of task 134: a session leading two epics has the tasks
-      // of both in the group beside its console, whichever it took first.
-      testWidgets('a session leading two epics groups the tasks of both', (
-        tester,
-      ) async {
+      // of both beside its console; each a tab of its own, no group (task
+      // 238, requirement 5).
+      testWidgets('a session leading two epics has a tab for each item it '
+          'holds, no group', (tester) async {
         Map<String, Object?> item(
           int number, {
           bool epic = false,
@@ -1033,14 +1200,11 @@ void main() {
           snapshot: snapshot(1, fixedCapturedAt),
         );
         await tester.pumpAndSettle();
-        final bar = tester.widget<FileTabsBar>(find.byType(FileTabsBar));
-        expect(bar.epicTasks, [
-          trackerTabPath(project, 11),
-          trackerTabPath(project, 21),
-        ]);
         expect(find.text('Epic #10'), findsOneWidget);
         expect(find.text('Epic #20'), findsOneWidget);
-        expect(find.text('Tasks 2'), findsOneWidget);
+        expect(find.text('#21'), findsOneWidget);
+        expect(find.text('#11'), findsNothing);
+        expect(find.textContaining('Tasks'), findsNothing);
         await opened.consoles.conductor.releaseAll();
         await closeTodoBook(tester, book);
       });

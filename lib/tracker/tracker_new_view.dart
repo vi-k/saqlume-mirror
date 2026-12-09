@@ -9,7 +9,6 @@ import '../console/console_font.dart';
 import '../console/console_palette.dart';
 import '../console/drawer_colour.dart' show historyPaint;
 import '../console/drawer_line.dart';
-import '../console/drawer_menu.dart' show trackerTaskTabPaint;
 import '../console/session_words.dart' show heldTaskWords;
 import '../core/ipc/helper_client.dart';
 import '../l10n/app_localizations.dart';
@@ -18,6 +17,7 @@ import '../markdown/md_glyphs.dart' show timeColour;
 import 'tracker_book.dart';
 import 'tracker_feed.dart' show TrackerActionWord;
 import 'tracker_grid.dart';
+import 'tracker_item_block.dart' show trackerItemPaint;
 import 'tracker_model.dart';
 import 'tracker_pill.dart' show TrackerPill;
 import 'tracker_release_parts.dart';
@@ -418,10 +418,14 @@ class _TrackerNewViewState extends State<TrackerNewView> {
     final theme = Theme.of(context);
     final brightness = theme.brightness;
     final grid = TrackerGrid.of(ConsoleFont.of(context));
-    // The line under the heading its tab's, as a task's tab not held wears
-    // it: «Нижняя разделительная полоса небесная, как в Задаче, а не
-    // оранжевая» (task 160); History's orange till then.
-    final rule = trackerTaskTabPaint(context, held: false).colour(brightness);
+    // The line under the heading its tab's: «Нижняя разделительная полоса
+    // небесная, как в Задаче, а не оранжевая» (task 160), the colour of the
+    // block the item will stand in (task 238, [trackerItemPaint]).
+    final rule = trackerItemPaint(
+      context,
+      widget.book,
+      widget.path,
+    ).colour(brightness);
     final foreground = consoleTheme(brightness).foreground;
     final ink = heldTaskWords(brightness);
     final title = grid.bold.copyWith(color: ink);

@@ -103,12 +103,7 @@ void main() {
     final readme = '$project/README.md';
     final view = '$project/lib/panel/view.dart';
     final task = trackerTabPath(project, 22);
-    open = (
-      files: [view, readme, task],
-      shown: readme,
-      fleeting: {view},
-      held: const [],
-    );
+    open = (files: [view, readme, task], shown: readme, fleeting: {view});
     await pump(tester);
 
     expect(
@@ -128,12 +123,7 @@ void main() {
     expect(rowOf(tester, view).secondMark, isA<Icon>());
 
     // A tab fleeting no more, told by the centre.
-    open = (
-      files: [view, readme, task],
-      shown: readme,
-      fleeting: const {},
-      held: const [],
-    );
+    open = (files: [view, readme, task], shown: readme, fleeting: const {});
     links.tellOpenFiles();
     await tester.pump();
     expect(rowOf(tester, view).slanted, isFalse);
@@ -144,12 +134,7 @@ void main() {
     final task = trackerNewTabPath(project, 'd1');
     final inEpic = trackerNewTabPath(project, 'd2', epic: 8);
     final epic = trackerNewTabPath(project, 'd3', isEpic: true);
-    open = (
-      files: [task, inEpic, epic],
-      shown: task,
-      fleeting: const {},
-      held: const [],
-    );
+    open = (files: [task, inEpic, epic], shown: task, fleeting: const {});
     await pump(tester);
 
     expect(
@@ -166,12 +151,7 @@ void main() {
   testWidgets('a press shows the tab, the cross closes it', (tester) async {
     final readme = '$project/README.md';
     final guide = '$project/guide.md';
-    open = (
-      files: [readme, guide],
-      shown: readme,
-      fleeting: const {},
-      held: const [],
-    );
+    open = (files: [readme, guide], shown: readme, fleeting: const {});
     await pump(tester);
 
     await tester.tap(find.text('guide.md'));
@@ -185,27 +165,25 @@ void main() {
     expect(shownPresses, [guide]);
   });
 
-  // Task 62 of the tracker: «без крестика, т.е. без возможности закрыть».
-  testWidgets('a task the session holds has no cross', (tester) async {
+  // Task 238, requirement 6: a task the session holds has its cross, as
+  // on its tab; task 62's «без крестика» gave way.
+  testWidgets('a task the session holds has a cross', (tester) async {
     final readme = '$project/README.md';
     final task = trackerTabPath(project, 22);
-    open = (
-      files: [task, readme],
-      shown: readme,
-      fleeting: const {},
-      held: [task],
-    );
+    open = (files: [task, readme], shown: readme, fleeting: const {});
     await pump(tester);
 
-    expect(find.byKey(ValueKey('open-file-close:$task')), findsNothing);
     expect(find.byKey(ValueKey('open-file-close:$readme')), findsOneWidget);
     await tester.tap(find.byKey(ValueKey('open-file:$task')));
     await tester.pump();
     expect(shownPresses, [task]);
+    await tester.tap(find.byKey(ValueKey('open-file-close:$task')));
+    await tester.pump();
+    expect(closed, [task]);
   });
 
   testWidgets('no file open, and no console in the centre', (tester) async {
-    open = (files: const [], shown: null, fleeting: const {}, held: const []);
+    open = (files: const [], shown: null, fleeting: const {});
     await pump(tester);
     expect(find.text('No file is open'), findsOneWidget);
 
@@ -221,12 +199,7 @@ void main() {
   ) async {
     final view = '$project/lib/panel/view.dart';
     final task = trackerTabPath(project, 22);
-    open = (
-      files: [view, task],
-      shown: view,
-      fleeting: const {},
-      held: const [],
-    );
+    open = (files: [view, task], shown: view, fleeting: const {});
     final pasted = <String>[];
     await pump(
       tester,

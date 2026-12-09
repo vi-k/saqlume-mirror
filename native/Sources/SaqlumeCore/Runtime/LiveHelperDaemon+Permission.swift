@@ -62,17 +62,23 @@ extension LiveHelperDaemon {
                 && $0.options[answer.option].kind == .deny
         } ?? false
         let taken = shown && permissionDesk.answer(key, id: answer.id, with: answer.option)
-        if taken, denied { await cutTheTurn(key) }
+        if taken, denied {
+            await cutTheTurn(key)
+            endTheTurn(key)
+        }
         return HelperRouteResponse(type: "permission_answer", payload: ["taken": .bool(taken)])
     }
 
-    /// Says the turn of [key]'s session was cut, as Claude Code's own
+    /// Says the row's turn of [key]'s session was cut, as Claude Code's own
     /// `Interrupt` says it: «Нет» from the window is `deny` with `interrupt`,
     /// and No or Esc in the terminal takes the hook away, and Claude Code
     /// says nothing more of either (the probe of 2026-12-09). The row waited
     /// for permission over a session that waited for the owner's prompt.
     /// Only while the row still says it waits for permission: a word of the
-    /// session's since is the newer one.
+    /// session's since is the newer one, and a row standing in its file's
+    /// `waitingInput` (a question lent after a restart, `PermissionAsk.shown`)
+    /// needs none. The row alone: what the turn owes the summary is
+    /// [endTheTurn(_:)]'s.
     func cutTheTurn(_ key: PermissionDesk.Key) async {
         let rows = shared.snapshot()?.agents ?? []
         guard let rowID = leaseHolderNamer(rows: rows)
@@ -84,11 +90,63 @@ extension LiveHelperDaemon {
             vendor: key.vendor, event: "Interrupt", sessionID: key.sessionID, cwdBasename: row.cwdBasename,
             timestamp: dependencies.clock()
         )
-        guard sessions?.acceptHookEvent(event) == true else { return }
-        // What the session's own `Interrupt` does besides (`route`): the
-        // turn ends, and owes no summary.
+        _ = sessions?.acceptHookEvent(event)
+    }
+
+    /// What the session's own `Interrupt` does besides (`route`): the turn
+    /// of [key]'s session ends, and owes no summary. For «Нет» from the
+    /// window, which the helper knows cut it, whatever the row says (the
+    /// review of task 195, round 2, Minor-2); and at the next prompt after
+    /// the bridge's end ([settleTheCutGuess(_:)]).
+    func endTheTurn(_ key: PermissionDesk.Key) {
         sessionSummaries.turnEnded(vendor: key.vendor, sessionID: key.sessionID)
         summaryDueBox?.remove(vendor: key.vendor, sessionID: key.sessionID)
+    }
+
+    /// The bridge gone with [key]'s question unanswered. Mostly No or Esc in
+    /// the terminal, which Claude Code says nothing else of, not even
+    /// `Stop`; but another hook may have decided first, or the guard's
+    /// patience run out and the terminal asked. So the row's turn is cut at
+    /// once ([cutTheTurn(_:)]), and the summary's turn ends lazily: the
+    /// guess is kept (`turnsLikelyCut`), and the session's next word
+    /// settles it ([settleTheCutGuess(_:)]). Kept at the moment the bridge's
+    /// end is heard, before the helper's actor takes the rest: a call's
+    /// event right after it must find the guess to take away. Kept with the
+    /// moment [question] was asked (`since`): only a word said since then
+    /// settles it.
+    nonisolated func bridgeGone(_ key: PermissionDesk.Key, _ question: PendingPermission) {
+        turnsLikelyCut.guess(key, since: question.since)
+        Task { await cutTheTurn(key) }
+    }
+
+    /// Settles the guess the bridge's end left for [event]'s session
+    /// ([bridgeGone(_:_:)]), before the event's own work. A call of the
+    /// session that ran (`PostToolUse`, `PostToolUseFailure`) says the turn
+    /// went on, the question decided elsewhere; an end of the turn says it
+    /// itself. Only a word stamped no earlier than the question settles it:
+    /// the call's own `PreToolUse`, or the end of the call before it, may be
+    /// read off the helper's queue after the bridge's end. A `PreToolUse`
+    /// settles nothing at all: a call about to start is no call that ran
+    /// (the review of task 195, round 3, Minor-1). The next
+    /// `UserPromptSubmit` with the guess standing says
+    /// the turn was cut: it ends for the summary ([endTheTurn(_:)]) before
+    /// the prompt is kept, so the prompt is not glued to the cut turn's
+    /// (`SessionSummaryBook.setAsk`) and the cut turn's summary is owed no
+    /// more — under a turn of the scheduler or the window, with no prompt,
+    /// as well. The review of task 195, round 2, P2-1: ending the turn at
+    /// the bridge's end took a turn that went on for a new one (Minor-4 of
+    /// round 1), and not ending it glued the next message to a cut turn.
+    func settleTheCutGuess(_ event: HookEvent) {
+        guard event.subagentID == nil else { return }
+        let key = PermissionDesk.Key(vendor: event.vendor, sessionID: event.sessionID)
+        switch event.event {
+        case "PostToolUse", "PostToolUseFailure", "Stop", "StopFailure", "Interrupt", "SessionEnd":
+            turnsLikelyCut.drop(key, at: event.timestamp)
+        case "UserPromptSubmit":
+            if turnsLikelyCut.drop(key, at: event.timestamp) { endTheTurn(key) }
+        default:
+            break
+        }
     }
 
     /// Puts the answers of the question [key] waits on, or none, on its row
@@ -104,16 +162,43 @@ extension LiveHelperDaemon {
     /// Whether [event] means the question of permission its session waits on
     /// is gone: the call ran (any `PostToolUse` of the session's own: after
     /// Yes in the terminal Claude Code leaves the hook to its timeout, and
-    /// the guard is let go to end saying nothing — the probe of 2026-12-09),
-    /// the turn ended or was cut, the session ended, or the owner wrote to
-    /// it. No or Esc in the terminal says nothing; the bridge's exit does
-    /// (`QuestionDesk`), and the turn is cut (`cutTheTurn`). A subagent's
-    /// word is its own.
+    /// the guard is let go to end saying nothing — the probe of 2026-12-09)
+    /// or failed (`PostToolUseFailure`, the review of task 195), the turn
+    /// ended or was cut, the session ended, or the owner wrote to it. No or
+    /// Esc in the terminal says nothing; the bridge's exit does
+    /// (`QuestionDesk`), and the row's turn is cut (`bridgeGone`). A
+    /// subagent's word is its own.
     nonisolated static func letsThePermissionGo(_ event: HookEvent) -> Bool {
         guard event.subagentID == nil else { return false }
         switch event.event {
-        case "PostToolUse", "Stop", "StopFailure", "SessionEnd", "UserPromptSubmit", "Interrupt": return true
+        case "PostToolUse", "PostToolUseFailure", "Stop", "StopFailure", "SessionEnd", "UserPromptSubmit",
+             "Interrupt": return true
         default: return false
+        }
+    }
+}
+
+/// The sessions whose turn the bridge's end may have cut
+/// (`LiveHelperDaemon.bridgeGone`), until their next word settles it, each
+/// with the moment its question was asked. Under a lock, not on the
+/// helper's actor: the desk says the bridge's end from a queue of its own,
+/// and the guess must stand before the next event is read.
+final class CutTurnGuesses: @unchecked Sendable {
+    private let lock = NSLock()
+    private var since: [PermissionDesk.Key: Date] = [:]
+
+    func guess(_ key: PermissionDesk.Key, since moment: Date) {
+        lock.withLock { since[key] = moment }
+    }
+
+    /// Takes the guess for [key] away by a word said at [moment]; whether
+    /// there was one. A word said before the question was asked leaves it.
+    @discardableResult
+    func drop(_ key: PermissionDesk.Key, at moment: Date) -> Bool {
+        lock.withLock {
+            guard let asked = since[key], asked <= moment else { return false }
+            since[key] = nil
+            return true
         }
     }
 }

@@ -1,0 +1,13 @@
+{
+  "session_id": "claude-post-tool-failure",
+  "transcript_path": "/private/tmp/SYNTHETIC_TRANSCRIPT_CANARY.jsonl",
+  "cwd": "/Users/example/work/saqlume",
+  "permission_mode": "default",
+  "hook_event_name": "PostToolUseFailure",
+  "tool_name": "Bash",
+  "tool_input": {"command": "SYNTHETIC_COMMAND_CANARY"},
+  "tool_use_id": "toolu_01SYNTHETIC",
+  "error": "SYNTHETIC_ERROR_CANARY",
+  "is_interrupt": false,
+  "synthetic_test_canaries": ["SYNTHETIC_TRANSCRIPT_CANARY", "SYNTHETIC_COMMAND_CANARY", "SYNTHETIC_ERROR_CANARY"]
+}

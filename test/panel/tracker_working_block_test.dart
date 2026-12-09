@@ -336,9 +336,12 @@ void main() {
             tabs.add(path);
             return true;
           }
-          // A row pressed: the item at its place (task 125).
+          // A row pressed: as a press on an item, the holding session's
+          // Conversation first (task 238); its link `#N` shows its tab at once.
+          ..pressItem = ((project, number) =>
+              tabs.add(trackerTabPath(project, number)))
           ..trackerItem = (project, number) =>
-              tabs.add(trackerTabPath(project, number));
+              tabs.add('link ${trackerTabPath(project, number)}');
     final hovered = <String?>[];
     await shown(
       tester,

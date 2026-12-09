@@ -40,6 +40,7 @@ class CentreApp extends StatefulWidget {
     this.windowInSight,
     this.aside,
     this.tracker,
+    this.onCloseItem,
   });
 
   final AppController controller;
@@ -70,6 +71,10 @@ class CentreApp extends StatefulWidget {
   /// The window's task trackers, for a case about a tracker's tab; none
   /// otherwise.
   final TrackerBook? tracker;
+
+  /// The close of an item's page, the window's to do; nothing unless a case
+  /// watches it.
+  final ValueChanged<String>? onCloseItem;
 
   @override
   State<CentreApp> createState() => _CentreAppState();
@@ -131,6 +136,7 @@ class _CentreAppState extends State<CentreApp> {
           world: _worldRunner,
           windowInSight: widget.windowInSight,
           tracker: widget.tracker,
+          onCloseItem: widget.onCloseItem,
         ),
       ),
     ),

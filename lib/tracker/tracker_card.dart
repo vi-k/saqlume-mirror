@@ -336,6 +336,8 @@ class TrackerTaskCard extends StatelessWidget {
           returnMenu,
           heardLive: heardLive,
           readOnly: readOnly,
+          // Its epic may take the owner's words naming none as well.
+          around: epics ?? const [],
         ),
         if (epics case final epics?
             when onChange != null && !trackerIsClosedItem(item)) ...[
@@ -563,6 +565,9 @@ class TrackerEpicCard extends StatelessWidget {
           onChange,
           returnMenu,
           readOnly: readOnly,
+          // A task of it on review may take the owner's words naming none
+          // as well.
+          around: tasks,
         ),
         Text(words.trackerCardMode(epic.mode.name), style: body),
         if (total > 0) ...[
@@ -765,7 +770,9 @@ class TrackerReleaseCard extends StatelessWidget {
 /// publishing lists its [composition] over the buttons, the tasks «Accept
 /// stage» sends, and offers to move the [unfinished] ones ([onMoves]).
 /// With no [onChange] nothing is said, the item being one the owner cannot
-/// change; [readOnly], all is said, with no button.
+/// change; [readOnly], all is said, with no button. [around], the items the
+/// owner's words naming none might go to besides [item], as
+/// [trackerStageActions] takes them.
 List<Widget> _stageLines(
   BuildContext context,
   TrackerItem item,
@@ -777,6 +784,7 @@ List<Widget> _stageLines(
   List<int> unfinished = const [],
   void Function(List<TrackerChange> changes)? onMoves,
   bool readOnly = false,
+  Iterable<TrackerItem> around = const [],
 }) {
   final theme = Theme.of(context);
   final words = AppLocalizations.of(context)!;
@@ -790,6 +798,7 @@ List<Widget> _stageLines(
               ? null
               : [for (final task in composition) task.number],
           unfinished: unfinished,
+          around: around,
         );
   final gone = trackerStageGone(item, workflow) && !trackerIsClosedItem(item);
   final waits = actions.accept || actions.acceptStage || actions.heldBack;

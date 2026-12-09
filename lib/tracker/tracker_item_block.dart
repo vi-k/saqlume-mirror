@@ -1,0 +1,62 @@
+import 'package:material_ui/material_ui.dart' show BuildContext;
+
+import '../panel/block_arrangement.dart' show CompactBlockKind;
+import '../panel/block_colour.dart' show blockPaint;
+import '../panel/blocks/section_colours.dart' show SectionPaint;
+import 'tracker_book.dart';
+import 'tracker_filter.dart';
+import 'tracker_model.dart';
+import 'tracker_task_view.dart' show trackerTabItem;
+
+/// The block of the panel the tracker's item whose tab is [path] stands
+/// in, by the rule that lays the items out in the blocks ([TrackerPlacing]):
+/// In progress, the Backlog (the To Do's block), the Deferred, the Releases
+/// or the Archive. A task under way stands in In progress, apart from its
+/// epic too; a task archived with its live epic, an epic's place. A new
+/// item's draft stands where the item will: a task of an epic with its
+/// epic, any other in the Backlog. Null for an item [book] has read
+/// nothing of.
+///
+/// Task 238, requirement 12: «Цвет вкладки и её текста — цвет блока
+/// панели, в котором стоит пункт... держит его сессия или нет».
+CompactBlockKind? trackerItemBlock(TrackerBook? book, String path) {
+  if (book == null) return null;
+  if (trackerNewTabOf(path) case final made?) {
+    if (made.epic case final epic?) {
+      final block = trackerItemBlock(book, trackerTabPath(made.project, epic));
+      if (block != null) return block;
+    }
+    return CompactBlockKind.todo;
+  }
+  final tab = trackerTabOf(path);
+  if (tab == null) return null;
+  final list = book.list(tab.project);
+  if (trackerTabItem(book, path) case final item? when list != null) {
+    if (item.isRelease) return CompactBlockKind.trackerReleases;
+    if (item.isEpic) return _blockOf(trackerEpicShelf(item));
+    final placing = TrackerPlacing.of(list);
+    if (placing.atWork(item)) return CompactBlockKind.trackerWorking;
+    return _blockOf(placing.shelfOf(item));
+  }
+  final row = book.archived(tab.project, tab.number);
+  if (row == null) return null;
+  if (row.isRelease) return CompactBlockKind.trackerReleases;
+  if (row.isEpic || list == null) return CompactBlockKind.trackerArchive;
+  return _blockOf(TrackerPlacing.of(list).shelfOfArchived(row));
+}
+
+/// The paint of the tab of the tracker's item [path] and of the lines its
+/// page draws: its block's ([trackerItemBlock], [blockPaint]), grey with no
+/// colour chosen for it or no block known.
+SectionPaint trackerItemPaint(
+  BuildContext context,
+  TrackerBook? book,
+  String path,
+) => blockPaint(context, trackerItemBlock(book, path));
+
+CompactBlockKind _blockOf(TrackerShelf? shelf) => switch (shelf) {
+  null => CompactBlockKind.trackerWorking,
+  TrackerShelf.backlog => CompactBlockKind.todo,
+  TrackerShelf.deferred => CompactBlockKind.trackerDeferred,
+  TrackerShelf.archive => CompactBlockKind.trackerArchive,
+};

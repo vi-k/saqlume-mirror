@@ -1,4 +1,6 @@
+import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_pill.dart' show trackerEpicWaits;
 import 'package:saqlume/tracker/tracker_sessions.dart';
@@ -33,6 +35,8 @@ const _ref = TrackerWorkflowRef(
 );
 
 TrackerItem _item({
+  int number = 7,
+  int? epic,
   bool isEpic = false,
   TrackerStatus? status = TrackerStatus.review,
   String? stage = 'design',
@@ -48,10 +52,10 @@ TrackerItem _item({
   bool duplicate = false,
   bool headerBroken = false,
 }) => TrackerItem(
-  number: 7,
-  folder: '7-task',
+  number: number,
+  folder: '$number-task',
   isEpic: isEpic,
-  epic: null,
+  epic: epic,
   title: 'Task',
   status: isEpic ? null : status,
   order: 0,
@@ -285,6 +289,56 @@ void main() {
     );
     expect(actions.acceptStage, isTrue);
     expect(actions.byWord, isTrue);
+  });
+
+  test('words naming no item may go to another as well: the line under '
+      '«Accept stage» asks for them with the number', () {
+    // The review of task 213, Minor-3: the helper says words naming none to
+    // neither an epic at a gate before its last stage nor a task of it on
+    // review, and the bare word accepts nothing.
+    final epic = _item(
+      isEpic: true,
+      stage: 'plan',
+      entered: const ['plan'],
+      atGate: 'plan',
+      waitSince: 1,
+    );
+    final task = _item(number: 8, epic: 7);
+    final en = lookupAppLocalizations(const Locale('en'));
+    final ru = lookupAppLocalizations(const Locale('ru'));
+    final atGate = trackerStageActions(epic, _ref, around: [epic, task]);
+    expect(atGate.byWord, isTrue);
+    expect(atGate.byNumber, isTrue);
+    expect(trackerStageByWordLine(en, atGate), 'or write “#7 accept”');
+    expect(trackerStageByWordLine(ru, atGate), 'или напишите «#7 принимаю»');
+    final onReview = trackerStageActions(task, _ref, around: [epic, task]);
+    expect(onReview.byWord, isTrue);
+    expect(onReview.byNumber, isTrue);
+    expect(trackerStageByWordLine(en, onReview), 'or write “#8 accept”');
+
+    // Alone, the bare word does it.
+    final alone = trackerStageActions(epic, _ref, around: [epic]);
+    expect(alone.byNumber, isFalse);
+    expect(trackerStageByWordLine(en, alone), en.trackerStageAcceptByWord);
+    // The epic on its last stage takes no words: the task's bare word
+    // accepts, as the helper says them to it.
+    final last = _item(
+      isEpic: true,
+      stage: 'summary',
+      entered: const ['plan', 'work', 'summary'],
+      atGate: 'summary',
+      waitSince: 2,
+    );
+    final beside = trackerStageActions(task, _ref, around: [last, task]);
+    expect(beside.byNumber, isFalse);
+    expect(trackerStageByWordLine(en, beside), en.trackerStageAcceptByWord);
+    // Another epic's task, or one closed, is no rival.
+    final other = _item(number: 9, epic: 5);
+    final closed = _item(number: 10, epic: 7, closed: '2026-12-09');
+    expect(
+      trackerStageActions(epic, _ref, around: [epic, other, closed]).byNumber,
+      isFalse,
+    );
   });
 
   test('an epic on a gate it does not wait at offers nothing', () {

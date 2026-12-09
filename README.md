@@ -69,16 +69,19 @@ use **Open at login** in the same section of the settings.
 in as a tree, its first row the branch, and **Open Files** above it lists the
 files open beside the console. A click on a file opens it in a tab that the
 next click replaces; a double click keeps it. The tabs stand over the console
-after **Console** and, for an agent's session, its **Conversation**, and never
-scroll: a session leading an epic has the epic first, a tab named **Epic** that
-never joins a group, and the epic's tasks right after it as one tab, **Tasks
-3**; then the tasks the session works on, each a tab named **Task**, or **Task
-#13** where there are two, then the tasks done, then the files. Where they do
-not fit, the files go into one tab, **Files 5 · notes.md**, then the tasks done
-and those of the session, and past that long names are cut; the pointer on such
-a tab lists its tabs, to show one or close it, an epic's tasks to show one
-only. Over a page of the window, such as Settings, files open in tabs of the
-page's own, the first of them named after the page in place of **Console**.
+after **Console** and, for an agent's session, its **Conversation**: first the
+epics the session holds or leads and its other tasks and releases, then the
+other tasks open, such as one done, then the files. Each task, epic and release
+is a tab of its own with a close, named by its number: **#13**, **Epic #10**,
+**Release #5**; the pointer on it shows its title and stage. Where they do not
+fit, the files go into one tab at the right, **Files 5 · notes.md**, and past
+that long file names are cut; the pointer on that tab lists its files, to show
+one or close it. The tabs of tasks are never cut nor put into a group: where
+they do not fit, they scroll sideways between the Conversation and the files,
+with a trackpad or the mouse wheel, and fade out at an edge with more past it.
+The tab shown scrolls into sight by itself. Over a page of the window, such as
+Settings, files open in tabs of the page's own, the first of them named after
+the page in place of **Console**.
 Names wear the colours of their git state, and the tree opens down to the file
 shown. While the session works in a worktree, a second block shows the main
 checkout. The tree takes no keys: they stay with the console. Drag a row onto a
@@ -189,14 +192,13 @@ tracker close waits on them: **WAITS #10** on its pill. **Waits on…** among th
 statuses its card offers asks for their numbers; a session sets the task it
 works on to wait on its own, one on review only on your word, and an epic's
 lead an open task of its epic. A waiting task keeps its stage and stands in the
-Backlog with a bar of the stages it has gone through, no session takes or moves
-it, and its epic does not close while it waits. Its card and tab name what it
-waits on, each number a link to its task, and a press on its pill opens the
-first. Once the last of them closes or is removed, it is open again on its
-stage: the epic's lead hears of it, and with no lead to hear it the task stands
-in In Progress as **MAY GO ON** until a session takes it or you open its tab.
-**Lift the wait** in its card opens it sooner, and **Waits on…** there changes
-what it waits on.
+Backlog, no session takes or moves it, and its epic does not close while it
+waits. Its card and tab name what it waits on, each number a link to its task,
+and a press on its pill opens the first. Once the last of them closes or is
+removed, it is open again on its stage: the epic's lead hears of it, and with
+no lead to hear it the task stands in In Progress as **MAY GO ON** until a
+session takes it or you open its tab. **Lift the wait** in its card opens it
+sooner, and **Waits on…** there changes what it waits on.
 
 **Five blocks.** The To Do tab of a project with a tracker holds five blocks,
 in this order and each moved and folded as any other. **Releases** lists the
@@ -219,14 +221,24 @@ another epic or out of any. A task you create scrolls into view; if the filter
 hides it, a line under the heading says so and **Show** brings the usual filter
 back.
 
-**A task's page.** A click on a task, an epic or a release in any block opens
-it at its one place in the centre. One a session in the window holds or leads
-opens on that session's page, on its tab beside the console. A task of an epic
-opens on the epic's page, its tab beside the epic's. Anything else has a page
-of its own, its tab first, and the files opened from it stand beside it. When a
-session takes the item, its page joins the session's, files and all, and the
-centre goes along; when the session lets it go, its tab leaves the session's
-page, and if you were on that tab, the centre takes you to the item's own
+**A task's page.** A click on a task, an epic or a release in any block, or on
+its banner, opens it at its one place in the centre. One a session in
+the window holds or leads shows that session's Conversation first; a click
+again, with the Conversation shown, opens the item's tab beside it, and the
+tab stays on the clicks after that. A task of an epic nobody holds opens beside
+the console of the session leading the epic, or on the epic's page, its tab
+beside the epic's. Anything else has a page of its own, its tab first, and the
+files opened from it stand beside it. A link such as `#13` in a feed or in the
+Conversation opens the item's tab at once. A tab closed beside a session stays
+closed while the session holds the item, over a restart too, and the tab on its
+left is shown, or the Conversation; a click on the item with the Conversation
+shown, its link or its line over the Conversation opens it again. The close on
+a page's first tab closes the page with its tabs and takes it out of
+Control-Tab: the centre goes back to what it showed before, or to the
+Overview. When a session takes the item, its page joins the session's, files
+and all, and the centre goes along to the item's tab; when the session lets it
+go, its tab leaves the session's page, and if you were on that tab, the centre
+takes you to the item's own
 place. A task moved into another epic moves to that epic's page. The rows of
 the items the centre is at stand in a blue frame, as a session's row does among
 the agents. The window remembers the page over a restart.
@@ -480,16 +492,17 @@ Beside a session's **Console** stands its **Conversation**: your prompts and
 the agent's answers one after another, with the goal and the steps the session
 reports about itself (see the summary below). It is a tab of its own over the
 centre, always there for an agent's session, with no close. The **Console** tab
-is indigo, the **Conversation** tab orange, the tab of a task in work sky blue
-and of a task with a close muted sky blue, a filled tab while shown and its
-name alone in a muted colour otherwise; a line in the shown tab's colour runs
-under the tabs. These are the colours to start with: the right button on the
-**Console** tab, the **Conversation** tab or a task's tab offers the palette,
-and the colour picked holds for every session of the window. The Conversation's
-colour is worn by its filters and the line under them too, a task's by the line
-under its page's heading, and a task with a close wears the muted one of the
-colour picked for tasks. A little room parts the tabs that stay from those with
-a close. A click on it, or ⌘Y (**View → Conversation**), shows the Conversation
+is indigo, the **Conversation** tab orange, and a task's tab wears the colour
+of the block its task stands in, In Progress, Backlog, Deferred, Releases or
+Archive, whether a session holds it or not, grey while the block has none: a
+filled tab while shown and its name alone in a muted colour otherwise; a line
+in the shown tab's colour runs under the tabs. The right button on the
+**Console** or the **Conversation** tab offers the palette, and the colour
+picked holds for every session of the window; a task's tab takes its colour
+from its block's. The Conversation's colour is worn by its filters and the line
+under them too, a task's by the line under its page's heading. A little room
+parts the Conversation from the tasks' tabs, and those from the files. A click
+on it, or ⌘Y (**View → Conversation**), shows the Conversation
 over the whole console; a click on **Console**, or ⌘Y again, brings the console
 back with the keyboard, and nothing else switches between the two. Over a file
 shown, ⌘Y shows the Conversation. The right button on the tab opens its menu.
@@ -508,9 +521,11 @@ tool is about to do, a command or a file; a click on it shows the console.
 For Claude Code's own tools (commands, files, the web) the answers stand
 under it as in the terminal: **1. Yes**, **2. Yes, and don't ask again: …**,
 **3. No**, and a click on one answers; the one you chose is marked with ✓.
-If the terminal answered first, the Conversation says so. A question it
-cannot show whole, and one of Codex, of an MCP tool or of a subagent, you
-answer in the console.
+When the terminal answers first, the answers go; a click that comes after it
+is told the question was answered in the terminal. A question it cannot show
+whole, with more than its line says among them (a command to run out of the
+sandbox), and one of Codex, of an MCP tool or of a subagent, you answer in
+the console.
 Questions the session asks with options come as a card under the page, several
 of them on tabs, as in Claude Code: Return in your own answer goes on to the
 next question, and on **Submit** it answers. While the card stands, the prompt

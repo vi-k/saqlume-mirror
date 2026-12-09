@@ -629,10 +629,19 @@ final class ConsoleLinks {
   bool Function(String path, {int? line})? tab;
 
   /// The window's place for the tracker item [number] of [project], set while
-  /// the window is up: its row pressed in a block or its link `#N` shows it
-  /// there (task 125): beside the console holding it, on its epic's page, or
-  /// on a page of its own.
+  /// the window is up: its tab shown there at once (task 125): beside the
+  /// console holding it, on its epic's page, or on a page of its own. Its
+  /// link `#N` in a feed or the Conversation goes so, «человек уже читает,
+  /// и ему нужна сама задача», and so does the window following an item
+  /// taken (task 238, requirements 10 and 11).
   void Function(String project, int number)? trackerItem;
+
+  /// A press on the tracker item [number] of [project]: its row in a block
+  /// of the panel, its banner. Set while the window is up. Held by a session
+  /// whose console is in the window, it shows that session's Conversation
+  /// first, and the item's tab once the Conversation is shown; otherwise it
+  /// goes as [trackerItem] does (task 238, requirements 1–4).
+  void Function(String project, int number)? pressItem;
 
   /// The window's tabs for a file pressed in the Explorer, set while the
   /// window is up: true when a tab took the file at [path], fleeting in the
@@ -1206,13 +1215,12 @@ Set<String> thisMacNames() {
 }
 
 /// The files open beside the console in the centre: see
-/// [ConsoleLinks.openFiles]. [held] are the tasks its session holds,
-/// pinned first, with no close.
+/// [ConsoleLinks.openFiles]. Each has its close, a tracker item's too (task
+/// 238, requirement 6).
 typedef CentreFiles = ({
   List<String> files,
   String? shown,
   Set<String> fleeting,
-  List<String> held,
 });
 
 final class _Told extends ChangeNotifier {

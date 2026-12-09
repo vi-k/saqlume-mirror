@@ -138,6 +138,9 @@ extension LiveHelperDaemon {
             if ["Stop", "StopFailure", "Interrupt", "SessionEnd"].contains(event.event), event.subagentID == nil {
                 sessionSummaries.turnEnded(vendor: event.vendor, sessionID: event.sessionID)
             }
+            // A turn the bridge's end may have cut: No in the terminal says
+            // nothing else, and the next prompt starts a turn of its own.
+            settleTheCutGuess(event)
             if Self.letsThePickerGo(event) {
                 pickerDesk.release(PickerDesk.Key(vendor: event.vendor, sessionID: event.sessionID), at: event.timestamp)
             }

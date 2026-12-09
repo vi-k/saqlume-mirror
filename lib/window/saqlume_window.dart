@@ -433,7 +433,11 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       window: widget.window,
       controller: widget.controller,
       consoles: widget.consoles,
-      // The centre follows the item it shows to its place (task 125).
+      // The centre follows the item it shows to its place (task 125): on
+      // its tab, as its link `#N` shows it. Not as a press does
+      // ([ConsoleLinks.pressItem]): the centre would go to the session's
+      // Conversation, and the owner reading the item would lose it (task
+      // 238, requirement 10).
       place: (project, number) =>
           widget.links.trackerItem?.call(project, number),
     );
@@ -759,7 +763,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// What Control-Tab goes through: the conversations the window has a
   /// console on and its terminals, codex's among them, in the order they
   /// were opened, then the pages the centre has shown that are still there
-  /// (task 166). A page has no close: it is open once shown.
+  /// (task 166). A page is open once shown; an item's page closed by its
+  /// close leaves the stops at once ([_closeItemPage], task 238).
   ///
   /// A session the owner does not watch is passed by, its console or the
   /// terminal it runs in: his word of 2026-10-27, «Ctrl-Tab пусть
@@ -1094,6 +1099,18 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     SectionStop(:final section) =>
       section != DashboardSection.world || widget.controller.worldShown,
   };
+
+  /// The page of the tracker's item [path] closed by its first tab's close
+  /// (task 238, requirement 9): it goes with its tabs and out of
+  /// Control-Tab's stops, and the centre shows what was before it, Overview
+  /// when nothing is. A press on the item opens it again, a stop again.
+  void _closeItemPage(String path) {
+    final stop = ItemStop(path);
+    final shown = widget.controller.centreItem == path;
+    widget.window.closeItemPage(path);
+    _recent.forget(stop);
+    if (shown) _showBefore(leaving: stop);
+  }
 
   /// The session in the centre ended, [leaving] its stop: the centre shows
   /// the latest other stop of Control-Tab's that is still open, «Overview»
@@ -2742,11 +2759,12 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         return _openSessionRow(arguments['session']);
       case 'openItem':
         // A banner of a tracker's task (task 72): what a press on its row
-        // does. A path of another shape is nothing.
+        // does, the holding session's Conversation first (task 238,
+        // requirement 11). A path of another shape is nothing.
         final item = arguments['item'];
         if (item is String) {
           if (trackerTabOf(item) case (:final project, :final number)) {
-            widget.links.trackerItem?.call(project, number);
+            widget.links.pressItem?.call(project, number);
           }
         }
       case 'answerConsent':
@@ -3074,24 +3092,47 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       // Built once, outside the builder: a divider dragged notifies on every
       // move of the pointer, and the Overview folds up to a day of samples
       // each time it is built. The centre listens to what it shows itself.
-      child: CentrePages(
-        controller: widget.controller,
-        window: widget.window,
-        conductor: widget.consoles,
-        links: widget.links,
-        bottoms: widget.bottoms,
-        todo: widget.todo,
-        tracker: _tracker,
-        launches: widget.launches,
-        chooseFolder: widget.chooseFolder,
-        host: _host,
-        world: widget.world,
-        windowInSight: _windowInSight,
-        quitAsking: _quitAsking,
-        onQuitGo: _goToQuitPlace,
+      child: _withBlockColours(
+        CentrePages(
+          controller: widget.controller,
+          window: widget.window,
+          conductor: widget.consoles,
+          links: widget.links,
+          bottoms: widget.bottoms,
+          todo: widget.todo,
+          tracker: _tracker,
+          launches: widget.launches,
+          chooseFolder: widget.chooseFolder,
+          host: _host,
+          world: widget.world,
+          windowInSight: _windowInSight,
+          quitAsking: _quitAsking,
+          onQuitGo: _goToQuitPlace,
+          onCloseItem: _closeItemPage,
+        ),
       ),
     );
   }
+
+  /// The blocks' colours over [centre] too: a tracker item's tab, and the
+  /// lines of its page, wear the colour of the block the item stands in
+  /// (task 238, requirement 12). The centre is not built again for a change
+  /// of them; what wears them asks, as in the panels ([_blocks]).
+  Widget _withBlockColours(Widget centre) => ListenableBuilder(
+    listenable: Listenable.merge([
+      widget.window,
+      widget.controller,
+      widget.consoles,
+    ]),
+    builder: (context, centre) => BlockColoursScope(
+      chosen: widget.window.layout.blockColours,
+      onChoose: widget.window.setBlockColour,
+      session: sessionInCentre(widget.controller, widget.consoles)?.id,
+      machine: machineHue(widget.controller.machineAppearance),
+      child: centre!,
+    ),
+    child: centre,
+  );
 
   /// The blocks of [side]: on the right, those of the open [tab]. Neither
   /// hides any: «Скрыть» went with the tabs (the owner's word of 2026-11-06

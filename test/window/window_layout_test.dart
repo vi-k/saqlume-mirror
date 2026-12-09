@@ -1642,6 +1642,21 @@ void main() {
       expect(shown.foldedRight().centreItem, item);
     });
 
+    // Task 238, requirement 9: the page goes with the tabs open on it.
+    test('closed, it lets its tabs go, and only its own', () {
+      final other = trackerTabPath('/Users/owner/dev/app', 9);
+      final written = layout()
+          .withFileOpened(trackerPageKey(item), '/Users/owner/dev/app/a.md')
+          .withFileOpened(trackerPageKey(other), '/Users/owner/dev/app/b.md');
+      final closed = written.withItemPageClosed(item);
+      expect(closed.fileTabs[trackerPageKey(item)], isNull);
+      expect(
+        closed.fileTabs[trackerPageKey(other)],
+        written.fileTabs[trackerPageKey(other)],
+      );
+      expect(identical(closed.withItemPageClosed(item), closed), isTrue);
+    });
+
     test('a path of another shape is never the centre', () {
       expect(
         layout()
@@ -3296,18 +3311,139 @@ void main() {
         ]);
       });
 
-      test('a tab held closed or renamed leaves the held ones in order', () {
+      test('a tab held renamed keeps the held ones in order', () {
         final held = WindowLayout.initial.withFileOpened(job, a).withTasksHeld({
           job: [t13, t9],
         });
         expect(
-          held.withFileClosed(job, t13).fileTabs[job],
-          const FileTabs(files: [t9, a], shown: a, held: [t9]),
-        );
-        expect(
           held.withFileRenamed(job, t9, t4).fileTabs[job],
           const FileTabs(files: [t13, t4, a], shown: a, held: [t13, t4]),
         );
+      });
+
+      // Task 238, requirement 8: «Пока сессия держит пункт, закрытая
+      // вкладка сама не возвращается».
+      group('closed while held', () {
+        final held = WindowLayout.initial.withFileOpened(job, a).withTasksHeld({
+          job: [t13, t9],
+        });
+
+        test('the same tasks held do not bring a closed tab back', () {
+          final closed = held.withFileClosed(job, t13);
+          final again = closed.withTasksHeld({
+            job: [t13, t9],
+          });
+          expect(again.fileTabs[job]!.files, [t9, a]);
+          expect(again.fileTabs[job]!.held, [t13, t9]);
+        });
+
+        test('a tab closed stays held, open no longer', () {
+          final closed = held.withFileClosed(job, t13);
+          expect(
+            closed.fileTabs[job],
+            const FileTabs(files: [t9, a], shown: a, held: [t13, t9]),
+          );
+          expect(closed.fileTabs[job]!.heldOpen, [t9]);
+          expect(held.fileTabs[job]!.heldOpen, [t13, t9]);
+        });
+
+        test('a row with its held tabs all closed keeps them held', () {
+          final only = WindowLayout.initial.withTasksHeld({
+            job: [t13],
+          });
+          final closed = only.withFileClosed(job, t13);
+          expect(closed.fileTabs[job], const FileTabs(files: [], held: [t13]));
+          expect(
+            identical(
+              closed.withTasksHeld({
+                job: [t13],
+              }),
+              closed,
+            ),
+            isTrue,
+          );
+        });
+
+        test('let go, it is forgotten; taken again, it opens', () {
+          final closed = held.withFileClosed(job, t13);
+          final let = closed.withTasksHeld({
+            job: [t9],
+          });
+          expect(
+            let.fileTabs[job],
+            const FileTabs(files: [t9, a], shown: a, held: [t9]),
+          );
+          final again = let.withTasksHeld({
+            job: [t9, t13],
+          });
+          expect(again.fileTabs[job]!.files, [t9, t13, a]);
+          expect(again.fileTabs[job]!.held, [t9, t13]);
+        });
+
+        test('taken by another session, it opens there', () {
+          final closed = held.withFileClosed(job, t13);
+          final moved = closed.withTasksHeld({
+            job: [t9],
+            other: [t13],
+          });
+          expect(moved.fileTabs[job]!.held, [t9]);
+          expect(
+            moved.fileTabs[other],
+            const FileTabs(files: [t13], held: [t13]),
+          );
+        });
+
+        test('one whose holder cannot be judged stays closed', () {
+          final closed = held.withFileClosed(job, t13);
+          final kept = closed.withTasksHeld(
+            {
+              job: [t9],
+            },
+            unsure: {t13},
+          );
+          expect(identical(kept, closed), isTrue);
+        });
+
+        test('opened again, it stands among those held, in their order', () {
+          final closed = held.withFileClosed(job, t13);
+          final opened = closed.withFileOpened(job, t13);
+          expect(
+            opened.fileTabs[job],
+            const FileTabs(files: [t13, t9, a], shown: t13, held: [t13, t9]),
+          );
+          final second = held
+              .withFileClosed(job, t9)
+              .withFileOpened(job, b)
+              .withFileOpened(job, t9);
+          expect(second.fileTabs[job]!.files, [t13, t9, a, b]);
+        });
+
+        test('a file carried stops after the held ones open', () {
+          final closed = held.withFileOpened(job, b).withFileClosed(job, t13);
+          expect(closed.fileTabs[job]!.files, [t9, a, b]);
+          expect(closed.withFileMoved(job, b, 0).fileTabs[job]!.files, [
+            t9,
+            b,
+            a,
+          ]);
+          expect(identical(closed.withFileMoved(job, t9, 2), closed), isTrue);
+        });
+
+        test('a row with its held tabs closed survives a restart', () {
+          final closed = WindowLayout.initial
+              .withTasksHeld({
+                job: [t13, t9],
+              })
+              .withFileClosed(job, t13)
+              .withFileClosed(job, t9);
+          final read = WindowLayout.decode(closed.encode())!;
+          expect(
+            read.fileTabs[job],
+            const FileTabs(files: [], held: [t13, t9]),
+          );
+          final some = held.withFileClosed(job, t13);
+          expect(WindowLayout.decode(some.encode())!.fileTabs, some.fileTabs);
+        });
       });
 
       test('the tasks held and their order survive a restart', () {
@@ -3326,17 +3462,50 @@ void main() {
         expect(jsonEncode(none.toJson()), isNot(contains('held')));
       });
 
-      test('a stored held tab must be a task open there, and stands first', () {
+      test('a stored held tab must be a task, and stands first open', () {
         final stored = WindowLayout.initial.withFileOpened(job, a).toJson();
         (stored['file_tabs'] as Map)[job] = {
           'files': [a, t9, t13],
           'held': [t13, a, t13, t4, 'x'],
         };
         final read = WindowLayout.decode(jsonEncode(stored))!;
+        // Closed while held (task 238): [t4] held, its tab not open.
         expect(
           read.fileTabs[job],
-          const FileTabs(files: [t13, a, t9], held: [t13]),
+          const FileTabs(files: [t13, a, t9], held: [t13, t4]),
         );
+      });
+
+      // A layout of the builds before task 238, whose tabs held were all
+      // open, reads as it did.
+      test('a layout written before task 238 reads as it did', () {
+        final stored = {
+          ...WindowLayout.initial.toJson(),
+          'file_tabs': {
+            job: {
+              'files': [a, t9, t13],
+              'shown': t9,
+              'held': [t13, t9],
+              'sources': [a],
+              'places': {a: 3},
+            },
+            other: {
+              'files': [b],
+            },
+          },
+        };
+        final read = WindowLayout.decode(jsonEncode(stored))!;
+        expect(
+          read.fileTabs[job],
+          const FileTabs(
+            files: [t13, t9, a],
+            shown: t9,
+            held: [t13, t9],
+            sources: {a},
+            places: {a: 3},
+          ),
+        );
+        expect(read.fileTabs[other], const FileTabs(files: [b]));
       });
     });
 

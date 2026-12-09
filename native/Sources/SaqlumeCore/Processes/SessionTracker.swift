@@ -3276,8 +3276,10 @@ final class SessionTracker: @unchecked Sendable {
         // `preinvocation` is agy's: the model is being called, and for agy it is
         // the first sign of a turn there is — it has no event for a prompt being
         // sent, and no event for a session at all.
+        // A call that failed (`PostToolUseFailure`) is over as one that ran:
+        // the agent goes on with the turn.
         case "usermessagesubmit", "userpromptsubmit", "pretooluse",
-             "posttooluse", "subagentstop", "preinvocation":
+             "posttooluse", "posttoolusefailure", "subagentstop", "preinvocation":
             .working
         // The bridge's guard sent the turn back (`HookEvent.stopSentBack`):
         // the agent goes on with it.

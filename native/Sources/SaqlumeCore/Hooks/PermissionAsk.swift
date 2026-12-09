@@ -35,18 +35,56 @@ struct PermissionAsk: Codable, Equatable, Sendable {
     /// is the window's answer (`answer_permission`). Only with [id].
     var options: [PermissionOption]? = nil
 
+    /// Whether the desk lent this question to a row whose hooks named none
+    /// ([shown(held:pending:askingSince:)]): it goes with the desk's. The
+    /// helper's alone, never on the wire.
+    var lent = false
+
+    enum CodingKeys: String, CodingKey {
+        case tool, what, at, id, sessionId, options
+    }
+
     /// This question with the answers of [pending], the question the guard
-    /// holds for its session, when it is this one — the same tool and the
-    /// same line of what it does — and with none else: the row shows them
-    /// only while the desk holds them.
+    /// holds for its session, when it is this one — the same tool, the same
+    /// line of what it does, asked with it ([pairing]) — and with none
+    /// else: the row shows them only while the desk holds them. An older
+    /// question left on the desk, its call failed or its end lost, is not
+    /// the one asked now: its answers would go to a hook Claude Code no
+    /// longer hears (the review of task 195, Minor-2).
     func offering(_ pending: PendingPermission?) -> PermissionAsk {
         var ask = PermissionAsk(tool: tool, what: what, at: at)
-        if let pending, pending.tool == tool, pending.what == what {
+        if let pending, pending.tool == tool, pending.what == what, Self.pairs(pending.since, at) {
             ask.id = pending.id
             ask.sessionId = pending.sessionID
             ask.options = pending.options
         }
         return ask
+    }
+
+    /// The question a row shows: [held], the one its hooks named, with the
+    /// answers of [pending] ([offering(_:)]); or, where its hooks named none,
+    /// [pending] itself with its answers, while the session's own file says
+    /// a question stands on its screen since the guard asked ([askingSince],
+    /// within [pairing]). A helper restarted under the question has lost
+    /// the hooks' word, and the guard asks it again: without this the desk
+    /// held a question the window never showed (the review of task 195,
+    /// Minor-3). A question the desk lent goes with the desk's.
+    static func shown(held: PermissionAsk?, pending: PendingPermission?, askingSince: Date?) -> PermissionAsk? {
+        if let held, !held.lent { return held.offering(pending) }
+        guard let pending, let askingSince, pairs(pending.since, askingSince) else { return nil }
+        var ask = PermissionAsk(tool: pending.tool, what: pending.what, at: pending.since).offering(pending)
+        ask.lent = true
+        return ask
+    }
+
+    /// How far apart the guard's start and another word of the same
+    /// question may be: the event that names it, which a process of its
+    /// own beside the guard stamps, and the session's file. Claude Code
+    /// starts them together; a machine under load starts them slower.
+    static let pairing: TimeInterval = 5
+
+    private static func pairs(_ a: Date, _ b: Date) -> Bool {
+        abs(a.timeIntervalSince(b)) <= pairing
     }
 }
 
@@ -284,38 +322,216 @@ extension PermissionAsk {
         return line.prefix(longestWhat - 1).trimmingCharacters(in: .whitespaces) + "…"
     }
 
-    /// The words a secret's name holds: a value named by one is masked.
-    static let secretWords = ["token", "secret", "password", "passwd", "auth", "key", "cookie", "credential"]
+    /// The words a secret's name holds, each a whole part of it: a value
+    /// named by one is masked. A name parts at `_` and `-`, where its case
+    /// turns up (`apiKey`, `APIKey`) and between letters and digits (`KEY1`).
+    /// A run of their letters is no word: `--author=`, `keyboard=`,
+    /// `monkey=`, `KEYS=` are plain (the review of task 195, Minor-5). The
+    /// compounds a secret's name is written as one word with are words of
+    /// their own: `APIKEY=`, `PRIVATEKEY=` (round 2, Minor-1).
+    static let secretWords: Set<String> = [
+        "token", "secret", "password", "passwd", "auth", "authorization", "key", "cookie", "credential",
+        "credentials",
+        "apikey", "apitoken", "apisecret", "accesskey", "accesstoken", "authkey", "authtoken", "privatekey",
+        "secretkey", "clientsecret", "refreshtoken", "sessiontoken", "idtoken", "bearertoken", "secrettoken",
+    ]
 
     /// What stands in place of a secret.
     static let mask = "***"
 
     /// [text] with what may be a secret masked: an `Authorization:` header's
-    /// value, a `Bearer` token, and the value of `NAME=value` whose name
-    /// holds a secret's word ([secretWords]). It finds what it knows, not
-    /// every secret: the line goes only to the owner's window over its local
-    /// socket, where the console shows the whole command anyway.
+    /// value, a `Bearer` token, and the value of `NAME=value`, of a header
+    /// `Name: value` or of a key of JSON `"name": value` one of whose name's
+    /// parts is a secret's word ([secretWords]). It finds what it knows, not
+    /// every secret: the line goes only to the owner's window over its
+    /// local socket, where the console shows the whole command anyway.
     static func masked(_ text: String) -> String {
-        var text = text
-        for (pattern, template) in maskings {
-            let whole = NSRange(text.startIndex..., in: text)
-            text = pattern.stringByReplacingMatches(in: text, range: whole, withTemplate: template)
-        }
-        return text
+        let whole = NSRange(text.startIndex..., in: text)
+        return maskedNamedValues(
+            authorization.stringByReplacingMatches(in: text, range: whole, withTemplate: "$1: \(mask)")
+        )
     }
 
-    private static let maskings: [(NSRegularExpression, String)] = {
-        let names = secretWords.joined(separator: "|")
-        // Built from fixed patterns: a failure here is a mistake in them.
-        return [
-            (try! NSRegularExpression(pattern: #"(?i)\b(authorization)\s*:\s*[^'"\n]+"#), "$1: \(mask)"),
-            (try! NSRegularExpression(pattern: #"(?i)\b(bearer)\s+[^\s'"]+"#), "$1 \(mask)"),
-            (
-                try! NSRegularExpression(
-                    pattern: #"(?i)\b([a-z0-9_]*(?:\#(names))[a-z0-9_]*)=(?:"[^"]*"|'[^']*'|[^\s'"&;]+)"#
-                ),
-                "$1=\(mask)"
-            ),
-        ]
-    }()
+    // Built from fixed patterns: a failure here is a mistake in them. What
+    // it leaves glued to the value, [maskedNamedValues(_:)] takes:
+    // `authorization` is a secret's word.
+    private static let authorization = try! NSRegularExpression(pattern: #"(?i)\b(authorization)\s*:\s*[^'"\n]+"#)
+
+    /// A whole name — letters, digits, `_` and `-`, a dash or two before it
+    /// as an option's — a quote after it as a key of JSON's, and the `=` or
+    /// the `:` of a header or a key after them. Begun only where a name may
+    /// begin, and taking no value: a long run of parts is read once, and a
+    /// name that is no secret's (`https:`) leaves what follows it to be read.
+    private static let namedValue = try! NSRegularExpression(
+        pattern: #"(?<![A-Za-z0-9_-])([A-Za-z0-9_-]+)("?)(=|:(?!:))"#
+    )
+
+    /// A `Bearer` and the spaces before its token. Apart from [namedValue]:
+    /// one pattern of both reads a long line thrice as slow.
+    private static let bearer = try! NSRegularExpression(pattern: #"(?i)\b(bearer)\s+"#)
+
+    /// How a value is read after its name ([namedValue]).
+    private enum ValueShape {
+        /// After `=`, and a `Bearer`'s token: a word of the shell.
+        case word
+        /// After a header's `:`: the rest up to a quote or the line's end,
+        /// or a quoted string.
+        case header
+        /// After a key of JSON: a quoted string, or a bare value up to `,`,
+        /// `}`, `]`, a quote or a space.
+        case json
+    }
+
+    /// [text] with the value of each name a secret's word is a part of
+    /// masked ([secretWords], [isSecretName(_:)]), and of each `Bearer`.
+    /// A value is read in pieces, quoted and bare, glued to each other: after
+    /// `=` the whole word of the shell, up to a space, `&`, `;` or `|`
+    /// (`TOKEN=abc"def"`); after a header's `:` or a key's, quoted pieces
+    /// glued after it, and nothing bare after a quoted one, so that a key's
+    /// `"}'` stays. A quote right after a piece opens one glued to it only
+    /// when what follows it is no space, end of a word or of the line: one
+    /// that does closes what the name stands in (`'api_key=abc' -H …`), as
+    /// the line is read here without what came before the name. One pass: a
+    /// quote never closed is looked for once.
+    private static func maskedNamedValues(_ text: String) -> String {
+        let units = Array(text.utf16)
+        let string = text as NSString
+        var out = ""
+        var cursor = 0
+        func unit(_ ascii: Unicode.Scalar) -> UInt16 { UInt16(UInt8(ascii: ascii)) }
+        // From where on no closing quote of each kind stands. In double
+        // quotes a backslash takes the next unit with it, so `\"` closes
+        // nothing; single quotes know no escapes. A search that failed
+        // passed every quote after its start as escaped, so one begun right
+        // after any of them fails as well.
+        var unclosed: [UInt16: Int] = [:]
+        func quoted(from start: Int) -> Int? {
+            let quote = units[start]
+            if let from = unclosed[quote], start + 1 >= from { return nil }
+            let escapes = quote == unit("\"")
+            var index = start + 1
+            while index < units.count, units[index] != quote {
+                index += escapes && units[index] == unit("\\") ? 2 : 1
+            }
+            guard index < units.count else {
+                unclosed[quote] = min(unclosed[quote] ?? .max, start + 1)
+                return nil
+            }
+            return index + 1
+        }
+        let quotes: Set<UInt16> = [unit("'"), unit("\"")]
+        let endsAHeader = quotes.union([unit("\n")])
+        let endsAWord: Set<UInt16> = [unit("&"), unit(";"), unit("|")]
+        let endsAJSONValue = quotes.union([unit(","), unit("}"), unit("]")])
+        func isSpace(_ unit: UInt16) -> Bool {
+            Unicode.Scalar(unit).map { CharacterSet.whitespacesAndNewlines.contains($0) } ?? false
+        }
+        func opensAPiece(at index: Int) -> Bool {
+            index + 1 < units.count && !isSpace(units[index + 1]) && !endsAWord.contains(units[index + 1])
+        }
+        func valueEnd(from start: Int, _ shape: ValueShape) -> Int {
+            var end = start
+            var bareMayFollow = true
+            while end < units.count {
+                if quotes.contains(units[end]) {
+                    guard end == start || opensAPiece(at: end), let closed = quoted(from: end) else { break }
+                    end = closed
+                    bareMayFollow = shape == .word
+                    continue
+                }
+                guard bareMayFollow else { break }
+                let from = end
+                switch shape {
+                case .word:
+                    while end < units.count, !quotes.contains(units[end]), !endsAWord.contains(units[end]),
+                          !isSpace(units[end]) { end += 1 }
+                case .header:
+                    while end < units.count, !endsAHeader.contains(units[end]) { end += 1 }
+                case .json:
+                    while end < units.count, !endsAJSONValue.contains(units[end]), !isSpace(units[end]) { end += 1 }
+                }
+                // A bare piece ends at a quote or at the value's end.
+                guard end > from else { break }
+                bareMayFollow = false
+            }
+            return end
+        }
+        let whole = NSRange(location: 0, length: string.length)
+        // The names and the bearers, each in the line's order, read as one.
+        let named = namedValue.matches(in: text, range: whole)
+        let bearers = bearer.matches(in: text, range: whole)
+        var nextName = 0
+        var nextBearer = 0
+        while nextName < named.count || nextBearer < bearers.count {
+            let name: NSRange
+            let shape: ValueShape
+            if nextBearer < bearers.count,
+               nextName == named.count || bearers[nextBearer].range.location < named[nextName].range.location {
+                name = bearers[nextBearer].range
+                shape = .word
+                nextBearer += 1
+            } else {
+                let match = named[nextName]
+                nextName += 1
+                guard match.range.location >= cursor,
+                      isSecretName(string.substring(with: match.range(at: 1))) else { continue }
+                name = match.range
+                shape = units[match.range(at: 3).location] == unit("=") ? .word
+                    : match.range(at: 2).length > 0 ? .json : .header
+            }
+            guard name.location >= cursor else { continue }
+            var start = name.location + name.length
+            if shape != .word {
+                while start < units.count, units[start] == unit(" ") || units[start] == unit("\t") { start += 1 }
+            }
+            let end = valueEnd(from: start, shape)
+            guard end > start else { continue }
+            out += string.substring(with: NSRange(location: cursor, length: start - cursor))
+            out += mask
+            cursor = end
+        }
+        out += string.substring(from: cursor)
+        return out
+    }
+
+    /// Whether one of [name]'s parts is a secret's word ([secretWords]): a
+    /// name of ASCII letters, digits, `_` and `-`, as [namedValue] finds it.
+    static func isSecretName(_ name: String) -> Bool {
+        let letters = Array(name.utf8)
+        func kind(_ index: Int) -> Character? {
+            guard letters.indices.contains(index) else { return nil }
+            switch letters[index] {
+            case UInt8(ascii: "a")...UInt8(ascii: "z"): return "a"
+            case UInt8(ascii: "A")...UInt8(ascii: "Z"): return "A"
+            case UInt8(ascii: "0")...UInt8(ascii: "9"): return "0"
+            default: return nil
+            }
+        }
+        // Read as a word only a part as long as one: a long name of many
+        // short parts makes no string of each.
+        var start = 0
+        func isSecret(endingAt end: Int) -> Bool {
+            defer { start = end }
+            guard secretWordLengths.contains(end - start) else { return false }
+            return secretWords.contains(String(decoding: letters[start..<end], as: UTF8.self).lowercased())
+        }
+        for index in letters.indices {
+            guard let this = kind(index) else {
+                if isSecret(endingAt: index) { return true }
+                start = index + 1
+                continue
+            }
+            if let before = kind(index - 1) {
+                let digitTurns = (before == "0") != (this == "0")
+                let caseTurns = before == "a" && this == "A"
+                // The last capital of a run before a small letter begins a
+                // word: `APIKey` is `API` and `Key`.
+                let runEnds = before == "A" && this == "A" && kind(index + 1) == "a"
+                if digitTurns || caseTurns || runEnds, isSecret(endingAt: index) { return true }
+            }
+        }
+        return isSecret(endingAt: letters.count)
+    }
+
+    private static let secretWordLengths = Set(secretWords.map(\.count))
 }

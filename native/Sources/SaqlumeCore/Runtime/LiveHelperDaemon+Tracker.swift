@@ -1244,14 +1244,16 @@ extension LiveHelperDaemon {
         // A comment on an epic that names a task of it another session
         // holds counts for that task: its holder reads it in the epic. One
         // naming none counts for the epic's one task on review, as the desk
-        // addressed it: not while the epic waits at its gate too (task 213).
+        // addressed it: not while the epic waits where the owner's words
+        // pass it too (task 213).
         switch change {
         case let .place(number, _, _):
             // The window types nothing of a move: the helper tells the
             // holder and the leads of both epics (task 106).
             tellTrackerMove(of: number, before: before, after: index)
-        case let .comment(number, text, _, _), let .reply(number, text, _, _, _, _, _):
+        case let .comment(number, text, _, _, _), let .reply(number, text, _, _, _, _, _, _):
             if index != before, index.item(number)?.isEpic == true {
+                let workflow = trackerWorkflow(project: index.project)
                 let named = TrackerDesk.ownersNamedTasks(in: text)
                 let open = index.items.filter { $0.epic == number && $0.closed == nil }
                 for task in open where named.contains(task.number) {
@@ -1260,7 +1262,8 @@ extension LiveHelperDaemon {
                 // A line naming no task is said to it, though another
                 // names one (task 170, the codex review, round 4).
                 if !TrackerDesk.everyLineNamesATask(text), let epic = before.item(number),
-                   let one = TrackerDesk.epicAddressee(of: epic, in: before.items), one != number,
+                   let one = TrackerDesk.epicAddressee(of: epic, in: before.items, workflow: workflow),
+                   one != number,
                    let task = index.item(one) {
                     tellTheHolder(of: task, saidTo: "in a comment on epic \(number)", in: index)
                 }
@@ -1592,6 +1595,16 @@ extension LiveHelperDaemon {
         // Removing a release is a change of it, refused while they are off.
         case let .remove(number, withTasks, nil):
             .remove(number: number, withTasks: withTasks, workflow: trackerWorkflow(project: project))
+        // Whom a comment on an epic naming no task is said to: whether the
+        // epic waits where the owner's words pass it (task 213).
+        case let .comment(number, text, images, files, nil):
+            .comment(
+                number: number, text: text, images: images, files: files,
+                workflow: trackerWorkflow(project: project))
+        case let .reply(number, text, images, entry, at, author, files, nil):
+            .reply(
+                number: number, text: text, images: images, entry: entry, at: at, author: author,
+                files: files, workflow: trackerWorkflow(project: project))
         default:
             change
         }
@@ -1773,7 +1786,7 @@ extension LiveHelperDaemon {
             "\(item.isEpic ? "epic" : "task") \(item.number) \"\(item.title)\""
         }
         switch change {
-        case let .comment(number, _, _, _), let .reply(number, _, _, _, _, _, _):
+        case let .comment(number, _, _, _, _), let .reply(number, _, _, _, _, _, _, _):
             // The words are not in the note: the session reads them with the
             // tool, which marks them read for the owner and says which are
             // new (the owner's word of 2026-11-27 on a comment answered with

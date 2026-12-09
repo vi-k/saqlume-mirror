@@ -57,8 +57,11 @@ final class TrackerHeldTabs {
   final AppController controller;
   final ConsoleConductor consoles;
 
-  /// Shows the item [number] of [project] at its place in the centre, as a
-  /// press on its row does (`ConsoleLinks.trackerItem`).
+  /// Shows the item [number] of [project] at its place in the centre, on its
+  /// tab, as its link `#N` does (`ConsoleLinks.trackerItem`). Not as a press
+  /// on its row (`ConsoleLinks.pressItem`), which would show the session's
+  /// Conversation first: the owner on the item would lose it (task 238,
+  /// requirement 10).
   final void Function(String project, int number)? place;
 
   /// The trackers this has started keeping current.

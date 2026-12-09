@@ -1,107 +1,105 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/window/tabs_fit.dart';
 
-/// «табы вкладок всегда должны быть видны. при необходимости - обрезать
-/// текст. перемотка не нужна» (the owner's task 74, 2026-12-03).
+/// How the tabs of the bar share its width: the files go into one tab
+/// where they do not fit, the tracker's items never (task 238: «Задачи в
+/// группу не собираются никогда»), their part scrolling instead.
 void main() {
   TabWidth tab(double cut, [double kept = 24]) => (cut: cut, kept: kept);
   List<TabWidth> many(int count, double cut, [double kept = 24]) => [
     for (var i = 0; i < count; i++) tab(cut, kept),
   ];
-  final groups = {
-    TabsGroup.tasks: tab(0, 70),
-    TabsGroup.done: tab(0, 90),
-    TabsGroup.files: tab(0, 60),
-  };
-  double width(TabsFit fit, Map<TabsGroup, List<TabWidth>> tabs) => [
-    for (final part in TabsGroup.values)
-      if (fit.grouped.contains(part))
-        fit.widthOf(groups[part]!)
-      else
-        for (final one in tabs[part] ?? const <TabWidth>[]) fit.widthOf(one),
-  ].fold(0, (a, b) => a + b);
+  final filesGroup = tab(0, 60);
+  double filesWidth(TabsFit fit, List<TabWidth> files) =>
+      fit.grouped.contains(TabsGroup.files)
+      ? fit.widthOf(filesGroup)
+      : files.fold(0, (sum, one) => sum + fit.widthOf(one));
 
   test('tabs that fit stand each its own width, whole', () {
     final tabs = {
+      TabsGroup.epics: many(1, 60),
       TabsGroup.tasks: many(2, 100),
-      TabsGroup.done: many(1, 100),
+      TabsGroup.items: many(1, 100),
       TabsGroup.files: many(3, 50, 38),
     };
-    final fit = TabsFit.of(room: 1000, tabs: tabs, groups: groups);
+    final fit = TabsFit.of(room: 1000, tabs: tabs, filesGroup: filesGroup);
     expect(fit.grouped, isEmpty);
     expect(fit.cap, isNull);
     expect(fit.widest(tab(100)), isNull);
     expect(fit.widthOf(tab(100)), 124);
   });
 
-  // «если задач три и больше (или они не помещаются), тоже объединять в
-  // одну вкладку».
-  test('three tasks held and more stand as one tab, room or not', () {
-    final fit = TabsFit.of(
-      room: 2000,
-      tabs: {TabsGroup.tasks: many(3, 40)},
-      groups: groups,
-    );
-    expect(fit.grouped, {TabsGroup.tasks});
-    expect(fit.cap, isNull);
+  // Task 238, requirement 5: no group of tasks, however many.
+  test('the tracker\'s items never go into a group, room or not', () {
+    for (final room in [2000.0, 300.0, 40.0]) {
+      final fit = TabsFit.of(
+        room: room,
+        tabs: {
+          TabsGroup.epics: many(2, 60),
+          TabsGroup.tasks: many(5, 40),
+          TabsGroup.items: many(4, 40),
+        },
+        filesGroup: filesGroup,
+      );
+      expect(fit.grouped, isEmpty, reason: 'room $room');
+      expect(fit.cap, isNull, reason: 'room $room: nothing is cut');
+    }
   });
 
-  // «на файлы места остаётся мало, поэтому предлагаю при нехватке места
-  // объединять их отдельной вкладкой файлы».
-  test('with no room the files go together first, then the done, then the '
-      'tasks', () {
-    final tabs = {
-      TabsGroup.tasks: many(2, 100),
-      TabsGroup.done: many(2, 100, 38),
-      TabsGroup.files: many(4, 100, 38),
-    };
-    // 248 + 276 + 552 = 1076 whole.
-    var fit = TabsFit.of(room: 600, tabs: tabs, groups: groups);
+  // Task 238, «Вид», 4: «Сначала в группу «Файлы N» уходят файлы, затем
+  // прокручиваются вкладки пунктов».
+  test('with no room the files go together, and the items scroll', () {
+    final files = many(4, 100, 38);
+    final tabs = {TabsGroup.tasks: many(5, 40), TabsGroup.files: files};
+    // 320 + 552 = 872 whole.
+    final fit = TabsFit.of(room: 600, tabs: tabs, filesGroup: filesGroup);
     expect(fit.grouped, {TabsGroup.files});
     expect(fit.cap, isNull);
-    expect(width(fit, tabs), lessThanOrEqualTo(600));
-
-    fit = TabsFit.of(room: 400, tabs: tabs, groups: groups);
-    expect(fit.grouped, {TabsGroup.files, TabsGroup.done});
-    expect(fit.cap, isNull);
-
-    fit = TabsFit.of(room: 240, tabs: tabs, groups: groups);
-    expect(fit.grouped, {TabsGroup.files, TabsGroup.done, TabsGroup.tasks});
-    expect(fit.cap, isNull);
+    // Narrower than the items: they scroll, the group stays whole.
+    final narrow = TabsFit.of(room: 200, tabs: tabs, filesGroup: filesGroup);
+    expect(narrow.grouped, {TabsGroup.files});
+    expect(narrow.cap, isNull);
   });
 
-  test('a part of one tab goes into no group', () {
+  test('one file goes into no group', () {
     final tabs = {
       TabsGroup.tasks: many(1, 300),
-      TabsGroup.done: many(1, 300, 38),
-      TabsGroup.files: many(1, 300, 38),
+      TabsGroup.files: many(1, 100, 38),
     };
-    final fit = TabsFit.of(room: 600, tabs: tabs, groups: groups);
+    final fit = TabsFit.of(room: 400, tabs: tabs, filesGroup: filesGroup);
     expect(fit.grouped, isEmpty);
-    expect(fit.cap, isNotNull);
+    expect(fit.cap, isNull, reason: 'the task scrolls, the file stands');
   });
 
-  test('past the groups the longest words are cut to one width till all '
-      'fits, the short ones whole', () {
-    final tabs = {
-      TabsGroup.tasks: [tab(40), tab(300)],
-      TabsGroup.files: [tab(200, 38)],
-    };
-    // 64 + 324 + 238 = 626 whole, in 400: the long two at one width.
-    final fit = TabsFit.of(room: 400, tabs: tabs, groups: const {});
+  test('files that fit in no room past the items are cut, the items '
+      'never', () {
+    final files = [tab(40, 38), tab(300, 38)];
+    // Room for the files alone: the long name at one width.
+    final fit = TabsFit.of(
+      room: 300,
+      tabs: {TabsGroup.files: files},
+      filesGroup: null,
+    );
     expect(fit.grouped, isEmpty, reason: 'no group to go into');
     final cap = fit.cap!;
-    expect(fit.widest(tab(300)), cap);
-    expect(fit.widthOf(tab(40)), 64, reason: 'short words stand whole');
-    expect(width(fit, tabs), lessThanOrEqualTo(400));
-    expect(width(fit, tabs), greaterThan(398), reason: 'no room left over');
+    expect(fit.widest(tab(300, 38)), cap);
+    expect(fit.widthOf(tab(40, 38)), 78, reason: 'short words stand whole');
+    expect(filesWidth(fit, files), lessThanOrEqualTo(300));
+    expect(filesWidth(fit, files), greaterThan(298), reason: 'no room left');
+    // Items before them keep the narrowest tab's room to scroll in.
+    final beside = TabsFit.of(
+      room: 300,
+      tabs: {TabsGroup.tasks: many(3, 40), TabsGroup.files: files},
+      filesGroup: null,
+    );
+    expect(filesWidth(beside, files), lessThanOrEqualTo(300 - TabsFit.least));
   });
 
-  test('a tab is cut to no less than 56 points, whatever room is left', () {
+  test('a file is cut to no less than 56 points, whatever room is left', () {
     final tabs = {
-      TabsGroup.tasks: [tab(300), tab(300)],
+      TabsGroup.files: [tab(300), tab(300)],
     };
-    final fit = TabsFit.of(room: 60, tabs: tabs, groups: const {});
+    final fit = TabsFit.of(room: 60, tabs: tabs, filesGroup: null);
     expect(fit.widthOf(tab(300)), TabsFit.least);
     expect(fit.widthOf(tab(300, 38)), TabsFit.least);
     expect(fit.widthOf(tab(10)), 34, reason: 'one narrower whole stays so');

@@ -2060,13 +2060,14 @@ final class HookConfigurationEditorTests: XCTestCase {
         try object(at: url)["statusLine"] as? [String: Any]
     }
 
-    /// What Saqlume writes into Claude's configuration: Codex's twelve and
-    /// the end of a turn an API error cut, which Codex has no event for.
+    /// What Saqlume writes into Claude's configuration: Codex's twelve, the
+    /// end of a turn an API error cut and the end of a call that failed,
+    /// which Codex has no events for.
     private var claudeEvents: [String] {
         [
-            "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest",
-            "SubagentStart", "SubagentStop", "Stop", "PreCompact", "PostCompact", "StopFailure",
-            "Interrupt", "SessionEnd",
+            "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure",
+            "PermissionRequest", "SubagentStart", "SubagentStop", "Stop", "PreCompact", "PostCompact",
+            "StopFailure", "Interrupt", "SessionEnd",
         ]
     }
 

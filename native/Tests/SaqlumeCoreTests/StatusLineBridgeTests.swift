@@ -297,9 +297,10 @@ final class StatusLineBridgeTests: XCTestCase {
         XCTAssertNil(StatusLineBridge.report(from: past, receivedAt: receivedAt))
     }
 
-    /// Only the session, the windows and the context's three numbers
-    /// travel: not the folder, the model, the cost, the tokens of the last
-    /// answer or the session's name.
+    /// Only the session, the windows, the context's three numbers and, when
+    /// the bridge names one, the login's two folders travel: not the
+    /// session's folder, the model, the cost, the tokens of the last answer
+    /// or the session's name.
     func testTheFrameCarriesNoFolderModelOrCost() throws {
         let input = try statusLine()
         let report = try XCTUnwrap(StatusLineBridge.report(from: input, receivedAt: receivedAt))

@@ -273,7 +273,7 @@ extension TrackerDesk {
         let gate = cycle.stages[max(cycle.stages.count - 2, 0)].id
         guard accepted == gate, let composition = TrackerComposition.parse(doc.body),
             Set(composition.map(\.number)) == Set(tasks.map(\.number))
-        else { throw TrackerRefusal.gate(item.number, gate) }
+        else { throw TrackerRefusal.gate(item.number, gate, kind: .release) }
     }
 
     /// [text], the `release.md` of release [number], with its section

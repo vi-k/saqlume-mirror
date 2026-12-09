@@ -1255,10 +1255,14 @@ final class HookBridgeRunnerTests: XCTestCase {
     }
 
     /// With a helper listening, one frame reaches it, and it is the limits:
-    /// the session and the windows, nothing else of the line.
+    /// the session, the windows and the login of the bridge's own
+    /// environment, nothing else of the line. The login is the one the
+    /// process names, not the test runner's own (task 246: the whole fix
+    /// rides on `run` reading it).
     func testExecutableStatusLineTellsTheHelperOnce() throws {
         let executable = builtBridge()
-        let (home, run, environment) = try statusLineHome()
+        var (home, run, environment) = try statusLineHome()
+        environment["CLAUDE_SECURESTORAGE_CONFIG_DIR"] = home.appendingPathComponent(".claude-auth-7").path
         defer { try? FileManager.default.removeItem(at: home) }
         let input = try fixture(vendor: .claude, name: "status-line")
         let arguments = ["--status-line", "--then", "cat", "--vendor", "claude"]
@@ -1289,6 +1293,10 @@ final class HookBridgeRunnerTests: XCTestCase {
         let request = try ProtocolCodec.decodeRequest(Data(try XCTUnwrap(lines.first)))
         XCTAssertEqual(request.type, "rate_limits")
         XCTAssertEqual(request.payload["session_id"], .string("claude-status-line"))
+        XCTAssertEqual(
+            request.payload["login"],
+            .object(["storage": .string(home.appendingPathComponent(".claude-auth-7").path)])
+        )
         let source = try XCTUnwrap(JSONSerialization.jsonObject(with: input) as? [String: Any])
         for canary in try XCTUnwrap(source["synthetic_test_canaries"] as? [String]) {
             XCTAssertNil(received.range(of: Data(canary.utf8)), canary)
@@ -1331,7 +1339,8 @@ final class HookBridgeRunnerTests: XCTestCase {
 
     /// A home of its own for the built bridge — short, so that the socket's
     /// path fits `sun_path` — with the helper's folder made and no socket in
-    /// it, and the environment that points the bridge there.
+    /// it, and the environment that points the bridge there. The login the
+    /// tests run under is not the bridge's: a case names one when it needs it.
     private func statusLineHome() throws -> (home: URL, run: URL, environment: [String: String]) {
         let home = URL(fileURLWithPath: "/tmp/s-\(UUID().uuidString.prefix(8))", isDirectory: true)
         let run = home.appendingPathComponent("Library/Application Support/Saqlume/run", isDirectory: true)
@@ -1339,6 +1348,8 @@ final class HookBridgeRunnerTests: XCTestCase {
         var environment = ProcessInfo.processInfo.environment
         environment["CFFIXED_USER_HOME"] = home.path
         environment["SAQLUME_HOOK_OWNER"] = nil
+        environment["CLAUDE_SECURESTORAGE_CONFIG_DIR"] = nil
+        environment["CLAUDE_CONFIG_DIR"] = nil
         return (home, run, environment)
     }
 

@@ -18,8 +18,8 @@ extension LiveHelperDaemon {
     /// name is told to read them there, where they count for it (task 63).
     ///
     /// Words naming no task are said to the one task on review the session
-    /// may close or epic it leads waiting at a gate (task 213), across every
-    /// project ([addressee]), and to none when
+    /// may close or epic it leads waiting where the owner's words pass it
+    /// (task 213), across every project ([addressee]), and to none when
     /// there are more; a «продолжай» by its form to the one task stopped at
     /// a stage's limit, when there is one. Decided once, before any feed is
     /// written, so one prompt is said to the same task in every feed.
@@ -67,10 +67,12 @@ extension LiveHelperDaemon {
             ? nil : await addressee(of: mine, in: held.map(\.desk), continuing: continuing)
         for (desk, number) in held {
             do {
+                let project = await desk.index().project
                 let (index, revision) = try await desk.applying(
                     .ownerSaid(
                         number: number, holder: holder, text: words,
-                        addressee: addressee.map { $0.desk === desk ? $0.number : 0 } ?? 0, process: process))
+                        addressee: addressee.map { $0.desk === desk ? $0.number : 0 } ?? 0,
+                        process: process, workflow: trackerWorkflow(project: project)))
                 await noteTrackerRevision(project: index.project, revision: revision)
                 guard let epic = index.item(number), epic.isEpic, mine(epic) else { continue }
                 for task in index.items where task.epic == number && task.closed == nil && named.contains(task.number) {
@@ -129,8 +131,10 @@ extension LiveHelperDaemon {
 
     /// The one task on review, of the [desks] that have the session's items,
     /// that [holder] may close: one it holds, or one of an epic it leads
-    /// that no other live session holds; an epic it leads waiting at a gate
-    /// counts as one more (task 213). Nil when there are none or more.
+    /// that no other live session holds; an epic it leads waiting where the
+    /// owner's words pass it (`TrackerDesk.waitsOnWords`: at a gate of its
+    /// cycle before its last stage) counts as one more (task 213). Nil when
+    /// there are none or more.
     /// Words [continuing], a «продолжай» by its form, go to the one such
     /// task on review or at work stopped at a stage's limit, whose
     /// «продолжай» the desk reads, when there are any (task 170, the codex
@@ -143,11 +147,14 @@ extension LiveHelperDaemon {
         var stopped: [(desk: TrackerDesk, number: Int)] = []
         var seen: Set<ObjectIdentifier> = []
         for desk in desks where seen.insert(ObjectIdentifier(desk)).inserted {
-            let items = await desk.index().items.filter { $0.closed == nil }
+            let index = await desk.index()
+            let items = index.items.filter { $0.closed == nil }
             let led = Set(items.filter { $0.isEpic && holder($0) }.map(\.number))
-            // An epic it leads waiting at a gate, whose gate the owner's
-            // words pass (task 213).
-            for epic in items where led.contains(epic.number) && epic.atGate != nil {
+            // An epic it leads waiting where the owner's words pass it (task
+            // 213): on its last stage, or at a key its cycle no longer has
+            // as a gate, they pass nothing, and a task keeps them.
+            let workflow = trackerWorkflow(project: index.project)
+            for epic in items where led.contains(epic.number) && TrackerDesk.waitsOnWords(epic, in: workflow) {
                 found.append((desk, epic.number))
             }
             for item in items where !item.isEpic && (item.status == .review || item.status == .working) {

@@ -9,12 +9,7 @@ import '../console/console_link.dart'
     show consoleLinkIsImage, consoleLinkIsPlain, homeAsTilde;
 import '../console/console_palette.dart';
 import '../console/drawer_colour.dart'
-    show
-        DrawerKind,
-        consolePaint,
-        historyPaint,
-        trackerTaskClosedPaint,
-        trackerTaskPaint;
+    show DrawerKind, consolePaint, historyPaint;
 import '../console/drawer_line.dart'
     show
         DrawerChoice,
@@ -23,8 +18,7 @@ import '../console/drawer_line.dart'
         DrawerMenuArea,
         DrawerMenuBuilder,
         drawerLineColours;
-import '../console/drawer_menu.dart'
-    show drawerMenu, drawerMenuOf, drawerPaint, trackerTaskTabPaint;
+import '../console/drawer_menu.dart' show drawerMenuOf, drawerPaint;
 import '../highlight/code_tones.dart' show codeLanguageOfPath;
 import '../highlight/tla_symbols.dart' show codeHasSymbols;
 import '../l10n/app_localizations.dart';
@@ -33,72 +27,54 @@ import '../panel/block_menu.dart';
 import '../panel/blocks/agent_marks.dart';
 import '../panel/compact_block.dart';
 import '../tracker/tracker_book.dart';
+import '../tracker/tracker_item_block.dart';
 import '../tracker/tracker_model.dart';
 import '../tracker/tracker_task_view.dart';
 import 'tabs_fit.dart';
 import 'window_layout.dart';
 
 /// The tabs over the centre: the console's first, or over a page the
-/// page's ([page]), without a close, then, beside a session's console, its
-/// History's ([conversation]), then the tasks the session holds, the
-/// tracker's tasks done and each file by its name, its whole path in the
-/// tooltip. The right button over a file's tab offers it to the code editor
-/// or the Finder. See `docs/records/2026-11-10-md-viewer-design.md`.
+/// page's ([page]), then, beside a session's console, its History's
+/// ([conversation]), then the tracker's items open and each file by its
+/// name, its whole path in the tooltip. The right button over a file's tab
+/// offers it to the code editor or the Finder. See
+/// `docs/records/2026-11-10-md-viewer-design.md`.
 ///
-/// Nothing scrolls: «табы вкладок всегда должны быть видны. при
-/// необходимости - обрезать текст. перемотка не нужна» (the owner's task
-/// 74, 2026-12-03). Where the tabs do not fit, the files stand as one tab,
-/// then the tasks done, then those held, and past that the longest names
-/// are cut ([TabsFit]); the pointer on such a tab lists its own. Room
-/// ([apart]), and no line, parts the tabs pinned — the console's,
-/// History's and the tasks held — from those with a close, and the files
-/// from the look's switch: «цветные табы не могут слиться с серыми табами
-/// файлов. убирай. между прикрепленными табами и закрываемыми сделай просто
-/// пространство» (the owner's task 115, 2026-12-05). A line stood between
-/// each part from «самая правая вкладка сливается с "Текст" - нужен какой-то
-/// разделитель» (2026-11-11) till then. A line runs under the tabs in the
-/// colour of the tab shown ([line]).
+/// Task 238 (`docs/records/2026-12-09-tracker-tabs-redo-design.md`): each
+/// task, epic and release open is a tab of its own, with a close, named by
+/// its number alone — `#13`, `Epic #13`, `Release #13` — its title and
+/// stage in its tooltip ([trackerTabShortLabel], [trackerTabTip]). The
+/// epics the session holds or leads stand first, then the other items it
+/// holds ([FileTabs.heldOpen]), then the other items open, then the files
+/// ([orderOf]). No group of tasks stands anywhere: «Групп задач «Задачи N»
+/// больше нет нигде... Задачи в группу не собираются никогда». Where they
+/// do not fit, the files stand as one tab, «Файлы N», at the bar's right,
+/// and the items' part between the Conversation's tab and the files
+/// scrolls, whole, a fade at an edge past which more stand ([TabsFit]).
+/// The tab shown is brought into sight. Task 74's «перемотка не нужна»
+/// gave way to that.
 ///
-/// A tracker's tab held wears a tracker task's sky ([trackerTaskPaint]),
-/// and so does the group of those held, as the console's tab its indigo
-/// ([consolePaint]): «табы вкладок задач сделать небесного цвета, а таб
-/// Консоли - индиго» (task 115). One with a close, done or not held, and
-/// the group of those done wear the muted sky ([trackerTaskClosedPaint]):
-/// «цвет у табов задач с крестиком сделай приглушённым небесным» (the same
-/// day).
+/// Room ([apart]), and no line, parts the tabs pinned — the console's,
+/// History's, a page's — from the items, the items from the files and the
+/// files from the look's switch: «между прикрепленными табами и
+/// закрываемыми сделай просто пространство» (the owner's task 115,
+/// 2026-12-05). A line runs under the tabs in the colour of the tab shown
+/// ([line]).
 ///
-/// Those are the defaults: the right button over the console's tab,
-/// History's or a task's offers the sections' palette for its kind, one
-/// choice for the window ([DrawerKind.consoleTab], [DrawerKind.historyTab],
-/// [DrawerKind.taskTab]), which the tab, the line under the tabs and what
-/// its page draws in its colour wear: «по правой кнопке на табе дай меню,
-/// где можно будет поменять цвет таба. цвет таба влияет на обе
-/// разделительные полосы (над шапкой и под шапкой), на цвет табов
-/// фильтров» (the owner's task 115, 2026-12-05). A task's tab with a close
-/// wears the muted hue of the one chosen.
-///
-/// An epic the session leads stands right of History's as «Эпик», a tab of
-/// its own, and its tasks as one group after it ([TabsGroup.epics],
-/// [TabsGroup.epicTasks]): task 134 of the tracker, «с другими задачами она
-/// не объединяется. на табе эпика написать Эпик (без номера). задачи эпика
-/// идут отдельной вкладкой-группой».
-///
-/// The other tasks the session holds ([FileTabs.held]) stand right of those,
-/// each with its stage, with no close and not carried: task 62 of the
-/// tracker, «показывать её вкладкой на ряду с консолью, сразу справа от
-/// неё. без крестика», and task 74, «задачи, которые выполняет сессия,
-/// показывать после Беседы... на вкладках задач показывать этап». A task
-/// done or dropped that the session holds no longer stands after them with
-/// a close, not carried either: «после выполнения задача показывается
-/// отдельной вкладкой с крестиком (как сейчас) или уходит во вкладку
-/// Выполненные, если не вмещается».
+/// An item's tab, an item's page's first and the words on them wear the
+/// colour of the panel's block the item stands in ([trackerItemPaint]),
+/// grey with none chosen: «Цвет вкладки и её текста — цвет блока панели,
+/// в котором стоит пункт» (task 238, requirement 12). The console's tab
+/// wears indigo ([consolePaint]) and History's orange ([historyPaint]),
+/// each a colour the owner may choose on its right button
+/// ([DrawerKind.consoleTab], [DrawerKind.historyTab]): «по правой кнопке
+/// на табе дай меню, где можно будет поменять цвет таба» (task 115).
 class FileTabsBar extends StatelessWidget {
   const FileTabsBar({
     super.key,
     required this.tabs,
     this.page,
-    this.item = false,
-    this.epicTasks = const [],
+    this.item,
     this.fleeting = const {},
     this.tracker,
     this.conversation = false,
@@ -108,6 +84,7 @@ class FileTabsBar extends StatelessWidget {
     required this.onShow,
     required this.onMove,
     required this.onClose,
+    this.onClosePage,
     required this.onEdit,
     required this.onReveal,
     this.relativeOf,
@@ -123,27 +100,18 @@ class FileTabsBar extends StatelessWidget {
   /// вкладке окна» (the owner, 2026-12-03).
   final String? page;
 
-  /// Whether the [page] is a tracker item's (task 125): its tab wears a held
-  /// task's sky, as the item's tab does beside a console. «цвет табов задач
-  /// и эпиков везде сделай небесным. никакого чёрного» (the owner).
-  final bool item;
-
-  /// On an epic's page, its own or its lead's console's, the tabs of all the
-  /// epic's tasks, by number: one group always, as many as there are, none
-  /// with a close. Beside the lead's console the group is pinned, right after
-  /// the epic's own tab, and holds the tasks of the epic the session holds
-  /// ([TabsGroup.epicTasks], task 134). «давай на странице эпика всегда будем показывать все его
-  /// задачи и всегда во вкладке группе. там видно и все задачи, и их кол-во.
-  /// закрывать их крестиком будет нельзя» (the owner, task 125).
-  final List<String> epicTasks;
+  /// The tab's path of the tracker's item whose [page] it is (task 125):
+  /// its first tab wears the item's block's colour, names it in its
+  /// tooltip and has a close ([onClosePage]), task 238, requirement 6.
+  final String? item;
 
   /// The tabs Esc closes, back to the tab they were opened from: their
   /// names slanted, as the owner asked on 2026-11-22, «можно на это время
   /// писать имя файла курсивом».
   final Set<String> fleeting;
 
-  /// The window's task trackers, which name a task's tab `#13 Title`
-  /// ([trackerTabLabel]), give a task held its stage and tell a task done.
+  /// The window's task trackers, which name an item's tab, tell its kind,
+  /// title, stage and block.
   final TrackerBook? tracker;
 
   /// Whether History's tab stands beside the console's: not where the
@@ -152,11 +120,7 @@ class FileTabsBar extends StatelessWidget {
   /// не закрывается» (the owner's task 74, 2026-12-03). It wears History's
   /// colours ([historyPaint]), solid shown and in its words otherwise, as the
   /// console's tab its own ([consolePaint]): «верни цвет табу Беседы»
-  /// (2026-12-04), after a morning on the ground of History's header,
-  /// «цвет таба сделай равным цвету фона шапки» (2026-12-04). Over
-  /// the whole console it stood in the console's tab's place before task
-  /// 74: «при полном окне предлагаю заменять кнопку "Консоль" во вкладках
-  /// цветным табом "Беседа"» (2026-11-28).
+  /// (2026-12-04).
   final bool conversation;
 
   /// Whether History's tab is the one shown, over the console; with a file
@@ -175,11 +139,15 @@ class FileTabsBar extends StatelessWidget {
   /// too, which ends its fleeting.
   final ValueChanged<String?> onShow;
 
-  /// A file's tab carried by the mouse to [to] among the files, as they
-  /// stand once it is taken out, those held first; never called for a tab
-  /// let go where it stood, nor for a task held or done.
+  /// A tab carried by the mouse to [to] among the files, as they stand once
+  /// it is taken out, those held first; never called for a tab let go
+  /// where it stood, nor for an item held ([FileTabs.held]).
   final void Function(String path, int to) onMove;
   final ValueChanged<String> onClose;
+
+  /// The close of an item's page's first tab ([item]): the page goes, with
+  /// its tabs (task 238, requirement 9).
+  final VoidCallback? onClosePage;
   final ValueChanged<String> onEdit;
   final ValueChanged<String> onReveal;
 
@@ -199,45 +167,72 @@ class FileTabsBar extends StatelessWidget {
   /// The line under them ([line]) takes its own under that.
   static const height = 22.0;
 
-  /// The room between the tabs pinned and those with a close, and before
-  /// the look's switch, in points: «расстояние между вкладками сократи
-  /// до 4pt» (the owner's task 115, 2026-12-05), a tab's own room at its
-  /// end, 12 points, till then.
+  /// The room between the tabs pinned and the items, the items and the
+  /// files, and before the look's switch, in points: «расстояние между
+  /// вкладками сократи до 4pt» (the owner's task 115, 2026-12-05).
   static const apart = 4.0;
+
+  /// The width of the fade at an edge of the items' part past which more
+  /// items stand, in points (task 238, «Вид», 3); a tab shown is brought
+  /// that far clear of it.
+  static const fade = 24.0;
 
   /// The line under the tabs, the whole width: in the colour of the tab
   /// shown, [colours]' line, and with none, under a file or a page, in the
   /// console's ground, the ground its tab and it stand on, as no line
   /// between them. «разделительную полосу цвета вкладки верни» (the owner's
-  /// task 115, 2026-12-05), after a morning with none, «у вкладок Консоли,
-  /// Беседы и остальных убрать верхнюю разделительную полосу»; it stood
-  /// from «табу Консоли назначь Небесный цвет и также добавь
-  /// разделительную полосу того же цвета» (task 74, 2026-12-04). As thick
-  /// whatever tab is shown, so the console under it keeps its rows.
+  /// task 115, 2026-12-05). As thick whatever tab is shown, so the console
+  /// under it keeps its rows.
   static Color line(Brightness brightness, DrawerLineColours? colours) =>
       colours?.line ?? consoleTheme(brightness).background;
 
-  /// Whether the item tab [path] of [tabs] wears the sky of a task held,
-  /// its line and its page with it: one the session holds, but not a task
-  /// of the epic it leads, which stands in the epic's group in that group's
-  /// muted sky ([epicTasks], the review of task 134).
-  static bool pinned(
-    TrackerBook? tracker,
+  /// The tabs of [tabs] by their part of the bar ([TabsGroup]): the epics
+  /// held or led open, the other items held open ([FileTabs.heldOpen]),
+  /// the other tracker's tabs open, as a task done or one opened from a
+  /// link, in their order, and the files.
+  static Map<TabsGroup, List<String>> partsOf(
     FileTabs tabs,
-    List<String> epicTasks,
-    String path,
-  ) =>
-      tabs.held.contains(path) &&
-      !(epicTasks.contains(path) &&
-          tabs.held.any(
-            (held) => trackerTabItem(tracker, held)?.isEpic ?? false,
-          ));
+    TrackerBook? tracker,
+  ) {
+    final held = tabs.heldOpen;
+    bool isEpic(String path) {
+      if (trackerTabItem(tracker, path) case final item?) return item.isEpic;
+      final tab = trackerTabOf(path);
+      if (tab == null || tracker == null) return false;
+      return tracker.archived(tab.project, tab.number)?.isEpic ?? false;
+    }
+
+    return {
+      TabsGroup.epics: [
+        for (final path in held)
+          if (isEpic(path)) path,
+      ],
+      TabsGroup.tasks: [
+        for (final path in held)
+          if (!isEpic(path)) path,
+      ],
+      TabsGroup.items: [
+        for (final path in tabs.files)
+          if (isTrackerTab(path) && !held.contains(path)) path,
+      ],
+      TabsGroup.files: [
+        for (final path in tabs.files)
+          if (!isTrackerTab(path)) path,
+      ],
+    };
+  }
+
+  /// The tabs of [tabs] in their order on the bar ([partsOf]): what a tab
+  /// closed leaves shown on its left, as the bar stands (task 238, risk 3).
+  static List<String> orderOf(FileTabs tabs, TrackerBook? tracker) => [
+    for (final paths in partsOf(tabs, tracker).values) ...paths,
+  ];
 
   @override
   Widget build(BuildContext context) {
     final tracker = this.tracker;
-    // A task's tab follows its title and stage as the tracker lists them,
-    // or its archive, and goes among the done once closed.
+    // An item's tab follows its kind, title, stage and block as the tracker
+    // lists them, or its archive.
     if (tracker == null) return _bar(context);
     return ListenableBuilder(
       listenable: tracker,
@@ -262,13 +257,31 @@ class FileTabsBar extends StatelessWidget {
       brightness,
       drawerPaint(context, DrawerKind.historyTab, byDefault: historyPaint),
     );
+    final item = this.item;
     // A page's tab, over no console, wears none and has no colour to
-    // choose; an item's page's wears the item's sky.
+    // choose; an item's page's wears the item's block's.
     final pageColours = page == null
         ? console
-        : item
-        ? _taskColours(context, held: true)
+        : item != null
+        ? _itemColours(context, item)
         : null;
+    final first = _Tab(
+      key: ValueKey(page == null ? 'file-tab-console' : 'file-tab-page'),
+      label: page ?? words.fileTabConsole,
+      shown: consoleShown,
+      colours: pageColours,
+      menu: page == null
+          ? drawerMenuOf(
+              context,
+              DrawerKind.consoleTab,
+              byDefault: consolePaint,
+            )
+          : null,
+      onPressed: () => onShow(null),
+      close: item == null || onClosePage == null
+          ? null
+          : _close(words, onClosePage!),
+    );
     // The whole width, the tabs from its left edge: the owner's word of
     // 2026-11-10 «табы прижми влево».
     final bar = Container(
@@ -278,20 +291,10 @@ class FileTabsBar extends StatelessWidget {
       color: scheme.surfaceContainer,
       child: Row(
         children: [
-          _Tab(
-            key: ValueKey(page == null ? 'file-tab-console' : 'file-tab-page'),
-            label: page ?? words.fileTabConsole,
-            shown: consoleShown,
-            colours: pageColours,
-            menu: page == null
-                ? drawerMenuOf(
-                    context,
-                    DrawerKind.consoleTab,
-                    byDefault: consolePaint,
-                  )
-                : null,
-            onPressed: () => onShow(null),
-          ),
+          if (item == null)
+            first
+          else
+            Tooltip(message: trackerTabTip(words, tracker, item), child: first),
           if (conversation)
             _Tab(
               key: const ValueKey('file-tab-history'),
@@ -346,10 +349,7 @@ class FileTabsBar extends StatelessWidget {
     final DrawerLineColours? shownColours = switch (shown) {
       null when conversationShown => history,
       null => pageColours,
-      final path when isTrackerTab(path) => _taskColours(
-        context,
-        held: pinned(tracker, tabs, epicTasks, path),
-      ),
+      final path when isTrackerTab(path) => _itemColours(context, path),
       _ => null,
     };
     return Column(
@@ -366,325 +366,164 @@ class FileTabsBar extends StatelessWidget {
     );
   }
 
-  /// A tracker task's tab's colours ([trackerTaskTabPaint]): the sky held,
-  /// the muted sky with a close ([trackerTaskPaint],
-  /// [trackerTaskClosedPaint]), or the hue the owner chose and its muted
-  /// one.
-  static DrawerLineColours _taskColours(
-    BuildContext context, {
-    required bool held,
-  }) => drawerLineColours(
-    Theme.of(context).brightness,
-    trackerTaskTabPaint(context, held: held),
-  );
+  /// The colours of the tracker's item [path]'s tab: its block's
+  /// ([trackerItemPaint]).
+  DrawerLineColours _itemColours(BuildContext context, String path) =>
+      drawerLineColours(
+        Theme.of(context).brightness,
+        trackerItemPaint(context, tracker, path),
+      );
 
-  /// The tasks held, the tasks done and the files in [room], each part one
-  /// tab where they do not fit ([TabsFit]).
+  /// The items and the files in [room]: the items scrolling where they do
+  /// not fit, the files one tab where they do not ([TabsFit]).
   Widget _parts(BuildContext context, double room) {
     final words = AppLocalizations.of(context)!;
-    final scheme = Theme.of(context).colorScheme;
     final tracker = this.tracker;
     final shown = tabs.shown;
-    final epicTasks = this.epicTasks;
-    bool isEpic(String path) => trackerTabItem(tracker, path)?.isEpic ?? false;
-    // Beside the console of a session leading an epic, the epic stands as a
-    // tab of its own and its tasks as one group right after it, those the
-    // session holds among them and not again with the tasks held: «с
-    // другими задачами она не объединяется. на табе эпика написать Эпик
-    // (без номера). задачи эпика идут отдельной вкладкой-группой» (the
-    // owner, task 134). On the epic's own page its tasks stay where task 125
-    // put them.
-    final epics = page == null
-        ? [
-            for (final path in tabs.held)
-              if (isEpic(path)) path,
-          ]
-        : const <String>[];
-    final ledTasks = epics.isNotEmpty ? epicTasks : const <String>[];
-    final pageTasks = epics.isNotEmpty ? const <String>[] : epicTasks;
-    final held = [
-      for (final path in tabs.held)
-        if (!epics.contains(path) && !ledTasks.contains(path)) path,
+    final parts = partsOf(tabs, tracker);
+    final items = [
+      ...parts[TabsGroup.epics]!,
+      ...parts[TabsGroup.tasks]!,
+      ...parts[TabsGroup.items]!,
     ];
-    final done = [
-      for (final path in tabs.files)
-        if (!tabs.held.contains(path) &&
-            !epicTasks.contains(path) &&
-            trackerTabDone(tracker, path))
-          path,
-    ];
-    // The tabs carried by the mouse.
-    final loose = [
-      for (final path in tabs.files)
-        if (!tabs.held.contains(path) &&
-            !epicTasks.contains(path) &&
-            !done.contains(path))
-          path,
-    ];
-    // The part a tab carried by the mouse stands in: an item's among the
-    // pages, but on an epic's page, its own or its lead's console's, another
-    // item's, as a new task's draft, stands among the files (the review of
-    // task 125): beside the lead's console a group of pages would stand a
-    // second «Tasks» after the epic's (the review of task 134).
-    TabsGroup partOf(String path) => isTrackerTab(path) && epicTasks.isEmpty
-        ? TabsGroup.pages
-        : TabsGroup.files;
-    final parts = {
-      TabsGroup.epics: epics,
-      TabsGroup.epicTasks: ledTasks,
-      TabsGroup.tasks: held,
-      TabsGroup.done: done,
-      TabsGroup.pages: pageTasks.isNotEmpty
-          ? pageTasks
-          : [
-              for (final path in loose)
-                if (partOf(path) == TabsGroup.pages) path,
-            ],
-      TabsGroup.files: [
-        for (final path in loose)
-          if (partOf(path) == TabsGroup.files) path,
-      ],
-    };
+    final files = parts[TabsGroup.files]!;
+    final held = tabs.held;
     final measure = _measurer(context);
-    String nameOf(String path) => isTrackerTab(path)
-        ? trackerTabLabel(words, tracker, path)
+    String labelOf(String path) => isTrackerTab(path)
+        ? trackerTabShortLabel(words, tracker, path)
         : path.split('/').last;
-    // A task's `#13 Title` stands no wider than [_Tab.longestTask].
-    double cutOf(String path) {
-      final width = measure(nameOf(path), slanted: fleeting.contains(path));
-      return isTrackerTab(path) ? math.min(width, _Tab.longestTask) : width;
-    }
-
-    String? stageOf(String path) => trackerTabStage(tracker, path);
-    // A task held stands as «Задача» and nothing else, with no tooltip:
-    // «прикрепленную вкладку с задачей переименуй в "Задача" и больше
-    // ничего. прочие вкладки с задачами остаются как есть», and of two
-    // held, «если две задачи, то "Задача #99" без названия», «тултип
-    // не надо» (the owner's task 115, 2026-12-05). It wore `#13 Title ·
-    // stage` till then; its group's list still does.
-    // A release held keeps its name: the words were of a task (codex review
-    // of task 115, finding 11). An epic held stands apart as «Эпик»
-    // ([TabsGroup.epics], task 134).
-    bool isTask(String path) => switch (trackerTabItem(tracker, path)) {
-      final item? => !item.isEpic && !item.isRelease,
-      null => true,
-    };
-    final tasksHeld = held.where(isTask).length;
-    String labelOf(String path, TabsGroup part) {
-      // «на табе эпика написать Эпик (без номера)» (the owner, task 134);
-      // of two, as of two tasks held, with its number.
-      if (part == TabsGroup.epics) {
-        return switch (trackerTabOf(path)) {
-          final tab? when epics.length >= 2 => words.fileTabEpicNumbered(
-            tab.number,
-          ),
-          _ => words.fileTabEpic,
-        };
-      }
-      if (part != TabsGroup.tasks || !isTask(path)) return nameOf(path);
-      return switch (trackerTabOf(path)) {
-        final tab? when tasksHeld >= 2 => words.fileTabTaskNumbered(tab.number),
-        _ => words.fileTabTask,
-      };
-    }
-
-    TabWidth widthOf(String path, TabsGroup part) => switch (part) {
-      TabsGroup.epics => (
-        cut: measure(labelOf(path, part)),
-        kept: _Tab.padding * 2,
-      ),
-      TabsGroup.tasks => (
-        cut: isTask(path) ? measure(labelOf(path, part)) : cutOf(path),
-        kept: _Tab.padding * 2,
-      ),
-      _ => (cut: cutOf(path), kept: _Tab.closedPadding),
-    };
-    String leadOf(TabsGroup part) {
-      final count = parts[part]!.length;
-      final name = switch (part) {
-        TabsGroup.epics => '',
-        TabsGroup.epicTasks || TabsGroup.tasks => words.fileTabsTasks(count),
-        TabsGroup.done => words.fileTabsDone(count),
-        // «на вкладке-группе задач написано "Файлы". я бы хотел там
-        // увидеть "Задачи"» (the owner, task 125).
-        TabsGroup.pages => words.fileTabsTasks(count),
-        TabsGroup.files => words.fileTabsFiles(count),
-      };
+    TabWidth widthOf(String path) => (
+      cut: measure(labelOf(path), slanted: fleeting.contains(path)),
+      kept: _Tab.closedPadding,
+    );
+    final filesShown = shown != null && files.contains(shown);
+    String filesLead() {
+      final name = words.fileTabsFiles(files.length);
       // «во вкладках группах давай двоеточие использовать вместо средней
       // точки» (the owner, task 125).
-      return parts[part]!.contains(shown) ? '$name: ' : name;
+      return filesShown ? '$name: ' : name;
     }
 
-    TabWidth groupWidthOf(TabsGroup part) => (
-      cut: parts[part]!.contains(shown) ? cutOf(shown!) : 0,
-      kept: _Tab.padding * 2 + measure(leadOf(part)),
+    final filesGroup = (
+      cut: filesShown ? measure(labelOf(shown)) : 0.0,
+      kept: _Tab.padding * 2 + measure(filesLead()),
     );
-    // Room between the tabs pinned and those with a close, where there are
-    // any.
-    final closable =
-        done.isNotEmpty || loose.isNotEmpty || pageTasks.isNotEmpty;
+    // Room after the tabs pinned, and between the items and the files.
+    final gaps =
+        (items.isNotEmpty || files.isNotEmpty ? FileTabsBar.apart : 0) +
+        (items.isNotEmpty && files.isNotEmpty ? FileTabsBar.apart : 0);
     final fit = TabsFit.of(
-      room: room - (closable ? FileTabsBar.apart : 0),
+      room: room - gaps,
       tabs: {
         for (final MapEntry(key: part, value: paths) in parts.entries)
-          part: [for (final path in paths) widthOf(path, part)],
+          part: [for (final path in paths) widthOf(path)],
       },
-      // The epics held never join a group; the tasks of an epic stand as
-      // one always, one task or many.
-      groups: {
-        for (final MapEntry(key: part, value: paths) in parts.entries)
-          if (part != TabsGroup.epics &&
-              (paths.length >= 2 ||
-                  part == TabsGroup.pages && pageTasks.isNotEmpty ||
-                  part == TabsGroup.epicTasks && paths.isNotEmpty))
-            part: groupWidthOf(part),
-      },
-      always: {
-        if (pageTasks.isNotEmpty) TabsGroup.pages,
-        if (ledTasks.isNotEmpty) TabsGroup.epicTasks,
-      },
+      filesGroup: filesGroup,
     );
-    // The widest the name of [path] stands in a tab [width] wide.
-    double? longestOf(String path, TabWidth width) {
-      final cut = fit.widest(width);
-      if (!isTrackerTab(path)) return cut;
-      return math.min(cut ?? _Tab.longestTask, _Tab.longestTask);
-    }
+    final grouped = fit.grouped.contains(TabsGroup.files);
+    final filesWidth = grouped
+        ? fit.widthOf(filesGroup)
+        : files.fold(0.0, (sum, path) => sum + fit.widthOf(widthOf(path)));
 
-    // A tracker task's sky on the tabs held and their group's, its muted
-    // sky on those with a close and the group of those done (task 115).
-    final heldPaint = _taskColours(context, held: true);
-    final closedPaint = _taskColours(context, held: false);
-    // An epic held wears the sky of the tasks held and stands as bare.
-    final pinned = {TabsGroup.epics, TabsGroup.tasks};
-    Widget tab(String path, TabsGroup part) => _FileTab(
-      path: path,
-      colours: !isTrackerTab(path)
-          ? null
-          : pinned.contains(part)
-          ? heldPaint
-          : closedPaint,
-      label: labelOf(path, part),
-      longest: longestOf(path, widthOf(path, part)),
-      shown: shown == path,
-      held: pinned.contains(part),
-      bare: part == TabsGroup.epics || part == TabsGroup.tasks && isTask(path),
-      fleeting: fleeting.contains(path),
-      onShow: () => onShow(path),
-      onClose: () => onClose(path),
-      onEdit: () => onEdit(path),
-      onReveal: () => onReveal(path),
-      relativeOf: relativeOf,
-      home: home,
-    );
-    Widget group(TabsGroup part) {
-      final paths = parts[part]!;
-      final inside = shown != null && paths.contains(shown);
-      return _GroupTab(
-        key: ValueKey('file-tabs-${part.name}'),
-        colours: switch (part) {
-          TabsGroup.epics || TabsGroup.tasks => heldPaint,
-          TabsGroup.epicTasks ||
-          TabsGroup.done ||
-          TabsGroup.pages => closedPaint,
-          TabsGroup.files => null,
-        },
-        lead: leadOf(part),
-        label: inside ? nameOf(shown) : '',
-        longest: inside ? longestOf(shown, groupWidthOf(part)) : null,
-        shown: inside,
-        rows: [
-          for (final path in paths)
-            _GroupRow(
-              path: path,
-              name: nameOf(path),
-              // Of an epic's tasks, those the session holds show theirs.
-              stage:
-                  part == TabsGroup.tasks ||
-                      part == TabsGroup.epicTasks && tabs.held.contains(path)
-                  ? stageOf(path)
-                  : null,
-              shown: shown == path,
-              fleeting: fleeting.contains(path),
-              onShow: () => onShow(path),
-              // A task held has no close here either, nor an epic's.
-              onClose:
-                  part == TabsGroup.tasks ||
-                      part == TabsGroup.epicTasks ||
-                      part == TabsGroup.pages && pageTasks.isNotEmpty
-                  ? null
-                  : () => onClose(path),
-            ),
-        ],
+    Widget tab(String path, {double? longest}) {
+      final item = isTrackerTab(path);
+      return _FileTab(
+        path: path,
+        colours: item ? _itemColours(context, path) : null,
+        label: labelOf(path),
+        tip: item ? trackerTabTip(words, tracker, path) : null,
+        longest: longest,
+        shown: shown == path,
+        fleeting: fleeting.contains(path),
+        onShow: () => onShow(path),
+        onClose: () => onClose(path),
+        onEdit: () => onEdit(path),
+        onReveal: () => onReveal(path),
+        relativeOf: relativeOf,
+        home: home,
       );
     }
 
-    // The pages and the files not grouped, in their order on the bar.
-    final strip = [
-      for (final path in loose)
-        if (!fit.grouped.contains(partOf(path))) path,
+    // The items carried by the mouse: the ones the session holds stay.
+    final loose = [
+      for (final path in items)
+        if (!held.contains(path)) path,
     ];
-    List<Widget> part(TabsGroup part) => fit.grouped.contains(part)
-        ? [group(part)]
-        : [for (final path in parts[part]!) tab(path, part)];
+    final filesPart = <Widget>[
+      if (grouped)
+        _GroupTab(
+          key: const ValueKey('file-tabs-files'),
+          lead: filesLead(),
+          label: filesShown ? labelOf(shown) : '',
+          longest: filesShown ? fit.widest(filesGroup) : null,
+          shown: filesShown,
+          rows: [
+            for (final path in files)
+              _GroupRow(
+                path: path,
+                name: labelOf(path),
+                shown: shown == path,
+                fleeting: fleeting.contains(path),
+                onShow: () => onShow(path),
+                onClose: () => onClose(path),
+              ),
+          ],
+        )
+      else if (files.isNotEmpty)
+        // The files' tabs are carried along the bar by the mouse, the
+        // others making room: the owner's word of 2026-11-12, «сделать
+        // перенос вкладов файлов».
+        _Carried(
+          key: const ValueKey('file-tabs-files-strip'),
+          paths: files,
+          onMove: (from, to) => _move(files, from, to),
+          builder: (path) => tab(path, longest: fit.widest(widthOf(path))),
+        ),
+    ];
     // What does not fit even cut to the least is clipped at the right, no
     // stripes over it.
     return ClipRect(
       child: OverflowBox(
         alignment: Alignment.centerLeft,
         minWidth: 0,
-        maxWidth: double.infinity,
+        maxWidth: math.max(room, gaps + filesWidth),
         child: Row(
-          mainAxisSize: MainAxisSize.min,
           children: [
-            ...part(TabsGroup.epics),
-            ...part(TabsGroup.epicTasks),
-            ...part(TabsGroup.tasks),
-            if (closable)
+            if (items.isNotEmpty || files.isNotEmpty)
               const SizedBox(
                 key: ValueKey('file-tabs-apart'),
                 width: FileTabsBar.apart,
               ),
-            ...part(TabsGroup.done),
-            if (fit.grouped.contains(TabsGroup.pages)) group(TabsGroup.pages),
-            if (strip.isNotEmpty)
-              // The files' tabs are carried along the bar by the mouse,
-              // the others making room: the owner's word of 2026-11-12,
-              // «сделать перенос вкладов файлов». The console's and
-              // History's stay where they are, and so do the tasks held
-              // and done. The pages of tasks ungrouped stand among the
-              // files.
-              ReorderableList(
-                key: const ValueKey('file-tabs-files-strip'),
-                scrollDirection: Axis.horizontal,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                itemCount: strip.length,
-                onReorderItem: (from, to) => _move(strip, from, to),
-                proxyDecorator: (child, index, animation) => Material(
-                  color: scheme.surfaceContainer,
-                  elevation: 2,
-                  child: child,
+            if (items.isNotEmpty)
+              Flexible(
+                child: _ItemsStrip(
+                  key: const ValueKey('file-tabs-items'),
+                  paths: items,
+                  carried: loose,
+                  widths: [
+                    for (final path in items)
+                      widthOf(path).cut + widthOf(path).kept,
+                  ],
+                  shown: shown,
+                  onMove: (from, to) => _move(loose, from, to),
+                  builder: tab,
                 ),
-                itemBuilder: (context, index) {
-                  final path = strip[index];
-                  return ReorderableDragStartListener(
-                    key: ValueKey(path),
-                    index: index,
-                    child: tab(path, partOf(path)),
-                  );
-                },
               ),
-            if (fit.grouped.contains(TabsGroup.files)) group(TabsGroup.files),
+            if (items.isNotEmpty && files.isNotEmpty)
+              const SizedBox(
+                key: ValueKey('file-tabs-items-apart'),
+                width: FileTabsBar.apart,
+              ),
+            ...filesPart,
           ],
         ),
       ),
     );
   }
 
-  /// The file at [from] of those carried, [loose], let go at [to] of them,
-  /// told as its place among all the files once it is taken out: the tasks
-  /// held and done keep theirs.
+  /// The tab at [from] of those carried, [loose], let go at [to] of them,
+  /// told as its place among all the files once it is taken out: the items
+  /// held keep theirs.
   void _move(List<String> loose, int from, int to) {
     if (to == from) return;
     final path = loose[from];
@@ -703,6 +542,281 @@ class FileTabsBar extends StatelessWidget {
           : others.isEmpty
           ? rest.length
           : rest.indexOf(others.last) + 1,
+    );
+  }
+}
+
+/// Tabs the mouse carries along the bar, in a row that does not scroll:
+/// the files'.
+class _Carried extends StatelessWidget {
+  const _Carried({
+    super.key,
+    required this.paths,
+    required this.onMove,
+    required this.builder,
+  });
+
+  final List<String> paths;
+  final void Function(int from, int to) onMove;
+  final Widget Function(String path) builder;
+
+  @override
+  Widget build(BuildContext context) => ReorderableList(
+    scrollDirection: Axis.horizontal,
+    shrinkWrap: true,
+    physics: const NeverScrollableScrollPhysics(),
+    itemCount: paths.length,
+    onReorderItem: onMove,
+    proxyDecorator: (child, index, animation) => Material(
+      color: Theme.of(context).colorScheme.surfaceContainer,
+      elevation: 2,
+      child: child,
+    ),
+    itemBuilder: (context, index) {
+      final path = paths[index];
+      return ReorderableDragStartListener(
+        key: ValueKey(path),
+        index: index,
+        child: builder(path),
+      );
+    },
+  );
+}
+
+/// The tracker's items on the bar, each a tab of its own, whole: a part
+/// that scrolls where they do not fit, by a trackpad sideways and by a
+/// mouse's wheel too, a fade at an edge past which more stand, no bar and
+/// no arrows; the tab shown brought into sight with room for the fade.
+/// Those not held are carried by the mouse among themselves. Task 238,
+/// «Вид», 3.
+class _ItemsStrip extends StatefulWidget {
+  const _ItemsStrip({
+    super.key,
+    required this.paths,
+    required this.carried,
+    required this.widths,
+    required this.shown,
+    required this.onMove,
+    required this.builder,
+  });
+
+  final List<String> paths;
+
+  /// Those of [paths] carried by the mouse; the others stay.
+  final List<String> carried;
+
+  /// The width of each of [paths]' tabs, in points, as measured for the
+  /// bar.
+  final List<double> widths;
+  final String? shown;
+
+  /// One of [carried] let go at [to] of them.
+  final void Function(int from, int to) onMove;
+  final Widget Function(String path) builder;
+
+  @override
+  State<_ItemsStrip> createState() => _ItemsStripState();
+}
+
+class _ItemsStripState extends State<_ItemsStrip> {
+  final _scroll = ScrollController();
+
+  /// Each tab built, to read where it is laid: measured widths are rounded
+  /// up, and summed they put a tab points off where it stands.
+  final _laid = <String, GlobalKey>{};
+
+  /// Whether items stand past the left edge and past the right.
+  var _before = false;
+  var _after = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_edges);
+    _reveal();
+  }
+
+  @override
+  void didUpdateWidget(_ItemsStrip old) {
+    super.didUpdateWidget(old);
+    _laid.removeWhere((path, _) => !widget.paths.contains(path));
+    if (old.shown != widget.shown || old.paths.length != widget.paths.length) {
+      _reveal();
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// Which edges have items past them, as the strip stands now.
+  void _edges() {
+    if (!_scroll.hasClients) return;
+    final position = _scroll.position;
+    if (!position.hasContentDimensions) return;
+    final before = position.extentBefore > 0.5;
+    final after = position.extentAfter > 0.5;
+    if (before == _before && after == _after) return;
+    setState(() {
+      _before = before;
+      _after = after;
+    });
+  }
+
+  /// The tab shown brought into sight after this frame, [FileTabsBar.fade]
+  /// clear of either edge where more stand past it.
+  ///
+  /// A tab not built yet, far out of sight, is brought by its measured
+  /// width first, then once more where it is laid.
+  void _reveal({bool again = true, bool? atRight}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final at = widget.paths.indexOf(widget.shown ?? '');
+      final position = _scroll.position;
+      if (at >= 0 && position.hasContentDimensions) {
+        var left = widget.widths.take(at).fold(0.0, (a, b) => a + b);
+        var width = widget.widths[at];
+        var guessed = true;
+        final tab = _laid[widget.paths[at]]?.currentContext?.findRenderObject();
+        final strip = context.findRenderObject();
+        if (tab is RenderBox && strip is RenderBox && tab.hasSize) {
+          left =
+              tab.localToGlobal(Offset.zero, ancestor: strip).dx +
+              position.pixels;
+          width = tab.size.width;
+          guessed = false;
+        }
+        final right = left + width;
+        final view = position.viewportDimension;
+        final from = left <= 0 ? 0.0 : left - FileTabsBar.fade;
+        final to = right >= position.maxScrollExtent + view - 0.5
+            ? right
+            : right + FileTabsBar.fade;
+        var offset = position.pixels;
+        var edge = atRight;
+        if (edge == null) {
+          if (from < offset) {
+            edge = false;
+          } else if (to > offset + view) {
+            edge = true;
+          }
+        }
+        if (edge != null) offset = edge ? to - view : from;
+        offset = offset.clamp(
+          position.minScrollExtent,
+          position.maxScrollExtent,
+        );
+        if (offset != position.pixels) {
+          _scroll.jumpTo(offset);
+          if (guessed && again) _reveal(again: false, atRight: edge);
+        }
+      }
+      _edges();
+    });
+  }
+
+  /// A mouse's wheel turned up or down turns the strip sideways, as a
+  /// trackpad does by itself.
+  void _wheel(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent || !_scroll.hasClients) return;
+    final delta = event.scrollDelta;
+    if (delta.dy == 0 || delta.dx != 0) return;
+    GestureBinding.instance.pointerSignalResolver.register(event, (event) {
+      final position = _scroll.position;
+      final to =
+          (position.pixels + (event as PointerScrollEvent).scrollDelta.dy)
+              .clamp(position.minScrollExtent, position.maxScrollExtent);
+      if (to != position.pixels) _scroll.jumpTo(to);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final paths = widget.paths;
+    final carried = widget.carried;
+    final list = NotificationListener<ScrollMetricsNotification>(
+      onNotification: (_) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _edges();
+        });
+        return false;
+      },
+      child: ReorderableList(
+        controller: _scroll,
+        scrollDirection: Axis.horizontal,
+        shrinkWrap: true,
+        itemCount: paths.length,
+        onReorderItem: (from, to) {
+          final path = paths[from];
+          if (!carried.contains(path)) return;
+          // Among the others carried, by where it was let go.
+          final others = [
+            for (final other in paths)
+              if (other != path) other,
+          ];
+          widget.onMove(
+            carried.indexOf(path),
+            others.take(to).where(carried.contains).length,
+          );
+        },
+        proxyDecorator: (child, index, animation) => Material(
+          color: Theme.of(context).colorScheme.surfaceContainer,
+          elevation: 2,
+          child: child,
+        ),
+        itemBuilder: (context, index) {
+          final path = paths[index];
+          final tab = KeyedSubtree(
+            key: _laid.putIfAbsent(path, GlobalKey.new),
+            child: widget.builder(path),
+          );
+          return carried.contains(path)
+              ? ReorderableDragStartListener(
+                  key: ValueKey(path),
+                  index: index,
+                  child: tab,
+                )
+              : KeyedSubtree(key: ValueKey(path), child: tab);
+        },
+      ),
+    );
+    final edge = FileTabsBar.fade;
+    return Listener(
+      onPointerSignal: _wheel,
+      child: Stack(
+        children: [
+          ShaderMask(
+            blendMode: BlendMode.dstIn,
+            shaderCallback: (rect) {
+              final at = rect.width <= 0
+                  ? 0.0
+                  : math.min(0.5, edge / rect.width);
+              return LinearGradient(
+                colors: [
+                  _before ? const Color(0x00000000) : const Color(0xFF000000),
+                  const Color(0xFF000000),
+                  const Color(0xFF000000),
+                  _after ? const Color(0x00000000) : const Color(0xFF000000),
+                ],
+                stops: [0, at, 1 - at, 1],
+              ).createShader(rect);
+            },
+            child: list,
+          ),
+          // Which edges fade, for the eye of a test: the fade itself is a
+          // shader's.
+          SizedBox.shrink(
+            key: ValueKey(switch ((_before, _after)) {
+              (true, true) => 'file-tabs-fade-both',
+              (true, false) => 'file-tabs-fade-left',
+              (false, true) => 'file-tabs-fade-right',
+              (false, false) => 'file-tabs-fade-none',
+            }),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -731,17 +845,17 @@ double Function(String text, {bool slanted}) _measurer(BuildContext context) {
   };
 }
 
-/// A file's tab: its name and a close, and a menu on the right button. A
-/// task the session holds has no close, and its stage after its name.
+/// A file's tab, or a tracker item's: its name and a close, and a menu on
+/// the right button. Every item's tab has its close, as a file's: task
+/// 238, requirement 6.
 class _FileTab extends StatefulWidget {
   const _FileTab({
     required this.path,
     this.colours,
     required this.label,
+    this.tip,
     this.longest,
     required this.shown,
-    this.held = false,
-    this.bare = false,
     this.fleeting = false,
     required this.onShow,
     required this.onClose,
@@ -756,19 +870,16 @@ class _FileTab extends StatefulWidget {
   /// The colours it wears: a tracker's tab's; none for a file.
   final DrawerLineColours? colours;
 
-  /// Its name: a file's, a tracker tab's ([trackerTabLabel]) or, for a
-  /// task held, «Задача».
+  /// Its name: a file's, or a tracker item's number ([trackerTabShortLabel]).
   final String label;
+
+  /// What the pointer on a tracker item's tab says ([trackerTabTip]); a
+  /// file's says its path.
+  final String? tip;
 
   /// The widest [label] stands, in points, cut with «…»; null for whole.
   final double? longest;
   final bool shown;
-  final bool held;
-
-  /// A task held, named «Task» alone, with no tooltip (task 115), or an
-  /// epic held, named «Epic» (task 134); a release held keeps its name and
-  /// its tooltip.
-  final bool bare;
   final bool fleeting;
   final VoidCallback onShow;
   final VoidCallback onClose;
@@ -794,15 +905,6 @@ class _FileTabState extends State<_FileTab> {
     // them only a task's has a file on the disk, its folder's.
     final task = isTrackerTab(path);
     final onDisk = !task || trackerTabOf(path) != null;
-    // A task's tab offers the tasks' colour too (task 115).
-    final colours = task
-        ? drawerMenu(
-            context,
-            DrawerKind.taskTab,
-            byDefault: trackerTaskPaint,
-            close: _menu.close,
-          )
-        : null;
     final tab = _Tab(
       colours: widget.colours,
       label: widget.label,
@@ -814,7 +916,7 @@ class _FileTabState extends State<_FileTab> {
       // owner's word of 2026-11-11, «у кнопки закрытия сделай
       // выделение при наведении». The ink of its own InkWell goes
       // under the ground of the tab shown.
-      close: widget.held ? null : _close(words, widget.onClose),
+      close: _close(words, widget.onClose),
     );
     return MenuAnchor(
       controller: _menu,
@@ -848,32 +950,25 @@ class _FileTabState extends State<_FileTab> {
                   unawaited(Clipboard.setData(ClipboardData(text: relative))),
               child: Text(words.menuCopyRelativePath),
             ),
-        if (colours != null) ...[
-          if (onDisk) panelMenuDivider(theme),
-          ...colours,
-        ],
       ],
       child: Listener(
         onPointerDown: (event) {
-          // The archive's and a new item's tab have nothing to offer but
-          // the tasks' colour.
-          if (event.buttons == kSecondaryMouseButton &&
-              (onDisk || colours != null)) {
+          // A new item's tab has nothing to offer: its colour is its
+          // block's (task 238, «Вид», 8).
+          if (event.buttons == kSecondaryMouseButton && onDisk) {
             _menu.open(position: event.localPosition);
           }
         },
-        // A task held has no tooltip: «тултип не надо» (task 115).
-        child: widget.bare
-            ? tab
-            : Tooltip(
-                message: task
-                    ? widget.label
-                    : switch (widget.home) {
-                        final home? => homeAsTilde(path, home),
-                        null => path,
-                      },
-                child: tab,
-              ),
+        // An item's number, title and stage (task 238, «Вид», 5).
+        child: Tooltip(
+          message:
+              widget.tip ??
+              switch (widget.home) {
+                final home? => homeAsTilde(path, home),
+                null => path,
+              },
+          child: tab,
+        ),
       ),
     );
   }
@@ -888,33 +983,27 @@ Widget _close(AppLocalizations words, VoidCallback onPressed) => HoverGround(
   ),
 );
 
-/// A tab in a group's list.
+/// A file's tab in the files' group's list.
 final class _GroupRow {
   const _GroupRow({
     required this.path,
     required this.name,
-    this.stage,
     required this.shown,
     required this.fleeting,
     required this.onShow,
-    this.onClose,
+    required this.onClose,
   });
 
   final String path;
   final String name;
-
-  /// A task held's stage, at the row's right.
-  final String? stage;
   final bool shown;
   final bool fleeting;
   final VoidCallback onShow;
-
-  /// The row's close; none for a task held.
-  final VoidCallback? onClose;
+  final VoidCallback onClose;
 }
 
-/// A part of the bar standing as one tab ([TabsFit.grouped]): its name and
-/// count, and the tab shown among its own after them. The pointer on it, or
+/// The files standing as one tab ([TabsFit.grouped]): their name and
+/// count, and the tab shown among them after those. The pointer on it, or
 /// a press, opens the list of its tabs under it, which closes once the
 /// pointer has left both: «предлагаю при нехватке места объединять их
 /// отдельной вкладкой файлы, при наведении на которую показывать список
@@ -922,17 +1011,12 @@ final class _GroupRow {
 class _GroupTab extends StatefulWidget {
   const _GroupTab({
     super.key,
-    this.colours,
     required this.lead,
     required this.label,
     this.longest,
     required this.shown,
     required this.rows,
   });
-
-  /// The colours it wears: the tasks' groups' a tracker task's; none for
-  /// the files'.
-  final DrawerLineColours? colours;
 
   /// The part's name and count, whole.
   final String lead;
@@ -995,7 +1079,6 @@ class _GroupTabState extends State<_GroupTab> {
         _leave();
       },
       child: _Tab(
-        colours: widget.colours,
         lead: widget.lead,
         label: widget.label,
         longest: widget.longest,
@@ -1062,9 +1145,8 @@ final class _UnderTab extends SingleChildLayoutDelegate {
   bool shouldRelayout(_UnderTab old) => old.tab != tab;
 }
 
-/// The list of a group's tabs: each by its name, slanted while fleeting,
-/// the one shown on the console's ground; a task held with its stage, the
-/// others with a close.
+/// The list of the files' group's tabs: each by its name, slanted while
+/// fleeting, the one shown on the console's ground, each with a close.
 class _GroupList extends StatelessWidget {
   const _GroupList({required this.rows, required this.onShow});
 
@@ -1102,9 +1184,9 @@ class _GroupList extends StatelessWidget {
                     child: Container(
                       height: FileTabsBar.height,
                       color: row.shown ? ground : null,
-                      padding: EdgeInsets.only(
+                      padding: const EdgeInsets.only(
                         left: _Tab.padding,
-                        right: row.onClose == null ? _Tab.padding : 4,
+                        right: 4,
                       ),
                       child: Row(
                         children: [
@@ -1124,19 +1206,8 @@ class _GroupList extends StatelessWidget {
                               ),
                             ),
                           ),
-                          if (row.stage case final stage?) ...[
-                            const SizedBox(width: _Tab.padding),
-                            Text(
-                              stage,
-                              style: style?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                          if (row.onClose case final close?) ...[
-                            const SizedBox(width: 8),
-                            _close(words, close),
-                          ],
+                          const SizedBox(width: 8),
+                          _close(words, row.onClose),
                         ],
                       ),
                     ),
@@ -1166,10 +1237,6 @@ class _Tab extends StatelessWidget {
     this.close,
   });
 
-  /// The widest a task's `#N Title` stands, in points: cut there, whole in
-  /// the tab's tooltip. A file's name stands whole while there is room.
-  static const longestTask = 240.0;
-
   /// The room at either end of a tab with no close, in points.
   static const padding = 12.0;
 
@@ -1186,8 +1253,8 @@ class _Tab extends StatelessWidget {
   final bool shown;
 
   /// The colours it wears, solid shown and in its words otherwise: the
-  /// console's, History's ([FileTabsBar.conversation]) or a tracker's tab's;
-  /// none, the bar's plain.
+  /// console's, History's ([FileTabsBar.conversation]) or a tracker item's
+  /// block's; none, the bar's plain.
   final DrawerLineColours? colours;
 
   /// Whether it is History's: under the pointing hand.
@@ -1245,9 +1312,8 @@ class _Tab extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (lead case final lead?) whole(lead),
-            // «в табе при открытии задачи надо как-то разумно сокращать
-            // выводимый текст» (the owner, 2026-11-28): a task's name cut
-            // with «…», whole in the tab's tooltip.
+            // A file's name cut with «…» where the files do not fit, whole
+            // in the tab's tooltip; an item's number never is (task 238).
             if (label.isNotEmpty)
               ConstrainedBox(
                 constraints: BoxConstraints(

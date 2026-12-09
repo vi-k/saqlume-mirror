@@ -122,18 +122,16 @@ class _OpenFilesBlockState extends State<OpenFilesBlock> {
       // Let go over a console, the path goes into its line; a task's tab is
       // no file.
       carries: task ? null : DraggedFiles([path]),
-      // A task the session holds stays open while it holds it: task 62 of
-      // the tracker, «без крестика, т.е. без возможности закрыть».
-      trailing: open.held.contains(path)
-          ? null
-          : HoverGround(
-              child: BlockAction.sign(
-                key: ValueKey('open-file-close:$path'),
-                sign: const AgentMark(AgentSign.cross, size: 10),
-                tooltip: words.fileTabClose,
-                onPressed: () => links.closeOpenFile?.call(path),
-              ),
-            ),
+      // Every tab has its close, a task the session holds too: task 238,
+      // requirement 6.
+      trailing: HoverGround(
+        child: BlockAction.sign(
+          key: ValueKey('open-file-close:$path'),
+          sign: const AgentMark(AgentSign.cross, size: 10),
+          tooltip: words.fileTabClose,
+          onPressed: () => links.closeOpenFile?.call(path),
+        ),
+      ),
       onTap: () => links.showOpenFile?.call(path),
       // A task's tab has no file of its own to offer.
       onSecondaryTap: task ? null : (position) => _menu.offer(path, position),

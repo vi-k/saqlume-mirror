@@ -418,12 +418,14 @@ struct AgentSession: Codable, Equatable, Sendable {
     }
 
     /// The same session with its question of permission offering the
-    /// answers of [pending], the question the guard holds for it, or none
-    /// (`PermissionAsk.offering`).
+    /// answers of [pending], the question the guard holds for it, or none;
+    /// or with [pending] itself where its hooks named none
+    /// (`PermissionAsk.shown`).
     func with(permissionQuestion pending: PendingPermission?) -> AgentSession {
         copy(
             attention: attention, own: own, summary: summary, conversation: conversation, picker: picker,
-            permissionAsk: permissionAsk?.offering(pending), contextWindow: contextWindow
+            permissionAsk: PermissionAsk.shown(held: permissionAsk, pending: pending, askingSince: askingSince),
+            contextWindow: contextWindow
         )
     }
 

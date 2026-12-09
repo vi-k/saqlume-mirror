@@ -186,8 +186,8 @@ class _TrackerWorkingBlockState extends State<TrackerWorkingBlock> {
                     },
               onSend: widget.book.shownSend,
               // At its place in the centre: the console of the session at
-              // work on it (task 125).
-              onOpen: (number) => widget.links?.trackerItem?.call(
+              // work on it (task 125), its Conversation first (task 238).
+              onOpen: (number) => widget.links?.pressItem?.call(
                 list?.project ?? project,
                 number,
               ),

@@ -194,8 +194,9 @@ class _TrackerReleasesBlockState extends State<TrackerReleasesBlock> {
               window: widget.window,
               view: TrackerRowsView.releases,
               closedReleases: all,
-              // At its place in the centre (task 125).
-              onOpen: (number) => widget.links?.trackerItem?.call(main, number),
+              // At its place in the centre (task 125), the leading
+              // session's Conversation first (task 238).
+              onOpen: (number) => widget.links?.pressItem?.call(main, number),
               onHover: widget.onHover,
               cardFor: widget.cardFor,
               onCardChanged: widget.onCardChanged,

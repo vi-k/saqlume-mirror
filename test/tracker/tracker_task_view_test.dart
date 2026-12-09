@@ -18,7 +18,6 @@ import 'package:saqlume/console/conversation_view.dart'
     show conversationLitAlpha;
 import 'package:saqlume/console/drawer_colour.dart';
 import 'package:saqlume/console/drawer_line.dart';
-import 'package:saqlume/console/drawer_menu.dart' show DrawerColoursScope;
 import 'package:saqlume/console/session_words.dart' show heldTaskWords;
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/native/native_control.dart';
@@ -27,9 +26,11 @@ import 'package:saqlume/markdown/md_doc.dart' show MdFrame, MdGround;
 import 'package:saqlume/markdown/md_glyphs.dart' show timeColour;
 import 'package:saqlume/markdown/md_grid_view.dart';
 import 'package:saqlume/markdown/md_inline.dart' show MdInk;
+import 'package:saqlume/panel/block_arrangement.dart' show CompactBlockKind;
+import 'package:saqlume/panel/block_colour.dart' show BlockColoursScope;
 import 'package:saqlume/panel/blocks/agent_marks.dart' show AgentMark;
 import 'package:saqlume/panel/blocks/section_colours.dart'
-    show SectionHue, sectionHueColour;
+    show SectionHue, defaultSectionPaint, sectionHueColour;
 import 'package:saqlume/shared/sign_beside.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_card.dart'
@@ -306,8 +307,7 @@ void main() {
     Locale locale = const Locale('en'),
     ValueChanged<String>? onOpenFile,
     ValueChanged<int>? onOpenTask,
-    bool held = false,
-    Map<DrawerKind, DrawerColour>? chosen,
+    Map<CompactBlockKind, DrawerColour>? blocks,
     Brightness? brightness,
     ValueListenable<int>? covered,
     TrackerCardsOf? cards,
@@ -331,7 +331,6 @@ void main() {
                 child: TrackerTaskView(
                   project: _project,
                   number: 13,
-                  held: held,
                   book: book,
                   links: links ?? _links,
                   onOpenFile: onOpenFile,
@@ -350,11 +349,12 @@ void main() {
                         children: [view, const SizedBox.shrink()],
                       ),
                     );
-              return chosen == null
+              return blocks == null
                   ? shown
-                  : DrawerColoursScope(
-                      chosen: chosen,
+                  : BlockColoursScope(
+                      chosen: blocks,
                       onChoose: (_, _) {},
+                      session: null,
                       child: shown,
                     );
             },
@@ -380,8 +380,7 @@ void main() {
     Map<String, Object?>? answer,
     Map<String, Object?>? list,
     ValueChanged<int>? onOpenTask,
-    bool held = false,
-    Map<DrawerKind, DrawerColour>? chosen,
+    Map<CompactBlockKind, DrawerColour>? blocks,
     Brightness? brightness,
     ValueListenable<int>? covered,
     TrackerCardsOf? cards,
@@ -413,8 +412,7 @@ void main() {
       locale: locale,
       onOpenFile: opened.add,
       onOpenTask: onOpenTask,
-      held: held,
-      chosen: chosen,
+      blocks: blocks,
       brightness: brightness,
       covered: covered,
       cards: cards,
@@ -7092,11 +7090,10 @@ void main() {
 
     // «цвет таба влияет на обе разделительные полосы (над шапкой и под
     // шапкой)» (the owner's task 115, 2026-12-05): the line under the
-    // heading wears its tab's colour, as the one under the tabs does;
-    // History's orange till then.
-    testWidgets("the line under the heading wears its tab's colour", (
-      tester,
-    ) async {
+    // heading wears its tab's colour, as the one under the tabs does; the
+    // tab's is its block's (task 238, requirement 12).
+    testWidgets("the line under the heading wears its tab's colour, its "
+        "block's", (tester) async {
       Color rule() => tester
           .widget<ColoredBox>(
             find.descendant(
@@ -7108,20 +7105,18 @@ void main() {
       await pumpTab(tester);
       final brightness = Theme.of(tester.element(_key('tracker-heading-rule')))
           .brightness;
-      expect(rule(), trackerTaskClosedPaint.colour(brightness));
-      await pumpTab(tester, held: true);
-      expect(rule(), trackerTaskPaint.colour(brightness));
+      expect(rule(), defaultSectionPaint.colour(brightness), reason: 'grey');
+      // On review, it stands in In progress.
       await pumpTab(
         tester,
-        held: true,
-        chosen: {DrawerKind.taskTab: const DrawerColour.hue(SectionHue.red)},
+        blocks: {
+          CompactBlockKind.trackerWorking: const DrawerColour.hue(
+            SectionHue.red,
+          ),
+          CompactBlockKind.todo: const DrawerColour.hue(SectionHue.green),
+        },
       );
       expect(rule(), sectionHueColour(SectionHue.red, brightness));
-      await pumpTab(
-        tester,
-        chosen: {DrawerKind.taskTab: const DrawerColour.hue(SectionHue.red)},
-      );
-      expect(rule(), sectionHueColour(SectionHue.mutedRed, brightness));
     });
 
     // «покажи режим работы» (the owner's task 115, 2026-12-05): the card's

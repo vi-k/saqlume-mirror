@@ -935,8 +935,13 @@ final class MCPServerTests: XCTestCase {
         XCTAssertTrue(description.contains("accept_word"), description)
         // An epic's gate goes on on the owner's words too (task 213).
         XCTAssertTrue(description.contains("on a gate before the last stage, their last words"), description)
-        XCTAssertTrue(description.contains("to an epic at its gate"), description)
-        XCTAssertTrue(SaqlumeTools.leadInstructions.contains("their words in the epic's feed"))
+        // Both rules of whom words naming none go to (the review of task
+        // 213, Minor-2): the console's and a comment's in the epic's feed.
+        XCTAssertTrue(description.contains("to an epic at a gate before its last stage"), description)
+        XCTAssertTrue(description.contains("in a comment in the epic's feed, any task of it"), description)
+        let lead = SaqlumeTools.leadInstructions
+        XCTAssertTrue(lead.contains("their words in the epic's feed"), lead)
+        XCTAssertTrue(lead.contains("in a comment on the epic, any task of it"), lead)
     }
 
     /// An epic hands over at a gate with set_task review: its description no
@@ -955,6 +960,46 @@ final class MCPServerTests: XCTestCase {
         XCTAssertFalse(description.contains("on an epic only open"), description)
         XCTAssertTrue(description.contains("review on an epic"), description)
         XCTAssertTrue(description.contains("gate"), description)
+        // Words naming none: the console's rule and a comment's in the
+        // epic's feed, and none of them a task's while the epic waits at a
+        // gate before its last stage (the review of task 213, Minor-2).
+        XCTAssertTrue(description.contains("in a comment in its epic's feed, the epic's one task"), description)
+        XCTAssertTrue(description.contains("waits at a gate before its last stage, they could go to it"), description)
+    }
+
+    /// The places where words naming none go to a task, as set_task lists
+    /// them, start with the task's own feed: a comment there is said to it
+    /// always (`TrackerDesk.comment`; the review of task 213, round 2,
+    /// Minor-1).
+    func testSetTaskSaysACommentInATasksOwnFeedIsAlwaysItsOwn() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        let result = try await resultOf(server.handle(request(2, "tools/list")))
+
+        let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+        let tool = try XCTUnwrap(tools.first { $0["name"] as? String == "set_task" })
+        let description = try XCTUnwrap(tool["description"] as? String)
+        XCTAssertTrue(description.contains("in a comment in its own feed, always"), description)
+    }
+
+    /// set_task review on an epic says accept_word carries the epic's
+    /// number where words naming none would go to neither: a task of it is
+    /// on review too (the review of task 213, round 2, Minor-2).
+    func testSetTaskSaysAnEpicsAcceptWordNamesItWithATaskOnReview() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        let result = try await resultOf(server.handle(request(2, "tools/list")))
+
+        let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+        let tool = try XCTUnwrap(tools.first { $0["name"] as? String == "set_task" })
+        let description = try XCTUnwrap(tool["description"] as? String)
+        XCTAssertTrue(description.contains("with the epic's number (\"#207 accept\")"), description)
     }
 
     /// The order of work is the workflow's, told by the tools' answers: the

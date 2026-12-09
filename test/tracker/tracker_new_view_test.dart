@@ -8,13 +8,15 @@ import 'package:saqlume/console/console_caret.dart';
 import 'package:saqlume/console/console_palette.dart'
     show consoleTheme, panelGround;
 import 'package:saqlume/console/drawer_colour.dart'
-    show historyPaint, trackerTaskClosedPaint;
+    show DrawerColour, historyPaint;
 import 'package:saqlume/console/drawer_line.dart' show drawerLineColours;
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/panel/block_arrangement.dart' show CompactBlockKind;
+import 'package:saqlume/panel/block_colour.dart' show BlockColoursScope;
 import 'package:saqlume/panel/blocks/agent_marks.dart' show AgentMark;
 import 'package:saqlume/panel/blocks/section_colours.dart'
-    show SectionHue, sectionHueColour;
+    show SectionHue, defaultSectionPaint, sectionHueColour;
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_feed.dart' show TrackerActionWord;
 import 'package:saqlume/tracker/tracker_model.dart';
@@ -1348,15 +1350,14 @@ void main() {
   // «Новая задача — привести в соответствие с окном Задачи» (task 160).
   group('a new task stands as a task\'s tab (task 160)', () {
     // «Нижняя разделительная полоса небесная, как в Задаче, а не
-    // оранжевая»: its tab's colour, as a task's tab not held has it.
+    // оранжевая»: its tab's colour, which is the colour of the block the
+    // item will stand in, the Backlog (task 238, requirement 12).
     for (final brightness in Brightness.values) {
-      testWidgets('the line under the heading wears a task tab\'s sky '
-          '(${brightness.name})', (tester) async {
+      testWidgets("the line under the heading wears its tab's colour, its "
+          "block's (${brightness.name})", (tester) async {
         final book = await bookOf(tester);
         final path = trackerNewTabPath(_project, book.newDraftId());
-        await tester.pumpWidget(app(book, path, brightness: brightness));
-        await tester.pumpAndSettle();
-        final rule = tester
+        Color rule() => tester
             .widget<ColoredBox>(
               find.descendant(
                 of: _key('tracker-new-rule'),
@@ -1364,8 +1365,22 @@ void main() {
               ),
             )
             .color;
-        expect(rule, trackerTaskClosedPaint.colour(brightness));
-        expect(rule, isNot(drawerLineColours(brightness, historyPaint).line));
+        await tester.pumpWidget(app(book, path, brightness: brightness));
+        await tester.pumpAndSettle();
+        expect(rule(), defaultSectionPaint.colour(brightness));
+        expect(rule(), isNot(drawerLineColours(brightness, historyPaint).line));
+        await tester.pumpWidget(
+          BlockColoursScope(
+            chosen: const {
+              CompactBlockKind.todo: DrawerColour.hue(SectionHue.green),
+            },
+            onChoose: (_, _) {},
+            session: null,
+            child: app(book, path, brightness: brightness),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(rule(), sectionHueColour(SectionHue.green, brightness));
       });
     }
 

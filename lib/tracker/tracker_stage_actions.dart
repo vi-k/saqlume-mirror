@@ -36,6 +36,7 @@ final class TrackerStageActions {
     this.accept = false,
     this.acceptStage = false,
     this.byWord = false,
+    this.byNumber = false,
     this.acceptedLast = false,
     this.returnTo = const [],
     this.stage,
@@ -67,6 +68,13 @@ final class TrackerStageActions {
   /// an epic at such a gate on their words in its feed (task 213). The
   /// buttons say so under «Accept stage».
   final bool byWord;
+
+  /// Whether the owner's words naming no item, where [byWord] reads them,
+  /// may be another's as well: an epic at such a gate with a task of it on
+  /// review, or such a task while its epic waits at such a gate. The helper
+  /// then says them to neither, and the line under «Accept stage» asks for
+  /// the word with the item's number (the review of task 213, Minor-3).
+  final bool byNumber;
 
   /// The owner accepted the task on its last stage in this wait, and the
   /// session that heard it lives: it closes the task now.
@@ -200,12 +208,17 @@ String? trackerStageOf(TrackerItem item) => trackerStageKey(item.stage);
 /// tasks ([trackerReleaseUnfinished]), it is held back, and the unfinished
 /// are offered to be moved instead. With releases off a release offers
 /// nothing: the helper refuses every change of it.
+///
+/// [around] are the items the owner's words naming none might go to
+/// besides [item] — an epic's tasks, a task's epic — for
+/// [TrackerStageActions.byNumber]; none, and the bare word is offered.
 TrackerStageActions trackerStageActions(
   TrackerItem item,
   TrackerWorkflowRef? ref, {
   bool heardLive = true,
   List<int>? composition,
   List<int> unfinished = const [],
+  Iterable<TrackerItem> around = const [],
 }) {
   if (ref == null || item.duplicate || item.headerBroken) {
     return TrackerStageActions.none;
@@ -240,19 +253,22 @@ TrackerStageActions trackerStageActions(
       (inCycle || isTask) && item.waitSince != null && !acceptedLast;
   final heldBack =
       publishes && accepts && (composition == null || moving.isNotEmpty);
+  // The helper reads the owner's words at a gate of the task's cycle
+  // only: on a stage the cycle lost, only the press accepts. An epic's
+  // gate before its last stage too (task 213); its last the owner closes.
+  final byWord =
+      !item.isRelease &&
+      inCycle &&
+      cycle[at].gate &&
+      accepts &&
+      at != cycle.length - 1;
   return TrackerStageActions(
     number: item.number,
     accept: accepts && last,
     acceptStage: accepts && !last && !heldBack,
-    // The helper reads the owner's words at a gate of the task's cycle
-    // only: on a stage the cycle lost, only the press accepts. An epic's
-    // gate before its last stage too (task 213); its last the owner closes.
-    byWord:
-        !item.isRelease &&
-        inCycle &&
-        cycle[at].gate &&
-        accepts &&
-        at != cycle.length - 1,
+    byWord: byWord,
+    byNumber:
+        byWord && around.any((other) => _sharesTheWords(item, other, ref)),
     acceptedLast: acceptedLast,
     returnTo: [
       for (final stage in inCycle ? cycle.take(at + 1) : cycle) stage.id,
@@ -265,6 +281,56 @@ TrackerStageActions trackerStageActions(
     composition: publishes ? composition : null,
     unfinished: moving,
   );
+}
+
+/// Whether the owner's words naming no item, said where [item]'s are read,
+/// may go to [other] as well, as the helper chooses whom they are said to
+/// (`TrackerDesk.epicAddressee`, task 213): for an epic, an open task of it
+/// on review; for a task, its epic waiting at a gate before its last stage
+/// ([trackerEpicWaitsOnWords]).
+bool _sharesTheWords(
+  TrackerItem item,
+  TrackerItem other,
+  TrackerWorkflowRef ref,
+) {
+  if (other.number == item.number || other.closed != null) return false;
+  if (item.isEpic) {
+    return !other.isEpic &&
+        !other.isRelease &&
+        other.epic == item.number &&
+        other.status == TrackerStatus.review;
+  }
+  return other.isEpic &&
+      other.number == item.epic &&
+      trackerEpicWaitsOnWords(other, ref);
+}
+
+/// Whether epic [epic] waits where the owner's words pass it, as the helper
+/// reads them (`TrackerDesk.waitsOnWords`, task 213): open, standing at the
+/// gate it waits at, a gate of its cycle in [ref] before its last stage.
+bool trackerEpicWaitsOnWords(TrackerItem epic, TrackerWorkflowRef ref) {
+  final key = trackerStageKey(epic.atGate);
+  final cycle = ref.cycleOf(epic);
+  if (!epic.isEpic || epic.closed != null || key == null || cycle == null) {
+    return false;
+  }
+  if (trackerStageOf(epic) != key) return false;
+  final at = cycle.indexWhere((stage) => stage.id == key);
+  return at >= 0 && cycle[at].gate && at != cycle.length - 1;
+}
+
+/// The quiet line under «Accept stage» that says the owner's word accepts
+/// the stage too ([TrackerStageActions.byWord]): the bare word, or the word
+/// with the item's number when words naming none may be another's as well
+/// ([TrackerStageActions.byNumber]). None where the word accepts nothing.
+String? trackerStageByWordLine(
+  AppLocalizations words,
+  TrackerStageActions actions,
+) {
+  if (!actions.byWord || actions.accepted == null) return null;
+  return actions.byNumber
+      ? words.trackerStageAcceptByNumber(actions.number)
+      : words.trackerStageAcceptByWord;
 }
 
 /// What the owner can press on task [item] stopped at a stage's limit
@@ -604,11 +670,9 @@ class _TrackerStageButtonsState extends State<TrackerStageButtons> {
     }
     // A quiet line under «Accept stage» or «Continue»: the owner's word
     // does it too (tasks 72 and 170).
-    final byWord = actions.byWord && accepted != null
-        ? words.trackerStageAcceptByWord
-        : actions.over != null
-        ? words.trackerLimitContinueByWord
-        : null;
+    final byWord =
+        trackerStageByWordLine(words, actions) ??
+        (actions.over != null ? words.trackerLimitContinueByWord : null);
     if (line == null && byWord == null) return row;
     return Column(
       mainAxisSize: MainAxisSize.min,

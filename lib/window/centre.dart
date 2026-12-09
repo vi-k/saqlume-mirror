@@ -99,6 +99,7 @@ class CentrePages extends StatefulWidget {
     this.windowInSight,
     this.quitAsking,
     this.onQuitGo,
+    this.onCloseItem,
   });
 
   final AppController controller;
@@ -137,6 +138,11 @@ class CentrePages extends StatefulWidget {
   /// does. See [QuitPlaque].
   final QuitAsking? quitAsking;
   final void Function(QuitPlace place)? onQuitGo;
+
+  /// The close of the first tab of the page of the tracker's item whose
+  /// tab's path it is given (task 238, requirement 9): the window lets the
+  /// page go with its tabs, out of its stops, and shows what was before.
+  final ValueChanged<String>? onCloseItem;
 
   @override
   State<CentrePages> createState() => _CentrePagesState();
@@ -319,6 +325,7 @@ class _CentrePagesState extends State<CentrePages> {
     links
       ..tab = _openInTab
       ..trackerItem = _openItem
+      ..pressItem = _pressItem
       ..preview = _preview
       ..shownFile = _shownFile
       ..openFiles = _openFiles
@@ -329,6 +336,7 @@ class _CentrePagesState extends State<CentrePages> {
   void _letLinksGo(ConsoleLinks links) {
     if (links.tab == _openInTab) links.tab = null;
     if (links.trackerItem == _openItem) links.trackerItem = null;
+    if (links.pressItem == _pressItem) links.pressItem = null;
     if (links.preview == _preview) links.preview = null;
     if (links.shownFile == _shownFile) links.shownFile = null;
     if (links.openFiles == _openFiles) links.openFiles = null;
@@ -345,7 +353,6 @@ class _CentrePagesState extends State<CentrePages> {
       files: tabs?.files ?? const [],
       shown: tabs?.shown,
       fleeting: _fleeting(key),
-      held: tabs?.held ?? const [],
     );
   }
 
@@ -368,13 +375,60 @@ class _CentrePagesState extends State<CentrePages> {
   void _closeTab(String key, String path) {
     final tracker = widget.tracker;
     if (tracker == null || trackerNewTabClosesAtOnce(tracker, path)) {
-      widget.window.closeFileTab(key, path);
+      _closeTabNow(key, path);
       return;
     }
     unawaited(() async {
       if (!await trackerNewTabMayClose(context, tracker, path)) return;
-      if (mounted) widget.window.closeFileTab(key, path);
+      if (mounted) _closeTabNow(key, path);
     }());
+  }
+
+  /// The close of the first tab of the page of the item [path] (task 238,
+  /// requirement 9): the page goes with its tabs ([close], the window's),
+  /// but a new item's tab on it that holds words asks first, as its own
+  /// close does ([trackerNewTabMayClose]); one refused keeps the page.
+  void _closePage(String path, ValueChanged<String> close) {
+    final tracker = widget.tracker;
+    final tabs = widget.window.layout.fileTabs[trackerPageKey(path)];
+    final asking = [
+      if (tracker != null)
+        for (final tab in tabs?.files ?? const <String>[])
+          if (!trackerNewTabClosesAtOnce(tracker, tab)) tab,
+    ];
+    if (tracker == null || asking.isEmpty) {
+      close(path);
+      return;
+    }
+    unawaited(() async {
+      for (final tab in asking) {
+        if (!mounted || !await trackerNewTabMayClose(context, tracker, tab)) {
+          return;
+        }
+      }
+      if (mounted) close(path);
+    }());
+  }
+
+  /// Closes the tab [path] of the row [key]. A tracker's tab shown leaves
+  /// shown its neighbour on the left as the bar stands
+  /// ([FileTabsBar.orderOf]: the epics first, whatever order they were
+  /// taken in); with none, the row's Conversation, or on an item's page the
+  /// item itself (task 238, requirement 8: «Показывается соседняя слева, а
+  /// если её нет — Беседа»). A file's goes as the layout has it.
+  void _closeTabNow(String key, String path) {
+    final before = widget.window.layout.fileTabs[key];
+    widget.window.closeFileTab(key, path);
+    if (before == null || before.shown != path || !isTrackerTab(path)) return;
+    final order = FileTabsBar.orderOf(before, widget.tracker);
+    final at = order.indexOf(path);
+    if (at > 0) {
+      widget.window.showFileTab(key, order[at - 1]);
+    } else if (trackerPageOf(key) == null && _centreRow(key) != null) {
+      _showConversation(key);
+    } else {
+      widget.window.showFileTab(key, null);
+    }
   }
 
   /// A markdown file or a picture Command-clicked: a tab beside the console
@@ -440,12 +494,45 @@ class _CentrePagesState extends State<CentrePages> {
       if (at == key) path,
   };
 
-  /// A tracker item pressed, on its row in a block or by its link `#N`:
-  /// shown at its one place (task 125, «Страница задачи» of
-  /// `docs/records/2026-12-05-tracker-tab-rework-design.md`). Beside the
+  /// A press on the tracker item [number] of [project], on its row in a
+  /// block or its banner ([ConsoleLinks.pressItem]; task 238, requirements
+  /// 1–4). Held by the session of a row whose console is in the window — a
+  /// task by its holder, an epic or a release by its lead — it shows that
+  /// row's Conversation first, unless the centre shows it or the item's
+  /// tab there already. Otherwise, and on that Conversation, it goes as a
+  /// link does ([_openItem]): the item's tab beside the Conversation, a
+  /// task of an epic no one holds beside its lead's console, or a page.
+  void _pressItem(String project, int number) {
+    final path = trackerTabPath(project, number);
+    final layout = widget.window.layout;
+    final key = trackerPlaceOf(path, layout, widget.tracker);
+    final held =
+        trackerPageOf(key) == null &&
+        (layout.fileTabs[key]?.held.contains(path) ?? false);
+    if (held && !_showsConversationOrTab(key, path) && _showRow(key)) {
+      _showConversation(key);
+      return;
+    }
+    _openItem(project, number);
+  }
+
+  /// Whether the centre shows the row [key] on its Conversation or on the
+  /// tab [path].
+  bool _showsConversationOrTab(String key, String path) {
+    if (centreFilesKey(controller, conductor) != key) return false;
+    final shown = widget.window.layout.fileTabs[key]?.shown;
+    if (shown == path) return true;
+    return shown == null && widget.window.layout.historyDrawerOf(key).full;
+  }
+
+  /// A tracker item shown at once on its tab, at its one place (task 125,
+  /// «Страница задачи» of
+  /// `docs/records/2026-12-05-tracker-tab-rework-design.md`): by its link
+  /// `#N` ([ConsoleLinks.trackerItem]), as the window follows an item taken,
+  /// and as a press goes past the Conversation ([_pressItem]). Beside the
   /// console of the session in the window that holds or leads it, on its
-  /// tab; a task of an epic at its epic's place, its tab beside the epic's;
-  /// otherwise on a page of its own.
+  /// tab, a tab closed there opened again; a task of an epic at its epic's
+  /// place, its tab beside the epic's; otherwise on a page of its own.
   void _openItem(String project, int number) {
     final path = trackerTabPath(project, number);
     var key = trackerPlaceOf(path, widget.window.layout, widget.tracker);
@@ -510,14 +597,6 @@ class _CentrePagesState extends State<CentrePages> {
   /// A press on the tab [path] of the row [key], null for the console's:
   /// shows it, and on the tab shown, ends its fleeting.
   void _pressTab(String key, String? path) {
-    // An epic's task with no tab yet, pressed in the epic's group: at its
-    // place, as a press on its row in the panel.
-    if (path != null && _tabs.value[key]?.files.contains(path) != true) {
-      if (trackerTabOf(path) case final task?) {
-        _openItem(task.project, task.number);
-        return;
-      }
-    }
     if (path != null && _tabs.value[key]?.shown == path) {
       if (_cameFrom.remove((key, path)) != null) {
         setState(() {});
@@ -526,42 +605,6 @@ class _CentrePagesState extends State<CentrePages> {
       return;
     }
     widget.window.showFileTab(key, path);
-  }
-
-  /// The tabs of all the tasks of the epic whose page the tabs of [key]
-  /// are: the epic's own page, or the console of the session leading it,
-  /// of each epic it leads (the review of task 134). Live and archived, by
-  /// number; none where no epic's ([FileTabsBar.epicTasks]).
-  List<String> _epicTasks(String key, FileTabs tabs) {
-    final tracker = widget.tracker;
-    if (tracker == null) return const [];
-    final epics = [
-      ?trackerPageOf(key),
-      if (trackerPageOf(key) == null) ...tabs.held,
-    ];
-    final tasks = <(int, String)>{};
-    for (final path in epics) {
-      final tab = trackerTabOf(path);
-      final epic = trackerTabItem(tracker, path);
-      if (tab == null || epic == null || !epic.isEpic) continue;
-      final items = tracker.list(tab.project)?.items ?? const [];
-      // Its tasks gone to the archive too, as read: all its tasks (the
-      // review of task 125).
-      final archived = tracker.archive(tab.project)?.rows ?? const [];
-      tasks.addAll([
-        for (final item in items)
-          if (item.epic == epic.number && !item.isEpic && !item.isRelease)
-            (item.number, trackerTabPath(tab.project, item.number)),
-        for (final row in archived)
-          if (row.epic == epic.number && !row.isEpic && !row.isRelease)
-            (row.number, trackerTabPath(tab.project, row.number)),
-      ]);
-    }
-    return [
-      for (final (_, path)
-          in tasks.toList()..sort((a, b) => a.$1.compareTo(b.$1)))
-        path,
-    ];
   }
 
   /// Esc on the fleeting tab [path] of the row [key]: closes it and shows
@@ -753,9 +796,9 @@ class _CentrePagesState extends State<CentrePages> {
     return FileTabsBar(
       tabs: tabs,
       // An item's page has the item's tab first, named as a tab of it is
-      // (task 125).
+      // (task 125): by its number (task 238, requirement 7).
       page: switch (centreItemShown(controller, conductor)) {
-        final item? => trackerTabLabel(
+        final item? => trackerTabShortLabel(
           AppLocalizations.of(context)!,
           widget.tracker,
           item,
@@ -765,8 +808,7 @@ class _CentrePagesState extends State<CentrePages> {
           conductor,
         )?.label(AppLocalizations.of(context)!),
       },
-      item: centreItemShown(controller, conductor) != null,
-      epicTasks: _epicTasks(key, tabs),
+      item: centreItemShown(controller, conductor),
       tracker: widget.tracker,
       fleeting: _fleeting(key),
       conversation: row != null,
@@ -784,6 +826,13 @@ class _CentrePagesState extends State<CentrePages> {
       onShow: (path) => path == null ? _showConsole(key) : _pressTab(key, path),
       onMove: (path, to) => widget.window.moveFileTab(key, path, to),
       onClose: (path) => _closeTab(key, path),
+      onClosePage: switch ((
+        centreItemShown(controller, conductor),
+        widget.onCloseItem,
+      )) {
+        (final item?, final close?) => () => _closePage(item, close),
+        _ => null,
+      },
       onEdit: (path) {
         final file = _onDisk(path, folder: false);
         if (file != null) unawaited(widget.links.editFile(file));
@@ -1052,18 +1101,6 @@ class _CentrePagesState extends State<CentrePages> {
                                 key: ValueKey(shown),
                                 project: task.project,
                                 number: task.number,
-                                // Whether its tab is pinned, for the colour
-                                // of the lines it draws, its tab's.
-                                held: switch ((files, tabs)) {
-                                  (final files?, final tabs?) =>
-                                    FileTabsBar.pinned(
-                                      widget.tracker,
-                                      tabs,
-                                      _epicTasks(files, tabs),
-                                      shown,
-                                    ),
-                                  _ => false,
-                                },
                                 book: tracker,
                                 links: widget.links,
                                 onOpenFile: (path) => _openBeside(files!, path),
@@ -1243,7 +1280,6 @@ class _CentrePagesState extends State<CentrePages> {
         key: ValueKey(key),
         project: item.project,
         number: item.number,
-        held: false,
         book: tracker,
         links: widget.links,
         onOpenFile: (file) => _openBeside(key, file),

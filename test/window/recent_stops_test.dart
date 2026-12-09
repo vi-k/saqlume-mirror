@@ -246,4 +246,51 @@ void main() {
     recent.settle(a);
     expect(recent.step(open: const [], current: null), isNull);
   });
+  // Task 238, requirement 9: a page closed leaves the stack.
+  group('a stop forgotten', () {
+    test('outside a round leaves the order', () {
+      final recent = RecentStops()
+        ..shown(a)
+        ..shown(t)
+        ..shown(b);
+      recent.forget(t);
+      expect(recent.order, [b, a]);
+      expect(recent.step(open: open, current: b), a);
+    });
+
+    test('in the middle of a round leaves it, which keeps its place', () {
+      final recent = RecentStops()
+        ..shown(a)
+        ..shown(t)
+        ..shown(b);
+      expect(recent.step(open: open, current: b), t);
+      expect(recent.step(open: open, current: t), a);
+      // The round walks b, t, a and stands on a.
+      recent.forget(t);
+      expect(recent.round, [b, a]);
+      expect(recent.at, 1);
+      expect(recent.order, [b, a]);
+      expect(recent.step(open: const [a, b], current: a), b);
+    });
+
+    test('the stop shown in a round, forgotten, leaves it on none', () {
+      final recent = RecentStops()
+        ..shown(a)
+        ..shown(t)
+        ..shown(b);
+      expect(recent.step(open: open, current: b), t);
+      recent.forget(t);
+      expect(recent.round, [b, a]);
+      expect(recent.at, -1);
+    });
+
+    test('the stop a round began on, forgotten, is not where Esc goes', () {
+      final recent = RecentStops()
+        ..shown(a)
+        ..shown(b);
+      expect(recent.step(open: open, current: b), a);
+      recent.forget(b);
+      expect(recent.cancel(), isNull);
+    });
+  });
 }

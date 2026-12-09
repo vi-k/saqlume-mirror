@@ -29,10 +29,9 @@ enum DrawerKind {
   /// filters' tabs, by default [historyPaint].
   historyTab,
 
-  /// A tracker task's tab, the lines over and under its page's header, by
-  /// default [trackerTaskPaint]; a tab with a close wears the hue's muted
-  /// one ([SectionHue.mutedOne]), as [trackerTaskClosedPaint] the sky's.
-  taskTab,
+  // A tracker task's tab had a colour of its own, `taskTab`, till task 238:
+  // its block's is its colour now, «Отдельного выбора цвета вкладки задачи
+  // больше нет», and a choice written before is read and forgotten.
 }
 
 /// The paint of the Conversation's tasks and steps, its Task and Now: the
@@ -51,26 +50,15 @@ const consolePaint = SectionPaint(
   byOwner: false,
 );
 
-/// The paint of a tracker's task: its tab over the centre, the first line
-/// of a session's summary, which names the task it holds, and the title on
-/// the task's page. The palette's sky, a feature's sign's
-/// (`trackerTypeHue`): «табы вкладок задач сделать небесного цвета», «цвет
-/// задачи во вкладке Беседы - небесного цвета, как задача в шапке Задачи
-/// и как значок фичи» (the owner's task 115, 2026-12-05). The summary's line
-/// wore violet from task 80 till then, the page's title the tasks' sky.
+/// The paint of a tracker's task: the first line of a session's summary,
+/// which names the task it holds, and the title on the task's page. The
+/// palette's sky, a feature's sign's (`trackerTypeHue`): «цвет задачи во
+/// вкладке Беседы - небесного цвета, как задача в шапке Задачи и как значок
+/// фичи» (the owner's task 115, 2026-12-05). The summary's line wore violet
+/// from task 80 till then, the page's title the tasks' sky. Its tab over
+/// the centre wore it too till task 238 gave the tab its block's colour.
 const trackerTaskPaint = SectionPaint(
   hue: SectionHue.sky,
-  step: 0,
-  byOwner: false,
-);
-
-/// The paint of a tracker task's tab with a close over the centre, one
-/// the session no longer holds, and of the group of those done: the
-/// palette's muted sky, «цвет у табов задач с крестиком сделай приглушённым
-/// небесным» (the owner's task 115, 2026-12-05). The tasks held keep
-/// [trackerTaskPaint].
-const trackerTaskClosedPaint = SectionPaint(
-  hue: SectionHue.mutedSky,
   step: 0,
   byOwner: false,
 );

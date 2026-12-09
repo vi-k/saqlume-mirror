@@ -87,9 +87,10 @@ enum SaqlumeTools {
         its tasks go by theirs: set_stage moves it, and at a gate the epic's mode \
         (describe_tracker says it) holds, set_task review on the epic waits for the owner: \
         their Accept stage, or their words in the epic's feed (your console's words land there) \
-        that accept, as for a task (set_stage says how), let you set_stage the epic on; \
-        words naming no task are the epic's only while no task of it you may close waits on \
-        review, else the owner names it (#N). \
+        that accept, as for a task (set_stage says how), let you set_stage the epic on \
+        from a gate before its last stage; words naming no task are the epic's only while no \
+        task that could take them waits on review (in your console, one you may close; in a \
+        comment on the epic, any task of it), else the owner names it (#N). \
         You move the stages of a task of the epic no other live session holds. In either \
         mode a task is done only on the owner's word: once you have checked a task's work, \
         set_task review on it and ask the owner to look, one task at a time or several \
@@ -426,17 +427,24 @@ enum SaqlumeTools {
             + "with reason it hands over on any stage in any mode, to call the owner when you are "
             + "stuck or need their decision, and the task waits for them. "
             + "On an epic, open lets the lead go, and review on an epic at a gate waits there for "
-            + "the owner, whose Accept stage or words that accept (see set_stage) let it go on. "
+            + "the owner, whose Accept stage, or before its last stage their words that accept (see "
+            + "set_stage), let it go on. "
             + "done closes a task on its last stage waiting for review once the owner "
             + "has spoken since it was handed over, in its feed (your console's words land "
             + "there) or, for its epic's lead, in the epic's feed: the session holding it or "
             + "the lead closes it then, in any mode, if the owner's last words for it accept, "
             + "which the tracker reads itself (tracker_no_accept); words count for the task they "
-            + "name (#48), words naming none only while it is the one task on review you may close. "
+            + "name (#48), words naming none only while it is the one they could go to: in a "
+            + "comment in its own feed, always; in your console, the one task on review you may "
+            + "close; in a comment in its epic's feed, the epic's one task on review. While an epic "
+            + "you lead (for a comment in its epic's feed, that epic) waits at a gate before its "
+            + "last stage, they could go to it too: no task gets them there, and the owner names "
+            + "the one they mean. "
             + "Its answer's event_text says what is left to do. Before that done, like dropped and "
             + "returned, is the owner's: refused with owner_only. review on a task, or on an epic at "
-            + "a gate before its last stage, answers accept_word, the word the owner accepts with: "
-            + "name it when you ask them to look; "
+            + "a gate before its last stage, answers accept_word, the word the owner accepts with, "
+            + "on an epic with a task of it on review with the epic's number (\"#207 accept\"), "
+            + "since words naming none go to neither then: name it when you ask them to look; "
             + "one stopped there (your call with reason, a stage's limit) answers continue_word "
             + "instead, the word that lets it go on. "
             + "waiting, with waits, lets go of a task that cannot go on until other tasks of this "
@@ -513,7 +521,9 @@ enum SaqlumeTools {
             + "After it, a skip may name stages ahead to pass over: gates, and optional stages "
             + "the task entered before (\"вариант А, принимаю, пропусти проектирование\"). "
             + "Words count for the task or epic they name (#48), words naming none only when said "
-            + "to it: to an epic at its gate while no task of it you may close is on review. "
+            + "to it: to an epic at a gate before its last stage while no task that could take "
+            + "them is on review (in your console, one you may close; in a comment in the epic's "
+            + "feed, any task of it). "
             + "Back is open, and on review it takes the task back to working. A stage with rounds "
             + "counts each step onto it, onto the stage you stand on too, as a round; one past its "
             + "rounds is refused (tracker_stage_limit) and the task waits for the owner, every step "

@@ -1,19 +1,25 @@
 import Foundation
 
 enum ClaudeHookAdapter {
-    /// Codex's twelve and `StopFailure`, written out rather than borrowed.
+    /// Codex's twelve, `StopFailure` and `PostToolUseFailure`, written out
+    /// rather than borrowed.
     ///
     /// The two lists were one until Codex was asked for `Interrupt`, which
     /// Claude had no event of that name for then — and a handler on a name a
     /// vendor does not know is a line written into the owner's configuration
     /// that nothing will ever run. Claude Code has its own `Interrupt` since
-    /// (2.1.337), and `StopFailure`, which Codex has not. What the two share
-    /// is a coincidence of vocabulary, not a rule, so they are kept apart.
+    /// (2.1.337), and `StopFailure` and `PostToolUseFailure`, which Codex
+    /// has not. What the two share is a coincidence of vocabulary, not a
+    /// rule, so they are kept apart.
     static let events = [
         "SessionStart",
         "UserPromptSubmit",
         "PreToolUse",
         "PostToolUse",
+        // A call that failed, in place of its `PostToolUse`: after Yes in
+        // the terminal it lets the question of permission go (the review of
+        // task 195). Codex has no such event.
+        "PostToolUseFailure",
         "PermissionRequest",
         "SubagentStart",
         "SubagentStop",

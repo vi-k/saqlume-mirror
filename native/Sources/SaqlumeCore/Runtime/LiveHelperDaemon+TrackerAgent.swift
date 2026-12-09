@@ -79,11 +79,16 @@ extension LiveHelperDaemon {
             }
         }
         // An epic at a gate before its last stage goes on on the owner's
-        // words as a task does (task 213): the lead names the word too.
-        if status == .review, written.item.isEpic, let gate = written.item.atGate,
-           let cycle = TrackerDesk.cycle(of: written.item, in: workflow), gate != cycle.last.id
-        {
-            payload["accept_word"] = .string(TrackerAcceptance.acceptWord(trackerLanguage()()))
+        // words as a task does (task 213): the lead names the word too. With
+        // a task of it on review as well, words naming none go to neither
+        // (`epicAddressee`): the word names the epic, as the window's line
+        // under «Accept stage» does (the review of task 213, round 2,
+        // Minor-2).
+        if status == .review, TrackerDesk.waitsOnWords(written.item, in: workflow) {
+            let word = TrackerAcceptance.acceptWord(trackerLanguage()())
+            let alone = TrackerDesk.epicAddressee(of: written.item, in: written.index.items, workflow: workflow)
+                == written.item.number
+            payload["accept_word"] = .string(alone ? word : "#\(written.item.number) \(word)")
         }
         // Set to wait: on what, as the desk took the list (task 135).
         if written.item.status == .waiting {

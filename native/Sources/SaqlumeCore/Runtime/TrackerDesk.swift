@@ -136,8 +136,13 @@ enum TrackerChange: Equatable, Sendable {
     /// one), each under its own name made safe for a link (`ownFileName`),
     /// with `-2`, `-3` before the extension when the name is taken, and
     /// shown by a link `[name](name)` after the pictures: «файлы в
-    /// комментарии» (the owner, 2026-11-30, task 44).
-    case comment(number: Int, text: String, images: [String], files: [String] = [])
+    /// комментарии» (the owner, 2026-11-30, task 44). `workflow` tells
+    /// whether an epic waits where the owner's words pass it, for whom a
+    /// comment on it naming no task is said to (`epicAddressee`, task 213);
+    /// nil is the standard in English.
+    case comment(
+        number: Int, text: String, images: [String], files: [String] = [],
+        workflow: TrackerWorkflowChoice? = nil)
     /// Order and epic: `after` nil puts the item first in its list; another
     /// `epic` moves its folder.
     case place(number: Int, epic: Int?, after: Int?)
@@ -175,10 +180,10 @@ enum TrackerChange: Equatable, Sendable {
     /// a slash and a picture the request or a comment shows are refused.
     case deleteFile(number: Int, name: String)
     /// A comment that answers entry `entry`, named as `deleteEntry` names
-    /// it: it starts with a quote of it.
+    /// it: it starts with a quote of it. `workflow` as a comment's.
     case reply(
         number: Int, text: String, images: [String], entry: Int, at: String, author: String,
-        files: [String] = [])
+        files: [String] = [], workflow: TrackerWorkflowChoice? = nil)
     /// The work mode of an epic or of a task started on its own. The same
     /// mode again writes nothing.
     /// A change to auto lets the waits at intermediate gates in its reach
@@ -245,8 +250,13 @@ enum TrackerChange: Equatable, Sendable {
     /// whose epic it leads, and to none when there are more. The helper
     /// names it, having looked at every project and who is live.
     /// Nothing is written when another session holds the item now, or none
-    /// does.
-    case ownerSaid(number: Int, holder: String, text: String, addressee: Int? = nil, process: ProcessIdentity? = nil)
+    /// does. `process` is the session's the words were typed into.
+    /// `workflow` tells, without `addressee`, whether an epic `holder` leads
+    /// waits where the owner's words pass it (`onReview`, task 213); nil is
+    /// the standard in English.
+    case ownerSaid(
+        number: Int, holder: String, text: String, addressee: Int? = nil,
+        process: ProcessIdentity? = nil, workflow: TrackerWorkflowChoice? = nil)
     /// `status` is working, review or open. `expecting` is the holder the
     /// caller saw: another one in the header now is `taken`. Review hands
     /// over a task working or on review that the session holds, or one of
@@ -453,7 +463,7 @@ extension TrackerChange {
         case let .setWaits(number, waits):
             "#\(number) waits on \(waits.map { "#\($0)" }.joined(separator: ", "))"
         case let .lookedAt(number): "The owner looked at #\(number)"
-        case let .comment(number, _, _, _): "Comment on #\(number)"
+        case let .comment(number, _, _, _, _): "Comment on #\(number)"
         case let .place(number, _, _): "Move #\(number)"
         case let .renameFolder(number, _): "Rename the folder of #\(number)"
         case .importTodo: "Import tasks from To Do"
@@ -462,7 +472,7 @@ extension TrackerChange {
         case let .deleteEntry(number, _, _, _): "Delete a comment on #\(number)"
         case let .deleteFile(number, name): "Delete \(name) of #\(number)"
         case let .editEntry(number, _, _, _, _, _, _, _): "Edit a comment on #\(number)"
-        case let .reply(number, _, _, _, _, _, _): "Reply on #\(number)"
+        case let .reply(number, _, _, _, _, _, _, _): "Reply on #\(number)"
         case let .setMode(number, mode, _): "#\(number) works \(mode.rawValue)"
         case let .setTags(number, _): "Tags of #\(number)"
         case let .setType(number, _): "Type of #\(number)"
@@ -475,7 +485,7 @@ extension TrackerChange {
         case let .forget(number, _): "Forget task \(number)"
         case .rekeyHolder, .rekeyHolders: "Hand #… to another session"
         case let .post(number, _, _): "Session post on #\(number)"
-        case let .ownerSaid(number, _, _, _, _): "Owner's words in #\(number)"
+        case let .ownerSaid(number, _, _, _, _, _): "Owner's words in #\(number)"
         case let .agentStatus(number, _, status, _, _, _, _, _, _): "#\(number) is \(status.rawValue) by a session"
         case let .agentStage(number, _, stage, _, _, _): "#\(number) on stage \(stage) by a session"
         case let .acceptStage(number, stage, _, _, _): "Stage \(stage) of #\(number) accepted"
@@ -610,8 +620,9 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     /// done, or a step forward from gate `key` (nil for done), on the
     /// owner's words that do not accept by their form: the last of them
     /// since the handing over is no acceptance (task 170). `word` is the
-    /// word of acceptance in the user's language.
-    case noAccept(Int, String?, word: String)
+    /// word of acceptance in the user's language; `kind`, what the item is,
+    /// the word the message names it by (the review of task 213, Minor-1).
+    case noAccept(Int, String?, word: String, kind: TrackerCycleKind = .task)
     /// A round of stage `key` past its limit, or one while the owner decides
     /// on the stage (task 72): the task waits for the owner, or its time ran
     /// out and the session finishes what runs. `rounds` and `limit` are what
@@ -645,11 +656,14 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     /// socket, even without the rows of an epic's tasks.
     case answerTooLarge(Int)
     /// The item waits for the owner at the gate, or a session hands over
-    /// where no gate holds; "" for an item on no stage yet.
-    case gate(Int, String)
+    /// where no gate holds; "" for an item on no stage yet. `kind`, what
+    /// the item is: whether the owner's words pass its gate too, and the
+    /// word the message names it by.
+    case gate(Int, String, kind: TrackerCycleKind = .task)
     /// The item waits for the owner at its first stage, or on review on no
-    /// stage yet (""): `set_stage` has no stage to step back to.
-    case noWayBack(Int, String)
+    /// stage yet (""): `set_stage` has no stage to step back to. `kind` as
+    /// the gate's.
+    case noWayBack(Int, String, kind: TrackerCycleKind = .task)
     /// The stage cannot be passed over.
     case stageSkip(Int, String)
     /// The stage is a gate of an interactive item: the owner's to pass.
@@ -794,6 +808,16 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         }
     }
 
+    /// The word a refusal names an item of [kind] by, at the head of a
+    /// sentence.
+    private static func noun(_ kind: TrackerCycleKind) -> String {
+        switch kind {
+        case .task: "Task"
+        case .epic: "Epic"
+        case .release: "Release"
+        }
+    }
+
     /// The words that tell a stopped task to go on, as a refusal names
     /// them: the session says the one of the owner's language.
     private static var continueWords: String {
@@ -875,8 +899,9 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                 + "Set review when the work is ready, and the owner decides: their words "
                 + "since then close it when they name #\(number), or name no task while it is "
                 + "your only one on review."
-        case let .noAccept(number, key, word):
-            (key.map { "Task \(number) waits at the gate \($0)" } ?? "Task \(number) waits on its last stage")
+        case let .noAccept(number, key, word, kind):
+            (key.map { "\(Self.noun(kind)) \(number) waits at the gate \($0)" }
+                ?? "\(Self.noun(kind)) \(number) waits on its last stage")
                 + ", and the owner's last words for it since it was handed over do not accept "
                 + (key == nil ? "the task" : "the stage")
                 + ". The tracker reads acceptance by its form, not you: a line of the owner's entry ends "
@@ -943,24 +968,29 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case let .answerTooLarge(number):
             "Item \(number) of the archive is too long to send in one answer: "
                 + "its text does not fit a message of the helper."
-        case let .gate(number, key) where key.isEmpty:
-            "Item \(number) is on no stage yet, and no gate holds there. "
+        case let .gate(number, key, kind) where key.isEmpty:
+            "\(Self.noun(kind)) \(number) is on no stage yet, and no gate holds there. "
                 + "Move it onto a stage with set_stage first."
-        case let .gate(number, key):
-            "Item \(number) cannot do that at stage \(key): either it waits there for the owner, "
-                + "or no gate holds there to hand it over on. Hand over on a gate or on the last "
-                + "stage, and go on only once the owner accepts the stage: their Accept stage, or, "
-                + "at a task's gate before its last stage, their last words since the handing over "
-                + "when they accept by their form, which the tracker reads itself."
-        case let .noWayBack(number, key) where key.isEmpty:
-            "Task \(number) waits for the owner on review and is on no stage yet: there is no stage "
-                + "to step back to, and none ahead while it waits. Wait for the owner to set it to "
-                + "work again or close it."
-        case let .noWayBack(number, key):
-            "Item \(number) waits for the owner at stage \(key), its first: there is no stage to "
-                + "step back to, and none ahead while it waits. Wait for the owner to accept the "
-                + "stage or return it; a task goes on on their last words since the handing over "
-                + "too, when they accept by their form."
+        case let .gate(number, key, kind):
+            "\(Self.noun(kind)) \(number) cannot do that at stage \(key): either it waits there for "
+                + "the owner, or no gate holds there to hand it over on. Hand over on a gate or on the "
+                + "last stage, and go on only once the owner accepts the stage: their Accept stage"
+                + (kind == .release
+                    ? "."
+                    : ", or, at a gate before the last stage, their last words since the handing over "
+                        + "when they accept by their form, which the tracker reads itself.")
+        case let .noWayBack(number, key, kind) where key.isEmpty:
+            "\(Self.noun(kind)) \(number) waits for the owner on review and is on no stage yet: there "
+                + "is no stage to step back to, and none ahead while it waits. Wait for the owner to "
+                + "set it to work again or close it."
+        case let .noWayBack(number, key, kind):
+            "\(Self.noun(kind)) \(number) waits for the owner at stage \(key), its first: there is "
+                + "no stage to step back to, and none ahead while it waits. Wait for the owner to "
+                + "accept the stage or return it"
+                + (kind == .release
+                    ? "."
+                    : "; it goes on on their last words since the handing over too, when they accept "
+                        + "by their form.")
         case let .stageSkip(number, key):
             "Stage \(key) of item \(number) cannot be passed over: only an optional stage the item "
                 + "never entered, or a trial the owner accepted on this path, can be skipped, and only "
@@ -1965,17 +1995,17 @@ actor TrackerDesk {
                 number: number, entry: entry, at: at, author: author, text: text, keep: keep,
                 images: images, files: files)
             return true
-        case let .reply(number, text, images, entry, at, author, files):
+        case let .reply(number, text, images, entry, at, author, files, workflow):
             let quoted = try entryNamed(number: number, entry: entry, at: at, author: author)
             try comment(
                 number: number, text: text, images: images, files: files,
-                quote: TrackerFormat.quoting(quoted))
+                quote: TrackerFormat.quoting(quoted), workflow: workflow)
             return true
         case let .setStatus(number, status, seen, workflow):
             try setStatus(number: number, status: status, seen: seen, workflow: workflow)
             return true
-        case let .comment(number, text, images, files):
-            try comment(number: number, text: text, images: images, files: files)
+        case let .comment(number, text, images, files, workflow):
+            try comment(number: number, text: text, images: images, files: files, workflow: workflow)
             return true
         case let .place(number, epic, after):
             return try place(number: number, epic: epic, after: after)
@@ -2014,8 +2044,10 @@ actor TrackerDesk {
         case let .post(number, by, text):
             try post(number: number, by: by, text: text)
             return true
-        case let .ownerSaid(number, holder, text, addressee, process):
-            return try ownerSaid(number: number, holder: holder, text: text, addressee: addressee, process: process)
+        case let .ownerSaid(number, holder, text, addressee, process, workflow):
+            return try ownerSaid(
+                number: number, holder: holder, text: text, addressee: addressee, process: process,
+                workflow: workflow)
         case let .agentStatus(number, by, status, slug, expecting, workflow, quote, waits, reason):
             if status == .waiting {
                 try agentWait(number: number, by: by, waits: waits, expecting: expecting, quote: quote)
@@ -2802,7 +2834,8 @@ actor TrackerDesk {
     }
 
     private func comment(
-        number: Int, text: String, images: [String], files: [String] = [], quote: String = ""
+        number: Int, text: String, images: [String], files: [String] = [], quote: String = "",
+        workflow: TrackerWorkflowChoice? = nil
     ) throws {
         let item = try item(number)
         var sources: [(path: String, ext: String)] = []
@@ -2812,12 +2845,12 @@ actor TrackerDesk {
         let file = fileOf(item)
         // Whom a comment naming no task is said to, now (task 63): a task,
         // or on an epic the one of its tasks on review and the epic waiting
-        // at its gate (task 213), none when there are more. A quote pasted
-        // into it names no task of the owner's.
+        // where the owner's words pass it (task 213), none when there are
+        // more. A quote pasted into it names no task of the owner's.
         let addressee: Int? =
             Self.everyLineNamesATask(text) ? nil
             : !item.isEpic ? number
-            : Self.epicAddressee(of: item, in: current.items) ?? 0
+            : Self.epicAddressee(of: item, in: current.items, workflow: workflow ?? Self.standardWorkflow) ?? 0
         try writing(into: item.folder) {
             var copied: [String] = []
             do {
@@ -3391,7 +3424,8 @@ actor TrackerDesk {
     /// [process] is the session's the words were typed into: what another
     /// running process holds under [holder] gets none (`heldBy`, task 179).
     private func ownerSaid(
-        number: Int, holder: String, text: String, addressee: Int?, process: ProcessIdentity? = nil
+        number: Int, holder: String, text: String, addressee: Int?, process: ProcessIdentity? = nil,
+        workflow: TrackerWorkflowChoice?
     ) throws -> Bool {
         let caller = TrackerHeld(id: holder, process: process)
         let item = try item(number)
@@ -3402,7 +3436,10 @@ actor TrackerDesk {
             words = String(words.prefix(Self.longestOwnersWords - 1)) + "…"
         }
         let named = Self.everyLineNamesATask(words)
-        let said = named ? nil : addressee ?? Self.only(onReview(closableBy: caller)) ?? 0
+        let said =
+            named
+            ? nil
+            : addressee ?? Self.only(onReview(closableBy: caller, workflow: workflow ?? Self.standardWorkflow)) ?? 0
         return try writing(into: item.folder) {
             let source = try read(file)
             let doc = TrackerFormat.parse(source)
@@ -3438,14 +3475,14 @@ actor TrackerDesk {
     }
 
     /// The open tasks on review [holder] may close: those it holds and
-    /// those of the epics it leads; and the epics it leads waiting at a
-    /// gate, whose gate the owner's words pass (task 213).
-    private func onReview(closableBy holder: TrackerHeld) -> [Int] {
+    /// those of the epics it leads; and the epics it leads waiting where
+    /// the owner's words pass them in [workflow] (`waitsOnWords`, task 213).
+    private func onReview(closableBy holder: TrackerHeld, workflow: TrackerWorkflowChoice) -> [Int] {
         let led = Set(current.items.filter { $0.isEpic && isHeld($0.held, by: holder) }.map(\.number))
         return current.items.filter { item in
             item.closed == nil
                 && (item.isEpic
-                    ? led.contains(item.number) && item.atGate != nil
+                    ? led.contains(item.number) && Self.waitsOnWords(item, in: workflow)
                     : item.status == .review
                         && (isHeld(item.held, by: holder) || (item.epic.map(led.contains) ?? false)))
         }.map(\.number)
@@ -3494,7 +3531,7 @@ actor TrackerDesk {
                case let .failure(refusal) = TrackerStageRules.done(
                    TrackerStageRules.state(of: seen), cycle: cycle)
             {
-                throw Self.refusal(refusal, number)
+                throw Self.refusal(refusal, number, kind: .task)
             }
             let approval = status == .done ? (try? ownerApproval(by, task: item, cycle: cycle)) ?? nil : nil
             // The owner spoke and did not accept: the tracker says so, not
@@ -3558,10 +3595,12 @@ actor TrackerDesk {
             // The epic or the release waits at its gate: only its lead
             // hands it over.
             guard isHeld(doc.held, by: by) else { throw TrackerRefusal.notHeld(number) }
-            guard let cycle else { throw TrackerRefusal.gate(number, stages.stage ?? "") }
+            guard let cycle else {
+                throw TrackerRefusal.gate(number, stages.stage ?? "", kind: Self.kind(of: item))
+            }
             let next = try Self.ruled(
                 TrackerStageRules.review(stages, mode: doc.mode, cycle: cycle, kind: Self.kind(of: item)),
-                number)
+                number, kind: Self.kind(of: item))
             Self.write(next, over: stages, into: &changed)
             changed.set("wait", String(doc.wait + 1))
             // An acceptance belongs to the wait it was pressed in.
@@ -3584,7 +3623,7 @@ actor TrackerDesk {
                 guard let cycle else { throw TrackerRefusal.gate(number, stages.stage ?? "") }
                 _ = try Self.ruled(
                     TrackerStageRules.review(stages, mode: mode(of: item, doc), cycle: cycle, kind: .task),
-                    number)
+                    number, kind: .task)
             }
             // Every handing over is a new wait, one on review again too: it
             // writes a new entry the owner answers, and an acceptance
@@ -3876,8 +3915,9 @@ actor TrackerDesk {
     /// epic decides, by its form, with the stages after [gate] of [cycle]
     /// for the skip. An entry counts by its lines: those naming the epic
     /// (`#207`), and those naming no task when the entry was said to the
-    /// epic (`addressed`: while it waited at its gate and no task the lead
-    /// may close waited on review, `epicAddressee`). Lines naming only
+    /// epic (`addressed`: while it waited at a gate before its last stage
+    /// and no task that could take them waited on review, `epicAddressee`
+    /// and the helper's `addressee`). Lines naming only
     /// tasks are the tasks' words. The epic's own feed keeps its order:
     /// nothing in it is of a doubtful moment.
     private func epicAcceptance(
@@ -3914,13 +3954,30 @@ actor TrackerDesk {
 
     /// Whom the owner's words in epic [epic]'s feed that name no task are
     /// said to (tasks 63 and 213), by [items], the index's: the one of the
-    /// epic's open tasks on review and the epic itself waiting at a gate.
-    /// Nil when there are none or more: with the epic at its gate and a
-    /// task of it on review, words naming none are said to neither, and
-    /// the owner names the one they mean (`#207`, `#48`).
-    static func epicAddressee(of epic: TrackerItem, in items: [TrackerItem]) -> Int? {
+    /// epic's open tasks on review and the epic itself waiting where the
+    /// owner's words pass it in [workflow] (`waitsOnWords`). Nil when there
+    /// are none or more: with the epic at such a gate and a task of it on
+    /// review, words naming none are said to neither, and the owner names
+    /// the one they mean (`#207`, `#48`).
+    static func epicAddressee(
+        of epic: TrackerItem, in items: [TrackerItem], workflow: TrackerWorkflowChoice
+    ) -> Int? {
         let tasks = items.filter { $0.epic == epic.number && $0.closed == nil && $0.status == .review }
-        return only(tasks.map(\.number) + (epic.atGate != nil && epic.closed == nil ? [epic.number] : []))
+        return only(tasks.map(\.number) + (waitsOnWords(epic, in: workflow) ? [epic.number] : []))
+    }
+
+    /// Whether epic [epic] waits where the owner's words pass it, as
+    /// `agentStage` reads them (task 213): open, standing at the gate it
+    /// waits at, a gate of its cycle in [workflow] before its last stage.
+    /// Only then is it among those the owner's words naming no task are
+    /// said to (the review of task 213, P2-1): on its last stage, or at a
+    /// key its cycle no longer has as a gate, their words pass nothing, and
+    /// the one task on review keeps them.
+    static func waitsOnWords(_ epic: TrackerItem, in workflow: TrackerWorkflowChoice) -> Bool {
+        guard epic.isEpic, epic.closed == nil, let gate = epic.atGate, epic.stage == gate,
+              let cycle = cycle(of: epic, in: workflow)
+        else { return false }
+        return TrackerStageRules.isGate(gate, in: cycle) && gate != cycle.last.id
     }
 
     /// The owner's last entry of the task's feed [own] and of its epic's
@@ -4224,7 +4281,8 @@ actor TrackerDesk {
             case .silent:
                 break
             case .notAccepted:
-                throw TrackerRefusal.noAccept(number, gate, word: TrackerAcceptance.acceptWord(language()))
+                throw TrackerRefusal.noAccept(
+                    number, gate, word: TrackerAcceptance.acceptWord(language()), kind: .epic)
             case let .accepted(entry, accepted):
                 passed = (gate, entry)
                 from.atGate = nil
@@ -4236,7 +4294,7 @@ actor TrackerDesk {
             TrackerStageRules.move(
                 from: from, to: key, skip: skip, mode: mode(of: item, doc), cycle: cycle,
                 status: status, kind: kind, ownerSkips: Set(ownerSkips.keys)),
-            number)
+            number, kind: kind)
         if item.isRelease, key == cycle.last.id, before.stage != key {
             try requirePublishable(item, doc, accepted: after.accepted, cycle: cycle)
         }
@@ -4838,7 +4896,7 @@ actor TrackerDesk {
         }
         let before = TrackerStageRules.state(of: doc)
         let after = try Self.ruled(
-            TrackerStageRules.returning(from: before, to: key, cycle: cycle), number)
+            TrackerStageRules.returning(from: before, to: key, cycle: cycle), number, kind: Self.kind(of: item))
         var changed = doc
         Self.write(after, over: before, into: &changed)
         if isTask {
@@ -5048,20 +5106,23 @@ actor TrackerDesk {
         if state.marked, !doc.workflowMark { doc.set("workflow", TrackerFormat.workflowMark) }
     }
 
-    /// The state the rules give, or their refusal about item [number].
+    /// The state the rules give, or their refusal about item [number] of
+    /// [kind].
     private static func ruled(
-        _ result: Result<TrackerStageState, TrackerStageRefusal>, _ number: Int
+        _ result: Result<TrackerStageState, TrackerStageRefusal>, _ number: Int, kind: TrackerCycleKind
     ) throws -> TrackerStageState {
         switch result {
         case let .success(state): return state
-        case let .failure(refusal): throw Self.refusal(refusal, number)
+        case let .failure(refusal): throw Self.refusal(refusal, number, kind: kind)
         }
     }
 
-    private static func refusal(_ refusal: TrackerStageRefusal, _ number: Int) -> TrackerRefusal {
+    private static func refusal(
+        _ refusal: TrackerStageRefusal, _ number: Int, kind: TrackerCycleKind
+    ) -> TrackerRefusal {
         switch refusal {
-        case let .gate(key): .gate(number, key)
-        case let .noWayBack(key): .noWayBack(number, key)
+        case let .gate(key): .gate(number, key, kind: kind)
+        case let .noWayBack(key): .noWayBack(number, key, kind: kind)
         case let .stageSkip(key): .stageSkip(number, key)
         case let .gateSkip(key): .gateSkip(number, key)
         case let .stageMissed(key): .stageMissed(number, key)

@@ -354,9 +354,10 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
                         onSend: widget.book.shownSend,
                         // At its place in the centre: beside the console
                         // holding it, on its epic's page or on its own
-                        // (task 125).
+                        // (task 125); the holding session's Conversation
+                        // first (task 238).
                         onOpen: (number) =>
-                            widget.links?.trackerItem?.call(main, number),
+                            widget.links?.pressItem?.call(main, number),
                         onHover: widget.onHover,
                         cardFor: widget.cardFor,
                         onCardChanged: widget.onCardChanged,

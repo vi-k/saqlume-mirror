@@ -10,13 +10,14 @@ import 'package:saqlume/console/drawer_line.dart';
 import 'package:saqlume/console/drawer_menu.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/panel/block_arrangement.dart' show CompactBlockKind;
+import 'package:saqlume/panel/block_colour.dart' show BlockColoursScope;
 import 'package:saqlume/panel/blocks/section_colours.dart'
-    show SectionHue, SectionPaint;
+    show SectionHue, SectionPaint, defaultSectionPaint;
 import 'package:saqlume/panel/compact_block.dart';
 import 'package:saqlume/panel/palette_strip.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_card.dart' show TrackerTaskCard;
-import 'package:saqlume/tracker/tracker_model.dart' show trackerNewTabPath;
 import 'package:saqlume/window/file_tabs_bar.dart';
 import 'package:saqlume/window/window_layout.dart';
 
@@ -38,6 +39,7 @@ void main() {
   final moved = <(String, int)>[];
   final pressed = <String?>[];
   final closed = <String>[];
+  var pagesClosed = 0;
 
   Future<void> show(
     WidgetTester tester,
@@ -50,13 +52,15 @@ void main() {
     TrackerBook? tracker,
     Set<String> fleeting = const {},
     String? page,
-    bool item = false,
-    List<String> epicTasks = const [],
+    String? item,
     Map<DrawerKind, DrawerColour>? chosen,
+    Map<CompactBlockKind, DrawerColour>? blocks,
+    double textScale = 1,
   }) async {
     moved.clear();
     pressed.clear();
     closed.clear();
+    pagesClosed = 0;
     tester.view
       ..physicalSize = Size(width, 200)
       ..devicePixelRatio = 1;
@@ -66,21 +70,27 @@ void main() {
         locale: const Locale('en'),
         localizationsDelegates: localizationDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
+        builder: (context, child) => MediaQuery.withClampedTextScaling(
+          minScaleFactor: textScale,
+          maxScaleFactor: textScale,
+          child: child!,
+        ),
         home: Material(
           child: Align(
             alignment: Alignment.topLeft,
             child: _Chosen(
               start: chosen,
+              blocks: blocks,
               child: FileTabsBar(
                 tabs: tabs,
                 page: page,
                 item: item,
-                epicTasks: epicTasks,
                 tracker: tracker,
                 fleeting: fleeting,
                 onShow: pressed.add,
                 onMove: (path, to) => moved.add((path, to)),
                 onClose: closed.add,
+                onClosePage: () => pagesClosed++,
                 onEdit: (_) {},
                 onReveal: (_) {},
                 home: home,
@@ -240,10 +250,10 @@ void main() {
     expect(find.text('Source'), findsNothing);
   });
 
-  // «в табе при открытии задачи надо как-то разумно сокращать выводимый
-  // текст» (the owner, 2026-11-28): a task's `#N Title` cut with «…» at 240
-  // points, whole in its tooltip; a file's name stands whole.
-  testWidgets("a task's tab is cut at 240 points, a file's is not", (
+  // A file's name stands whole while there is room; a tracker item's tab
+  // is its number alone and never cut (task 238, requirement 7: «Номер
+  // стоит всегда... Ни названия, ни этапа»).
+  testWidgets("a file's name stands whole, an item's tab is its number", (
     tester,
   ) async {
     final long = '/Users/owner/work/docs/${'a-very-long-name-' * 4}.md';
@@ -254,18 +264,11 @@ void main() {
       greaterThan(240),
     );
     expect(find.byTooltip(long), findsOneWidget);
-
-    final label = find.text('#13', skipOffstage: false);
-    final text = tester.widget<Text>(label);
-    expect(text.overflow, TextOverflow.ellipsis);
-    expect(text.maxLines, 1);
-    final boxes = tester.widgetList<ConstrainedBox>(
-      find.ancestor(
-        of: label,
-        matching: find.byType(ConstrainedBox, skipOffstage: false),
-      ),
+    final label = find.text('#13');
+    expect(
+      tester.renderObject<RenderParagraph>(label).didExceedMaxLines,
+      isFalse,
     );
-    expect([for (final box in boxes) box.constraints.maxWidth], contains(240));
   });
 
   // The owner on 2026-11-22: «в тултипе на вкладке каталог пользователя
@@ -514,24 +517,23 @@ void main() {
     // Its page under it: the console's ground, as no line.
     expect(lineColour(), ground);
 
-    // An item's page: its tab the sky of a task held, no black, and its
-    // line under the tabs. «цвет табов задач и эпиков везде сделай
-    // небесным. никакого чёрного» (the owner, task 125).
+    // An item's page: its tab its block's colour, grey with none read or
+    // chosen (task 238), no black, and its line under the tabs.
     await show(tester, const FileTabs(files: []), page: '#10 Payments');
-    final skyOff = fill(page);
+    final plain = fill(page);
     await show(
       tester,
       const FileTabs(files: []),
-      page: '#10 Payments',
-      item: true,
+      page: '#10',
+      item: 'tracker:/Users/owner/work#10',
     );
-    final sky = drawerLineColours(
+    final grey = drawerLineColours(
       Theme.of(tester.element(page)).brightness,
-      trackerTaskPaint,
+      defaultSectionPaint,
     );
-    expect(fill(page), isNot(skyOff));
-    expect(fill(page), Color.alphaBlend(sky.fill, ground));
-    expect(lineColour(), sky.line);
+    expect(fill(page), isNot(plain));
+    expect(fill(page), Color.alphaBlend(grey.fill, ground));
+    expect(lineColour(), grey.line);
   });
 
   // «правая кнопка на табе Беседы должна вызывать контекстное меню Беседы»
@@ -724,725 +726,492 @@ void main() {
     expect(moved, isEmpty);
   });
 
-  group('tasks held', () {
-    // Task 62 of the tracker: «показывать её вкладкой на ряду с консолью,
-    // сразу справа от неё. без крестика, т.е. без возможности закрыть».
+  // Task 238: «Каждая задача и каждый эпик — своя вкладка», «У каждой
+  // вкладки эпика, задачи и выпуска есть крестик», «На табе только
+  // номер», «Цвет вкладки и её текста — цвет блока панели».
+  group('tracker items', () {
     String task(int number) => 'tracker:/Users/owner/work#$number';
+    SectionPaint chosen(SectionHue hue) =>
+        SectionPaint(hue: hue, step: 0, byOwner: true);
+    Finder closeOf(String label) => find.descendant(
+      of: find.ancestor(of: find.text(label), matching: find.byType(InkWell)),
+      matching: find.byType(BlockAction),
+    );
+    const groups = [
+      'file-tabs-tasks',
+      'file-tabs-epicTasks',
+      'file-tabs-pages',
+      'file-tabs-done',
+      'file-tabs-epics',
+    ];
+    // The blocks as the owner chose them in the mock: In progress yellow,
+    // Backlog green, Deferred muted sky, Releases red, the Archive grey.
+    const blocks = {
+      CompactBlockKind.trackerWorking: DrawerColour.hue(SectionHue.yellow),
+      CompactBlockKind.todo: DrawerColour.hue(SectionHue.green),
+      CompactBlockKind.trackerDeferred: DrawerColour.hue(SectionHue.mutedSky),
+      CompactBlockKind.trackerReleases: DrawerColour.hue(SectionHue.red),
+    };
 
-    testWidgets('a task held stands right of the console with no cross, in '
-        "a task's sky, room after it", (tester) async {
-      await show(
-        tester,
-        FileTabs(
-          files: [task(13), files[0], files[1]],
-          shown: files[0],
-          held: [task(13)],
-        ),
-        width: 1200,
-      );
-      final held = tester.getRect(find.text('Task'));
-      expect(
-        held.left,
-        greaterThan(tester.getRect(find.text('Console')).right),
-      );
-      expect(
-        find.descendant(
-          of: find.ancestor(
-            of: find.text('Task'),
-            matching: find.byType(InkWell),
-          ),
-          matching: find.byType(BlockAction),
-        ),
-        findsNothing,
-      );
-      expect(find.byType(BlockAction), findsNWidgets(2), reason: 'the files');
-      // «табы вкладок задач сделать небесного цвета» (task 115): not shown,
-      // no fill and its words muted on the bar's ground; a file's tab wears
-      // none.
-      expect(fillOf(tester, 'Task'), isNull);
-      expect(wordsOf(tester, 'Task'), muted(tester, trackerTaskPaint));
-      expect(fillOf(tester, 'file-1.md'), isNull);
-      final apart = tester.getRect(
-        find.byKey(const ValueKey('file-tabs-apart')),
-      );
-      expect(apart.left, greaterThanOrEqualTo(held.right));
-      expect(
-        tester.getRect(find.text('file-0.md')).left,
-        greaterThanOrEqualTo(apart.right),
-      );
-      await tester.tap(find.text('Task'), kind: PointerDeviceKind.mouse);
-      await tester.pumpAndSettle();
-      expect(pressed, [task(13)]);
-    });
-
-    testWidgets('a task held is not carried, and a file carried left of the '
-        'files goes after the tasks', (tester) async {
-      await show(
-        tester,
-        FileTabs(
-          files: [task(13), files[0], files[1]],
-          shown: files[0],
-          held: [task(13)],
-        ),
-        width: 1200,
-      );
-      final width = tester.getRect(find.byKey(ValueKey(files[0]))).width;
-      await carry(tester, 'Task', width * 2);
-      expect(moved, isEmpty);
-      await carry(tester, 'file-1.md', -width * 4);
-      expect(moved, [(files[1], 1)]);
-      expect(
-        tester.getRect(find.text('Task')).right,
-        lessThanOrEqualTo(tester.getRect(find.text('file-0.md')).left),
-      );
-    });
-
-    testWidgets('a task open as a tab like any goes among those held and '
-        'back, shown all along', (tester) async {
-      await show(
-        tester,
-        FileTabs(files: [files[0], task(13)], shown: task(13)),
-        width: 1200,
-      );
-      expect(find.byType(BlockAction), findsNWidgets(2));
-      await show(
-        tester,
-        FileTabs(
-          files: [task(13), files[0]],
-          shown: task(13),
-          held: [task(13)],
-        ),
-        width: 1200,
-      );
-      expect(tester.takeException(), isNull);
-      expect(find.text('Task'), findsOneWidget);
-      expect(find.byType(BlockAction), findsOneWidget);
-      await show(
-        tester,
-        FileTabs(files: [task(13), files[0]], shown: task(13)),
-        width: 1200,
-      );
-      expect(tester.takeException(), isNull);
-      expect(find.byType(BlockAction), findsNWidgets(2));
-      expect(find.byKey(const ValueKey('file-tabs-held-line')), findsNothing);
-    });
-
-    // «задачи, которые выполняет сессия, показывать после Беседы ... на
-    // вкладках задач показывать этап» (the owner's task 74, 2026-12-03),
-    // and then «прикрепленную вкладку с задачей переименуй в "Задача" и
-    // больше ничего. прочие вкладки с задачами остаются как есть», «тултип
-    // не надо. если две задачи, то "Задача #99" без названия» (task 115,
-    // 2026-12-05).
-    testWidgets('a task held stands as Task and nothing else, two as Task '
-        'with their numbers, with no tip', (tester) async {
-      final book = await trackerOf(tester, [
-        _item(13, status: 'working', stage: 'build'),
-        _item(14, status: 'working'),
-        _item(15, status: 'done'),
-      ]);
-      Finder tips(Finder words) =>
-          find.ancestor(of: words, matching: find.byType(Tooltip));
-      await show(
-        tester,
-        FileTabs(
-          files: [task(13), task(15), files[0]],
-          shown: files[0],
-          held: [task(13)],
-        ),
-        width: 1200,
-        tracker: book,
-      );
-      expect(find.text('Task'), findsOneWidget);
-      expect(find.text('#13 Task 13'), findsNothing);
-      expect(find.text(' · Build'), findsNothing);
-      expect(tips(find.text('Task')), findsNothing);
-
-      await show(
-        tester,
-        FileTabs(
-          files: [task(13), task(14), task(15), files[0]],
-          shown: files[0],
-          held: [task(13), task(14)],
-        ),
-        width: 1200,
-        tracker: book,
-      );
-      expect(find.text('Task'), findsNothing);
-      expect(find.text('Task #13'), findsOneWidget);
-      expect(find.text('Task #14'), findsOneWidget);
-      expect(find.text('#13 Task 13'), findsNothing);
-      expect(tips(find.text('Task #13')), findsNothing);
-      expect(tips(find.text('Task #14')), findsNothing);
-      // A task not held keeps its number and title, and its tip.
-      expect(find.text('#15 Task 15'), findsOneWidget);
-      expect(tips(find.text('#15 Task 15')), findsOneWidget);
-    });
-
-    // «на табе эпика написать Эпик (без номера)» (the owner, task 134): an
-    // epic held stands as Epic, with no tip, as a task held as Task. It wore
-    // its name till then (codex review of task 115, finding 11).
-    testWidgets('an epic held stands as Epic beside a task held as Task', (
+    testWidgets('each item is a tab of its own with a close, named by its '
+        'number, an epic and a release by their kind too, never a group', (
       tester,
     ) async {
       final book = await trackerOf(tester, [
-        _item(13, status: 'working'),
-        _epic(14),
-      ]);
-      Finder tips(Finder words) =>
-          find.ancestor(of: words, matching: find.byType(Tooltip));
-      await show(
-        tester,
-        FileTabs(
-          files: [task(13), task(14), files[0]],
-          shown: files[0],
-          held: [task(13), task(14)],
-        ),
-        width: 1200,
-        tracker: book,
-      );
-      expect(find.text('Epic'), findsOneWidget);
-      expect(find.text('#14 Epic 14'), findsNothing);
-      expect(tips(find.text('Epic')), findsNothing);
-      expect(find.text('Task'), findsOneWidget);
-      expect(find.text('Task #13'), findsNothing);
-      // The epic first, after History's place.
-      expect(
-        tester.getRect(find.text('Task')).left,
-        greaterThanOrEqualTo(tester.getRect(find.text('Epic')).right),
-      );
-      expect(wordsOf(tester, 'Epic'), muted(tester, trackerTaskPaint));
-    });
-
-    // «при работе эпика вкладка эпика встаёт отдельной от других задач
-    // вкладкой ... с другими задачами она не объединяется. на табе эпика
-    // написать Эпик (без номера). задачи эпика идут отдельной
-    // вкладкой-группой» (the owner, task 134).
-    testWidgets("beside its lead's console an epic stands apart as Epic, its "
-        'tasks one pinned group after it', (tester) async {
-      final book = await trackerOf(tester, [
-        _epic(20),
-        {..._item(21, status: 'working', stage: 'build'), 'epic': 20},
-        {..._item(22, status: 'working', stage: 'build'), 'epic': 20},
-        {..._item(23), 'epic': 20},
-      ]);
-      final epicTasks = [task(21), task(22), task(23)];
-      final tabs = FileTabs(
-        files: [task(20), task(21), task(22), files[0]],
-        shown: files[0],
-        held: [task(20), task(21), task(22)],
-      );
-      for (final width in [1600.0, 300.0]) {
-        await show(
-          tester,
-          tabs,
-          width: width,
-          tracker: book,
-          epicTasks: epicTasks,
-        );
-        final epic = find.text('Epic');
-        final group = find.byKey(const ValueKey('file-tabs-epicTasks'));
-        expect(epic, findsOneWidget, reason: 'at $width');
-        expect(group, findsOneWidget, reason: 'one group at $width');
-        expect(
-          find.descendant(of: group, matching: epic),
-          findsNothing,
-          reason: 'the epic not in a group at $width',
-        );
-        expect(
-          find.byKey(const ValueKey('file-tabs-tasks')),
-          findsNothing,
-          reason: "the epic's tasks held not again among those held",
-        );
-        expect(find.text('Task'), findsNothing);
-        expect(find.text('Tasks 3'), findsOneWidget);
-        // The epic, its group right after it, then the room before the
-        // tabs with a close.
-        expect(
-          tester.getRect(group).left,
-          greaterThanOrEqualTo(tester.getRect(epic).right),
-        );
-        expect(
-          tester.getRect(find.byKey(const ValueKey('file-tabs-apart'))).left,
-          greaterThanOrEqualTo(tester.getRect(group).right),
-        );
-      }
-
-      await show(
-        tester,
-        tabs,
-        width: 1600,
-        tracker: book,
-        epicTasks: epicTasks,
-      );
-      expect(find.text('file-0.md'), findsOneWidget);
-      expect(wordsOf(tester, 'Tasks 3'), muted(tester, trackerTaskClosedPaint));
-      await hover(tester, find.byKey(const ValueKey('file-tabs-epicTasks')));
-      for (final path in epicTasks) {
-        final row = find.byKey(ValueKey('file-tabs-list-$path'));
-        expect(row, findsOneWidget);
-        expect(
-          find.descendant(of: row, matching: find.byType(BlockAction)),
-          findsNothing,
-          reason: 'no close',
-        );
-        expect(
-          find.descendant(of: row, matching: find.text('Build')),
-          path == task(23) ? findsNothing : findsOneWidget,
-          reason: 'the stage of those the session holds',
-        );
-      }
-    });
-
-    // A task the lead holds of no epic of its stands after the epic's
-    // group, as Task (task 134).
-    testWidgets("a task the lead holds of no epic stands after the epic's "
-        'group', (tester) async {
-      final book = await trackerOf(tester, [
-        _epic(20),
-        {..._item(21, status: 'working', stage: 'build'), 'epic': 20},
-        _item(30, status: 'working', stage: 'build'),
-      ]);
-      await show(
-        tester,
-        FileTabs(
-          files: [task(20), task(21), task(30)],
-          shown: task(30),
-          held: [task(20), task(21), task(30)],
-        ),
-        width: 1600,
-        tracker: book,
-        epicTasks: [task(21)],
-      );
-      final group = find.byKey(const ValueKey('file-tabs-epicTasks'));
-      expect(find.text('Tasks 1'), findsOneWidget);
-      expect(find.text('Task'), findsOneWidget, reason: 'the one held apart');
-      expect(
-        tester.getRect(find.text('Task')).left,
-        greaterThanOrEqualTo(tester.getRect(group).right),
-      );
-      expect(
-        tester.getRect(group).left,
-        greaterThanOrEqualTo(tester.getRect(find.text('Epic')).right),
-      );
-    });
-
-    // The review of task 134: a task of the epic the lead holds, shown,
-    // draws the line of the group it stands in, the muted sky, and a task's
-    // draft stands among the files, not as a second «Tasks».
-    testWidgets("beside its lead's console a task of the epic shown draws "
-        "its group's muted line, a draft stands among the files", (
-      tester,
-    ) async {
-      final book = await trackerOf(tester, [
-        _epic(20),
+        {..._epic(20), 'session': 'lead'},
         {..._item(21, status: 'working', stage: 'build'), 'epic': 20},
         {..._item(22), 'epic': 20},
-        _item(30, status: 'working', stage: 'build'),
-        _item(31),
+        {..._item(23, status: 'done'), 'epic': 20},
+        _item(30, status: 'working'),
+        _release(5),
       ]);
-      final draft = trackerNewTabPath('/Users/owner/work', 'd1');
-      FileTabs tabs(String shown) => FileTabs(
-        files: [
-          task(20),
-          task(21),
-          task(30),
-          draft,
-          task(31),
-          files[0],
-          files[1],
-        ],
-        shown: shown,
-        held: [task(20), task(21), task(30)],
-      );
-      Color line() => tester
-          .widget<ColoredBox>(
-            find.descendant(
-              of: find.byKey(const ValueKey('file-tabs-line')),
-              matching: find.byType(ColoredBox),
-            ),
-          )
-          .color;
-      Color lineOf({required bool held}) {
-        final context = tester.element(find.byType(FileTabsBar));
-        return drawerLineColours(
-          Theme.of(context).brightness,
-          trackerTaskTabPaint(context, held: held),
-        ).line;
-      }
-
-      Future<void> showing(String shown, {double width = 1600}) => show(
-        tester,
-        tabs(shown),
-        width: width,
-        tracker: book,
-        epicTasks: [task(21), task(22)],
-      );
-      await showing(task(21));
-      expect(lineOf(held: false), isNot(lineOf(held: true)));
-      expect(line(), lineOf(held: false), reason: "the epic's group's");
-      await showing(task(30));
-      expect(line(), lineOf(held: true), reason: 'a task held apart');
-
-      expect(find.byKey(const ValueKey('file-tabs-pages')), findsNothing);
-      final strip = find.byKey(const ValueKey('file-tabs-files-strip'));
-      expect(
-        find.descendant(of: strip, matching: find.byType(Text)),
-        findsNWidgets(4),
-        reason: 'the draft, the task of no epic and the two files',
-      );
-      // Short of room they go into one tab together.
-      await showing(files[0], width: 560);
-      expect(find.byKey(const ValueKey('file-tabs-pages')), findsNothing);
-      expect(find.byKey(const ValueKey('file-tabs-files')), findsOneWidget);
-    });
-
-    // «если задач три и больше (или они не помещаются), тоже объединять в
-    // одну вкладку».
-    testWidgets('three tasks held stand as one tab, room or not, listed with '
-        'their stages and no close', (tester) async {
-      final book = await trackerOf(tester, [
-        for (final number in [1, 2, 3])
-          _item(number, status: 'working', stage: 'build'),
-      ]);
-      final held = [task(1), task(2), task(3)];
-      await show(
-        tester,
-        FileTabs(files: [...held, files[0]], shown: task(2), held: held),
-        width: 1600,
-        tracker: book,
-      );
-      final group = find.byKey(const ValueKey('file-tabs-tasks'));
-      expect(group, findsOneWidget);
-      expect(find.text('Tasks 3: '), findsOneWidget);
-      expect(
-        find.descendant(of: group, matching: find.text('#2 Task 2')),
-        findsOneWidget,
-      );
-      // A tracker task's sky, bright for the task shown in it (task 115).
-      expect(fillOf(tester, 'Tasks 3: '), solid(tester, trackerTaskPaint));
-      expect(find.text('file-0.md'), findsOneWidget, reason: 'room for it');
-
-      await hover(tester, group);
-      for (final path in held) {
-        final row = find.byKey(ValueKey('file-tabs-list-$path'));
-        expect(
-          find.descendant(of: row, matching: find.text('Build')),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(of: row, matching: find.byType(BlockAction)),
-          findsNothing,
-        );
-      }
-      await tester.tap(
-        find.byKey(ValueKey('file-tabs-list-${task(3)}')),
-        kind: PointerDeviceKind.mouse,
-      );
-      expect(pressed, [task(3)]);
-    });
-
-    // «на вкладке-группе задач написано "Файлы". я бы хотел там увидеть
-    // "Задачи"», then «файлы гоуппируй отдельной вкладкой, задачи
-    // отдельной» (the owner, task 125).
-    testWidgets('the pages of tasks group apart from the files, as Tasks', (
-      tester,
-    ) async {
-      final book = await trackerOf(tester, [
-        for (var number = 21; number <= 23; number++)
-          _item(number, status: 'working', stage: 'build'),
-      ]);
-      final pages = [
-        for (var number = 21; number <= 23; number++) task(number),
-      ];
       final tabs = FileTabs(
-        files: [pages[0], ...files.take(3), pages[1], pages[2]],
-        shown: files[0],
+        files: [task(20), task(21), task(30), task(5), task(22), task(23)],
+        shown: task(21),
+        held: [task(20), task(21), task(30), task(5)],
       );
-      // Room for all: the pages among the files, as they stand.
-      await show(tester, tabs, width: 1600, tracker: book);
-      expect(find.byKey(const ValueKey('file-tabs-pages')), findsNothing);
-      expect(find.byKey(const ValueKey('file-tabs-files')), findsNothing);
-      expect(
-        tester.getRect(find.text('file-0.md')).left,
-        greaterThanOrEqualTo(tester.getRect(find.text('#21 Task 21')).right),
-      );
-      expect(
-        tester.getRect(find.text('#22 Task 22')).left,
-        greaterThanOrEqualTo(tester.getRect(find.text('file-2.md')).right),
-      );
-      // No room: the files first, then the pages, each a tab of its own.
-      await show(tester, tabs, width: 300, tracker: book);
-      expect(find.byKey(const ValueKey('file-tabs-pages')), findsOneWidget);
-      expect(find.byKey(const ValueKey('file-tabs-files')), findsOneWidget);
-      expect(find.text('Tasks 3'), findsOneWidget);
-      expect(find.text('Files 3: '), findsOneWidget);
-      expect(
-        tester.getRect(find.byKey(const ValueKey('file-tabs-files'))).left,
-        greaterThanOrEqualTo(
-          tester.getRect(find.byKey(const ValueKey('file-tabs-pages'))).right,
-        ),
-      );
-      // A group of pages wears the tasks' muted sky.
-      expect(wordsOf(tester, 'Tasks 3'), muted(tester, trackerTaskClosedPaint));
-    });
-
-    // «давай на странице эпика всегда будем показывать все его задачи
-    // и всегда во вкладке группе. там видно и все задачи, и их кол-во.
-    // закрывать их крестиком будет нельзя» (the owner, task 125).
-    testWidgets("an epic's page has all its tasks in one group, none with a "
-        'close', (tester) async {
-      final book = await trackerOf(tester, [
-        _item(21, status: 'working', stage: 'build'),
-        _item(22),
-        _item(23, status: 'done'),
-      ]);
-      final pages = [
-        for (var number = 21; number <= 23; number++) task(number),
-      ];
-      // One of them open on the page, and a file; room for all.
-      await show(
-        tester,
-        FileTabs(files: [pages[1], files[0]], shown: pages[1]),
-        page: 'Epic',
-        item: true,
-        epicTasks: pages,
-        width: 1600,
-        tracker: book,
-      );
-      final group = find.byKey(const ValueKey('file-tabs-pages'));
-      expect(group, findsOneWidget, reason: 'grouped with room for all');
-      expect(find.text('Tasks 3: '), findsOneWidget);
-      expect(
-        find.byKey(const ValueKey('file-tabs-done')),
-        findsNothing,
-        reason: 'the one done among them',
-      );
-      expect(find.text('file-0.md'), findsOneWidget);
-
-      await hover(tester, group);
-      for (final path in pages) {
-        final row = find.byKey(ValueKey('file-tabs-list-$path'));
-        expect(row, findsOneWidget);
-        expect(
-          find.descendant(of: row, matching: find.byType(BlockAction)),
-          findsNothing,
-          reason: 'no close',
-        );
+      for (final width in [1600.0, 300.0]) {
+        await show(tester, tabs, width: width, tracker: book);
+        for (final group in groups) {
+          expect(find.byKey(ValueKey(group)), findsNothing, reason: group);
+        }
+        expect(find.textContaining('Task 2'), findsNothing, reason: 'no title');
+        expect(find.textContaining('Build'), findsNothing, reason: 'no stage');
       }
-      // One not open on the page yet is asked for all the same.
-      await tester.tap(
-        find.byKey(ValueKey('file-tabs-list-${pages[2]}')),
-        kind: PointerDeviceKind.mouse,
-      );
+      await show(tester, tabs, width: 1600, tracker: book);
+      for (final label in [
+        'Epic #20',
+        '#21',
+        '#30',
+        'Release #5',
+        '#22',
+        '#23',
+      ]) {
+        expect(find.text(label), findsOneWidget, reason: label);
+        expect(closeOf(label), findsOneWidget, reason: label);
+      }
+      await tester.tap(closeOf('#21'), kind: PointerDeviceKind.mouse);
       await tester.pump();
-      expect(pressed, [pages[2]]);
-    });
+      expect(closed, [task(21)]);
+      await tester.tap(closeOf('Epic #20'), kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      expect(closed, [task(21), task(20)]);
+      expect(pressed, isEmpty);
 
-    // The review of task 125: on an epic's page its group has its tasks
-    // alone; a new task's draft opened there, and a task of no epic, stand
-    // among the files with a close, not lost.
-    testWidgets("an epic's page keeps a draft and another task among the "
-        'files', (tester) async {
-      final book = await trackerOf(tester, [_item(21), _item(30)]);
-      final draft = trackerNewTabPath('/Users/owner/work', 'd1');
+      // One alone has its number all the same.
       await show(
         tester,
-        FileTabs(files: [draft, task(30), files[0]], shown: draft),
-        page: 'Epic',
-        item: true,
-        epicTasks: [task(21)],
-        width: 1600,
+        FileTabs(files: [task(30)], held: [task(30)]),
         tracker: book,
       );
-      expect(find.byKey(const ValueKey('file-tabs-pages')), findsOneWidget);
-      expect(find.text('Tasks 1'), findsOneWidget, reason: 'the draft not in');
-      expect(find.text('#30 Task 30'), findsOneWidget);
-      expect(find.text('file-0.md'), findsOneWidget);
-      final strip = find.byKey(const ValueKey('file-tabs-files-strip'));
-      expect(
-        find.descendant(of: strip, matching: find.text('#30 Task 30')),
-        findsOneWidget,
+      expect(find.text('#30'), findsOneWidget);
+      await show(
+        tester,
+        FileTabs(files: [task(20)], held: [task(20)]),
+        tracker: book,
       );
-      expect(
-        find.descendant(of: strip, matching: find.byType(Text)),
-        findsNWidgets(3),
-        reason: 'the draft, the task and the file',
-      );
+      expect(find.text('Epic #20'), findsOneWidget);
     });
 
-    // «после выполнения задача показывается отдельной вкладкой с крестиком
-    // (как сейчас) или уходит во вкладку Выполненные, если не вмещается».
-    testWidgets('a task done stands after those held with a close, and with '
-        'no room goes into Done after the files', (tester) async {
+    testWidgets("the pointer on an item's tab names its number, title and "
+        'stage', (tester) async {
       final book = await trackerOf(tester, [
         _item(13, status: 'working', stage: 'build'),
-        _item(14, status: 'done'),
-        _item(15, status: 'dropped'),
+        _item(14),
+        _release(5),
+      ]);
+      await show(
+        tester,
+        FileTabs(files: [task(13), task(14), task(5)], held: [task(13)]),
+        width: 1200,
+        tracker: book,
+      );
+      expect(find.byTooltip('#13 Task 13 · Build'), findsOneWidget);
+      expect(find.byTooltip('#14 Task 14'), findsOneWidget);
+      expect(find.byTooltip('#5 Release 5'), findsOneWidget);
+    });
+
+    testWidgets('the epics stand first, the items held after, then the '
+        'others, then the files, as orderOf says', (tester) async {
+      final book = await trackerOf(tester, [
+        _item(13, status: 'working'),
+        {..._epic(20), 'session': 'lead'},
+        _item(14),
       ]);
       final tabs = FileTabs(
-        files: [task(13), task(14), task(15), ...files.take(3)],
+        files: [task(13), task(20), files[0], task(14), files[1]],
         shown: files[0],
-        held: [task(13)],
+        held: [task(13), task(20)],
       );
       await show(tester, tabs, width: 1600, tracker: book);
-      final held = tester.getRect(find.text('Task'));
-      final done = tester.getRect(find.text('#14 Task 14'));
-      // Room between the tasks held and those with a close, none among
-      // those with a close (task 115).
-      final apart = tester.getRect(
-        find.byKey(const ValueKey('file-tabs-apart')),
-      );
-      expect(apart.left, greaterThanOrEqualTo(held.right));
-      expect(done.left, greaterThanOrEqualTo(apart.right));
-      expect(find.byKey(const ValueKey('file-tabs-apart')), findsOneWidget);
-      expect(
-        tester.getRect(find.text('file-0.md')).left,
-        greaterThan(tester.getRect(find.text('#15 Task 15')).right),
-      );
-      expect(
-        find.byType(BlockAction),
-        findsNWidgets(5),
-        reason: 'the two done and the three files',
-      );
-      // The tasks done in a task's sky too, «все. и выполненные тоже»,
-      // muted, as every task's tab with a close: «цвет у табов задач
-      // с крестиком сделай приглушённым небесным» (the owner's task 115,
-      // 2026-12-05). The task held keeps the sky.
-      expect(trackerTaskClosedPaint.hue, SectionHue.mutedSky);
-      expect(
-        wordsOf(tester, '#14 Task 14'),
-        muted(tester, trackerTaskClosedPaint),
-      );
-      expect(
-        wordsOf(tester, '#15 Task 15'),
-        muted(tester, trackerTaskClosedPaint),
-      );
-      expect(wordsOf(tester, 'Task'), muted(tester, trackerTaskPaint));
-      // A file shown: the console's ground under the tabs, as no line.
-      final brightness = Theme.of(tester.element(bar)).brightness;
-      Color line() => tester
-          .widget<ColoredBox>(
-            find.descendant(
-              of: find.byKey(const ValueKey('file-tabs-line')),
-              matching: find.byType(ColoredBox),
-            ),
-          )
-          .color;
-      expect(line(), consoleTheme(brightness).background);
+      final order = FileTabsBar.orderOf(tabs, book);
+      expect(order, [task(20), task(13), task(14), files[0], files[1]]);
+      final lefts = [
+        for (final label in [
+          'Epic #20',
+          '#13',
+          '#14',
+          'file-0.md',
+          'file-1.md',
+        ])
+          tester.getRect(find.text(label)).left,
+      ];
+      expect(lefts, [...lefts]..sort(), reason: 'in that order on the bar');
+    });
 
-      await show(tester, tabs, width: 1100, tracker: book);
-      expect(find.byKey(const ValueKey('file-tabs-files')), findsOneWidget);
-      expect(find.byKey(const ValueKey('file-tabs-done')), findsNothing);
-      await show(tester, tabs, width: 900, tracker: book);
-      expect(find.byKey(const ValueKey('file-tabs-files')), findsOneWidget);
-      expect(find.byKey(const ValueKey('file-tabs-done')), findsOneWidget);
-      expect(find.text('Done 2'), findsOneWidget);
-      expect(find.text('Task'), findsOneWidget, reason: 'one held');
-      // A group of tasks wears their sky, the files' group none; the file
-      // shown is among the files.
-      expect(fillOf(tester, 'Done 2'), isNull);
-      expect(wordsOf(tester, 'Done 2'), muted(tester, trackerTaskClosedPaint));
+    testWidgets("an item's tab and its words wear the colour of its block, "
+        'held or not, and grey with none chosen', (tester) async {
+      final book = await trackerOf(tester, [
+        _item(13, status: 'working', stage: 'build'),
+        _item(14),
+        {..._item(15), 'status': 'deferred'},
+        _item(16, status: 'done'),
+        _item(17, status: 'working'),
+        _release(5),
+      ]);
+      final tabs = FileTabs(
+        files: [task(13), task(14), task(15), task(16), task(17), task(5)],
+        shown: task(14),
+        held: [task(13)],
+      );
+      await show(tester, tabs, width: 1600, tracker: book, blocks: blocks);
+      final yellow = chosen(SectionHue.yellow);
+      expect(wordsOf(tester, '#13'), muted(tester, yellow), reason: 'held');
+      expect(wordsOf(tester, '#17'), muted(tester, yellow), reason: 'not held');
+      expect(fillOf(tester, '#17'), isNull);
+      expect(fillOf(tester, '#14'), solid(tester, chosen(SectionHue.green)));
       expect(
-        fillOf(tester, 'Files 3: '),
-        consoleTheme(Theme.of(tester.element(bar)).brightness).background,
+        lineOf(tester),
+        drawerLineColours(Brightness.light, chosen(SectionHue.green)).line,
+        reason: 'the line under the tabs in the colour of the one shown',
+      );
+      expect(
+        wordsOf(tester, '#15'),
+        muted(tester, chosen(SectionHue.mutedSky)),
+      );
+      expect(wordsOf(tester, '#16'), muted(tester, defaultSectionPaint));
+      expect(
+        wordsOf(tester, 'Release #5'),
+        muted(tester, chosen(SectionHue.red)),
       );
 
-      // A task done shown: solid muted sky on the console's ground, its
-      // line under the tabs; a task held shown, the sky's.
-      await show(
-        tester,
-        FileTabs(files: tabs.files, shown: task(14), held: tabs.held),
-        width: 1600,
-        tracker: book,
-      );
-      expect(
-        fillOf(tester, '#14 Task 14'),
-        solid(tester, trackerTaskClosedPaint),
-      );
-      expect(
-        line(),
-        drawerLineColours(brightness, trackerTaskClosedPaint).line,
-      );
-      await show(
-        tester,
-        FileTabs(files: tabs.files, shown: task(13), held: tabs.held),
-        width: 1600,
-        tracker: book,
-      );
-      expect(line(), drawerLineColours(brightness, trackerTaskPaint).line);
+      // A window whose blocks wear no colour: every item's tab grey.
+      await show(tester, tabs, width: 1600, tracker: book, blocks: const {});
+      for (final label in ['#13', '#15', '#17', 'Release #5']) {
+        expect(
+          wordsOf(tester, label),
+          muted(tester, defaultSectionPaint),
+          reason: label,
+        );
+      }
+      expect(fillOf(tester, '#14'), solid(tester, defaultSectionPaint));
     });
 
     // «убери показ карточки задачи из Беседы, из Задачи, из таба Задачи»
-    // (the owner's task 115, 2026-12-05): every tab keeps its tip but
-    // the task held's, «тултип не надо» (the same day).
-    testWidgets("resting on a task's tab opens no card, its tip as a file's", (
-      tester,
-    ) async {
-      final book = await trackerOf(tester, [
-        _item(13, status: 'working', stage: 'build'),
-        _item(14, status: 'done'),
-      ]);
+    // (the owner's task 115, 2026-12-05).
+    testWidgets("resting on an item's tab opens no card", (tester) async {
+      final book = await trackerOf(tester, [_item(13, status: 'working')]);
       await show(
         tester,
-        FileTabs(
-          files: [task(13), task(14), task(15), files[0]],
-          shown: files[0],
-          held: [task(13)],
-        ),
+        FileTabs(files: [task(13), files[0]], held: [task(13)]),
         width: 1200,
         tracker: book,
       );
-      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      await mouse.addPointer(location: const Offset(1100, 150));
-      addTearDown(mouse.removePointer);
-      for (final label in ['Task', '#14 Task 14']) {
-        await mouse.moveTo(tester.getCenter(find.text(label)));
-        await tester.pump(const Duration(milliseconds: 600));
-        expect(find.byType(TrackerTaskCard), findsNothing, reason: label);
-        await mouse.moveTo(const Offset(1100, 150));
-        await tester.pump(const Duration(milliseconds: 300));
-      }
-      for (final words in [
-        find.text('#14 Task 14'),
-        find.textContaining('#15'),
-        find.text('file-0.md'),
-      ]) {
+      final mouse = await hover(tester, find.text('#13'));
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byType(TrackerTaskCard), findsNothing);
+      await mouse.moveTo(const Offset(1100, 150));
+      await tester.pump(const Duration(milliseconds: 300));
+    });
+
+    testWidgets("an item's tab offers no colour of its own", (tester) async {
+      final book = await trackerOf(tester, [_item(13, status: 'working')]);
+      await show(
+        tester,
+        FileTabs(files: [task(13)], held: [task(13)]),
+        tracker: book,
+        chosen: const {},
+        blocks: blocks,
+      );
+      await rightClick(tester, find.text('#13'));
+      expect(find.byType(PaletteStrip), findsNothing);
+      expect(find.text('Open in Code Editor'), findsOneWidget);
+    });
+
+    // «Вид», 3: «Слева закреплены Консоль и Беседа..., справа — группа
+    // «Файлы N»... Между ними прокручиваются вкладки пунктов».
+    testWidgets('items with no room scroll whole between the Conversation '
+        'and the files, which go into one tab at the right', (tester) async {
+      final book = await trackerOf(tester, [
+        {..._epic(207), 'session': 'lead'},
+        for (final number in [237, 238, 195, 213])
+          {..._item(number, status: 'working'), 'epic': 207},
+      ]);
+      final items = [task(207), task(237), task(238), task(195), task(213)];
+      final tabs = FileTabs(
+        files: [...items, ...files.take(3)],
+        shown: items[0],
+        held: items,
+      );
+      await show(tester, tabs, width: 600, tracker: book, conversation: true);
+      expect(tester.takeException(), isNull);
+      final strip = find.byKey(const ValueKey('file-tabs-items'));
+      expect(strip, findsOneWidget);
+      expect(
+        find.descendant(of: strip, matching: find.byType(Scrollable)),
+        findsOneWidget,
+      );
+      final group = find.byKey(const ValueKey('file-tabs-files'));
+      expect(group, findsOneWidget);
+      expect(find.text('Files 3'), findsOneWidget);
+      final view = tester.getRect(strip);
+      expect(
+        view.left,
+        greaterThanOrEqualTo(tester.getRect(find.text('Conversation')).right),
+      );
+      expect(tester.getRect(group).left, greaterThanOrEqualTo(view.right));
+      expect(
+        tester.getRect(group).right,
+        closeTo(tester.getRect(bar).right, 1),
+        reason: 'at the right edge, nothing after it',
+      );
+      // Every item built is whole, none cut.
+      for (final label in ['Epic #207', '#237', '#238', '#195', '#213']) {
+        final words = find.text(label, skipOffstage: false);
+        if (words.evaluate().isEmpty) continue;
         expect(
-          find.ancestor(of: words, matching: find.byType(Tooltip)),
-          findsOneWidget,
+          tester.renderObject<RenderParagraph>(words).didExceedMaxLines,
+          isFalse,
+          reason: label,
         );
       }
+      // At its start, the fade at the right edge alone.
+      expect(find.byKey(const ValueKey('file-tabs-fade-right')), findsOne);
+
+      // The wheel of a mouse turns the strip sideways.
+      final scrollable = tester.state<ScrollableState>(
+        find.descendant(of: strip, matching: find.byType(Scrollable)),
+      );
+      final before = scrollable.position.pixels;
+      final mouse = TestPointer(1, PointerDeviceKind.mouse);
+      await tester.sendEventToBinding(mouse.hover(tester.getCenter(strip)));
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, 40)));
+      await tester.pump();
+      expect(scrollable.position.pixels, greaterThan(before));
+      expect(find.byKey(const ValueKey('file-tabs-fade-both')), findsOne);
+      // As far as it goes: the fade at the left edge alone.
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, 2000)));
+      await tester.pump();
+      expect(scrollable.position.pixels, scrollable.position.maxScrollExtent);
+      expect(find.byKey(const ValueKey('file-tabs-fade-left')), findsOne);
+    });
+
+    testWidgets('a trackpad turns the strip sideways', (tester) async {
+      final numbers = [1, 2, 3, 4, 5, 6];
+      final book = await trackerOf(tester, [
+        for (final number in numbers) _item(number),
+      ]);
+      final items = [for (final number in numbers) task(number)];
+      await show(
+        tester,
+        FileTabs(files: items, shown: items.first),
+        width: 300,
+        tracker: book,
+      );
+      final strip = find.byKey(const ValueKey('file-tabs-items'));
+      final scrollable = tester.state<ScrollableState>(
+        find.descendant(of: strip, matching: find.byType(Scrollable)),
+      );
+      final pad = await tester.startGesture(
+        tester.getCenter(strip),
+        kind: PointerDeviceKind.trackpad,
+      );
+      for (var step = 1; step <= 5; step++) {
+        await pad.panZoomUpdate(
+          tester.getCenter(strip),
+          pan: Offset(-20.0 * step, 0),
+        );
+        await tester.pump();
+      }
+      await pad.panZoomEnd();
+      await tester.pumpAndSettle();
+      expect(scrollable.position.pixels, greaterThan(0));
+    });
+
+    testWidgets('the tab shown is brought into sight, clear of the fade', (
+      tester,
+    ) async {
+      final numbers = [1, 2, 3, 4, 5, 6, 7, 8];
+      final book = await trackerOf(tester, [
+        for (final number in numbers) _item(number),
+      ]);
+      final items = [for (final number in numbers) task(number)];
+      final strip = find.byKey(const ValueKey('file-tabs-items'));
+      Rect tabOf(String label) => tester.getRect(
+        find
+            .ancestor(of: find.text(label), matching: find.byType(InkWell))
+            .first,
+      );
+      await show(
+        tester,
+        FileTabs(files: items, shown: items.first),
+        width: 300,
+        tracker: book,
+      );
       expect(
-        find.ancestor(of: find.text('Task'), matching: find.byType(Tooltip)),
-        findsNothing,
+        find.text('#8').evaluate().isEmpty ||
+            tester.getRect(find.text('#8')).left > 300,
+        isTrue,
+        reason: 'out of sight at first',
+      );
+      for (final (index, label) in [(7, '#8'), (4, '#5'), (1, '#2')]) {
+        await show(
+          tester,
+          FileTabs(files: items, shown: items[index]),
+          width: 300,
+          tracker: book,
+        );
+        final view = tester.getRect(strip);
+        final shown = tabOf(label);
+        expect(shown.left, greaterThanOrEqualTo(view.left), reason: label);
+        expect(shown.right, lessThanOrEqualTo(view.right), reason: label);
+        // Brought exactly as far as it must: the last to the very edge, the
+        // others, come in from the left, the fade's width clear of it.
+        switch (label) {
+          case '#8':
+            expect(shown.right, closeTo(view.right, 0.01), reason: label);
+          case _:
+            expect(
+              shown.left,
+              closeTo(view.left + FileTabsBar.fade, 0.01),
+              reason: label,
+            );
+        }
+      }
+    });
+
+    // Сверка с макетом 238, кадр 4в: подсчёт по ширинам, округлённым
+    // вверх, ставил вкладку на 3.6 pt мимо — ошибка копилась с каждой
+    // вкладкой слева от неё.
+    testWidgets('a tab brought into sight stands where it is laid, '
+        'whatever its words measure', (tester) async {
+      final numbers = [201, 202, 203, 204, 205, 206, 207, 208];
+      final book = await trackerOf(tester, [
+        for (final number in numbers) _item(number),
+      ]);
+      final items = [for (final number in numbers) task(number)];
+      final strip = find.byKey(const ValueKey('file-tabs-items'));
+      Rect tabOf(String label) => tester.getRect(
+        find
+            .ancestor(of: find.text(label), matching: find.byType(InkWell))
+            .first,
+      );
+      await show(
+        tester,
+        FileTabs(files: items, shown: items.first),
+        width: 300,
+        tracker: book,
+        textScale: 1.07,
+      );
+      await show(
+        tester,
+        FileTabs(files: items, shown: items[6]),
+        width: 300,
+        tracker: book,
+        textScale: 1.07,
+      );
+      final view = tester.getRect(strip);
+      expect(tabOf('#207').right, closeTo(view.right - FileTabsBar.fade, 0.01));
+    });
+
+    testWidgets('room parts the Conversation from the items, and the items '
+        'from the files', (tester) async {
+      final book = await trackerOf(tester, [_item(13, status: 'working')]);
+      await show(
+        tester,
+        FileTabs(files: [task(13), files[0]], held: [task(13)]),
+        width: 1200,
+        tracker: book,
+        conversation: true,
+      );
+      final first = tester.getRect(
+        find.byKey(const ValueKey('file-tabs-apart')),
+      );
+      expect(first.width, FileTabsBar.apart);
+      expect(
+        first.left,
+        greaterThanOrEqualTo(tester.getRect(find.text('Conversation')).right),
+      );
+      final second = tester.getRect(
+        find.byKey(const ValueKey('file-tabs-items-apart')),
+      );
+      expect(second.width, FileTabsBar.apart);
+      expect(
+        second.left,
+        greaterThanOrEqualTo(tester.getRect(find.text('#13')).right),
+      );
+      expect(
+        tester.getRect(find.text('file-0.md')).left,
+        greaterThanOrEqualTo(second.right),
       );
     });
 
-    testWidgets('a file carried among the files keeps the tasks done where '
-        'they stand', (tester) async {
+    testWidgets("an item's page has its own tab first with a close, in its "
+        "block's colour", (tester) async {
+      final book = await trackerOf(tester, [
+        {..._item(180), 'status': 'deferred'},
+      ]);
+      await show(
+        tester,
+        const FileTabs(files: []),
+        page: '#180',
+        item: task(180),
+        tracker: book,
+        blocks: blocks,
+      );
+      final mutedSky = chosen(SectionHue.mutedSky);
+      expect(fillOf(tester, '#180'), solid(tester, mutedSky));
+      expect(
+        lineOf(tester),
+        drawerLineColours(Brightness.light, mutedSky).line,
+      );
+      expect(find.byTooltip('#180 Task 180'), findsOneWidget);
+      await tester.tap(closeOf('#180'), kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      expect(pagesClosed, 1);
+      expect(pressed, isEmpty);
+      // A section's page has none.
+      await show(tester, const FileTabs(files: []), page: 'Workflow');
+      expect(closeOf('Workflow'), findsNothing);
+    });
+
+    testWidgets('an item held is not carried; another, among the items, is', (
+      tester,
+    ) async {
       final book = await trackerOf(tester, [
         _item(13, status: 'working'),
-        _item(14, status: 'done'),
+        _item(14),
+        _item(15),
       ]);
       await show(
         tester,
         FileTabs(
-          files: [task(13), files[0], task(14), files[1], files[2]],
+          files: [task(13), task(14), files[0], task(15)],
           shown: files[0],
           held: [task(13)],
         ),
         width: 1600,
         tracker: book,
       );
-      final width = tester.getRect(find.byKey(ValueKey(files[1]))).width;
-      await carry(tester, 'file-2.md', -width * 4);
-      expect(moved, [(files[2], 1)]);
-      moved.clear();
-      await carry(tester, 'file-0.md', width);
-      expect(moved, [(files[0], 3)]);
-      moved.clear();
-      await carry(tester, '#14 Task 14', -width * 2);
-      expect(moved, isEmpty, reason: 'a task done is not carried');
+      final width = tester.getRect(find.text('#14')).width + 40;
+      await carry(tester, '#13', width * 3);
+      expect(moved, isEmpty);
+      await carry(tester, '#15', -width * 2);
+      expect(moved, [(task(15), 1)]);
+      expect(
+        tester.getRect(find.text('#13')).right,
+        lessThanOrEqualTo(tester.getRect(find.text('#14')).left),
+      );
     });
   });
 
@@ -1451,7 +1220,6 @@ void main() {
   // шапкой), на цвет табов фильтров» (the owner's task 115, 2026-12-05):
   // one colour a kind for the window, on every tab.
   group("a tab's colour", () {
-    String task(int number) => 'tracker:/Users/owner/work#$number';
     SectionPaint chosen(SectionHue hue) =>
         SectionPaint(hue: hue, step: 0, byOwner: true);
 
@@ -1506,62 +1274,6 @@ void main() {
       final teal = chosen(SectionHue.teal);
       expect(fillOf(tester, 'Conversation'), solid(tester, teal));
       expect(lineOf(tester), drawerLineColours(Brightness.light, teal).line);
-    });
-
-    testWidgets("a task's tab offers the tasks' colour: those held wear it, "
-        'those with a close its muted one, and a group of files the muted '
-        "one while a task's tab is the one shown in it", (tester) async {
-      final book = await trackerOf(tester, [
-        _item(13, status: 'working', stage: 'build'),
-        _item(14, status: 'done'),
-        _item(16, status: 'open'),
-      ]);
-      await show(
-        tester,
-        FileTabs(
-          files: [task(13), task(14), files[0]],
-          shown: task(14),
-          held: [task(13)],
-        ),
-        width: 1200,
-        tracker: book,
-        chosen: {DrawerKind.taskTab: const DrawerColour.hue(SectionHue.violet)},
-      );
-      final violet = chosen(SectionHue.violet);
-      final mutedViolet = chosen(SectionHue.mutedViolet);
-      expect(fillOf(tester, 'Task'), isNull);
-      expect(wordsOf(tester, 'Task'), muted(tester, violet));
-      expect(fillOf(tester, '#14 Task 14'), solid(tester, mutedViolet));
-      expect(
-        lineOf(tester),
-        drawerLineColours(Brightness.light, mutedViolet).line,
-      );
-
-      await rightClick(tester, find.text('Task'));
-      final strip = find.byType(PaletteStrip);
-      expect(strip, findsOneWidget);
-      expect(tester.widget<PaletteStrip>(strip).ringed, SectionHue.violet);
-      await tester.tap(find.byKey(const Key('taskTab-colour-teal')));
-      await tester.pumpAndSettle();
-      expect(strip, findsNothing, reason: 'closed');
-      expect(wordsOf(tester, 'Task'), muted(tester, chosen(SectionHue.teal)));
-
-      // Review's finding 2: a task's colour under the files' grey group.
-      await show(
-        tester,
-        FileTabs(files: [task(16), ...files], shown: task(16)),
-        tracker: book,
-        chosen: const {},
-      );
-      expect(find.byKey(const ValueKey('file-tabs-files')), findsOneWidget);
-      expect(
-        fillOf(tester, '#16 Task 16'),
-        solid(tester, trackerTaskClosedPaint),
-      );
-      expect(
-        lineOf(tester),
-        drawerLineColours(Brightness.light, trackerTaskClosedPaint).line,
-      );
     });
 
     test("a hue's muted one is the second row's, the grey and a muted hue "
@@ -1621,6 +1333,14 @@ Map<String, Object?> _epic(int number) => {
   'title': 'Epic $number',
 };
 
+/// A release of [_project] as the helper lists it.
+Map<String, Object?> _release(int number) => {
+  ..._item(number),
+  'is_release': true,
+  'status': null,
+  'title': 'Release $number',
+};
+
 /// The stages of [_project]'s tasks.
 const _workflow = <String, Object?>{
   'origin': 'standard',
@@ -1640,9 +1360,12 @@ const _workflow = <String, Object?>{
 /// The window's colours of the tabs, starting from [start], keeping what
 /// the menus choose; none to choose with no [start].
 class _Chosen extends StatefulWidget {
-  const _Chosen({required this.start, required this.child});
+  const _Chosen({required this.start, this.blocks, required this.child});
 
   final Map<DrawerKind, DrawerColour>? start;
+
+  /// The blocks' colours the window has chosen; no scope with none.
+  final Map<CompactBlockKind, DrawerColour>? blocks;
   final Widget child;
 
   @override
@@ -1659,18 +1382,29 @@ class _ChosenState extends State<_Chosen> {
   }
 
   @override
-  Widget build(BuildContext context) => switch (_chosen) {
-    final chosen? => DrawerColoursScope(
-      chosen: chosen,
-      onChoose: (kind, colour) => setState(() {
-        _chosen = {
-          for (final MapEntry(:key, :value) in chosen.entries)
-            if (key != kind) key: value,
-          kind: ?colour,
-        };
-      }),
-      child: widget.child,
-    ),
-    null => widget.child,
-  };
+  Widget build(BuildContext context) {
+    final child = switch (widget.blocks) {
+      final blocks? => BlockColoursScope(
+        chosen: blocks,
+        onChoose: (_, _) {},
+        session: null,
+        child: widget.child,
+      ),
+      null => widget.child,
+    };
+    return switch (_chosen) {
+      final chosen? => DrawerColoursScope(
+        chosen: chosen,
+        onChoose: (kind, colour) => setState(() {
+          _chosen = {
+            for (final MapEntry(:key, :value) in chosen.entries)
+              if (key != kind) key: value,
+            kind: ?colour,
+          };
+        }),
+        child: child,
+      ),
+      null => child,
+    };
+  }
 }

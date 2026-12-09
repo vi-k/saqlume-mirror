@@ -3499,11 +3499,9 @@ void main() {
     Finder inPill(String key, String text) =>
         find.descendant(of: _key(key), matching: find.text(text));
 
-    // «Полоска этапов на её ряду показывает, докуда она дошла» (task 135's
-    // design; the codex review of task 135, finding 5): a waiting task
-    // stands in the Backlog among the tasks nobody began.
-    testWidgets('a waiting task says how far it went by a bar of its stages, '
-        'an open one none', (tester) async {
+    // The owner's word 2026-12-09: «убери полоску у ждущих задач, она без
+    // толку». Task 135 gave a waiting row a bar of its stages; it went.
+    testWidgets('a waiting task carries no bar of its stages', (tester) async {
       await pumpRows(tester, [
         _item(
           4,
@@ -3512,41 +3510,14 @@ void main() {
           stage: 'build',
           entered: const ['design', 'build'],
         ),
-        _item(5, stage: 'build', entered: const ['design', 'build']),
         _item(6),
         _item(7, status: 'waiting', waits: [6], marked: true),
-        _item(8, status: 'waiting', waits: [6]),
-        // Design skipped, Build never entered: both behind it (the second
-        // review of task 135, finding N2).
-        _item(
-          9,
-          status: 'waiting',
-          waits: [6],
-          stage: 'acceptance',
-          entered: const ['acceptance'],
-          skipped: const ['design'],
-        ),
       ], workflow: _workflow);
 
-      final bar = tester.widget<LinearProgressIndicator>(
-        _key('tracker-stage-bar-4'),
-      );
-      expect(bar.value, closeTo(1 / 3, 1e-9));
-      expect(tester.widget<Text>(_key('tracker-stage-count-4')).data, '1/3');
-      expect(
-        tester.getTopLeft(_key('tracker-stage-bar-4')).dy,
-        greaterThan(tester.getBottomLeft(_key('tracker-stage-4')).dy - 0.5),
-        reason: 'under the stage the row says',
-      );
-      expect(_key('tracker-stage-bar-5'), findsNothing);
-      // Not begun, it has gone through none of its stages yet.
-      expect(tester.widget<Text>(_key('tracker-stage-count-7')).data, '0/3');
-      expect(
-        _key('tracker-stage-bar-8'),
-        findsNothing,
-        reason: 'a task from before the stages has no cycle',
-      );
-      expect(tester.widget<Text>(_key('tracker-stage-count-9')).data, '2/3');
+      expect(_key('tracker-stage-4'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(find.text('1/3'), findsNothing);
+      expect(find.text('0/3'), findsNothing);
     });
 
     testWidgets('a task says its stage under its title, and its card accepts '

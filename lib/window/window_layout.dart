@@ -1189,15 +1189,22 @@ final class WindowLayout {
       );
 
   /// [path] open beside the console of the row [key] and shown; a file open
-  /// already keeps its place.
+  /// already keeps its place. An item the row's session holds whose tab was
+  /// closed ([FileTabs.held]) opens among the held ones open, in their
+  /// order, the others after the tabs there (task 238, requirement 2).
   WindowLayout withFileOpened(String key, String path) {
-    final files = fileTabs[key]?.files ?? const <String>[];
+    final tabs = fileTabs[key];
+    final files = tabs?.files ?? const <String>[];
+    final held = tabs?.held ?? const <String>[];
+    final at = held.contains(path)
+        ? held.takeWhile((other) => other != path).where(files.contains).length
+        : files.length;
     return _withFileTabs(
       key,
       FileTabs(
         files: files.contains(path)
             ? files
-            : List.unmodifiable([...files, path]),
+            : List.unmodifiable([...files]..insert(at, path)),
         shown: path,
         held: fileTabs[key]?.held ?? const [],
         sources: fileTabs[key]?.sources ?? const {},
@@ -1269,13 +1276,14 @@ final class WindowLayout {
   /// they stand once it is taken out; past the last it goes last. A file not
   /// open there, or one let go where it stood, changes nothing. The owner's
   /// word of 2026-11-12: «сделать перенос вкладов файлов». A task held
-  /// ([FileTabs.held]) stays where it is, and no tab goes among them.
+  /// ([FileTabs.held]) stays where it is, and no tab goes among those open
+  /// ([FileTabs.heldOpen]).
   WindowLayout withFileMoved(String key, String path, int to) {
     final tabs = fileTabs[key];
     final at = tabs?.files.indexOf(path) ?? -1;
     if (tabs == null || at < 0 || tabs.held.contains(path)) return this;
     final files = [...tabs.files]..removeAt(at);
-    final place = to.clamp(tabs.held.length, files.length);
+    final place = to.clamp(tabs.heldOpen.length, files.length);
     if (place == at) return this;
     files.insert(place, path);
     return _withFileTabs(
@@ -1324,7 +1332,10 @@ final class WindowLayout {
   }
 
   /// The file [path] of the row [key] closed. Shown, it leaves the one on
-  /// its left shown, the console when it was the first.
+  /// its left shown, the console when it was the first. An item the row's
+  /// session holds stays held ([FileTabs.held]), its tab closed till it is
+  /// opened again or let go: task 238, requirement 8, «Пока сессия держит
+  /// пункт, закрытая вкладка сама не возвращается».
   WindowLayout withFileClosed(String key, String path) {
     final tabs = fileTabs[key];
     final at = tabs?.files.indexOf(path) ?? -1;
@@ -1337,15 +1348,12 @@ final class WindowLayout {
         : files[at - 1];
     return _withFileTabs(
       key,
-      files.isEmpty
+      files.isEmpty && tabs.held.isEmpty
           ? null
           : FileTabs(
               files: List.unmodifiable(files),
               shown: shown,
-              held: List.unmodifiable([
-                for (final other in tabs.held)
-                  if (other != path) other,
-              ]),
+              held: tabs.held,
               sources: Set.unmodifiable({
                 for (final other in tabs.sources)
                   if (other != path) other,
@@ -1372,11 +1380,13 @@ final class WindowLayout {
 
   /// The tracker's tasks each row's session holds now, [heldNow] by the
   /// row's key, pinned beside its console ([FileTabs.held]) in the order
-  /// taken: one held before stays where it stands, one new goes after
-  /// them, those of one list in its order. One no longer held leaves the
-  /// row: its tab goes, and the console is shown if it was. One in
-  /// [unsure], whose holder the window cannot judge yet, stays as it is
-  /// held unless another row holds it now. One taken brings the tabs of
+  /// taken: one held before stays where it stands, open or closed, one new
+  /// goes after them, open, those of one list in its order. One no longer
+  /// held leaves the row: its tab goes, and the console is shown if it
+  /// was. One in [unsure], whose holder the window cannot judge yet, stays
+  /// as it is held, open or closed, unless another row holds it now. A tab
+  /// closed while held does not come back here: task 238, requirement 8.
+  /// One taken brings the tabs of
   /// its own page ([trackerPageKey]) beside it, and that page goes, and
   /// its tab leaves an epic's page it stood on: an item has one place. The
   /// tab shown stays shown. The same layout when nothing changes.
@@ -1416,8 +1426,12 @@ final class WindowLayout {
       final pages = [
         for (final path in come) ?layout.fileTabs[trackerPageKey(path)],
       ];
+      // The ones held open stand first, a tab closed while held staying
+      // closed, and those new open.
       final files = <String>{
-        ...held,
+        for (final path in held)
+          if (come.contains(path) || (tabs?.files.contains(path) ?? false))
+            path,
         for (final path in [
           ...?tabs?.files,
           for (final page in pages) ...page.files,
@@ -1427,7 +1441,7 @@ final class WindowLayout {
       final shown = tabs?.shown;
       layout = layout._withFileTabs(
         key,
-        files.isEmpty
+        files.isEmpty && held.isEmpty
             ? null
             : FileTabs(
                 files: List.unmodifiable(files),
@@ -1460,6 +1474,12 @@ final class WindowLayout {
     }
     return layout;
   }
+
+  /// The page of the tracker's item [path] closed, the tabs open on it
+  /// with it: task 238, requirement 9. Which page the centre shows then is
+  /// the window's to say.
+  WindowLayout withItemPageClosed(String path) =>
+      _withFileTabs(trackerPageKey(path), null);
 
   /// The tracker's tab [path] moved from the row or page [from] to [to],
   /// last there, not shown: a task gone to another epic (task 125). The
@@ -2344,15 +2364,25 @@ final class FileTabs {
     this.places = const {},
   });
 
-  /// The tabs in their order, [held] first.
+  /// The tabs open in their order, those of [held] open first, in its
+  /// order ([heldOpen]).
   final List<String> files;
   final String? shown;
 
-  /// The tracker's tasks the row's session holds, in the order it took them
-  /// ([WindowLayout.withTasksHeld]): pinned right of the console, with no
-  /// cross, first among [files]. Task 62 of the tracker: «показывать её
-  /// вкладкой на ряду с консолью, сразу справа от неё. без крестика».
+  /// The tracker's items the row's session holds, in the order it took them
+  /// ([WindowLayout.withTasksHeld]), whether their tabs are open or not: an
+  /// item here and not among [files] had its tab closed, and it stays
+  /// closed while the session holds the item, after a restart too (task
+  /// 238, requirement 8). Those open stand first among [files], right of
+  /// the console, as task 62 of the tracker put them: «показывать её
+  /// вкладкой на ряду с консолью, сразу справа от неё».
   final List<String> held;
+
+  /// The items of [held] whose tabs are open, in [held]'s order.
+  List<String> get heldOpen => [
+    for (final path in held)
+      if (files.contains(path)) path,
+  ];
 
   /// The files shown as [MdLook.source]; the others, and every tab new, as
   /// [MdLook.text].
@@ -2426,9 +2456,8 @@ bool _goneTrackerTab(String path) =>
 /// The stored tabs this build can read: a key of [isFileTabsKey]'s shape,
 /// absolute paths of markdown files and pictures ([consoleLinkInTab]),
 /// and tracker tasks ([trackerTabOf]) each said once, the shown one among
-/// them, the
-/// tasks held ([FileTabs.held]) among them and first; a row left with no
-/// file is dropped.
+/// them, the tasks held ([FileTabs.held]), open among them and first or
+/// closed (task 238); a row left with no file and nothing held is dropped.
 Map<String, FileTabs> _fileTabsFromJson(Object? value) {
   final read = <String, FileTabs>{};
   if (value is! Map) return const {};
@@ -2460,20 +2489,19 @@ Map<String, FileTabs> _fileTabsFromJson(Object? value) {
         }
       }
     }
-    if (files.isEmpty) continue;
     final shown = gone ? instead : said;
-    // Only a task's tab open there is held, and those held stand first.
+    // Only a task's tab is held, open or closed (task 238), and those held
+    // open stand first.
     final held = <String>{
       if (stored['held'] case final List paths)
         for (final path in paths)
-          if (path is String &&
-              trackerTabOf(path) != null &&
-              files.contains(path))
-            path,
+          if (path is String && trackerTabOf(path) != null) path,
     };
+    if (files.isEmpty && held.isEmpty) continue;
     read[key] = FileTabs(
       files: List.unmodifiable([
-        ...held,
+        for (final path in held)
+          if (files.contains(path)) path,
         for (final path in files)
           if (!held.contains(path)) path,
       ]),

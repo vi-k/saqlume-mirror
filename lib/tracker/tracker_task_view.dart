@@ -21,7 +21,6 @@ import '../console/console_palette.dart';
 import '../console/conversation_view.dart' show historyStepWords;
 import '../console/drawer_colour.dart';
 import '../console/drawer_line.dart';
-import '../console/drawer_menu.dart' show trackerTaskTabPaint;
 import '../console/session_words.dart' show SessionWordsField, heldTaskWords;
 import '../core/ipc/helper_client.dart';
 import '../core/native/native_control.dart';
@@ -43,6 +42,7 @@ import 'tracker_card.dart'
 import 'tracker_feed.dart';
 import 'tracker_filter.dart' show TrackerPlacing, TrackerShelf;
 import 'tracker_grid.dart';
+import 'tracker_item_block.dart' show trackerItemPaint;
 import 'tracker_model.dart';
 import 'tracker_numbers.dart' show trackerKnownNumbers;
 import 'tracker_offers.dart';
@@ -102,25 +102,6 @@ String? trackerTabStage(TrackerBook? book, String path) {
   return trackerStageName(item, book?.list(tab.project)?.workflow);
 }
 
-/// Whether a tracker tab shows a task closed, done or dropped, live or
-/// archived: once the session no longer holds it, it stands with the done
-/// on the bar over the centre, «после выполнения задача показывается
-/// отдельной вкладкой с крестиком (как сейчас) или уходит во вкладку
-/// Выполненные, если не вмещается» (the owner's task 74, 2026-12-03). Not
-/// an epic or a release, nor a task before the list or the archive is read.
-bool trackerTabDone(TrackerBook? book, String path) {
-  final tab = trackerTabOf(path);
-  if (tab == null || book == null) return false;
-  if (trackerTabItem(book, path) case final item?) {
-    return !item.isEpic &&
-        !item.isRelease &&
-        (item.status == TrackerStatus.done ||
-            item.status == TrackerStatus.dropped);
-  }
-  // An archived row has a status only for a task.
-  return book.archived(tab.project, tab.number)?.status != null;
-}
-
 /// What a tracker tab says on the bar: a task's `#13 Title`, live or
 /// archived ([TrackerBook.titleOf]), a release's its name
 /// ([trackerReleaseName]), the number alone before either is read; a new
@@ -144,6 +125,39 @@ String trackerTabLabel(AppLocalizations words, TrackerBook? book, String path) {
   }
   final title = book?.titleOf(tab.project, tab.number);
   return title == null ? '#${tab.number}' : '#${tab.number} $title';
+}
+
+/// What a tracker item's tab says on the bar over the centre (task 238,
+/// requirement 7): a task its number, `#13`, an epic `Epic #13`, a release
+/// `Release #13`, live or archived, the number alone before either is
+/// read; a new item's tab its name ([trackerTabLabel]). «На табе только
+/// номер... Номер стоит всегда, даже у единственной вкладки».
+String trackerTabShortLabel(
+  AppLocalizations words,
+  TrackerBook? book,
+  String path,
+) {
+  if (trackerNewTabOf(path) != null) return trackerTabLabel(words, book, path);
+  final tab = trackerTabOf(path);
+  if (tab == null) return path;
+  final item = switch (trackerTabItem(book, path)) {
+    final item? => item,
+    null => book?.archived(tab.project, tab.number)?.toItem(),
+  };
+  if (item?.isEpic ?? false) return words.fileTabEpicNumbered(tab.number);
+  if (item?.isRelease ?? false) return words.fileTabReleaseNumbered(tab.number);
+  return '#${tab.number}';
+}
+
+/// What the pointer on a tracker item's tab says: its `#13 Title`
+/// ([trackerTabLabel]) and, at one, its stage, `#13 Title · Build` (task
+/// 238, «Вид», 5).
+String trackerTabTip(AppLocalizations words, TrackerBook? book, String path) {
+  final label = trackerTabLabel(words, book, path);
+  return switch (trackerTabStage(book, path)) {
+    final stage? => '$label · $stage',
+    null => label,
+  };
 }
 
 /// What the summary over a session's Conversation says of the task, epic or
@@ -766,7 +780,6 @@ class TrackerTaskView extends StatefulWidget {
     super.key,
     required this.project,
     required this.number,
-    this.held = false,
     required this.book,
     required this.links,
     this.onOpenFile,
@@ -777,10 +790,6 @@ class TrackerTaskView extends StatefulWidget {
   final String project;
   final int number;
 
-  /// Whether its tab stands pinned among the tasks the session holds,
-  /// which wears the tasks' colour, not its muted one: the line under its
-  /// heading wears its tab's ([trackerTaskTabPaint]).
-  final bool held;
   final TrackerBook book;
 
   /// A file of the folder or a picture of the feed pressed, by its whole
@@ -1776,6 +1785,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       unfinished: item.isRelease && list != null
           ? trackerReleaseUnfinished(list, item.number)
           : const [],
+      // The owner's words naming none may be its epic's or its tasks' too.
+      around: list?.items ?? const [],
     );
     if (actions.isEmpty) return null;
     final brightness = Theme.of(context).brightness;
@@ -2933,13 +2944,13 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
 
   /// The tab's colours, as the Conversation draws its own: see [_Inks].
   /// History's and its tasks', fixed ([historyPaint], [tasksPaint]); the
-  /// task's own title a tracker task's sky ([trackerTaskPaint]), as its tab
-  /// and a feature's sign: «как задача в шапке Задачи и как значок фичи»
-  /// (the owner's task 115, 2026-12-05), while the tasks went green. The
-  /// line under the heading its tab's, as the one over it under the tabs
-  /// ([trackerTaskTabPaint]): «цвет таба влияет на обе разделительные полосы
-  /// (над шапкой и под шапкой)» (the same task); History's orange till
-  /// then.
+  /// task's own title a tracker task's sky ([trackerTaskPaint]), as a
+  /// feature's sign: «как задача в шапке Задачи и как значок фичи» (the
+  /// owner's task 115, 2026-12-05), while the tasks went green. The line
+  /// under the heading its tab's, as the one over it under the tabs: «цвет
+  /// таба влияет на обе разделительные полосы (над шапкой и под шапкой)»
+  /// (the same task), the colour of the item's block (task 238,
+  /// [trackerItemPaint]).
   _Inks _inksOf(BuildContext context) {
     final brightness = Theme.of(context).brightness;
     final history = drawerLineColours(brightness, historyPaint);
@@ -2950,7 +2961,11 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       note: historyStepWords(brightness, tasks.words),
       // The palette's sky as is, a feature's sign's (task 126).
       task: heldTaskWords(brightness),
-      rule: trackerTaskTabPaint(context, held: widget.held).colour(brightness),
+      rule: trackerItemPaint(
+        context,
+        widget.book,
+        trackerTabPath(widget.project, widget.number),
+      ).colour(brightness),
     );
   }
 

@@ -105,6 +105,11 @@ final class HookSanitizerTests: XCTestCase {
             // turn the owner cut short: neither is a subagent's.
             (.claude, "stop-failure", "StopFailure", nil, nil, nil, nil),
             (.claude, "interrupt", "Interrupt", nil, nil, nil, nil),
+            // A call that failed after the owner allowed it in the terminal:
+            // it lets the question of permission go, as `PostToolUse` does
+            // (the review of task 195, Minor-2). Its error is free text and
+            // stays behind.
+            (.claude, "post-tool-use-failure", "PostToolUseFailure", nil, nil, nil, nil),
         ]
 
         for (vendor, name, eventName, permission, reason, subagentID, subagentType) in cases {

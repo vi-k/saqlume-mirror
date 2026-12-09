@@ -29,6 +29,7 @@ import 'package:saqlume/markdown/md_grid_view.dart' show MdGridView;
 import 'package:saqlume/markdown/md_inline.dart' show MdInk;
 import 'package:saqlume/markdown/md_view.dart';
 import 'package:saqlume/panel/blocks/section_colours.dart' show SectionHue;
+import 'package:saqlume/panel/compact_block.dart' show BlockAction;
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_card.dart' show TrackerTaskCard;
 import 'package:saqlume/tracker/tracker_model.dart';
@@ -76,6 +77,7 @@ void main() {
     WindowController? window,
     Widget? aside,
     TrackerBook Function(AppController controller)? tracker,
+    ValueChanged<String>? onCloseItem,
   }) async {
     tester.view.physicalSize = const Size(1000, 900);
     tester.view.devicePixelRatio = 1;
@@ -101,6 +103,7 @@ void main() {
         window: window,
         aside: aside,
         tracker: book,
+        onCloseItem: onCloseItem,
       ),
     );
     await tester.pumpAndSettle();
@@ -2114,19 +2117,15 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(window.layout.fileTabs[job]?.shown, path);
-      for (final words in [
-        find.descendant(
-          of: find.byType(FileTabsBar),
-          matching: find.text('Task'),
-        ),
-        find.text('#13'),
-      ]) {
-        await mouse.moveTo(tester.getCenter(words));
-        await tester.pump(const Duration(milliseconds: 600));
-        expect(card, findsNothing);
-        await mouse.moveTo(Offset.zero);
-        await tester.pump(const Duration(milliseconds: 300));
-      }
+      final tab = find.descendant(
+        of: find.byType(FileTabsBar),
+        matching: find.text('#13'),
+      );
+      await mouse.moveTo(tester.getCenter(tab));
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(card, findsNothing);
+      await mouse.moveTo(Offset.zero);
+      await tester.pump(const Duration(milliseconds: 300));
       await _pressHistoryTab(tester);
       await tester.pumpAndSettle();
       expect(window.layout.fileTabs[job]?.shown, isNot(path));
@@ -2138,6 +2137,23 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(window.layout.fileTabs[job]?.shown, path);
+
+      // Its tab closed, the session holding it still: the summary names
+      // it still, and a press there opens its tab again (task 238,
+      // requirement 8; the risk 6 of its design).
+      await tester.tap(_closeOfTab('#13'), kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      expect(window.layout.fileTabs[job]?.files, isNot(contains(path)));
+      expect(window.layout.fileTabs[job]?.held, [path]);
+      expect(tab, findsNothing);
+      expect(held, findsOneWidget);
+      await tester.tapAt(
+        tester.getTopLeft(held) + const Offset(8, 6),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(window.layout.fileTabs[job]?.shown, path);
+      expect(tab, findsOneWidget);
 
       // With no tracker of the session's own, its page has no buttons of
       // its card: the session says no folder, and the card's buttons are
@@ -2768,6 +2784,7 @@ void main() {
     /// открывать страницу эпика и на ней задачу».
     group("a tracker item's page", () {
       const project = '/Users/owner/dev/app';
+      const job = 'job:975e0f1b';
       Map<String, Object?> itemOf(
         int number,
         String title, {
@@ -2797,6 +2814,7 @@ void main() {
         List<Map<String, Object?>> items, {
         bool console = false,
         List<Map<String, Object?>>? archive,
+        ValueChanged<String>? onCloseItem,
       }) async {
         if (archive != null) {
           helper.reply('tracker_archive', {
@@ -2832,6 +2850,7 @@ void main() {
           consoles: consoles,
           window: window,
           tracker: (controller) => book = TrackerBook(controller),
+          onCloseItem: onCloseItem,
           snapshot: snapshotJson(
             agents: [
               agentSessionJson(id: 'it', jobId: '975e0f1b'),
@@ -2870,7 +2889,7 @@ void main() {
           centreFilesKey(controller, consoles.conductor),
           trackerPageKey(path),
         );
-        expect(firstTab('#13 Feed'), findsOneWidget);
+        expect(firstTab('#13'), findsOneWidget);
         expect(find.byType(TrackerTaskView), findsOneWidget);
         expect(find.byKey(ValueKey(trackerPageKey(path))), findsOneWidget);
         expect(
@@ -2902,7 +2921,7 @@ void main() {
           window.layout.fileTabs[trackerPageKey(epic)],
           FileTabs(files: [task], shown: task),
         );
-        expect(firstTab('#10 Payments'), findsOneWidget);
+        expect(firstTab('Epic #10'), findsOneWidget);
         // The task shown on the epic's page.
         expect(
           find.byWidgetPredicate(
@@ -2932,22 +2951,20 @@ void main() {
           reason: '${keys?.widget}',
         );
 
-        // All the epic's tasks in one group, the one not open too: «давай
-        // на странице эпика всегда будем показывать все его задачи и всегда
-        // во вкладке группе» (the owner, task 125). Pressed there, it opens
-        // on the page.
-        final group = find.byKey(const ValueKey('file-tabs-pages'));
-        expect(group, findsOneWidget);
-        expect(find.text('Tasks 2'), findsOneWidget);
-        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-        addTearDown(mouse.removePointer);
-        await mouse.addPointer(location: tester.getCenter(group));
-        await tester.pump(Duration.zero);
-        final other = trackerTabPath(project, 14);
-        await tester.tap(
-          find.byKey(ValueKey('file-tabs-list-$other')),
-          kind: PointerDeviceKind.mouse,
+        // No group of the epic's tasks: each open one is a tab of its own,
+        // the others open from the panel (task 238, requirement 5; the
+        // group of task 125 till then).
+        expect(find.text('Tasks 2'), findsNothing);
+        expect(find.byKey(const ValueKey('file-tabs-list')), findsNothing);
+        expect(
+          find.descendant(
+            of: find.byType(FileTabsBar),
+            matching: find.text('#13'),
+          ),
+          findsOneWidget,
         );
+        final other = trackerTabPath(project, 14);
+        consoles.links.pressItem!(project, 14);
         await tester.pumpAndSettle();
         expect(controller.centreItem, epic);
         expect(
@@ -2956,10 +2973,11 @@ void main() {
         );
       });
 
-      // The review of task 125: «все его задачи» are those gone to the
-      // archive too; pressed, one of them opens on the epic's page.
-      testWidgets("an epic's group has its tasks in the archive, and one "
-          "pressed opens on the epic's page", (tester) async {
+      // The review of task 125: a task gone to the archive keeps its
+      // epic's place.
+      testWidgets("an epic's task in the archive opens on the epic's page", (
+        tester,
+      ) async {
         final (controller, consoles) = await withTracker(
           tester,
           [itemOf(10, 'Payments', epic: true), itemOf(13, 'Card', inEpic: 10)],
@@ -2979,8 +2997,6 @@ void main() {
         final old = trackerTabPath(project, 14);
         consoles.links.trackerItem!(project, 10);
         await tester.pumpAndSettle();
-        final bar = tester.widget<FileTabsBar>(find.byType(FileTabsBar));
-        expect(bar.epicTasks, [trackerTabPath(project, 13), old]);
 
         consoles.links.trackerItem!(project, 14);
         await tester.pumpAndSettle();
@@ -2991,43 +3007,12 @@ void main() {
         );
       });
 
-      // The review of task 125: the group goes by the tracker as read now.
-      testWidgets("an epic's group follows the tracker read again", (
-        tester,
-      ) async {
-        final items = [
-          itemOf(10, 'Payments', epic: true),
-          itemOf(13, 'Card', inEpic: 10),
-        ];
-        final (_, consoles) = await withTracker(tester, items);
-        consoles.links.trackerItem!(project, 10);
-        await tester.pumpAndSettle();
-        expect(find.text('Tasks 1'), findsOneWidget);
-
-        final book = tester
-            .widget<FileTabsBar>(find.byType(FileTabsBar))
-            .tracker!;
-        helper.reply('tracker_list', {
-          'project': project,
-          'exists': true,
-          'revision': 2,
-          'items': [...items, itemOf(15, 'Latest', inEpic: 10)],
-          'aliases': <String, Object?>{},
-          'notes': null,
-        });
-        await tester.runAsync(() => book.watch(project));
-        await tester.pumpAndSettle();
-        expect(book.list(project)!.items.last.number, 15);
-        expect(find.text('Tasks 2'), findsOneWidget);
-      });
-
       testWidgets('a task the console in the window holds: on its tab there', (
         tester,
       ) async {
         final (controller, consoles) = await withTracker(tester, [
           itemOf(13, 'Feed', status: 'working'),
         ]);
-        const job = 'job:975e0f1b';
         final path = trackerTabPath(project, 13);
         await show(tester, controller, consoles, '975e0f1b');
         window.holdTrackerTabs({
@@ -3071,6 +3056,245 @@ void main() {
         expect(controller.centreItem, path);
         expect(window.layout.fileTabs[trackerPageKey(path)]?.files, [a]);
         expect(window.layout.fileTabs[trackerPageKey(path)]?.shown, isNull);
+      });
+
+      /// Whether the centre shows the Conversation of [key]: its tab, no
+      /// file nor item over it.
+      bool conversationShown(String key) =>
+          window.layout.historyDrawerOf(key).full &&
+          window.layout.fileTabs[key]?.shown == null;
+
+      // Task 238, requirements 1 and 2: «нажатие на него в панели открывает
+      // Беседу этой сессии», then «вкладку пункта рядом с ней. Следующее
+      // нажатие оставляет вкладку пункта».
+      testWidgets("a press on an item a session holds: its Conversation, then "
+          "its tab, which stays", (tester) async {
+        final (controller, consoles) = await withTracker(tester, [
+          itemOf(13, 'Feed', status: 'working'),
+        ]);
+        final path = trackerTabPath(project, 13);
+        await show(tester, controller, consoles, '975e0f1b');
+        window.holdTrackerTabs({
+          job: [path],
+        });
+        controller.openSection(DashboardSection.overview);
+        await tester.pumpAndSettle();
+        expect(controller.centreJob, isNull);
+
+        consoles.links.pressItem!(project, 13);
+        await tester.pumpAndSettle();
+        expect(controller.centreJob, '975e0f1b');
+        expect(conversationShown(job), isTrue);
+
+        consoles.links.pressItem!(project, 13);
+        await tester.pumpAndSettle();
+        expect(window.layout.fileTabs[job]?.shown, path);
+
+        consoles.links.pressItem!(project, 13);
+        await tester.pumpAndSettle();
+        expect(window.layout.fileTabs[job]?.shown, path);
+        expect(controller.centreJob, '975e0f1b');
+
+        // From the console, and from a file of the row: the Conversation.
+        window
+          ..setHistoryDrawerOf(
+            job,
+            window.layout.historyDrawerOf(job).copyWith(full: false),
+          )
+          ..showFileTab(job, null);
+        await tester.pumpAndSettle();
+        expect(find.byType(ConsoleView).hitTestable(), findsOneWidget);
+        consoles.links.pressItem!(project, 13);
+        await tester.pumpAndSettle();
+        expect(conversationShown(job), isTrue);
+
+        await cmdClick(tester, consoles, a);
+        expect(window.layout.fileTabs[job]?.shown, a);
+        consoles.links.pressItem!(project, 13);
+        await tester.pumpAndSettle();
+        expect(conversationShown(job), isTrue);
+      });
+
+      // Requirement 3: «Если задачу эпика никто не держит, а у эпика есть
+      // ведущий, нажатие открывает вкладку задачи у ведущего, а не его
+      // Беседу».
+      testWidgets("a press on an epic's task no one holds: its tab beside the "
+          "console leading the epic", (tester) async {
+        final (controller, consoles) = await withTracker(tester, [
+          itemOf(10, 'Payments', epic: true, status: 'working'),
+          itemOf(13, 'Card', inEpic: 10),
+        ]);
+        final epic = trackerTabPath(project, 10);
+        final task = trackerTabPath(project, 13);
+        await show(tester, controller, consoles, '975e0f1b');
+        window.holdTrackerTabs({
+          job: [epic],
+        });
+        controller.openSection(DashboardSection.overview);
+        await tester.pumpAndSettle();
+
+        consoles.links.pressItem!(project, 13);
+        await tester.pumpAndSettle();
+        expect(controller.centreJob, '975e0f1b');
+        expect(window.layout.fileTabs[job]?.shown, task);
+        expect(window.layout.historyDrawerOf(job).full, isFalse);
+      });
+
+      // Requirement 4: an item no session of the window holds, its page.
+      testWidgets('a press on an item no session holds: its page', (
+        tester,
+      ) async {
+        final (controller, consoles) = await withTracker(tester, [
+          itemOf(13, 'Feed', status: 'working'),
+        ]);
+        final path = trackerTabPath(project, 13);
+        consoles.links.pressItem!(project, 13);
+        await tester.pumpAndSettle();
+        expect(controller.centreItem, path);
+        expect(controller.centreJob, isNull);
+      });
+
+      // Requirement 11: «Ссылка #N в ленте или Беседе сразу открывает
+      // вкладку пункта»; requirement 8, its tab closed opens so again.
+      testWidgets("a link shows the item's tab at once, one closed too", (
+        tester,
+      ) async {
+        final (controller, consoles) = await withTracker(tester, [
+          itemOf(13, 'Feed', status: 'working'),
+        ]);
+        final path = trackerTabPath(project, 13);
+        await show(tester, controller, consoles, '975e0f1b');
+        window
+          ..holdTrackerTabs({
+            job: [path],
+          })
+          ..closeFileTab(job, path);
+        controller.openSection(DashboardSection.overview);
+        await tester.pumpAndSettle();
+        expect(window.layout.fileTabs[job]?.files, isEmpty);
+
+        consoles.links.trackerItem!(project, 13);
+        await tester.pumpAndSettle();
+        expect(controller.centreJob, '975e0f1b');
+        expect(window.layout.fileTabs[job]?.files, [path]);
+        expect(window.layout.fileTabs[job]?.shown, path);
+      });
+
+      // Requirement 8: «Показывается соседняя слева, а если её нет —
+      // Беседа», left as the bar stands, the epics first (risk 3).
+      testWidgets("an item's tab shown closed: its left neighbour on the bar, "
+          'then the Conversation', (tester) async {
+        final (controller, consoles) = await withTracker(tester, [
+          itemOf(10, 'Payments', epic: true, status: 'working'),
+          itemOf(13, 'Feed', status: 'working'),
+        ]);
+        final epic = trackerTabPath(project, 10);
+        final task = trackerTabPath(project, 13);
+        await show(tester, controller, consoles, '975e0f1b');
+        window
+          ..holdTrackerTabs({
+            job: [task, epic],
+          })
+          ..showFileTab(job, task);
+        await tester.pumpAndSettle();
+        expect(window.layout.fileTabs[job]?.files.first, task);
+
+        await tester.tap(_closeOfTab('#13'), kind: PointerDeviceKind.mouse);
+        await tester.pumpAndSettle();
+        expect(window.layout.fileTabs[job]?.shown, epic);
+        expect(window.layout.fileTabs[job]?.held, [task, epic]);
+
+        await tester.tap(
+          _closeOfTab('Epic #10'),
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.pumpAndSettle();
+        expect(conversationShown(job), isTrue);
+        expect(window.layout.fileTabs[job]?.files, isEmpty);
+      });
+
+      testWidgets("on an item's page, a tab of an item closed first on the "
+          "bar: the page's item", (tester) async {
+        final (controller, consoles) = await withTracker(tester, [
+          itemOf(10, 'Payments', epic: true),
+          itemOf(13, 'Card', inEpic: 10),
+        ]);
+        final epic = trackerTabPath(project, 10);
+        final task = trackerTabPath(project, 13);
+        consoles.links.trackerItem!(project, 10);
+        await tester.pumpAndSettle();
+        await cmdClick(tester, consoles, a);
+        consoles.links.trackerItem!(project, 13);
+        await tester.pumpAndSettle();
+        final page = trackerPageKey(epic);
+        expect(window.layout.fileTabs[page]?.files, [a, task]);
+        expect(window.layout.fileTabs[page]?.shown, task);
+
+        await tester.tap(_closeOfTab('#13'), kind: PointerDeviceKind.mouse);
+        await tester.pumpAndSettle();
+        expect(controller.centreItem, epic);
+        expect(window.layout.fileTabs[page]?.files, [a]);
+        expect(window.layout.fileTabs[page]?.shown, isNull);
+      });
+
+      // Requirement 9: the page's first tab has its close, the window's to
+      // do.
+      testWidgets("an item's page's first tab closes the page", (tester) async {
+        final closed = <String>[];
+        final (_, consoles) = await withTracker(tester, [
+          itemOf(13, 'Feed'),
+        ], onCloseItem: closed.add);
+        final path = trackerTabPath(project, 13);
+        consoles.links.trackerItem!(project, 13);
+        await tester.pumpAndSettle();
+        await tester.tap(_closeOfTab('#13'), kind: PointerDeviceKind.mouse);
+        await tester.pumpAndSettle();
+        expect(closed, [path]);
+      });
+
+      // Requirement 9 and its design: a draft with words on the page asks
+      // first, as its own close does; «Отказ — страница остаётся».
+      testWidgets("an item's page with a draft of words asks before it "
+          'closes', (tester) async {
+        final closed = <String>[];
+        final (_, consoles) = await withTracker(tester, [
+          itemOf(10, 'Payments', epic: true),
+        ], onCloseItem: closed.add);
+        final epic = trackerTabPath(project, 10);
+        consoles.links.trackerItem!(project, 10);
+        await tester.pumpAndSettle();
+        final book = tester
+            .widget<FileTabsBar>(find.byType(FileTabsBar))
+            .tracker!;
+        final draft = trackerNewTabPath(project, book.newDraftId(), epic: 10);
+        window.openFileTab(trackerPageKey(epic), draft);
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('tracker-new-title')),
+          'Pay by card',
+        );
+        await tester.pump();
+
+        Future<void> closePage() async {
+          await tester.tap(
+            _closeOfTab('Epic #10'),
+            kind: PointerDeviceKind.mouse,
+          );
+          await tester.pumpAndSettle();
+        }
+
+        await closePage();
+        expect(find.text(words.trackerNewDiscardAsk), findsOneWidget);
+        await tester.tap(find.text(words.stopCancel));
+        await tester.pumpAndSettle();
+        expect(closed, isEmpty);
+        expect(book.newDraft(draft)?.title, 'Pay by card');
+
+        await closePage();
+        await tester.tap(find.byKey(const Key('tracker-new-discard')));
+        await tester.pumpAndSettle();
+        expect(closed, [epic]);
+        expect(book.newDraft(draft), isNull);
       });
     });
 
@@ -3661,6 +3885,20 @@ Future<void> show(
   consoles.conductor.open(job);
   await tester.pumpAndSettle();
 }
+
+/// The close of the tab named [label] on the bar of tabs.
+Finder _closeOfTab(String label) => find.descendant(
+  of: find
+      .ancestor(
+        of: find.descendant(
+          of: find.byType(FileTabsBar),
+          matching: find.text(label),
+        ),
+        matching: find.byType(InkWell),
+      )
+      .first,
+  matching: find.byType(BlockAction),
+);
 
 /// A press on History's tab over the console: it shows History.
 Future<void> _pressHistoryTab(WidgetTester tester) =>

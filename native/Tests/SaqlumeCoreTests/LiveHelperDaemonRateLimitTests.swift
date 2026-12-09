@@ -191,6 +191,12 @@ final class LiveHelperDaemonRateLimitTests: XCTestCase {
         XCTAssertEqual(registry.sessionsAndShape().sessions.map(\.accountSlot), ["c3"], "the registry knows it")
 
         _ = try await running.daemon.handle(Self.report(Self.session, fiveHour: 5, sevenDay: 6))
+        // A login the report names does not stand in for the row: the row
+        // is what says the helper knows the session at all.
+        _ = try await running.daemon.handle(
+            Self.report(
+                Self.session, fiveHour: 7, sevenDay: 8,
+                login: ClaudeLogin(storage: "/private/home/.claude-auth-3")))
 
         let entries = await running.daemon.rateLimitBook.entries
         XCTAssertEqual(entries, [])

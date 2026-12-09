@@ -432,6 +432,10 @@ EpicLead(s, t) == t = T /\ holder[E] = s
 (* stage (the first set_stage writes the sign), as the ghost visited       *)
 (* knows.                                                                  *)
 HasSign(t) == t \notin Old \/ visited[t] # {}
+(* The owner waits: a task on review on a stage, the epic with at_gate.    *)
+OwnerWaits(i) ==
+    IF i \in Tasks THEN status[i] = "review" /\ stage[i] # "none"
+    ELSE atGate # "none"
 (* The owner let the item go on from the stage it leaves: their Accept      *)
 (* stage since its entry and handing over, or their word since the handing *)
 (* over while it waits (the epic too: task 213).                           *)
@@ -442,10 +446,6 @@ OwnerLetGo(i) ==
 Approved(i, j) == j \in OnEntry /\ j \in approved[i]
 (* The stages a step of item i from a to b passes over, in its cycle.      *)
 PassedOver(i, a, b) == {CycleOf(i)[n] : n \in (Idx(i, a) + 1)..(Idx(i, b) - 1)}
-(* The owner waits: a task on review on a stage, the epic with at_gate.    *)
-OwnerWaits(i) ==
-    IF i \in Tasks THEN status[i] = "review" /\ stage[i] # "none"
-    ELSE atGate # "none"
 
 (* The wait the owner's press is bound to: the key and the entry. *)
 Waiting(i) ==
@@ -771,8 +771,11 @@ SayEpic(acc) ==
                    released, chosen, seenOver>>
 
 (* Words in the epic's feed said to the epic itself (task 213): they name  *)
-(* it (#E), or name no task while it waits at its gate and no task of it   *)
-(* the lead may close waits on review, which the desk keeps in addressed.  *)
+(* it (#E), or name no task while it waits at a gate of its cycle before   *)
+(* its last stage and no task that could take them waits on review (in     *)
+(* the lead's console one it may close, in a comment any task of the       *)
+(* epic), which the desk keeps in addressed; on its last stage they are    *)
+(* its task's (the review of task 213, P2-1), as SayEpic's are.            *)
 (* The model lets them come at any time: one said before the handing over  *)
 (* counts no more after it (Review). The last of them decides; words to T  *)
 (* do not take them back, nor they the words to T.                         *)

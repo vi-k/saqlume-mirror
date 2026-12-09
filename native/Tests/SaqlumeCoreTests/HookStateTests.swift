@@ -711,6 +711,31 @@ final class HookStateTests: XCTestCase {
         XCTAssertEqual(manager.manager.state(vendor: .claude).reasons, [.statusLineMissing])
     }
 
+    /// An installation of a build before `PostToolUseFailure` misses the
+    /// event, and the new build's bridge, published by the helper itself,
+    /// puts it in: nobody presses **Repair** for it (the review of task 195,
+    /// Minor-6).
+    func testMendingTheBridgeAddsAnEventTheOldInstallationMissed() throws {
+        let manager = try makeManager(published: "hook-binary", shipped: "hook-binary-rebuilt")
+        try manager.editor.install(vendor: .claude, bridgeURL: bridgeURL)
+        var settings = try XCTUnwrap(
+            try JSONSerialization.jsonObject(with: Data(contentsOf: claudeSettingsURL)) as? [String: Any]
+        )
+        var hooks = try XCTUnwrap(settings["hooks"] as? [String: Any])
+        XCTAssertNotNil(hooks.removeValue(forKey: "PostToolUseFailure"))
+        settings["hooks"] = hooks
+        try writeJSON(settings, to: claudeSettingsURL)
+        XCTAssertTrue(manager.manager.state(vendor: .claude).reasons.contains(.eventsMissing))
+
+        XCTAssertTrue(try manager.manager.mendBridge())
+
+        let mended = try XCTUnwrap(
+            try JSONSerialization.jsonObject(with: Data(contentsOf: claudeSettingsURL)) as? [String: Any]
+        )
+        XCTAssertNotNil((mended["hooks"] as? [String: Any])?["PostToolUseFailure"])
+        XCTAssertFalse(manager.manager.state(vendor: .claude).reasons.contains(.eventsMissing))
+    }
+
     /// Ours stays ours across a mend, with the line it holds; ours naming
     /// another bridge is moved to this one, so it does not run a bridge the
     /// hooks have left.

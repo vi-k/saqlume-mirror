@@ -244,10 +244,12 @@ void main() {
           tabs.add(path);
           return true;
         }
-        // A row pressed: the item at its place (task 125), told apart from
-        // a tab opened (the review of task 125).
+        // A row pressed: as a press on an item (task 238), told apart from
+        // a tab opened (the review of task 125) and from its link `#N`.
+        ..pressItem = ((project, number) =>
+            tabs.add('place ${trackerTabPath(project, number)}'))
         ..trackerItem = (project, number) =>
-            tabs.add('place ${trackerTabPath(project, number)}');
+            tabs.add('link ${trackerTabPath(project, number)}');
 
   CompactBlock head(WidgetTester tester) =>
       tester.widget<CompactBlock>(find.byType(CompactBlock));

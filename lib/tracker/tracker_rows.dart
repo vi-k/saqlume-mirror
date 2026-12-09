@@ -35,7 +35,6 @@ import 'tracker_row_parts.dart';
 import 'tracker_search.dart' show trackerArchiveNewestFirst;
 import 'tracker_sessions.dart';
 import 'tracker_stage_actions.dart';
-import 'tracker_stage_strip.dart' show TrackerStageState, trackerStageStates;
 import 'tracker_wait_dialog.dart';
 
 /// What [TrackerRows] draws (tasks 82 and 125).
@@ -3122,7 +3121,6 @@ class _TrackerRowsState extends State<TrackerRows>
             ),
           ),
         ?holder,
-        ?_waitingStages(context, words, item, workflow),
         // Its open offers wait for the owner (task 167).
         if (item.openOffers.isNotEmpty)
           Padding(
@@ -3149,59 +3147,6 @@ class _TrackerRowsState extends State<TrackerRows>
             ValueKey('tracker-header-broken-${item.number}'),
           ),
       ],
-    );
-  }
-
-  /// How far a waiting [item] has gone through its cycle, as an epic's row
-  /// says its tasks: a bar of the stages behind it, of all its cycle has,
-  /// and their count beside it. Behind it are those passed, skipped, and
-  /// missed ([TrackerStageState.missed]: before its stage, never entered). In the Backlog among the
-  /// tasks nobody began, it would look untouched without («Полка» of task
-  /// 135's design). None for another status or with no cycle.
-  Widget? _waitingStages(
-    BuildContext context,
-    AppLocalizations words,
-    TrackerItem item,
-    TrackerWorkflowRef? workflow,
-  ) {
-    if (item.status != TrackerStatus.waiting) return null;
-    final cycle = workflow?.cycleOf(item);
-    if (cycle == null || cycle.isEmpty) return null;
-    final states = trackerStageStates(cycle, item);
-    final behind = states
-        .where(
-          (state) =>
-              state != TrackerStageState.current &&
-              state != TrackerStageState.ahead,
-        )
-        .length;
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(top: 3, bottom: 2),
-      child: Row(
-        children: [
-          Expanded(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(1),
-              child: LinearProgressIndicator(
-                key: ValueKey('tracker-stage-bar-${item.number}'),
-                value: behind / cycle.length,
-                minHeight: 2,
-                color: markMoving(theme.brightness),
-                backgroundColor: panelRule(theme),
-              ),
-            ),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            words.trackerStagesBehind(behind, cycle.length),
-            key: ValueKey('tracker-stage-count-${item.number}'),
-            style: theme.textTheme.bodySmall
-                ?.merge(trackerPillStyle)
-                .copyWith(color: trackerQuiet(theme)),
-          ),
-        ],
-      ),
     );
   }
 

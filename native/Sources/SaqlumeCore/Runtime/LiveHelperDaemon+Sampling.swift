@@ -1331,9 +1331,12 @@ extension LiveHelperDaemon {
                     // The question while the row waits on it, for the
                     // Conversation: the socket's alone, never the disk's.
                     // With the answers the window may give while the guard
-                    // holds it.
-                    permissionAsk: $0.permissionAsk?.offering(
-                        permissionDesk.question(vendor: $0.vendor, ids: [$0.agentSessionID])
+                    // holds it; the guard's own, asked again over a restart,
+                    // while the file says it stands.
+                    permissionAsk: PermissionAsk.shown(
+                        held: $0.permissionAsk,
+                        pending: permissionDesk.question(vendor: $0.vendor, ids: [$0.agentSessionID]),
+                        askingSince: $0.askingSince
                     ),
                     attention: $0.attention?.rawValue,
                     model: $0.model,

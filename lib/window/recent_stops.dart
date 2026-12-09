@@ -209,6 +209,26 @@ final class RecentStops {
     return true;
   }
 
+  /// [stop] closed by the owner: it leaves the order, the round on, which
+  /// keeps standing on the stop it stood on, or on none when that was
+  /// [stop], and Esc no longer goes back to it. An item's page closed by its
+  /// cross: task 238, requirement 9, «Страница вместе с открытыми на ней
+  /// вкладками уходит из стека Ctrl-Tab».
+  void forget(CentreStop stop) {
+    _order.remove(stop);
+    if (_began == stop) _began = null;
+    final round = _round;
+    if (round == null) return;
+    final at = round.indexOf(stop);
+    if (at < 0) return;
+    round.removeAt(at);
+    _at = switch (_at) {
+      final here when here == at => -1,
+      final here when here > at => here - 1,
+      final here => here,
+    };
+  }
+
   /// Control let go: the round ends, and the stop the centre shows,
   /// [current], is the latest.
   void settle(CentreStop? current) {

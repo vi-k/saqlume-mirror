@@ -534,6 +534,9 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// guard holds for the owner's answer from the window. See
     /// `LiveHelperDaemon+Permission.swift`.
     nonisolated let permissionDesk = PermissionDesk()
+    /// The sessions whose turn the bridge's end may have cut, until their
+    /// next word says. See `LiveHelperDaemon+Permission.swift`.
+    nonisolated let turnsLikelyCut = CutTurnGuesses()
     let supervisor: RuntimeSupervisor
     let databaseRecovery: DatabaseRecovery
 
@@ -1012,8 +1015,8 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         permissionDesk.onChange { [weak self] key in
             Task { await self?.showPermission(key) }
         }
-        permissionDesk.onBridgeGone { [weak self] key, _ in
-            Task { await self?.cutTheTurn(key) }
+        permissionDesk.onBridgeGone { [weak self] key, question in
+            self?.bridgeGone(key, question)
         }
         let isNewInstallation = InitialHookSetup.isNewInstallation(at: baseDirectory)
         let initializeHooks = dependencies.installsHooksOnFirstLaunch && isNewInstallation

@@ -2500,14 +2500,6 @@
     "description": "Button of the question about closing a tracker task that is under way: closes it (marks it done)."
   },
   "todoTrackerEpicCount": "{done}/{total}",
-  "trackerStagesBehind": "{behind}/{total}",
-  "@trackerStagesBehind": {
-    "description": "Beside the bar under a waiting task's row: the stages it has gone past of all its cycle has (task 135).",
-    "placeholders": {
-      "behind": {"type": "int"},
-      "total": {"type": "int"}
-    }
-  },
   "@todoTrackerEpicCount": {
     "description": "Beside an epic's title in the To Do block of a task tracker: how many of its tasks are done, of all it has but the dropped ones.",
     "placeholders": {
@@ -7329,26 +7321,18 @@
   "@fileTabConsole": {
     "description": "The first tab over the window's centre while markdown files are open beside a session's console: shows the console again. It has no close."
   },
-  "fileTabTask": "Task",
-  "@fileTabTask": {
-    "description": "The tab over the window's centre of the task the session holds, after the Conversation's: its page. It has no close and no tooltip."
-  },
-  "fileTabTaskNumbered": "Task #{number}",
-  "@fileTabTaskNumbered": {
-    "description": "The tab over the window's centre of a task the session holds, where it holds two: its page. It has no close and no tooltip. {number} is the task's number.",
+  "fileTabEpicNumbered": "Epic #{number}",
+  "@fileTabEpicNumbered": {
+    "description": "The tab over the window's centre of an epic, beside the console of the session leading it or first on its own page: its page. It has a close; its tooltip names its number, title and stage. {number} is the epic's number.",
     "placeholders": {
       "number": {
         "type": "int"
       }
     }
   },
-  "fileTabEpic": "Epic",
-  "@fileTabEpic": {
-    "description": "The tab over the window's centre of the epic the session leads, after the Conversation's: its page. It stands apart, never in a group with tasks, and has no close and no tooltip."
-  },
-  "fileTabEpicNumbered": "Epic #{number}",
-  "@fileTabEpicNumbered": {
-    "description": "The tab over the window's centre of an epic the session leads, where it leads two: its page. It has no close and no tooltip. {number} is the epic's number.",
+  "fileTabReleaseNumbered": "Release #{number}",
+  "@fileTabReleaseNumbered": {
+    "description": "The tab over the window's centre of a release, beside the console of the session leading it or first on its own page: its page. It has a close; its tooltip names its number, name and stage. {number} is the release's number.",
     "placeholders": {
       "number": {
         "type": "int"
@@ -7358,24 +7342,6 @@
   "fileTabClose": "Close",
   "@fileTabClose": {
     "description": "Tooltip of the cross on a file's tab over the window's centre: closes the tab, and the console or the next file is shown."
-  },
-  "fileTabsTasks": "Tasks {count}",
-  "@fileTabsTasks": {
-    "description": "The one tab over the window's centre the tasks a session holds stand as, three and more, or with no room for each: the pointer on it lists them. {count} is how many.",
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "fileTabsDone": "Done {count}",
-  "@fileTabsDone": {
-    "description": "The one tab over the window's centre the tracker's tasks done or dropped stand as, the session holding them no longer, where there is no room for each: the pointer on it lists them. {count} is how many.",
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
   },
   "fileTabsFiles": "Files {count}",
   "@fileTabsFiles": {
@@ -8166,6 +8132,15 @@
   "trackerStageAcceptByWord": "or write “accept”",
   "@trackerStageAcceptByWord": {
     "description": "A quiet line under «Accept stage» of a tracker task or epic waiting at a gate before its last stage: the owner's words accept the stage too when a line of them ends with this word (tasks 170 and 213). The word in the quotes is the one the helper reads for this language (TrackerAcceptance in the helper); a test holds the two the same."
+  },
+  "trackerStageAcceptByNumber": "or write “#{number} accept”",
+  "@trackerStageAcceptByNumber": {
+    "description": "The quiet line under «Accept stage» in place of trackerStageAcceptByWord when the owner's words naming no task could be another item's as well: an epic waiting at a gate with a task of it on review, or such a task while its epic waits at a gate (the review of task 213). The helper then says bare words to neither, so the line asks for the word after the item's number. {number} is the number of the task or epic the line is under; the word is trackerStageAcceptByWord's.",
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
   },
   "trackerLimitContinueByWord": "or write “continue”",
   "@trackerLimitContinueByWord": {

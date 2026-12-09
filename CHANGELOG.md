@@ -16,12 +16,14 @@ and this project uses
   terminal: **1. Yes**, **2. Yes, and don't ask again: rtk git \***, **3. No**.
   A click answers, and the one you chose is marked with ✓. The answers are
   Claude Code's own suggestions: the window sends back only the number of the
-  one you clicked. If the terminal answered first, the Conversation says so;
-  if the answer did not get there, the answers take a click again. A
-  question not shown whole, and one of Codex, of an MCP tool or of a
-  subagent, is still answered in the console. **Repair** in Settings sets
-  the hook up; until then Claude Code's hooks say questions are not answered
-  in the conversation.
+  one you clicked. When the terminal answers first, the answers go; a click
+  that comes after it is told the question was answered in the terminal. If
+  the answer did not get there, the answers take a click again. A question
+  not shown whole — a command cut or with a secret masked, a call with more
+  than its line shows, such as a command to run out of the sandbox — and one
+  of Codex, of an MCP tool or of a subagent, is still answered in the
+  console. The helper brings Claude Code's hooks up to date itself when the
+  new version starts.
 
 - **The tasks a session finished, in its Conversation.** The summary over a
   session's Conversation now names the tasks it held when they closed, in
@@ -306,6 +308,23 @@ and this project uses
 
 ### Changed
 
+- **Each task a tab of its own.** Every task, epic and release open over the
+  centre is a tab of its own with a close, named by its number alone:
+  **#13**, **Epic #10**, **Release #5**; the pointer on it shows its title and
+  stage. The **Tasks N** and **Done N** groups are gone: an epic's other tasks
+  open from the panel. Where the tabs do not fit, the files go into **Files N**
+  at the right and the tasks' tabs scroll sideways, never cut. A task's tab
+  wears the colour of the block its task stands in, grey while the block has
+  none; the tab's own colour in its menu is gone.
+
+- **A click on a task shows its session's Conversation first.** A click on a
+  task, an epic or a release in the panel, or on its banner, shows the
+  Conversation of the session holding it; a click again opens the item's tab.
+  A link such as `#13` opens the tab at once. A tab closed beside a session
+  stays closed while the session holds the item, over a restart too. An
+  item's own page has a close: it goes with its tabs and out of Control-Tab,
+  and the centre goes back to what it showed before.
+
 - **Your word «принимаю» moves a task on, and only it.** A task waiting at a
   gate goes on, and one on its last stage closes, on your words only when
   a line of your last entry about it ends with the accepting word, each line
@@ -328,11 +347,15 @@ and this project uses
   console or in a comment on the epic, «план годится, принимаю», with a
   skip of its stages ahead if you like. Words naming the epic (`#207`)
   count for it; words naming a task of it are that task's. Words naming
-  none count for the epic while it waits at its gate and no task of it its
-  lead may close waits for you; with both waiting, name the one you mean.
+  none count for the epic while no task that could take them waits for
+  you: in the lead's console, a task the lead may close; in a comment on
+  the epic, any task of it. With both waiting, name the one you mean
+  (`#207 принимаю`), as the quiet line under **Accept stage** and the
+  lead asking you to look then say.
   Words you wrote before the hand-over do not count. **Accept stage** still
   works, a quiet line under it says the word does too, and the epic's last
-  stage you still close yourself.
+  stage you still close yourself: there your words naming none go to its
+  task on review, as before.
 - **A feed's time says its zone and its seconds.** Each new entry of a
   tracker task's or epic's feed is headed with its time, its seconds and the
   offset from UTC of the Mac that wrote it: `## 2026-12-07 10:26:53 +05:00 ·

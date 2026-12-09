@@ -1100,7 +1100,6 @@ final class _AgentFrameState extends State<AgentFrame> {
     // The tabs' over the centre, which no drawer here wears.
     DrawerKind.consoleTab => consolePaint,
     DrawerKind.historyTab => historyPaint,
-    DrawerKind.taskTab => trackerTaskPaint,
   };
 
   /// The menu of [kind]'s handle on the right button, [actions] over its

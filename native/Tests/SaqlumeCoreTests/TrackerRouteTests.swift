@@ -748,7 +748,7 @@ final class TrackerRouteTests: XCTestCase {
                 ]),
             ])
         }
-        guard case let .trackerChange(_, .comment(_, _, images, _), _, _, _) = try comment(64) else {
+        guard case let .trackerChange(_, .comment(_, _, images, _, _), _, _, _) = try comment(64) else {
             return XCTFail("not a comment")
         }
         XCTAssertEqual(images.count, 64)
@@ -767,7 +767,7 @@ final class TrackerRouteTests: XCTestCase {
             "kind": .string("comment"), "number": .number(14), "text": .string(""),
         ]
         guard
-            case let .trackerChange(_, .comment(_, _, _, files), _, _, _) = try change(
+            case let .trackerChange(_, .comment(_, _, _, files, _), _, _, _) = try change(
                 comment.merging(["files": .array([.string("/Users/owner/notes.md")])]) { $1 })
         else { return XCTFail("not a comment") }
         XCTAssertEqual(files, ["/Users/owner/notes.md"])
@@ -2369,7 +2369,9 @@ final class TrackerRouteTests: XCTestCase {
         let handed = try await running.daemon.handle(
             try Self.agent(.setTask, ["epic": .number(Double(epic)), "status": .string("review")]),
             context: Self.sessionCaller)
-        XCTAssertNotNil(handed.payload["accept_word"])
+        // No task of it on review: the bare word is the epic's.
+        let language = await running.daemon.trackerLanguage()()
+        XCTAssertEqual(handed.payload["accept_word"], .string(TrackerAcceptance.acceptWord(language)))
         let held = await Self.failureCode {
             try await running.daemon.handle(
                 try Self.agent(.setStage, ["epic": .number(Double(epic)), "stage": .string("work")]),
@@ -2393,6 +2395,151 @@ final class TrackerRouteTests: XCTestCase {
             "stage work by tracker",
         ])
         await running.runtime.shutdown()
+    }
+
+    /// Words naming no task in the lead's console, through its
+    /// `UserPromptSubmit`, while the epic waits at a gate its words pass
+    /// and a task of it nobody holds waits on review, go to neither: the
+    /// owner names the one they mean (the review of task 213, Minor-4).
+    func testTheLeadsConsoleWordsGoToNeitherTheEpicAtAGateNorItsTaskOnReview() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithItsTaskOnReview(project, running, fixture)
+        let task = await desk.index().item(2)
+        XCTAssertEqual(task?.status, .review)
+        XCTAssertNil(task?.session, "nobody holds the task")
+        _ = try await running.daemon.handle(
+            try Self.agent(.setStage, ["epic": .number(1), "stage": .string("plan")]),
+            context: Self.sessionCaller)
+        _ = try await running.daemon.handle(
+            try Self.agent(.setTask, ["epic": .number(1), "status": .string("review")]),
+            context: Self.sessionCaller)
+        try await Self.ownerAsked(running, "accept")
+        let whom = try Self.lastAddressed(project, epic: await desk.index().item(1))
+        XCTAssertEqual(whom, 0, "the epic at its plan and its task on review")
+        await running.runtime.shutdown()
+    }
+
+    /// The epic's set_task review at a gate its words pass, while a task of
+    /// it waits on review, names the word with the epic's number, as the
+    /// window asks for it (`byNumber`): bare, it would go to neither (the
+    /// review of task 213, round 2, Minor-2).
+    func testAnEpicsAcceptWordNamesItWhileItsTaskIsOnReview() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        _ = try await Self.epicWithItsTaskOnReview(project, running, fixture)
+        _ = try await running.daemon.handle(
+            try Self.agent(.setStage, ["epic": .number(1), "stage": .string("plan")]),
+            context: Self.sessionCaller)
+        let handed = try await running.daemon.handle(
+            try Self.agent(.setTask, ["epic": .number(1), "status": .string("review")]),
+            context: Self.sessionCaller)
+        let language = await running.daemon.trackerLanguage()()
+        XCTAssertEqual(handed.payload["accept_word"], .string("#1 " + TrackerAcceptance.acceptWord(language)))
+        await running.runtime.shutdown()
+    }
+
+    /// The word accept_word names with the epic's number, said in the
+    /// lead's console while a task of the epic waits on review, passes the
+    /// epic's gate.
+    func testAnEpicsNumberedAcceptWordPassesItsGate() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithItsTaskOnReview(project, running, fixture)
+        _ = try await running.daemon.handle(
+            try Self.agent(.setStage, ["epic": .number(1), "stage": .string("plan")]),
+            context: Self.sessionCaller)
+        let handed = try await running.daemon.handle(
+            try Self.agent(.setTask, ["epic": .number(1), "status": .string("review")]),
+            context: Self.sessionCaller)
+        guard case let .string(word)? = handed.payload["accept_word"] else {
+            return XCTFail("no accept_word: \(handed.payload)")
+        }
+        try await Self.ownerAsked(running, word)
+        _ = try await running.daemon.handle(
+            try Self.agent(.setStage, ["epic": .number(1), "stage": .string("work")]),
+            context: Self.sessionCaller)
+        let epic = await desk.index().item(1)
+        XCTAssertEqual(epic?.stage, "work")
+        await running.runtime.shutdown()
+    }
+
+    /// On the epic's last stage, where the owner's words pass nothing, words
+    /// naming no task in the lead's console and a comment on the epic go to
+    /// its one task on review, and the lead closes the task on them (the
+    /// review of task 213, P2-1).
+    func testTheOwnersWordsGoToTheTaskWhileTheEpicWaitsOnItsLastStage() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithItsTaskOnReview(project, running, fixture)
+        _ = try await running.daemon.handle(
+            try Self.agent(.setStage, ["epic": .number(1), "stage": .string("plan")]),
+            context: Self.sessionCaller)
+        _ = try await running.daemon.handle(
+            try Self.agent(.setTask, ["epic": .number(1), "status": .string("review")]),
+            context: Self.sessionCaller)
+        let waiting = await desk.index()
+        let wait = try XCTUnwrap(waiting.item(1)?.waitSince)
+        _ = try await desk.apply(.acceptStage(number: 1, stage: "plan", since: wait))
+        for stage in ["work", "summary"] {
+            _ = try await running.daemon.handle(
+                try Self.agent(.setStage, ["epic": .number(1), "stage": .string(stage)]),
+                context: Self.sessionCaller)
+        }
+        _ = try await running.daemon.handle(
+            try Self.agent(.setTask, ["epic": .number(1), "status": .string("review")]),
+            context: Self.sessionCaller)
+        let atLast = await desk.index()
+        XCTAssertEqual(atLast.item(1)?.atGate, "summary")
+        try await Self.owner(project, running, [
+            "kind": .string("comment"), "number": .number(1), "text": .string("Fine."),
+        ])
+        var whom = try Self.lastAddressed(project, epic: await desk.index().item(1))
+        XCTAssertEqual(whom, 2, "a comment on the epic")
+        try await Self.ownerAsked(running, "Fine, accept")
+        whom = try Self.lastAddressed(project, epic: await desk.index().item(1))
+        XCTAssertEqual(whom, 2, "the lead's console")
+        let done = await RequestRouter(runtimeHandler: running.daemon).handle(
+            RequestEnvelope(
+                requestID: "req-213", type: "set_task", payload: ["task": .number(2), "status": .string("done")]),
+            context: Self.sessionCaller)
+        XCTAssertNil(done.error)
+        await running.runtime.shutdown()
+    }
+
+    /// Epic 1 "Payments", which the session `claude` leads, with its task 2
+    /// "Refunds", from before the stages, that the lead handed over and
+    /// nobody holds; the clock a minute on, so that the owner's words come
+    /// after the handing over. The project's desk.
+    private static func epicWithItsTaskOnReview(
+        _ project: String, _ running: RunningDaemon, _ fixture: DaemonFixture
+    ) async throws -> TrackerDesk {
+        let desk = try await epicWithATask(project, running)
+        try await unmark(2, project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await running.daemon.handle(try agent(.takeTask, ["epic": .number(1)]), context: sessionCaller)
+        _ = try await desk.apply(.setStatus(number: 2, status: .working))
+        _ = try await running.daemon.handle(
+            try agent(.setTask, ["task": .number(2), "status": .string("review")]), context: sessionCaller)
+        fixture.clock.advance(by: 61)
+        return desk
+    }
+
+    /// Whom the last entry of the feed of [epic] of [project] was said to
+    /// (`addressed`).
+    private static func lastAddressed(_ project: String, epic: TrackerItem?) throws -> Int? {
+        let file = try XCTUnwrap(epic?.folder)
+        let doc = TrackerFormat.parse(
+            try String(contentsOfFile: project + "/.tracker/" + file + "/epic.md", encoding: .utf8))
+        return doc.addressed[doc.entries.count - 1]
     }
 
     /// «#1 и #3 принимаю» in the console of a session that holds tasks 1, 2

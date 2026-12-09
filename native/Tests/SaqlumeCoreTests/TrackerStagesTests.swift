@@ -1402,9 +1402,9 @@ final class TrackerStagesTests: XCTestCase {
 
         // Its first gate: no way back either, and the refusal says so.
         var refused = await refusal { try await desk.apply(self.stage(1, "work")) }
-        XCTAssertEqual(refused, .noWayBack(1, "plan"))
+        XCTAssertEqual(refused, .noWayBack(1, "plan", kind: .epic))
         refused = await refusal { try await desk.apply(self.status(1, .review)) }
-        XCTAssertEqual(refused, .gate(1, "plan"))
+        XCTAssertEqual(refused, .gate(1, "plan", kind: .epic))
         // Only the lead hands it over.
         refused = await refusal { try await desk.apply(self.status(1, .review, by: self.b)) }
         XCTAssertEqual(refused, .taken(1))
@@ -1422,7 +1422,7 @@ final class TrackerStagesTests: XCTestCase {
         _ = try await desk.apply(stage(1, "work"))
         // work is no gate.
         refused = await refusal { try await desk.apply(self.status(1, .review)) }
-        XCTAssertEqual(refused, .gate(1, "work"))
+        XCTAssertEqual(refused, .gate(1, "work", kind: .epic))
     }
 
     // Task 213: the owner's words in the epic's feed (the lead's console
@@ -1445,15 +1445,15 @@ final class TrackerStagesTests: XCTestCase {
             await refusal { try await desk.apply(self.stage(1, "work")) }
         }
         var refused = await step()
-        XCTAssertEqual(refused, .noWayBack(1, "plan"), "words before the handing over")
+        XCTAssertEqual(refused, .noWayBack(1, "plan", kind: .epic), "words before the handing over")
         _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#2 принимаю"))
         refused = await step()
-        XCTAssertEqual(refused, .noWayBack(1, "plan"), "words naming a task of the epic")
+        XCTAssertEqual(refused, .noWayBack(1, "plan", kind: .epic), "words naming a task of the epic")
 
         _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "план годится"))
         let held = snapshot()
         refused = await step()
-        XCTAssertEqual(refused, .noAccept(1, "plan", word: "принимаю"), "words that do not accept")
+        XCTAssertEqual(refused, .noAccept(1, "plan", word: "принимаю", kind: .epic), "words that do not accept")
         XCTAssertEqual(snapshot(), held, "a refusal writes nothing")
         // A later entry naming a task leaves the epic's last word as it is.
         _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "план годится, принимаю"))
@@ -1514,7 +1514,7 @@ final class TrackerStagesTests: XCTestCase {
         _ = try await desk.apply(.comment(number: 1, text: "принимаю", images: []))
         XCTAssertEqual(doc("1-epik/epic.md").addressed.values.sorted(), [0, 0])
         var refused = await refusal { try await desk.apply(self.stage(1, "work")) }
-        XCTAssertEqual(refused, .noWayBack(1, "plan"))
+        XCTAssertEqual(refused, .noWayBack(1, "plan", kind: .epic))
         refused = await refusal { try await desk.apply(self.stage(2, "plan")) }
         XCTAssertEqual(refused, .gate(2, "design"))
 
@@ -1523,6 +1523,75 @@ final class TrackerStagesTests: XCTestCase {
         XCTAssertEqual(doc("1-epik/epic.md").stage, "work")
         refused = await refusal { try await desk.apply(self.stage(2, "plan")) }
         XCTAssertEqual(refused, .gate(2, "design"), "words naming the epic are not the task's")
+    }
+
+    // Task 213, the review's P2-1: the epic is among those words naming no
+    // task are said to only where the owner's words pass it, at a gate of
+    // its cycle before its last stage. On its last stage its one task on
+    // review has them, in the lead's console and in a comment alike, and
+    // the lead closes it on them, as before task 213.
+    func testWordsNamingNoneGoToTheTaskWhileTheEpicWaitsOnItsLastStage() async throws {
+        try await wordsGoToTheTask(
+            epicAt: ["stage": "summary", "entered": "plan, work, summary", "at_gate": "summary"])
+    }
+
+    // The same at a key the epic's cycle no longer has as a gate: the
+    // workflow changed under the epic waiting there.
+    func testWordsNamingNoneGoToTheTaskWhileTheEpicWaitsWhereNoGateHolds() async throws {
+        try await wordsGoToTheTask(epicAt: ["stage": "work", "entered": "plan, work", "at_gate": "work"])
+    }
+
+    /// Epic 1, led by `a`, waiting at the stage [epicAt] names, and its task
+    /// 2 on review on its last stage held by nobody: the owner's «принимаю»
+    /// in the lead's console and in a comment on the epic go to the task,
+    /// and the lead closes it.
+    private func wordsGoToTheTask(epicAt: [String: String]) async throws {
+        let handed = "\n## 2026-11-19 15:39 · note\nready for review by a\n"
+        let task: KeyValuePairs<String, String> = [
+            "title": "a", "status": "review", "workflow": "1", "stage": "acceptance",
+            "entered": "acceptance", "wait": "1",
+        ]
+        let desk = try await epicDesk(
+            [
+                "title": "Эпик", "session": a.holder, "workflow": "1", "stage": epicAt["stage"]!,
+                "entered": epicAt["entered"]!, "at_gate": epicAt["at_gate"]!, "wait": "2",
+            ],
+            task)
+        write("1-epik/2-a/task.md", item(task, feed: handed))
+        await desk.rescan()
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "принимаю"))
+        _ = try await desk.apply(.comment(number: 1, text: "Принимаю", images: []))
+        XCTAssertEqual(doc("1-epik/epic.md").addressed.values.sorted(), [2, 2])
+        let refused = await refusal { try await desk.apply(self.status(2, .done)) }
+        XCTAssertNil(refused, "the lead closes the task on the owner's words")
+    }
+
+    // Task 213, the review's Minor-1: the refusals at an epic's gate say
+    // «Epic», and that the owner's words pass its gate before the last
+    // stage, as a task's.
+    func testAnEpicsGateRefusalsNameAnEpic() async throws {
+        let desk = try await epicDesk(
+            ["title": "Эпик", "session": a.holder, "workflow": "1"],
+            ["title": "a", "status": "open", "workflow": "1"])
+        _ = try await desk.apply(stage(1, "plan"))
+        _ = try await desk.apply(status(1, .review))
+        var refused = await refusal { try await desk.apply(self.stage(1, "work")) }
+        var said = refused?.routeFailureMessage ?? ""
+        XCTAssertTrue(said.hasPrefix("Epic 1 waits for the owner at stage plan, its first"), said)
+        XCTAssertTrue(said.contains("it goes on on their last words since the handing over"), said)
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "план годится"))
+        refused = await refusal { try await desk.apply(self.stage(1, "work")) }
+        said = refused?.routeFailureMessage ?? ""
+        XCTAssertTrue(said.hasPrefix("Epic 1 waits at the gate plan"), said)
+
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "принимаю"))
+        _ = try await desk.apply(stage(1, "work"))
+        _ = try await desk.apply(stage(1, "summary"))
+        _ = try await desk.apply(status(1, .review))
+        refused = await refusal { try await desk.apply(self.status(1, .review)) }
+        said = refused?.routeFailureMessage ?? ""
+        XCTAssertTrue(said.hasPrefix("Epic 1 cannot do that at stage summary"), said)
+        XCTAssertTrue(said.contains("at a gate before the last stage, their last words"), said)
     }
 
     // Task 213: the skip after the accepting word names the epic's stages
@@ -2737,7 +2806,7 @@ extension TrackerStagesTests {
         let before = snapshot()
         for key in ["plan", "work"] {
             let refused = await refusal { try await desk.apply(self.stage(1, key)) }
-            XCTAssertEqual(refused, .noWayBack(1, "plan"), key)
+            XCTAssertEqual(refused, .noWayBack(1, "plan", kind: .epic), key)
             XCTAssertEqual(snapshot(), before, key)
         }
     }
