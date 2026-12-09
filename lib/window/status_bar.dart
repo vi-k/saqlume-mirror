@@ -11,8 +11,8 @@ import '../app/formatting.dart';
 import '../console/console_conductor.dart';
 import '../console/session_heading.dart';
 import '../console/session_words.dart';
-import '../core/model/agent_session.dart';
 import '../core/model/host_sample.dart';
+import '../core/model/rate_limits.dart';
 import '../core/model/rule_catalogue.dart' show LoadBands;
 import '../core/model/settings.dart' show SleepMode;
 import '../core/native/native_control.dart' show StatusAgents;
@@ -37,6 +37,7 @@ import '../panel/compact_block.dart' show quietIn;
 import '../shared/charts/machine_lanes.dart' show thermalFairColour;
 import '../shared/charts/metric_chart.dart';
 import '../shared/sign_beside.dart';
+import '../shared/whole_items_row.dart';
 import 'centre.dart';
 import 'heat_sign.dart';
 import 'sleep_menu.dart';
@@ -46,7 +47,7 @@ import 'window_controller.dart';
 /// The line under the whole window, from its left edge to its right, under
 /// both panels and the column of tab buttons: the name and state of the
 /// session the centre shows on the left; on the right the limits of Claude
-/// of the session's login, the owner's agents, the helper and the machine
+/// of each login, the owner's agents, the helper and the machine
 /// ([StatusBarItem]), a dot between each two.
 ///
 /// The owner's task of 2026-11-11: «перенеси строку статуса вниз на всю
@@ -114,6 +115,16 @@ final class WindowStatusBar extends StatefulWidget {
   State<WindowStatusBar> createState() => _WindowStatusBarState();
 }
 
+/// How much of what the machine's items leave the session's line and the
+/// limits of Claude the limits may take: two thirds, the session's line
+/// keeping at least a third, where a longer line ends in its ellipsis.
+/// «лимиты cluade показывать всегда» (the owner, 2026-12-08) puts the
+/// limits first.
+const _limitsShare = 2 / 3;
+
+/// The room between the session's line and the right end's first item.
+const _endGap = 12.0;
+
 /// Which menu the bar's one anchor holds open.
 enum _Menu { parts, sleep }
 
@@ -131,6 +142,7 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
 
   @override
   void dispose() {
+    _limitsTick?.cancel();
     HardwareKeyboard.instance.removeHandler(_escape);
     super.dispose();
   }
@@ -180,33 +192,84 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
                 widget.controller,
                 widget.conductor,
               );
-              final items = _items(context, heading, session);
+              final (:logins, now: limitsAt) = _limits(heading);
+              final items = _items(context, heading);
+              // A dot between each two, as between the session's facts:
+              // «между cpu и термометром нужна средняя точка» (the owner,
+              // 2026-11-11).
+              Widget dot() => Text(
+                '  ·  ',
+                style: TextStyle(
+                  fontSize: WindowStatusBar._size,
+                  color: statusBarQuiet(theme),
+                ),
+              );
               return Row(
                 children: [
+                  // The session's line and the limits share what the
+                  // machine's items leave.
                   Expanded(
-                    child: session == null
-                        ? const SizedBox.shrink()
-                        : SessionStatusLine(
-                            key: const ValueKey('session-status-line'),
-                            session: session,
+                    child: LayoutBuilder(
+                      builder: (context, room) => Row(
+                        children: [
+                          Expanded(
+                            child: session == null
+                                ? const SizedBox.shrink()
+                                : SessionStatusLine(
+                                    key: const ValueKey('session-status-line'),
+                                    session: session,
+                                  ),
                           ),
+                          if (logins.isEmpty && items.isNotEmpty)
+                            const SizedBox(width: _endGap),
+                          if (logins.isNotEmpty)
+                            ConstrainedBox(
+                              // With no session's line beside them, the
+                              // limits take the whole room.
+                              constraints: BoxConstraints(
+                                maxWidth: session == null
+                                    ? room.maxWidth
+                                    : room.maxWidth * _limitsShare,
+                              ),
+                              child: WholeItemsRow(
+                                lead: const SizedBox(width: _endGap),
+                                tail: items.isEmpty
+                                    ? const SizedBox.shrink()
+                                    : dot(),
+                                // No login fits: the machine's items keep
+                                // their room after the session's line.
+                                empty: items.isEmpty
+                                    ? const SizedBox.shrink()
+                                    : const SizedBox(width: _endGap),
+                                children: [
+                                  // Keyed by login, so that an item, its
+                                  // card open, stays its login's when the
+                                  // logins before it come and go.
+                                  for (final (index, login) in logins.indexed)
+                                    Row(
+                                      key: ValueKey((
+                                        'limits',
+                                        login.accountSlot,
+                                      )),
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (index > 0) dot(),
+                                        StatusBarLimits(
+                                          login: login,
+                                          now: limitsAt,
+                                        ),
+                                      ],
+                                    ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
-                  if (items.isNotEmpty) ...[
-                    const SizedBox(width: 12),
-                    for (final (index, item) in items.indexed) ...[
-                      // A dot between each two, as between the session's
-                      // facts: «между cpu и термометром нужна средняя точка»
-                      // (the owner, 2026-11-11).
-                      if (index > 0)
-                        Text(
-                          '  ·  ',
-                          style: TextStyle(
-                            fontSize: WindowStatusBar._size,
-                            color: statusBarQuiet(theme),
-                          ),
-                        ),
-                      item,
-                    ],
+                  for (final (index, item) in items.indexed) ...[
+                    if (index > 0) dot(),
+                    item,
                   ],
                 ],
               );
@@ -267,35 +330,52 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
     unawaited(widget.controller.setPanelFold(asked.name, folded: asked.folded));
   }
 
-  /// The limits of Claude of the login [session], the session in the
-  /// centre, signs in with ([limitsInSight]); none without a Claude session
-  /// there, or while its login has no window running, as with a helper that
-  /// sends no limits.
-  Widget? _limits(AgentSession? session) {
+  /// The limits of Claude of every login in sight ([limitsInSight]), an
+  /// item each, whichever session the centre shows; none while no login has
+  /// a window running on numbers of the last day, as with a helper that
+  /// sends no limits, or while [heading] has them taken off; and the moment
+  /// they are read at. They stand first at the right end, beside the
+  /// session's line, and take at most [_limitsShare] of what the machine's
+  /// items leave the two, all of it with no session's line: as many logins
+  /// from the first as fit whole ([WholeItemsRow]), so that more logins
+  /// never push the bar past the window's edge.
+  ///
+  /// The bar is drawn again when what it says of them changes with the
+  /// clock alone ([limitsNextChange]): a helper that sends no new snapshot,
+  /// as with monitoring off, would leave hour-old numbers in full and
+  /// day-old ones in sight.
+  ({List<LoginRateLimits> logins, DateTime now}) _limits(
+    SessionHeading heading,
+  ) {
     final now = clock.now();
-    final login = limitsInSight(
-      widget.controller.snapshot?.rateLimits ?? const [],
-      session,
-      now,
-    );
-    return login == null ? null : StatusBarLimits(login: login, now: now);
+    final logins = heading.shows(StatusBarItem.limits)
+        ? limitsInSight(widget.controller.snapshot?.rateLimits ?? const [], now)
+        : const <LoginRateLimits>[];
+    _limitsTick?.cancel();
+    _limitsTick = switch (limitsNextChange(logins, now)) {
+      final next? => Timer(next.difference(now), () {
+        if (mounted) setState(() {});
+      }),
+      null => null,
+    };
+    return (logins: logins, now: now);
   }
 
-  /// What stands at the right end, in [StatusBarItem]'s order: each the
-  /// owner did not take off and that has something to say. [session] is the
-  /// session in the centre, whose login's limits come first.
-  List<Widget> _items(
-    BuildContext context,
-    SessionHeading heading,
-    AgentSession? session,
-  ) {
+  /// Draws the bar again when what it says of the limits changes with the
+  /// clock ([_limits]).
+  Timer? _limitsTick;
+
+  /// What stands at the right end after the limits ([_limits]), in
+  /// [StatusBarItem]'s order: each the owner did not take off and that has
+  /// something to say.
+  List<Widget> _items(BuildContext context, SessionHeading heading) {
     final controller = widget.controller;
     final host = controller.snapshot?.host;
     return [
       for (final item in StatusBarItem.values)
         if (heading.shows(item))
           ?switch (item) {
-            StatusBarItem.limits => _limits(session),
+            StatusBarItem.limits => null,
             StatusBarItem.agents => _agents(context, controller.statusAgents),
             StatusBarItem.incidents => switch (controller.snapshot) {
               final snapshot? => _incidents(

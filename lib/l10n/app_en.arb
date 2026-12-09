@@ -3373,7 +3373,7 @@
   },
   "sessionAccount": "account {account}",
   "@sessionAccount": {
-    "description": "Which of the owner's Claude Code logins a session signs in with, said in its card. The value is the word his shell alias gives it, such as c1. The card of the status bar's limits heads the numbers of the centre session's login with it too, the shared login's value being loginShared.",
+    "description": "Which of the owner's Claude Code logins a session signs in with, said in its card. The value is the word his shell alias gives it, such as c1. The card of the status bar's limits heads the numbers of each login with it too, the shared login's value being loginShared.",
     "placeholders": {
       "account": {
         "type": "String"
@@ -4471,7 +4471,7 @@
   },
   "statusBarGroupAccount": "Account",
   "@statusBarGroupAccount": {
-    "description": "Heading of a group of the window's status bar menu: what belongs to the session's login, the Claude limits."
+    "description": "Heading of a group of the window's status bar menu: what belongs to the owner's Claude logins, their limits."
   },
   "statusBarGroupMachine": "Machine",
   "@statusBarGroupMachine": {
@@ -4587,7 +4587,7 @@
   },
   "statusBarLimits": "Claude Limits",
   "@statusBarLimits": {
-    "description": "Menu item of the window's status bar: how much of the Claude subscription's limits the login of the session in the centre has used, in five hours and in a week, the first item of the bar's right end."
+    "description": "Menu item of the window's status bar: how much of the Claude subscription's limits each of the owner's logins has used, in five hours and in a week, the first items of the bar's right end."
   },
   "limitFiveHour": "5h",
   "@limitFiveHour": {
@@ -4967,7 +4967,7 @@
   },
   "loginShared": "shared",
   "@loginShared": {
-    "description": "The word for the shared login, the one Claude Code signs in with when no login folder is named. Written where the other logins have their word from their folder's name: in the new session dialog and in Settings → Launch."
+    "description": "The word for the shared login, the one Claude Code signs in with when no login folder is named. Written where the other logins have their word from their folder's name: in the new session dialog, in Settings → Launch and after Claude's sign in the status bar's limits."
   },
   "launchFailedCode": "Launch failed (code {code})",
   "@launchFailedCode": {

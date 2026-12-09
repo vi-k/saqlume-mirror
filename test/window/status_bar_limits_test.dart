@@ -36,15 +36,6 @@ LoginRateLimits login(
   receivedAt: receivedAt ?? DateTime.utc(2026, 12, 3, 17, 40),
 );
 
-AgentSession session(AgentVendor vendor, String? slot) => AgentSession(
-  id: 'session-1',
-  vendor: vendor,
-  state: AgentSessionState.working,
-  stateName: 'working',
-  cwdBasename: 'saqlume',
-  accountSlot: slot,
-);
-
 /// A five hours' window that resets at seven tonight, used [percent].
 RateLimitWindow tonight(double percent) =>
     window(percent, DateTime.utc(2026, 12, 3, 19));
@@ -72,41 +63,33 @@ void main() {
       receivedAt: DateTime.utc(2026, 12, 3, 17, 30),
     );
 
-    test('takes the login of the Claude session in the centre', () {
-      expect(
-        limitsInSight([c1, c2], session(AgentVendor.claude, 'c1'), now),
-        same(c1),
-        reason: 'though c2 changed later',
-      );
+    /// «лимиты cluade показывать всегда для всех аккаунтов» (the owner,
+    /// 2026-12-08, task 232): no session asked of the centre.
+    test('takes every login in the helper\'s order', () {
       final shared = login(null, sevenDay: inTwoDays(10));
-      expect(
-        limitsInSight([shared, c1, c2], session(AgentVendor.claude, null), now),
+      expect(limitsInSight([shared, c1, c2], now), [
         same(shared),
-      );
+        same(c1),
+        same(c2),
+      ]);
+      expect(limitsInSight([], now), isEmpty);
     });
 
-    /// «показывай только текущий аккаунт сессии. не текущий может быть
-    /// сильно неактуальным. в окнах без сессии не показывай лимиты» (the
-    /// owner, 2026-12-04).
-    test('takes no login without a Claude session of its own in the '
-        'centre', () {
-      expect(limitsInSight([c1, c2], null, now), isNull);
-      expect(
-        limitsInSight([c1, c2], session(AgentVendor.codex, 'c1'), now),
-        isNull,
-        reason: 'a codex session has no Claude limits',
+    /// «если данные не обновлялись больше суток, не показывать» (the
+    /// owner, 2026-12-08).
+    test('leaves out a login whose numbers changed more than a day '
+        'ago', () {
+      final day = login(
+        'c2',
+        sevenDay: inTwoDays(57),
+        receivedAt: now.subtract(const Duration(days: 1)),
       );
-      expect(
-        limitsInSight([c1, c2], session(AgentVendor.claude, 'c3'), now),
-        isNull,
-        reason: 'the book has nothing of c3, and c2 is not the session\'s',
+      final older = login(
+        'c3',
+        sevenDay: inTwoDays(57),
+        receivedAt: now.subtract(const Duration(days: 1, seconds: 1)),
       );
-      expect(
-        limitsInSight([c1, c2], session(AgentVendor.claude, null), now),
-        isNull,
-        reason: 'the shared login is a login of its own',
-      );
-      expect(limitsInSight([], session(AgentVendor.claude, 'c1'), now), isNull);
+      expect(limitsInSight([c1, day, older], now), [same(c1), same(day)]);
     });
 
     test('never takes a login whose every window has reset', () {
@@ -116,14 +99,73 @@ void main() {
         sevenDay: window(57, now),
         receivedAt: DateTime.utc(2026, 12, 3, 17, 50),
       );
+      expect(limitsInSight([c1, over], now), [same(c1)]);
+    });
+  });
+
+  /// «если данным больше часа, то показывать тусклым цветом» (the owner,
+  /// 2026-12-08).
+  group('limitsFaded', () {
+    test('fades numbers that changed more than an hour ago', () {
+      LoginRateLimits changed(Duration ago) =>
+          login('c1', sevenDay: inTwoDays(57), receivedAt: now.subtract(ago));
+      expect(limitsFaded(changed(Duration.zero), now), isFalse);
+      expect(limitsFaded(changed(const Duration(hours: 1)), now), isFalse);
       expect(
-        limitsInSight([c1, over], session(AgentVendor.claude, 'c2'), now),
-        isNull,
-        reason: 'not another login in its place',
+        limitsFaded(changed(const Duration(hours: 1, seconds: 1)), now),
+        isTrue,
       );
       expect(
-        limitsInSight([c1, over], session(AgentVendor.claude, 'c1'), now),
-        same(c1),
+        limitsFaded(changed(const Duration(minutes: -5)), now),
+        isFalse,
+        reason: 'a moment ahead of the window\'s clock is fresh',
+      );
+    });
+  });
+
+  group('limitsNextChange', () {
+    test('is the first of a login\'s fade, its leaving and its windows\' '
+        'resets', () {
+      const tick = Duration(microseconds: 1);
+      // Changed at 17:40: it fades just past 18:40 and leaves just past
+      // 17:40 tomorrow; its five hours reset at 19:00.
+      final c1 = login('c1', fiveHour: tonight(32), sevenDay: inTwoDays(57));
+      expect(
+        limitsNextChange([c1], now),
+        DateTime.utc(2026, 12, 3, 18, 40).add(tick),
+      );
+      final faded = DateTime.utc(2026, 12, 3, 18, 40).add(tick);
+      expect(limitsNextChange([c1], faded), DateTime.utc(2026, 12, 3, 19));
+      expect(
+        limitsNextChange([c1], DateTime.utc(2026, 12, 3, 19)),
+        DateTime.utc(2026, 12, 4, 17, 40).add(tick),
+        reason: 'the five hours reset, the week runs on to Saturday',
+      );
+      // The earliest of several logins.
+      final c2 = login(
+        'c2',
+        sevenDay: inTwoDays(10),
+        receivedAt: DateTime.utc(2026, 12, 3, 17, 10),
+      );
+      expect(
+        limitsNextChange([c1, c2], now),
+        DateTime.utc(2026, 12, 3, 18, 10).add(tick),
+      );
+      expect(limitsNextChange([], now), isNull);
+    });
+
+    test('takes the next moment strictly after now', () {
+      final c1 = login(
+        'c1',
+        sevenDay: inTwoDays(57),
+        receivedAt: now.subtract(const Duration(hours: 1, microseconds: 1)),
+      );
+      expect(
+        limitsNextChange([c1], now),
+        now.add(const Duration(hours: 23)),
+        reason:
+            'it fades at now itself, which is not after it: its leaving '
+            'next',
       );
     });
   });
@@ -203,6 +245,18 @@ void main() {
         .properties
         .tooltip!;
 
+    final card = find.byKey(const ValueKey('status-bar-limits-card'));
+
+    /// Rests a mouse on the item until its card opens.
+    Future<TestGesture> rest(WidgetTester tester) async {
+      final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await pointer.addPointer(location: Offset.zero);
+      addTearDown(pointer.removePointer);
+      await pointer.moveTo(tester.getCenter(item));
+      await tester.pump(const Duration(milliseconds: 300));
+      return pointer;
+    }
+
     testWidgets('says one login\'s windows, its numbers rounded, after '
         'Claude\'s spark', (tester) async {
       final c1 = login(
@@ -211,9 +265,9 @@ void main() {
         sevenDay: inTwoDays(56.6),
       );
       await draw(tester, c1);
-      expect(said(tester), '5ч 32% · 7д 57%');
+      expect(said(tester), 'c1 5ч 32% · 7д 57%');
       await draw(tester, c1, locale: const Locale('en'));
-      expect(said(tester), '5h 32% · 7d 57%');
+      expect(said(tester), 'c1 5h 32% · 7d 57%');
 
       final spark = find.descendant(
         of: find.descendant(of: item, matching: find.byType(SignBeside)),
@@ -232,27 +286,89 @@ void main() {
       );
     });
 
-    testWidgets('never names the login: it is the centre session\'s own', (
-      tester,
-    ) async {
+    /// «название аккаунта сразу после значка claude» (the owner,
+    /// 2026-12-08, task 232).
+    testWidgets('names the login right after the spark, in the bar\'s quiet '
+        'grey', (tester) async {
       final c1 = login('c1', fiveHour: tonight(32), sevenDay: inTwoDays(57));
       await draw(tester, c1);
-      expect(said(tester), '5ч 32% · 7д 57%');
+      expect(said(tester), 'c1 5ч 32% · 7д 57%');
       expect(spoken(tester), startsWith('аккаунт c1\n'));
+      expect(
+        colourOf(tester, 'c1'),
+        isNull,
+        reason: 'the run takes the whole text\'s quiet style',
+      );
+      expect(
+        tester
+            .widget<Text>(
+              find.descendant(of: item, matching: find.byType(Text)),
+            )
+            .style
+            ?.color,
+        statusBarQuiet(Theme.of(tester.element(item))),
+      );
       final shared = login(null, sevenDay: inTwoDays(10));
       await draw(tester, shared);
-      expect(said(tester), '7д 10%');
+      expect(said(tester), 'общий 7д 10%');
       expect(spoken(tester), startsWith('аккаунт общий\n'));
+      await draw(tester, shared, locale: const Locale('en'));
+      expect(said(tester), 'shared 7d 10%');
+    });
+
+    /// «если данным больше часа, то показывать тусклым цветом (и текст,
+    /// и значок)» (the owner, 2026-12-08).
+    testWidgets('fades the spark and the words alike once its numbers are '
+        'older than an hour, its card in full', (tester) async {
+      Finder fade() => find.ancestor(
+        of: find.byType(VendorMark),
+        matching: find.byType(Opacity),
+      );
+      final fresh = login(
+        'c1',
+        sevenDay: inTwoDays(57),
+        receivedAt: now.subtract(const Duration(hours: 1)),
+      );
+      await draw(tester, fresh);
+      expect(fade(), findsNothing);
+
+      final stale = login(
+        'c1',
+        sevenDay: inTwoDays(57),
+        receivedAt: now.subtract(const Duration(hours: 1, minutes: 1)),
+      );
+      await draw(tester, stale);
+      expect(fade(), findsOneWidget);
+      // The fade of the panel's blocks the helper no longer refreshes, said
+      // here apart from the constant the item takes.
+      expect(tester.widget<Opacity>(fade()).opacity, 0.45);
+      expect(
+        find.descendant(
+          of: fade(),
+          matching: find.descendant(of: item, matching: find.byType(Text)),
+        ),
+        findsOneWidget,
+        reason: 'the words under the same fade as the spark',
+      );
+
+      final pointer = await rest(tester);
+      expect(card, findsOneWidget);
+      expect(
+        find.ancestor(of: card, matching: find.byType(Opacity)),
+        findsNothing,
+      );
+      await pointer.moveTo(Offset.zero);
+      await tester.pump(const Duration(milliseconds: 300));
     });
 
     testWidgets('says only the windows that have not reset', (tester) async {
       final week = login('c1', sevenDay: inTwoDays(39));
       await draw(tester, week);
-      expect(said(tester), '7д 39%');
+      expect(said(tester), 'c1 7д 39%');
 
       final over = login('c1', fiveHour: passed(80), sevenDay: inTwoDays(39));
       await draw(tester, over);
-      expect(said(tester), '7д 39%');
+      expect(said(tester), 'c1 7д 39%');
       expect(spoken(tester), isNot(contains('80%')));
     });
 
@@ -260,7 +376,7 @@ void main() {
         'quiet', (tester) async {
       final c1 = login('c1', fiveHour: tonight(80), sevenDay: inTwoDays(92));
       await draw(tester, c1);
-      expect(said(tester), '5ч 80% · 7д 92%');
+      expect(said(tester), 'c1 5ч 80% · 7д 92%');
       final theme = Theme.of(tester.element(item));
       expect(colourOf(tester, '80%'), MetricChart.warmColour);
       expect(colourOf(tester, '92%'), MetricChart.hotColour);
@@ -278,7 +394,7 @@ void main() {
         sevenDay: inTwoDays(74.5),
       );
       await draw(tester, edge);
-      expect(said(tester), '5ч 74% · 7д 75%');
+      expect(said(tester), 'c1 5ч 74% · 7д 75%');
       final theme = Theme.of(tester.element(item));
       expect(colourOf(tester, '74%'), statusBarQuiet(theme));
       expect(colourOf(tester, '75%'), MetricChart.warmColour);
@@ -289,22 +405,10 @@ void main() {
         sevenDay: inTwoDays(89.5),
       );
       await draw(tester, high);
-      expect(said(tester), '5ч 89% · 7д 90%');
+      expect(said(tester), 'c1 5ч 89% · 7д 90%');
       expect(colourOf(tester, '89%'), MetricChart.warmColour);
       expect(colourOf(tester, '90%'), MetricChart.hotColour);
     });
-
-    final card = find.byKey(const ValueKey('status-bar-limits-card'));
-
-    /// Rests a mouse on the item until its card opens.
-    Future<TestGesture> rest(WidgetTester tester) async {
-      final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      await pointer.addPointer(location: Offset.zero);
-      addTearDown(pointer.removePointer);
-      await pointer.moveTo(tester.getCenter(item));
-      await tester.pump(const Duration(milliseconds: 300));
-      return pointer;
-    }
 
     /// The card's line that says [words].
     Finder line(String words) =>

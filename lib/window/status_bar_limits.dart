@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:material_ui/material_ui.dart';
 
 import '../app/formatting.dart';
@@ -16,28 +17,68 @@ import '../shared/charts/metric_chart.dart';
 import '../shared/sign_beside.dart';
 import 'status_bar.dart' show WindowStatusBar, statusBarQuiet;
 
-/// The login whose limits the window's status bar shows, read at [now]:
-/// the login of [centre], the session in the centre, when that is a session
-/// of Claude and its login has a window still running; else none.
+/// The logins whose limits the window's status bar shows, read at [now], in
+/// the helper's order (the shared login first, then by alias): every login
+/// with a window still running whose numbers changed no longer than
+/// [limitsKeptFor] ago, whichever session the centre shows, and with none.
 ///
-/// «показывай только текущий аккаунт сессии. не текущий может быть сильно
-/// неактуальным. в окнах без сессии не показывай лимиты» (the owner,
-/// 2026-12-04): the book keeps a login's numbers from the last status line
-/// of any of its sessions, and once none of them runs, they stop moving
-/// while its limits go on being used elsewhere.
-LoginRateLimits? limitsInSight(
-  List<LoginRateLimits> all,
-  AgentSession? centre,
-  DateTime now,
-) {
-  if (centre == null || centre.vendor != AgentVendor.claude) return null;
-  for (final login in all) {
-    if (login.accountSlot == centre.accountSlot &&
-        _running(login, now).isNotEmpty) {
-      return login;
+/// «лимиты cluade показывать всегда для всех аккаунтов … если данные
+/// не обновлялись больше суток, не показывать» (the owner, 2026-12-08,
+/// task 232), in place of the centre session's own login alone of
+/// 2026-12-04. Numbers older than [limitsFreshFor] stand faded
+/// ([limitsFaded]): the book keeps a login's numbers from the last status
+/// line of any of its sessions, and once none of them runs, they stop
+/// moving while its limits go on being used elsewhere.
+List<LoginRateLimits> limitsInSight(List<LoginRateLimits> all, DateTime now) =>
+    [
+      for (final login in all)
+        if (_running(login, now).isNotEmpty &&
+            now.difference(login.receivedAt) <= limitsKeptFor)
+          login,
+    ];
+
+/// How long after its numbers last changed a login's limits stay in the
+/// bar: «если данные не обновлялись больше суток, не показывать» (the
+/// owner, 2026-12-08).
+const limitsKeptFor = Duration(days: 1);
+
+/// How long after its numbers last changed a login's limits stand in full:
+/// «если данным больше часа, то показывать тусклым цветом (и текст,
+/// и значок)» (the owner, 2026-12-08).
+const limitsFreshFor = Duration(hours: 1);
+
+/// How much of itself a login's item is drawn with once its numbers are
+/// older than [limitsFreshFor]: the fade of the panel's blocks whose
+/// numbers the helper no longer refreshes.
+const limitsFadedOpacity = 0.45;
+
+/// Whether [login]'s numbers, read at [now], changed longer than
+/// [limitsFreshFor] ago, and its item stands faded.
+bool limitsFaded(LoginRateLimits login, DateTime now) =>
+    now.difference(login.receivedAt) > limitsFreshFor;
+
+/// The first moment after [now] at which the bar says other things of
+/// [inSight], the logins [limitsInSight] gave at [now], with no new numbers:
+/// a login's item fades ([limitsFaded]) or leaves ([limitsKeptFor]), or one
+/// of its windows resets. None when nothing in sight changes with the clock.
+DateTime? limitsNextChange(List<LoginRateLimits> inSight, DateTime now) {
+  // One microsecond past each age, as the ages compare strictly.
+  const tick = Duration(microseconds: 1);
+  DateTime? next;
+  void consider(DateTime moment) {
+    if (moment.isAfter(now) && (next == null || moment.isBefore(next!))) {
+      next = moment;
     }
   }
-  return null;
+
+  for (final login in inSight) {
+    consider(login.receivedAt.add(limitsFreshFor + tick));
+    consider(login.receivedAt.add(limitsKeptFor + tick));
+    for (final (_, window) in _running(login, now)) {
+      consider(window.resetsAt);
+    }
+  }
+  return next;
 }
 
 /// The colour of a limit used [percent]: the bar's quiet grey under 75, then
@@ -59,13 +100,14 @@ List<(RateLimitWindowKind, RateLimitWindow)> _running(
       (kind, window),
 ];
 
-/// How much of the Claude subscription's limits the centre session's login
-/// has used, the first of the right end's items in the window's status bar
-/// ([WindowStatusBar]): Claude's spark, then `5ч 32% · 7д 57%`, each number
-/// in its own colour ([limitColour]). The login is always the session's own
-/// ([limitsInSight]), so the item does not name it. The owner's choices of
-/// 2026-12-03: one item, the resets on hover, and a press that opens
-/// nothing.
+/// How much of the Claude subscription's limits one login has used, an item
+/// of the right end of the window's status bar ([WindowStatusBar]), one for
+/// each login in sight ([limitsInSight]): Claude's spark, the login's alias,
+/// «название аккаунта сразу после значка claude» (the owner, 2026-12-08),
+/// then `5ч 32% · 7д 57%`, each number in its own colour ([limitColour]).
+/// Its numbers older than [limitsFreshFor], the spark and the words alike
+/// stand faded ([limitsFaded]). The owner's choices of 2026-12-03: the
+/// resets on hover, and a press that opens nothing.
 ///
 /// A pointer resting on it opens a card ([_LimitsCard]) that says the login,
 /// each of its windows with when it resets, «при наведении на лимиты
@@ -94,44 +136,49 @@ final class StatusBarLimits extends StatelessWidget {
     final spark =
         VendorMark.sideOf(AgentVendor.claude) * VendorMark.scaleBeside(_size);
     final facts = _facts(words);
+    final row = Row(
+      key: const ValueKey('status-bar-limits'),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SignBeside(
+          style: quiet,
+          child: VendorMark(
+            AgentVendor.claude,
+            size: spark,
+            color: claudeColour,
+          ),
+        ),
+        const SizedBox(width: 3),
+        // At its own width, as every item of the right end stands.
+        Text.rich(
+          TextSpan(
+            children: [
+              TextSpan(text: '${facts.account} '),
+              for (final (index, (kind, window)) in _running(
+                login,
+                now,
+              ).indexed) ...[
+                if (index > 0) TextSpan(text: ' · ', style: quiet),
+                _reading(words, theme, quiet, kind, window),
+              ],
+            ],
+          ),
+          style: quiet,
+          maxLines: 1,
+          softWrap: false,
+        ),
+      ],
+    );
     // VoiceOver reads the card's lines from the item: the card opens only
-    // under a resting pointer.
+    // under a resting pointer. The card itself stands in full: it says when
+    // the numbers changed.
     return Semantics(
       tooltip: _said(words, facts),
       child: _LimitsCard(
         login: facts,
-        child: Row(
-          key: const ValueKey('status-bar-limits'),
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SignBeside(
-              style: quiet,
-              child: VendorMark(
-                AgentVendor.claude,
-                size: spark,
-                color: claudeColour,
-              ),
-            ),
-            const SizedBox(width: 3),
-            // At its own width, as every item of the right end stands.
-            Text.rich(
-              TextSpan(
-                children: [
-                  for (final (index, (kind, window)) in _running(
-                    login,
-                    now,
-                  ).indexed) ...[
-                    if (index > 0) TextSpan(text: ' · ', style: quiet),
-                    _reading(words, theme, quiet, kind, window),
-                  ],
-                ],
-              ),
-              style: quiet,
-              maxLines: 1,
-              softWrap: false,
-            ),
-          ],
-        ),
+        child: limitsFaded(login, now)
+            ? Opacity(opacity: limitsFadedOpacity, child: row)
+            : row,
       ),
     );
   }
@@ -260,8 +307,37 @@ final class _LimitsCardState extends State<_LimitsCard> {
     if (_portal.isShowing) return;
     _opening?.cancel();
     _opening = Timer(_wait, () {
-      if (mounted && _onItem) _portal.show();
+      if (!mounted || !_onItem) return;
+      _portal.show();
+      _watchItem();
     });
+  }
+
+  /// While the card is open, after each frame: the card goes with its item
+  /// once the item is no longer painted, as a login the bar has no room for
+  /// any more ([WholeItemsRow]) — with the pointer on the card, nothing else
+  /// would close it.
+  void _watchItem() {
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_portal.isShowing) return;
+      if (_itemPainted()) {
+        _watchItem();
+      } else {
+        _onCard = false;
+        _portal.hide();
+      }
+    });
+  }
+
+  /// Whether every render object over the item paints its way down to it.
+  bool _itemPainted() {
+    RenderObject? child = _item.currentContext?.findRenderObject();
+    if (child == null || !child.attached) return false;
+    for (var parent = child.parent; parent != null; parent = parent.parent) {
+      if (!parent.paintsChild(child!)) return false;
+      child = parent;
+    }
+    return true;
   }
 
   void _leaveItem() {
@@ -288,8 +364,12 @@ final class _LimitsCardState extends State<_LimitsCard> {
     });
   }
 
+  // The card's place comes from the item's layout of the same frame, not of
+  // the frame the card was built in: an item that moves under an open card,
+  // as when a window resets and the item grows shorter or the logins before
+  // it change, takes its card along.
   @override
-  Widget build(BuildContext context) => OverlayPortal(
+  Widget build(BuildContext context) => OverlayPortal.overlayChildLayoutBuilder(
     controller: _portal,
     overlayChildBuilder: _card,
     child: MouseRegion(
@@ -300,14 +380,11 @@ final class _LimitsCardState extends State<_LimitsCard> {
     ),
   );
 
-  Widget _card(BuildContext context) {
-    final overlay = Overlay.of(context).context.findRenderObject();
-    final item = _item.currentContext?.findRenderObject();
-    if (overlay is! RenderBox || item is! RenderBox || !item.hasSize) {
-      return const SizedBox.shrink();
-    }
-    final at =
-        overlay.globalToLocal(item.localToGlobal(Offset.zero)) & item.size;
+  Widget _card(BuildContext context, OverlayChildLayoutInfo info) {
+    final at = MatrixUtils.transformRect(
+      info.childPaintTransform,
+      Offset.zero & info.childSize,
+    );
     final panel = Theme.of(context).brightness == Brightness.dark
         ? saqlumeDarkTheme
         : saqlumeTheme;

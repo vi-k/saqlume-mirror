@@ -112,20 +112,23 @@ and this project uses
   (`!` while it waits for you, none while it is worked on), its number and
   title, and on the right its state and stage, as `in progress · Build`.
   A click opens its tab.
-- **Your Claude limits in the status bar.** The first item on the right of the
-  status bar shows how much of your Claude subscription's five-hour and weekly
-  limits the login of the Claude session in the centre has used, as
-  `5h 32% · 7d 57%`, grey below 75%, orange from 75% and red from 90%. Without a
-  Claude session in the centre it is not there. Hover it for when each limit
-  resets, and right-click the bar to hide it. Claude Code gives the limits out
-  only to the command of its status line, so saqlume puts its own command into
-  the `statusLine` of `~/.claude/settings.json` and runs your line inside it:
-  your line gets the same input and prints what it printed before, and
-  **Remove** gives it back as it stood. saqlume reads only the session's id and
-  the two limits. After the update, Claude Code's hooks ask for **Repair** once
-  to put the command in. An earlier version of saqlume does not know this
-  command, and its own **Remove** does not give your line back: before going
-  back to one, remove Claude Code's hooks in **Settings → Agent hooks**.
+- **Your Claude limits in the status bar.** The first items on the right of the
+  status bar show how much of your Claude subscription's five-hour and weekly
+  limits each of your Claude logins has used, as `c1 5h 32% · 7d 57%`, the
+  login's name after Claude's sign, grey below 75%, orange from 75% and red
+  from 90%, whichever session the centre shows. A login's numbers that have not
+  changed for over an hour are faded, and over a day they are gone; where the
+  bar is short of room, the last logins give way whole. Hover one for when each
+  limit resets, and right-click the bar to hide them. Claude Code gives the
+  limits out only to the command of its status line, so saqlume puts its own
+  command into the `statusLine` of `~/.claude/settings.json` and runs your line
+  inside it: your line gets the same input and prints what it printed before,
+  and **Remove** gives it back as it stood. saqlume reads only the session's
+  id, the two limits and how full the context is. After the update, Claude
+  Code's hooks ask for **Repair** once to put the command in. An earlier
+  version of saqlume does not know this command, and its own **Remove** does
+  not give your line back: before going back to one, remove Claude Code's hooks
+  in **Settings → Agent hooks**.
 - **One palette, a colour for every block, and a second row of colours.** The
   palette is one strip of one size in a section's card in **Agents**, in the
   menus of the Conversation's and a terminal's handles, and in a block's card;

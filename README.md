@@ -402,7 +402,7 @@ otherwise as a note the session gets before its next command.
 A status bar runs along the bottom of the window. On its left stand the name
 and state of the session the centre shows, and last how full its context is
 before Claude Code compacts it; on its right how much of your Claude limits
-that session's login has used (see below), the incidents, your agents, keep
+each of your logins has used (see below), the incidents, your agents, keep
 awake, the closed lid, the helper's link, memory, the processor and heat. Keep
 awake opens the menu that chooses when the Mac may sleep, the same choice as
 **Settings → Stay awake**; memory, the processor and heat open the charts.
@@ -893,10 +893,13 @@ gives the limits out only to that command. saqlume reads from it the session's
 id, the five-hour and weekly limits and how full the context is, and nothing
 else. Your own status line stays exactly as it was: it runs inside saqlume's
 command, gets the same input and prints what it printed before. **Remove** in
-Settings gives your line back as it stood. The limits are those of the login of
-the Claude session in the centre, and of no other: another login's numbers may
-be long out of date. With no Claude session in the centre there are none. Hover
-them to see when each limit resets, and right-click the bar to hide them. They
+Settings gives your line back as it stood. Every login has its limits there,
+its name after Claude's sign, as `c1 5h 32% · 7d 57%`, whichever session the
+centre shows. A login's numbers come from its sessions' answers and stop moving
+when none of them works, so numbers that have not changed for over an hour are
+faded, and those that have not changed for over a day are not shown. Where the
+bar is short of room, the last logins give way whole. Hover them to see when
+each limit resets, and right-click the bar to hide them. They
 appear after the first answer of a Claude Code session, and only for Pro, Max
 and Ultra subscriptions. The same command gives the session's context, as
 `context 41%` at the end of the session's line: the share of the window before
