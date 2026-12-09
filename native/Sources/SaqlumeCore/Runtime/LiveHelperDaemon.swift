@@ -530,6 +530,10 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// The pickers of Claude Code sessions the picker guard holds for the
     /// owner's answer from the window. See `LiveHelperDaemon+Picker.swift`.
     nonisolated let pickerDesk = PickerDesk()
+    /// The questions of permission of Claude Code sessions the permission
+    /// guard holds for the owner's answer from the window. See
+    /// `LiveHelperDaemon+Permission.swift`.
+    nonisolated let permissionDesk = PermissionDesk()
     let supervisor: RuntimeSupervisor
     let databaseRecovery: DatabaseRecovery
 
@@ -624,10 +628,6 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// Whether the last cycle's `tick()` at the desk failed to write, so a
     /// store that keeps failing is logged once, not every cycle.
     var deviceLeaseTickFailing = false
-    /// The session each id handed on goes by now (`handNotices`): a note
-    /// of the lease or the tracker told to the old id goes to the new one,
-    /// whose calls read it (tool/event_model, world clear).
-    var notesHandedOn: [LeaseHolder: LeaseHolder] = [:]
     /// The project trackers the window has asked about: a desk, a watch and
     /// a feed each, kept until the helper stops. See
     /// `LiveHelperDaemon+Tracker.swift`.
@@ -757,6 +757,10 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// that went through; `nil` until it has been read, as with
     /// `membershipOnDisk`.
     var codexWindowThreadsOnDisk: [ProcessIdentity: String]?
+    /// What the database holds of `trackerState.projects`, as of the last
+    /// write that went through; `nil` until it has been read, as with
+    /// `membershipOnDisk`.
+    var trackerProjectsOnDisk: Set<String>?
     /// Totals from the last `ps`, because a share is the difference between two of
     /// them and there is nowhere else to keep the first one.
     var systemProcessCPU = SystemProcessCPUMeter()
@@ -1005,6 +1009,12 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         pickerDesk.onChange { [weak self] key in
             Task { await self?.showPicker(key) }
         }
+        permissionDesk.onChange { [weak self] key in
+            Task { await self?.showPermission(key) }
+        }
+        permissionDesk.onBridgeGone { [weak self] key, _ in
+            Task { await self?.cutTheTurn(key) }
+        }
         let isNewInstallation = InitialHookSetup.isNewInstallation(at: baseDirectory)
         let initializeHooks = dependencies.installsHooksOnFirstLaunch && isNewInstallation
         let paths = try ApplicationPaths(baseDirectory: baseDirectory)
@@ -1103,6 +1113,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         await restoreDescendantMembership(from: mode)
         await restoreClaudeRowConversations(from: mode)
         await restoreCodexWindowThreads(from: mode)
+        await restoreTrackerProjects(from: mode)
         await restoreRateLimits(from: mode)
         await startDeviceLeases(in: mode, journal: mode)
         await runRetentionCycle()

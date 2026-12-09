@@ -1290,17 +1290,23 @@ class _CompactPanelState extends State<CompactPanel>
     final answer = await told;
     if (answer == null || rowId == null || !mounted) return;
     final controller = widget.controller;
-    final session = controller.agentRows
-        .where((row) => row.id == rowId)
-        .firstOrNull;
+    // The note is for the process the helper names: its row, not another
+    // row of the same conversation (the fifth review of task 179).
+    final process = answer.to?.process;
+    final session = process == null
+        ? controller.agentRows.where((row) => row.id == rowId).firstOrNull
+        : controller.agentRows
+              .where((row) => process.isRow(row.pid, row.startedAt))
+              .firstOrNull;
     if (session == null) return;
     var typing = answer.notice;
     void Function()? onDropped;
-    if (answer.to case (:final vendor, :final sessionId)) {
+    if (answer.to case (:final vendor, :final sessionId, :final process)) {
       final taken = await controller.takeLeaseNotice(
         device,
         vendor: vendor,
         sessionId: sessionId,
+        process: process,
       );
       if (taken == null) return;
       void back() => unawaited(
@@ -1308,6 +1314,7 @@ class _CompactPanelState extends State<CompactPanel>
           device,
           vendor: vendor,
           sessionId: sessionId,
+          process: process,
           back: taken,
         ),
       );

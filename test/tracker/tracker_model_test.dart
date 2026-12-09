@@ -1,5 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
+import 'package:saqlume/tracker/tracker_sessions.dart';
+
+import '../support/tracker_sessions_fakes.dart';
 
 /// A row of the list as the helper writes one, with the stage keys a task
 /// at work has.
@@ -24,6 +27,41 @@ Map<String, Object?> _row(int number, {Map<String, Object?> more = const {}}) =>
     };
 
 void main() {
+  test('the session that heard lives by its process, when known (task '
+      '179)', () {
+    final item = TrackerItem.fromJson({
+      'number': 5,
+      'folder': '5-task',
+      'is_epic': false,
+      'title': 'Pay',
+      'status': 'review',
+      'order': 1024,
+      'created': '2026-11-19 10:00',
+      'entries': 0,
+      'images': 0,
+      'header_broken': false,
+      'duplicate': false,
+      'session': 'claude a1',
+      'session_process': {'pid': 7, 'start_time': 1},
+      'heard': 'claude a1',
+      'heard_process': {'pid': 9, 'start_time': 2},
+    });
+    expect(item.heardProcess, const TrackerProcess(pid: 9, startTime: 2));
+
+    // The conversation's row in another process does not keep it live.
+    final resumed = fakeSessions(
+      inputs: {'claude a1': FakeSessionInput()},
+      byProcess: {('claude a1', 7): FakeSessionInput()},
+      byProcessOnly: true,
+    );
+    expect(trackerHeardLive(item, resumed), isFalse);
+    final heard = fakeSessions(
+      byProcess: {('claude a1', 9): FakeSessionInput()},
+      byProcessOnly: true,
+    );
+    expect(trackerHeardLive(item, heard), isTrue);
+  });
+
   test('the list read on a cold start carries the workflow and where each '
       'item stands, without any session asked', () {
     final list = TrackerList.fromJson({
@@ -342,6 +380,29 @@ void main() {
     final older = TrackerItem.fromJson({'number': 9, 'folder': '9-y'});
     expect(older.heldBy, isNull);
     expect(older.heldBefore, isEmpty);
+    expect(older.closeOrder, isNull);
+    expect(old.heldBefore, isEmpty);
+    expect(old.closeOrder, isNull);
+
+    // The first review of task 182, findings 2 and 6: who let go of it
+    // before its close, and the place of the close.
+    final passed = TrackerArchiveRow.fromJson({
+      'number': 10,
+      'kind': 'task',
+      'status': 'done',
+      'path': '10-p',
+      'commit': 'abc1234',
+      'held_by': 'claude b',
+      'held_before': ['claude a'],
+      'close_order': 4,
+    });
+    expect(passed.heldBefore, ['claude a']);
+    expect(passed.closeOrder, 4);
+    expect(
+      TrackerItem.fromJson({'number': 11, 'folder': '11-z', 'close_order': 5})
+          .closeOrder,
+      5,
+    );
   });
 
   test('an old archive row has no cycle', () {
@@ -564,5 +625,38 @@ void main() {
         'title': 'Fix',
       });
     });
+  });
+
+  test("a holder's process comes with the item and the event (task 179)", () {
+    final item = TrackerItem.fromJson({
+      'number': 2,
+      'folder': '2',
+      'session': 'claude a1',
+      'session_process': {'pid': 7, 'start_time': 1765000000123456, 'uid': 501},
+    });
+    final events = TrackerStageEvent.listOf({
+      'events': [
+        {
+          'id': '2-1',
+          'number': 2,
+          'session': 'claude a1',
+          'text': 'x',
+          'process': {'pid': 7, 'start_time': 1765000000123456},
+        },
+        {'id': '2-2', 'number': 2, 'session': 'claude a1', 'text': 'y'},
+      ],
+    });
+    const process = TrackerProcess(pid: 7, startTime: 1765000000123456);
+
+    expect(item.sessionProcess, process);
+    expect(events.map((event) => event.process), [process, null]);
+    expect(TrackerProcess.fromJson({'pid': 7}), isNull);
+    final started = DateTime.fromMicrosecondsSinceEpoch(
+      1765000000123000,
+      isUtc: true,
+    );
+    expect(process.isRow(7, started), isTrue, reason: 'to the millisecond');
+    expect(process.isRow(8, started), isFalse);
+    expect(process.isRow(7, started.add(const Duration(seconds: 1))), isFalse);
   });
 }

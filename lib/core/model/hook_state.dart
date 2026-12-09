@@ -65,10 +65,11 @@ enum HookRepairReason {
   /// as a working installation.
   hooksNotTrusted,
 
-  /// The event handlers stand and Claude Code's picker guard beside them
-  /// does not: the picker is answered only in the terminal, not in the
-  /// session's conversation.
-  pickerGuardMissing,
+  /// The event handlers stand and Claude Code's question guards beside them
+  /// do not, or stand behind the picker alone: the picker and the questions
+  /// of permission are answered only in the terminal, not in the session's
+  /// conversation.
+  questionGuardMissing,
 
   /// The event handlers stand and Claude Code's status line does not run
   /// saqlume's bridge: the user's own line stands unwrapped, or saqlume's

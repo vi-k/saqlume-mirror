@@ -10,17 +10,35 @@ and this project uses
 
 ### Added
 
-- **The tasks a session finished, in its Conversation.** Under the tasks a
-  session holds, the summary over its Conversation now names the ones it
-  held when they closed, in short and in the order they closed:
-  `#89 ✓  #196 ✓  #118 ✗`, each number in its kind's colour, a green tick for
-  done and a red cross for dropped. Hover one for its title, click it to open its
-  tab. A task the session let go of and another closed is not among them. A
-  file the Conversation names by its name alone is now found in the folders
-  of the tasks the session let go of and of those it closed too, after the
-  tasks it holds now; the menu to choose among several offers them all. The
-  tracker remembers who held a task when it closed and who held it before, and
-  after `/clear` the session's new id takes both over.
+- **Answering a question of permission in the Conversation.** While a
+  Claude Code session waits for your permission to run a command, touch a
+  file or go to the web, the answers stand under its question as in the
+  terminal: **1. Yes**, **2. Yes, and don't ask again: rtk git \***, **3. No**.
+  A click answers, and the one you chose is marked with ✓. The answers are
+  Claude Code's own suggestions: the window sends back only the number of the
+  one you clicked. If the terminal answered first, the Conversation says so;
+  if the answer did not get there, the answers take a click again. A
+  question not shown whole, and one of Codex, of an MCP tool or of a
+  subagent, is still answered in the console. **Repair** in Settings sets
+  the hook up; until then Claude Code's hooks say questions are not answered
+  in the conversation.
+
+- **The tasks a session finished, in its Conversation.** The summary over a
+  session's Conversation now names the tasks it held when they closed, in
+  short, in grey and in the order they closed, in a line that wraps:
+  `✓ #89  ✓ #196  ✗ #118`, a tick before a task done and a cross before one
+  dropped. Those of an epic whose line is there stand right under it, before
+  its tasks at work; the others stand over the tasks held and the epic. Hover
+  one for its title, click it to open its tab. A task the session let go of
+  and another closed is not among them. When there are many, the summary
+  takes half of the Conversation's height at most and scrolls there. A file
+  the Conversation names by its name alone is now found in the folders of the
+  tasks the session let go of, closed by another or not, and of those it
+  closed too, after the tasks it holds now; the menu to choose among several
+  offers them all. The tracker remembers who held a task when it closed, who
+  held it before and in what order a session's tasks closed, the archive
+  too, and after `/clear` the session's new id takes them over in every
+  tracker the app has open.
 
 - **Limits of a stage.** A stage of the tracker's workflow may limit its
   rounds and its time (`rounds: 3`, `limit: 2h`; the standard Review has
@@ -54,7 +72,11 @@ and this project uses
   the offers left at that moment so you decide them there. An agent adds a
   task put off for later, or one in another project, only quoting your words
   to it. The standard workflow says the same: a finding is fixed in its task
-  or rejected as not confirmed, never kept as a known limit.
+  or rejected as not confirmed, never kept as a known limit. The agent may
+  name the decision it recommends: that button wears a ★, under the offer
+  and in the dialog alike, and hovering it shows the agent's reason. In a
+  narrow conversation the buttons wrap onto the next line instead of running
+  past its edge.
 
 - **A turn an API error ended.** When Claude Code's turn breaks off on an
   error — the connection lost mid-response, a usage limit, a sign-in, a
@@ -300,6 +322,17 @@ and this project uses
   a line of your last entry in its feed ends with «продолжай» or «продолжи»
   («prodolzhay»), or «continue», and a quiet line under **Continue** says
   so.
+- **Your word «принимаю» moves an epic on from its gate too.** An epic its
+  lead handed over at a gate before its last stage, Plan say, goes on when
+  your last words to it since then accept the same way: in the lead's
+  console or in a comment on the epic, «план годится, принимаю», with a
+  skip of its stages ahead if you like. Words naming the epic (`#207`)
+  count for it; words naming a task of it are that task's. Words naming
+  none count for the epic while it waits at its gate and no task of it its
+  lead may close waits for you; with both waiting, name the one you mean.
+  Words you wrote before the hand-over do not count. **Accept stage** still
+  works, a quiet line under it says the word does too, and the epic's last
+  stage you still close yourself.
 - **A feed's time says its zone and its seconds.** Each new entry of a
   tracker task's or epic's feed is headed with its time, its seconds and the
   offset from UTC of the Mac that wrote it: `## 2026-12-07 10:26:53 +05:00 ·
@@ -457,6 +490,25 @@ and this project uses
 
 ### Fixed
 
+- **A login's limits stay its own when a session moves to another login.** A
+  background job moved from one login to another sent its next numbers before
+  saqlume had seen the move, and they went to the old login: its week at 100%
+  read as the new login's 52% while `/usage` still said 100%. saqlume now takes
+  the login from the status line's own process, so each login gets only its own
+  numbers.
+- **A conversation resumed in another session keeps its own work.** When one
+  Claude Code session runs `/clear` and another opens its old conversation
+  with `/resume`, saqlume tells the two apart by their process. A task, a
+  phone and a note stay with the session that took them, under its new id
+  too: the resumed conversation no longer takes the other's task or phone,
+  and the owner's words and the events of the stages go into the console of
+  the session that holds the task. The same holds while both sessions are
+  open: a phone the first holds is busy for the second and refuses its
+  commands, a place in a phone's queue stays with its own session, the
+  words you type into one session's console reach only the feeds that
+  session holds, and ▶, **End the session** and the notes of a phone's
+  lease go to the row of the session that holds the work, not to the other
+  row of the same conversation.
 - **A change made outside reaches the app when macOS loses its event.**
   Under load macOS drops some of the events it tells of changes in a
   folder, and says nothing of it: a task file an agent wrote, a Markdown

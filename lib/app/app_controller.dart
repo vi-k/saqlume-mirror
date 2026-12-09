@@ -65,8 +65,12 @@ typedef Ticker = void Function() Function(
 /// What the session holding a phone was told when the owner took the phone
 /// or asked for it back: the [notice] for the panel to type, and whose box
 /// the helper left it in ([to]), for the panel to take it out of first with
-/// `takeLeaseNotice`. No [to] from a helper that does not say.
-typedef LeaseTold = ({String notice, ({String vendor, String sessionId})? to});
+/// `takeLeaseNotice`. No [to] from a helper that does not say; its
+/// process, when the lease named one (task 179).
+typedef LeaseTold = ({
+  String notice,
+  ({String vendor, String sessionId, TrackerProcess? process})? to,
+});
 
 /// The beat the application keeps time by, for what it hands in by name.
 const Ticker realTicker = _realTicker;
@@ -1519,13 +1523,21 @@ final class AppController extends ChangeNotifier {
   /// (`events`). [typing] is the session whose console the window is to
   /// type the owner's words of the change into; a helper that knows another
   /// one to hear them leaves it a note and names it (`recipient`).
+  /// [typingProcess] is that console's process, when known: another process
+  /// under the same id may hold the item (task 179).
   Future<Map<String, Object?>> trackerChange(
     String project,
     Map<String, Object?> change, {
     String? typing,
+    TrackerProcess? typingProcess,
   }) => _client.request<Map<String, Object?>>(
     type: 'tracker_change',
-    payload: {'project': project, 'change': change, 'typing': ?typing},
+    payload: {
+      'project': project,
+      'change': change,
+      'typing': ?typing,
+      if (typing != null) 'typing_process': ?typingProcess?.toJson(),
+    },
   );
 
   /// Looks at the workflow files or changes one by [action] of
@@ -1844,6 +1856,30 @@ final class AppController extends ChangeNotifier {
         );
         return payload['taken'] == true;
       });
+
+  /// The owner's answer to the question of permission [ask], the one at
+  /// [option] among its answers: Saqlume's permission guard hands it to
+  /// Claude Code as the hook's decision. `false` when the question no
+  /// longer waits — the terminal answered first — or the helper did not
+  /// offer it; null when the answer did not reach it — no helper, or the
+  /// helper refused it — and the window says so. The owner's word on the
+  /// trial of task 195: «список с ответом из Беседы, как у пикера».
+  Future<bool?> answerPermission(PermissionAsk ask, int option) async {
+    final (id, session) = (ask.id, ask.sessionId);
+    if (id == null || session == null) return false;
+    return _attempt<bool>(() async {
+      final payload = await _client.request<Map<String, Object?>>(
+        type: 'answer_permission',
+        payload: {
+          'vendor': 'claude',
+          'session_id': session,
+          'id': id,
+          'option': option,
+        },
+      );
+      return payload['taken'] == true;
+    });
+  }
 
   /// The owner has seen that this session is waiting for him.
   ///
@@ -2934,11 +2970,14 @@ final class AppController extends ChangeNotifier {
   /// session's own call took it, or the lease moved on), or the helper did
   /// not answer: the note, if any, stays in the box. With [back], the note
   /// taken, the console did not take the words after all, and the note goes
-  /// back into the box. Tasks 45 and 48 of the tracker.
+  /// back into the box. Tasks 45 and 48 of the tracker. [process] is the
+  /// session's, of its row or as the helper named it: another process under
+  /// the same id has notes of its own (task 179).
   Future<String?> takeLeaseNotice(
     String device, {
     required String vendor,
     required String sessionId,
+    TrackerProcess? process,
     String? back,
   }) async {
     try {
@@ -2949,6 +2988,7 @@ final class AppController extends ChangeNotifier {
             'device': device,
             'vendor': vendor,
             'session_id': sessionId,
+            'process': ?process?.toJson(),
             'back': ?back,
           },
         ),
@@ -2969,6 +3009,7 @@ final class AppController extends ChangeNotifier {
         (final String vendor, final String sessionId) => (
           vendor: vendor,
           sessionId: sessionId,
+          process: TrackerProcess.fromJson(answer?['notice_process']),
         ),
         _ => null,
       },

@@ -49,6 +49,16 @@ TrackerSessions windowTrackerSessions(
 
   return TrackerSessions(
     console: (holder) => _input(holder, rows(), consoles, host, alert),
+    processConsole: (holder, process) =>
+        _input(holder, rows(), consoles, host, alert, process: process),
+    processLive: (holder, process) =>
+        _rowOf(holder, rows(), process: process) != null,
+    processRowId: (holder, process) =>
+        _rowOf(holder, rows(), process: process)?.id,
+    holderProcess: (holder) => switch (_rowOf(holder, rows())) {
+      final row? => TrackerProcess.ofRow(row.pid, row.startedAt),
+      null => null,
+    },
     live: (holder) => switch (controller.snapshot?.liveSessions) {
       final live? => live.contains(_liveKey(holder)),
       null => _rowOf(holder, rows()) != null,
@@ -85,12 +95,32 @@ String _liveKey(String holder) {
 }
 
 /// The row of [holder] among [rows]: Claude Code's by its conversation,
-/// codex's by its thread, an unloaded conversation none.
-AgentSession? _rowOf(String holder, List<AgentSession> rows) =>
-    trackerHolderRows(
-      holder,
-      rows,
-    ).where((row) => row.unloaded == null).firstOrNull;
+/// codex's by its thread, an unloaded conversation none. Of [process], when
+/// given, the row of that process, whatever conversation it shows now, and
+/// none when it has no row: a row of the same conversation in another
+/// process is a conversation `/resume`d there (task 179), and the words
+/// for the holder go by the helper's note instead.
+AgentSession? _rowOf(
+  String holder,
+  List<AgentSession> rows, {
+  TrackerProcess? process,
+}) {
+  if (process != null) {
+    final vendor = trackerHolderOf(holder)?.vendor;
+    for (final row in rows) {
+      if (row.unloaded == null &&
+          row.vendor.name == vendor &&
+          process.isRow(row.pid, row.startedAt)) {
+        return row;
+      }
+    }
+    return null;
+  }
+  return trackerHolderRows(
+    holder,
+    rows,
+  ).where((row) => row.unloaded == null).firstOrNull;
+}
 
 /// Every row of [holder] among [rows], unloaded conversations too: an
 /// unloaded conversation of Claude Code's by the conversation its job goes
@@ -121,9 +151,10 @@ TrackerSessionInput? _input(
   List<AgentSession> rows,
   ConsoleConductor consoles,
   PanelHost host,
-  void Function(String line) alert,
-) {
-  final row = _rowOf(holder, rows);
+  void Function(String line) alert, {
+  TrackerProcess? process,
+}) {
+  final row = _rowOf(holder, rows, process: process);
   if (row == null) return null;
   if (row.vendor == AgentVendor.claude) {
     final job = row.jobId;
@@ -140,12 +171,23 @@ TrackerSessionInput? _input(
     }
     return null;
   }
-  final thread = trackerHolderOf(holder)!.id;
-  for (final terminal in consoles.shellTerminals) {
-    final shows =
-        codexRowOn(terminal, rows)?.id == row.id ||
-        codexThreadOn(terminal, rows)?.toLowerCase() == thread.toLowerCase();
-    if (shows) return _CodexInput(row, terminal, host);
+  final thread = trackerHolderOf(holder)!.id.toLowerCase();
+  final terminals = consoles.shellTerminals;
+  // The terminal of the row first: another terminal showing the thread is
+  // another process's (the sixth review of task 179). One that shows the
+  // thread with no row of its own yet is the row's, unless the row is in a
+  // terminal of its own outside the window (the seventh).
+  for (final terminal in terminals) {
+    if (codexRowOn(terminal, rows)?.id == row.id) {
+      return _CodexInput(row, terminal, host);
+    }
+  }
+  for (final terminal
+      in row.tty == null ? terminals : const <ShellTerminal>[]) {
+    if (codexRowOn(terminal, rows) == null &&
+        codexThreadOn(terminal, rows)?.toLowerCase() == thread) {
+      return _CodexInput(row, terminal, host);
+    }
   }
   // A conversation of codex's server, in no terminal of the window: ▶
   // resumes it there, and nothing is typed into it meanwhile.
@@ -462,10 +504,22 @@ final class _ResumedThread implements TrackerSessionInput {
 /// [trackerHolderRows] would find it, leads first (epics, then releases),
 /// then tasks, each by number, and project by project in [lists]' order.
 /// A folder two items carry is left out: the helper writes to neither.
+///
+/// An item whose holder's process is known is the row's when it is the
+/// row's process, or when that process has no row among [rows]: another
+/// running process under the same id holds its own (task 179).
 List<TrackerHeldItem> trackerHeldBy(
   AgentSession row,
-  Iterable<TrackerList> lists,
-) {
+  Iterable<TrackerList> lists, {
+  List<AgentSession> rows = const [],
+}) {
+  bool runsElsewhere(TrackerProcess? process) =>
+      process != null &&
+      !process.isRow(row.pid, row.startedAt) &&
+      rows.any(
+        (other) =>
+            other.unloaded == null && process.isRow(other.pid, other.startedAt),
+      );
   final held = <TrackerHeldItem>[];
   for (final list in lists) {
     final mine =
@@ -473,6 +527,7 @@ List<TrackerHeldItem> trackerHeldBy(
           for (final item in list.items)
             if (item.session case final holder?
                 when !item.duplicate &&
+                    !runsElsewhere(item.sessionProcess) &&
                     trackerHolderRows(holder, [row]).isNotEmpty)
               (
                 project: list.project,
@@ -524,10 +579,16 @@ Set<String> trackerHoldersOf(AgentSession row) => switch (row.vendor) {
 /// in the lists [book] has read, the tracker of the row's folder read when
 /// the book does not watch it yet, and a removed session's items let go.
 final class BookTrackerHolding implements TrackerHolding {
-  BookTrackerHolding(this.book, {String? home})
+  BookTrackerHolding(this.book, {String? home, this.rows = _noRows})
     : _home = home ?? Platform.environment['HOME'] ?? '';
 
   final TrackerBook book;
+
+  /// The panel's rows now: an item another running process holds under a
+  /// row's id is not the row's ([trackerHeldBy], task 179).
+  final List<AgentSession> Function() rows;
+
+  static List<AgentSession> _noRows() => const [];
 
   /// The owner's home, which the helper writes `~` in a row's folder.
   final String _home;
@@ -549,12 +610,13 @@ final class BookTrackerHolding implements TrackerHolding {
     if (_projectOf(row) case final project? when !book.watches(project)) {
       unawaited(book.watch(project).catchError((Object _) {}));
     }
-    return trackerHeldBy(row, book.lists);
+    return trackerHeldBy(row, book.lists, rows: rows());
   }
 
   @override
   Future<void> release(List<AgentSession> rows) async {
-    final asks = <(String, String)>{};
+    final asks = <(String, String, TrackerProcess?)>{};
+    final now = this.rows();
     for (final row in rows) {
       final projects = <String>{
         if (_projectOf(row) case final project?)
@@ -562,21 +624,27 @@ final class BookTrackerHolding implements TrackerHolding {
       };
       // The helper finds a holder as the window does, spaces and case
       // aside (`TrackerDesk.holderKey`): the row's own ids name it.
-      for (final item in trackerHeldBy(row, book.lists)) {
+      for (final item in trackerHeldBy(row, book.lists, rows: now)) {
         projects.add(item.project);
       }
+      // The row's process: what another one holds under its id stays
+      // (task 179).
+      final process = TrackerProcess.ofRow(row.pid, row.startedAt);
       for (final project in projects) {
         for (final holder in trackerHoldersOf(row)) {
-          asks.add((project, holder));
+          asks.add((project, holder, process));
         }
       }
     }
     // Said once every change went: a change of the project that went
     // through after a refused one would take its word away.
     final refused = <(String, Object)>[];
-    for (final (project, holder) in asks) {
+    for (final (project, holder, process) in asks) {
       try {
-        await book.change(project, TrackerReleaseHolder(holder: holder));
+        await book.change(
+          project,
+          TrackerReleaseHolder(holder: holder, process: process),
+        );
       } on Object catch (error) {
         refused.add((project, error));
       }

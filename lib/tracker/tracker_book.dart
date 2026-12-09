@@ -77,8 +77,9 @@ final class TrackerBook extends ChangeNotifier {
   /// What the snapshot said of each project the last time it was looked at.
   final Map<String, int> _seen = {};
 
-  /// The projects being read, and those that asked again meanwhile.
-  final Set<String> _reading = {};
+  /// The projects being read, each done when its reading ends, and those
+  /// that asked again meanwhile.
+  final Map<String, Completer<void>> _reading = {};
   final Set<String> _readAgain = {};
 
   /// The revision the snapshot named while a read was under way, for the read
@@ -128,8 +129,9 @@ final class TrackerBook extends ChangeNotifier {
   final Map<String, String?> _archiveListed = {};
   final Map<String, String> _archiveWanted = {};
 
-  /// The projects whose archive is being read.
-  final Set<String> _archiveReading = {};
+  /// The projects whose archive is being read, each done when its
+  /// reading ends.
+  final Map<String, Completer<void>> _archiveReading = {};
 
   /// Why the last page of each project's archive failed: see
   /// [archiveProblem].
@@ -212,32 +214,96 @@ final class TrackerBook extends ChangeNotifier {
   /// answers: a Conversation reads a file named alone in the folders of
   /// the tasks its session held before too, the ones it closed among them
   /// (task 182).
+  ///
+  /// The helper answers by number, with the row it has now: one whose
+  /// commit is not [row]'s is of another close of the item, reopened and
+  /// closed again since the rows here were read. Its folder is not
+  /// [row]'s: it is kept for the row it is of, and the list is read again,
+  /// whose archive brings that row (the first review of task 182, finding
+  /// 4: the folder of the newer close stood for the older row).
   String? archivedFolder(String project, TrackerArchiveRow row) {
     final key = (_keyOf(project), row.number, row.commit);
     if (_snapshotFolders.containsKey(key)) return _snapshotFolders[key];
     _snapshotFolders[key] = null;
+    final answered = Completer<void>();
+    _snapshotsAsked[key] = answered;
     // Asked after the build that called this: a summary asks while it is
     // built, and the request tells the controller's listeners.
-    scheduleMicrotask(() {
-      if (_disposed) return;
-      unawaited(
-        archivedTask(project, row.number).then(
-          (task) {
-            if (_disposed || task.lost || task.folder.isEmpty) return;
-            _snapshotFolders[key] = task.folder;
-            _notify();
-          },
-          // Asked once: a refusal stays the answer for this run.
-          onError: (Object _) {},
-        ),
-      );
-    });
+    scheduleMicrotask(
+      () => unawaited(_askSnapshot(project, row, key, answered)),
+    );
     return null;
+  }
+
+  /// Done once the helper answered for the snapshot of archived [row] of
+  /// [project] that [archivedFolder] asked for, and the folder it told is
+  /// [archivedFolder]'s; null when it is not being asked. A Command-click
+  /// on a file named alone waits for it: the first opened another file of
+  /// the name, the session's, before the snapshot's folder came (the
+  /// second review of task 182, finding 1).
+  Future<void>? archivedFolderAsked(String project, TrackerArchiveRow row) =>
+      _snapshotsAsked[(_keyOf(project), row.number, row.commit)]?.future;
+
+  /// Asks the helper for the snapshot of [row] under [key] and keeps its
+  /// folder, as [archivedFolder] says; [answered] completes after it, the
+  /// list read again first when the helper answered for another close, so
+  /// that its row names the folder by then.
+  Future<void> _askSnapshot(
+    String project,
+    TrackerArchiveRow row,
+    (String, int, String) key,
+    Completer<void> answered,
+  ) async {
+    try {
+      if (_disposed) return;
+      final TrackerTask task;
+      try {
+        task = await archivedTask(project, row.number);
+      } on Object {
+        // Asked once: a refusal stays the answer for this run.
+        return;
+      }
+      if (_disposed) return;
+      final commit = task.row?.commit;
+      if (commit != null && commit != row.commit) {
+        if (!task.lost && task.folder.isNotEmpty) {
+          _snapshotFolders[(key.$1, row.number, commit)] = task.folder;
+        }
+        await _read(key.$1);
+        await _archivedRowRead(key.$1, row.number, commit);
+        return;
+      }
+      if (task.lost || task.folder.isEmpty) return;
+      _snapshotFolders[key] = task.folder;
+      _notify();
+    } finally {
+      _snapshotsAsked.remove(key);
+      answered.complete();
+    }
+  }
+
+  /// Done once [key]'s archive has the row of [number] at [commit], or
+  /// once nothing being read may bring it: no list and no page of the
+  /// archive out, which a failure ends too. The list read after another
+  /// close's answer names its archive, whose rows come by pages after the
+  /// list: the wait ended with the list, the book still had the older row,
+  /// and a Command-click went on to the session's file of the name (the
+  /// third review of task 182, finding 5).
+  Future<void> _archivedRowRead(String key, int number, String commit) async {
+    while (!_disposed && _archives[key]?.row(number)?.commit != commit) {
+      final out = _reading[key] ?? _archiveReading[key];
+      if (out == null) return;
+      await out.future;
+    }
   }
 
   /// The folders [archivedFolder] was told, by project, number and the
   /// row's commit; null while asked or for none.
   final Map<(String, int, String), String?> _snapshotFolders = {};
+
+  /// The answers [archivedFolder] waits for, by the same key
+  /// ([archivedFolderAsked]).
+  final Map<(String, int, String), Completer<void>> _snapshotsAsked = {};
 
   /// Why the last reading of [project] failed, or else why a change no
   /// view was there to hear was refused ([noteRefusal]); null when neither.
@@ -830,15 +896,16 @@ final class TrackerBook extends ChangeNotifier {
     final sent = about != null && typing == null
         ? _undelivered(change)
         : change;
-    if (typing != null) _inFlight.add(typing.holder);
+    if (typing != null) _inFlight.add((typing.holder, typing.process));
     // The holder a decision went to instead of [typing]'s, held in flight
     // as it is typed into.
-    String? moved;
+    (String, TrackerProcess?)? moved;
     try {
       final answer = await _controller.trackerChange(
         key,
         sent.toJson(),
         typing: typing?.holder,
+        typingProcess: typing?.process,
       );
       _problems.remove(key);
       _refusals.remove(key);
@@ -858,13 +925,18 @@ final class TrackerBook extends ChangeNotifier {
             final List<Object?> numbers => numbers.contains(ending.number),
             _ => false,
           },
+          process: _leadProcess(epic),
         );
         _endIdleLeads();
       }
       // The events of the stages, as the helper wrote them, each into its
       // holder's console; one the window does not print the helper tells.
       final events = TrackerStageEvent.listOf(answer);
-      await _printEvents(key, events, own: typing?.holder);
+      await _printEvents(
+        key,
+        events,
+        own: typing == null ? null : (typing.holder, typing.process),
+      );
       // The note the helper holds of the words typed below, until the window
       // says they went or did not (tasks 178 and 180); null from a helper
       // that holds none, or when it left the note itself.
@@ -889,6 +961,7 @@ final class TrackerBook extends ChangeNotifier {
       // shows no row of, and left it the note.
       if (answer['recipient'] != null) return answer;
       String? into = typing?.holder;
+      var process = typing?.process;
       // A decision is for whoever holds the item once decided, as the
       // helper reads the same list: a holder the window still showed, which
       // let go of it before the press, hears nothing, and one that took it
@@ -907,18 +980,24 @@ final class TrackerBook extends ChangeNotifier {
             (holder) => holder == typing?.holder || _live(holder),
           ),
         };
-        if (now != into) {
+        // Another process under the same id took it meanwhile: its own
+        // console, not the one the press found (task 179).
+        final nowProcess = now == null
+            ? null
+            : trackerRecipientProcess(after, about!, now);
+        if (now != into || nowProcess != null && nowProcess != process) {
           if (now == null) {
             _wordMissed(key, word);
             return answer;
           }
-          if (_readyConsole(now) == null) {
+          if (_readyConsole(now, nowProcess) == null) {
             _missed(key, about!, now, word: word);
             return answer;
           }
           into = now;
-          moved = now;
-          _inFlight.add(now);
+          process = nowProcess;
+          moved = (now, nowProcess);
+          _inFlight.add((now, nowProcess));
         }
       }
       if (into == null) {
@@ -943,10 +1022,18 @@ final class TrackerBook extends ChangeNotifier {
         _missed(key, about!, into, kept: kept, word: word);
         return answer;
       }
-      await _type(key, about!, into, text, kept: kept, word: word);
+      await _type(
+        key,
+        about!,
+        into,
+        text,
+        kept: kept,
+        word: word,
+        process: process,
+      );
       return answer;
     } finally {
-      if (typing != null) _inFlight.remove(typing.holder);
+      if (typing != null) _inFlight.remove((typing.holder, typing.process));
       if (moved != null) _inFlight.remove(moved);
     }
   }
@@ -954,7 +1041,22 @@ final class TrackerBook extends ChangeNotifier {
   /// The holders the book has decided to type words into and not typed
   /// them yet: a console of Claude Code takes one text at a time, and a
   /// second would take the place of the first.
-  final Set<String> _inFlight = {};
+  ///
+  /// By the holder and its process: two rows of one conversation are two
+  /// consoles (task 179). A process not known stands for any.
+  final Set<(String, TrackerProcess?)> _inFlight = {};
+
+  /// Whether words of the book's are on their way into [holder]'s console
+  /// of [process] ([_inFlight]).
+  bool _busy(String holder, TrackerProcess? process) =>
+      _inFlight.any((busy) => _sameConsole(busy, (holder, process)));
+
+  /// Whether [a] and [b] name one console: one holder, and one process
+  /// where both know it.
+  static bool _sameConsole(
+    (String, TrackerProcess?) a,
+    (String, TrackerProcess?) b,
+  ) => a.$1 == b.$1 && (a.$2 == null || b.$2 == null || a.$2 == b.$2);
 
   /// The leads the owner ends, by project and epic: of epics the owner
   /// closed, and those ⋯ «End the session» ends. Each is told to wrap up
@@ -985,10 +1087,13 @@ final class TrackerBook extends ChangeNotifier {
   String? _endable(TrackerItem epic) {
     final sessions = this.sessions;
     final holder = epic.session;
-    if (sessions == null || holder == null || !sessions.live(holder)) {
+    final process = epic.sessionProcess;
+    if (sessions == null ||
+        holder == null ||
+        !sessions.liveOf(holder, process)) {
       return null;
     }
-    return sessions.console(holder)?.canEnd == true ? holder : null;
+    return sessions.consoleOf(holder, process)?.canEnd == true ? holder : null;
   }
 
   /// Takes each lead of [_ending] on: once its turn is over it is told to
@@ -1017,19 +1122,22 @@ final class TrackerBook extends ChangeNotifier {
         final list? => _numbered(list, place.$2),
         null => null,
       };
-      final input = sessions?.console(holder);
+      final input = sessions?.consoleOf(holder, ending.process);
       // An epic the close sent into the archive is out of the list: its
       // lead is still ended. The close lets the holder go, so an epic
       // closed and not yet archived has none, and is left only when it is
       // opened again or another session took it.
       final left = switch (epic) {
         null => !ending.archived,
-        _ when ending.asked => epic.session != holder,
-        _ => epic.closed == null || (epic.session ?? holder) != holder,
+        _ when ending.asked => !ending.isOf(epic.session, _leadProcess(epic)),
+        _ =>
+          epic.closed == null ||
+              epic.session != null &&
+                  !ending.isOf(epic.session, _leadProcess(epic)),
       };
       if (left ||
           sessions == null ||
-          !sessions.live(holder) ||
+          !sessions.liveOf(holder, ending.process) ||
           input == null ||
           !input.canEnd) {
         _ending.remove(place);
@@ -1047,7 +1155,7 @@ final class TrackerBook extends ChangeNotifier {
         if (input.atWork ||
             !input.ready ||
             input.askingOwner ||
-            _inFlight.contains(holder)) {
+            _busy(holder, ending.process)) {
           continue;
         }
         final at = DateTime.now();
@@ -1093,15 +1201,20 @@ final class TrackerBook extends ChangeNotifier {
     final epic = list == null ? null : _numbered(list, number);
     final holder = epic == null ? null : _endable(epic);
     if (holder == null) return;
-    if (words == null || _ending[(key, number)]?.holder == holder) {
+    final process = _leadProcess(epic);
+    // Pressed again for the lead it wraps up, not for another process
+    // that took the epic under the same id (the fifth review of task 179).
+    if (words == null ||
+        (_ending[(key, number)]?.isOf(holder, process) ?? false)) {
       _ending.remove((key, number));
-      sessions!.console(holder)!.end();
+      sessions!.consoleOf(holder, process)!.end();
       return;
     }
     _ending[(key, number)] = _Ending(
       holder,
       words.trackerToldEnd('asked', number, epic!.title),
       asked: true,
+      process: process,
     );
     _endIdleLeads();
   }
@@ -1114,8 +1227,23 @@ final class TrackerBook extends ChangeNotifier {
     final ending = _ending[(key, number)];
     final list = _lists[key];
     final epic = list == null ? null : _numbered(list, number);
-    return ending != null && epic != null && epic.session == ending.holder;
+    return ending != null &&
+        epic != null &&
+        ending.isOf(epic.session, _leadProcess(epic));
   }
+
+  /// The process of [epic]'s lead now: as its header names it, else, for
+  /// an epic from before task 179 that names none, the process of its
+  /// lead's row. Who is asked to wrap up, who is ended, and whether the
+  /// lead is still the one asked are all told by it: a lead that went on
+  /// with `/clear`, its conversation opened again in another process, is
+  /// another lead under the same id (the sixth and seventh reviews of task
+  /// 179).
+  TrackerProcess? _leadProcess(TrackerItem? epic) => switch (epic) {
+    TrackerItem(sessionProcess: final process?) => process,
+    TrackerItem(session: final holder?) => sessions?.processOf(holder),
+    _ => null,
+  };
 
   /// Types [text], of item [number] of [key], after [trackerToldMark] into
   /// [holder]'s session, its console asked again each
@@ -1135,13 +1263,14 @@ final class TrackerBook extends ChangeNotifier {
     String text, {
     bool kept = true,
     String? word,
+    TrackerProcess? process,
   }) async {
     final line = '$trackerToldMark$text';
     var waited = Duration.zero;
     while (!_disposed) {
       final sessions = this.sessions;
       if (sessions == null) return;
-      final input = sessions.console(holder);
+      final input = sessions.consoleOf(holder, process);
       if (input != null && (input.askingOwner || input.drafting)) break;
       if (input != null && input.ready) {
         var over = false;
@@ -1192,25 +1321,29 @@ final class TrackerBook extends ChangeNotifier {
   Future<void> _printEvents(
     String key,
     List<TrackerStageEvent> events, {
-    String? own,
+    (String, TrackerProcess?)? own,
   }) async {
     final sessions = this.sessions;
     if (sessions == null || events.isEmpty) return;
-    final byHolder = <String, List<TrackerStageEvent>>{};
+    // By the holder and its process: two rows of one conversation are two
+    // consoles (task 179).
+    final byHolder = <(String, TrackerProcess?), List<TrackerStageEvent>>{};
     for (final event in events) {
-      (byHolder[event.session] ??= []).add(event);
+      (byHolder[(event.session, event.process)] ??= []).add(event);
     }
-    for (final MapEntry(key: holder, value: told) in byHolder.entries) {
+    for (final MapEntry(key: (holder, process), value: told)
+        in byHolder.entries) {
       // A window closed while the helper was told of the last holder's
       // prints nothing more: the helper tells the rest itself, and a text
       // printed now would never be said printed, and be heard twice.
       if (_disposed) return;
       final ids = [for (final event in told) event.id];
-      final input = sessions.console(holder);
+      final input = sessions.consoleOf(holder, process);
       if (input == null ||
           !input.ready ||
           input.askingOwner ||
-          holder != own && _inFlight.contains(holder)) {
+          !(own != null && _sameConsole(own, (holder, process))) &&
+              _busy(holder, process)) {
         unawaited(_eventsMissed(key, ids));
         continue;
       }
@@ -1339,28 +1472,27 @@ final class TrackerBook extends ChangeNotifier {
   /// The session to hear of item [number] of [list], when the window has
   /// its console, taking words now, not asking the owner and given none of
   /// the book's still to type.
-  ({String holder, TrackerSessionInput input})? _typing(
-    TrackerList list,
-    int number,
-  ) {
+  ({String holder, TrackerSessionInput input, TrackerProcess? process})?
+  _typing(TrackerList list, int number) {
     final sessions = this.sessions;
     if (sessions == null) return null;
     final holder = trackerRecipient(list, number, sessions.live);
     if (holder == null) return null;
-    final input = _readyConsole(holder);
+    final process = trackerRecipientProcess(list, number, holder);
+    final input = _readyConsole(holder, process);
     if (input == null) return null;
-    return (holder: holder, input: input);
+    return (holder: holder, input: input, process: process);
   }
 
   /// Whether the window counts [holder] live.
   bool _live(String holder) => sessions?.live(holder) ?? false;
 
-  /// [holder]'s console, when the window has it, it takes words now, does
-  /// not ask the owner, and none of the book's words are on their way
-  /// into it.
-  TrackerSessionInput? _readyConsole(String holder) {
-    if (_inFlight.contains(holder)) return null;
-    final input = sessions?.console(holder);
+  /// [holder]'s console, of [process] when known, when the window has it,
+  /// it takes words now, does not ask the owner, and none of the book's
+  /// words are on their way into it.
+  TrackerSessionInput? _readyConsole(String holder, [TrackerProcess? process]) {
+    if (_busy(holder, process)) return null;
+    final input = sessions?.consoleOf(holder, process);
     if (input == null || !input.ready || input.askingOwner) return null;
     return input;
   }
@@ -1601,10 +1733,11 @@ final class TrackerBook extends ChangeNotifier {
   }
 
   Future<void> _read(String key) async {
-    if (!_reading.add(key)) {
+    if (_reading.containsKey(key)) {
       _readAgain.add(key);
       return;
     }
+    final done = _reading[key] = Completer<void>();
     try {
       do {
         _readAgain.remove(key);
@@ -1625,6 +1758,7 @@ final class TrackerBook extends ChangeNotifier {
       } while (_readAgain.contains(key) && !_disposed);
     } finally {
       _reading.remove(key);
+      done.complete();
     }
   }
 
@@ -1669,7 +1803,8 @@ final class TrackerBook extends ChangeNotifier {
   /// again at the version it names. A version wanted meanwhile starts it
   /// again at that one. A failure leaves what was read, not complete.
   Future<void> _readArchive(String key) async {
-    if (!_archiveReading.add(key)) return;
+    if (_archiveReading.containsKey(key)) return;
+    final done = _archiveReading[key] = Completer<void>();
     try {
       while (!_disposed) {
         final version = _archiveWanted[key];
@@ -1691,6 +1826,7 @@ final class TrackerBook extends ChangeNotifier {
       _archiveFailed(key, _unreadablePage);
     } finally {
       _archiveReading.remove(key);
+      done.complete();
     }
   }
 
@@ -1792,7 +1928,7 @@ final class TrackerBook extends ChangeNotifier {
       _seen[key] = now;
       final cached = _lists[key];
       if (before != now) _folders[key] = _folderExists(key);
-      if (_reading.contains(key)) {
+      if (_reading.containsKey(key)) {
         _named[key] = now;
       } else if (cached == null ||
           _problems.containsKey(key) ||
@@ -1828,10 +1964,32 @@ final class TrackerBook extends ChangeNotifier {
 /// A lead the owner ends ([TrackerBook._ending]): [text] to tell it, none
 /// when it is ended without a word, and when it was told.
 final class _Ending {
-  _Ending(this.holder, this.text, {this.asked = false, this.archived = false});
+  _Ending(
+    this.holder,
+    this.text, {
+    this.asked = false,
+    this.archived = false,
+    this.process,
+  });
 
   final String holder;
   final String? text;
+
+  /// The process of the lead, as the epic named it: its console, not
+  /// another process's row of the same conversation (task 179).
+  final TrackerProcess? process;
+
+  /// Whether this is the ending of [session] of [process], the epic's lead
+  /// now: under the same id, another process is another lead; a process
+  /// unknown on either side compares by the id.
+  bool isOf(String? session, TrackerProcess? process) {
+    final own = this.process;
+    if (session != holder) return false;
+    if (process == null || own == null) return true;
+    // A row's start is known to the millisecond (`TrackerProcess.isRow`).
+    return process.pid == own.pid &&
+        (process.startTime - own.startTime).abs() < 1000;
+  }
 
   /// The close sent the epic into the archive, as the helper answered: its
   /// absence from the list is no reason to forget it.

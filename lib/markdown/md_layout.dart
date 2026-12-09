@@ -525,9 +525,16 @@ final class MdLayout {
         words: true,
         narrow: _narrow[index],
         narrowBy: _asideRoom(index),
+        hang: _hangOf(index),
       ),
     };
   }
+
+  /// How far in the lines a line of [index] wraps into stand past it
+  /// ([MdFrame.hang]): none but in a paragraph.
+  int _hangOf(int index) => doc.nodes[index].kind == MdNodeKind.paragraph
+      ? _frameAt(index)?.hang ?? 0
+      : 0;
 
   _Flow _flowOf(int index) => doc.cache.putIfAbsent((#flow, index), () {
     final node = doc.nodes[index];
@@ -595,6 +602,7 @@ final class MdLayout {
         _drawTable(index, lines);
       case MdNodeKind.code || MdNodeKind.paragraph || MdNodeKind.heading:
         final flow = _flowOf(index);
+        final hang = _hangOf(index);
         var first = true;
         _wrap(
           flow,
@@ -602,10 +610,12 @@ final class MdLayout {
           words: node.kind != MdNodeKind.code,
           narrow: _narrow[index],
           narrowBy: _asideRoom(index),
+          hang: hang,
           emit: (from, to, continues) {
             final line = _Line(index, continues: continues, ground: ground);
             _enter(line, index, first: first);
             _lead(line, index, node, first);
+            if (continues) line.pad(hang);
             flow.into(line, from, to);
             _leave(line, index, first: first);
             first = false;
@@ -1496,8 +1506,10 @@ int _asciiLineCount(String text, int width) {
 /// Cuts [flow] into lines [width] columns wide, the first [narrow] of them
 /// [narrowBy] narrower, at `\n` and, when [words], between words, a word
 /// longer than a line cut where it fills one; spaces where a line is cut
-/// are not drawn. Calls [emit] with each line's characters and whether it
-/// wraps the line before; returns the count.
+/// are not drawn. A line that wraps the line before is [hang] narrower
+/// still, for the columns it stands further in ([MdFrame.hang]). Calls
+/// [emit] with each line's characters and whether it wraps the line
+/// before; returns the count.
 int _wrap(
   _Flow flow,
   int width, {
@@ -1505,6 +1517,7 @@ int _wrap(
   void Function(int from, int to, bool continues)? emit,
   int narrow = 0,
   int narrowBy = 0,
+  int hang = 0,
 }) {
   int widthAt(int line) =>
       line < narrow ? math.max(1, width - narrowBy) : width;
@@ -1515,14 +1528,14 @@ int _wrap(
     while (to < flow.length && !flow.isBreak(to)) {
       to++;
     }
-    count += _wrapSegment(flow, from, to, widthAt, count, words, emit);
+    count += _wrapSegment(flow, from, to, widthAt, count, words, emit, hang);
     if (to >= flow.length) return count;
     from = to + 1;
   }
 }
 
 /// A segment's lines, the line at [before] first, each as wide as
-/// [widthAt] says.
+/// [widthAt] says, those after its first [hang] narrower.
 int _wrapSegment(
   _Flow flow,
   int from,
@@ -1530,15 +1543,16 @@ int _wrapSegment(
   int Function(int line) widthAt,
   int before,
   bool words,
-  void Function(int from, int to, bool continues)? emit,
-) {
+  void Function(int from, int to, bool continues)? emit, [
+  int hang = 0,
+]) {
   var count = 0;
   var width = widthAt(before);
   var start = from, end = from, column = 0;
   void cut() {
     emit?.call(start, end, count > 0);
     count++;
-    width = widthAt(before + count);
+    width = math.max(1, widthAt(before + count) - hang);
   }
 
   if (!words) {

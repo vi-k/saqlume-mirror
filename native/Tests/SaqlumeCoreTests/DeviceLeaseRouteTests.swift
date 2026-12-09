@@ -61,6 +61,13 @@ final class DeviceLeaseRouteTests: XCTestCase {
             ], .takeLeaseNotice(
                 device: Self.phone, holder: .session(vendor: .codex, sessionID: Self.sessionB),
                 back: "Saqlume: the phone is yours")),
+            // Task 179: the process the answer named the note for.
+            (.takeLeaseNotice, [
+                "device": .string(Self.phone), "vendor": .string("claude"), "session_id": .string(Self.sessionA),
+                "process": .object(["pid": .number(77), "start_time": .number(5)]),
+            ], .takeLeaseNotice(
+                device: Self.phone, holder: .session(vendor: .claude, sessionID: Self.sessionA),
+                process: ProcessIdentity(pid: 77, startTime: 5, uid: getuid()), back: nil)),
             (.checkDeviceCommand, [
                 "vendor": .string("claude"),
                 "session_id": .string(Self.sessionA),
@@ -307,6 +314,80 @@ final class DeviceLeaseRouteTests: XCTestCase {
         state.set(phones: [], at: Self.now)
 
         XCTAssertEqual(state.titles, ["SIM": "HisBible bench"])
+    }
+
+    /// Two rows carry one conversation: the lease names the row of its own
+    /// process, the one the panel types the holder's notes into (the fifth
+    /// review of task 179).
+    func testTheProcessUnderAnIdIsTheOneRunningThere() {
+        func session(_ id: String, pid: Int32) -> TrackedAgentSession {
+            TrackedAgentSession(
+                id: id, agentSessionID: "conv", vendor: .claude,
+                rootIdentity: ProcessIdentity(pid: pid, startTime: 1, uid: 501),
+                state: .waitingInput, stateSource: .hook, cwdBasename: "p", lastSeenAt: Self.now)
+        }
+        let one = ProcessIdentity(pid: 10, startTime: 1, uid: 501)
+        let other = ProcessIdentity(pid: 20, startTime: 1, uid: 501)
+        let holder = LeaseHolder.session(vendor: .claude, sessionID: "conv")
+        let registry = LiveStopSessionRegistry()
+
+        registry.replace(with: [session("a", pid: 10), session("b", pid: 20)], seen: [one])
+        let alone = LiveHelperDaemon.processUnder(holder, in: registry)
+        // The id in another case is the same session, as `tracked` finds it
+        // (the ninth review of task 179).
+        let upper = LiveHelperDaemon.processUnder(.session(vendor: .claude, sessionID: "CONV"), in: registry)
+        registry.replace(with: [session("a", pid: 10), session("b", pid: 20)], seen: [one, other])
+        let two = LiveHelperDaemon.processUnder(holder, in: registry)
+
+        XCTAssertEqual(alone, one)
+        XCTAssertEqual(upper, one)
+        XCTAssertNil(two)
+        XCTAssertNil(LiveHelperDaemon.processUnder(.session(vendor: .codex, sessionID: "conv"), in: registry))
+    }
+
+    /// A Codex window that went on with `/new` still shows the thread it
+    /// left, its session under the new one: the process under the old
+    /// thread is the window's (the eighth review of task 179).
+    func testTheProcessUnderAThreadAWindowKeepsAfterNewIsTheWindows() {
+        let window = ProcessIdentity(pid: 10, startTime: 1, uid: 501)
+        let session = TrackedAgentSession(
+            id: "w", agentSessionID: "t-new", vendor: .codex, rootIdentity: window,
+            state: .waitingInput, stateSource: .hook, cwdBasename: "p", lastSeenAt: Self.now)
+        let registry = LiveStopSessionRegistry()
+        registry.replace(
+            with: [session], shape: ProcessTreeShape(rootByThread: ["t-old": window, "t-new": window]),
+            seen: [window])
+
+        let old = LiveHelperDaemon.processUnder(.session(vendor: .codex, sessionID: "T-OLD"), in: registry)
+        let new = LiveHelperDaemon.processUnder(.session(vendor: .codex, sessionID: "t-new"), in: registry)
+        registry.replace(
+            with: [session], shape: ProcessTreeShape(rootByThread: ["t-old": window, "t-new": window]), seen: [])
+        let gone = LiveHelperDaemon.processUnder(.session(vendor: .codex, sessionID: "t-old"), in: registry)
+
+        XCTAssertEqual(old, window)
+        XCTAssertEqual(new, window)
+        XCTAssertNil(gone)
+    }
+
+    func testALeaseNamesTheRowOfItsProcess() {
+        func session(_ id: String, pid: Int32) -> TrackedAgentSession {
+            TrackedAgentSession(
+                id: id, agentSessionID: "conv", vendor: .claude,
+                rootIdentity: ProcessIdentity(pid: pid, startTime: 1, uid: 501),
+                state: .waitingInput, stateSource: .hook, cwdBasename: "p", lastSeenAt: Self.now)
+        }
+        func row(_ id: String, pid: Int32) -> AgentSession {
+            AgentSession(id: id, vendor: .claude, state: "waitingInput", cwdBasename: "p", startedAt: Self.now, pid: pid)
+        }
+        let namer = LeaseHolderNamer(
+            sessions: [session("a", pid: 10), session("b", pid: 20)], shape: ProcessTreeShape(),
+            rows: [row("a", pid: 10), row("b", pid: 20)])
+        let holder = LeaseHolder.session(vendor: .claude, sessionID: "conv")
+
+        let second = namer.view(holder, process: ProcessIdentity(pid: 20, startTime: 1, uid: 501))
+
+        XCTAssertEqual(second.rowId, "b")
+        XCTAssertEqual(namer.view(holder).rowId, "a")
     }
 
     /// The card calls a holder live exactly when the book keeps its phone and
@@ -621,6 +702,8 @@ final class DeviceLeaseRouteTests: XCTestCase {
             try Self.take(["device": .string(Self.phone), "wait": .string("30m")]), context: Self.callerB)
         XCTAssertEqual(queued.payload["result"], .string("queued"))
 
+        let held = await running.daemon.deviceLeaseDesk?.snapshot().leases.first?.process
+        XCTAssertNotNil(held, "a session's call names its process")
         let seized = try await running.daemon.handle(.seizeDeviceLease(device: Self.address), context: window)
 
         XCTAssertEqual(seized.type, "device_lease_seized")
@@ -635,6 +718,9 @@ final class DeviceLeaseRouteTests: XCTestCase {
         XCTAssertTrue(notice.contains("the owner took"), notice)
         XCTAssertEqual(seized.payload["notice"], .string(notice), "the panel types it into the session")
         XCTAssertNil(box.take(vendor: .codex, sessionID: Self.sessionB), "the queue is told nothing")
+        XCTAssertEqual(
+            seized.payload["notice_process"], held.map(LiveHelperDaemon.processObject),
+            "the process the note was left for (task 179)")
 
         // The owner's own lease seized again tells nobody.
         let again = try await running.daemon.handle(.seizeDeviceLease(device: Self.phone), context: window)
@@ -787,6 +873,36 @@ final class DeviceLeaseRouteTests: XCTestCase {
         _ = try await running.daemon.handle(
             .takeLeaseNotice(device: Self.phone, holder: waiter, back: left), context: window)
         XCTAssertEqual(box.read(vendor: .codex, sessionID: Self.sessionB), left, "back once, however asked")
+        await running.runtime.shutdown()
+    }
+
+    /// The window names the session's process by its row, whose start it
+    /// keeps to the millisecond: the note of that process comes out, and
+    /// another process under the same id has none (task 179).
+    func testTheWindowTakesTheGrantNoteByTheRowsProcess() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await Self.start(fixture)
+        let window = RequestContext(callerIdentity: Self.window.identity)
+        _ = try await running.daemon.handle(try Self.take(["device": .string(Self.phone)]), context: Self.callerA)
+        _ = try await running.daemon.handle(
+            try Self.take(["device": .string(Self.phone), "wait": .string("30m")]), context: Self.callerB)
+        _ = try await running.daemon.handle(.dropDevice(device: Self.phone), context: Self.callerA)
+        let box = try await Self.box(running)
+        let waiter = LeaseHolder.session(vendor: .codex, sessionID: Self.sessionB)
+        let left = try XCTUnwrap(box.read(vendor: .codex, sessionID: Self.sessionB))
+        let leases = await running.daemon.deviceLeaseDesk?.snapshot().leases
+        let process = try XCTUnwrap(leases?.first?.process)
+        let row = ProcessIdentity(pid: process.pid, startTime: process.startTime + 400, uid: process.uid)
+        let other = ProcessIdentity(pid: process.pid + 1000, startTime: process.startTime, uid: process.uid)
+
+        let none = try await running.daemon.handle(
+            .takeLeaseNotice(device: Self.phone, holder: waiter, process: other, back: nil), context: window)
+        let taken = try await running.daemon.handle(
+            .takeLeaseNotice(device: Self.phone, holder: waiter, process: row, back: nil), context: window)
+
+        XCTAssertNil(none.payload["notice"], "another process's")
+        XCTAssertEqual(taken.payload["notice"], .string(left))
         await running.runtime.shutdown()
     }
 
@@ -1067,6 +1183,46 @@ final class DeviceLeaseRouteTests: XCTestCase {
         // Any check, however it is asked, is answered from the routes'
         // context: the guard's caller is the bridge, which is in no session.
         await running.runtime.shutdown()
+    }
+
+    /// A conversation `/resume`d in another process goes by the holder's
+    /// id: while the holder's process runs, the phone is not the other's,
+    /// and its commands to it are refused (task 179, the fourth review).
+    func testTheGuardRefusesAnotherProcessUnderTheHoldersId() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await Self.start(fixture)
+        _ = try await running.daemon.handle(
+            try Self.take(["device": .string(Self.phone)]), context: Self.callerA
+        )
+        let held = await running.daemon.deviceLeaseDesk?.snapshot().leases.first?.process
+        let process = try XCTUnwrap(held)
+        let resumed = ProcessIdentity(pid: process.pid + 1000, startTime: process.startTime + 1, uid: process.uid)
+        let shell = Self.touch("adb shell", device: Self.address)
+        func check(_ process: ProcessIdentity) async throws -> HelperRouteResponse {
+            try await running.daemon.handle(
+                .checkDeviceCommand(
+                    DeviceCommandCheck(vendor: .codex, sessionID: Self.sessionA, process: process, touches: [shell])),
+                context: RequestContext(callerIdentity: Self.stranger.identity))
+        }
+
+        let mine = try await check(process)
+        let theirs = try await check(resumed)
+
+        XCTAssertEqual(mine.payload, ["verdict": .string("allow")])
+        XCTAssertEqual(theirs.payload["verdict"], .string("deny"))
+        await running.runtime.shutdown()
+    }
+
+    /// The bridge names its session's process in the question, and the
+    /// helper reads it (task 179).
+    func testTheGuardsQuestionCarriesTheSessionsProcess() throws {
+        let process = ProcessIdentity(pid: 77, startTime: 5, uid: getuid())
+        let request = DeviceGuard.request(
+            vendor: .claude, sessionID: Self.sessionA, process: process, touches: [Self.touch("adb shell")])
+        let read = try HelperRouteRequest.decode(kind: .checkDeviceCommand, payload: request)
+        guard case let .checkDeviceCommand(check) = read else { return XCTFail("\(read)") }
+        XCTAssertEqual(check.process, process)
     }
 
     func testGuardPackageOnlyUnderDeclaredApps() async throws {
@@ -1455,7 +1611,8 @@ final class DeviceLeaseRouteTests: XCTestCase {
         await running.daemon.runSamplingCycle()
         let found = await running.daemon.deviceLeaseDesk
         let desk = try XCTUnwrap(found)
-        let handedOn = await desk.current(.session(vendor: .claude, sessionID: Self.sessionC))
+        let handedOn = await desk.current(
+            .session(vendor: .claude, sessionID: Self.sessionC), process: Self.agentC.identity)
         XCTAssertEqual(handedOn, .session(vendor: .claude, sessionID: cleared))
         fixture.sessionMetadataNow.set(
             AgentSessionMetadata(name: "lease-d", reportedState: nil, sessionID: Self.sessionC),

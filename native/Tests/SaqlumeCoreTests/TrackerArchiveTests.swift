@@ -348,9 +348,46 @@ final class TrackerArchiveTests: XCTestCase {
         other.heldBy = "claude B"
         let archive = TrackerArchive(rows: [mine, other, row(3)])
 
-        let handed = try XCTUnwrap(archive.handingHolder(from: "claude A", to: "claude C"))
+        let handed = try XCTUnwrap(archive.handingHolders(["claude A": "claude C"]))
 
         XCTAssertEqual(handed.rows.map(\.heldBy), ["claude C", "claude B", nil])
-        XCTAssertNil(archive.handingHolder(from: "claude Z", to: "claude C"))
+        XCTAssertNil(archive.handingHolders(["claude Z": "claude C"]))
+    }
+
+    /// A ring of moves in one cycle swaps the rows' holders: each goes by
+    /// the mapping once, not by a move after another (task 179).
+    func testHandingHoldersInARingSwapsThem() throws {
+        var mine = row(1)
+        mine.heldBy = "claude A"
+        var other = row(2)
+        other.heldBy = "claude B"
+        let archive = TrackerArchive(rows: [mine, other])
+
+        let handed = try XCTUnwrap(archive.handingHolders(["claude A": "claude B", "claude B": "claude A"]))
+
+        XCTAssertEqual(handed.rows.map(\.heldBy), ["claude B", "claude A"])
+    }
+
+    /// The sessions that let go of the item before its close, after
+    /// `held_by`: read, written back and handed on by `/clear`, each once
+    /// (the first review of task 182, finding 2). One of another shape
+    /// reads as none.
+    func testThoseWhoLetGoRoundTripAndAreHandedOn() throws {
+        let text =
+            "{\"number\":12,\"kind\":\"task\",\"status\":\"done\",\"title\":\"t\",\"epic\":null,"
+            + "\"release\":null,\"path\":\"12-t\",\"created\":null,\"closed\":null,\"commit\":\"\(sha)\","
+            + "\"held_by\":\"claude B\",\"held_before\":[\"claude A\",\"claude C\"]}\n"
+        let archive = try XCTUnwrap(TrackerArchive.parse(Data(text.utf8)))
+        XCTAssertEqual(archive.rows[0].heldBefore, ["claude A", "claude C"])
+        XCTAssertEqual(String(decoding: archive.rendered(), as: UTF8.self), text)
+        guard case let .object(object) = LiveHelperDaemon.archiveRowObject(archive.rows[0]) else {
+            return XCTFail("a row is no object")
+        }
+        XCTAssertEqual(object["held_before"], .array([.string("claude A"), .string("claude C")]))
+        XCTAssertEqual(try XCTUnwrap(TrackerArchive.parse(line { $0["held_before"] = "claude A" })).rows[0].heldBefore, [])
+
+        let handed = try XCTUnwrap(archive.handingHolders(["claude A": "claude C"]))
+        XCTAssertEqual(handed.rows[0].heldBefore, ["claude C"])
+        XCTAssertEqual(handed.rows[0].heldBy, "claude B")
     }
 }

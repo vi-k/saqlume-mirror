@@ -38,7 +38,7 @@ import '../markdown/md_glyphs.dart';
 import '../markdown/md_grid_view.dart';
 import '../markdown/md_inline.dart' show MdInk, MdRange;
 import '../panel/blocks/agents_block.dart'
-    show agentStateColour, isCalling, sessionMark;
+    show agentStateColour, callingWords, isCalling, sessionMark;
 import '../panel/blocks/session_sections.dart' show SessionSectionsScope;
 import '../tracker/tracker_numbers.dart';
 import 'chosen_ways.dart';
@@ -47,10 +47,11 @@ import 'console_link.dart';
 import 'console_palette.dart';
 import 'drawer_colour.dart' show questionPaint, tasksPaint;
 import 'drawer_line.dart' show DrawerLine, DrawerLineColours, drawerLineColours;
+import 'permission_presses.dart';
 import 'picker_card.dart';
 import 'picker_drafts.dart';
 import 'sent_prompts.dart';
-import 'session_words.dart' show HeldTasks;
+import 'session_words.dart' show HeldTasks, recommendedSign;
 
 /// A session's own conversation, the page of the «История» tab beside its
 /// console: the owner's prompts and the agent's answers one after another,
@@ -92,6 +93,8 @@ class ConversationView extends StatefulWidget {
     this.pickerKeys,
     this.sent,
     this.tabs,
+    this.onConsole,
+    this.onAnswerPermission,
   });
 
   final AgentSession session;
@@ -112,6 +115,23 @@ class ConversationView extends StatefulWidget {
   /// Where the prompts the window sent the session wait for the helper to
   /// bring them; [sentPrompts] when not told.
   final SentPrompts? sent;
+
+  /// A press on the question of permission the session waits on, the
+  /// page's last entry ([ConversationEntryKind.permission]): shows its
+  /// console, as a press on the console's tab does, where the owner answers
+  /// it. None, and the press does nothing. The owner's task 195.
+  final VoidCallback? onConsole;
+
+  /// Sends the owner's answer to the question of permission the session
+  /// waits on, the one at its number among the answers the helper offers
+  /// ([PermissionAsk.options]), drawn under the question
+  /// ([ConversationEntryKind.permissionAnswers]): whether the guard took
+  /// it, null when it did not reach the helper ([AppController
+  /// .answerPermission]). None, and the answers are not shown: the
+  /// question is answered in the console. The owner on the trial of task
+  /// 195: «список с ответом из Беседы, как у пикера».
+  final Future<bool?> Function(PermissionAsk ask, int option)?
+  onAnswerPermission;
 
   /// Sends the owner's answers to the picker the session waits on
   /// ([AgentSession.picker]), shown at the foot of the page
@@ -258,24 +278,140 @@ class _ConversationViewState extends State<ConversationView> {
   SentPrompts get _book => widget.sent ?? sentPrompts;
 
   /// [_entries] with the window's ways to go on after an error that ended a
-  /// turn ([_given]), and after them the prompts the window sent the session
+  /// turn ([_given]), after them the prompts the window sent the session
   /// that the helper has not brought yet ([sentPrompts]): «ставь сразу, а
-  /// потом уже проверяй» (the owner's task 99). [_given]'s entries
-  /// themselves with none sent.
+  /// потом уже проверяй» (the owner's task 99), and last the question of
+  /// permission it waits on ([_permission]). [_given]'s entries themselves with
+  /// none sent and no question.
   List<ConversationEntry> get _all {
     final given = _given.entries;
     final sent = _book.of(_sentKey);
-    if (sent.isEmpty) return given;
-    if (!identical(_allOf, given) || !identical(_allSent, sent)) {
+    final asked = _permission;
+    final answers = asked == null ? null : _permissionAnswers?.entry;
+    if (sent.isEmpty && asked == null) return given;
+    if (!identical(_allOf, given) ||
+        !identical(_allSent, sent) ||
+        !identical(_allAsked, asked) ||
+        !identical(_allAnswers, answers)) {
       _allOf = given;
       _allSent = sent;
+      _allAsked = asked;
+      _allAnswers = answers;
       _allEntries = List.unmodifiable([
         ...given,
         for (final each in sent) each.entry,
+        ?asked,
+        ?answers,
       ]);
     }
     return _allEntries;
   }
+
+  /// The words of the answers to a question of permission, in the page's
+  /// language, set as it is built; none before the first build.
+  PermissionAnswerWords? _answerWords;
+
+  /// The answers to the question of permission the session waits on, as
+  /// the page's entry under it ([permissionAnswersLines]), and how they
+  /// look: none while the question has none to give — the guard does not
+  /// hold it, or no press on them stays —, or with no way to send them.
+  /// Made again only when the question, the press on it or the words
+  /// change.
+  ({ConversationEntry entry, PermissionAnswersLook look})?
+  get _permissionAnswers {
+    final ask = widget.session.permissionAsk;
+    final words = _answerWords;
+    if (ask == null ||
+        words == null ||
+        widget.onAnswerPermission == null ||
+        widget.session.picker != null) {
+      return null;
+    }
+    final press = permissionPresses.of(widget.session.id, ask);
+    final options = ask.options ?? press?.options;
+    if (options == null) return null;
+    if (_answersOf != ask ||
+        !identical(_answersPress, press) ||
+        _answersBy != words) {
+      _answersOf = ask;
+      _answersPress = press;
+      _answersBy = words;
+      final look = (
+        chosen: switch (press?.outcome) {
+          PermissionPressOutcome.sent ||
+          PermissionPressOutcome.taken => press!.chosen,
+          _ => null,
+        },
+        // Pressed again only while the helper offers them, and none is
+        // chosen: «первый ответ выигрывает».
+        pressable: ask.options != null && !(press?.settled ?? false),
+        note: switch (press?.outcome) {
+          PermissionPressOutcome.late => words.late,
+          PermissionPressOutcome.failed => words.notSent,
+          _ => null,
+        },
+        failed: press?.outcome == PermissionPressOutcome.failed,
+      );
+      _answersMade = (
+        entry: ConversationEntry(
+          kind: ConversationEntryKind.permissionAnswers,
+          text: permissionAnswersLines(options, words).join('\n'),
+          at: ask.at,
+        ),
+        look: look,
+      );
+    }
+    return _answersMade;
+  }
+
+  PermissionAsk? _answersOf;
+  PermissionPress? _answersPress;
+  PermissionAnswerWords? _answersBy;
+  ({ConversationEntry entry, PermissionAnswersLook look})? _answersMade;
+  ConversationEntry? _allAnswers;
+
+  /// How the page draws the answers to the question of permission: by
+  /// their entry, the one of [_permissionAnswers].
+  Map<ConversationEntry, PermissionAnswersLook> get _answersLooks {
+    final made = _allAnswers == null ? null : _answersMade;
+    return made == null || !identical(made.entry, _allAnswers)
+        ? const {}
+        : {made.entry: made.look};
+  }
+
+  void _pressesChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// The words of the question of permission's line, in the page's
+  /// language, set as it is built; none before the first build.
+  String Function(String tool)? _askWords;
+
+  /// The question of permission the session waits on, as the page's entry
+  /// ([permissionAskText]): none while none stands, and none while the
+  /// picker's card stands under the page — its question is the card's.
+  /// Made again only when the question or its words change.
+  ConversationEntry? get _permission {
+    final ask = widget.session.permissionAsk;
+    final words = _askWords;
+    if (ask == null || words == null || widget.session.picker != null) {
+      return null;
+    }
+    if (_askedOf != ask || _askedBy != words) {
+      _askedOf = ask;
+      _askedBy = words;
+      _askedEntry = ConversationEntry(
+        kind: ConversationEntryKind.permission,
+        text: permissionAskText(ask, words),
+        at: ask.at,
+      );
+    }
+    return _askedEntry;
+  }
+
+  PermissionAsk? _askedOf;
+  String Function(String tool)? _askedBy;
+  ConversationEntry? _askedEntry;
 
   /// The words of the window's ways to go on after an error, in the page's
   /// language, set as it is built: «продолжи», recommended, and «повтори».
@@ -336,6 +472,7 @@ class _ConversationViewState extends State<ConversationView> {
 
   List<ConversationEntry>? _allOf;
   List<SentPrompt>? _allSent;
+  ConversationEntry? _allAsked;
   List<ConversationEntry> _allEntries = const [];
 
   /// Wakes the page when a prompt sent is due to be said lost
@@ -401,7 +538,9 @@ class _ConversationViewState extends State<ConversationView> {
           since = false;
         case ConversationEntryKind.task ||
             ConversationEntryKind.now ||
-            ConversationEntryKind.suggestions:
+            ConversationEntryKind.suggestions ||
+            ConversationEntryKind.permission ||
+            ConversationEntryKind.permissionAnswers:
           break;
       }
     }
@@ -864,6 +1003,14 @@ class _ConversationViewState extends State<ConversationView> {
     final from = _pressFrom;
     _pressFrom = null;
     if (from == null || _farFrom(from, event.position)) return;
+    // An answer to the question of permission answers it, as on the whole
+    // page; no double click waited for.
+    if (_answerAt(from) case final answer?) {
+      _pressWait?.cancel();
+      _pressWait = null;
+      _answer(answer.option);
+      return;
+    }
     final source = _grid.currentState?.sourceAt(from);
     if (source == null) return;
     final wait = _doubleClick;
@@ -901,6 +1048,13 @@ class _ConversationViewState extends State<ConversationView> {
     final source = grid.sourceAt(at);
     final index = source == null ? null : _entryAt(source);
     if (index == null) return null;
+    // Lit only where a press does something: the question of permission
+    // with a console to show, any other entry with the whole page to open;
+    // the answers to it one by one ([_answerLit]).
+    final kind = _pageOf?[index].kind;
+    if (kind == ConversationEntryKind.permissionAnswers) return null;
+    final asked = kind == ConversationEntryKind.permission;
+    if (asked ? widget.onConsole == null : widget.onWhole == null) return null;
     final next = index + 1 < page.frames.length
         ? page.frames[index + 1].start
         : null;
@@ -984,33 +1138,37 @@ class _ConversationViewState extends State<ConversationView> {
   }
 
   /// The words of the way to go on under the pointer, on the line under
-  /// it, in points from the grid's top left; null off them.
-  ({double top, double bottom, double? left, double? right})? _wayLit() {
+  /// it, in points from the grid's top left, or of the answer to the
+  /// question of permission under it ([_answerLit]); none off them.
+  List<_LitLine> _wayLit() {
     final over = _overWay.value;
     final grid = _grid.currentState;
     final page = _made;
     final pitch = grid?.linePitch;
     if (over == null || grid == null || page == null || pitch == null) {
-      return null;
+      return const [];
     }
     final way = _wayUnder(over.global);
-    if (way == null || pitch <= 0) return null;
+    if (way == null) return _answerLit(over.global);
+    if (pitch <= 0) return const [];
     final index = way.entry;
     final span = grid.linesBetween(
       page.frames[index].start,
       index + 1 < page.frames.length ? page.frames[index + 1].start : null,
     );
-    if (span == null) return null;
+    if (span == null) return const [];
     final top = span.top + ((over.local.dy - span.top) / pitch).floor() * pitch;
-    if (top < span.top || top + pitch > span.bottom + 0.5) return null;
+    if (top < span.top || top + pitch > span.bottom + 0.5) return const [];
     // The box's left on the screen, which the pointer's two places tell.
     final origin = over.global.dx - over.local.dx;
-    return (
-      top: top,
-      bottom: top + pitch,
-      left: way.left - origin,
-      right: way.right - origin,
-    );
+    return [
+      (
+        top: top,
+        bottom: top + pitch,
+        left: way.left - origin,
+        right: way.right - origin,
+      ),
+    ];
   }
 
   static bool get _metaHeld => HardwareKeyboard.instance.isMetaPressed;
@@ -1025,14 +1183,111 @@ class _ConversationViewState extends State<ConversationView> {
   void _overWayAt(Offset global, Offset local) {
     _hovered = (global: global, local: local);
     _overWay.value =
-        chosenWays.takes(widget.session.id) && _wayUnder(global) != null
+        chosenWays.takes(widget.session.id) && _wayUnder(global) != null ||
+            _answerAt(global) != null
         ? (global: global, local: local)
         : null;
+    _overAsk.value = _askAt(global);
   }
 
   void _leftWays() {
     _hovered = null;
     _overWay.value = null;
+    _overAsk.value = false;
+  }
+
+  /// The answer to the question of permission at [global], a point on the
+  /// screen: its number and its source offsets on the page, [from] up to
+  /// [to]; null off its words on the line under [global], as off a way's
+  /// words ([_wayAt]), and while a press does not answer
+  /// ([PermissionAnswersLook.pressable]).
+  ({int option, int from, int to})? _answerAt(Offset global) {
+    if (widget.onAnswerPermission == null) return null;
+    final view = _grid.currentState;
+    final source = view?.sourceAt(global);
+    final index = source == null ? null : _entryAt(source);
+    final page = _made;
+    final shown = _pageOf;
+    if (view == null ||
+        source == null ||
+        index == null ||
+        page == null ||
+        shown == null) {
+      return null;
+    }
+    final entry = shown[index];
+    if (entry.kind != ConversationEntryKind.permissionAnswers) return null;
+    final look = _answersLooks[entry];
+    if (look == null || !look.pressable) return null;
+    var at = page.frames[index].start;
+    for (final (option, label) in entry.text.split('\n').indexed) {
+      final written = permissionAnswerWritten(
+        option,
+        label,
+        chosen: look.chosen,
+      );
+      if (source <= at + written.length) {
+        if (source < at) return null;
+        final words = view.wordsAcross(global, at, at + written.length);
+        if (words == null ||
+            global.dx < words.left ||
+            global.dx >= words.right) {
+          return null;
+        }
+        return (option: option, from: at, to: at + written.length);
+      }
+      // Broken with two spaces ([conversationPage]).
+      at += written.length + 3;
+    }
+    return null;
+  }
+
+  /// The words of the answer to the question of permission at [global],
+  /// on each of its lines, a long one's wrapped lines too (the owner's
+  /// mock of task 195), in points from the grid's top left; none off them.
+  List<_LitLine> _answerLit(Offset global) {
+    final answer = _answerAt(global);
+    final grid = _grid.currentState;
+    final box = _grid.currentContext?.findRenderObject();
+    if (answer == null || grid == null || box is! RenderBox || !box.hasSize) {
+      return const [];
+    }
+    // The box's left on the screen.
+    final origin = global.dx - box.globalToLocal(global).dx;
+    return [
+      for (final line in grid.wordsDown(answer.from, answer.to))
+        (
+          top: line.top,
+          bottom: line.bottom,
+          left: line.left - origin,
+          right: line.right - origin,
+        ),
+    ];
+  }
+
+  /// Presses the answer at [option] to the question of permission the
+  /// session waits on ([permissionPresses]).
+  void _answer(int option) {
+    final ask = widget.session.permissionAsk;
+    final answer = widget.onAnswerPermission;
+    if (ask == null || answer == null) return;
+    unawaited(permissionPresses.press(widget.session.id, ask, option, answer));
+  }
+
+  /// Whether the pointer is over the question of permission, which a press
+  /// takes to the console ([ConversationView.onConsole]).
+  final _overAsk = ValueNotifier(false);
+
+  /// Whether [global], a point on the screen, is on the question of
+  /// permission, with the console to take a press there.
+  bool _askAt(Offset global) {
+    if (widget.onConsole == null) return false;
+    final source = _grid.currentState?.sourceAt(global);
+    final index = source == null ? null : _entryAt(source);
+    final shown = _pageOf;
+    return index != null &&
+        shown != null &&
+        shown[index].kind == ConversationEntryKind.permission;
   }
 
   /// Command pressed or let go with the pointer still: a spent way under
@@ -1077,8 +1332,18 @@ class _ConversationViewState extends State<ConversationView> {
     final from = _wayFrom;
     _wayFrom = null;
     if (from == null || _farFrom(from, event.position)) return;
+    if (_answerAt(from) case final answer?) {
+      _answer(answer.option);
+      return;
+    }
     final under = _wayUnder(from);
     final shown = _pageOf;
+    // The question of permission is answered in the console: a press on
+    // it goes there, one with Command opens what it names as anywhere.
+    if (under == null && !_metaHeld && _askAt(from)) {
+      widget.onConsole?.call();
+      return;
+    }
     if (under == null || shown == null) return;
     final way = under.way;
     final ways = shown[under.entry];
@@ -1109,12 +1374,12 @@ class _ConversationViewState extends State<ConversationView> {
         children: [
           grid,
           Positioned.fill(
-            child: ValueListenableBuilder(
-              valueListenable: _overWay,
-              builder: (context, over, _) => MouseRegion(
+            child: ListenableBuilder(
+              listenable: Listenable.merge([_overWay, _overAsk]),
+              builder: (context, _) => MouseRegion(
                 opaque: false,
                 hitTestBehavior: HitTestBehavior.translucent,
-                cursor: over == null
+                cursor: _overWay.value == null && !_overAsk.value
                     ? MouseCursor.defer
                     : SystemMouseCursors.click,
                 child: IgnorePointer(
@@ -1138,13 +1403,21 @@ class _ConversationViewState extends State<ConversationView> {
   );
 
   /// Tells the holder where the entry at [source] of the page starts in the
-  /// whole conversation's.
+  /// whole conversation's; the question of permission goes to the console
+  /// ([ConversationView.onConsole]), where it is answered.
   void _openWhole(int source) {
     final onWhole = widget.onWhole;
     final shown = _pageOf;
     final index = _entryAt(source);
-    if (!mounted || onWhole == null || shown == null || index == null) return;
+    if (!mounted || shown == null || index == null) return;
     final entry = shown[index];
+    if (entry.kind == ConversationEntryKind.permission) {
+      widget.onConsole?.call();
+      return;
+    }
+    // Pressed beside an answer to it: nothing to open.
+    if (entry.kind == ConversationEntryKind.permissionAnswers) return;
+    if (onWhole == null) return;
     final all = _all;
     final whole = all.indexWhere((each) => identical(each, entry));
     if (whole < 0) return;
@@ -1166,6 +1439,7 @@ class _ConversationViewState extends State<ConversationView> {
     widget.findAsked?.removeListener(_takeFind);
     widget.shownAsked?.removeListener(_askShown);
     chosenWays.removeListener(_chose);
+    permissionPresses.removeListener(_pressesChanged);
     _book.removeListener(_sentChanged);
     _lostTimer?.cancel();
     HardwareKeyboard.instance.removeHandler(_metaChanged);
@@ -1173,6 +1447,7 @@ class _ConversationViewState extends State<ConversationView> {
     _pressWait?.cancel();
     _hover.dispose();
     _overWay.dispose();
+    _overAsk.dispose();
     _moved.dispose();
     _finding.dispose();
     _tabsTop.dispose();
@@ -1227,6 +1502,7 @@ class _ConversationViewState extends State<ConversationView> {
     widget.findAsked?.addListener(_takeFind);
     widget.shownAsked?.addListener(_askShown);
     chosenWays.addListener(_chose);
+    permissionPresses.addListener(_pressesChanged);
     _book.addListener(_sentChanged);
     // A row's prompts sent before it had a thread or a conversation, while
     // no page of it was open, go to their place now.
@@ -1489,6 +1765,17 @@ class _ConversationViewState extends State<ConversationView> {
       goOn: words.conversationFailureGoOn,
       again: words.conversationFailureAgain,
     );
+    _askWords = words.conversationPermissionAsked;
+    _answerWords = (
+      allow: words.conversationPermissionAllow,
+      rule: words.conversationPermissionRule,
+      directory: words.conversationPermissionDirectory,
+      acceptEdits: words.conversationPermissionAcceptEdits,
+      read: words.conversationPermissionRead,
+      deny: words.conversationPermissionDeny,
+      late: words.conversationPermissionLate,
+      notSent: words.conversationPermissionNotSent,
+    );
     final shown = _filtered();
     final chosen = _chosenNow();
     final working = agentAtWork(widget.session);
@@ -1538,6 +1825,7 @@ class _ConversationViewState extends State<ConversationView> {
             recommended: recommended,
             drafts: drafts,
             windowWays: _given.windowWays,
+            answerLooks: _answersLooks,
           );
     if (before != null && was != null && !identical(page, before)) {
       // A sent prompt its hook brought is where it stood: the reader on it
@@ -1597,9 +1885,13 @@ class _ConversationViewState extends State<ConversationView> {
         ConversationEntryKind.now ||
         ConversationEntryKind.prompt ||
         ConversationEntryKind.failure => true,
+        // Nor the question of permission and its answers: they stand at
+        // the page's end while it is asked, and go with the answer.
         ConversationEntryKind.answer ||
         ConversationEntryKind.question ||
-        ConversationEntryKind.suggestions => false,
+        ConversationEntryKind.suggestions ||
+        ConversationEntryKind.permission ||
+        ConversationEntryKind.permissionAnswers => false,
       },
     );
     _askLit();
@@ -1821,6 +2113,8 @@ class _ConversationViewState extends State<ConversationView> {
     links: widget.links,
     folder: widget.session.cwd,
     taskFolders: () => widget.heldTasks?.folders ?? const [],
+    taskFoldersPending: () => widget.heldTasks?.foldersPending,
+    pageKey: widget.session.conversation?.key,
     // A way to go on under a Command-click goes into the prompt, and the
     // grid lets it be.
     commandTaken: (global) =>
@@ -1876,7 +2170,9 @@ class _ConversationViewState extends State<ConversationView> {
   /// when the page shows only some of them.
   Widget _pressed(Widget grid) => widget.filter == HistoryFilter.all
       ? _waysPressed(grid)
-      : widget.onWhole == null
+      : widget.onWhole == null &&
+            widget.onConsole == null &&
+            widget.onAnswerPermission == null
       ? grid
       : MouseRegion(
           // The entry under the pointer lit up, to say a press opens it:
@@ -1898,13 +2194,18 @@ class _ConversationViewState extends State<ConversationView> {
                       key: const ValueKey('conversation-lit'),
                       painter: _LitPainter(
                         lit: () => switch (_lit()) {
-                          final span? => (
-                            top: span.top,
-                            bottom: span.bottom,
-                            left: null,
-                            right: null,
-                          ),
-                          null => null,
+                          final span? => [
+                            (
+                              top: span.top,
+                              bottom: span.bottom,
+                              left: null,
+                              right: null,
+                            ),
+                          ],
+                          null => switch (_hover.value) {
+                            final at? => _answerLit(at),
+                            null => const [],
+                          },
                         },
                         colour: consoleTheme(Theme.of(context).brightness)
                             .foreground
@@ -1999,7 +2300,9 @@ class _HistoryMap extends StatefulWidget {
     ConversationEntryKind.failure => true,
     ConversationEntryKind.answer ||
     ConversationEntryKind.question ||
-    ConversationEntryKind.suggestions => false,
+    ConversationEntryKind.suggestions ||
+    ConversationEntryKind.permission ||
+    ConversationEntryKind.permissionAnswers => false,
   };
 
   /// A step's stroke on the map: the answers' grey with half its task's
@@ -2557,30 +2860,34 @@ class _AgentState extends StatelessWidget {
 /// on: an entry, a way to go on, a word under an entry of a task's feed.
 const conversationLitAlpha = 0.08;
 
+/// Lines lit up, in points from the grid's top left: all of its width
+/// unless [left] and [right] say.
+typedef _LitLine = ({double top, double bottom, double? left, double? right});
+
 class _LitPainter extends CustomPainter {
   _LitPainter({required this.lit, required this.colour, super.repaint});
 
   /// How much of the console's text colour lights an entry up.
   static const alpha = conversationLitAlpha;
 
-  /// Its lines, all of the width unless [left] and [right] say.
-  final ({double top, double bottom, double? left, double? right})? Function()
-  lit;
+  /// What it lights up: an entry's lines, a way's words on its line, an
+  /// answer's words on each of its lines.
+  final List<_LitLine> Function() lit;
   final Color colour;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final span = lit();
-    if (span == null) return;
-    final top = span.top.clamp(0.0, size.height);
-    final bottom = span.bottom.clamp(0.0, size.height);
-    final left = (span.left ?? 0).clamp(0.0, size.width);
-    final right = (span.right ?? size.width).clamp(0.0, size.width);
-    if (bottom <= top || right <= left) return;
-    canvas.drawRect(
-      Rect.fromLTRB(left, top, right, bottom),
-      Paint()..color = colour,
-    );
+    for (final span in lit()) {
+      final top = span.top.clamp(0.0, size.height);
+      final bottom = span.bottom.clamp(0.0, size.height);
+      final left = (span.left ?? 0).clamp(0.0, size.width);
+      final right = (span.right ?? size.width).clamp(0.0, size.width);
+      if (bottom <= top || right <= left) continue;
+      canvas.drawRect(
+        Rect.fromLTRB(left, top, right, bottom),
+        Paint()..color = colour,
+      );
+    }
   }
 
   @override
@@ -2842,6 +3149,7 @@ class ConversationToEnd extends StatelessWidget {
   List<String> recommended = const [],
   List<String> drafts = const [],
   Map<ConversationEntry, List<String>> windowWays = const {},
+  Map<ConversationEntry, PermissionAnswersLook> answerLooks = const {},
   bool ways = true,
   List<(int, int)>? numbered,
 }) {
@@ -2989,6 +3297,81 @@ class ConversationToEnd extends StatelessWidget {
             ink: MdInk.failure,
             markInk: MdInk.failure,
             aside: aside,
+          ),
+        );
+      // The question of permission the session waits on, the window's own
+      // entry: behind `?` in the colour of a session asking for the owner,
+      // bold as a picker's, its tool and what it does as
+      // [permissionAskText] writes them (the owner's task 195).
+      case ConversationEntryKind.permission:
+        text.write(entry.text);
+        frames.add(
+          MdFrame(
+            start: start,
+            mark: '?',
+            markInk: MdInk.asking | MdInk.bold,
+            aside: aside,
+          ),
+        );
+      // The answers to the question of permission, a line each, behind
+      // the ways' `›` and as they look: lit while a press answers, the one
+      // pressed bold behind ✓ and the rest quiet two cells further in, all
+      // quiet once the question is gone, a note under them in italics
+      // ([PermissionAnswersLook]). Escaped words, no code: a rule in
+      // backticks would stand bright among quiet ones (the owner's mock of
+      // task 195).
+      case ConversationEntryKind.permissionAnswers:
+        final look = answerLooks[entry] ?? _answersShownOnly;
+        final spans = <({int start, int end, int ink})>[];
+        final labels = entry.text.split('\n');
+        var at = start;
+        for (final (option, label) in labels.indexed) {
+          if (option > 0) {
+            text.write('  \n');
+            at += 3;
+          }
+          final written = permissionAnswerWritten(
+            option,
+            label,
+            chosen: look.chosen,
+          );
+          text.write(written);
+          spans.add((
+            start: at,
+            end: at + written.length,
+            ink: option == look.chosen
+                ? MdInk.said | MdInk.bold
+                : look.pressable
+                ? MdInk.said | MdInk.quiet
+                : MdInk.quiet,
+          ));
+          at += written.length;
+        }
+        if (look.note case final note?) {
+          text.write('  \n');
+          at += 3;
+          final written = permissionAnswerNote(note, chosen: look.chosen);
+          text.write(written);
+          spans.add((
+            start: at,
+            end: at + written.length,
+            ink: look.failed
+                ? MdInk.failure | MdInk.italic
+                : MdInk.quiet | MdInk.italic,
+          ));
+        }
+        frames.add(
+          MdFrame(
+            start: start,
+            mark: '›',
+            // Its lines' inks are their spans': the frame's own would
+            // quiet the one chosen too.
+            markInk: look.pressable ? 0 : MdInk.quiet,
+            links: false,
+            // A long one's words wrap under its words, not under its number
+            // (the owner's mock of task 195).
+            hang: permissionAnswerHang(labels.length, chosen: look.chosen),
+            spans: spans,
           ),
         );
       // The tasks and their steps on no ground, in the tasks' colour:
@@ -3682,7 +4065,9 @@ Object _sessionWaysList(DateTime at) => (sessionWaysAt: at);
       case ConversationEntryKind.answer ||
           ConversationEntryKind.question ||
           ConversationEntryKind.failure ||
-          ConversationEntryKind.suggestions:
+          ConversationEntryKind.suggestions ||
+          ConversationEntryKind.permission ||
+          ConversationEntryKind.permissionAnswers:
         return null;
     }
   }
@@ -3723,7 +4108,7 @@ String wayWritten(
 }) {
   final trimmed = way.trim();
   final signs = [
-    if (recommended.contains(trimmed)) '★',
+    if (recommended.contains(trimmed)) recommendedSign,
     if (drafts.contains(trimmed)) '✎',
   ];
   if (signs.isEmpty) return signed ? '$_wayIndent$way' : way;
@@ -3732,6 +4117,89 @@ String wayWritten(
 
 /// Two no-break spaces: a sign and the space after it.
 const _wayIndent = '\u00A0\u00A0';
+
+/// The words of the answers to a question of permission, in the page's
+/// language: an answer's line by its kind ([PermissionOptionKind]), with
+/// the rule, the folder or the path it keeps; the note under them when a
+/// press came too late ([late]) or did not get there ([notSent]).
+typedef PermissionAnswerWords = ({
+  String allow,
+  String Function(String rule) rule,
+  String Function(String directory) directory,
+  String acceptEdits,
+  String Function(String path) read,
+  String deny,
+  String late,
+  String notSent,
+});
+
+/// How the answers to a question of permission look on the page: the one
+/// pressed ([chosen]), none before a press or after one that did not get
+/// there; whether a press answers ([pressable]); the note under them, the
+/// console's red when the press [failed].
+typedef PermissionAnswersLook = ({
+  int? chosen,
+  bool pressable,
+  String? note,
+  bool failed,
+});
+
+/// The answers of an entry the page was given no look of: shown, quiet,
+/// not pressed.
+const PermissionAnswersLook _answersShownOnly = (
+  chosen: null,
+  pressable: false,
+  note: null,
+  failed: false,
+);
+
+/// The lines of the answers [options] to a question of permission, in
+/// their order, as the window words them: «Да», «Да, и больше не
+/// спрашивать: rtk git *», «Нет». The entry's text, a line each
+/// ([ConversationEntryKind.permissionAnswers]).
+List<String> permissionAnswersLines(
+  List<PermissionOption> options,
+  PermissionAnswerWords words,
+) => [
+  for (final option in options)
+    switch (option.kind) {
+      PermissionOptionKind.allow => words.allow,
+      PermissionOptionKind.rule => words.rule(option.text ?? ''),
+      PermissionOptionKind.directory => words.directory(option.text ?? ''),
+      PermissionOptionKind.acceptEdits => words.acceptEdits,
+      PermissionOptionKind.read => words.read(option.text ?? ''),
+      PermissionOptionKind.deny => words.deny,
+    }.replaceAll('\n', ' '),
+];
+
+/// The answer [label] at [option] as the page writes it: numbered from 1,
+/// the number's dot escaped so that markdown reads no list in it and runs
+/// no next line into it, its words escaped so that none is code or a link.
+/// Once one is [chosen], it behind ✓ and the rest two cells further in,
+/// under its words.
+String permissionAnswerWritten(int option, String label, {int? chosen}) {
+  final sign = chosen == null
+      ? ''
+      : option == chosen
+      ? '✓ '
+      : _wayIndent;
+  return '$sign${option + 1}\\. ${_escaped(label)}';
+}
+
+/// How many columns the words of each of [count] answers to a question of
+/// permission stand past the start of its line ([permissionAnswerWritten]):
+/// where a long one's lines wrap to ([MdFrame.hang]).
+int permissionAnswerHang(int count, {int? chosen}) =>
+    (chosen == null ? 0 : _wayIndent.length) + '$count. '.length;
+
+/// The note [note] under the answers to a question of permission, under
+/// their words: past the number, and past ✓ once one is [chosen].
+String permissionAnswerNote(String note, {int? chosen}) =>
+    '${chosen == null ? '' : _wayIndent}   ${_escaped(note)}';
+
+/// [text] with every mark markdown may read escaped.
+String _escaped(String text) =>
+    text.replaceAllMapped(_markdownMark, (mark) => '\\${mark[0]}');
 
 /// Whether any of [ways] wears a sign in [wayWritten].
 bool waysSigned(
@@ -3763,6 +4231,7 @@ MdFrameInks conversationInks(
   // 2026-11-26), where it was the map's alone.
   stepGround: _HistoryMap.stepOf(brightness, tasks.fill),
   question: drawerLineColours(brightness, questionPaint).line,
+  asking: callingWords(brightness),
 );
 
 /// The ink of the mark of a prompt sent that did not get there, it seems:
@@ -3785,6 +4254,7 @@ MdFrameInks conversationPageInks(MdFrameInks inks, Brightness brightness) => (
   step: inks.step,
   stepGround: inks.stepGround,
   question: inks.question,
+  asking: inks.asking,
 );
 
 /// [text] with each line that a line of words follows broken there, as it
@@ -3834,6 +4304,29 @@ final _markdownMark = RegExp(r'''[!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~]''');
 
 /// The spaces a line starts with, which markdown takes away.
 final _leadingSpaces = RegExp('^ +');
+
+/// The question of permission [ask] as the Conversation writes it: [asked]
+/// of its tool's name in bold, «Ждёт разрешения: **Bash**», and under it
+/// what the tool is about to do in a block of code, fenced longer than any
+/// run of backticks in it. The tool alone when the bridge named nothing.
+String permissionAskText(
+  PermissionAsk ask,
+  String Function(String tool) asked,
+) {
+  final title = asked(
+    '**${ask.tool.replaceAllMapped(_markdownMark, (mark) => '\\${mark[0]}')}**',
+  );
+  final what = ask.what;
+  if (what == null || what.trim().isEmpty) return title;
+  final longest = _backticks
+      .allMatches(what)
+      .fold(0, (most, run) => math.max(most, run[0]!.length));
+  final fence = '`' * math.max(3, longest + 1);
+  return '$title\n$fence\n$what\n$fence';
+}
+
+/// A run of backticks.
+final _backticks = RegExp('`+');
 
 /// The window over the part in sight on a page's map, History's, as
 /// History 2's was: «сделай окно светло серым с полупрозрачным фоном» (the owner,

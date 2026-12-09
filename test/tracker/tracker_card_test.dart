@@ -710,10 +710,14 @@ void main() {
       expect(find.text(' · Plan'), findsOneWidget);
       expect(find.text(ru.trackerStageAcceptStage), findsOneWidget);
       expect(ru.trackerStageAcceptStage, 'Принять этап');
+      // Its gate before the last goes on on the owner's word too (task
+      // 213).
       expect(
-        _key('tracker-card-stage-accept-by-word'),
-        findsNothing,
-        reason: 'an epic goes on by the press only',
+        find.descendant(
+          of: _key('tracker-card-stage-accept-by-word'),
+          matching: find.text(ru.trackerStageAcceptByWord),
+        ),
+        findsOneWidget,
       );
       expect(ru.trackerStageAccept, 'Принять');
       expect(ru.trackerStageReturn, 'Вернуть ▾');

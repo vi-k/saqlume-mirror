@@ -196,7 +196,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     const SystemLinkOpener(),
     () => widget.launches.shownLogins,
     _codeEditors,
-    BookTrackerHolding(_tracker),
+    BookTrackerHolding(_tracker, rows: () => widget.controller.agentRows),
   );
 
   /// Follows the checkout of the console the centre shows, for the number on

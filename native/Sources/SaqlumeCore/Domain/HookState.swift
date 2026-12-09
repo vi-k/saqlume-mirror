@@ -71,11 +71,13 @@ enum HookRepairReason: String, CaseIterable, Codable, Equatable, Sendable {
     /// his loop.
     case hooksNotTrusted
 
-    /// The event handlers stand, and the picker guard (`PickerGuard`) does
-    /// not, or stands in a shape that answers nothing: Claude Code's picker
-    /// is not shown in the window's conversation and is answered only in
-    /// the terminal.
-    case pickerGuardMissing
+    /// The event handlers stand, and the question guards on
+    /// `PermissionRequest` (`PickerGuard`, `PermissionGuard`) do not, or
+    /// stand in a shape that answers nothing — behind the picker alone, as
+    /// before the answers to questions of permission: Claude Code's picker
+    /// and its questions of permission are answered only in the terminal,
+    /// not in the window's conversation.
+    case questionGuardMissing
 
     /// The event handlers stand, and Claude Code's status line does not run
     /// the bridge: the user's own line stands there unwrapped — `/statusline`

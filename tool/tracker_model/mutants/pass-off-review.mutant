@@ -1,5 +1,5 @@
 # The owner's word passes a gate the task does not wait at. Task 65.
 in: PassesOnWord
 property: GateHeld
--     /\ i \in Tasks /\ status[i] = "review"
-+     /\ i \in Tasks
+-     /\ IF i \in Tasks THEN status[i] = "review" ELSE atGate = stage[E]
++     /\ IF i \in Tasks THEN TRUE ELSE atGate = stage[E]

@@ -47,8 +47,10 @@ AtRest(i) ==
     /\ visited[i] = {} /\ handedAt[i] = "none"
     /\ ~sinceEntry[i] /\ ~passedGate[i] /\ ~seenOver[i]
     /\ i \in Tasks => closedAs[i] = "none"
-    /\ i \in Tasks => status[i] = "open" /\ ~spoke[i] /\ ~word[i] /\ ~cut[i]
-    /\ i \in Tasks => named[i] = {} /\ wordNamed[i] = {}
+    /\ i \in Tasks => status[i] = "open" /\ ~cut[i]
+    \* The epic's own words too (task 213): its feed's words to it.
+    /\ ~spoke[i] /\ ~word[i]
+    /\ named[i] = {} /\ wordNamed[i] = {}
     /\ i = T => ~spokeEpic /\ ~wordEpic
     /\ i = E => atGate = "none"
     /\ NoCall(i)

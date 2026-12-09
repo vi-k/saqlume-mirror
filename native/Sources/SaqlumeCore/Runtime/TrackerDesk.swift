@@ -15,15 +15,64 @@ struct TrackerImportEpic: Equatable, Sendable, Codable {
 }
 
 /// Who writes: `holder` is the header's `session` value, `author` the
-/// feed's heading word.
+/// feed's heading word, `process` the root of the session's process when
+/// the helper knows it: an id `/clear` handed on is the new one only for a
+/// call from the process it went on in (task 179). A caller with none — a
+/// thread on Codex's shared server, a case — reads the hand-overs as before.
 struct TrackerAgent: Equatable, Sendable {
     let holder: String
     let author: String
+    /// The root of the caller's process; nil when unknown — a thread on
+    /// Codex's shared server (`TrackedAgentSession.ownProcess`).
+    var process: ProcessIdentity? = nil
+
+    /// The caller as the desk writes it into what it takes.
+    var held: TrackerHeld { TrackerHeld(id: holder, process: process) }
 
     /// The name without the word `session`, as the desk's notes say it.
     var name: String {
         author.hasPrefix("session ") ? String(author.dropFirst("session ".count)) : author
     }
+}
+
+/// A holder as a header names it: the session's `<vendor> <id>` and the root
+/// of its process (`session_process`), nil when unknown — a thread on
+/// Codex's shared server, a header written before task 179. Who holds it
+/// goes by `heldBy`.
+struct TrackerHeld: Equatable, Sendable {
+    let id: String
+    var process: ProcessIdentity? = nil
+}
+
+extension TrackerDocument {
+    /// The holder, the epic's or the release's lead.
+    var held: TrackerHeld? { session.map { TrackerHeld(id: $0, process: sessionProcess) } }
+    /// The session told of the owner's acceptance (`heard`).
+    var heardHeld: TrackerHeld? { heard.map { TrackerHeld(id: $0, process: heardProcess) } }
+
+    mutating func setHolder(_ held: TrackerHeld) {
+        set("session", held.id)
+        setProcess("session_process", held.process)
+    }
+
+    mutating func setHeard(_ held: TrackerHeld) {
+        set("heard", held.id)
+        setProcess("heard_process", held.process)
+    }
+
+    /// Takes the holder out, its process with it.
+    mutating func dropHolder() {
+        header.removeAll { ["session", "session_process"].contains($0.key) }
+    }
+
+    private mutating func setProcess(_ key: String, _ process: ProcessIdentity?) {
+        if let process { set(key, process.written) } else { header.removeAll { $0.key == key } }
+    }
+}
+
+extension TrackerItem {
+    var held: TrackerHeld? { session.map { TrackerHeld(id: $0, process: sessionProcess) } }
+    var heardHeld: TrackerHeld? { heard.map { TrackerHeld(id: $0, process: heardProcess) } }
 }
 
 /// What a session is to hear of a change of an item's status, stage or gate
@@ -39,6 +88,9 @@ struct TrackerStageEvent: Equatable, Sendable {
     let number: Int
     let session: String?
     let text: String
+    /// The process of the holder [session] names, when known: the note of
+    /// the event is for its calls only (task 179).
+    var process: ProcessIdentity? = nil
 }
 
 /// Where the bytes of a file a session puts into a task come from.
@@ -146,8 +198,11 @@ enum TrackerChange: Equatable, Sendable {
     /// `codex <thread>`), which will never come back: everything it held —
     /// tasks, epics, releases — loses it, as `letGo(epic:)` lets an epic's
     /// lead go (working becomes open, review stays, a lead waits at no
-    /// gate). Nothing held is no change (task 193).
-    case releaseHolder(holder: String)
+    /// gate). Nothing held is no change (task 193). [process] is the root
+    /// of the row's process, when the window knows it: what another running
+    /// process holds under the same id is that process's and stays
+    /// (`heldBy`, task 179).
+    case releaseHolder(holder: String, process: ProcessIdentity? = nil)
     /// The owner removes an item with its folder and the links its old
     /// names left. An epic goes with its tasks when `withTasks`; without,
     /// they first come out of it to where it stood, in their order. The
@@ -167,8 +222,17 @@ enum TrackerChange: Equatable, Sendable {
     // The changes below are a session's, not the window's: they are not on
     // the window's wire.
     /// A held item's holder changes `from` to `to`, as `/clear` moves a
-    /// session's id; no note: it is the same session. Never from the wire.
-    case rekeyHolder(from: String, to: String)
+    /// session's id; no note: it is the same session. `process` is the root
+    /// of the process `to` lives in, when the helper knows it. Never from
+    /// the wire. [bare] false keeps what stands under `from` with no
+    /// process: another running process carries `from` too (task 179).
+    case rekeyHolder(from: String, to: String, process: ProcessIdentity? = nil, bare: Bool = true)
+    /// Every `rekeyHolder` of one cycle at once: who held an item before,
+    /// and the archive's rows, are renamed by one mapping of all of them, so
+    /// a ring of moves (`A → B` in one process, `B → A` in another) swaps
+    /// them instead of folding them under one id (task 179). Never from the
+    /// wire.
+    case rekeyHolders([TrackerRekey])
     /// A comment of a session's.
     case post(number: Int, by: TrackerAgent, text: String)
     /// The owner's words to the session `holder`, typed into its console:
@@ -182,7 +246,7 @@ enum TrackerChange: Equatable, Sendable {
     /// names it, having looked at every project and who is live.
     /// Nothing is written when another session holds the item now, or none
     /// does.
-    case ownerSaid(number: Int, holder: String, text: String, addressee: Int? = nil)
+    case ownerSaid(number: Int, holder: String, text: String, addressee: Int? = nil, process: ProcessIdentity? = nil)
     /// `status` is working, review or open. `expecting` is the holder the
     /// caller saw: another one in the header now is `taken`. Review hands
     /// over a task working or on review that the session holds, or one of
@@ -197,7 +261,7 @@ enum TrackerChange: Equatable, Sendable {
     /// the task over on any stage and in any mode, and the task stops there
     /// (`over: <stage> stuck`, task 72).
     case agentStatus(
-        number: Int, by: TrackerAgent, status: TrackerStatus, slug: String?, expecting: String?,
+        number: Int, by: TrackerAgent, status: TrackerStatus, slug: String?, expecting: TrackerHeld?,
         workflow: TrackerWorkflowChoice? = nil, quote: String? = nil, waits: [Int] = [],
         reason: String? = nil)
     /// `set_stage` of a session: the item goes onto stage `stage` of its
@@ -210,7 +274,7 @@ enum TrackerChange: Equatable, Sendable {
     /// (tasks 72 and 170).
     case agentStage(
         number: Int, by: TrackerAgent, stage: String, skip: String?,
-        workflow: TrackerWorkflowChoice, expecting: String? = nil)
+        workflow: TrackerWorkflowChoice, expecting: TrackerHeld? = nil)
     /// The owner's "Accept stage" (and "Accept" on a task's last stage):
     /// taken only while the item still waits at gate `stage` in the wait
     /// numbered `since` (`TrackerDocument.waitSince`), else `stageStale`
@@ -239,7 +303,8 @@ enum TrackerChange: Equatable, Sendable {
     /// leaves the stage or work, and when the time runs out: then the task
     /// stops for time (`over: <stage> time`, a new wait) and its holder hears
     /// it. Nothing to write is nothing written.
-    case stageClock(busy: Set<String>, workflow: TrackerWorkflowChoice? = nil)
+    case stageClock(
+        busy: Set<String>, processes: [ProcessIdentity: Bool] = [:], workflow: TrackerWorkflowChoice? = nil)
     /// The owner's "Return" to stage `stage`: the current stage or one
     /// before it. A task becomes returned, an epic leaves its gate; `text`,
     /// when given, is the owner's comment, first in the feed.
@@ -253,7 +318,7 @@ enum TrackerChange: Equatable, Sendable {
     /// makes it an epic's (`TrackerDesk.takeRelease`). `expecting` is the
     /// holder the caller saw, as for `agentStatus`.
     case takeRelease(
-        number: Int, by: TrackerAgent, expecting: String? = nil, workflow: TrackerWorkflowChoice? = nil)
+        number: Int, by: TrackerAgent, expecting: TrackerHeld? = nil, workflow: TrackerWorkflowChoice? = nil)
     /// `set_release {title}` of the release's lead: its title, the version
     /// (`TrackerDesk.setReleaseTitle`).
     case setReleaseTitle(number: Int, title: String, by: TrackerAgent, workflow: TrackerWorkflowChoice? = nil)
@@ -282,11 +347,12 @@ enum TrackerChange: Equatable, Sendable {
     /// task titled `title` doing `text`; `project` is another project's
     /// main checkout for it. The offer gets the next number of the item, the
     /// header's `offers` names it open, and the feed gets its note
-    /// (`TrackerFormat.offerNote`). `expecting` is the holder the caller
-    /// saw, as for `agentStatus`.
+    /// (`TrackerFormat.offerNote`), with the decision the session
+    /// recommends in `advice` (task 185). `expecting` is the holder the
+    /// caller saw, as for `agentStatus`.
     case agentOffer(
         number: Int, by: TrackerAgent, title: String, text: String, project: String? = nil,
-        expecting: String? = nil)
+        advice: TrackerOfferAdvice? = nil, expecting: TrackerHeld? = nil)
     /// The owner's press under offer `offer` of item `number` (task 167):
     /// `task` makes a deferred task of it in this project, `fix` asks its
     /// holder to fix it in the item, `drop` drops it. Only an open offer is
@@ -318,7 +384,7 @@ enum TrackerChange: Equatable, Sendable {
     /// the new (`requestEditNote`). Any session edits one no other live
     /// session holds; `expecting` is the holder the caller saw, as for
     /// `agentStatus`. The same request again writes nothing.
-    case agentEditRequest(number: Int, by: TrackerAgent, text: String, reason: String, expecting: String?)
+    case agentEditRequest(number: Int, by: TrackerAgent, text: String, reason: String, expecting: TrackerHeld?)
     /// Puts a file into the item's folder; the name it got is the last of the
     /// header's `agent_files`, and the feed gets the note `file <name> by
     /// <session>`, which the window draws as the picture or a link: a session
@@ -407,9 +473,9 @@ extension TrackerChange {
         // `historyMessage` says `epic` for an epic's row.
         case let .reopen(number): "Reopen task \(number)"
         case let .forget(number, _): "Forget task \(number)"
-        case .rekeyHolder: "Hand #… to another session"
+        case .rekeyHolder, .rekeyHolders: "Hand #… to another session"
         case let .post(number, _, _): "Session post on #\(number)"
-        case let .ownerSaid(number, _, _, _): "Owner's words in #\(number)"
+        case let .ownerSaid(number, _, _, _, _): "Owner's words in #\(number)"
         case let .agentStatus(number, _, status, _, _, _, _, _, _): "#\(number) is \(status.rawValue) by a session"
         case let .agentStage(number, _, stage, _, _, _): "#\(number) on stage \(stage) by a session"
         case let .acceptStage(number, stage, _, _, _): "Stage \(stage) of #\(number) accepted"
@@ -421,7 +487,7 @@ extension TrackerChange {
         case let .stageLimit(number, stage, _, action, _): "Stage \(stage) of #\(number): \(action.rawValue)"
         case let .agentAddTask(_, title, _, _, _, _, _, _, from, _, _):
             from == nil ? "Add task by a session: \(title)" : "Add task by a session of another project: \(title)"
-        case let .agentOffer(number, _, title, _, _, _): "Offer on #\(number) by a session: \(title)"
+        case let .agentOffer(number, _, title, _, _, _, _): "Offer on #\(number) by a session: \(title)"
         case let .decideOffer(number, offer, decision, _, _):
             "Offer \(offer) of #\(number) decided: \(decision.rawValue)"
         case let .offeredTask(title, _, _): "Add task from an offer: \(title)"
@@ -1111,6 +1177,12 @@ actor TrackerDesk {
     /// disk alone: the next preparation commits it (`prepare`). Nil when
     /// nothing is owed.
     var unsaved: String?
+    /// The hand-overs of `/clear` made while the project was not there, a
+    /// disk away, a cycle's moves at a time in their order: written by the
+    /// first preparation that finds the tracker (`settleOwedHandOvers`),
+    /// before anything else reads or changes it (the third review of task
+    /// 182, finding 2), each with its process and `bare` (task 179).
+    var owedHandOvers: [[TrackerRekey]]
     /// Closed folders that did not go into the archive for a reason that
     /// trying again would not change (a folder unlike its snapshot, a
     /// repository of its own, a file git ignores), each with what was in
@@ -1142,12 +1214,28 @@ actor TrackerDesk {
     /// writes that will suspend (a large `put_file`), and the tests reach it
     /// through `Hooks.beforeCommit`.
     private var inFlight: [String: Int] = [:]
+    /// The id each process `rekeyHolder` renamed goes by now, and the ids it
+    /// left, while it runs: what a call under an id the process left with
+    /// `/clear`, late after the cycle's rename, takes stands under the id the
+    /// process goes by. A call under an id it has not left keeps it. By the
+    /// process, not the id: a conversation `/resume`d under the old id in
+    /// another process is not renamed (task 179).
+    private var ids: [ProcessIdentity: (now: String, left: Set<String>)] = [:]
     private(set) var hooks = Hooks()
-    /// The holder each holder handed on (`rekeyHolder`) goes by now, for as
-    /// long as the helper runs: a session's call goes out under the id the
-    /// last cycle saw, and the cycle that hands the old id on may land first.
-    /// One entry for each `/clear` of a session holding something here.
-    private var handedOn: [String: String] = [:]
+    /// The last `close_order` this desk gave ([nextCloseOrder]): the closes
+    /// of one change are not in the scan yet when the next is given.
+    private var lastCloseOrder = 0
+
+    /// The `close_order` of the next close held by a session (task 182):
+    /// one above every one the live items and the archive's rows have and
+    /// the desk gave, so that of two closes in one second the later lists
+    /// after (the first review of task 182, finding 6).
+    func nextCloseOrder() -> Int {
+        let live = current.items.compactMap(\.closeOrder).max() ?? 0
+        let archived = current.archive?.rows.compactMap(\.closeOrder).max() ?? 0
+        lastCloseOrder = max(lastCloseOrder, live, archived) + 1
+        return lastCloseOrder
+    }
     /// What the last change took into the archive, as it was before its
     /// folders went: the answer and the notes are told from it, for the
     /// list no longer has the items. Nil after a change that archived
@@ -1215,6 +1303,17 @@ actor TrackerDesk {
     /// daemon's word, for the desk sees no processes. An event for a holder
     /// that is gone goes into the feed instead (`cycleEvent`).
     private let isLive: @Sendable (String) -> Bool
+    /// Whether a process runs: the daemon's word, from the cycle's table. A
+    /// holder whose process runs is that process's alone, and lives
+    /// (`heldBy`, task 179).
+    private let isRunning: @Sendable (ProcessIdentity) -> Bool
+    /// The one running process a live session goes by under a header's
+    /// `session` value, or the Codex window that shows the thread, or nil
+    /// when none or more than one: the daemon's word
+    /// (`LiveHelperDaemon.processUnder`). Who is told in place of a holder
+    /// whose process is gone is told by it, and so heard by it (the seventh
+    /// and eighth reviews of task 179).
+    private let processUnder: @Sendable (String) -> ProcessIdentity?
     /// Whether two headers' `session` values name one session by two ids:
     /// the daemon's word, for the registry may know a `/clear` the desk has
     /// not followed yet (`rekeyHolder`), and a Codex window's threads are
@@ -1229,11 +1328,17 @@ actor TrackerDesk {
         project: String, clock: @escaping @Sendable () -> Date, zone: TimeZone,
         currentZone: (@Sendable () -> TimeZone)? = nil,
         isLive: @escaping @Sendable (String) -> Bool = { _ in true },
+        isRunning: @escaping @Sendable (ProcessIdentity) -> Bool = { _ in true },
+        processUnder: @escaping @Sendable (String) -> ProcessIdentity? = { _ in nil },
         sameSession: @escaping @Sendable (String, String) -> Bool = { $0 == $1 },
-        language: @escaping @Sendable () -> AppLanguage.Resolved = { .ru }
+        language: @escaping @Sendable () -> AppLanguage.Resolved = { .ru },
+        owing owedHandOvers: [[TrackerRekey]] = []
     ) {
         self.project = project
+        self.owedHandOvers = owedHandOvers
         self.isLive = isLive
+        self.isRunning = isRunning
+        self.processUnder = processUnder
         self.sameSession = sameSession
         self.language = language
         self.root = (project as NSString).appendingPathComponent(TrackerScan.folderName)
@@ -1891,8 +1996,8 @@ actor TrackerDesk {
             return try setTags(number: number, tags: tags)
         case let .letGo(epic):
             return try letGo(epic: epic)
-        case let .releaseHolder(holder):
-            return try releaseHolder(holder)
+        case let .releaseHolder(holder, process):
+            return try releaseHolder(holder, process: process)
         case let .remove(number, withTasks, workflow):
             try remove(number: number, withTasks: withTasks, workflow: workflow)
             return true
@@ -1902,13 +2007,15 @@ actor TrackerDesk {
         case let .forget(number, withTasks):
             try forget(number: number, withTasks: withTasks)
             return true
-        case let .rekeyHolder(from, to):
-            return try rekeyHolder(from: from, to: to)
+        case let .rekeyHolder(from, to, process, bare):
+            return try rekeyHolders([TrackerRekey(from: from, to: to, process: process, bare: bare)])
+        case let .rekeyHolders(moves):
+            return try rekeyHolders(moves)
         case let .post(number, by, text):
             try post(number: number, by: by, text: text)
             return true
-        case let .ownerSaid(number, holder, text, addressee):
-            return try ownerSaid(number: number, holder: holder, text: text, addressee: addressee)
+        case let .ownerSaid(number, holder, text, addressee, process):
+            return try ownerSaid(number: number, holder: holder, text: text, addressee: addressee, process: process)
         case let .agentStatus(number, by, status, slug, expecting, workflow, quote, waits, reason):
             if status == .waiting {
                 try agentWait(number: number, by: by, waits: waits, expecting: expecting, quote: quote)
@@ -1923,8 +2030,8 @@ actor TrackerDesk {
             return true
         case let .lookedAt(number):
             return try lookedAt(number: number)
-        case let .stageClock(busy, workflow):
-            return try stageClock(busy: busy, workflow: workflow)
+        case let .stageClock(busy, processes, workflow):
+            return try stageClock(busy: busy, processes: processes, workflow: workflow)
         case let .stageLimit(number, stage, since, action, workflow):
             try answerStop(number: number, stage: stage, since: since, action: action, workflow: workflow)
             return true
@@ -1951,7 +2058,7 @@ actor TrackerDesk {
             // 167, P2-1).
             var said: String?
             if deferred || from != nil {
-                let words = heard + (from == nil ? ownersWords(heardBy: by.holder) : [])
+                let words = heard + (from == nil ? ownersWords(heardBy: by.holder, process: by.process) : [])
                 guard let quoted = Self.quoted(quote, in: words) else { throw TrackerRefusal.ownerWord }
                 said = quoted
             }
@@ -1967,9 +2074,10 @@ actor TrackerDesk {
                 slug: slug, tags: tags, type: type ?? .feature, deferred: deferred || from != nil,
                 addedBy: from == nil ? nil : by.holder)
             return true
-        case let .agentOffer(number, by, title, text, project, expecting):
+        case let .agentOffer(number, by, title, text, project, advice, expecting):
             try agentOffer(
-                number: number, by: by, title: title, text: text, project: project, expecting: expecting)
+                number: number, by: by, title: title, text: text, project: project, advice: advice,
+                expecting: expecting)
             return true
         case let .decideOffer(number, offer, decision, task, project):
             try decideOffer(number: number, offer: offer, decision: decision, task: task, project: project)
@@ -2238,7 +2346,7 @@ actor TrackerDesk {
         // `held_before`, and an item opened again keeps who held it at its
         // close among them (task 182).
         if closing {
-            changed.closeHold(heldBy: doc.session)
+            changed.closeHold(heldBy: doc.session, order: nextCloseOrder())
         } else {
             changed.reopenHold()
             if !item.isEpic && (status == .open || status == .deferred) { changed.letGoOfHolder() }
@@ -2251,7 +2359,7 @@ actor TrackerDesk {
             let text = Self.eventText(told.event, of: cycle, holder: doc.session)
             events.append(
                 cycleEvent(
-                    number, session: doc.session, head: told.head, text: text,
+                    number, session: doc.held, head: told.head, text: text,
                     closing: told.event == .returned ? [] : closingWith(item), out: &out))
         }
         try commit(out, file: file, folder: item.folder)
@@ -2326,9 +2434,9 @@ actor TrackerDesk {
     /// which [quote] names; the epic's lead on an open task of the epic
     /// nobody holds (AgentMayWait of the waits model).
     private func agentWait(
-        number: Int, by caller: TrackerAgent, waits: [Int], expecting: String?, quote: String?
+        number: Int, by caller: TrackerAgent, waits: [Int], expecting: TrackerHeld?, quote: String?
     ) throws {
-        let by = TrackerAgent(holder: resolved(caller.holder), author: caller.author)
+        let by = caller
         let item = try item(number)
         guard !item.isEpic, !item.isRelease else { throw TrackerRefusal.badStatus(number) }
         let (file, text, doc) = try readHeader(of: item)
@@ -2338,9 +2446,9 @@ actor TrackerDesk {
         case .waiting?: throw TrackerRefusal.waiting(number, doc.waits)
         default: break
         }
-        if let held = doc.session, held != by.holder, held != expecting { throw TrackerRefusal.taken(number) }
-        let holds = doc.session == by.holder
-        let leads = epicDoc(of: item)?.session == by.holder
+        if let held = doc.held, !isHeld(held, by: by), held != expecting { throw TrackerRefusal.taken(number) }
+        let holds = isHeld(doc.held, by: by)
+        let leads = isHeld(epicDoc(of: item)?.held, by: by)
         var said: String?
         switch doc.status {
         case .working? where holds:
@@ -2454,7 +2562,7 @@ actor TrackerDesk {
             var changed = doc
             changed.setWaits(left)
             var notes = closed.map { "#\($0.0) \($0.1)" }
-            let lead = left.isEmpty && tellingTheLead ? live(epicDoc(of: task)?.session) : nil
+            let lead = left.isEmpty && tellingTheLead ? live(epicDoc(of: task)?.held) : nil
             if left.isEmpty {
                 changed.set("status", TrackerStatus.open.rawValue)
                 notes.append(
@@ -2486,26 +2594,30 @@ actor TrackerDesk {
     /// or leading epic [number], offers the owner a task beyond it (Offer of
     /// `tool/tracker_model/TrackerOffers.tla`, OfferByTheHolder). It comes
     /// in open (OfferComesOpen), numbered after the item's offers so far,
-    /// those of the header and those of the feed's notes.
+    /// those of the header and those of the feed's notes. The session's
+    /// recommendation goes into the note alone (task 185): the header holds
+    /// what the owner decided, and the model knows no recommendation.
     private func agentOffer(
-        number: Int, by caller: TrackerAgent, title: String, text: String, project: String?, expecting: String?
+        number: Int, by caller: TrackerAgent, title: String, text: String, project: String?,
+        advice: TrackerOfferAdvice?, expecting: TrackerHeld?
     ) throws {
-        let by = TrackerAgent(holder: resolved(caller.holder), author: caller.author)
+        let by = caller
         let item = try item(number)
         guard !item.isRelease else { throw TrackerRefusal.noSuchItem(number) }
         let (file, source, doc) = try readHeader(of: item)
         if item.isEpic ? doc.closed != nil : doc.status == .done || doc.status == .dropped {
             throw TrackerRefusal.closed(number)
         }
-        if let held = doc.session, held != by.holder, held != expecting { throw TrackerRefusal.taken(number) }
-        guard doc.session == by.holder, item.isEpic || doc.status == .working || doc.status == .review
+        if let held = doc.held, !isHeld(held, by: by), held != expecting { throw TrackerRefusal.taken(number) }
+        guard isHeld(doc.held, by: by), item.isEpic || doc.status == .working || doc.status == .review
         else { throw TrackerRefusal.notHeld(number) }
         let next = max(doc.offers.keys.max() ?? 0, TrackerFormat.offers(in: doc).map(\.number).max() ?? 0) + 1
         var changed = doc
         var states = doc.offers
         states[next] = .open
         changed.setOffers(states)
-        let note = TrackerFormat.offerNote(number: next, by: by.name, title: title, text: text, project: project)
+        let note = TrackerFormat.offerNote(
+            number: next, by: by.name, title: title, text: text, project: project, advice: advice)
         try commit(
             TrackerFormat.appending(
                 entry(author: "note", text: note), to: TrackerFormat.replacingHeader(in: source, with: changed)),
@@ -2588,10 +2700,11 @@ actor TrackerDesk {
     /// The owner's words to [holder] in this tracker: their entries in the
     /// feeds of the live items it holds or leads, written any time, without
     /// the quotes of others' words and the pictures, as `ownersWords` reads
-    /// them. What a session adds a deferred task on (task 167).
-    func ownersWords(heardBy holder: String) -> [String] {
-        let holder = resolved(holder)
-        return current.items.filter { $0.session == holder && $0.closed == nil }.flatMap { item -> [String] in
+    /// them. What a session adds a deferred task on (task 167). [process]
+    /// is the root of the caller's process, when known (`heldBy`).
+    func ownersWords(heardBy holder: String, process: ProcessIdentity? = nil) -> [String] {
+        let caller = TrackerHeld(id: holder, process: process)
+        return current.items.filter { isHeld($0.held, by: caller) && $0.closed == nil }.flatMap { item -> [String] in
             guard let doc = try? readHeader(of: item).doc else { return [] }
             return doc.entries.filter { $0.author == "owner" }.map {
                 TrackerFormat.withoutPictures(Self.unquoted($0.text))
@@ -2654,7 +2767,7 @@ actor TrackerDesk {
             let (file, text, doc) = try readHeader(of: task)
             var changed = doc
             // Each keeps who held it as `held_by` (task 182).
-            changed.closeHold(heldBy: doc.session)
+            changed.closeHold(heldBy: doc.session, order: nextCloseOrder())
             var out: String
             if doc.status == .review {
                 changed.set("status", TrackerStatus.done.rawValue)
@@ -2672,7 +2785,7 @@ actor TrackerDesk {
                 if TrackerStageRules.signed(stages) {
                     events.append(
                         cycleEvent(
-                            task.number, session: doc.session,
+                            task.number, session: doc.held,
                             head: "Saqlume: the owner closed epic \(epic), and \(Self.label(task, doc)) "
                                 + "with it.",
                             text: Self.eventText(.done, of: cycle, holder: doc.session),
@@ -2698,14 +2811,13 @@ actor TrackerDesk {
 
         let file = fileOf(item)
         // Whom a comment naming no task is said to, now (task 63): a task,
-        // or the one task of an epic on review, none when there are more.
-        // A quote pasted into it names no task of the owner's.
+        // or on an epic the one of its tasks on review and the epic waiting
+        // at its gate (task 213), none when there are more. A quote pasted
+        // into it names no task of the owner's.
         let addressee: Int? =
             Self.everyLineNamesATask(text) ? nil
             : !item.isEpic ? number
-            : Self.only(current.items.filter {
-                $0.epic == number && $0.closed == nil && $0.status == .review
-            }.map(\.number)) ?? 0
+            : Self.epicAddressee(of: item, in: current.items) ?? 0
         try writing(into: item.folder) {
             var copied: [String] = []
             do {
@@ -3218,23 +3330,47 @@ actor TrackerDesk {
         return doc.session
     }
 
-    /// [number]'s holder, and the holder [caller] goes by now that the desk
-    /// has handed it on: read together, so a hand-over cannot fall between.
-    func holder(of number: Int, for caller: String) throws -> (held: String?, caller: String) {
-        (try holder(of: number), resolved(caller))
+    /// The holder named in the header of task or epic `number` with its
+    /// process, read anew: what the caller expects to find there when it
+    /// writes (`expecting`).
+    func held(of number: Int) throws -> TrackerHeld? {
+        rescan()
+        return try readHeader(of: try item(number)).doc.held
     }
 
-    private func resolved(_ holder: String) -> String { handedOn[holder] ?? holder }
+    /// Whether what [held] holds is [caller]'s (`heldBy`).
+    private func isHeld(_ held: TrackerHeld?, by caller: TrackerHeld) -> Bool {
+        guard let held else { return false }
+        return heldBy(
+            (id: held.id, process: held.process), caller: (id: caller.id, process: caller.process),
+            running: isRunning)
+    }
 
-    /// The holders handed on whose calls the desk still sends on to their new
-    /// ids.
-    var handedOnHolders: [String] { Array(handedOn.keys) }
+    private func isHeld(_ held: TrackerHeld?, by caller: TrackerAgent) -> Bool {
+        isHeld(held, by: caller.held)
+    }
 
-    /// Forgets the hand-overs of [holders]: each names a session again, the
-    /// old conversation resumed in another process, and its calls are its
-    /// own.
-    func forgetHandOvers(of holders: Set<String>) {
-        for holder in holders { handedOn.removeValue(forKey: holder) }
+    /// Whether [held] is of [caller]'s process, a known one.
+    private static func sameProcess(_ held: TrackerHeld?, _ caller: TrackerAgent) -> Bool {
+        held?.process != nil && held?.process == caller.process
+    }
+
+    /// [by] takes what [doc] names. A holder of the caller's own process
+    /// keeps the id it has: the cycle keeps that id the process's current
+    /// one (`rekeyHolder`), and a call under the id before a `/clear`, late
+    /// after it, would name the holder by an id no conversation goes by any
+    /// more — one a `/resume` after the process is gone could not take up.
+    private func take(_ doc: inout TrackerDocument, by: TrackerAgent) {
+        guard !Self.sameProcess(doc.held, by) else { return }
+        doc.setHolder(TrackerHeld(id: currentId(of: by), process: by.process))
+    }
+
+    /// The id [by]'s process goes by now: the one `rekeyHolder` gave it
+    /// when the call comes under an id it left, late after the rename;
+    /// else the id it calls under.
+    private func currentId(of by: TrackerAgent) -> String {
+        if let process = by.process, let named = ids[process], named.left.contains(by.holder) { return named.now }
+        return by.holder
     }
 
     private func post(number: Int, by: TrackerAgent, text: String) throws {
@@ -3252,7 +3388,12 @@ actor TrackerDesk {
     /// this ends in `…`.
     static let longestOwnersWords = 20_000
 
-    private func ownerSaid(number: Int, holder: String, text: String, addressee: Int?) throws -> Bool {
+    /// [process] is the session's the words were typed into: what another
+    /// running process holds under [holder] gets none (`heldBy`, task 179).
+    private func ownerSaid(
+        number: Int, holder: String, text: String, addressee: Int?, process: ProcessIdentity? = nil
+    ) throws -> Bool {
+        let caller = TrackerHeld(id: holder, process: process)
         let item = try item(number)
         let file = fileOf(item)
         var words = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3261,11 +3402,11 @@ actor TrackerDesk {
             words = String(words.prefix(Self.longestOwnersWords - 1)) + "…"
         }
         let named = Self.everyLineNamesATask(words)
-        let said = named ? nil : addressee ?? Self.only(onReview(closableBy: holder)) ?? 0
+        let said = named ? nil : addressee ?? Self.only(onReview(closableBy: caller)) ?? 0
         return try writing(into: item.folder) {
             let source = try read(file)
             let doc = TrackerFormat.parse(source)
-            guard !doc.headerBroken, let held = doc.session, held == holder else { return false }
+            guard !doc.headerBroken, isHeld(doc.held, by: caller) else { return false }
             var written = Self.addressing(
                 TrackerFormat.appending(entry(author: "owner", text: words), to: source),
                 after: source, to: said)
@@ -3297,12 +3438,16 @@ actor TrackerDesk {
     }
 
     /// The open tasks on review [holder] may close: those it holds and
-    /// those of the epics it leads.
-    private func onReview(closableBy holder: String) -> [Int] {
-        let led = Set(current.items.filter { $0.isEpic && $0.session == holder }.map(\.number))
+    /// those of the epics it leads; and the epics it leads waiting at a
+    /// gate, whose gate the owner's words pass (task 213).
+    private func onReview(closableBy holder: TrackerHeld) -> [Int] {
+        let led = Set(current.items.filter { $0.isEpic && isHeld($0.held, by: holder) }.map(\.number))
         return current.items.filter { item in
-            !item.isEpic && item.closed == nil && item.status == .review
-                && (item.session == holder || (item.epic.map(led.contains) ?? false))
+            item.closed == nil
+                && (item.isEpic
+                    ? led.contains(item.number) && item.atGate != nil
+                    : item.status == .review
+                        && (isHeld(item.held, by: holder) || (item.epic.map(led.contains) ?? false)))
         }.map(\.number)
     }
 
@@ -3312,11 +3457,11 @@ actor TrackerDesk {
     }
 
     private func agentStatus(
-        number: Int, by caller: TrackerAgent, status: TrackerStatus, slug: String?, expecting: String?,
+        number: Int, by caller: TrackerAgent, status: TrackerStatus, slug: String?, expecting: TrackerHeld?,
         workflow: TrackerWorkflowChoice?, quote: String? = nil, reason: String? = nil
     ) throws {
         let reason = reason.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
-        let by = TrackerAgent(holder: resolved(caller.holder), author: caller.author)
+        let by = caller
         let item = try item(number)
         // A release is no task: its lead only hands it over at a gate, and
         // its own tools change it otherwise.
@@ -3374,7 +3519,7 @@ actor TrackerDesk {
         // DeferredHeldByNobody: no session takes a deferred task.
         if isTask, doc.status == .deferred { throw TrackerRefusal.deferred(number) }
         if isTask, doc.status == .waiting { throw TrackerRefusal.waiting(number, doc.waits) }
-        if let held = doc.session, held != by.holder, held != expecting {
+        if let held = doc.held, !isHeld(held, by: by), held != expecting {
             throw TrackerRefusal.taken(number)
         }
         let stages = TrackerStageRules.state(of: doc)
@@ -3382,7 +3527,7 @@ actor TrackerDesk {
         // take_task of a task with the mark on review: the holder changes,
         // review stays; the holder itself has nothing to take there.
         let takesReview = isTask && signed && status == .working && doc.status == .review
-        if takesReview, doc.session == by.holder {
+        if takesReview, isHeld(doc.held, by: by) {
             throw TrackerRefusal.gate(number, stages.stage ?? "")
         }
         // take_task of a task let go while it waited at a stop for the owner
@@ -3400,16 +3545,19 @@ actor TrackerDesk {
         let note: String
         switch status {
         case .working:
-            // A holder the caller found gone lets go of it (task 182).
-            if let held = doc.session, held != by.holder { changed.rememberHolder(held) }
-            changed.set("session", by.holder)
+            // A holder the caller found gone lets go of it (task 182); the
+            // caller's own process under another id is not another holder.
+            if let held = doc.session, held != by.holder, !Self.sameProcess(doc.held, by) {
+                changed.rememberHolder(held)
+            }
+            take(&changed, by: by)
             // Taken, its wait's end is heard (task 135).
             changed.header.removeAll { $0.key == "woke" }
             note = item.isEpic ? "led by \(by.name)" : "taken by \(by.name)"
         case .review where !isTask:
             // The epic or the release waits at its gate: only its lead
             // hands it over.
-            guard doc.session == by.holder else { throw TrackerRefusal.notHeld(number) }
+            guard isHeld(doc.held, by: by) else { throw TrackerRefusal.notHeld(number) }
             guard let cycle else { throw TrackerRefusal.gate(number, stages.stage ?? "") }
             let next = try Self.ruled(
                 TrackerStageRules.review(stages, mode: doc.mode, cycle: cycle, kind: Self.kind(of: item)),
@@ -3425,9 +3573,8 @@ actor TrackerDesk {
             // holds or whose holder the caller found gone, as set_stage
             // moves it; from work or from review again. An open or returned
             // task takes take_task first, an old one without the sign too.
-            let lead = epicDoc(of: item)?.session
-            let held = doc.session
-            guard held == by.holder || (lead == by.holder && (held == nil || held == expecting)),
+            let held = doc.held
+            guard isHeld(held, by: by) || (isHeld(epicDoc(of: item)?.held, by: by) && (held == nil || held == expecting)),
                   doc.status == .working || doc.status == .review
             else { throw TrackerRefusal.notHeld(number) }
             // With a reason the session calls the owner on any stage and in
@@ -3457,9 +3604,14 @@ actor TrackerDesk {
             }
         case .done:
             // Closed, it goes into the archive, where nobody holds it: the
-            // session that closed it stays as `held_by` (task 182), the lead
-            // closing a task nobody holds too.
-            changed.closeHold(heldBy: by.holder)
+            // session that held it at the close stays as `held_by` (task
+            // 182), read in this turn as the close is written. The lead
+            // closing a task nobody holds, or one whose holder it found
+            // gone, does not become its holder: none stays, or the one gone
+            // (the first review of task 182, finding 1). The holder's own
+            // process, late under the id before a `/clear`, closes it under
+            // the id the desk has: the header's (task 179).
+            changed.closeHold(heldBy: doc.session, order: nextCloseOrder())
             note = ownersQuote.map { "done by \(by.name) on the owner's word: \($0)" } ?? "done by \(by.name)"
         default:
             // Let go of, it remembers who held it (task 182).
@@ -3493,7 +3645,7 @@ actor TrackerDesk {
         if status == .done, signed {
             lastEvents = [
                 cycleEvent(
-                    number, session: by.holder, calling: true,
+                    number, session: by.held, calling: true,
                     head: "Saqlume: \(Self.label(item, doc)) is closed.",
                     text: cycle?.events[.done], closing: [number], out: &out)
             ]
@@ -3563,7 +3715,7 @@ actor TrackerDesk {
     /// passes its gate, on the owner's word.
     private func mayClose(_ by: TrackerAgent, task: TrackerItem, doc: TrackerDocument) throws -> Bool {
         let lead = try task.epic.flatMap { try readHeader(of: try item($0)).doc }
-        return doc.session == by.holder || lead?.session == by.holder
+        return isHeld(doc.held, by: by) || isHeld(lead?.held, by: by)
     }
 
     /// The owner's words that count for [task], waiting for review in
@@ -3638,7 +3790,7 @@ actor TrackerDesk {
         }
         let alone = !current.items.contains { other in
             other.number != task.number && !other.isEpic && !other.isRelease && other.status == .review
-                && (other.session == by.holder || other.epic.flatMap { current.item($0)?.session } == by.holder)
+                && (isHeld(other.held, by: by) || isHeld(other.epic.flatMap { current.item($0)?.held }, by: by))
         }
         let said = owners(of: doc, waitsOn: alone ? waitsOn : []) { place, _ in place > handed }
         // The epic's feed keeps its own order: an entry stamped after the
@@ -3715,6 +3867,60 @@ actor TrackerDesk {
             return .notAccepted
         }
         return .accepted(entry: Self.oneLine(last[0].whole ?? last[0].words), accepted)
+    }
+
+    /// The owner's acceptance of gate [gate] epic [epic] waits at, [doc]
+    /// its file (task 213), read as a task's ([ownersAcceptance], task
+    /// 170): the owner's last entry in the epic's feed since its lead
+    /// handed it over there (`at gate <gate> by …`) that counts for the
+    /// epic decides, by its form, with the stages after [gate] of [cycle]
+    /// for the skip. An entry counts by its lines: those naming the epic
+    /// (`#207`), and those naming no task when the entry was said to the
+    /// epic (`addressed`: while it waited at its gate and no task the lead
+    /// may close waited on review, `epicAddressee`). Lines naming only
+    /// tasks are the tasks' words. The epic's own feed keeps its order:
+    /// nothing in it is of a doubtful moment.
+    private func epicAcceptance(
+        epic: TrackerItem, doc: TrackerDocument, gate: String, cycle: TrackerCycle
+    ) -> OwnersAcceptance {
+        guard let handed = doc.entries.lastIndex(where: { Self.isEpicHandingOver($0, at: gate) }) else {
+            return .silent
+        }
+        let addressed = doc.addressed
+        let said: [OwnersEntry] = doc.entries.enumerated().compactMap { place, entry in
+            guard place > handed, entry.author == "owner" else { return nil }
+            let words = TrackerFormat.withoutPictures(Self.unquoted(entry.text))
+            let unnamed = addressed[place] == epic.number
+            let lines = Self.ownersLines(words).filter { line in
+                line.named.isEmpty ? unnamed : line.named.contains(epic.number)
+            }
+            guard lines.contains(where: { !$0.blank }) else { return nil }
+            return OwnersEntry(at: entry.at, words: lines.map(\.text).joined(separator: "\n"), whole: words)
+        }
+        guard let last = said.last else { return .silent }
+        let ahead = cycle.index(of: gate).map { Array(cycle.stages[($0 + 1)...]) } ?? []
+        guard let accepted = TrackerAcceptance.parse(last.words, language: language(), ahead: ahead) else {
+            return .notAccepted
+        }
+        return .accepted(entry: Self.oneLine(last.whole ?? last.words), accepted)
+    }
+
+    /// Whether [entry] is the lead's handing over of an epic at gate [gate]:
+    /// the desk's note `at gate <gate> by <name>`.
+    static func isEpicHandingOver(_ entry: TrackerEntry, at gate: String) -> Bool {
+        entry.author == "note"
+            && entry.text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("at gate \(gate) by ")
+    }
+
+    /// Whom the owner's words in epic [epic]'s feed that name no task are
+    /// said to (tasks 63 and 213), by [items], the index's: the one of the
+    /// epic's open tasks on review and the epic itself waiting at a gate.
+    /// Nil when there are none or more: with the epic at its gate and a
+    /// task of it on review, words naming none are said to neither, and
+    /// the owner names the one they mean (`#207`, `#48`).
+    static func epicAddressee(of epic: TrackerItem, in items: [TrackerItem]) -> Int? {
+        let tasks = items.filter { $0.epic == epic.number && $0.closed == nil && $0.status == .review }
+        return only(tasks.map(\.number) + (epic.atGate != nil && epic.closed == nil ? [epic.number] : []))
     }
 
     /// The owner's last entry of the task's feed [own] and of its epic's
@@ -3883,6 +4089,9 @@ actor TrackerDesk {
     /// owner's word of 2026-12-02). That step passes over the stages ahead
     /// the entry's skip names as optional stages, entered before or not,
     /// and the note of each skip shows the entry (tasks 127 and 170).
+    /// An epic its lead handed over at a gate that is not its last stage
+    /// goes forward on the owner's words in its feed alike ([epicAcceptance],
+    /// task 213): at_gate goes, and the epic has no status to set.
     ///
     /// A release moves by its lead while releases are on and it is open.
     /// Its first step that goes through takes `next` off (`next taken off:
@@ -3892,9 +4101,9 @@ actor TrackerDesk {
     /// the tasks naming it now (`gate`; PublishOnlyAsAccepted).
     private func agentStage(
         number: Int, by caller: TrackerAgent, stage key: String, skip: String?,
-        workflow: TrackerWorkflowChoice, expecting: String?
+        workflow: TrackerWorkflowChoice, expecting: TrackerHeld?
     ) throws -> Bool {
-        let by = TrackerAgent(holder: resolved(caller.holder), author: caller.author)
+        let by = caller
         let item = try item(number)
         if item.isRelease { try requireLiveRelease(item, workflow) }
         let isTask = !item.isEpic && !item.isRelease
@@ -3905,12 +4114,12 @@ actor TrackerDesk {
         // Nor moves one, the epic's lead included.
         if isTask, doc.status == .deferred { throw TrackerRefusal.deferred(number) }
         if isTask, doc.status == .waiting { throw TrackerRefusal.waiting(number, doc.waits) }
-        let held = doc.session
-        if let held, held != by.holder, held != expecting { throw TrackerRefusal.taken(number) }
+        let held = doc.held
+        if let held, !isHeld(held, by: by), held != expecting { throw TrackerRefusal.taken(number) }
         // The lead moves a task nobody holds, or one whose holder the caller
         // found gone (`expecting`), never another live session's.
-        let lead = epicDoc(of: item)?.session
-        let mayMove = held == by.holder || (lead == by.holder && (held == nil || held == expecting))
+        let mayMove =
+            isHeld(held, by: by) || (isHeld(epicDoc(of: item)?.held, by: by) && (held == nil || held == expecting))
         guard mayMove else { throw TrackerRefusal.notHeld(number) }
         let kind = Self.kind(of: item)
         // The type as the header has it now: set_type changes it at any
@@ -4004,6 +4213,25 @@ actor TrackerDesk {
                 for key in accepted.skips { ownerSkips[key] = entry }
             }
         }
+        // An epic waiting at a gate that is not its last stage goes forward
+        // on the owner's words in its feed the same way: the gate accepted,
+        // at_gate gone (task 213). Its last stage the owner closes.
+        if item.isEpic, let gate = before.atGate, before.stage == gate,
+           TrackerStageRules.isGate(gate, in: cycle), gate != cycle.last.id,
+           let at = cycle.index(of: gate), let to = cycle.index(of: key), to > at
+        {
+            switch epicAcceptance(epic: item, doc: doc, gate: gate, cycle: cycle) {
+            case .silent:
+                break
+            case .notAccepted:
+                throw TrackerRefusal.noAccept(number, gate, word: TrackerAcceptance.acceptWord(language()))
+            case let .accepted(entry, accepted):
+                passed = (gate, entry)
+                from.atGate = nil
+                from.accepted = gate
+                for key in accepted.skips { ownerSkips[key] = entry }
+            }
+        }
         let after = try Self.ruled(
             TrackerStageRules.move(
                 from: from, to: key, skip: skip, mode: mode(of: item, doc), cycle: cycle,
@@ -4089,7 +4317,8 @@ actor TrackerDesk {
             return true
         }
         if let passed {
-            changed.set("status", TrackerStatus.working.rawValue)
+            // An epic's status comes from its tasks: it has none to set.
+            if isTask { changed.set("status", TrackerStatus.working.rawValue) }
             notes.append("stage \(passed.gate) accepted by \(by.name) on the owner's word: \(passed.words)")
         }
         // A step back is the way out of a wait: review and at_gate go.
@@ -4172,7 +4401,7 @@ actor TrackerDesk {
         changed.setStageCounts(counts, order: cycle?.order ?? [])
         var out = TrackerFormat.replacingHeader(in: text, with: changed)
         out = TrackerFormat.appending(entry(author: "note", text: note), to: out)
-        let told = event(number, session: live(doc.session), text: "Saqlume: the owner " + said, out: &out)
+        let told = event(number, session: live(doc.held), text: "Saqlume: the owner " + said, out: &out)
         try commit(out, file: file, folder: item.folder)
         lastEvents = [told]
     }
@@ -4198,7 +4427,13 @@ actor TrackerDesk {
     /// scanned (the design's «Проверка времени», the codex review of task
     /// 72, finding 7). Whether a write is due: a time run out, a stage or
     /// work left, or the counted time old enough; `stageClock` writes it.
-    func countStageClocks(busy: Set<String>, workflow: TrackerWorkflowChoice?) -> Bool {
+    /// [processes] are the roots of the sessions running now, each with
+    /// whether it is busy: a holder of one of them is busy by its process,
+    /// whatever another process under its id does (`heldBy`, task 179); a
+    /// holder of none, or of a process gone, by its id among [busy].
+    func countStageClocks(
+        busy: Set<String>, processes: [ProcessIdentity: Bool] = [:], workflow: TrackerWorkflowChoice?
+    ) -> Bool {
         let now = clock()
         let step = clockTick.map { last -> TimeInterval in
             let gap = max(now.timeIntervalSince(last), 0)
@@ -4209,7 +4444,8 @@ actor TrackerDesk {
         let tasks = clockTasks
         for item in tasks.values.sorted(by: { $0.number < $1.number }) {
             guard item.status == .working, item.closed == nil, let stage = item.stage,
-                let session = item.session, busy.contains(resolved(session).lowercased()),
+                let session = item.session,
+                item.held?.process.flatMap({ processes[$0] }) ?? busy.contains(session.lowercased()),
                 let cycle = cycle(of: item, in: workflow), cycle.stage(stage)?.limits.seconds != nil
             else { continue }
             // A stage left: its seconds stay to be written, the new stage's
@@ -4258,8 +4494,10 @@ actor TrackerDesk {
 
     /// `stageClock`: a tick of the stages' clocks (task 72), and what is due
     /// written.
-    private func stageClock(busy: Set<String>, workflow: TrackerWorkflowChoice?) throws -> Bool {
-        _ = countStageClocks(busy: busy, workflow: workflow)
+    private func stageClock(
+        busy: Set<String>, processes: [ProcessIdentity: Bool], workflow: TrackerWorkflowChoice?
+    ) throws -> Bool {
+        _ = countStageClocks(busy: busy, processes: processes, workflow: workflow)
         let now = clock()
         let tasks = clockTasks
         var events: [TrackerStageEvent] = []
@@ -4357,7 +4595,7 @@ actor TrackerDesk {
             + "Finish what runs — a review, a run, a check — and interrupt or reset nothing. Start no "
             + "new round of the stage: the owner decides whether to stop or go on. Going on to the next "
             + "stage is open."
-        let told = event(item.number, session: live(doc.session), text: head, out: &out)
+        let told = event(item.number, session: live(doc.held), text: head, out: &out)
         try commit(out, file: file, folder: item.folder)
         lastEvents.append(told)
         return [told]
@@ -4504,14 +4742,14 @@ actor TrackerDesk {
         let lastOfTask = last && isTask
         // The live holder, else the epic's live lead: a gone one cleans up
         // nothing, and the task closes now.
-        let recipient = live(doc.session) ?? live(epicDoc(of: item)?.session)
+        let recipient = live(doc.held) ?? live(epicDoc(of: item)?.held)
         let closes = lastOfTask && recipient == nil
         // Accepted already in this wait: while the session told of it lives
         // (`heard`; before the key, the holder), the word is with it and the
         // press is stale. With it gone, the one left may never have heard
         // it: it hears it now, and the feed keeps the one acceptance.
         let again = lastOfTask && stages.accepted == key
-        if again, live(doc.heard ?? doc.session) != nil { throw TrackerRefusal.stageStale(number) }
+        if again, heardLive(doc.heardHeld) ?? (live(doc.held) != nil) { throw TrackerRefusal.stageStale(number) }
         // Accept of the offers model: with no live session the desk closes
         // the task, once every offer is decided (task 167). With one, the
         // press is the owner's word, and the session's done asks.
@@ -4531,12 +4769,12 @@ actor TrackerDesk {
             changed.set("closed", Self.stamp(clock(), zone: writingZone))
             // Closed, it goes into the archive, where nobody holds it: the
             // holder gone stays as `held_by` (task 182).
-            changed.closeHold(heldBy: doc.session)
-            changed.header.removeAll { $0.key == "heard" }
+            changed.closeHold(heldBy: doc.session, order: nextCloseOrder())
+            changed.header.removeAll { ["heard", "heard_process"].contains($0.key) }
         }
         // Who hears the word on a task's last stage: while it lives, a
         // second Accept is stale, and the window says accepted.
-        if lastOfTask, let recipient { changed.set("heard", recipient) }
+        if lastOfTask, let recipient { changed.setHeard(recipient) }
         var out = TrackerFormat.replacingHeader(in: text, with: changed)
         if let accepted { out = try Self.withComposition(accepted, in: out, number: number) }
         if !again {
@@ -4627,7 +4865,7 @@ actor TrackerDesk {
             "Saqlume: the owner returned \(Self.label(item, doc)) to stage \"\(name)\""
             + (said.isEmpty ? "." : " with a comment: read it with describe_tracker.")
         let told = cycleEvent(
-            number, session: live(doc.session) ?? live(epicDoc(of: item)?.session), head: head,
+            number, session: live(doc.held) ?? live(epicDoc(of: item)?.held), head: head,
             text: cycle.events[.returned], out: &out)
         try commit(out, file: file, folder: item.folder)
         lastEvents = [told]
@@ -4646,7 +4884,7 @@ actor TrackerDesk {
     /// then on (ClosedReleaseIsFrozen). No event: the release's cycle has
     /// no text of its own for it.
     func closeRelease(number: Int, by caller: TrackerAgent, workflow: TrackerWorkflowChoice?) throws {
-        let by = TrackerAgent(holder: resolved(caller.holder), author: caller.author)
+        let by = caller
         if current.item(number) == nil, current.archive?.row(number)?.kind == .release {
             throw TrackerRefusal.releaseClosed(number)
         }
@@ -4654,8 +4892,8 @@ actor TrackerDesk {
         guard item.isRelease else { throw TrackerRefusal.noSuchItem(number) }
         try requireLiveRelease(item, workflow)
         let (file, text, doc) = try readHeader(of: item)
-        if let held = doc.session, held != by.holder { throw TrackerRefusal.taken(number) }
-        guard doc.session == by.holder else { throw TrackerRefusal.notHeld(number) }
+        if let held = doc.held, !isHeld(held, by: by) { throw TrackerRefusal.taken(number) }
+        guard isHeld(doc.held, by: by) else { throw TrackerRefusal.notHeld(number) }
         guard let cycle = cycle(of: item, in: workflow), doc.stage == cycle.last.id else {
             throw TrackerRefusal.stageNotLast(number)
         }
@@ -4669,8 +4907,10 @@ actor TrackerDesk {
         var changed = doc
         changed.set("closed", Self.stamp(clock(), zone: writingZone))
         // Closed, it goes into the archive, where nobody leads it: its lead
-        // stays as `held_by` (task 182).
-        changed.closeHold(heldBy: by.holder)
+        // stays as `held_by` (task 182): the one its header names, the
+        // caller itself by the guard above, its own process late under the
+        // id before a `/clear` too (task 179).
+        changed.closeHold(heldBy: doc.session, order: nextCloseOrder())
         var out = try Self.withComposition(
             shipped, in: TrackerFormat.replacingHeader(in: text, with: changed), number: number)
         out = TrackerFormat.appending(entry(author: "note", text: "closed by \(by.name)"), to: out)
@@ -4687,14 +4927,14 @@ actor TrackerDesk {
     /// (`noSuchItem`); a closed release is frozen (`releaseClosed`);
     /// releases on (`releasesOff`).
     func takeRelease(
-        number: Int, by caller: TrackerAgent, expecting: String?, workflow: TrackerWorkflowChoice?
+        number: Int, by caller: TrackerAgent, expecting: TrackerHeld?, workflow: TrackerWorkflowChoice?
     ) throws -> Bool {
-        let by = TrackerAgent(holder: resolved(caller.holder), author: caller.author)
+        let by = caller
         let (item, file, text, doc) = try liveRelease(number, workflow)
-        if let held = doc.session, held != by.holder, held != expecting { throw TrackerRefusal.taken(number) }
-        guard doc.session != by.holder else { return false }
+        if let held = doc.held, !isHeld(held, by: by), held != expecting { throw TrackerRefusal.taken(number) }
+        guard doc.held != by.held, !Self.sameProcess(doc.held, by) else { return false }
         var changed = doc
-        changed.set("session", by.holder)
+        take(&changed, by: by)
         let out = TrackerFormat.appending(
             entry(author: "note", text: "led by \(by.name)"), to: TrackerFormat.replacingHeader(in: text, with: changed))
         try commit(out, file: file, folder: item.folder)
@@ -4712,9 +4952,9 @@ actor TrackerDesk {
         let (item, file, text, doc) = try liveRelease(number, workflow)
         let name: String
         if let caller {
-            let by = TrackerAgent(holder: resolved(caller.holder), author: caller.author)
-            if let held = doc.session, held != by.holder { throw TrackerRefusal.taken(number) }
-            guard doc.session == by.holder else { throw TrackerRefusal.notHeld(number) }
+            let by = caller
+            if let held = doc.held, !isHeld(held, by: by) { throw TrackerRefusal.taken(number) }
+            guard isHeld(doc.held, by: by) else { throw TrackerRefusal.notHeld(number) }
             name = by.name
         } else {
             name = "owner"
@@ -4865,20 +5105,41 @@ actor TrackerDesk {
     /// count of events, which it raises in the header of [out], the item's
     /// file about to be written.
     private func event(
-        _ number: Int, session: String?, text: String, out: inout String
+        _ number: Int, session: TrackerHeld?, text: String, out: inout String
     ) -> TrackerStageEvent {
         var doc = TrackerFormat.parse(out)
         let count = min(doc.events + 1, TrackerDocument.longestWait)
         doc.set("events", String(count))
         out = TrackerFormat.replacingHeader(in: out, with: doc)
         let id = "\(number)-\(count)"
-        return TrackerStageEvent(id: id, number: number, session: session, text: "[event \(id)] \(text)")
+        return TrackerStageEvent(
+            id: id, number: number, session: session?.id, text: "[event \(id)] \(text)", process: session?.process)
     }
 
-    /// [value] when it names a holder a live session holds, else nil.
-    private func live(_ value: String?) -> String? {
-        guard let value, isLive(value) else { return nil }
-        return value
+    /// Whether the session that heard the owner's word [heard] lives: its
+    /// process, when known, runs. Another process under the same id never
+    /// heard it, and is told it again (the fifth review of task 179). Nil
+    /// for nobody heard.
+    private func heardLive(_ heard: TrackerHeld?) -> Bool? {
+        guard let heard else { return nil }
+        if let process = heard.process { return isRunning(process) }
+        return isLive(heard.id)
+    }
+
+    /// [held] when a live session holds it, else nil: its process runs, or,
+    /// with the process gone or unknown, a session lives under its id — the
+    /// conversation opened again, which takes it up (`heldBy`).
+    private func live(_ held: TrackerHeld?) -> TrackerHeld? {
+        guard let held else { return nil }
+        if let process = held.process, isRunning(process) { return held }
+        // The process gone, the session living under the id is the one told:
+        // by its own process when that is the one there, else by the id; not
+        // by the process gone, whose console is nowhere (the sixth review of
+        // task 179). Its process is who heard, so that a later process under
+        // the id is told again once it is gone (the seventh).
+        guard isLive(held.id) else { return nil }
+        let under = processUnder(held.id).flatMap { isRunning($0) ? $0 : nil }
+        return TrackerHeld(id: held.id, process: under)
     }
 
     /// The cycle's text of [event] for an item whose header names [holder]
@@ -4909,7 +5170,7 @@ actor TrackerDesk {
     /// such as "run /end", written ahead for a task's close, no longer reads
     /// as the end of all the session's work.
     private func cycleEvent(
-        _ number: Int, session holder: String?, calling: Bool = false, head: String, text: String?,
+        _ number: Int, session holder: TrackerHeld?, calling: Bool = false, head: String, text: String?,
         closing: Set<Int> = [], out: inout String
     ) -> TrackerStageEvent {
         let session = calling ? holder : live(holder)
@@ -4927,25 +5188,25 @@ actor TrackerDesk {
         return event(number, session: session, text: parts.joined(separator: "\n\n"), out: &out)
     }
 
-    /// The items of [items] that are open work of [session]: a task it
-    /// holds, an epic or a release it leads. A session goes by two ids while
-    /// a `/clear` is handed on, so the holders compare through the desk's
-    /// hand-overs and the daemon's word (`sameSession`), asked once for each
-    /// other holder: the daemon's word reads the session table. Deferred and
-    /// waiting tasks have no holder; a stale `session` left in their header
-    /// is no work to go on with.
-    private func work(in items: [TrackerItem], of session: String) -> [TrackerItem] {
-        let holder = resolved(session)
+    /// The items of [items] that are open work of [holder]: a task it
+    /// holds, an epic or a release it leads, as `heldBy` reads the holders —
+    /// under either id of a `/clear` in the same process. Between holders
+    /// of which one has no process (a thread on Codex's shared server, a
+    /// header from before task 179) the daemon's word joins two ids of one
+    /// session (`sameSession`), asked once for each other holder: it reads
+    /// the session table. Deferred and waiting tasks have no holder; a stale
+    /// `session` left in their header is no work to go on with.
+    private func work(in items: [TrackerItem], of holder: TrackerHeld) -> [TrackerItem] {
         var known: [String: Bool] = [:]
         return items.filter { item in
-            guard let other = item.session, !item.duplicate, item.closed == nil,
+            guard let other = item.held, !item.duplicate, item.closed == nil,
                 ![TrackerStatus.done, .dropped, .deferred, .waiting].contains(item.status)
             else { return false }
-            let theirs = resolved(other)
-            if theirs == holder { return true }
-            if let same = known[theirs] { return same }
-            let same = sameSession(theirs, holder)
-            known[theirs] = same
+            if isHeld(other, by: holder) { return true }
+            guard other.process == nil || holder.process == nil else { return false }
+            if let same = known[other.id] { return same }
+            let same = sameSession(other.id, holder.id)
+            known[other.id] = same
             return same
         }
     }
@@ -4954,9 +5215,13 @@ actor TrackerDesk {
     /// (`work(in:of:)`), read at one moment: what `describe_tracker` lists
     /// and marks `yours`, so that a session told to end finds its other work
     /// whatever id it goes by (task 173, codex review rounds 2 and 3).
-    func listing(for holder: String?) -> (index: TrackerIndex, mine: Set<Int>) {
+    /// [process] is the root of the caller's process, when known.
+    func listing(
+        for holder: String?, process: ProcessIdentity? = nil
+    ) -> (index: TrackerIndex, mine: Set<Int>) {
         guard let holder else { return (current, []) }
-        return (current, Set(work(in: current.items, of: holder).map(\.number)))
+        let held = TrackerHeld(id: holder, process: process)
+        return (current, Set(work(in: current.items, of: held).map(\.number)))
     }
 
     /// What a close of [item] closes: an epic closes with its tasks, which
@@ -4971,7 +5236,7 @@ actor TrackerDesk {
     /// [closing] (`work(in:of:)`), or nil with none: read from the index before
     /// the change. [before] says a text of the workflow follows the line.
     private func otherWork(
-        of session: String, besides closing: Set<Int>, about number: Int, before: Bool
+        of session: TrackerHeld, besides closing: Set<Int>, about number: Int, before: Bool
     ) -> String? {
         let rest = work(in: current.items.filter { !closing.contains($0.number) }, of: session)
             .sorted { $0.number < $1.number }
@@ -5029,7 +5294,7 @@ actor TrackerDesk {
         if let passed { notes.append("gate \(passed) passed: mode auto") }
         var out = TrackerFormat.replacingHeader(in: text, with: changed)
         for note in notes { out = TrackerFormat.appending(entry(author: "note", text: note), to: out) }
-        if let passed, let holder = live(doc.session) {
+        if let passed, let holder = live(doc.held) {
             events.append(
                 event(number, session: holder, text: Self.goOn(item, doc, gate: passed, cycle: cycle), out: &out))
         }
@@ -5051,7 +5316,7 @@ actor TrackerDesk {
                     entry(author: "note", text: "gate \(gate) passed: mode auto"),
                     to: TrackerFormat.replacingHeader(in: taskText, with: taskChanged))
                 // Its live holder, else the epic's live lead.
-                if let holder = live(taskDoc.session) ?? live(doc.session) {
+                if let holder = live(taskDoc.held) ?? live(doc.held) {
                     events.append(
                         event(
                             task.number, session: holder,
@@ -5107,9 +5372,9 @@ actor TrackerDesk {
         let lead = try item(epic)
         guard lead.isEpic else { throw TrackerRefusal.notAnEpic(epic) }
         let (leadFile, leadText, leadDoc) = try readHeader(of: lead)
-        guard let holder = leadDoc.session else { return false }
+        guard let holder = leadDoc.held else { return false }
         for task in current.items where task.epic == epic && !task.isEpic && !task.duplicate {
-            guard let (file, text, doc) = try? readHeader(of: task), doc.session == holder else {
+            guard let (file, text, doc) = try? readHeader(of: task), isHeld(doc.held, by: holder) else {
                 continue
             }
             var changed = doc
@@ -5136,17 +5401,23 @@ actor TrackerDesk {
     /// Everything [holder] holds loses it, each with the note: a task at
     /// work opens, one on review waits on; an epic or a release waits at no
     /// gate, nobody leading it on (the model's ReleaseHolder). A header
-    /// names its holder as the window finds it ([holderKey]).
-    private func releaseHolder(_ holder: String) throws -> Bool {
+    /// names its holder as the window finds it ([holderKey]). With
+    /// [process], what another running process holds under the id stays:
+    /// it is that process's (task 179).
+    private func releaseHolder(_ holder: String, process: ProcessIdentity? = nil) throws -> Bool {
         var wrote = false
         let key = Self.holderKey(holder)
+        func releases(_ held: TrackerHeld?) -> Bool {
+            guard let held, Self.holderKey(held.id) == key else { return false }
+            guard let process, let of = held.process, of != process else { return true }
+            return !isRunning(of)
+        }
         for item in current.items
-        where item.session.map(Self.holderKey) == key && !item.duplicate {
-            guard let (file, text, doc) = try? readHeader(of: item),
-                  doc.session.map(Self.holderKey) == key
+        where releases(item.held) && !item.duplicate {
+            guard let (file, text, doc) = try? readHeader(of: item), releases(doc.held)
             else { continue }
             var changed = doc
-            changed.header.removeAll { $0.key == "session" }
+            changed.dropHolder()
             if item.isEpic || item.isRelease {
                 changed.header.removeAll { $0.key == "at_gate" }
             } else if doc.status == .working {
@@ -5173,33 +5444,124 @@ actor TrackerDesk {
     /// (`trackerNoted`).
     static let sessionRemovedNote = "session removed by owner"
 
-    /// Gives what [from] holds to [to], and the acceptances it heard
-    /// (`heard`), and remembers it for the calls of [from] still on their
-    /// way (`resolved`): even when [from] holds nothing yet, its `take_task`
-    /// may be one of them.
-    private func rekeyHolder(from: String, to: String) throws -> Bool {
-        for (old, new) in handedOn where new == from { handedOn[old] = to }
-        handedOn[from] = to
-        handedOn.removeValue(forKey: to)
+    /// `rekeyHolders` for a project not there, a disk away: the moves of a
+    /// cycle are written once the tracker is back, by the preparation that
+    /// finds it, before anything else reads or changes it
+    /// (`settleOwedHandOvers`), with their processes and `bare` (task 179).
+    /// Its tracker, gone with the disk, was taken for one removed and
+    /// forgotten, and back, kept the old id, live and in its archive (the
+    /// third review of task 182, finding 2).
+    func owe(handOvers moves: [TrackerRekey]) {
+        guard !moves.isEmpty else { return }
+        owedHandOvers.append(moves)
+    }
+
+    /// Writes the hand-overs owed (`owe`), a cycle's moves at a time in
+    /// their order, in one commit; those are let go once written. The end
+    /// of a preparation that found the tracker.
+    func settleOwedHandOvers() throws {
+        guard !owedHandOvers.isEmpty else { return }
+        var wrote = false
+        for moves in owedHandOvers {
+            if try rekeyHolders(moves) { wrote = true }
+        }
+        owedHandOvers = []
+        guard wrote else { return }
+        current = scanned()
+        commitHistory(historyMessage(.rekeyHolders([])))
+    }
+
+    /// Whether the tracker of [project] names what [move] would hand on
+    /// (`rekeyHolders`), read without a write: no preparation, which
+    /// commits what it finds uncommitted. An archive index that does not
+    /// read, or is not there, may: the preparation restores it from the
+    /// history. A `/clear` readies a tracker the helper has not opened
+    /// only when it does (the third review of task 182, finding 3). A
+    /// holder or hearer written with the move's process is named under any
+    /// id: the process takes it along by `heldBy`, also one written under
+    /// an id it left before (the review of the merge of task 179).
+    nonisolated static func names(_ move: TrackerRekey, project: String) -> Bool {
+        let holder = move.from
+        let index = TrackerScan.scan(project: project)
+        let live = index.items.contains { item in
+            !item.duplicate
+                && (item.session == holder || item.heard == holder || item.heldBy == holder
+                    || item.heldBefore.contains(holder)
+                    || move.process.map { item.sessionProcess == $0 || item.heardProcess == $0 } == true)
+        }
+        if live { return true }
+        let path = (project as NSString).appendingPathComponent(TrackerScan.folderName + "/" + TrackerArchive.fileName)
+        var info = stat()
+        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+              let data = FileManager.default.contents(atPath: path),
+              let archive = TrackerArchive.parse(data)
+        else { return true }
+        return archive.handingHolders([holder: holder]) != nil
+    }
+
+    /// The process [process] went on as [to] from [from] (`/clear`, or a
+    /// `/resume` in place): what [from] of that process holds goes to [to],
+    /// and the acceptances it heard (`heard`) — what `heldBy` gives the
+    /// caller [from] in [process]: the process's own under any id, and
+    /// under [from] one of a process gone, or of none. Calls under [from]
+    /// still on their way are the holder's by the process
+    /// (`heldBy`); no hand-over is kept.
+    ///
+    /// The moves of one cycle come together ([moves]): what a holder holds
+    /// goes by the first move whose caller it is, and who held an item
+    /// before by one mapping of every move's ids (`rekeyHolders`).
+    private func rekeyHolders(_ moves: [TrackerRekey]) throws -> Bool {
+        for move in moves {
+            guard let process = move.process else { continue }
+            ids = ids.filter { isRunning($0.key) }
+            let was = ids[process]
+            ids[process] = (
+                move.to, (was.map { $0.left.union([$0.now]) } ?? []).union([move.from]).subtracting([move.to])
+            )
+        }
+        // A record with no process under `from` stays when another running
+        // process carries `from` ([bare] false): which of the two made it,
+        // nothing says, and the first call under `from` takes it up.
+        func mover(_ held: TrackerHeld?) -> TrackerHeld? {
+            for move in moves {
+                let new = TrackerHeld(id: move.to, process: move.process)
+                guard held != new, move.bare || held?.process != nil || move.process == nil,
+                      isHeld(held, by: TrackerHeld(id: move.from, process: move.process))
+                else { continue }
+                return new
+            }
+            return nil
+        }
+        // Who held an item before names no process: it goes with the id
+        // only when one process left the id and no other running process
+        // carries it. Else nothing says whose it is, and it stays (the
+        // fifth review of task 179).
+        let leaving = Dictionary(moves.map { ($0.from, 1) }, uniquingKeysWith: +)
+        let renamed = Dictionary(
+            moves.filter { $0.bare && leaving[$0.from] == 1 }.map { ($0.from, $0.to) },
+            uniquingKeysWith: { _, last in last })
         var wrote = false
         // Who held an item before, and who held a closed one when it closed,
         // go with the session too (task 182): its Conversation keeps its
-        // done tasks and the folders of the tasks it let go of.
-        func names(_ held: String?, _ heard: String?, _ heldBy: String?, _ before: [String]) -> Bool {
-            held == from || heard == from || heldBy == from || before.contains(from)
+        // done tasks and the folders of the tasks it let go of. They name
+        // no process, and go by the id, as the archive's rows do: all at
+        // once, so that a ring of moves swaps them (task 179).
+        func names(_ heldBy: String?, _ before: [String]) -> Bool {
+            heldBy.map { renamed[$0] != nil } == true || before.contains { renamed[$0] != nil }
         }
         for item in current.items
-        where names(item.session, item.heard, item.heldBy, item.heldBefore) && !item.duplicate {
+        where (mover(item.held) != nil || mover(item.heardHeld) != nil || names(item.heldBy, item.heldBefore))
+            && !item.duplicate {
             guard let (file, text, doc) = try? readHeader(of: item),
-                  names(doc.session, doc.heard, doc.heldBy, doc.heldBefore)
+                  mover(doc.held) != nil || mover(doc.heardHeld) != nil || names(doc.heldBy, doc.heldBefore)
             else { continue }
             var changed = doc
-            if doc.session == from { changed.set("session", to) }
-            if doc.heard == from { changed.set("heard", to) }
-            if doc.heldBy == from { changed.set("held_by", to) }
-            if doc.heldBefore.contains(from) {
+            if let new = mover(doc.held) { changed.setHolder(new) }
+            if let new = mover(doc.heardHeld) { changed.setHeard(new) }
+            if let heldBy = doc.heldBy, let to = renamed[heldBy] { changed.set("held_by", to) }
+            if doc.heldBefore.contains(where: { renamed[$0] != nil }) {
                 var list: [String] = []
-                for held in doc.heldBefore.map({ $0 == from ? to : $0 }) where !list.contains(held) {
+                for held in doc.heldBefore.map({ renamed[$0] ?? $0 }) where !list.contains(held) {
                     list.append(held)
                 }
                 changed.setKeys("held_before", list)
@@ -5212,7 +5574,7 @@ actor TrackerDesk {
         // The archive's rows the session held when they closed: a broken
         // index, or one changed on disk since it was read, keeps them as
         // they are, and the live items go on.
-        if let handed = current.archive?.handingHolder(from: from, to: to) {
+        if let handed = current.archive?.handingHolders(renamed) {
             do {
                 _ = try writableArchive()
                 try rewriteArchive(handed)
@@ -5379,16 +5741,16 @@ actor TrackerDesk {
     /// A release is no task (`noSuchItem`); a closed item is `closed`;
     /// another live session's is `taken`: the one that holds it edits it.
     private func agentEditRequest(
-        number: Int, by caller: TrackerAgent, text: String, reason: String, expecting: String?
+        number: Int, by caller: TrackerAgent, text: String, reason: String, expecting: TrackerHeld?
     ) throws -> Bool {
-        let by = TrackerAgent(holder: resolved(caller.holder), author: caller.author)
+        let by = caller
         let item = try item(number)
         guard !item.isRelease else { throw TrackerRefusal.noSuchItem(number) }
         let (file, source, doc) = try readHeader(of: item)
         if item.closed != nil || doc.closed != nil || doc.status == .done || doc.status == .dropped {
             throw TrackerRefusal.closed(number)
         }
-        if let held = doc.session, held != by.holder, held != expecting { throw TrackerRefusal.taken(number) }
+        if let held = doc.held, !isHeld(held, by: by), held != expecting { throw TrackerRefusal.taken(number) }
         // The blank lines around a request are none of it: the last would
         // become the feed's, and the note could not say them (codex review
         // of task 155, findings 5 and 6).
@@ -6094,5 +6456,22 @@ actor TrackerDesk {
 
     static func parseStamp(_ text: String) -> Date? {
         ISO8601DateFormatter().date(from: text)
+    }
+}
+
+/// One move of `TrackerChange.rekeyHolders`: the process [process] went on
+/// as [to] from [from]; [bare] false keeps where it is what stands under
+/// [from] with no process (task 179).
+struct TrackerRekey: Equatable, Sendable {
+    let from: String
+    let to: String
+    let process: ProcessIdentity?
+    let bare: Bool
+
+    init(from: String, to: String, process: ProcessIdentity? = nil, bare: Bool = true) {
+        self.from = from
+        self.to = to
+        self.process = process
+        self.bare = bare
     }
 }

@@ -69,7 +69,38 @@ public struct LeaseNoticeBox: Sendable {
     /// digits so that names sort as moments do, and a UUID.
     static let noticeMark = ".notice-"
 
-    /// Leaves `text` for the session, after whatever it has not taken yet.
+    /// [noticeMark] of a notice for a session of a known process. A bridge
+    /// before task 179 knows no process and would take the notice of
+    /// another process under the same id: it looks for [noticeMark] only,
+    /// and this one it passes by until the helper publishes a new bridge.
+    static let processNoticeMark = ".pnotice-"
+
+    /// What follows the UUID of a notice for a session of a known process:
+    /// then the process, its pid, start and uid joined by dashes.
+    static let processMark = ".p"
+
+    /// The end of the name of a notice for [process]; nothing for none.
+    static func mark(_ process: ProcessIdentity?) -> String {
+        process.map { processMark + "\($0.pid)-\($0.startTime)-\($0.uid)" } ?? ""
+    }
+
+    /// The process the notice named [name] is for, nil for one of no known
+    /// process.
+    static func process(ofNotice name: String) -> ProcessIdentity? {
+        guard name.contains(processNoticeMark), let range = name.range(of: processMark, options: .backwards)
+        else {
+            return nil
+        }
+        let parts = name[range.upperBound...].split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 3, let pid = Int32(parts[0]), let start = UInt64(parts[1]), let uid = uid_t(parts[2])
+        else { return nil }
+        return ProcessIdentity(pid: pid, startTime: start, uid: uid)
+    }
+
+    /// Leaves `text` for the session, after whatever it has not taken yet;
+    /// for its calls from [process] only, while that process runs, when
+    /// given: the same id in another process is a conversation `/resume`d
+    /// there (task 179).
     ///
     /// A file of its own under a new name: nothing in the box is read or
     /// written over, so posts at once from the helper's threads and takes at
@@ -77,14 +108,19 @@ public struct LeaseNoticeBox: Sendable {
     /// the session's one file and wrote it anew lost a notice another thread
     /// posted meanwhile and brought back what a bridge took in between
     /// (`tool/notice_model`).
-    func post(_ text: String, vendor: AgentVendor, sessionID: String) throws {
-        try post(text, vendor: vendor, sessionID: sessionID, at: clock_gettime_nsec_np(CLOCK_REALTIME))
+    func post(_ text: String, vendor: AgentVendor, sessionID: String, process: ProcessIdentity? = nil) throws {
+        try post(
+            text, vendor: vendor, sessionID: sessionID, at: clock_gettime_nsec_np(CLOCK_REALTIME), process: process)
     }
 
-    private func post(_ text: String, vendor: AgentVendor, sessionID: String, at moment: UInt64) throws {
+    private func post(
+        _ text: String, vendor: AgentVendor, sessionID: String, at moment: UInt64, process: ProcessIdentity? = nil
+    ) throws {
         let digits = String(moment)
-        let name = file(vendor: vendor, sessionID: sessionID).lastPathComponent + Self.noticeMark
+        let name = file(vendor: vendor, sessionID: sessionID).lastPathComponent
+            + (process == nil ? Self.noticeMark : Self.processNoticeMark)
             + String(repeating: "0", count: max(0, 20 - digits.count)) + digits + "-" + UUID().uuidString
+            + Self.mark(process)
         try write(text, as: name)
     }
 
@@ -103,14 +139,38 @@ public struct LeaseNoticeBox: Sendable {
     /// taken among the new one's by when they were posted; the one file
     /// goes on as the oldest notice. A notice a bridge takes meanwhile is
     /// passed by: it was read.
-    func handOn(vendor: AgentVendor, from old: String, to new: String) {
+    ///
+    /// Of [process], when given, only what it holds by `heldBy`: a notice
+    /// for another process that runs is that one's, a conversation
+    /// `/resume`d there under `old` (task 179). Every notice for [process]
+    /// goes, under whatever id it was told: one told under an id the
+    /// process left before, late after the cycle renamed it. [bare] false
+    /// keeps under `old` the notices of no process: another running process
+    /// carries `old` too, and which of the two they were for, nothing says.
+    func handOn(
+        vendor: AgentVendor, from old: String, to new: String, process: ProcessIdentity? = nil,
+        running: (ProcessIdentity) -> Bool = { _ in true }, bare: Bool = true
+    ) {
         let from = file(vendor: vendor, sessionID: old)
         let to = file(vendor: vendor, sessionID: new).lastPathComponent
         for url in waiting(vendor: vendor, sessionID: old) {
+            let addressee = Self.process(ofNotice: url.lastPathComponent)
+            if let process, let addressee, addressee != process, running(addressee) { continue }
+            if addressee == nil, !bare, process != nil { continue }
             let tail = url == from
                 ? Self.noticeMark + String(repeating: "0", count: 20) + "-" + UUID().uuidString
                 : String(url.lastPathComponent.dropFirst(from.lastPathComponent.count))
             _ = rename(url.path, directory.appendingPathComponent(to + tail, isDirectory: false).path)
+        }
+        guard let process, let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path)
+        else { return }
+        for name in names
+        where name.hasPrefix(vendor.rawValue + "-") && !name.hasPrefix(to + Self.processNoticeMark)
+            && Self.process(ofNotice: name) == process {
+            guard let mark = name.range(of: Self.processNoticeMark) else { continue }
+            _ = rename(
+                directory.appendingPathComponent(name, isDirectory: false).path,
+                directory.appendingPathComponent(to + name[mark.lowerBound...], isDirectory: false).path)
         }
     }
 
@@ -130,9 +190,15 @@ public struct LeaseNoticeBox: Sendable {
     /// before the move are the words moved. In the file a helper before
     /// 2026-12-01 left, `text` is one of its paragraphs; the rest goes back
     /// as a notice older than any other.
-    func withdraw(_ text: String, vendor: AgentVendor, sessionID: String) -> Bool {
+    ///
+    /// With [process], a notice for another process under the same id stays:
+    /// it is that one's (task 179).
+    func withdraw(_ text: String, vendor: AgentVendor, sessionID: String, process: ProcessIdentity? = nil) -> Bool {
         let own = file(vendor: vendor, sessionID: sessionID)
         for url in waiting(vendor: vendor, sessionID: sessionID) {
+            if let process, let addressee = Self.process(ofNotice: url.lastPathComponent), addressee != process {
+                continue
+            }
             guard let content = try? String(contentsOf: url, encoding: .utf8) else { continue }
             if url != own {
                 guard content == text, let aside = moveAside(url, as: "withdrawn") else { continue }
@@ -165,18 +231,25 @@ public struct LeaseNoticeBox: Sendable {
     /// Each file is moved aside before it is read: of two bridges taking at
     /// once, each notice goes to one, and a notice posted meanwhile waits for
     /// the next call. Notices past [maximumBytes] wait for it too.
-    func take(vendor: AgentVendor, sessionID: String) -> String? {
-        gather(vendor: vendor, sessionID: sessionID) { moveAside($0, as: "taken") }
+    ///
+    /// With [reader], the bridge's processes: of the session's notices, those
+    /// `NoticeReader.takes`, and besides them a notice for one of its
+    /// processes under any id, one told it before the cycle renamed it
+    /// (task 179).
+    func take(vendor: AgentVendor, sessionID: String, reader: NoticeReader? = nil) -> String? {
+        gather(vendor: vendor, sessionID: sessionID, reader: reader) { moveAside($0, as: "taken") }
     }
 
     /// The words of the session's notices, oldest first and up to
     /// [maximumBytes], each read from where `reach` puts it: the notice
     /// itself, or nil to pass it by. A file that is not the notice itself is
     /// removed once read.
-    private func gather(vendor: AgentVendor, sessionID: String, reach: (URL) -> URL?) -> String? {
+    private func gather(
+        vendor: AgentVendor, sessionID: String, reader: NoticeReader? = nil, reach: (URL) -> URL?
+    ) -> String? {
         var texts: [String] = []
         var left = Self.maximumBytes
-        for url in waiting(vendor: vendor, sessionID: sessionID) {
+        for url in waiting(vendor: vendor, sessionID: sessionID, reader: reader) {
             guard left > 0 else { break }
             guard let source = reach(url) else { continue }
             defer { if source != url { try? FileManager.default.removeItem(at: source) } }
@@ -191,14 +264,29 @@ public struct LeaseNoticeBox: Sendable {
 
     /// The files of the session's notices, oldest first: its own file, when a
     /// box of one word or an older helper left it, then the notices [post]
-    /// left, by the moments in their names.
-    private func waiting(vendor: AgentVendor, sessionID: String) -> [URL] {
+    /// left, by the moments in their names. With [reader], as `take` says.
+    private func waiting(vendor: AgentVendor, sessionID: String, reader: NoticeReader? = nil) -> [URL] {
         let own = file(vendor: vendor, sessionID: sessionID).lastPathComponent
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return [] }
-        let notices = names.filter { $0.hasPrefix(own + Self.noticeMark) }.sorted()
+        func ownName(_ name: String) -> Bool {
+            name.hasPrefix(own + Self.noticeMark) || name.hasPrefix(own + Self.processNoticeMark)
+        }
+        var notices = names.filter { ownName($0) && reader?.takes(Self.process(ofNotice: $0)) ?? true }
+        if let reader, !reader.ancestors.isEmpty {
+            notices += names.filter { name in
+                name.hasPrefix(vendor.rawValue + "-") && !ownName(name)
+                    && Self.process(ofNotice: name).map(reader.ancestors.contains) == true
+            }
+        }
+        notices.sort { Self.moment(of: $0) < Self.moment(of: $1) }
         return ((names.contains(own) ? [own] : []) + notices).map {
             directory.appendingPathComponent($0, isDirectory: false)
         }
+    }
+
+    /// What sorts a notice among others: its name from the moment on.
+    private static func moment(of name: String) -> Substring {
+        (name.range(of: noticeMark) ?? name.range(of: processNoticeMark)).map { name[$0.upperBound...] } ?? name[...]
     }
 
     /// Moves `url` to a hidden name of its own, which no session's notices
@@ -222,6 +310,78 @@ public struct LeaseNoticeBox: Sendable {
         } catch {
             try? FileManager.default.removeItem(at: draft)
             throw error
+        }
+    }
+}
+
+/// Whose notices a hook bridge takes: the process of its session, and which
+/// processes still run. A notice for a process is the bridge's when that
+/// process is its session's, or no longer runs, by the session's id then
+/// (`heldBy`, task 179).
+struct NoticeReader: Sendable {
+    /// The process of the bridge's session: the nearest above it that runs
+    /// the agent itself (`chain`). Called `ancestors` for the days it held
+    /// every process above: a session started inside another one's command
+    /// then took the outer session's notices.
+    let ancestors: Set<ProcessIdentity>
+    let running: @Sendable (ProcessIdentity) -> Bool
+    /// The bridge runs under Codex's shared server, which runs the threads
+    /// of every window: no process is the thread's own, and its id alone
+    /// names it, so a notice under that id is its own whatever process it
+    /// names (task 179).
+    var anyProcess = false
+    /// The process of the bridge's session, when the chain shows one: what
+    /// the guard's question names as the caller (`check_device_command`).
+    var session: ProcessIdentity?
+
+    /// Whether a notice for [process] under the reader's own id is its own.
+    func takes(_ process: ProcessIdentity?) -> Bool {
+        guard let process, !anyProcess else { return true }
+        return ancestors.contains(process) || !running(process)
+    }
+
+    /// One process above the bridge, nearest first: its identity, what it was
+    /// started as (`argv[0]`) and its subcommand (`argv[1]`).
+    struct Step: Sendable {
+        let process: ProcessIdentity
+        let invocation: String?
+        let first: String?
+    }
+
+    /// The reader of a bridge of [vendor] with [chain] above it: the session
+    /// is the nearest process started as the vendor's agent
+    /// (`AgentRecognizer.invokes`), and Codex's shared server (`app-server`)
+    /// makes the reader take any process's notice under its id. A chain with
+    /// no such process keeps all of it, as the bridge read it before: its
+    /// notices are not lost to a session started some other way.
+    static func reading(
+        _ chain: [Step], vendor: AgentVendor, running: @escaping @Sendable (ProcessIdentity) -> Bool
+    ) -> NoticeReader {
+        guard let session = chain.first(where: { AgentRecognizer.invokes(vendor, $0.invocation) }) else {
+            return NoticeReader(ancestors: Set(chain.map(\.process)), running: running)
+        }
+        if vendor == .codex, session.first == "app-server" {
+            return NoticeReader(ancestors: [], running: running, anyProcess: true)
+        }
+        return NoticeReader(ancestors: [session.process], running: running, session: session.process)
+    }
+
+    /// The bridge's own, read with libproc and the processes' arguments. A
+    /// process libproc does not show, another user's among them, counts as
+    /// not running.
+    static func own(vendor: AgentVendor) -> NoticeReader {
+        let system = DarwinLibprocSystem()
+        let arguments = DarwinEphemeralArgumentReader()
+        var chain: [Step] = []
+        var pid = getppid()
+        for _ in 0..<64 {
+            guard pid > 1, let metadata = try? system.processMetadata(pid: pid) else { break }
+            let read = (try? arguments.arguments(of: metadata.identity)) ?? EphemeralArguments()
+            chain.append(Step(process: metadata.identity, invocation: read.invocation, first: read.first))
+            pid = metadata.parentPID
+        }
+        return reading(chain, vendor: vendor) { process in
+            (try? DarwinLibprocSystem().processMetadata(pid: process.pid))??.identity == process
         }
     }
 }

@@ -696,6 +696,7 @@ void main() {
           'notice': 'Saqlume: the owner took the phone',
           'notice_vendor': 'claude',
           'notice_session_id': 'conv-a',
+          'notice_process': {'pid': 41, 'start_time': 1765180800000123},
         })
         ..reply('hand_over_device_lease', {
           'result': 'handing_over',
@@ -706,12 +707,19 @@ void main() {
       final before = helper.requests.length;
 
       // What the session was told comes back, for the panel to type, and
-      // whose box it waits in.
+      // whose box it waits in: of which process, too (task 179).
       expect(
         await controller.seizeDeviceLease('R5CX61HDS1H', row: 'R5CX61HDS1H'),
         (
           notice: 'Saqlume: the owner took the phone',
-          to: (vendor: 'claude', sessionId: 'conv-a'),
+          to: (
+            vendor: 'claude',
+            sessionId: 'conv-a',
+            process: const TrackerProcess(
+              pid: 41,
+              startTime: 1765180800000123,
+            ),
+          ),
         ),
       );
       expect(controller.adbUnderWay('R5CX61HDS1H'), AdbPress.takeLease);
@@ -5443,6 +5451,61 @@ void main() {
         expect(controller.settings.compactFolded, isEmpty);
         expect(controller.operationError, isNotNull);
       });
+    });
+
+    /// The owner's answer to a question of permission pressed in the
+    /// Conversation (task 195): the question's number and the answer's go
+    /// to the helper; whether the guard took it comes back, null when the
+    /// helper refused it.
+    group('an answer to a question of permission', () {
+      final offered = PermissionAsk(
+        tool: 'Bash',
+        what: 'git add *',
+        at: DateTime.utc(2026, 12, 9, 10),
+        id: 'q1',
+        sessionId: 's1',
+        options: const [
+          PermissionOption(PermissionOptionKind.allow),
+          PermissionOption(PermissionOptionKind.deny),
+        ],
+      );
+
+      test('names the question and the answer', () async {
+        final controller = await connected();
+        helper.reply('answer_permission', {'taken': true});
+        final before = helper.requests.length;
+
+        expect(await controller.answerPermission(offered, 1), isTrue);
+        final asked = helper.requests.sublist(before).single;
+        expect(asked.type, 'answer_permission');
+        expect(asked.payload, {
+          'vendor': 'claude',
+          'session_id': 's1',
+          'id': 'q1',
+          'option': 1,
+        });
+
+        helper.reply('answer_permission', {'taken': false});
+        expect(await controller.answerPermission(offered, 0), isFalse);
+      });
+
+      test(
+        'refused, it did not get there; with no number, it is late',
+        () async {
+          final controller = await connected();
+          helper.refuse(
+            'answer_permission',
+            code: 'forbidden',
+            message: 'Only the window answers.',
+          );
+          expect(await controller.answerPermission(offered, 0), isNull);
+          expect(controller.operationError, isNotNull);
+
+          final before = helper.requests.length;
+          expect(await controller.answerPermission(offered.bare, 0), isFalse);
+          expect(helper.requests.sublist(before), isEmpty);
+        },
+      );
     });
 
     group('a pinned device counts at once', () {

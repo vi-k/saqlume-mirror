@@ -18,7 +18,8 @@ extension LiveHelperDaemon {
     /// name is told to read them there, where they count for it (task 63).
     ///
     /// Words naming no task are said to the one task on review the session
-    /// may close, across every project ([addressee]), and to none when
+    /// may close or epic it leads waiting at a gate (task 213), across every
+    /// project ([addressee]), and to none when
     /// there are more; a «продолжай» by its form to the one task stopped at
     /// a stage's limit, when there is one. Decided once, before any feed is
     /// written, so one prompt is said to the same task in every feed.
@@ -29,20 +30,29 @@ extension LiveHelperDaemon {
     /// when none of those has an item the session holds, and once per
     /// session: its project may have no desk yet, as after the helper's
     /// restart.
-    func putOwnersWordsIntoTheFeeds(_ prompt: String, vendor: AgentVendor, sessionID: String) async {
+    ///
+    /// [process] is the session's, when its bridge found it: what another
+    /// running process holds under the same id — a conversation `/resume`d
+    /// there — gets none of the words (`heldBy`, task 179).
+    func putOwnersWordsIntoTheFeeds(
+        _ prompt: String, vendor: AgentVendor, sessionID: String, process: ProcessIdentity? = nil
+    ) async {
         guard let words = Self.ownersWordsForTheFeed(prompt) else { return }
         // The session's own thread, not its root: a Codex subagent's thread
         // is told its task by the lead, and those are not the owner's words.
         let holder = "\(vendor.rawValue) \(sessionID)"
-        rememberOwnersPrompt(words, to: holder)
+        rememberOwnersPrompt(words, to: holder, process: process)
+        let registry = sessionRegistry
+        let mine = Self.holds(holder, process: process) { registry.running($0) }
         var held: [(desk: TrackerDesk, number: Int)] = []
         for project in trackerState.desks.keys.sorted() {
             guard let desk = trackerState.desks[project] else { continue }
-            held += await Self.feeds(of: desk, heldBy: holder, words: words).map { (desk, $0) }
+            held += await Self.feeds(of: desk, heldBy: mine, words: words).map { (desk, $0) }
         }
-        if held.isEmpty, let own = await trackerProjectOfSession(vendor: vendor, sessionID: sessionID),
+        if held.isEmpty,
+           let own = await trackerProjectOfSession(vendor: vendor, sessionID: sessionID, process: process),
            trackerState.desks[own] == nil, let desk = try? sessionTrackerDesk(project: own) {
-            held = await Self.feeds(of: desk, heldBy: holder, words: words).map { (desk, $0) }
+            held = await Self.feeds(of: desk, heldBy: mine, words: words).map { (desk, $0) }
         }
         let named = TrackerDesk.ownersNamedTasks(in: words)
         // Only the lines naming no task choose their addressee: a
@@ -54,15 +64,15 @@ extension LiveHelperDaemon {
         // goes to the addressee, though another names one.
         let addressee =
             TrackerDesk.everyLineNamesATask(words)
-            ? nil : await addressee(of: holder, in: held.map(\.desk), continuing: continuing)
+            ? nil : await addressee(of: mine, in: held.map(\.desk), continuing: continuing)
         for (desk, number) in held {
             do {
                 let (index, revision) = try await desk.applying(
                     .ownerSaid(
                         number: number, holder: holder, text: words,
-                        addressee: addressee.map { $0.desk === desk ? $0.number : 0 } ?? 0))
+                        addressee: addressee.map { $0.desk === desk ? $0.number : 0 } ?? 0, process: process))
                 await noteTrackerRevision(project: index.project, revision: revision)
-                guard let epic = index.item(number), epic.isEpic, epic.session == holder else { continue }
+                guard let epic = index.item(number), epic.isEpic, mine(epic) else { continue }
                 for task in index.items where task.epic == number && task.closed == nil && named.contains(task.number) {
                     tellTheHolder(of: task, named: "in words to the lead of epic \(number)", in: index)
                 }
@@ -77,13 +87,41 @@ extension LiveHelperDaemon {
     /// any feed quotes them to add a deferred task. Past
     /// `sessionProjectsKept` sessions the helper forgets them all, as it
     /// forgets their projects.
-    func rememberOwnersPrompt(_ words: String, to holder: String) {
-        if trackerState.ownersPrompts[holder] == nil, trackerState.ownersPrompts.count >= Self.sessionProjectsKept {
+    ///
+    /// Kept by [process] too, when known: another process under the same id
+    /// quotes none of them (task 179).
+    func rememberOwnersPrompt(_ words: String, to holder: String, process: ProcessIdentity? = nil) {
+        let key = Self.promptsKey(holder, process)
+        if trackerState.ownersPrompts[key] == nil, trackerState.ownersPrompts.count >= Self.sessionProjectsKept {
             trackerState.ownersPrompts.removeAll()
         }
-        var kept = trackerState.ownersPrompts[holder] ?? []
+        var kept = trackerState.ownersPrompts[key] ?? []
         kept.append(words)
-        trackerState.ownersPrompts[holder] = Array(kept.suffix(Self.ownersPromptsKept))
+        trackerState.ownersPrompts[key] = Array(kept.suffix(Self.ownersPromptsKept))
+    }
+
+    /// The owner's prompts [holder] of [process] heard: those told it, and
+    /// those told its id with no process known, which are any process's.
+    func ownersPrompts(heardBy holder: String, process: ProcessIdentity?) -> [String] {
+        let bare = trackerState.ownersPrompts[holder] ?? []
+        guard process != nil else { return bare }
+        return bare + (trackerState.ownersPrompts[Self.promptsKey(holder, process)] ?? [])
+    }
+
+    /// The key [ownersPrompts] and the projects of sessions are kept by.
+    nonisolated static func promptsKey(_ holder: String, _ process: ProcessIdentity?) -> String {
+        process.map { "\(holder) \($0.written)" } ?? holder
+    }
+
+    /// Whether what an item holds is [holder] of [process]'s (`heldBy`).
+    nonisolated static func holds(
+        _ holder: String, process: ProcessIdentity?, running: @escaping (ProcessIdentity) -> Bool
+    ) -> (TrackerItem) -> Bool {
+        { item in
+            guard let held = item.held else { return false }
+            return heldBy(
+                (id: held.id, process: held.process), caller: (id: holder, process: process), running: running)
+        }
     }
 
     /// The most prompts of the owner's kept for one session.
@@ -91,23 +129,29 @@ extension LiveHelperDaemon {
 
     /// The one task on review, of the [desks] that have the session's items,
     /// that [holder] may close: one it holds, or one of an epic it leads
-    /// that no other live session holds. Nil when there are none or more.
+    /// that no other live session holds; an epic it leads waiting at a gate
+    /// counts as one more (task 213). Nil when there are none or more.
     /// Words [continuing], a «продолжай» by its form, go to the one such
     /// task on review or at work stopped at a stage's limit, whose
     /// «продолжай» the desk reads, when there are any (task 170, the codex
     /// review, rounds 2 and 3): other words keep to the task on review, a
     /// stop of another task taking nothing from it.
     private func addressee(
-        of holder: String, in desks: [TrackerDesk], continuing: Bool
+        of holder: (TrackerItem) -> Bool, in desks: [TrackerDesk], continuing: Bool
     ) async -> (desk: TrackerDesk, number: Int)? {
         var found: [(desk: TrackerDesk, number: Int)] = []
         var stopped: [(desk: TrackerDesk, number: Int)] = []
         var seen: Set<ObjectIdentifier> = []
         for desk in desks where seen.insert(ObjectIdentifier(desk)).inserted {
             let items = await desk.index().items.filter { $0.closed == nil }
-            let led = Set(items.filter { $0.isEpic && $0.session == holder }.map(\.number))
+            let led = Set(items.filter { $0.isEpic && holder($0) }.map(\.number))
+            // An epic it leads waiting at a gate, whose gate the owner's
+            // words pass (task 213).
+            for epic in items where led.contains(epic.number) && epic.atGate != nil {
+                found.append((desk, epic.number))
+            }
             for item in items where !item.isEpic && (item.status == .review || item.status == .working) {
-                let mine = item.session == holder
+                let mine = holder(item)
                 let others = item.session.flatMap(Self.trackerHolder).map { trackerLive($0) } ?? false
                 guard mine || ((item.epic.map(led.contains) ?? false) && !others) else { continue }
                 if item.status == .review { found.append((desk, item.number)) }
@@ -138,10 +182,21 @@ extension LiveHelperDaemon {
 
     private func tellTheHolder(of task: TrackerItem, _ what: String, in index: TrackerIndex) {
         guard let epic = task.epic, let value = task.session,
-              index.item(epic)?.session != value,
+              !Self.oneSession(task.held, index.item(epic)?.held),
               let holder = Self.trackerHolder(value), trackerLive(holder)
         else { return }
-        tellTracker(holder, "Saqlume: \(what). Read it with describe_tracker, epic \(epic).")
+        tellTracker(
+            holder, "Saqlume: \(what). Read it with describe_tracker, epic \(epic).", process: task.sessionProcess)
+    }
+
+    /// Whether [a] and [b] are one session: the same id, and the same
+    /// process unless one of them is not known. A task's holder running in
+    /// another process than the epic's lead under the same id did not hear
+    /// the lead's words (the fifth review of task 179).
+    nonisolated static func oneSession(_ a: TrackerHeld?, _ b: TrackerHeld?) -> Bool {
+        guard let a, let b, a.id == b.id else { return false }
+        guard let left = a.process, let right = b.process else { return true }
+        return left == right
     }
 
     /// The items of `desk` whose feeds get [words]: the open epics `holder`
@@ -154,15 +209,20 @@ extension LiveHelperDaemon {
     /// into all of them, and so do words with a line naming no task
     /// (task 170).
     static func feeds(of desk: TrackerDesk, heldBy holder: String, words: String) async -> [Int] {
+        await feeds(of: desk, heldBy: { $0.session == holder }, words: words)
+    }
+
+    /// `feeds`, of the items [holder] says are the session's (`holds`).
+    static func feeds(of desk: TrackerDesk, heldBy holder: (TrackerItem) -> Bool, words: String) async -> [Int] {
         let items = await desk.index().items.filter { $0.closed == nil }
-        let held = items.filter { $0.session == holder }
+        let held = items.filter(holder)
         let led = Set(held.filter(\.isEpic).map(\.number))
         let mentioned = TrackerDesk.namedTasks(in: words)
         // A line naming no task beside them goes to the addressee, whose
         // feed has to have it (task 170, the codex review, round 4).
         let named = TrackerDesk.everyLineNamesATask(words) && items.contains { item in
             !item.isEpic && mentioned.contains(item.number)
-                && (item.session == holder || (item.epic.map(led.contains) ?? false))
+                && (holder(item) || (item.epic.map(led.contains) ?? false))
         }
         let tasks = held.filter { item in
             !item.isEpic && !(item.epic.map(led.contains) ?? false)
@@ -203,12 +263,18 @@ extension LiveHelperDaemon {
     /// a scan of the processes; nil when it has none, or when the session
     /// or its folder is not known yet. A session keeps its folder, so the
     /// answer is kept for it, unless it was not known.
-    private func trackerProjectOfSession(vendor: AgentVendor, sessionID: String) async -> String? {
-        let key = "\(vendor.rawValue) \(sessionID)"
+    ///
+    /// The session of [process], when known: another process under the same
+    /// id may work in another folder (task 179).
+    private func trackerProjectOfSession(
+        vendor: AgentVendor, sessionID: String, process: ProcessIdentity? = nil
+    ) async -> String? {
+        let key = Self.promptsKey("\(vendor.rawValue) \(sessionID)", process)
         if let known = trackerState.sessionProjects[key] { return known.isEmpty ? nil : known }
         guard let processes = try? await processScans.fresh() else { return nil }
         let (sessions, shape) = sessionRegistry.sessionsAndShape()
-        guard let session = Self.tracked(vendor, sessionID, sessions: sessions, shape: shape),
+        guard let session = process.flatMap({ process in sessions.first { $0.ownProcess == process } })
+                ?? Self.tracked(vendor, sessionID, sessions: sessions, shape: shape),
               let folder = processes.first(where: { $0.identity == session.rootIdentity })?.cwd
         else { return nil }
         let project = Self.trackerProject(of: folder).flatMap { project in

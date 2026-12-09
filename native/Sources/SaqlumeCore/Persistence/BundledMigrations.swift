@@ -550,5 +550,47 @@ CREATE TABLE rate_limits (
 
 PRAGMA user_version = 23;
 """#,
+        // 024_tracker_projects.sql
+        24: #"""
+-- The projects the helper has had a tracker desk for, kept across a restart
+-- of the helper.
+--
+-- `/clear` and `/resume` give a running Claude Code another session id, and
+-- `/new` a Codex window another thread; the sampling cycle hands what the old
+-- id held in the trackers, and what it held when its tasks closed, on to the
+-- new one (`handTheTrackerToTheNewSession`, task 182). A session holds and
+-- closes tasks of other projects than its folder's, and until this table the
+-- cycle knew only the desks of this run: a project whose desk a restarted
+-- helper had not opened yet kept the old id, live and in its archive, and the
+-- session's Conversation lost its tasks there (the second review of task 182,
+-- finding 2). Every desk the helper makes names its project here, and the
+-- cycle hands the old id on in each of them at once, as in the open ones.
+--
+-- A row is one project, by the path of its main checkout, as the desks are
+-- keyed. Nothing else is kept: not the hand-overs, which are made when the
+-- cycle sees them, nor which session held what, which the trackers say. A
+-- project whose tracker is gone is forgotten at the next hand-over.
+CREATE TABLE tracker_projects (
+    project TEXT PRIMARY KEY NOT NULL
+);
+
+PRAGMA user_version = 24;
+"""#,
+        // 025_device_lease_holder_process.sql
+        25: #"""
+-- The root process of a lease's holder: its pid, start time and uid, by
+-- spaces (`ProcessIdentity.written`).
+--
+-- A holder was its session's id alone, and `/resume` opens the same id in
+-- another process: a conversation resumed beside a running session took that
+-- session's phone for its own (task 179). Whose a lease is now goes by the
+-- process too (`heldBy`): a running process holds under any of its ids, and
+-- one gone hands what it held to whoever opens its id again. Null is a holder
+-- of no known process — the owner, a thread on Codex's shared server, a row
+-- from before — which goes by its id.
+ALTER TABLE device_leases ADD COLUMN holder_process TEXT;
+
+PRAGMA user_version = 25;
+"""#,
     ]
 }

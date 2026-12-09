@@ -141,6 +141,11 @@ extension LiveHelperDaemon {
             if Self.letsThePickerGo(event) {
                 pickerDesk.release(PickerDesk.Key(vendor: event.vendor, sessionID: event.sessionID), at: event.timestamp)
             }
+            if Self.letsThePermissionGo(event) {
+                permissionDesk.release(
+                    PermissionDesk.Key(vendor: event.vendor, sessionID: event.sessionID), at: event.timestamp
+                )
+            }
             // `/clear` ends the conversation: «/clear очищает» (the owner,
             // 2026-11-12). The agent leaving does not: Claude Code and Codex
             // take the same conversation up again under its id (`--resume`,
@@ -244,7 +249,8 @@ extension LiveHelperDaemon {
                 }
                 // Typed words alone: a picker's answer comes by another hook.
                 if event.event == "UserPromptSubmit", event.subagentID == nil {
-                    await putOwnersWordsIntoTheFeeds(prompt, vendor: event.vendor, sessionID: event.sessionID)
+                    await putOwnersWordsIntoTheFeeds(
+                        prompt, vendor: event.vendor, sessionID: event.sessionID, process: event.process?.identity)
                 }
             }
             return HelperRouteResponse(type: "hook_event_accepted", payload: [:])
@@ -387,8 +393,8 @@ extension LiveHelperDaemon {
             return try await seizeDeviceLease(device, context: context)
         case let .handOverDeviceLease(device, target):
             return try await handOverDeviceLease(device, to: target, context: context)
-        case let .takeLeaseNotice(device, holder, back):
-            return try await takeLeaseNotice(device, of: holder, back: back, context: context)
+        case let .takeLeaseNotice(device, holder, process, back):
+            return try await takeLeaseNotice(device, of: holder, process: process, back: back, context: context)
         case let .checkDeviceCommand(check):
             return try await checkDeviceCommand(check)
         case .readyToEnd:
@@ -397,6 +403,10 @@ extension LiveHelperDaemon {
             return await askPicker(ask)
         case let .answerPicker(answer):
             return try await answerPicker(answer, context: context)
+        case let .askPermission(ask):
+            return await askPermission(ask)
+        case let .answerPermission(answer):
+            return try await answerPermission(answer, context: context)
         case let .setSummary(overall, now, suggestions, recommended, drafts):
             return try await setSummary(
                 overall: overall, now: now, suggestions: suggestions, recommended: recommended, drafts: drafts,
@@ -526,13 +536,15 @@ extension LiveHelperDaemon {
             return try await addTask(
                 epic: epic, title: title, text: text, slug: slug, type: type, tags: tags, deferred: deferred,
                 project: project, quote: quote, context: context)
-        case let .offerTask(target, title, text, project):
-            return try await offerTask(target, title: title, text: text, project: project, context: context)
+        case let .offerTask(target, title, text, project, advice):
+            return try await offerTask(
+                target, title: title, text: text, project: project, advice: advice, context: context)
         case let .putFile(target, name, source, project):
             return try await putFile(target, name: name, source: source, project: project, context: context)
-        case let .trackerChange(project, change, delivered, typing):
+        case let .trackerChange(project, change, delivered, typing, typingProcess):
             return try await trackerChange(
-                project: project, change: change, delivered: delivered, typing: typing, context: context)
+                project: project, change: change, delivered: delivered, typing: typing,
+                typingProcess: typingProcess, context: context)
         case .describeRules:
             // Read from the engine that actually runs rather than rebuilt from the
             // default set, so the catalogue cannot describe rules other than these.
@@ -765,13 +777,18 @@ extension LiveHelperDaemon {
     /// What a Claude Code status line said of the limits of its session's
     /// login, kept by that login: sessions of one account share them.
     ///
-    /// The login is the one the session's row in the last snapshot says,
-    /// which lays a background job's saved login over its process's. A
-    /// session without a row yet is skipped, and the next answer of the
-    /// model sends its numbers again. Not the session the registry tracks:
-    /// its login is the process's alone, and a report put under the wrong
-    /// login would stand there up to a week, the merge keeping the larger
-    /// number.
+    /// The login is the one the report names, taken by the status line from
+    /// its own process (`RateLimitReport.login`). The session's row in the
+    /// last snapshot names it only for a bridge that does not say it: a job
+    /// moved to another login runs its next line under the new one while the
+    /// row still says the old, and a report put under the wrong login stands
+    /// there up to a week — the merge keeps the larger number, and takes a
+    /// later reset as the next window whole, which put `c2`'s week at 52% in
+    /// place of `c1`'s at 100% (task 246). A session without a row yet is
+    /// skipped all the same, and the next answer of the model sends its
+    /// numbers again. Not the session the registry tracks: its login is the
+    /// process's as it was started, without the login a job's spare is
+    /// given at the handover.
     ///
     /// The book merges what the sessions of a login say, each the numbers of
     /// its own last answer (`RateLimitBook.apply`). Only a change is written
@@ -798,7 +815,7 @@ extension LiveHelperDaemon {
         guard let row else { return }
         var limitsChanged = false
         if !report.windows.isEmpty {
-            let accountSlot = row.accountSlot
+            let accountSlot = if let login = report.login { login.accountSlot } else { row.accountSlot }
             let outcome = rateLimitBook.apply(
                 accountSlot: accountSlot, windows: report.windows, receivedAt: report.timestamp)
             if outcome == .changed {

@@ -27,7 +27,8 @@ import 'md_inline.dart';
 /// underlined in the colour of their words.
 /// The colours of History's frames: the owner's words and their ground,
 /// a task's words and band, a step's words and ground, and a picker's
-/// question ([MdInk.question]).
+/// question ([MdInk.question]), and a session's asking for the owner
+/// ([MdInk.asking]).
 typedef MdFrameInks = ({
   Color said,
   Color saidGround,
@@ -36,6 +37,7 @@ typedef MdFrameInks = ({
   Color step,
   Color stepGround,
   Color question,
+  Color asking,
 });
 
 /// How far a time is from its words towards the console's ground: as far
@@ -201,6 +203,10 @@ final class MdPaint {
   /// draws an error there.
   late final failure = consoleTheme(brightness).red;
 
+  /// The colour of [MdInk.asking]: a session's asking for the owner, as
+  /// [frameInks] say it; the owner's words' with none.
+  late final asking = frameInks?.asking ?? said;
+
   /// The colour of [MdInk.step] over [MdInk.accent]: a step's words.
   late final step = frameInks?.step ?? accent;
 
@@ -361,6 +367,9 @@ final class MdGlyphs {
     // links (the codex review of task 130, 2026-12-06).
     if (ink & MdInk.failure != 0) {
       style = style.copyWith(color: paint.failure);
+    }
+    if (ink & MdInk.asking != 0) {
+      style = style.copyWith(color: paint.asking);
     }
     // A log's colours and the rest of its ANSI escape codes' look.
     final ansi = MdInk.ansiOf(ink);

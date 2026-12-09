@@ -122,6 +122,78 @@ final class WaitingAttentionWireTests: XCTestCase {
         XCTAssertNil(try ProtocolCodec.decodeDomain(AgentSession.self, from: older).turnFailure)
     }
 
+    /// The question of permission a session waits on rides with it — its
+    /// tool, what it does, when it asked — and a snapshot without it, any
+    /// other state or a helper before task 195, reads as none.
+    func testTheQuestionOfPermissionASessionWaitsOnTravelsWithIt() throws {
+        let since = Date(timeIntervalSince1970: 1_777_000_400)
+        let asking = AgentSession(
+            id: "s",
+            vendor: .claude,
+            state: "waitingPermission",
+            cwdBasename: "saqlume",
+            startedAt: since.addingTimeInterval(-3_600),
+            pid: 42,
+            waitingSince: since,
+            permissionAsk: PermissionAsk(tool: "Bash", what: "git push", at: since)
+        )
+
+        let payload = try ProtocolCodec.encodeDomain(asking)
+        XCTAssertEqual(payload["permission_ask"], .object([
+            "tool": .string("Bash"),
+            "what": .string("git push"),
+            "at": .string(ProtocolCodec.wireMoment(since)),
+        ]))
+        XCTAssertEqual(try ProtocolCodec.decodeDomain(AgentSession.self, from: payload), asking)
+
+        let bare = AgentSession(
+            id: "s", vendor: .claude, state: "waitingPermission", cwdBasename: "saqlume", startedAt: since, pid: 42,
+            permissionAsk: PermissionAsk(tool: "mcp__x__y", what: nil, at: since)
+        )
+        guard case let .object(ask)? = try ProtocolCodec.encodeDomain(bare)["permission_ask"] else {
+            return XCTFail("no question")
+        }
+        XCTAssertNil(ask["what"], "a question the bridge could not name says its tool alone")
+
+        var older = payload
+        older["permission_ask"] = nil
+        XCTAssertNil(try ProtocolCodec.decodeDomain(AgentSession.self, from: older).permissionAsk)
+        // Only while it stands: the row's other copies carry it as they are.
+        XCTAssertEqual(asking.marked(attention: .seen).permissionAsk, asking.permissionAsk)
+        XCTAssertEqual(asking.with(own: true).permissionAsk, asking.permissionAsk)
+    }
+
+    /// While the guard holds the question, it carries its number and the
+    /// answers the window may give; the question alone without them.
+    func testTheQuestionOfPermissionCarriesItsAnswersWhileTheGuardHoldsIt() throws {
+        let since = Date(timeIntervalSince1970: 1_777_000_400)
+        var ask = PermissionAsk(tool: "Bash", what: "git add *", at: since)
+        ask.id = "p1"
+        ask.sessionId = "s1"
+        ask.options = [PermissionOption(kind: .allow), PermissionOption(kind: .rule, text: "git add *"),
+                       PermissionOption(kind: .acceptEdits), PermissionOption(kind: .deny)]
+        let row = AgentSession(
+            id: "s", vendor: .claude, state: "waitingPermission", cwdBasename: "saqlume", startedAt: since, pid: 42,
+            permissionAsk: ask
+        )
+        let payload = try ProtocolCodec.encodeDomain(row)
+        XCTAssertEqual(payload["permission_ask"], .object([
+            "tool": .string("Bash"),
+            "what": .string("git add *"),
+            "at": .string(ProtocolCodec.wireMoment(since)),
+            "id": .string("p1"),
+            "session_id": .string("s1"),
+            "options": .array([
+                .object(["kind": .string("allow")]),
+                .object(["kind": .string("rule"), "text": .string("git add *")]),
+                .object(["kind": .string("accept_edits")]),
+                .object(["kind": .string("deny")]),
+            ]),
+        ]))
+        XCTAssertEqual(try ProtocolCodec.decodeDomain(AgentSession.self, from: payload), row)
+        XCTAssertEqual(row.with(permissionQuestion: nil).permissionAsk, PermissionAsk(tool: "Bash", what: "git add *", at: since))
+    }
+
     /// The mirror field for work rides by the same rule: present while the agent
     /// works, absent otherwise, and absent from a helper that never heard of it.
     func testTheWorkEpisodeTravelsWithTheSessionAndOnlyWhileItWorks() throws {

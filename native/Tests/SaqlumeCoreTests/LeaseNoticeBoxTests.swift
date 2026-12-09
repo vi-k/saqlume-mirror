@@ -3,6 +3,50 @@ import XCTest
 @testable import SaqlumeCore
 
 final class LeaseNoticeBoxTests: XCTestCase {
+    /// The tracker's events the window has not said it printed go on with
+    /// a session by the rule of its notes (`handOn`): one for another
+    /// process that runs stays, one of no process stays when the id is not
+    /// bare, and one of the process goes from any id it waits under — told
+    /// the id the process left a moment before (the fifth review of task
+    /// 179).
+    func testATaskHolderOfAnotherProcessThanTheLeadIsAnotherSession() {
+        let leftIn = ProcessIdentity(pid: 10, startTime: 1, uid: 501)
+        let resumedIn = ProcessIdentity(pid: 20, startTime: 2, uid: 501)
+        let lead = TrackerHeld(id: "claude a", process: leftIn)
+
+        XCTAssertFalse(LiveHelperDaemon.oneSession(TrackerHeld(id: "claude a", process: resumedIn), lead))
+        XCTAssertTrue(LiveHelperDaemon.oneSession(TrackerHeld(id: "claude a", process: leftIn), lead))
+        XCTAssertTrue(LiveHelperDaemon.oneSession(TrackerHeld(id: "claude a", process: nil), lead))
+        XCTAssertFalse(LiveHelperDaemon.oneSession(TrackerHeld(id: "claude b", process: leftIn), lead))
+        XCTAssertFalse(LiveHelperDaemon.oneSession(lead, nil))
+    }
+
+    func testUnseenEventsGoOnByTheRuleOfTheNotes() {
+        let leftIn = ProcessIdentity(pid: 10, startTime: 1, uid: 501)
+        let resumedIn = ProcessIdentity(pid: 20, startTime: 2, uid: 501)
+        func event(_ id: String, _ session: String, _ process: ProcessIdentity?) -> TrackerStageEvent {
+            TrackerStageEvent(id: id, number: 1, session: session, text: id, process: process)
+        }
+        let events = ["p": [
+            "bare": event("bare", "claude a", nil),
+            "other": event("other", "claude a", resumedIn),
+            "own": event("own", "claude a", leftIn),
+        ]]
+
+        let first = LiveHelperDaemon.handOn(
+            events, vendor: .claude, from: "a", to: "b", process: leftIn, running: { _ in true }, bare: false)
+        let late = ["p": (first["p"] ?? [:]).merging(["late": event("late", "claude a", leftIn)]) { $1 }]
+        let second = LiveHelperDaemon.handOn(
+            late, vendor: .claude, from: "b", to: "c", process: leftIn, running: { _ in true }, bare: true)
+
+        XCTAssertEqual(first["p"]?["bare"]?.session, "claude a")
+        XCTAssertEqual(first["p"]?["other"]?.session, "claude a")
+        XCTAssertEqual(first["p"]?["own"]?.session, "claude b")
+        XCTAssertEqual(second["p"]?["own"]?.session, "claude c")
+        XCTAssertEqual(second["p"]?["late"]?.session, "claude c")
+        XCTAssertEqual(second["p"]?["bare"]?.session, "claude a")
+    }
+
     private var directory: URL!
 
     override func setUpWithError() throws {
@@ -36,6 +80,186 @@ final class LeaseNoticeBoxTests: XCTestCase {
         box.handOn(vendor: .claude, from: "old", to: "new")
         XCTAssertNil(box.take(vendor: .claude, sessionID: "old"))
         XCTAssertEqual(box.take(vendor: .claude, sessionID: "new"), "first\n\nsecond\n\nthird")
+    }
+
+    // MARK: - Notices for a process (task 179)
+
+    private let leftIn = ProcessIdentity(pid: 10, startTime: 1_765_000_000_000_001, uid: 501)
+    private let resumedIn = ProcessIdentity(pid: 20, startTime: 2, uid: 501)
+
+    /// The bridge of a call from [process], with [running] the processes
+    /// that run.
+    private func reader(_ process: ProcessIdentity, running: Set<ProcessIdentity>) -> NoticeReader {
+        NoticeReader(ancestors: [ProcessIdentity(pid: 99, startTime: 9, uid: 501), process]) {
+            running.contains($0)
+        }
+    }
+
+    /// A notice for a process under an id another running process also
+    /// goes by — the conversation `/resume`d there — is the first one's only;
+    /// once that process is gone, it is the id's.
+    func testANoticeForAProcessIsNotTakenByAnotherUnderTheSameId() throws {
+        try box.post("yours", vendor: .claude, sessionID: "a1", process: leftIn)
+        try box.post("anyone's", vendor: .claude, sessionID: "a1")
+        let both: Set = [leftIn, resumedIn]
+
+        let theirs = box.take(vendor: .claude, sessionID: "a1", reader: reader(resumedIn, running: both))
+        XCTAssertEqual(theirs, "anyone's")
+        XCTAssertNil(box.take(vendor: .claude, sessionID: "a1", reader: reader(resumedIn, running: both)))
+        let gone = box.take(vendor: .claude, sessionID: "a1", reader: reader(resumedIn, running: [resumedIn]))
+        XCTAssertEqual(gone, "yours")
+    }
+
+    /// A notice told a process under the id it left with `/clear`, after the
+    /// cycle renamed its notices, is taken by its calls under the new id, in
+    /// the order of the moments.
+    func testANoticeForAProcessIsTakenUnderAnyIdItGoesBy() throws {
+        try box.post("first", vendor: .claude, sessionID: "a1", process: leftIn)
+        try box.post("second", vendor: .claude, sessionID: "a2", process: leftIn)
+        try box.post("not ours", vendor: .claude, sessionID: "b1", process: resumedIn)
+        try box.post("codex", vendor: .codex, sessionID: "a1", process: leftIn)
+        let both: Set = [leftIn, resumedIn]
+
+        let ours = box.take(vendor: .claude, sessionID: "a2", reader: reader(leftIn, running: both))
+
+        XCTAssertEqual(ours, "first\n\nsecond")
+        XCTAssertNil(box.take(vendor: .claude, sessionID: "a1", reader: reader(leftIn, running: both)))
+        XCTAssertEqual(box.take(vendor: .claude, sessionID: "b1"), "not ours")
+        XCTAssertEqual(box.take(vendor: .codex, sessionID: "a1"), "codex")
+    }
+
+    /// `/clear` in a process hands on its notices and those of no process,
+    /// and leaves those of another process that runs under the old id.
+    func testAHandOnOfAProcessLeavesAnotherRunningProcesssNotices() throws {
+        try box.post("ours", vendor: .claude, sessionID: "a1", process: leftIn)
+        try box.post("theirs", vendor: .claude, sessionID: "a1", process: resumedIn)
+        try box.post("anyone's", vendor: .claude, sessionID: "a1")
+
+        box.handOn(vendor: .claude, from: "a1", to: "a2", process: leftIn, running: { _ in true })
+
+        XCTAssertEqual(box.take(vendor: .claude, sessionID: "a2"), "ours\n\nanyone's")
+        XCTAssertEqual(box.take(vendor: .claude, sessionID: "a1"), "theirs")
+    }
+
+    /// The process of a notice is read back from its name, and a name of no
+    /// process gives none.
+    func testTheProcessOfANoticeComesBackFromItsName() throws {
+        try box.post("x", vendor: .claude, sessionID: "a1", process: leftIn)
+        try box.post("y", vendor: .claude, sessionID: "a2")
+        let names = try FileManager.default.contentsOfDirectory(atPath: box.directory.path).sorted()
+        let processes = names.map(LeaseNoticeBox.process(ofNotice:))
+        XCTAssertEqual(Set(processes.map { $0 }), [leftIn, nil])
+        XCTAssertNil(LeaseNoticeBox.process(ofNotice: "claude-0a1b"))
+    }
+
+    /// The bridge's own reader counts a process running by its start time.
+    func testTheOwnReaderKnowsWhatRuns() throws {
+        let own = NoticeReader.own(vendor: .claude)
+        let parent = try XCTUnwrap(DarwinLibprocSystem().processMetadata(pid: getppid())).identity
+        XCTAssertTrue(own.running(parent))
+        XCTAssertFalse(own.running(ProcessIdentity(pid: parent.pid, startTime: parent.startTime + 1, uid: parent.uid)))
+    }
+
+    private let outer = ProcessIdentity(pid: 30, startTime: 3, uid: 501)
+    private let shell = ProcessIdentity(pid: 31, startTime: 4, uid: 501)
+
+    /// A session started inside another one's command — `claude` run from
+    /// the outer session's Bash — takes none of the outer session's notices:
+    /// its own process is the nearest agent above its bridge, not every
+    /// process up the tree (task 179, the fourth review).
+    func testANestedSessionTakesNoneOfTheOuterSessionsNotices() throws {
+        try box.post("outer's", vendor: .claude, sessionID: "outer", process: outer)
+        try box.post("inner's", vendor: .claude, sessionID: "inner", process: leftIn)
+        let chain = [
+            NoticeReader.Step(process: shell, invocation: "/bin/zsh", first: "-c"),
+            NoticeReader.Step(process: leftIn, invocation: "claude", first: nil),
+            NoticeReader.Step(process: ProcessIdentity(pid: 32, startTime: 5, uid: 501), invocation: "zsh", first: nil),
+            NoticeReader.Step(process: outer, invocation: "/Users/a/.local/bin/claude", first: nil),
+        ]
+        let reader = NoticeReader.reading(chain, vendor: .claude) { _ in true }
+
+        XCTAssertEqual(reader.ancestors, [leftIn])
+        XCTAssertEqual(box.take(vendor: .claude, sessionID: "inner", reader: reader), "inner's")
+        XCTAssertEqual(box.take(vendor: .claude, sessionID: "outer"), "outer's")
+    }
+
+    /// A thread of Codex's shared server: its bridge runs under the server,
+    /// not under the window that shows it, and a notice under the thread's
+    /// id is its own whatever process it names (task 179).
+    func testAThreadOfTheSharedServerTakesItsNoticesByItsId() throws {
+        try box.post("yours", vendor: .codex, sessionID: "019a-thread", process: leftIn)
+        let chain = [
+            NoticeReader.Step(process: shell, invocation: "/bin/zsh", first: "-c"),
+            NoticeReader.Step(process: outer, invocation: "codex", first: "app-server"),
+        ]
+        let reader = NoticeReader.reading(chain, vendor: .codex) { _ in true }
+
+        XCTAssertTrue(reader.anyProcess)
+        XCTAssertEqual(box.take(vendor: .codex, sessionID: "019a-thread", reader: reader), "yours")
+    }
+
+    /// A bridge with no agent above it — a session started some other way —
+    /// reads as before: every process above is its own.
+    func testABridgeWithNoAgentAboveKeepsItsWholeChain() {
+        let chain = [
+            NoticeReader.Step(process: shell, invocation: "/bin/zsh", first: "-c"),
+            NoticeReader.Step(process: outer, invocation: "node", first: "cli.js"),
+        ]
+        XCTAssertEqual(NoticeReader.reading(chain, vendor: .claude) { _ in true }.ancestors, [shell, outer])
+    }
+
+    /// The process's `/clear` hands on every notice for it, one told under
+    /// an id it left before as well (task 179, the fourth review).
+    func testAHandOnTakesTheProcesssNoticesUnderAnyId() throws {
+        try box.post("late", vendor: .claude, sessionID: "a0", process: leftIn)
+        try box.post("now", vendor: .claude, sessionID: "a1", process: leftIn)
+        try box.post("theirs", vendor: .claude, sessionID: "a0", process: resumedIn)
+
+        box.handOn(vendor: .claude, from: "a1", to: "a2", process: leftIn, running: { _ in true })
+
+        XCTAssertEqual(box.take(vendor: .claude, sessionID: "a2"), "late\n\nnow")
+        XCTAssertEqual(box.take(vendor: .claude, sessionID: "a0"), "theirs")
+    }
+
+    /// Another running process carries the old id: a notice of no process
+    /// stays under it, for nothing says whose it is (task 179).
+    func testAHandOnLeavesABareNoticeWhenAnotherProcessCarriesTheId() throws {
+        try box.post("anyone's", vendor: .claude, sessionID: "a1")
+        try box.post("ours", vendor: .claude, sessionID: "a1", process: leftIn)
+
+        box.handOn(vendor: .claude, from: "a1", to: "a2", process: leftIn, running: { _ in true }, bare: false)
+
+        XCTAssertEqual(box.take(vendor: .claude, sessionID: "a2"), "ours")
+        XCTAssertEqual(box.take(vendor: .claude, sessionID: "a1"), "anyone's")
+    }
+
+    /// A bridge before task 179 looks for `.notice-` after the session's
+    /// file name: a notice for a process is named otherwise, and it passes
+    /// it by instead of taking another process's (task 179).
+    func testABridgeOfTheOldRuleDoesNotSeeANoticeForAProcess() throws {
+        try box.post("for a process", vendor: .claude, sessionID: "a1", process: leftIn)
+        try box.post("for anyone", vendor: .claude, sessionID: "a1")
+        let own = box.file(vendor: .claude, sessionID: "a1").lastPathComponent
+        let names = try FileManager.default.contentsOfDirectory(atPath: box.directory.path)
+
+        let old = names.filter { $0.hasPrefix(own + ".notice-") }
+
+        XCTAssertEqual(old.count, 1)
+        XCTAssertNil(LeaseNoticeBox.process(ofNotice: old[0]))
+    }
+
+    /// The owner's «Забрать» takes the note of the process it was told,
+    /// not the same words told another process under the same id.
+    func testAWithdrawOfAProcessLeavesAnotherProcesssNote() throws {
+        try box.post("granted", vendor: .claude, sessionID: "alice", process: leftIn)
+        try box.post("granted", vendor: .claude, sessionID: "alice", process: resumedIn)
+
+        XCTAssertTrue(box.withdraw("granted", vendor: .claude, sessionID: "alice", process: resumedIn))
+        XCTAssertFalse(box.withdraw("granted", vendor: .claude, sessionID: "alice", process: resumedIn))
+
+        let rest = try FileManager.default.contentsOfDirectory(atPath: box.directory.path)
+            .compactMap(LeaseNoticeBox.process(ofNotice:))
+        XCTAssertEqual(rest, [leftIn])
     }
 
     /// The one file a session's word or an older helper's notices are kept

@@ -53,6 +53,19 @@ struct TrackerArchiveRow: Equatable, Sendable {
     /// from before the key. `/clear` hands it on as it does a live holder
     /// (`rekeyHolder`).
     var heldBy: String? = nil
+    /// The sessions that held the item before and let go of it, as its
+    /// header's `held_before` named them at the close (task 182): their
+    /// Conversations read a file named alone in its snapshot too, and the
+    /// item opened again remembers them as the row has them. `/clear`
+    /// hands them on as it does [heldBy]. Empty for none, and for a row
+    /// from before the key, whose snapshot keeps its own (the first review
+    /// of task 182, finding 2).
+    var heldBefore: [String] = []
+    /// The place of its close among the closes of the tracker held by a
+    /// session (`TrackerDocument.closeOrder`): of two closed in one second
+    /// the later has the greater. Nil with [heldBy] nil, and for a row from
+    /// before the key (the first review of task 182, finding 6).
+    var closeOrder: Int? = nil
 }
 
 /// The archive index: rows by number, read and written as JSON lines with
@@ -148,6 +161,10 @@ struct TrackerArchive: Equatable, Sendable {
         // Task 182's key: one of another shape reads as none, the row as it
         // was before the key.
         if let held = object["held_by"] as? String, !held.isEmpty { row.heldBy = held }
+        if let before = object["held_before"].flatMap(strings) {
+            row.heldBefore = before.filter { !$0.isEmpty }
+        }
+        if let order = integer(object["close_order"]), order > 0 { row.closeOrder = order }
         return row
     }
 
@@ -253,6 +270,8 @@ struct TrackerArchive: Equatable, Sendable {
             if !row.entered.isEmpty { text += ",\"entered\":\(Self.list(row.entered))" }
             if !row.skipped.isEmpty { text += ",\"skipped\":\(Self.list(row.skipped))" }
             if let held = row.heldBy { text += ",\"held_by\":\(Self.quoted(held))" }
+            if !row.heldBefore.isEmpty { text += ",\"held_before\":\(Self.list(row.heldBefore))" }
+            if let order = row.closeOrder { text += ",\"close_order\":\(order)" }
             text += "}\n"
         }
         return Data(text.utf8)
@@ -295,16 +314,25 @@ struct TrackerArchive: Equatable, Sendable {
             })
     }
 
-    /// The rows held by [from] when they closed held by [to] instead, as
-    /// `/clear` hands a holder on (`TrackerDesk.rekeyHolder`, task 182); nil
-    /// when none was.
-    func handingHolder(from: String, to: String) -> TrackerArchive? {
-        guard rows.contains(where: { $0.heldBy == from }) else { return nil }
+    /// The rows that name a key of [renamed], held by it when they closed or
+    /// let go of by it before, naming its value instead, all at once, as
+    /// `/clear` hands holders on (`TrackerDesk.rekeyHolders`, tasks 182 and
+    /// 179); each session once in `held_before`. Nil when none named one.
+    func handingHolders(_ renamed: [String: String]) -> TrackerArchive? {
+        func names(_ row: TrackerArchiveRow) -> Bool {
+            row.heldBy.map { renamed[$0] != nil } == true || row.heldBefore.contains { renamed[$0] != nil }
+        }
+        guard rows.contains(where: names) else { return nil }
         return TrackerArchive(
             rows: rows.map { row in
-                guard row.heldBy == from else { return row }
+                guard names(row) else { return row }
                 var changed = row
-                changed.heldBy = to
+                if let held = row.heldBy, let to = renamed[held] { changed.heldBy = to }
+                var before: [String] = []
+                for held in row.heldBefore.map({ renamed[$0] ?? $0 }) where !before.contains(held) {
+                    before.append(held)
+                }
+                changed.heldBefore = before
                 return changed
             })
     }

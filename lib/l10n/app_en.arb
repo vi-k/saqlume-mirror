@@ -1699,7 +1699,7 @@
   "settingsHookReasonGuardMissing": "the phone guard is missing",
   "settingsHookReasonHooksDisabledInConfig": "hooks are switched off in config.toml",
   "settingsHookReasonStopGuardMissing": "the summary check at the end of a turn is missing",
-  "settingsHookReasonPickerGuardMissing": "the picker is not shown in the conversation",
+  "settingsHookReasonQuestionGuardMissing": "questions are not answered in the conversation",
   "settingsHookReasonStatusLineMissing": "limits are not read from the status line",
   "settingsHookReasonHooksNotTrusted": "Codex has not been shown it — open /hooks there and trust it",
   "panelHookAwaitsTrust": "{vendor} hook awaits /hooks",
@@ -7613,6 +7613,62 @@
   "@conversationFailureAgain": {
     "description": "The second way to go on the window offers under an error that ended a session's turn (see conversationFailureGoOn): sent to the session as the owner's prompt, asking the agent to do again what failed. Lower case, as a prompt typed."
   },
+  "conversationPermissionAsked": "Waiting for permission: {tool}",
+  "@conversationPermissionAsked": {
+    "description": "The line of the entry at the end of a session's Conversation while the session waits on a question of permission in its console: {tool} is the tool's name as the agent spells it (Bash, Edit, mcp__server__tool), drawn bold; under the line, what the tool is about to do. A press on the entry shows the console, where the owner answers.",
+    "placeholders": {
+      "tool": {
+        "type": "String"
+      }
+    }
+  },
+  "conversationPermissionAllow": "Yes",
+  "@conversationPermissionAllow": {
+    "description": "The first answer under a question of permission at the end of a session's Conversation, as Claude Code's own «Yes»: a press allows the tool this once. The answers stand as a numbered list, «1. Yes»."
+  },
+  "conversationPermissionRule": "Yes, and don't ask again: {rule}",
+  "@conversationPermissionRule": {
+    "description": "An answer under a question of permission in a session's Conversation, as Claude Code's own: a press allows the tool and keeps Claude Code's rule {rule} (such as «rtk git *») so it no longer asks of such commands.",
+    "placeholders": {
+      "rule": {
+        "type": "String"
+      }
+    }
+  },
+  "conversationPermissionDirectory": "Yes, and allow access to: {directory}",
+  "@conversationPermissionDirectory": {
+    "description": "An answer under a question of permission in a session's Conversation: a press allows the tool and lets the agent work in the folder {directory} from now on, as Claude Code's «always allow access to» does.",
+    "placeholders": {
+      "directory": {
+        "type": "String"
+      }
+    }
+  },
+  "conversationPermissionAcceptEdits": "Yes, and accept edits for the rest of the session",
+  "@conversationPermissionAcceptEdits": {
+    "description": "An answer under a question of permission to edit a file in a session's Conversation: a press allows the edit and lets the agent make its edits without asking until the session ends, as Claude Code's own."
+  },
+  "conversationPermissionRead": "Yes, and allow reading for the session: {path}",
+  "@conversationPermissionRead": {
+    "description": "An answer under a question of permission to read a file in a session's Conversation: a press allows it and lets the agent read under {path} without asking until the session ends.",
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "conversationPermissionDeny": "No",
+  "@conversationPermissionDeny": {
+    "description": "The last answer under a question of permission in a session's Conversation, as Claude Code's own «No»: a press refuses the tool and stops the agent's turn."
+  },
+  "conversationPermissionLate": "The question is gone — answered in the terminal",
+  "@conversationPermissionLate": {
+    "description": "Under the answers to a question of permission in a session's Conversation once one was pressed too late: the question had been answered in the session's console already."
+  },
+  "conversationPermissionNotSent": "Not sent — press again or answer in the terminal",
+  "@conversationPermissionNotSent": {
+    "description": "Under the answers to a question of permission in a session's Conversation once the one pressed did not reach the helper: the answers can be pressed again."
+  },
   "historyFilterAll": "All",
   "@historyFilterAll": {
     "description": "The History drawer's filter that shows the whole conversation: a tab beside its handle and an item of its menu."
@@ -8109,7 +8165,7 @@
   },
   "trackerStageAcceptByWord": "or write “accept”",
   "@trackerStageAcceptByWord": {
-    "description": "A quiet line under «Accept stage» of a tracker task waiting at a gate: the owner's words accept the stage too when a line of them ends with this word (task 170). The word in the quotes is the one the helper reads for this language (TrackerAcceptance in the helper); a test holds the two the same."
+    "description": "A quiet line under «Accept stage» of a tracker task or epic waiting at a gate before its last stage: the owner's words accept the stage too when a line of them ends with this word (tasks 170 and 213). The word in the quotes is the one the helper reads for this language (TrackerAcceptance in the helper); a test holds the two the same."
   },
   "trackerLimitContinueByWord": "or write “continue”",
   "@trackerLimitContinueByWord": {
@@ -8338,6 +8394,19 @@
     "description": "A button under an open offer of a tracker task: the owner drops the offer, nothing is made of it.",
     "context": "tracker"
   },
+  "trackerOfferRecommendedTip": "The session recommends: {reason}",
+  "@trackerOfferRecommendedTip": {
+    "description": "The tooltip of the button under an open offer of a tracker task that the session who made the offer recommends, marked with a star; {reason} is the session's one line of why.",
+    "context": "tracker",
+    "placeholders": {
+      "reason": {"type": "String"}
+    }
+  },
+  "trackerOfferRecommendedTipBare": "The session recommends this one",
+  "@trackerOfferRecommendedTipBare": {
+    "description": "The tooltip of the button under an open offer of a tracker task that the session who made the offer recommends, marked with a star, when the session gave no reason.",
+    "context": "tracker"
+  },
   "trackerOfferDecidedTask": "Decided: task {task}",
   "@trackerOfferDecidedTask": {
     "description": "The last line of a decided offer's card in a tracker task's feed: the owner made a task of it; {task} is its number as #12, a link to its tab.",
@@ -8481,7 +8550,7 @@
   },
   "trackerNoteStageAcceptedQuoting": "session {name} accepted stage “{stage}” on the owner's words: “{quote}”",
   "@trackerNoteStageAcceptedQuoting": {
-    "description": "A service entry of a tracker task's feed (note stage <key> accepted by … on the owner's word: in the file): the session named {name} let the task go on past the gate {stage}, reading the owner's words {quote}, which it quoted, as their acceptance of the stage. The owner sees what the session took for acceptance.",
+    "description": "A service entry of a tracker task's or epic's feed (note stage <key> accepted by … on the owner's word: in the file): the session named {name} let the task or the epic go on past the gate {stage}, reading the owner's words {quote}, which it quoted, as their acceptance of the stage. The owner sees what the session took for acceptance.",
     "placeholders": {
       "name": {"type": "String"},
       "stage": {"type": "String"},

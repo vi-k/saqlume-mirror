@@ -2,15 +2,18 @@ import 'dart:async';
 
 import '../core/model/agent_session.dart';
 import '../core/model/device_lease.dart';
+import '../tracker/tracker_model.dart';
 import '../tracker/tracker_sessions.dart';
 
-/// Asks the helper for its note to the session [sessionId] of [vendor]
-/// about the phone [device], taking it out of the session's box; with
-/// [back], puts that note back. See `AppController.takeLeaseNotice`.
+/// Asks the helper for its note to the session [sessionId] of [vendor],
+/// running in [process] when known, about the phone [device], taking it
+/// out of the session's box; with [back], puts that note back. See
+/// `AppController.takeLeaseNotice`.
 typedef LeaseNoticeTaker = Future<String?> Function(
   String device, {
   required String vendor,
   required String sessionId,
+  TrackerProcess? process,
   String? back,
 });
 
@@ -53,35 +56,56 @@ final class LeaseGrantTeller {
       for (final lease in grantsFromTheLine(before, leases))
         if (lease.holder case SessionHolder(:final rowId?))
           if (holderOfRow(rowId, rows) case final holder?)
-            _tell(lease.device, holder),
+            _tell(lease.device, holder, _processOfRow(rowId, rows)),
     ]);
   }
 
-  /// Types the note of [device] into [holder]'s console, if it is at rest
-  /// before the note is taken and still after.
-  Future<void> _tell(String device, String holder) async {
+  /// The process of the row [rowId] among [rows], when it says it.
+  static TrackerProcess? _processOfRow(String rowId, List<AgentSession> rows) {
+    for (final row in rows) {
+      if (row.id == rowId) return TrackerProcess.ofRow(row.pid, row.startedAt);
+    }
+    return null;
+  }
+
+  /// Types the note of [device] into [holder]'s console of [process], the
+  /// row's the lease names, if it is at rest before the note is taken and
+  /// still after: another row of the same conversation is another process,
+  /// with notes of its own (task 179).
+  Future<void> _tell(
+    String device,
+    String holder,
+    TrackerProcess? process,
+  ) async {
     final named = trackerHolderOf(holder);
-    if (named == null || _atRest(holder) == null) return;
-    Future<String?> back(String notice) =>
-        take(device, vendor: named.vendor, sessionId: named.id, back: notice);
+    if (named == null || _atRest(holder, process) == null) return;
+    Future<String?> back(String notice) => take(
+      device,
+      vendor: named.vendor,
+      sessionId: named.id,
+      process: process,
+      back: notice,
+    );
     final notice = await take(
       device,
       vendor: named.vendor,
       sessionId: named.id,
+      process: process,
     );
     if (notice == null) return;
     // The answer took a while: the session may have started a turn, or
     // asked the owner, meanwhile.
-    final input = _atRest(holder);
+    final input = _atRest(holder, process);
     if (input == null ||
         !input.send(notice, onDropped: () => unawaited(back(notice)))) {
       await back(notice);
     }
   }
 
-  /// [holder]'s console when it takes words and its session is at rest.
-  TrackerSessionInput? _atRest(String holder) {
-    final input = sessions()?.console(holder);
+  /// [holder]'s console of [process] when it takes words and its session
+  /// is at rest.
+  TrackerSessionInput? _atRest(String holder, TrackerProcess? process) {
+    final input = sessions()?.consoleOf(holder, process);
     if (input == null || !input.ready || input.askingOwner || input.atWork) {
       return null;
     }

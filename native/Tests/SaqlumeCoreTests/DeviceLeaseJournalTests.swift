@@ -42,7 +42,7 @@ final class DeviceLeaseJournalTests: XCTestCase {
         let leases = try await connection.textColumn(
             "SELECT name FROM pragma_table_info('device_leases') ORDER BY cid"
         )
-        XCTAssertEqual(leases.count, 9)
+        XCTAssertEqual(leases.count, 10)
         let version = try await connection.intScalar("PRAGMA user_version")
         XCTAssertEqual(version, SchemaMigrator.latestVersion)
         await connection.close()

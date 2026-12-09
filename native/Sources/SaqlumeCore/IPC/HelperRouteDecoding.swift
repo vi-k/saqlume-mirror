@@ -55,7 +55,7 @@ extension HelperRouteKind {
              // A question the owner answers for a session, and his answer
              // that the session goes on with: a field this build cannot name
              // is a question or an answer misread.
-             .askPicker, .answerPicker,
+             .askPicker, .answerPicker, .askPermission, .answerPermission,
              // A question with one field the window always sends.
              .describeConversation,
              // Paths, and writes into the owner's project: a field this build
@@ -153,7 +153,7 @@ extension HelperRouteRequest {
                 payload,
                 kind: kind,
                 required: ["vendor", "session_id", "timestamp"],
-                optional: ["five_hour", "seven_day", "context"]
+                optional: ["five_hour", "seven_day", "context", "login"]
             )
             guard try string(payload["vendor"], maximum: 16) == "claude" else {
                 throw HelperRouteValidationError.invalidPayload
@@ -171,7 +171,8 @@ extension HelperRouteRequest {
                 windows: windows,
                 timestamp: try date(payload["timestamp"]),
                 context: cleared ? nil : try payload["context"].map(contextWindow),
-                contextCleared: cleared
+                contextCleared: cleared,
+                login: try payload["login"].map(claudeLogin)
             ))
         case .updateSettings:
             try requireKeys(payload, kind: kind, required: [
@@ -570,6 +571,49 @@ extension HelperRouteRequest {
                 id: try identifierValue(payload["id"]),
                 answers: try values.map(pickerAnswer)
             ))
+        case .askPermission:
+            try requireKeys(
+                payload, kind: kind,
+                required: ["vendor", "session_id", "pid", "tool", "options"], optional: ["what", "asked_at"]
+            )
+            guard case let .array(values)? = payload["options"],
+                  (2...PermissionGuard.mostOptions).contains(values.count) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            let pid = try integer(payload["pid"])
+            guard pid > 0, pid <= Int(Int32.max) else { throw HelperRouteValidationError.invalidPayload }
+            let tool = try string(payload["tool"], maximum: PermissionAsk.longestTool)
+            guard PermissionGuard.tools.contains(tool) else { throw HelperRouteValidationError.invalidPayload }
+            let what = try payload["what"].map { try string($0, maximum: PermissionAsk.longestWhat * 4) }
+            if let what, PermissionAsk.cut(what) != what { throw HelperRouteValidationError.invalidPayload }
+            let options = try values.map(permissionOption)
+            // Yes first, no last, and no in no other place: the window's
+            // number means what the guard offered.
+            guard options.first?.kind == .allow, options.last?.kind == .deny,
+                  options.dropLast().allSatisfy({ $0.kind != .deny }),
+                  options.dropFirst().allSatisfy({ $0.kind != .allow })
+            else { throw HelperRouteValidationError.invalidPayload }
+            return .askPermission(PermissionQuestionAsk(
+                vendor: try pickerVendor(payload["vendor"]),
+                sessionID: try identifierValue(payload["session_id"]),
+                pid: Int32(pid),
+                tool: tool,
+                what: what,
+                options: options,
+                since: try payload["asked_at"].map { try moment($0) }
+            ))
+        case .answerPermission:
+            try requireKeys(payload, kind: kind, required: ["vendor", "session_id", "id", "option"])
+            let option = try integer(payload["option"])
+            guard (0..<PermissionGuard.mostOptions).contains(option) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .answerPermission(PermissionAnswer(
+                vendor: try pickerVendor(payload["vendor"]),
+                sessionID: try identifierValue(payload["session_id"]),
+                id: try identifierValue(payload["id"]),
+                option: option
+            ))
         case .setDeviceLease:
             try requireKeys(payload, kind: kind, required: ["device"])
             return .setDeviceLease(device: try phoneName(payload["device"]))
@@ -586,17 +630,19 @@ extension HelperRouteRequest {
             }
             return .handOverDeviceLease(device: try phoneName(payload["device"]), to: target)
         case .takeLeaseNotice:
-            try requireKeys(payload, kind: kind, required: ["device", "vendor", "session_id"], optional: ["back"])
+            try requireKeys(
+                payload, kind: kind, required: ["device", "vendor", "session_id"], optional: ["back", "process"])
             guard let vendor = AgentVendor(rawValue: try string(payload["vendor"], maximum: 16)) else {
                 throw HelperRouteValidationError.invalidPayload
             }
             return .takeLeaseNotice(
                 device: try phoneName(payload["device"]),
                 holder: .session(vendor: vendor, sessionID: try identifierValue(payload["session_id"])),
+                process: try trackerProcess(payload["process"]),
                 back: try payload["back"].map { try string($0, maximum: LeaseNoticeBox.maximumBytes) }
             )
         case .checkDeviceCommand:
-            try requireKeys(payload, kind: kind, required: ["vendor", "session_id", "touches"])
+            try requireKeys(payload, kind: kind, required: ["vendor", "session_id", "touches"], optional: ["process"])
             guard let vendor = AgentVendor(rawValue: try string(payload["vendor"], maximum: 16)),
                   case let .array(values)? = payload["touches"],
                   (1...DeviceCommandCheck.maxTouches).contains(values.count) else {
@@ -605,6 +651,7 @@ extension HelperRouteRequest {
             return .checkDeviceCommand(DeviceCommandCheck(
                 vendor: vendor,
                 sessionID: try identifierValue(payload["session_id"]),
+                process: try trackerProcess(payload["process"]),
                 touches: try values.map(deviceTouch)
             ))
         case .trackerList:
@@ -749,7 +796,9 @@ extension HelperRouteRequest {
         case .offerTask:
             // An offer says what it is, why not here and what it risks: a
             // title alone is no offer (task 167).
-            try requireKeys(payload, kind: kind, required: ["title", "text"], optional: ["task", "epic", "project"])
+            try requireKeys(
+                payload, kind: kind, required: ["title", "text"],
+                optional: ["task", "epic", "project", "recommend", "reason"])
             let target = try trackerTarget(payload)
             if case .release = target { throw HelperRouteValidationError.invalidPayload }
             let text = try trackerText(payload["text"])
@@ -758,7 +807,7 @@ extension HelperRouteRequest {
             }
             return .offerTask(
                 target, title: try trackerTitle(payload["title"]), text: text,
-                project: try nullable(payload["project"], anotherProject))
+                project: try nullable(payload["project"], anotherProject), advice: try offerAdvice(payload))
         case .setStage:
             // A session started before task 170 may still send quote: the
             // tracker reads the owner's words itself, and the key is left
@@ -804,7 +853,8 @@ extension HelperRouteRequest {
                 project: try nullable(payload["project"], anotherProject)
             )
         case .trackerChange:
-            try requireKeys(payload, kind: kind, required: ["project", "change"], optional: ["typing"])
+            try requireKeys(
+                payload, kind: kind, required: ["project", "change"], optional: ["typing", "typing_process"])
             guard case let .object(change)? = payload["change"] else {
                 throw HelperRouteValidationError.invalidPayload
             }
@@ -817,9 +867,12 @@ extension HelperRouteRequest {
                 }
                 return holder
             }
+            // The console's process, with the console alone.
+            let typingProcess = try trackerProcess(payload["typing_process"])
+            if typingProcess != nil, typing == nil { throw HelperRouteValidationError.invalidPayload }
             return .trackerChange(
                 project: try projectPath(payload["project"]), change: try trackerChange(change),
-                delivered: delivered, typing: typing
+                delivered: delivered, typing: typing, typingProcess: typingProcess
             )
         }
     }
@@ -1057,10 +1110,16 @@ extension HelperRouteRequest {
     /// `longestRequestReason` characters, its line breaks and tabs made
     /// spaces, as the note of the edit says it.
     private static func requestReason(_ value: JSONValue?) throws -> String {
+        try oneLineReason(value, longest: longestRequestReason)
+    }
+
+    /// Something of at most [longest] characters on one line: line breaks
+    /// and tabs made spaces, the ends trimmed.
+    private static func oneLineReason(_ value: JSONValue?, longest: Int) throws -> String {
         let given = try string(value, maximum: 8 * 1_024)
         let reason = given.unicodeScalars.map { CharacterSet.whitespacesAndNewlines.contains($0) ? " " : String($0) }
             .joined().trimmingCharacters(in: .whitespaces)
-        guard (1...longestRequestReason).contains(reason.count), !reason.contains("\u{0}") else {
+        guard (1...longest).contains(reason.count), !reason.contains("\u{0}") else {
             throw HelperRouteValidationError.invalidPayload
         }
         return reason
@@ -1068,6 +1127,30 @@ extension HelperRouteRequest {
 
     /// The longest reason of `set_request`, in characters.
     static let longestRequestReason = 500
+
+    /// The recommendation of `offer_task` (task 185): `recommend`, one of
+    /// the owner's three decisions, and `reason`, one line of at most
+    /// `longestOfferReason` characters, its line breaks and tabs made
+    /// spaces. A reason with no decision is none: nil only when neither is
+    /// given.
+    private static func offerAdvice(_ payload: [String: JSONValue]) throws -> TrackerOfferAdvice? {
+        let reason = try nullable(payload["reason"], offerReason)
+        guard let recommend = try nullable(payload["recommend"], { try string($0, maximum: 16) }) else {
+            if reason != nil { throw HelperRouteValidationError.invalidPayload }
+            return nil
+        }
+        guard let decision = TrackerOfferState(rawValue: recommend), decision != .open else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return TrackerOfferAdvice(decision: decision, reason: reason)
+    }
+
+    private static func offerReason(_ value: JSONValue?) throws -> String {
+        try oneLineReason(value, longest: longestOfferReason)
+    }
+
+    /// The longest reason of an offer's recommendation, in characters.
+    static let longestOfferReason = 300
 
     /// Tags as the owner typed them between commas: the helper cuts each to
     /// a tag (`TrackerFormat.tags`), so a tag of `tagLength` characters, each
@@ -1168,6 +1251,18 @@ extension HelperRouteRequest {
               isPrintable(holder)
         else { throw HelperRouteValidationError.invalidPayload }
         return holder
+    }
+
+    /// The process of a row as the window has it from the helper's events
+    /// (`LiveHelperDaemon.processObject`): its pid and start time, of the
+    /// helper's own user. Absent or null, none (task 179).
+    private static func trackerProcess(_ value: JSONValue?) throws -> ProcessIdentity? {
+        guard let value, value != .null else { return nil }
+        guard case let .object(object) = value, Set(object.keys) == ["pid", "start_time"],
+              let pid = Int32(exactly: try integer(object["pid"])), pid > 0,
+              let start = UInt64(exactly: try integer(object["start_time"]))
+        else { throw HelperRouteValidationError.invalidPayload }
+        return ProcessIdentity(pid: pid, startTime: start, uid: getuid())
     }
 
     /// A request or a comment, lines and all. Bounded under the socket's line,
@@ -1287,8 +1382,9 @@ extension HelperRouteRequest {
             try requireKeys(change, kind: kind, required: ["kind", "epic"], optional: ["delivered"])
             return .letGo(epic: try itemNumber(change["epic"]))
         case "release_holder":
-            try requireKeys(change, kind: kind, required: ["kind", "holder"])
-            return .releaseHolder(holder: try trackerHolder(change["holder"]))
+            try requireKeys(change, kind: kind, required: ["kind", "holder"], optional: ["process"])
+            return .releaseHolder(
+                holder: try trackerHolder(change["holder"]), process: try trackerProcess(change["process"]))
         case "new_release":
             try requireKeys(change, kind: kind, required: ["kind", "title"])
             return .newRelease(title: try trackerTitle(change["title"]))
@@ -1928,6 +2024,25 @@ extension HelperRouteRequest {
         )
     }
 
+    /// An answer the guard offers to a question of permission: a kind it
+    /// knows, and what it allows on one line, shown whole, where the kind
+    /// says what (`PermissionOption.needsText`).
+    private static func permissionOption(_ value: JSONValue) throws -> PermissionOption {
+        guard case let .object(object) = value else { throw HelperRouteValidationError.invalidPayload }
+        try requireKeys(object, kind: .askPermission, required: ["kind"], optional: ["text"])
+        guard let kind = PermissionOption.Kind(rawValue: try string(object["kind"], maximum: 32)) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        let option = PermissionOption(
+            kind: kind,
+            text: try object["text"].map { try string($0, maximum: PermissionAsk.longestWhat * 4) }
+        )
+        guard (option.text != nil) == option.needsText,
+              option.text.map({ PermissionGuard.isShownWhole($0) }) ?? true
+        else { throw HelperRouteValidationError.invalidPayload }
+        return option
+    }
+
     /// Words of a picker kept whole, its lines as broken: what
     /// `SessionSummary.answerText` keeps, no longer than [longest].
     private static func pickerText(_ value: JSONValue?, longest: Int) throws -> String {
@@ -2009,6 +2124,24 @@ extension HelperRouteRequest {
     /// A session's context: its percentage, which may be fractional, and two
     /// whole numbers of tokens, the window not empty. The bridge clamps and
     /// checks them all; one outside here is a bridge built apart.
+    /// The login a status line names, as the bridge writes it: an object of
+    /// the two folders that pick the store, each there only when its
+    /// variable is set, and a folder the bridge would send
+    /// (`ClaudeLogin.isSendable`).
+    private static func claudeLogin(_ value: JSONValue) throws -> ClaudeLogin {
+        guard case let .object(fields) = value,
+              Set(fields.keys).isSubset(of: ["storage", "config_directory"]) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        func folder(_ key: String) throws -> String? {
+            guard let value = fields[key] else { return nil }
+            let folder = try string(value, maximum: ClaudeLogin.maximumFolderByteCount)
+            guard ClaudeLogin.isSendable(folder) else { throw HelperRouteValidationError.invalidPayload }
+            return folder
+        }
+        return ClaudeLogin(storage: try folder("storage"), configDirectory: try folder("config_directory"))
+    }
+
     private static func contextWindow(_ value: JSONValue) throws -> ContextWindow {
         guard case let .object(fields) = value,
               Set(fields.keys) == ["used_percentage", "total_input_tokens", "context_window_size"],
@@ -2086,6 +2219,16 @@ extension HelperRouteRequest {
             guard event.event == "StopFailure", event.vendor == .claude,
                   SessionSummary.answerText(failureText) == failureText,
                   failureText.count <= SessionSummary.longestAnswer else { return false }
+        }
+        // As the bridge takes them: from a question of permission alone, the
+        // tool's name in its letters, not the picker's, and the line as the
+        // bridge cuts it (the owner's task 195).
+        if event.askedTool != nil || event.askedWhat != nil {
+            guard event.event == "PermissionRequest", event.vendor != .agy,
+                  let tool = event.askedTool, tool != PermissionAsk.pickerTool,
+                  HookSanitizer.isSafeToken(tool, maximumByteCount: PermissionAsk.longestTool)
+            else { return false }
+            if let what = event.askedWhat, PermissionAsk.cut(what) != what { return false }
         }
         if let answer = event.answer {
             guard event.event == "Stop",

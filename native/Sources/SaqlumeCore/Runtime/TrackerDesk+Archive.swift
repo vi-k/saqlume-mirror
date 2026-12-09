@@ -93,7 +93,7 @@ extension TrackerDesk {
         // A file that could not go back before tries again, and is read.
         if retryLeftAside() { current = scanned() }
         let ready = prepared && current.lastNumber != nil && exists(absolute(".git")) && archiveIsAsSeen()
-        if ready, unsaved == nil, pendingSets().isEmpty, !hasTwins() { return }
+        if ready, unsaved == nil, pendingSets().isEmpty, !hasTwins(), owedHandOvers.isEmpty { return }
         let first = !prepared
         // The number `HEAD` keeps, read before anything here commits: the
         // index's first commit takes a `.last-number` gone from the disk
@@ -134,6 +134,9 @@ extension TrackerDesk {
         finishArchiving()
         try wakeOwedWaiters()
         commitUnsaved()
+        // A `/clear` made while the project was not there, before anything
+        // reads or changes the tracker back (`owe(handOvers:)`).
+        try settleOwedHandOvers()
     }
 
     /// The commit of what a helper finds uncommitted when it begins.
@@ -1534,6 +1537,8 @@ extension TrackerDesk {
         row.entered = item.entered
         row.skipped = item.skipped
         row.heldBy = item.heldBy
+        row.heldBefore = item.heldBefore
+        row.closeOrder = item.closeOrder
         return row
     }
 
@@ -1769,10 +1774,17 @@ extension TrackerDesk {
         // nor the counts of the stages' limits (task 72): going on with a
         // closed task is the owner's decision, as their Return is. Who held
         // it at the close is one who held it before now, as the row names
-        // them: `/clear` hands the row on, not the snapshot (task 182).
+        // them: `/clear` hands the row on, not the snapshot (task 182). So
+        // are those who let go of it before, the row's when it names any;
+        // a row from before its key leaves the snapshot's (the first review
+        // of task 182, finding 2).
+        if !row.heldBefore.isEmpty { doc.setKeys("held_before", row.heldBefore) }
         doc.reopenHold(heldBy: row.heldBy)
         doc.header.removeAll {
-            ["closed", "session", "accepted", "heard", "at_gate", "rounds", "worked", "extra", "over"]
+            [
+                "closed", "session", "session_process", "accepted", "heard", "heard_process", "at_gate",
+                "rounds", "worked", "extra", "over",
+            ]
                 .contains($0.key)
         }
         var left: Int?

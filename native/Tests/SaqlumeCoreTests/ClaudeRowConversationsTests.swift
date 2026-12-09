@@ -41,10 +41,21 @@ final class ClaudeRowConversationsTests: XCTestCase {
         XCTAssertEqual(memory.moves(of: [row("r1", "c"), row("r2", "x")], now: at(1002)), [])
     }
 
-    func testAConversationAnotherRowStillCarriesDoesNotMove() {
+    /// A conversation two rows carried moves with the row that left it, and
+    /// names its process: what the other row's process holds stays (task
+    /// 179).
+    func testAConversationAnotherRowStillCarriesMovesWithItsProcess() {
+        let left = ProcessIdentity(pid: 10, startTime: 1, uid: 501)
+        let stays = ProcessIdentity(pid: 20, startTime: 2, uid: 501)
         var memory = ClaudeRowConversations()
-        _ = memory.moves(of: [row("r1", "a"), row("r2", "a")], now: at(0))
-        XCTAssertEqual(memory.moves(of: [row("r1", "b"), row("r2", "a")], now: at(2)), [])
+        let both = { (first: String) in
+            [ClaudeRowConversations.Row(id: "r1", vendor: .claude, conversation: first, process: left),
+             ClaudeRowConversations.Row(id: "r2", vendor: .claude, conversation: "a", process: stays)]
+        }
+        _ = memory.moves(of: both("a"), now: at(0))
+        XCTAssertEqual(
+            memory.moves(of: both("b"), now: at(2)),
+            [ClaudeRowConversations.Move(from: "a", to: "b", process: left)])
     }
 
     func testOnlyClaudeRowsMove() {

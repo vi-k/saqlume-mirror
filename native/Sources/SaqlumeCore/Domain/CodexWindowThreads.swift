@@ -94,7 +94,7 @@ struct CodexWindowThreads: Equatable, Sendable {
                restored.contains(window) || !rowThreads.contains(old),
                !shown.contains(where: { $0.key != window && $0.value.contains(old) }),
                !moves.contains(where: { $0.from == old }) {
-                moves.append(Move(from: old, to: thread))
+                moves.append(Move(from: old, to: thread, process: window))
             }
             next[window] = thread
         }

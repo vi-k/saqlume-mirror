@@ -11,6 +11,13 @@ import 'tracker_model.dart';
 /// (`claude <id>` | `codex <thread>`) when the window has one; else null.
 typedef TrackerConsole = TrackerSessionInput? Function(String holder);
 
+/// The console of the session [holder] names when it runs in [process]
+/// (`TrackerSessions.consoleOf`).
+typedef TrackerProcessConsole = TrackerSessionInput? Function(
+  String holder,
+  TrackerProcess process,
+);
+
 /// The way into a holder's session the window has: Claude Code's console on
 /// its job, or the terminal codex runs in.
 abstract interface class TrackerSessionInput {
@@ -100,11 +107,63 @@ final class TrackerSessions {
     required this.missed,
     this.rowId = _noRow,
     this.open = _noOpen,
+    this.processConsole,
+    this.processLive,
+    this.processRowId,
+    this.holderProcess,
     this.typingPatience = const Duration(seconds: 10),
     this.typingPause = const Duration(milliseconds: 250),
   });
 
   final TrackerConsole console;
+
+  /// The console of the row of a process, whatever conversation it shows
+  /// now: two rows of one conversation are two processes, and the holder is
+  /// the one the helper names (task 179). Without it, [console] by the
+  /// holder alone.
+  final TrackerProcessConsole? processConsole;
+
+  /// Whether the row of [process] is among the sessions the helper sees,
+  /// whatever conversation it shows now (task 179). Without it, [live] by
+  /// the holder alone.
+  final bool Function(String holder, TrackerProcess process)? processLive;
+
+  /// Whether [holder] running in [process] lives ([processLive]): another
+  /// row of the same conversation is another process, and does not make it
+  /// live. [live] by the holder when the process is not known.
+  bool liveOf(String holder, TrackerProcess? process) {
+    final byProcess = processLive;
+    if (process == null || byProcess == null) return live(holder);
+    return byProcess(holder, process);
+  }
+
+  /// The id of the panel's row of [process], whatever conversation it
+  /// shows now (task 179). Without it, [rowId] by the holder alone.
+  final String? Function(String holder, TrackerProcess process)? processRowId;
+
+  /// The process of the panel's row of [holder], to the millisecond the
+  /// row keeps (`TrackerProcess.ofRow`), or null (task 179).
+  final TrackerProcess? Function(String holder)? holderProcess;
+
+  /// [holderProcess] of [holder], or null without it.
+  TrackerProcess? processOf(String holder) => holderProcess?.call(holder);
+
+  /// The id of the panel's row of [holder] running in [process]
+  /// ([processRowId]), or of [holder] alone when the process is not known:
+  /// another row of the same conversation is another process.
+  String? rowIdOf(String holder, TrackerProcess? process) {
+    final byProcess = processRowId;
+    if (process == null || byProcess == null) return rowId(holder);
+    return byProcess(holder, process);
+  }
+
+  /// The console of [holder] running in [process] ([processConsole]), or of
+  /// [holder] alone when the process is not known.
+  TrackerSessionInput? consoleOf(String holder, TrackerProcess? process) {
+    final byProcess = processConsole;
+    if (process == null || byProcess == null) return console(holder);
+    return byProcess(holder, process);
+  }
 
   /// Says that words the helper was told were typed were not, as [line]
   /// names them: the window sounds the alert and writes [line] to its log.
@@ -154,12 +213,15 @@ final class TrackerSessions {
 
 /// Whether the session that heard the owner's acceptance of [item] lives,
 /// as [sessions] judge it: [TrackerItem.heard], else its holder, as a helper
-/// from before `heard` told it. None is none live. Taken as live while the
-/// window has no sessions to ask, as before it knew of them.
+/// from before `heard` told it, each by its process when known (task 179).
+/// None is none live. Taken as live while the window has no sessions to
+/// ask, as before it knew of them.
 bool trackerHeardLive(TrackerItem item, TrackerSessions? sessions) {
   if (sessions == null) return true;
-  final heard = item.heard ?? item.session;
-  return heard != null && sessions.live(heard);
+  final heard = item.heard;
+  if (heard != null) return sessions.liveOf(heard, item.heardProcess);
+  final holder = item.session;
+  return holder != null && sessions.liveOf(holder, item.sessionProcess);
 }
 
 /// Who is to hear of a change of item [number] of [list]: its holder when
@@ -181,6 +243,23 @@ String? trackerRecipient(
   final epic = item.epic;
   if (item.isEpic || epic == null) return null;
   return holderOf(_itemOf(list, epic));
+}
+
+/// The process [holder], the one [trackerRecipient] names for item
+/// [number] of [list], runs in, as the item or its epic says; null when
+/// the list does not know it.
+TrackerProcess? trackerRecipientProcess(
+  TrackerList list,
+  int number,
+  String holder,
+) {
+  final item = _itemOf(list, number);
+  if (item == null) return null;
+  if (item.session == holder) return item.sessionProcess;
+  final epic = item.epic;
+  if (epic == null) return null;
+  final lead = _itemOf(list, epic);
+  return lead?.session == holder ? lead?.sessionProcess : null;
 }
 
 TrackerItem? _itemOf(TrackerList list, int number) {

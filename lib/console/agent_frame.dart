@@ -10,6 +10,7 @@ import '../app/formatting.dart';
 import '../core/model/agent_session.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_glyphs.dart' show MdFrameInks;
+import '../panel/blocks/agents_block.dart' show callingWords;
 import '../panel/blocks/section_colours.dart' show SectionPaint;
 import '../panel/blocks/session_sections.dart' show SessionSectionsScope;
 import 'bottom_memory.dart';
@@ -145,6 +146,11 @@ final class _AgentFrameState extends State<AgentFrame> {
   /// The summary's field keeps its state where it moves: under History's
   /// page, or alone.
   final _field = GlobalKey(debugLabel: 'summary field');
+
+  /// The most of History's height its header, the summary, takes: higher,
+  /// it scrolls, and the page keeps the rest (the first review of task
+  /// 182, finding 5).
+  static const _headerShare = 0.5;
 
   final _bottomFocus = FocusNode(debugLabel: 'bottom terminal');
 
@@ -633,19 +639,26 @@ final class _AgentFrameState extends State<AgentFrame> {
       _ => null,
     };
     // Keyed alike in either place: the field keeps its state as History's
-    // tab comes and goes.
+    // tab comes and goes. Higher than the room it is given — the tasks a
+    // session closed wrap into many lines — it scrolls there, its lines
+    // wrapped as they are, and leaves the rest to what stands with it (the
+    // first review of task 182, finding 5: 122 closed tasks in a centre of
+    // 480 × 360 pushed the Conversation out).
     Widget field() => KeyedSubtree(
       key: _field,
-      child: SessionWordsField(
-        key: const ValueKey('session-words-field'),
-        session: session!,
-        links: widget.links,
-        selection: widget.words,
-        onShow: inHistory ? slot.show : null,
-        held: inHistory ? slot.held : null,
-        drawsRule: !inHistory,
-        blank: inHistory,
-        inks: _summaryInks(brightness),
+      child: SingleChildScrollView(
+        key: const ValueKey('session-words-scroll'),
+        child: SessionWordsField(
+          key: const ValueKey('session-words-field'),
+          session: session!,
+          links: widget.links,
+          selection: widget.words,
+          onShow: inHistory ? slot.show : null,
+          held: inHistory ? slot.held : null,
+          drawsRule: !inHistory,
+          blank: inHistory,
+          inks: _summaryInks(brightness),
+        ),
       ),
     );
     // In History, over its page, the line between them in the tasks'
@@ -657,15 +670,21 @@ final class _AgentFrameState extends State<AgentFrame> {
     // in a row of their own at the header's foot from «вкладки Фильтров
     // перенеси в шапку отдельной строкой» (task 74, 2026-12-04) till then,
     // on the terminal's strip under the page before.
-    Widget ruledField({required bool ruled}) {
-      if (!ruled) return field();
+    // At most a share of History's height ([_headerShare]): its page keeps
+    // the rest.
+    Widget ruledField({required bool ruled, required double most}) {
+      final capped = ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: most),
+        child: field(),
+      );
+      if (!ruled) return capped;
       final rule = slot?.rule;
-      if (rule == null) return field();
+      if (rule == null) return capped;
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          field(),
+          capped,
           SizedBox(
             key: const ValueKey('history-summary-rule'),
             height: DrawerLine.thickness,
@@ -698,10 +717,9 @@ final class _AgentFrameState extends State<AgentFrame> {
                   height - strip - terminalHeight,
                 ),
               ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [if (session != null && !inHistory) field()],
-              ),
+              child: session != null && !inHistory
+                  ? field()
+                  : const SizedBox.shrink(),
             ),
           ],
         ),
@@ -719,12 +737,18 @@ final class _AgentFrameState extends State<AgentFrame> {
           Positioned.fill(
             child: HistoryOver(
               ground: slot.ground,
-              child: Column(
-                children: [
-                  if (inHistory) ruledField(ruled: fullPage != null),
-                  Expanded(child: fullPage ?? const SizedBox.shrink()),
-                  ?slot.prompt,
-                ],
+              child: LayoutBuilder(
+                builder: (context, constraints) => Column(
+                  children: [
+                    if (inHistory)
+                      ruledField(
+                        ruled: fullPage != null,
+                        most: constraints.maxHeight * _headerShare,
+                      ),
+                    Expanded(child: fullPage ?? const SizedBox.shrink()),
+                    ?slot.prompt,
+                  ],
+                ),
               ),
             ),
           ),
@@ -1161,6 +1185,7 @@ final class _AgentFrameState extends State<AgentFrame> {
       step: historyStepWords(brightness, tasks.words),
       stepGround: historyStepGround(brightness, tasks.fill),
       question: drawerLineColours(brightness, questionPaint).line,
+      asking: callingWords(brightness),
     );
   }
 

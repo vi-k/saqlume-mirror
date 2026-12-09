@@ -67,6 +67,8 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case checkDeviceCommand = "check_device_command"
     case askPicker = "ask_picker"
     case answerPicker = "answer_picker"
+    case askPermission = "ask_permission"
+    case answerPermission = "answer_permission"
     case setSummary = "set_summary"
     case readyToEnd = "ready_to_end"
     case describeConversation = "describe_conversation"
@@ -131,6 +133,8 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              // The picker guard's question waits for the owner, for hours
              // if he is away (`PickerDesk`).
              .askPicker,
+             // So does the question of permission's (`PermissionDesk`).
+             .askPermission,
              // Reads the process table to find its caller, as the lease does.
              .setSummary, .readyToEnd,
              // Reads the process table to find its caller, and files.
@@ -254,7 +258,17 @@ struct DeviceCommandCheck: Equatable, Sendable {
 
     let vendor: AgentVendor
     let sessionID: String
+    /// The root of the calling session's process, as its bridge found it
+    /// above itself; nil when it found none (task 179).
+    var process: ProcessIdentity? = nil
     let touches: [DeviceCommandTouch]
+
+    init(vendor: AgentVendor, sessionID: String, process: ProcessIdentity? = nil, touches: [DeviceCommandTouch]) {
+        self.vendor = vendor
+        self.sessionID = sessionID
+        self.process = process
+        self.touches = touches
+    }
 }
 
 /// The picker guard asks the owner a session's picker (`PickerGuard`):
@@ -277,6 +291,32 @@ struct PickerAnswer: Equatable, Sendable {
     let sessionID: String
     let id: String
     let answers: [String]
+}
+
+/// The permission guard asks the owner a session's question of permission
+/// (`PermissionGuard`): the session is the hook's word, [pid] the bridge's
+/// own process, watched so that the question is let go when Claude Code
+/// takes the hook away; the tool, what it does shown whole, and the answers
+/// the window may give.
+struct PermissionQuestionAsk: Equatable, Sendable {
+    let vendor: AgentVendor
+    let sessionID: String
+    let pid: Int32
+    let tool: String
+    let what: String?
+    let options: [PermissionOption]
+
+    /// When the guard first asked, asking again over a helper's restart.
+    var since: Date?
+}
+
+/// The window answers the question of permission [id] a session waits on
+/// with the answer at [option] among its options.
+struct PermissionAnswer: Equatable, Sendable {
+    let vendor: AgentVendor
+    let sessionID: String
+    let id: String
+    let option: Int
 }
 
 /// A process as the window names it: the pid and the moment it started,
@@ -479,7 +519,7 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// box so that it does not come twice; `back` puts that note back, for
     /// words the console did not take after all. Tasks 45 and 48 of the
     /// tracker.
-    case takeLeaseNotice(device: String, holder: LeaseHolder, back: String?)
+    case takeLeaseNotice(device: String, holder: LeaseHolder, process: ProcessIdentity? = nil, back: String?)
     /// The hook bridge asks whether a command that touches phones may go.
     case checkDeviceCommand(DeviceCommandCheck)
     /// A session says what it works on, what it does now and what the owner
@@ -498,6 +538,12 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// The window answers a session's picker. Refused to any caller inside
     /// a session.
     case answerPicker(PickerAnswer)
+    /// The permission guard waits for the owner's answer to a session's
+    /// question of permission.
+    case askPermission(PermissionQuestionAsk)
+    /// The window answers a session's question of permission. Refused to any
+    /// caller inside a session.
+    case answerPermission(PermissionAnswer)
     /// The window reads a project's tracker. The first question about a
     /// project starts the helper watching its `.tracker/` folder. `project` is
     /// a whole path inside the project, a worktree's too: the route reads the
@@ -514,9 +560,12 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// live, as the window has its console. When the helper knows another
     /// session to hear them, the holder the window saw no row of, it leaves
     /// that one the note and names it in the answer (`recipient`), and the
-    /// window types nothing.
+    /// window types nothing. `typingProcess` is the process of that
+    /// console, when the window knows it: under the same id another process
+    /// may hold the item, a conversation `/resume`d there (task 179).
     case trackerChange(
-        project: String, change: TrackerChange, delivered: Bool = true, typing: LeaseHolder? = nil)
+        project: String, change: TrackerChange, delivered: Bool = true, typing: LeaseHolder? = nil,
+        typingProcess: ProcessIdentity? = nil)
     /// A page of the archive index: rows in `search` order from `cursor`,
     /// a position in it; `query` narrows them, and `number` asks for one row
     /// alone. A `version` the index no longer has is answered stale.
@@ -601,8 +650,10 @@ enum HelperRouteRequest: Equatable, Sendable {
     case setRequest(TrackerTarget, text: String, reason: String)
     /// A session offers the owner a task beyond task or epic `target` it
     /// holds or leads, titled `title`, doing `text`; `project` a path of
-    /// another project's folder for it (task 167).
-    case offerTask(TrackerTarget, title: String, text: String, project: String? = nil)
+    /// another project's folder for it (task 167); `advice` the decision
+    /// the session recommends, with its reason (task 185).
+    case offerTask(
+        TrackerTarget, title: String, text: String, project: String? = nil, advice: TrackerOfferAdvice? = nil)
 
     var kind: HelperRouteKind {
         switch self {
@@ -675,6 +726,8 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .readyToEnd: .readyToEnd
         case .askPicker: .askPicker
         case .answerPicker: .answerPicker
+        case .askPermission: .askPermission
+        case .answerPermission: .answerPermission
         case .trackerList: .trackerList
         case .trackerTask: .trackerTask
         case .trackerChange: .trackerChange

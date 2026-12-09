@@ -46,7 +46,7 @@ final class TrackerWorkflowMarkdownTests: XCTestCase {
         for language in AppLanguage.Resolved.allCases {
             let text = TrackerWorkflowMarkdown.render(
                 try standard(language), language: language, note: nil)
-            XCTAssertTrue(text.contains(" {id: review, rounds: 3, limit: 2h}\n"), "\(language)")
+            XCTAssertTrue(text.contains(" {id: review, rounds: 3, limit: 4h}\n"), "\(language)")
         }
     }
 

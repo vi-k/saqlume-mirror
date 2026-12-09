@@ -859,10 +859,10 @@ struct HookConfigurationEditor {
             ((ClaudeHookAdapter.stopGuardEvent, nil, nil), ClaudeHookAdapter.stopGuardEntry, .stopGuardMissing),
             (
                 (
-                    ClaudeHookAdapter.pickerGuardEvent, ClaudeHookAdapter.pickerGuardMatcher,
-                    Double(ClaudeHookAdapter.pickerGuardTimeout)
+                    ClaudeHookAdapter.questionGuardEvent, ClaudeHookAdapter.questionGuardMatcher,
+                    Double(ClaudeHookAdapter.questionGuardTimeout)
                 ),
-                ClaudeHookAdapter.pickerGuardEntry, .pickerGuardMissing
+                ClaudeHookAdapter.questionGuardEntry, .questionGuardMissing
             ),
         ]
         // Codex's picker was never measured, and a new hook asks its owner

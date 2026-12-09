@@ -358,7 +358,7 @@ final class HookStateTests: XCTestCase {
             let reading = editor.inspect(vendor: .claude, bridgeURL: bridgeURL)
 
             XCTAssertEqual(reading.state, .needsRepair, name)
-            XCTAssertEqual(reading.reasons, [.pickerGuardMissing], name)
+            XCTAssertEqual(reading.reasons, [.questionGuardMissing], name)
         }
 
         try editor.install(vendor: .claude, bridgeURL: bridgeURL)
@@ -368,10 +368,42 @@ final class HookStateTests: XCTestCase {
             group = $0
             return $0
         }
-        XCTAssertEqual(group?["matcher"] as? String, "AskUserQuestion")
+        XCTAssertEqual(group?["matcher"] as? String, ClaudeHookAdapter.questionGuardMatcher)
         let handler = (group?["hooks"] as? [[String: Any]])?.first
         XCTAssertEqual(handler?["timeout"] as? Int, 86_400)
         XCTAssertNil(handler?["async"])
+    }
+
+    /// The picker guard of a build before the answers to questions of
+    /// permission stands behind the picker alone: short of the question
+    /// guard, named so, and a repair writes the group anew in its place.
+    /// The owner's task 195, `design-2.md`, «Починка хуков».
+    func testAPickerGuardBehindThePickerAloneIsRepairedInItsPlace() throws {
+        let editor = makeEditor()
+        try editor.install(vendor: .claude, bridgeURL: bridgeURL)
+        try editGuard(in: claudeSettingsURL, vendor: .claude, event: "PermissionRequest") { group in
+            var group = group
+            group["matcher"] = "AskUserQuestion"
+            return group
+        }
+        func groups() throws -> [[String: Any]] {
+            let object = try XCTUnwrap(
+                try JSONSerialization.jsonObject(with: Data(contentsOf: claudeSettingsURL)) as? [String: Any]
+            )
+            return try XCTUnwrap((object["hooks"] as? [String: Any])?["PermissionRequest"] as? [[String: Any]])
+        }
+        let before = try groups()
+        let place = try XCTUnwrap(before.firstIndex { $0["matcher"] as? String == "AskUserQuestion" })
+
+        let reading = editor.inspect(vendor: .claude, bridgeURL: bridgeURL)
+        XCTAssertEqual(reading.state, .needsRepair)
+        XCTAssertEqual(reading.reasons, [.questionGuardMissing])
+
+        try editor.install(vendor: .claude, bridgeURL: bridgeURL)
+        let after = try groups()
+        XCTAssertEqual(after.count, before.count, "written anew, not added")
+        XCTAssertEqual(after[place]["matcher"] as? String, ClaudeHookAdapter.questionGuardMatcher)
+        XCTAssertEqual(editor.inspect(vendor: .claude, bridgeURL: bridgeURL).state, .ready)
     }
 
     /// Codex gets no picker guard, and a hook without one is not short of
@@ -389,7 +421,7 @@ final class HookStateTests: XCTestCase {
             try JSONSerialization.jsonObject(with: Data(contentsOf: codexHooksURL)) as? [String: Any]
         )["hooks"] as? [String: Any]
         let groups = hooks?["PermissionRequest"] as? [[String: Any]] ?? []
-        XCTAssertFalse(groups.contains { $0["matcher"] as? String == "AskUserQuestion" })
+        XCTAssertFalse(groups.contains { ($0["matcher"] as? String)?.contains("AskUserQuestion") == true })
     }
 
     /// agy has no guard, and a hook without one is not short of it.
@@ -658,7 +690,7 @@ final class HookStateTests: XCTestCase {
 
         let state = manager.manager.state(vendor: .claude)
 
-        XCTAssertEqual(state.reasons, [.guardMissing, .pickerGuardMissing, .statusLineMissing])
+        XCTAssertEqual(state.reasons, [.guardMissing, .questionGuardMissing, .statusLineMissing])
     }
 
     // MARK: - The status line around a bridge swap

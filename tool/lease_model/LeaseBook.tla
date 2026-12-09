@@ -63,8 +63,9 @@ CONSTANTS
     TimerMayBeLate, \* идёт ли время дальше наступившего срока до таймера
     CallsInFlight,  \* идёт ли take_device сессии двумя шагами (Ask, Land)
     RekeyRemembers, \* помнит ли стол переносы (правило с 2026-11-30)
-    OneCaller       \* один ли звонящий оба id процесса до переноса
+    OneCaller,      \* один ли звонящий оба id процесса до переноса
                     \* (правило с 2026-12-02)
+    ByProcess       \* держатель — пара «id, процесс» (задача 179)
 
 ASSUME /\ MaxTerm >= 1 /\ Claim >= 1 /\ Grace >= 1 /\ GoneGrace >= 1
        /\ Claim <= MaxTerm /\ Grace <= MaxTerm
@@ -83,7 +84,17 @@ Min(a, b) == IF a < b THEN a ELSE b
 Max(a, b) == IF a > b THEN a ELSE b
 
 SessionIds == UNION {Range(IdsOf[p]) : p \in Procs}
-Holders == SessionIds \cup {Owner}
+
+\* Держатель i-го id процесса p. С ByProcess — пара «id, процесс» (задача
+\* 179, пункт 1 второго решения): один id несут два процесса, когда беседу
+\* открыли /resume в другом, и у каждого свои аренды и места. Перенос
+\* сливает место только с местом того же процесса, отсчёт пропавшего идёт
+\* по паре. Без ByProcess — id, как код до задачи 179. Миры с ByProcess
+\* не прогонялись (слово владельца 2026-12-08: прогоны остановлены до
+\* эпика 138).
+Name(p, i) == IF ByProcess THEN <<IdsOf[p][i], p>> ELSE IdsOf[p][i]
+SessionHolders == UNION {{Name(p, i) : i \in DOMAIN IdsOf[p]} : p \in Procs}
+Holders == SessionHolders \cup {Owner}
 
 \* claim: заявка из очереди, на которой держатель ещё не начал срок.
 \* SQLite хранит её с арендой (с 2026-11-28; до того — только память).
@@ -113,6 +124,9 @@ vars == <<lease, queue, handover, store, idx, alive, moves, watch, gone, call, r
 
 Cur(p) == IdsOf[p][idx[p]]
 
+\* Под каким держателем процесс p зовёт стол сейчас.
+Me(p) == Name(p, idx[p])
+
 \* DeviceLeaseDesk.current: вызов, названный id, который стол уже
 \* перенёс, держит под новым. renamed хранит переносы уже сведёнными:
 \* у каждого старого id — последний.
@@ -126,8 +140,8 @@ Resolve(h) ==
 \* (LiveStopSessionRegistry.isGoingOn).
 IsLive(h) ==
     \/ h = Owner
-    \/ \E p \in Procs : alive[p] /\ Cur(p) = h
-    \/ \E m \in moves : alive[m[1]] /\ IdsOf[m[1]][m[2]] = h
+    \/ \E p \in Procs : alive[p] /\ Me(p) = h
+    \/ \E m \in moves : alive[m[1]] /\ Name(m[1], m[2]) = h
 
 Waiters(q) == {q[i].holder : i \in DOMAIN q}
 IndexOf(q, h) == CHOOSE i \in DOMAIN q : q[i].holder = h
@@ -136,8 +150,8 @@ IndexOf(q, h) == CHOOSE i \in DOMAIN q : q[i].holder = h
 \* /new стоит на старой нити рядом с новой, сессия Claude Code между циклом,
 \* назвавшим новый id, и переносом. Оба id живы, и это одна сессия.
 Mates(h) ==
-    {IdsOf[m[1]][m[2] + 1] : m \in {m \in moves : IdsOf[m[1]][m[2]] = h}}
-    \cup {IdsOf[m[1]][m[2]] : m \in {m \in moves : IdsOf[m[1]][m[2] + 1] = h}}
+    {Name(m[1], m[2] + 1) : m \in {m \in moves : Name(m[1], m[2]) = h}}
+    \cup {Name(m[1], m[2]) : m \in {m \in moves : Name(m[1], m[2] + 1) = h}}
 
 \* DeviceLeaseDesk.caller: под каким id стол берёт вызов h о телефоне d.
 \* С OneCaller — под тем id процесса, который держит телефон в силе или ждёт
@@ -365,7 +379,7 @@ HoldPlaces(l, q) ==
     THEN Seen("HoldPlaces: places outlast the lease",
               [i \in DOMAIN q |-> [q[i] EXCEPT !.left = Max(@, l.left + Claim)]])
     ELSE q
-KeptGone(l, g) == [h \in SessionIds |-> IF Holding(l, h) THEN g[h] ELSE None]
+KeptGone(l, g) == [h \in SessionHolders |-> IF Holding(l, h) THEN g[h] ELSE None]
 
 DeskWith(b, g) ==
     LET s == Settle(b, g) IN
@@ -379,13 +393,13 @@ Desk(b) == DeskWith(b, gone)
 
 SessionTake(p, d, term, joins) ==
     /\ alive[p]
-    /\ Desk(Take(Book, gone, d, Own(Cur(p), d), term, joins))
+    /\ Desk(Take(Book, gone, d, Own(Me(p), d), term, joins))
     /\ UNCHANGED <<idx, alive, moves, watch, call, renamed>>
     /\ quit' = None
 
 SessionDrop(p, d) ==
     /\ alive[p]
-    /\ LET h == Own(Cur(p), d)
+    /\ LET h == Own(Me(p), d)
        IN /\ Desk(DropOwn(Book, d, h))
           /\ quit' = IF h \in Waiters(queue[d]) THEN <<h, d>> ELSE None
     /\ UNCHANGED <<idx, alive, moves, watch, call, renamed>>
@@ -395,7 +409,7 @@ SessionDrop(p, d) ==
 SessionAsk(p, d) ==
     /\ CallsInFlight
     /\ alive[p] /\ call[p] = None
-    /\ call' = [call EXCEPT ![p] = [d |-> d, as |-> Cur(p)]]
+    /\ call' = [call EXCEPT ![p] = [d |-> d, as |-> Me(p)]]
     /\ UNCHANGED <<lease, queue, handover, store, idx, alive, moves, watch, gone, renamed>>
     /\ quit' = None
 
@@ -455,7 +469,7 @@ Timer ==
 \* DeviceLeaseBook.notice: цикл обхода смотрит, кто из держателей пропал.
 \* Пропавшему отсчёт начинается с GoneGrace, вернувшемуся снимается.
 Noticed(b, g) ==
-    [h \in SessionIds |->
+    [h \in SessionHolders |->
         IF ~Holding(b.lease, h) THEN Seen("Notice: holds nothing", None)
         ELSE IF IsLive(h) THEN Seen("Notice: there", None)
         ELSE IF g[h] = None THEN Seen("Notice: gone from now", GoneGrace)
@@ -490,7 +504,7 @@ Tick ==
     /\ queue' = [d \in Devices |-> IF Overdue(d) THEN queue[d] ELSE DecQ(queue[d])]
     /\ watch' = {IF Overdue(r.d) THEN r
                  ELSE [r EXCEPT !.left = IF @ > 0 THEN @ - 1 ELSE 0] : r \in watch}
-    /\ gone' = [h \in SessionIds |-> DecN(gone[h])]
+    /\ gone' = [h \in SessionHolders |-> DecN(gone[h])]
     /\ UNCHANGED <<idx, alive, moves, call, renamed>>
     /\ quit' = None
 
@@ -515,9 +529,9 @@ Clear(p) ==
     /\ idx' = [idx EXCEPT ![p] = @ + 1]
     /\ moves' = moves \cup {<<p, idx[p]>>}
     /\ watch' = watch \cup
-          {[p |-> p, d |-> d, h |-> Cur(p),
-            left |-> queue[d][IndexOf(queue[d], Cur(p))].left] :
-              d \in {e \in Devices : Cur(p) \in Waiters(queue[e])}}
+          {[p |-> p, d |-> d, h |-> Me(p),
+            left |-> queue[d][IndexOf(queue[d], Me(p))].left] :
+              d \in {e \in Devices : Me(p) \in Waiters(queue[e])}}
     /\ UNCHANGED <<lease, queue, handover, store, alive, gone, call, renamed>>
     /\ quit' = None
 
@@ -533,8 +547,8 @@ CarryGone(g, old, new) ==
 \* DeviceLeaseDesk.rekey: ничего не изменилось — ни settle, ни записи.
 Rekey(m) ==
     /\ m \in moves
-    /\ LET old == IdsOf[m[1]][m[2]]
-           new == IdsOf[m[1]][m[2] + 1]
+    /\ LET old == Name(m[1], m[2])
+           new == Name(m[1], m[2] + 1)
            b == Rename(Book, old, new)
        IN /\ IF b = Book
              THEN Seen("Rekey: nothing moved",
@@ -551,7 +565,7 @@ Rekey(m) ==
 \* передачи и отсчёт пропавших начинаются пустыми. Память о сменах бесед
 \* читается из SQLite до первого цикла, так что незавершённые переносы
 \* (moves) остаются.
-NoneGone == [h \in SessionIds |-> None]
+NoneGone == [h \in SessionHolders |-> None]
 
 Restart ==
     /\ AllowRestart
@@ -635,10 +649,10 @@ TypeOK ==
           /\ handover[d] \in Handover \cup {None}
           /\ \A i \in DOMAIN queue[d] : queue[d][i] \in Waiter
     /\ \A p \in Procs : idx[p] \in DOMAIN IdsOf[p]
-    /\ \A h \in SessionIds : gone[h] \in {None} \cup 0..GoneGrace
-    /\ \A p \in Procs : call[p] \in {None} \cup [d : Devices, as : SessionIds]
-    /\ renamed \subseteq SessionIds \X SessionIds
-    /\ quit \in {None} \cup (SessionIds \X Devices)
+    /\ \A h \in SessionHolders : gone[h] \in {None} \cup 0..GoneGrace
+    /\ \A p \in Procs : call[p] \in {None} \cup [d : Devices, as : SessionHolders]
+    /\ renamed \subseteq SessionHolders \X SessionHolders
+    /\ quit \in {None} \cup (SessionHolders \X Devices)
 
 \* Сколько осталось ждать месту h в очереди d.
 WaitLeft(h, d) == queue[d][IndexOf(queue[d], h)].left
@@ -671,7 +685,7 @@ StoreMatchesBook ==
 \* Аренду живого держателя правило пропавших не трогает: отсчёт идёт только
 \* у мёртвого, а settle проверяет живость ещё раз.
 GoneOnlyDead ==
-    \A h \in SessionIds : gone[h] # None =>
+    \A h \in SessionHolders : gone[h] # None =>
         Seen("GoneOnlyDead: a countdown", Holding(lease, h) /\ ~IsLive(h))
 
 \* Держатель не стоит в очереди за своим же телефоном. Иначе, отпустив его,
@@ -719,7 +733,7 @@ PlaceKeptStep ==
 \* Шаг переноса узнаётся по moves: запись из неё убирает только Rekey.
 RekeyKeepsNewPlace ==
     [][\A m \in moves \ moves' :
-         LET new == IdsOf[m[1]][m[2] + 1] IN
+         LET new == Name(m[1], m[2] + 1) IN
          \A d \in Devices :
              (new \in Waiters(queue[d]) /\ WaitLeft(new, d) > 0 /\ IsLive(new))
              => Seen("RekeyKeepsNewPlace: a place of the new id",
@@ -733,8 +747,8 @@ RekeyKeepsNewPlace ==
 \* свойства модель принимала rename, оставляющий места под старым id.
 RekeyMovesOldPlace ==
     [][\A m \in moves \ moves' :
-         LET old == IdsOf[m[1]][m[2]]
-             new == IdsOf[m[1]][m[2] + 1] IN
+         LET old == Name(m[1], m[2])
+             new == Name(m[1], m[2] + 1) IN
          \A d \in Devices :
              (old \in Waiters(queue[d]) /\ WaitLeft(old, d) > 0 /\ IsLive(old))
              => Seen("RekeyMovesOldPlace: a place of the old id",
@@ -767,7 +781,7 @@ RestartLosesNothing == [][Restart => LosesNothing]_vars
 NoStrandedLease ==
     \A d \in Devices, p \in Procs :
         (alive[p] /\ lease[d] # None /\ lease[d].left > 0
-         /\ \E i \in 1..(idx[p] - 1) : lease[d].holder = IdsOf[p][i])
+         /\ \E i \in 1..(idx[p] - 1) : lease[d].holder = Name(p, i))
         => Seen("NoStrandedLease: a lease under an old id", \E m \in moves : m[1] = p)
 
 ---------------------------------------------------------------------------
@@ -815,7 +829,7 @@ PatientWaiting(d, h) ==
     /\ IsLive(h)
 
 PatientWaiterServed ==
-    \A d \in Devices, h \in SessionIds :
+    \A d \in Devices, h \in SessionHolders :
         PatientWaiting(d, h)
             ~> ((lease[d] # None /\ lease[d].holder = h) \/ ~IsLive(h) \/ LeftOnItsOwn(d, h))
 
@@ -833,7 +847,7 @@ GoneHolderWaiting(d, h) ==
     /\ WaitLeft(h, d) > GoneLeft(lease[d].holder)
 
 GoneHolderYields ==
-    \A d \in Devices, h \in SessionIds :
+    \A d \in Devices, h \in SessionHolders :
         GoneHolderWaiting(d, h)
             ~> ((lease[d] # None /\ lease[d].holder = h) \/ ~IsLive(h) \/ LeftOnItsOwn(d, h))
 
@@ -847,7 +861,7 @@ OverdueWaiting(d, h) ==
     /\ IsLive(h)
 
 OverdueServesTheWaiter ==
-    \A d \in Devices, h \in SessionIds :
+    \A d \in Devices, h \in SessionHolders :
         OverdueWaiting(d, h)
             ~> ((lease[d] # None /\ lease[d].holder = h) \/ ~IsLive(h) \/ LeftOnItsOwn(d, h))
 
@@ -858,7 +872,7 @@ LivenessPremises ==
         /\ HandoverPending(d) => Seen("HandoverCompletes: a handover", TRUE)
         /\ ExpiredWithWaiter(d)
            => Seen("ExpiredPhoneServes: an expired lease, a live waiter", TRUE)
-        /\ \A h \in SessionIds :
+        /\ \A h \in SessionHolders :
               /\ PatientWaiting(d, h)
                  => Seen("PatientWaiterServed: a live waiter at a held phone", TRUE)
               /\ GoneHolderWaiting(d, h)

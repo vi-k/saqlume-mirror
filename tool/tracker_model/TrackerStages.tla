@@ -18,7 +18,8 @@
 (*    header is what the desk controls: stage, entered, skipped, accepted, *)
 (*    at_gate, session, status, mode; the feed is what the desk reads of   *)
 (*    it: the owner's word since the last handing over (spoke for the      *)
-(*    task's feed, spokeEpic for the epic's feed and the task T), the      *)
+(*    task's feed and, for E, the epic's words said to the epic itself,    *)
+(*    task 213; spokeEpic for the epic's feed and the task T), the         *)
 (*    closing entry (closedBy) and the entry a wait began with             *)
 (*    (waitSince: a number that differs from the last one and from the one *)
 (*    the window holds, as a new entry's name differs from every old one); *)
@@ -183,9 +184,10 @@ VARIABLES
     mode,      \* header mode of L and of E
     atGate,    \* header at_gate of the epic: a key or "none"
     waitSince, \* the entry the wait began with, as a number in 0..2
-    spoke,     \* the owner spoke in the task's feed since its handing over
+    spoke,     \* the owner spoke in the task's feed since its handing over;
+               \* for E, in the epic's feed to the epic (task 213)
     spokeEpic, \* the owner spoke in the epic's feed since T was handed over
-    named,     \* the gates the owner's words since the task's handing over
+    named,     \* the gates the owner's words since the item's handing over
                \* name, in its feed and, for T, in the epic's (task 127)
     closedBy,  \* the feed's closing entry: "none", "owner" or "session"
     cut,       \* header type of a task: its type takes Gone out of its cycle
@@ -204,9 +206,10 @@ VARIABLES
                 \* task, any gate of the epic
     closedAs,   \* how the task was closed: "none", "done" or "dropped"
     released,   \* the owner released the epic since a session last took it
-    word,       \* the owner spoke on the task since its last handing over
+    word,       \* the owner spoke on the item since its last handing over
+                \* (for E, in its feed to the epic: task 213)
     wordEpic,   \* the owner spoke in the epic's feed since T's handing over
-    wordNamed,  \* the gates the owner's words since the task's last handing
+    wordNamed,  \* the gates the owner's words since the item's last handing
                 \* over name (task 127)
     chosen,     \* the mode the owner chose last for L and for E
     seenOver    \* the wait the window holds has ended since the window saw it
@@ -264,9 +267,9 @@ TypeOK ==
     /\ mode \in [{L, E} -> Modes]
     /\ atGate \in Keys \cup {"none"}
     /\ waitSince \in [Items -> 0..2]
-    /\ spoke \in [Tasks -> BOOLEAN]
+    /\ spoke \in [Items -> BOOLEAN]
     /\ spokeEpic \in BOOLEAN
-    /\ named \in [Tasks -> SUBSET Nameable]
+    /\ named \in [Items -> SUBSET Nameable]
     /\ closedBy \in [Tasks -> {"none", "owner", "session"}]
     /\ cut \in [Tasks -> BOOLEAN]
     /\ \A s \in Sessions :
@@ -280,9 +283,9 @@ TypeOK ==
     /\ passedGate \in [Items -> BOOLEAN]
     /\ closedAs \in [Tasks -> {"none", "done", "dropped"}]
     /\ released \in BOOLEAN
-    /\ word \in [Tasks -> BOOLEAN]
+    /\ word \in [Items -> BOOLEAN]
     /\ wordEpic \in BOOLEAN
-    /\ wordNamed \in [Tasks -> SUBSET Nameable]
+    /\ wordNamed \in [Items -> SUBSET Nameable]
     /\ chosen \in [{L, E} -> Modes]
     /\ seenOver \in [Items -> BOOLEAN]
     /\ \A i \in Items : seenOver[i] => clicked[i] \in Waits
@@ -298,9 +301,9 @@ Init ==
     /\ mode = [x \in {L, E} |-> "interactive"]
     /\ atGate = "none"
     /\ waitSince = [i \in Items |-> 0]
-    /\ spoke = [t \in Tasks |-> FALSE]
+    /\ spoke = [i \in Items |-> FALSE]
     /\ spokeEpic = FALSE
-    /\ named = [t \in Tasks |-> {}]
+    /\ named = [i \in Items |-> {}]
     /\ closedBy = [t \in Tasks |-> "none"]
     /\ cut = [t \in Tasks |-> FALSE]
     /\ pending = [s \in Sessions |-> None]
@@ -312,9 +315,9 @@ Init ==
     /\ passedGate = [i \in Items |-> FALSE]
     /\ closedAs = [t \in Tasks |-> "none"]
     /\ released = FALSE
-    /\ word = [t \in Tasks |-> FALSE]
+    /\ word = [i \in Items |-> FALSE]
     /\ wordEpic = FALSE
-    /\ wordNamed = [t \in Tasks |-> {}]
+    /\ wordNamed = [i \in Items |-> {}]
     /\ chosen = [x \in {L, E} |-> "interactive"]
     /\ seenOver = [i \in Items |-> FALSE]
 
@@ -349,8 +352,11 @@ Cleared(i, j) == j \in OnEntry /\ j \in cleared[i]
 
 (* The desk's acceptance of the stage a step forward leaves: the owner's    *)
 (* Accept stage, or their word the step goes on (PassesOnWord: a task goes *)
-(* forward from review only so).                                           *)
-DeskAccepted(i) == accepted[i] = stage[i] \/ (i \in Tasks /\ status[i] = "review")
+(* forward from review only so, the epic from at_gate: task 213).          *)
+DeskAccepted(i) ==
+    \/ accepted[i] = stage[i]
+    \/ i \in Tasks /\ status[i] = "review"
+    \/ i = E /\ atGate # "none"
 
 (* Forward: every stage passed over is optional and never entered, and in *)
 (* interactive no gate but one that holds only once entered: a gate is    *)
@@ -365,9 +371,11 @@ ForwardOK(i, k) ==
 (* A task waiting at a gate before its last stage goes on on the owner's   *)
 (* word since its handing over, as set_task done reads it (CanClose): the  *)
 (* desk keeps whether the last of the owner's words accepts by its form    *)
-(* (task 170), and the step accepts the gate (task 65).                    *)
+(* (task 170), and the step accepts the gate (task 65). So does the epic   *)
+(* waiting at such a gate, on the owner's words in its feed to the epic    *)
+(* since its lead handed it over there (task 213).                         *)
 PassesOnWord(s, i) ==
-    /\ i \in Tasks /\ status[i] = "review"
+    /\ IF i \in Tasks THEN status[i] = "review" ELSE atGate = stage[E]
     /\ stage[i] \in GatesOf(i) /\ stage[i] # Last
     /\ spoke[i] \/ (i = T /\ spokeEpic)
 
@@ -426,9 +434,9 @@ EpicLead(s, t) == t = T /\ holder[E] = s
 HasSign(t) == t \notin Old \/ visited[t] # {}
 (* The owner let the item go on from the stage it leaves: their Accept      *)
 (* stage since its entry and handing over, or their word since the handing *)
-(* over while it waits.                                                    *)
+(* over while it waits (the epic too: task 213).                           *)
 OwnerLetGo(i) ==
-    sinceEntry[i] \/ (i \in Tasks /\ status[i] = "review" /\ (word[i] \/ (i = T /\ wordEpic)))
+    sinceEntry[i] \/ (OwnerWaits(i) /\ (word[i] \/ (i = T /\ wordEpic)))
 (* A trial the owner accepted on the item's path (task 188): a session     *)
 (* passes over it again with a reason.                                     *)
 Approved(i, j) == j \in OnEntry /\ j \in approved[i]
@@ -492,12 +500,13 @@ HandOverRight(s, i) ==
 (* a gate it entered in interactive on the owner's acceptance since the    *)
 (* entry and the last handing over, or it goes from a task's review at a   *)
 (* gate before the last stage on the owner's word since the handing over   *)
-(* (task 65), and then passes over in interactive the gates the owner's    *)
-(* words since the handing over name (task 127), and the stages entered    *)
-(* before they name (task 170). A step back goes from work or review. On a *)
-(* stage its type took out of its cycle the task goes on to a stage of the *)
-(* cycle the session chooses, as on a step back (the design of task 104,   *)
-(* "Смена типа на ходу").                                                  *)
+(* (task 65), or from the epic's at_gate there on the owner's word in its  *)
+(* feed (task 213), and then passes over in interactive the gates the      *)
+(* owner's words since the handing over name (task 127), and the stages    *)
+(* entered before they name (task 170). A step back goes from work or      *)
+(* review. On a stage its type took out of its cycle the task goes on to a *)
+(* stage of the cycle the session chooses, as on a step back (the design   *)
+(* of task 104, "Смена типа на ходу").                                     *)
 StepRight(s, i, k) ==
     /\ holder[i] = s \/ (EpicLead(s, i) /\ holder[i] = None)
     /\ k \in KeysOf(i) /\ k # stage[i]
@@ -510,7 +519,7 @@ StepRight(s, i, k) ==
                   /\ \A j \in PassedOver(i, stage[i], k) :
                        /\ j \notin visited[i] \/ Approved(i, j)
                        /\ j \in Gates \ OnEntry => DesignMode(i) # "interactive"
-               \/ /\ i \in Tasks /\ status[i] = "review"
+               \/ /\ OwnerWaits(i) /\ (i = E => atGate = stage[E])
                   /\ stage[i] \in GatesOf(i) \ {Last}
                   /\ word[i] \/ (i = T /\ wordEpic)
                   /\ \A j \in PassedOver(i, stage[i], k) :
@@ -548,12 +557,13 @@ MoveTo(i, k) ==
     \* An entry ends the wait the window holds, apart from the desk's back
     \* above: that wait was on the stage the item leaves. A step back
     \* withdraws review and at_gate; a step forward starts from no wait but
-    \* a task's review at a gate the owner's word passes (PassesOnWord).
+    \* a task's review or the epic's at_gate at a gate the owner's word
+    \* passes (PassesOnWord), and leaves it.
     /\ EndWait({i})
     /\ IF i \in Tasks /\ status[i] = "review"
        THEN status' = [status EXCEPT ![i] = "working"]   \* review withdrawn
        ELSE UNCHANGED status
-    /\ atGate' = IF i = E /\ back THEN "none" ELSE atGate
+    /\ atGate' = IF i = E THEN "none" ELSE atGate
     /\ UNCHANGED <<holder, mode, waitSince, spoke, spokeEpic, closedBy, cut,
                    word, wordEpic, closedAs, released, chosen>>
 
@@ -614,7 +624,11 @@ Review(s, i) ==
             /\ wordEpic' = IF i = T THEN FALSE ELSE wordEpic
             /\ UNCHANGED atGate
        ELSE /\ atGate' = stage[E]
-            /\ UNCHANGED <<status, spoke, spokeEpic, word, wordEpic>>
+            \* The owner's words to the epic before it count no more (task
+            \* 213), as a task's.
+            /\ spoke' = [spoke EXCEPT ![E] = IF BugEarlyWord THEN @ ELSE FALSE]
+            /\ word' = [word EXCEPT ![E] = FALSE]
+            /\ UNCHANGED <<status, spokeEpic, wordEpic>>
     \* A handing over begins a new wait with a new entry: the one the window
     \* holds, if any, is over.
     /\ EndWait({i})
@@ -754,6 +768,20 @@ SayEpic(acc) ==
     /\ UNCHANGED <<stage, entered, skipped, cleared, cut, accepted, holder, status, mode,
                    atGate, waitSince, closedBy, pending, clicked,
                    visited, approved, handedAt, sinceEntry, passedGate, closedAs,
+                   released, chosen, seenOver>>
+
+(* Words in the epic's feed said to the epic itself (task 213): they name  *)
+(* it (#E), or name no task while it waits at its gate and no task of it   *)
+(* the lead may close waits on review, which the desk keeps in addressed.  *)
+(* The model lets them come at any time: one said before the handing over  *)
+(* counts no more after it (Review). The last of them decides; words to T  *)
+(* do not take them back, nor they the words to T.                         *)
+SayGate(acc) ==
+    /\ spoke' = [spoke EXCEPT ![E] = acc]
+    /\ word' = [word EXCEPT ![E] = acc]
+    /\ UNCHANGED <<stage, entered, skipped, cleared, cut, accepted, holder, status, mode,
+                   atGate, waitSince, spokeEpic, closedBy, pending, clicked,
+                   visited, approved, handedAt, sinceEntry, passedGate, wordEpic, closedAs,
                    released, chosen, seenOver>>
 
 (* "Return" to the current stage or one before it, skipped ones too; an    *)
@@ -915,12 +943,20 @@ WordsEpic(acc, n) ==
     /\ named' = [named EXCEPT ![T] = n]
     /\ wordNamed' = [wordNamed EXCEPT ![T] = n]
 
+(* An entry in the epic's feed said to the epic itself (task 213), whose   *)
+(* skip names the epic's stages ahead, as a task's.                        *)
+WordsGate(acc, n) ==
+    /\ word[E] # acc \/ wordNamed[E] # n
+    /\ SayGate(acc)
+    /\ named' = [named EXCEPT ![E] = n]
+    /\ wordNamed' = [wordNamed EXCEPT ![E] = n]
+
 (* set_task review: the words before it name nothing any more, as they     *)
-(* accept nothing (Review).                                                *)
+(* accept nothing (Review); the epic's too (task 213).                      *)
 HandOver(s, i) ==
     /\ Review(s, i)
-    /\ named' = IF i \in Tasks /\ ~BugEarlyWord THEN [named EXCEPT ![i] = {}] ELSE named
-    /\ wordNamed' = IF i \in Tasks THEN [wordNamed EXCEPT ![i] = {}] ELSE wordNamed
+    /\ named' = IF ~BugEarlyWord THEN [named EXCEPT ![i] = {}] ELSE named
+    /\ wordNamed' = [wordNamed EXCEPT ![i] = {}]
 
 OwnerNext ==
     \/ /\ \/ \E i \in Items : See(i) \/ Accept(i)
@@ -932,6 +968,7 @@ OwnerNext ==
        /\ UNCHANGED names
     \/ \E t \in Tasks : Words(t, FALSE, {}) \/ \E n \in SUBSET Ahead(t) : Words(t, TRUE, n)
     \/ WordsEpic(FALSE, {}) \/ \E n \in SUBSET Ahead(T) : WordsEpic(TRUE, n)
+    \/ WordsGate(FALSE, {}) \/ \E n \in SUBSET Ahead(E) : WordsGate(TRUE, n)
 
 SessionNext ==
     \/ /\ \/ \E s \in Sessions, i \in Items : TakeTask(s, i)
@@ -964,13 +1001,13 @@ AgentCloses(s, t) ==
     /\ pending'[s] = None
     /\ status[t] # "done" /\ status'[t] = "done"
 
-(* The step is a session's set_stage of task i on the owner's word: the    *)
+(* The step is a session's set_stage of item i on the owner's word: the    *)
 (* session holds i or leads its epic, handed i over since the entry on the *)
 (* gate before the last stage it stands on, and the owner spoke since (for *)
-(* the epic's task, also in the epic's feed). The design's words, task 65, *)
-(* by the ghosts.                                                          *)
+(* the epic's task, also in the epic's feed; for the epic, in its feed to  *)
+(* it). The design's words, tasks 65 and 213, by the ghosts.               *)
 OnOwnersWord(i) ==
-    /\ i \in Tasks /\ handedAt[i] = stage[i]
+    /\ handedAt[i] = stage[i]
     /\ stage[i] \in GatesOf(i) /\ stage[i] # Last
     /\ \E s \in Sessions :
          /\ pending[s] # None /\ pending[s].op = "stage" /\ pending[s].item = i
@@ -982,7 +1019,7 @@ OnOwnersWord(i) ==
 (* owner's word passes over: their last words since the handing over name  *)
 (* it (task 170, a step taken by mistake and back, as task 168's).         *)
 NamedOnWord(i, j) ==
-    OnOwnersWord(i) /\ status[i] = "review" /\ j \in wordNamed[i]
+    OnOwnersWord(i) /\ OwnerWaits(i) /\ j \in wordNamed[i]
 
 (* No step forward leaves a gate the item entered without the owner's      *)
 (* acceptance since the last entry and handing over while interactive,     *)
@@ -1029,7 +1066,7 @@ GateNotSkippedInInteractive ==
     [][\A i \in Items :
          (Forward(i) /\ DesignMode(i) = "interactive") =>
            \A j \in PassedOver(i, stage[i], stage'[i]) \cap (Gates \ OnEntry) :
-             OnOwnersWord(i) /\ status[i] = "review" /\ j \in wordNamed[i]]_vars
+             OnOwnersWord(i) /\ OwnerWaits(i) /\ j \in wordNamed[i]]_vars
 
 (* skipped holds stages behind the item's stage only, as the window draws  *)
 (* them: a step forward adds the ones it passes over, a step back and      *)
@@ -1063,11 +1100,11 @@ AgentDoneOnlyOnOwnersWord ==
            /\ holder[t] = s \/ EpicLead(s, t)
            /\ word[t] \/ (t = T /\ wordEpic)]_vars
 
-(* Nothing waiting goes forward, but a task on the owner's word at its     *)
-(* gate (task 65).                                                         *)
+(* Nothing waiting goes forward, but a task or the epic on the owner's     *)
+(* word at its gate (tasks 65 and 213).                                    *)
 NoForwardOnReview ==
     [][/\ \A t \in Tasks : status[t] = "review" /\ ~OnOwnersWord(t) => ~Forward(t)
-       /\ atGate # "none" => ~Forward(E)]_vars
+       /\ atGate # "none" /\ ~OnOwnersWord(E) => ~Forward(E)]_vars
 
 (* A task's wait turns into working on its own stage only on the owner's   *)
 (* press ("Accept stage") or a change to auto. A session withdraws review  *)

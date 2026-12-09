@@ -221,6 +221,13 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
     /// while it does not wait, or waits after a turn that ended as turns do.
     let turnFailure: String?
 
+    /// The question of permission this session waits on, its tool and what
+    /// it is about to do, while the row waits for permission by the hooks'
+    /// word: Esc on it, which the agent's file alone tells, and codex's ten
+    /// seconds take it with the wait. Nothing for a question the bridge
+    /// could not name. The owner's task 195.
+    let permissionAsk: PermissionAsk?
+
     init(
         id: String,
         agentSessionID: String? = nil,
@@ -247,7 +254,8 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
         tty: String? = nil,
         ancestorTTY: String? = nil,
         parentSessionID: String? = nil,
-        turnFailure: String? = nil
+        turnFailure: String? = nil,
+        permissionAsk: PermissionAsk? = nil
     ) {
         self.id = id
         self.agentSessionID = agentSessionID
@@ -275,6 +283,7 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
         self.ancestorTTY = ancestorTTY
         self.parentSessionID = parentSessionID
         self.turnFailure = turnFailure
+        self.permissionAsk = permissionAsk
     }
 
     /// The same session with its episode marked seen. Nothing else moves: seeing
@@ -306,7 +315,8 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
             tty: tty,
             ancestorTTY: ancestorTTY,
             parentSessionID: parentSessionID,
-            turnFailure: turnFailure
+            turnFailure: turnFailure,
+            permissionAsk: permissionAsk
         )
     }
 }
@@ -518,6 +528,11 @@ final class SessionTracker: @unchecked Sendable {
         /// until the session works again: bookkeeping keeps it, any other
         /// word takes it.
         var failure: String? = nil
+
+        /// The question of permission the agent asked (`PermissionRequest`),
+        /// until its next word: bookkeeping keeps it, a new question takes
+        /// its place, any other word takes it.
+        var ask: PermissionAsk? = nil
 
         /// The same binding with no failure.
         var withoutFailure: HookBinding {
@@ -2575,7 +2590,14 @@ final class SessionTracker: @unchecked Sendable {
                 // file's `idle`, once the hook's word has aged, is the same
                 // wait. Any word of work took the failure off the binding.
                 turnFailure: state.isWaitingForOwner && hookBinding?.reportedState == .waitingInput
-                    ? hookBinding?.failure : nil
+                    ? hookBinding?.failure : nil,
+                // The binding's question while the row waits for permission
+                // by the hooks' word: Esc, which only the file tells, takes it
+                // with the wait, and codex's is held its ten seconds as the
+                // wait is.
+                permissionAsk: state == .waitingPermission && stateSource == .hook
+                    && hookBinding?.reportedState == .waitingPermission
+                    ? hookBinding?.ask : nil
             )
             entries[process.identity] = Entry(
                 session: session,
@@ -3130,7 +3152,14 @@ final class SessionTracker: @unchecked Sendable {
                 // none: still a turn the error ended.
                 failure: name == "stopfailure" && !subagentFailed
                     ? candidate.event.failure ?? "unknown"
-                    : isBookkeeping ? sameSessionBinding?.failure : nil
+                    : isBookkeeping ? sameSessionBinding?.failure : nil,
+                // A question the bridge could not name replaces the one
+                // before all the same: that one is answered.
+                ask: name == "permissionrequest"
+                    ? candidate.event.askedTool.map {
+                        PermissionAsk(tool: $0, what: candidate.event.askedWhat, at: candidate.event.timestamp)
+                    }
+                    : isBookkeeping ? sameSessionBinding?.ask : nil
             )
             binding = accepted
             if candidate.state == .ended {

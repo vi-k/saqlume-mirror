@@ -92,7 +92,7 @@ final class HookEventFieldTests: XCTestCase {
         let every = try ProtocolCodec.encodeDomain(HookEvent.withEveryField)
         XCTAssertEqual(Set(every.keys), HookEvent.wireFields)
 
-        // No one event carries them all; these four do between them.
+        // No one event carries them all; these five do between them.
         let moment = Date(timeIntervalSince1970: 1_796_360_400)
         let events = [
             HookEvent(
@@ -104,13 +104,21 @@ final class HookEventFieldTests: XCTestCase {
                 vendor: .claude, event: "Stop", sessionID: "session-1", cwdBasename: "saqlume",
                 timestamp: moment, stopReason: "end_turn", answer: "Done"
             ),
-            HookEvent(
-                vendor: .claude, event: "UserPromptSubmit", sessionID: "session-1", cwdBasename: "saqlume",
-                timestamp: moment, startedByNotice: true
-            ),
+            {
+                var event = HookEvent(
+                    vendor: .claude, event: "UserPromptSubmit", sessionID: "session-1", cwdBasename: "saqlume",
+                    timestamp: moment, startedByNotice: true
+                )
+                event.process = HookEvent.Process(ProcessIdentity(pid: 4242, startTime: 7, uid: getuid()))
+                return event
+            }(),
             HookEvent(
                 vendor: .claude, event: "StopFailure", sessionID: "session-1", cwdBasename: "saqlume",
                 timestamp: moment, failure: "server_error", failureText: "API Error: Connection lost"
+            ),
+            HookEvent(
+                vendor: .claude, event: "PermissionRequest", sessionID: "session-1", cwdBasename: "saqlume",
+                timestamp: moment, askedTool: "Bash", askedWhat: "git status"
             ),
         ]
         let carried = try events.reduce(into: Set<String>()) { keys, event in
@@ -122,14 +130,21 @@ final class HookEventFieldTests: XCTestCase {
         }
     }
 
-    func testTodaysBridgeNamesOnlyTheFailureIgnorable() throws {
+    func testTodaysBridgeNamesTheFailureTheQuestionAndTheProcessIgnorable() throws {
         // A helper built before the list knows none of it, and a list costs
-        // it the event: only `StopFailure` carries one, an event such a
-        // helper refuses by its name all the same.
+        // it the event: `StopFailure` carries one, an event such a helper
+        // refuses by its name all the same, `PermissionRequest` with the
+        // question's tool (the owner's task 195), and the owner's words with
+        // the process of their session (task 179), which a helper from
+        // before 2026-12-04 refuses with the words.
         let payload = try HookEvent.withEveryField.payload()
 
         XCTAssertEqual(
-            payload[HookEvent.ignorableKey], .array([.string("failure"), .string("failure_text")])
+            payload[HookEvent.ignorableKey],
+            .array([
+                .string("asked_tool"), .string("asked_what"), .string("failure"), .string("failure_text"),
+                .string("process"),
+            ])
         )
         XCTAssertEqual(Set(payload.keys), HookEvent.wireFields.union([HookEvent.ignorableKey]))
         let stop = HookEvent(
@@ -158,7 +173,8 @@ final class HookEventFieldTests: XCTestCase {
 
 extension HookEvent {
     /// An event with every field the bridge can send.
-    static let withEveryField = HookEvent(
+    static let withEveryField: HookEvent = {
+        var event = HookEvent(
         vendor: .claude,
         event: "UserPromptSubmit",
         sessionID: "session-1",
@@ -175,6 +191,11 @@ extension HookEvent {
         tookStep: true,
         startedByNotice: true,
         failure: "server_error",
-        failureText: "API Error: Connection lost"
-    )
+        failureText: "API Error: Connection lost",
+        askedTool: "Bash",
+        askedWhat: "git status"
+        )
+        event.process = HookEvent.Process(ProcessIdentity(pid: 4242, startTime: 7, uid: getuid()))
+        return event
+    }()
 }

@@ -141,6 +141,8 @@ void main() {
       String? closed,
       String kind = 'task',
       int? epic,
+      List<String>? heldBefore,
+      int? order,
     }) => TrackerArchiveRow.fromJson({
       'number': number,
       'kind': kind,
@@ -151,6 +153,8 @@ void main() {
       'closed': closed,
       'epic': ?epic,
       'held_by': ?heldBy,
+      'held_before': ?heldBefore,
+      'close_order': ?order,
     });
 
     TrackerItem live(
@@ -162,6 +166,7 @@ void main() {
       String? closed,
       bool isEpic = false,
       int? epic,
+      int? order,
     }) => TrackerItem(
       number: number,
       folder: '$number-item',
@@ -179,6 +184,7 @@ void main() {
       session: session,
       heldBy: heldBy,
       heldBefore: heldBefore,
+      closeOrder: order,
     );
 
     // The session is `claude a` and, after its `/clear`, `claude a2`.
@@ -254,7 +260,11 @@ void main() {
       expect(before.closed[0].row?.number, 4);
       expect(before.closed[1].row, isNull);
       expect(before.closed[1].folder, '/p/.tracker/9-item');
-      expect(before.letGo, isEmpty);
+      // Let go of and closed by another: its folder, not a closed one.
+      expect(
+        [for (final task in before.letGo) (task.number, task.folder)],
+        [(10, '/p/.tracker/10-item')],
+      );
     });
 
     test('the live tasks and epics it let go of and holds not again', () {
@@ -272,13 +282,116 @@ void main() {
         holds: holds,
       );
       expect(
-        [
-          for (final (:project, :item) in before.letGo)
-            '$project#${item.number}',
-        ],
+        [for (final task in before.letGo) '${task.project}#${task.number}'],
         ['/p#11', '/p#12', '/p#14'],
       );
       expect(before.closed, isEmpty);
+    });
+
+    // The first review of task 182, finding 2: a task it let go of and
+    // another closed lost its folder once archived; its row names it now.
+    test('the archived tasks it let go of and another closed, the latest '
+        'closed first, after the live ones', () {
+      final archives = {
+        '/p': TrackerArchiveRows(
+          version: 'v',
+          complete: true,
+          rows: [
+            row(
+              3,
+              heldBy: 'claude b',
+              heldBefore: ['claude a'],
+              closed: '2026-12-08T09:00:00+05:00',
+            ),
+            row(
+              4,
+              heldBy: 'claude b',
+              heldBefore: ['claude c', 'claude a2'],
+              closed: '2026-12-08T10:00:00+05:00',
+            ),
+            // Its own close: among those closed, not let go of.
+            row(
+              5,
+              heldBy: 'claude a',
+              heldBefore: ['claude a'],
+              closed: '2026-12-08T08:00:00+05:00',
+            ),
+            row(6, heldBy: 'claude b', heldBefore: ['claude c']),
+            row(
+              7,
+              kind: 'epic',
+              heldBefore: ['claude a'],
+              closed: '2026-12-08T07:00:00+05:00',
+            ),
+          ],
+        ),
+      };
+      final before = trackerTasksHeldBefore(
+        lists: [
+          list('/p', [
+            live(12, heldBefore: ['claude a']),
+          ]),
+        ],
+        archive: (project) => archives[project],
+        holds: holds,
+      );
+      expect(
+        [
+          for (final task in before.letGo)
+            (task.number, task.folder, task.row?.number),
+        ],
+        [
+          (12, '/p/.tracker/12-item', null),
+          (4, null, 4),
+          (3, null, 3),
+          (7, null, 7),
+        ],
+      );
+      expect([for (final task in before.closed) task.number], [5]);
+    });
+
+    // The first review of task 182, finding 6: two closed in one second
+    // stood by number, #89 before #118 closed first.
+    test('of two closed in one second, the earlier closed first', () {
+      const second = '2026-12-08T10:00:00+05:00';
+      final archives = {
+        '/p': TrackerArchiveRows(
+          version: 'v',
+          complete: true,
+          rows: [
+            row(89, heldBy: 'claude a', closed: second, order: 7),
+            row(118, heldBy: 'claude a', closed: second, order: 6),
+            // Without the key, as before it: by number among them.
+            row(90, heldBy: 'claude a', closed: second),
+          ],
+        ),
+      };
+      final before = trackerTasksHeldBefore(
+        lists: [
+          list('/p', [
+            live(
+              120,
+              status: TrackerStatus.done,
+              heldBy: 'claude a',
+              closed: second,
+              order: 8,
+            ),
+            live(
+              60,
+              status: TrackerStatus.done,
+              heldBy: 'claude a',
+              closed: second,
+              order: 5,
+            ),
+          ]),
+        ],
+        archive: (project) => archives[project],
+        holds: holds,
+      );
+      expect(
+        [for (final task in before.closed) task.number],
+        [60, 118, 89, 120, 90],
+      );
     });
   });
 

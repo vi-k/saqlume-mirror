@@ -1,4 +1,5 @@
 import 'package:saqlume/launch/new_session_rules.dart';
+import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_sessions.dart';
 
 /// A console of the window as the tracker sees one: what it was given.
@@ -123,19 +124,43 @@ final class FakeSessionInput implements TrackerSessionInput {
 /// unless [names] says otherwise; its row on the panel is the one [rows]
 /// gives it, and a press on a row goes to [opened]. A console is waited for
 /// a few milliseconds.
+///
+/// A holder's process has the console [byProcess] gives it; without
+/// [byProcessOnly], one it gives none has the holder's, and lives as the
+/// holder does. With it, the window's rule (task 179): a process with no
+/// console has no row, and does not live.
 TrackerSessions fakeSessions({
   Map<String, FakeSessionInput> inputs = const {},
+  Map<(String, int), FakeSessionInput> byProcess = const {},
+  bool byProcessOnly = false,
   Set<String> live = const {},
   List<NewSessionStart>? started,
   List<String>? missed,
   Map<String, String> names = const {},
   Map<String, String> rows = const {},
+  Map<(String, int), String> processRows = const {},
+  Map<String, int> holderPids = const {},
   List<String>? opened,
 }) => TrackerSessions(
   console: (holder) => inputs[holder],
+  // The console of a holder's process by its pid, as the window finds its
+  // row; a process with no console is by the holder.
+  processConsole: (holder, process) =>
+      byProcess[(holder, process.pid)] ??
+      (byProcessOnly ? null : inputs[holder]),
+  processLive: (holder, process) =>
+      byProcess.containsKey((holder, process.pid)) ||
+      !byProcessOnly && (live.contains(holder) || inputs.containsKey(holder)),
   live: (holder) => live.contains(holder) || inputs.containsKey(holder),
   name: (holder) => names[holder] ?? holder.split(' ').last,
   rowId: (holder) => rows[holder],
+  processRowId: (holder, process) =>
+      processRows[(holder, process.pid)] ??
+      (byProcessOnly ? null : rows[holder]),
+  holderProcess: (holder) => switch (holderPids[holder]) {
+    final pid? => TrackerProcess(pid: pid, startTime: 1),
+    null => null,
+  },
   open: (rowId) => opened?.add(rowId),
   start: (start) => started?.add(start),
   missed: (line) => missed?.add(line),

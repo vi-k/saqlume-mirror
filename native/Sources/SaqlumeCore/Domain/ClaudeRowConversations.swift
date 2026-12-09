@@ -26,11 +26,17 @@ struct ClaudeRowConversations: Equatable, Sendable {
         let id: String
         let vendor: AgentVendor
         let conversation: String?
+        /// The process the row is, when known.
+        var process: ProcessIdentity? = nil
     }
 
+    /// A process went on from conversation [from] to [to]: the desks rename
+    /// what [process] holds (`heldBy`, task 179). Of no known process, what
+    /// [from] holds.
     struct Move: Equatable, Sendable {
         let from: String
         let to: String
+        var process: ProcessIdentity? = nil
     }
 
     private struct Remembered: Equatable, Sendable {
@@ -64,22 +70,20 @@ struct ClaudeRowConversations: Equatable, Sendable {
     }
 
     /// The conversations that went on under another id since the last call,
-    /// and the memory brought up to `rows`. A conversation that another row of
-    /// this cycle still carries has not moved: it is that row's.
+    /// each with the process of its row, and the memory brought up to `rows`.
+    /// Each row's own: another row carrying the same conversation, before or
+    /// only now, is another process, and what it holds is not renamed with
+    /// this one's (task 179).
     mutating func moves(of rows: [Row], now: Date) -> [Move] {
         let claude = rows.filter { $0.vendor == .claude }
-        let carried = Set(claude.compactMap { $0.conversation?.lowercased() })
         var moves: [Move] = []
         for row in claude.sorted(by: { $0.id < $1.id }) {
             guard let conversation = row.conversation else {
                 self.rows[row.id]?.seen = now
                 continue
             }
-            if let old = self.rows[row.id]?.conversation,
-               old.lowercased() != conversation.lowercased(),
-               !carried.contains(old.lowercased()),
-               !moves.contains(where: { $0.from.lowercased() == old.lowercased() }) {
-                moves.append(Move(from: old, to: conversation))
+            if let old = self.rows[row.id]?.conversation, old.lowercased() != conversation.lowercased() {
+                moves.append(Move(from: old, to: conversation, process: row.process))
             }
             self.rows[row.id] = Remembered(conversation: conversation, seen: now)
         }

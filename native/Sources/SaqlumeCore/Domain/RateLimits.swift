@@ -31,6 +31,19 @@ struct RateLimitReport: Equatable, Sendable {
     /// the percentage stands, as after `/compact` until the next answer.
     /// The number kept before goes then.
     var contextCleared = false
+    /// The login the status line's own process signs in with, as its
+    /// environment names it: whose numbers these are. Nothing from a bridge
+    /// that does not say it, and the session's row names the login then.
+    ///
+    /// The process's environment, not the one the helper reads off it: a
+    /// background job's spare is started under any login and has the job's
+    /// written into its environment at the handover, which its children, the
+    /// status line among them, inherit (measured 2026-12-09, Claude Code
+    /// 2.1.340: the spare's own environment named no login, its shell's
+    /// `.claude-auth-2`). A job moved to another login runs its next line
+    /// under the new one before the helper's cycle reads the job's saved
+    /// login again (task 246).
+    var login: ClaudeLogin? = nil
 }
 
 /// The limits of one login. Sessions of the same account share them, so they

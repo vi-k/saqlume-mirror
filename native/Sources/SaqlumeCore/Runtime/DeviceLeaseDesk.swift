@@ -46,6 +46,9 @@ actor DeviceLeaseDesk {
     /// window's threads, and the old and new id of a session the cycle is
     /// handing on. Read at every call, as `isLive` is.
     private let oneCaller: @Sendable (LeaseHolder, LeaseHolder) -> Bool
+    /// Whether a process runs, by the cycle's table: a holder whose process
+    /// runs is that process's alone (`heldBy`, task 179).
+    private let isRunning: @Sendable (ProcessIdentity) -> Bool
     private let sleeper: @Sendable (Duration) async throws -> Void
     /// Told of every lease the desk gave out by itself — from the queue, or
     /// to the owner at the end of a handover — so the new holder can be told.
@@ -77,13 +80,17 @@ actor DeviceLeaseDesk {
     /// owner's word of 2026-11-28, «первые минуты после перезапуска helper
     /// не в счёт».
     private let startedAt: Date
-    /// Every id `rekey` handed on since the helper started, to the id it
-    /// lives under now. `take_device` names its caller two awaits before it
-    /// reaches the desk, so a call named by the old id can come after the
-    /// cycle's `rekey`; it is taken for the new id, or the lease would stand
-    /// under an id that is dead once the cycle ends (the lease model's
-    /// forgetful.cfg). Kept in memory only, as the queue is.
-    private var handedOn: [LeaseHolder: LeaseHolder] = [:]
+    /// The id each process `rekey` renamed goes by now, and the ids it left,
+    /// while it runs. A call names its caller two awaits before it reaches
+    /// the desk, so one under an id the process left with `/clear` can come
+    /// after the cycle's `rekey`; what it takes then stands under the id the
+    /// process goes by, not under one no conversation answers to (the lease
+    /// model's forgetful.cfg). A call under an id the process has not left
+    /// keeps it: an early one under the id after a `/clear` the cycle has
+    /// not renamed yet. By the process, not the id: a conversation
+    /// `/resume`d under the old id in another process is not renamed (task
+    /// 179).
+    private var ids: [ProcessIdentity: (now: LeaseHolder, left: Set<LeaseHolder>)] = [:]
     /// Whether the last `load()` failed to read the store. The sampling
     /// cycle then calls it again until it reads (the lease store model's
     /// load_fails.cfg): the rows the last run left would otherwise stay in
@@ -100,6 +107,7 @@ actor DeviceLeaseDesk {
         clock: @escaping @Sendable () -> Date,
         isLive: @escaping @Sendable (LeaseHolder) -> Bool,
         oneCaller: @escaping @Sendable (LeaseHolder, LeaseHolder) -> Bool = { _, _ in false },
+        isRunning: @escaping @Sendable (ProcessIdentity) -> Bool = { _ in true },
         sleeper: @escaping @Sendable (Duration) async throws -> Void = {
             try await Task.sleep(for: $0)
         },
@@ -109,6 +117,7 @@ actor DeviceLeaseDesk {
         self.clock = clock
         self.isLive = isLive
         self.oneCaller = oneCaller
+        self.isRunning = isRunning
         self.sleeper = sleeper
         self.granted = granted
         self.startedAt = clock()
@@ -151,9 +160,11 @@ actor DeviceLeaseDesk {
         var written = before.leases
         for (device, row) in read where !mine.contains(device) {
             written[device] = row
-            book.adopt(row.holder == current(row.holder) ? row : DeviceLease(
-                device: row.device, platform: row.platform, holder: current(row.holder),
-                until: row.until, apps: row.apps, takenAt: row.takenAt, claim: row.claim))
+            let holder = current(row.holder, process: row.process)
+            book.adopt(holder == row.holder ? row : DeviceLease(
+                device: row.device, platform: row.platform, holder: holder,
+                until: row.until, apps: row.apps, takenAt: row.takenAt, claim: row.claim,
+                process: row.process))
         }
         for device in mine where read[device] != book.leases[device] {
             unwritten.insert(device)
@@ -171,7 +182,7 @@ actor DeviceLeaseDesk {
         let before = book
         let now = clock()
         if now.timeIntervalSince(startedAt) >= DeviceLeaseBook.goneGrace {
-            book.notice(now: now, isLive: isLive)
+            book.notice(now: now, isLive: isLive, running: isRunning)
         }
         settle(now: now)
         try await commit(from: before)
@@ -211,24 +222,35 @@ actor DeviceLeaseDesk {
         return phones.first { $0.key == name } ?? phones.first { $0.names.contains(name) }
     }
 
+    /// [process] is the root of the caller's process, when known: the
+    /// phone held, or waited for, under the caller's id by another running
+    /// process — the conversation `/resume`d beside it — is that process's,
+    /// and the caller finds it `held` (`heldBy`, task 179).
     func take(
-        _ phone: LeasablePhone, by holder: LeaseHolder, for term: TimeInterval?,
-        apps: [String]?, queue: Bool
+        _ phone: LeasablePhone, by holder: LeaseHolder, process: ProcessIdentity? = nil,
+        for term: TimeInterval?, apps: [String]?, queue: Bool
     ) async throws -> TakeOutcome {
-        let before = book
         let now = clock()
+        if foreign(holder, at: phone.key, process: process) {
+            let (lease, waiting) = book.standing(phone.key, now: now, isLive: isLive, running: isRunning)
+            return .held(lease, waiting: waiting)
+        }
+        let before = book
         let outcome = book.take(
-            phone.key, platform: phone.platform, by: caller(holder, at: phone.key), for: term,
-            apps: apps, queue: queue, now: now, isLive: isLive)
+            phone.key, platform: phone.platform, by: caller(holder, at: phone.key, process: process),
+            process: process, for: term, apps: apps, queue: queue, now: now, isLive: isLive, running: isRunning)
         settle(now: now)
         return try await commit(answering: outcome, from: before, own: phone.key)
     }
 
     /// Frees `device` (a key, already resolved) and hands it to the first live
     /// waiter. `holder` nil is the owner's hand and frees any lease.
-    func drop(device: String, by holder: LeaseHolder?) async throws -> DeviceLease? {
+    /// [process] is the root of the caller's process, when known (`take`).
+    func drop(
+        device: String, by holder: LeaseHolder?, process: ProcessIdentity? = nil
+    ) async throws -> DeviceLease? {
         do {
-            return Self.lease(of: try await dropOrUnqueue(device: device, by: holder))
+            return Self.lease(of: try await dropOrUnqueue(device: device, by: holder, process: process))
         } catch let unsaved as DeviceLeaseUnsaved<DeviceDrop> {
             throw unsaved.map(Self.lease(of:))
         }
@@ -243,12 +265,22 @@ actor DeviceLeaseDesk {
 
     /// `drop`, telling apart a session that let go of no lease but left the
     /// queue for `device`.
-    func dropOrUnqueue(device: String, by holder: LeaseHolder?) async throws -> DeviceDrop {
+    func dropOrUnqueue(
+        device: String, by holder: LeaseHolder?, process: ProcessIdentity? = nil
+    ) async throws -> DeviceDrop {
+        if let holder, foreign(holder, at: device, process: process),
+            !book.waits(caller(holder, at: device, process: process), process: process, for: device)
+        {
+            return .dropped(nil)
+        }
         let before = book
         let now = clock()
-        let who = holder.map { caller($0, at: device) }
-        let waiting = who.map { book.leases[device]?.holder != $0 && book.waits($0, for: device) }
-        let dropped = book.drop(device, by: who, now: now, isLive: isLive)
+        let who = holder.map { caller($0, at: device, process: process) }
+        let waiting = who.map { who in
+            !book.holds(device, who, process: process, running: isRunning)
+                && book.waits(who, process: process, for: device)
+        }
+        let dropped = book.drop(device, by: who, process: process, now: now, isLive: isLive, running: isRunning)
         settle(now: now)
         let outcome: DeviceDrop = waiting == true ? .unqueued : .dropped(dropped)
         return try await commit(answering: outcome, from: before, own: device)
@@ -258,7 +290,7 @@ actor DeviceLeaseDesk {
     func seize(device: String, platform: DevicePlatform) async throws -> DeviceLease {
         let before = book
         let now = clock()
-        let lease = book.seize(device, platform: platform, now: now, isLive: isLive)
+        let lease = book.seize(device, platform: platform, now: now, isLive: isLive, running: isRunning)
         settle(now: now)
         return try await commit(answering: lease, from: before, own: device)
     }
@@ -269,7 +301,7 @@ actor DeviceLeaseDesk {
         let before = book
         let now = clock()
         let outcome = book.handOver(
-            device, to: target, grace: DeviceLeaseBook.handoverGrace, now: now, isLive: isLive)
+            device, to: target, grace: DeviceLeaseBook.handoverGrace, now: now, isLive: isLive, running: isRunning)
         settle(now: now)
         return try await commit(answering: outcome, from: before, own: device)
     }
@@ -280,18 +312,22 @@ actor DeviceLeaseDesk {
     /// `drop_device` without a `device`: the holder's only lease, its other
     /// ids' (`oneCaller`) counted. None is a success with nothing dropped;
     /// several are a question.
-    func dropOnly(by caller: LeaseHolder) async throws -> Result<DeviceLease?, DeviceChoiceError> {
-        let holder = current(caller)
+    func dropOnly(
+        by caller: LeaseHolder, process: ProcessIdentity? = nil
+    ) async throws -> Result<DeviceLease?, DeviceChoiceError> {
+        let holder = current(caller, process: process)
         let now = clock()
         let own = book.leases.values.filter {
-            ($0.holder == holder || oneCaller(holder, $0.holder)) && $0.until > now
+            $0.until > now
+                && ($0.holder == holder
+                    ? !runsElsewhere($0.process, than: process) : mine($0.holder, $0.process, holder, process))
         }
         switch own.count {
         case 0:
             return .success(nil)
         case 1:
             do {
-                return .success(try await drop(device: own[0].device, by: holder))
+                return .success(try await drop(device: own[0].device, by: holder, process: process))
             } catch let unsaved as DeviceLeaseUnsaved<DeviceLease?> {
                 throw unsaved.map { Result<DeviceLease?, DeviceChoiceError>.success($0) }
             }
@@ -300,49 +336,93 @@ actor DeviceLeaseDesk {
         }
     }
 
-    /// Hands what `old` holds and waits for to `new`: the same session under
-    /// another id. Returns whether anything moved; nothing moved writes
-    /// nothing and wakes nobody. Either way the desk remembers the hand-over,
-    /// so a call named by `old` that is still on its way lands under `new`.
-    func rekey(from old: LeaseHolder, to new: LeaseHolder) async throws -> Bool {
-        for (id, to) in handedOn where to == old { handedOn[id] = new }
-        handedOn[old] = new
-        handedOn.removeValue(forKey: new)
+    /// Hands what `old` of [process] holds and waits for to `new`: the same
+    /// process under another id (`/clear`, a `/resume` in place). What
+    /// moves is what `heldBy` gives the caller `old` of [process]: the
+    /// process's own under any id, and under `old` what a process gone, or
+    /// none, held. Returns whether anything moved; nothing moved writes
+    /// nothing and wakes nobody. A call under `old` still on its way is the
+    /// holder's by the process (`caller(_:at:process:)`); no hand-over is
+    /// kept. [bare] false keeps where it is what stands under `old` with no
+    /// process, a lease of an older build: another running process carries
+    /// `old` too, and which of the two it was, nothing says. It is taken
+    /// up by the first call under `old` (`heldBy`), not handed to [process]
+    /// (task 179).
+    func rekey(
+        from old: LeaseHolder, to new: LeaseHolder, process: ProcessIdentity? = nil, bare: Bool = true
+    ) async throws -> Bool {
         let before = book
         let now = clock()
-        guard book.rename(old, to: new, now: now) else { return false }
+        let running = isRunning
+        let moves = { (held: LeaseHolder, of: ProcessIdentity?) in
+            guard bare || of != nil || process == nil else { return false }
+            return heldBy((id: held, process: of), caller: (id: old, process: process), running: running)
+        }
+        if let process {
+            ids = ids.filter { running($0.key) }
+            let was = ids[process]
+            ids[process] = (new, (was.map { $0.left.union([$0.now]) } ?? []).union([old]).subtracting([new]))
+        }
+        guard book.rename(where: moves, to: new, process: process, now: now) else { return false }
         settle(now: now)
         try await commit(from: before)
         return true
     }
 
-    /// The id the desk holds `holder`'s leases under now: the last one
-    /// `rekey` handed it on to, or itself.
-    func current(_ holder: LeaseHolder) -> LeaseHolder { handedOn[holder] ?? holder }
-
-    /// The id a call of `holder` about `device` is made under: `current`,
-    /// unless another id of the same session (`oneCaller`) holds the phone
-    /// in force or waits for it, as a take would find it; then that id. A
-    /// Codex window stands on its old thread beside the new one after
-    /// `/new`, its lease still under the old: taken again from the new
-    /// thread, the phone is its own, not another's to queue behind, and it
-    /// lets go of it from either (the lease model's `Own`, two_callers.cfg).
-    func caller(_ holder: LeaseHolder, at device: String) -> LeaseHolder {
-        let me = current(holder)
-        let (lease, queue) = book.standing(device, now: clock(), isLive: isLive)
-        if let lease, lease.holder != me, oneCaller(me, lease.holder) { return lease.holder }
-        let place = queue.first { $0.holder != me && oneCaller(me, $0.holder) }
-        return place?.holder ?? me
+    /// The id a call of `holder` from [process] about `device` is made
+    /// under: its own, unless another id of the caller holds the phone in
+    /// force or waits for it, as a take would find it; then that id. The
+    /// caller's other id is one of its own process — a `/clear` the cycle
+    /// has not renamed yet, a late call under the id before (`heldBy`) —
+    /// or, where a process is not known, another id of the same session
+    /// (`oneCaller`): a Codex window stands on its old thread beside the
+    /// new one after `/new`, its lease still under the old, and lets go of
+    /// it from either (the lease model's `Own`, two_callers.cfg).
+    func caller(_ holder: LeaseHolder, at device: String, process: ProcessIdentity? = nil) -> LeaseHolder {
+        let holder = current(holder, process: process)
+        let (lease, queue) = book.standing(device, now: clock(), isLive: isLive, running: isRunning)
+        if let lease, lease.holder != holder, mine(lease.holder, lease.process, holder, process) {
+            return lease.holder
+        }
+        let place = queue.first { $0.holder != holder && mine($0.holder, $0.process, holder, process) }
+        return place?.holder ?? holder
     }
 
-    /// The ids `rekey` handed on, which the desk still reads as their new ones.
-    var handedOnHolders: [LeaseHolder] { Array(handedOn.keys) }
+    /// The id [process] goes by now when [holder] is one it left (`rekey`),
+    /// else [holder].
+    func current(_ holder: LeaseHolder, process: ProcessIdentity? = nil) -> LeaseHolder {
+        guard let process, let named = ids[process], named.left.contains(holder) else { return holder }
+        return named.now
+    }
 
-    /// Stops reading `holders` as the ids they were handed on to: each is a
-    /// session of its own again, as when `/resume` opens an old conversation
-    /// in another process.
-    func forgetHandOvers(of holders: Set<LeaseHolder>) {
-        for holder in holders { handedOn.removeValue(forKey: holder) }
+    /// Whether [held] of [heldProcess], another id than the caller's, is the
+    /// caller's: one of its own process, or, where either process is not
+    /// known, one the daemon names the same session (`oneCaller`).
+    private func mine(
+        _ held: LeaseHolder, _ heldProcess: ProcessIdentity?, _ caller: LeaseHolder, _ process: ProcessIdentity?
+    ) -> Bool {
+        if let heldProcess, let process { return heldProcess == process }
+        return oneCaller(caller, held)
+    }
+
+    /// Whether [held], a process of a lease or a place under the caller's
+    /// id, is another that runs: the conversation `/resume`d beside it.
+    private func runsElsewhere(_ held: ProcessIdentity?, than process: ProcessIdentity?) -> Bool {
+        guard let held, let process, held != process else { return false }
+        return isRunning(held)
+    }
+
+    /// Whether the phone stands under [holder]'s id for another running
+    /// process (`runsElsewhere`): that process's, not the caller's to take,
+    /// extend or let go of. A place in the queue under the same id is no
+    /// such thing: the book tells places apart by their process
+    /// (`LeaseParty.kin`), and the caller's own place or claim beside it
+    /// stays its own (the fifth review of task 179).
+    private func foreign(_ holder: LeaseHolder, at device: String, process: ProcessIdentity?) -> Bool {
+        let holder = current(holder, process: process)
+        let (lease, _) = book.standing(device, now: clock(), isLive: isLive, running: isRunning)
+        guard let lease, lease.holder == holder else { return false }
+        return runsElsewhere(lease.process, than: process)
     }
 
     /// The book as the helper shows it: the leases in force, the queues and
@@ -357,7 +437,7 @@ actor DeviceLeaseDesk {
     func snapshot() -> Book {
         let now = clock()
         let leases = book.leases.values.filter { $0.until > now }.sorted { $0.device < $1.device }
-        return (leases, book.standingQueues(now: now, isLive: isLive), book.handovers)
+        return (leases, book.standingQueues(now: now, isLive: isLive, running: isRunning), book.handovers)
     }
 
     /// A stream that yields after every change of the book, so the daemon can
@@ -377,7 +457,7 @@ actor DeviceLeaseDesk {
 
     /// The book's `settle`, with what it gave out told to `granted`.
     private func settle(now: Date) {
-        let given = book.settle(now: now, isLive: isLive)
+        let given = book.settle(now: now, isLive: isLive, running: isRunning)
         if !given.isEmpty { granted(given) }
     }
 
@@ -468,7 +548,7 @@ actor DeviceLeaseDesk {
     }
 
     private func rearm() {
-        let deadline = book.nextDeadline(isLive: isLive)
+        let deadline = book.nextDeadline(isLive: isLive, running: isRunning)
         if timer != nil, deadline == armedDeadline { return }
         timer?.cancel()
         timer = nil

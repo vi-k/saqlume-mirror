@@ -34,6 +34,39 @@ final class LiveHelperDaemonRateLimitTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// The login the status line's own process names is the numbers' login,
+    /// whatever the row says: a job moved from `c1` to `c2` has its next
+    /// status line run under `c2` before the cycle reads the job's saved
+    /// login again, and its row still says `c1`. Task 246, 2026-12-09: `c2`'s
+    /// week at 52% took the place of `c1`'s at 100%. A process naming no
+    /// login is the shared one's, the row's `c1` notwithstanding.
+    func testTheLimitsGoToTheLoginTheReportNamesOverTheRows() async throws {
+        let fixture = try DaemonFixture(settings: Self.monitoring)
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        let other = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+        await Self.show(
+            [
+                Self.row(conversation: Self.session, login: "c1"),
+                Self.row(id: "row-2", conversation: other, login: "c1"),
+            ],
+            in: running.daemon
+        )
+
+        _ = try await running.daemon.handle(Self.report(
+            Self.session, fiveHour: 36, sevenDay: 52, login: ClaudeLogin(storage: "/private/home/.claude-auth-2")))
+        _ = try await running.daemon.handle(Self.report(other, fiveHour: nil, sevenDay: 7, login: .unnamed))
+
+        let book = await running.daemon.rateLimitBook
+        XCTAssertEqual(book.entries, [
+            LoginRateLimits(accountSlot: nil, windows: Self.windows(fiveHour: nil, sevenDay: 7), receivedAt: Self.now),
+            LoginRateLimits(accountSlot: "c2", windows: Self.windows(fiveHour: 36, sevenDay: 52), receivedAt: Self.now),
+        ])
+        let stored = try await running.daemon.requireStore().persistence.rateLimits()
+        XCTAssertEqual(stored, book.entries)
+        await running.runtime.shutdown()
+    }
+
     /// A status line with `refreshInterval: 1` says the same numbers every
     /// second: nothing moves, in memory or in the database, both keeping the
     /// moment the numbers last changed, and no snapshot goes out. New numbers
@@ -204,10 +237,12 @@ final class LiveHelperDaemonRateLimitTests: XCTestCase {
     }
 
     private static func report(
-        _ sessionID: String, fiveHour: Double?, sevenDay: Double?, at moment: Date = now
+        _ sessionID: String, fiveHour: Double?, sevenDay: Double?, at moment: Date = now,
+        login: ClaudeLogin? = nil
     ) -> HelperRouteRequest {
         .rateLimits(RateLimitReport(
-            sessionID: sessionID, windows: windows(fiveHour: fiveHour, sevenDay: sevenDay), timestamp: moment))
+            sessionID: sessionID, windows: windows(fiveHour: fiveHour, sevenDay: sevenDay), timestamp: moment,
+            login: login))
     }
 
     private static func row(id: String = "row-1", conversation: String, login: String?) -> AgentSession {

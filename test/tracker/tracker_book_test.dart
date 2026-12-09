@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -24,6 +25,7 @@ Map<String, Object?> itemJson(
   int? epic,
   bool isEpic = false,
   Object? session,
+  Object? sessionProcess,
   Object? mode,
 }) => {
   'number': number,
@@ -40,6 +42,7 @@ Map<String, Object?> itemJson(
   'header_broken': false,
   'duplicate': false,
   'session': ?session,
+  'session_process': ?sessionProcess,
   'mode': ?mode,
 };
 
@@ -504,6 +507,74 @@ void main() {
         }
       });
     }
+
+    test(
+      'the console typed into is named with its process (task 179)',
+      () async {
+        final own = FakeSessionInput();
+        final item = itemJson(2, title: 'Refunds', session: 'claude b2')
+          ..['session_process'] = {'pid': 7, 'start_time': 1};
+        final book = await over(
+          [item],
+          fakeSessions(
+            byProcess: {('claude b2', 7): own},
+            byProcessOnly: true,
+            live: {'claude b2'},
+          ),
+        );
+
+        await book.change(
+          project,
+          const TrackerComment(number: 2, text: 'Refunds first.'),
+          words: en,
+        );
+
+        final payload = helper.requests
+            .lastWhere((request) => request.type == 'tracker_change')
+            .payload;
+        expect(payload['typing'], 'claude b2');
+        expect(payload['typing_process'], {'pid': 7, 'start_time': 1});
+        expect(own.sent, hasLength(1));
+      },
+    );
+
+    test('a decision another process took under the same id meanwhile goes '
+        'into that process\'s console (task 179)', () async {
+      final before = FakeSessionInput();
+      final now = FakeSessionInput();
+      Map<String, Object?> held(int pid) =>
+          itemJson(2, title: 'Refunds', session: 'claude b2')
+            ..['session_process'] = {'pid': pid, 'start_time': pid};
+      final book = await over(
+        [held(7)],
+        fakeSessions(
+          byProcess: {('claude b2', 7): before, ('claude b2', 9): now},
+          byProcessOnly: true,
+          live: {'claude b2'},
+        ),
+      );
+      helper.replyBy(
+        'tracker_change',
+        (payload) => {
+          ...listJson(project, revision: 2, items: [held(9)]),
+          'noted': false,
+          'note_for': 'claude b2',
+        },
+      );
+
+      await book.change(
+        project,
+        const TrackerDecideOffer(
+          number: 2,
+          offer: 1,
+          decision: TrackerOfferDecision.fix,
+        ),
+        words: en,
+      );
+
+      expect(before.sent, isEmpty);
+      expect(now.sent, [told(en.trackerToldOfferFix('task', 1, 2, 'Refunds'))]);
+    });
 
     // The codex review of task 181, round 4: a press in a task's card
     // before the project's first list was read.
@@ -2032,6 +2103,140 @@ void main() {
         expect(lead.sent, hasLength(1));
       });
 
+      test('End the session ends the console of the epic\'s process, not '
+          'another row of its conversation (task 179)', () async {
+        final resumed = FakeSessionInput();
+        final own = FakeSessionInput();
+        Map<String, Object?> led() =>
+            epic()..['session_process'] = {'pid': 7, 'start_time': 1};
+
+        final away = await over([
+          led(),
+        ], fakeSessions(inputs: {'claude l1': resumed}, byProcessOnly: true));
+        expect(
+          away.canEnd(project, 1),
+          isFalse,
+          reason: 'its process has no row',
+        );
+        away.endSession(project, 1, words: en);
+        expect(resumed.sent, isEmpty);
+
+        final book = await over(
+          [led()],
+          fakeSessions(
+            inputs: {'claude l1': resumed},
+            byProcess: {('claude l1', 7): own},
+            byProcessOnly: true,
+          ),
+        );
+        expect(book.canEnd(project, 1), isTrue);
+        book.endSession(project, 1, words: en);
+        expect(own.sent, [told(en.trackerToldEnd('asked', 1, 'Icons'))]);
+        expect(resumed.sent, isEmpty);
+      });
+
+      test('the lead of another process under the same id is no lead '
+          'wrapping up: End the session asks it, and cuts no turn of it '
+          '(the fifth review of task 179)', () async {
+        final first = FakeSessionInput();
+        final second = FakeSessionInput(atWork: true);
+        Map<String, Object?> led(int pid) =>
+            epic()..['session_process'] = {'pid': pid, 'start_time': 1};
+        final book = await over(
+          [led(7)],
+          fakeSessions(
+            byProcess: {('claude l1', 7): first, ('claude l1', 8): second},
+            byProcessOnly: true,
+          ),
+        );
+        book.endSession(project, 1, words: en);
+        expect(first.sent, hasLength(1));
+
+        helper.reply(
+          'tracker_list',
+          listJson(project, revision: 2, items: [led(8)]),
+        );
+        await book.watch(project);
+        final wrapping = book.wrappingUp(project, 1);
+        book.endSession(project, 1, words: en);
+
+        expect(wrapping, isFalse);
+        expect(second.ended, 0);
+        expect(book.wrappingUp(project, 1), isTrue);
+      });
+
+      test('an epic naming no process: the lead asked is its row\'s, and '
+          'another process taking the epic is no lead wrapping up (the sixth '
+          'review of task 179)', () async {
+        final first = FakeSessionInput();
+        final second = FakeSessionInput(atWork: true);
+        final book = await over(
+          [epic()],
+          fakeSessions(
+            inputs: {'claude l1': first},
+            byProcess: {('claude l1', 8): second},
+            holderPids: {'claude l1': 7},
+          ),
+        );
+        book.endSession(project, 1, words: en);
+        expect(first.sent, hasLength(1));
+
+        helper.reply(
+          'tracker_list',
+          listJson(
+            project,
+            revision: 2,
+            items: [
+              epic()..['session_process'] = {'pid': 8, 'start_time': 1},
+            ],
+          ),
+        );
+        await book.watch(project);
+        final wrapping = book.wrappingUp(project, 1);
+        book.endSession(project, 1, words: en);
+
+        expect(wrapping, isFalse);
+        expect(second.ended, 0);
+      });
+
+      test('an epic naming no process: its lead asked goes on with /clear '
+          'and the conversation is opened again in another process, which is '
+          'neither asked to wrap up nor ended (the seventh review of task '
+          '179)', () async {
+        final first = FakeSessionInput(atWork: true);
+        final second = FakeSessionInput();
+        final pids = {'claude l1': 7};
+        final book = await over(
+          [epic()],
+          fakeSessions(
+            inputs: {'claude l1': second},
+            byProcess: {('claude l1', 7): first, ('claude l1', 8): second},
+            holderPids: pids,
+          ),
+        );
+        book.endSession(project, 1, words: en);
+        expect(first.sent, isEmpty);
+
+        pids['claude l1'] = 8;
+        first.atWork = false;
+        helper.reply(
+          'tracker_list',
+          listJson(project, revision: 2, items: [epic()]),
+        );
+        await book.watch(project);
+        // A snapshot asks the leads again, P1's turn over.
+        helper.publish(snapshotWith({project: 2}));
+        await pumpEventQueue();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        final wrapping = book.wrappingUp(project, 1);
+        book.endSession(project, 1, words: en);
+
+        expect(first.sent, isEmpty);
+        expect(wrapping, isFalse);
+        expect(second.ended, 0);
+        expect(first.ended, 0);
+      });
+
       test('End the session pressed again while it wraps up ends it at '
           'once', () async {
         final lead = FakeSessionInput();
@@ -2556,6 +2761,59 @@ void main() {
         expect(idsOf('tracker_events_seen'), [project, '0-5']);
       });
 
+      // Task 179: the holder's process `/clear`ed and another `/resume`d its
+      // old conversation; both rows carry it for a while. The owner's words
+      // and the events go into the console of the holder's process.
+      test("the owner's words and the events go into the console of the "
+          "holder's process, not of another row of its conversation", () async {
+        final own = FakeSessionInput();
+        final resumed = FakeSessionInput();
+        final items = [
+          itemJson(
+            2,
+            title: 'Pay',
+            session: 'claude a1',
+            sessionProcess: {'pid': 7, 'start_time': 1},
+          ),
+        ];
+        final book = await over(
+          items,
+          fakeSessions(
+            inputs: {'claude a1': resumed},
+            byProcess: {('claude a1', 7): own},
+          ),
+        );
+        helper.reply('tracker_change', {
+          ...listJson(project, revision: 2, items: items),
+          'events': [
+            {
+              'id': '2-1',
+              'number': 2,
+              'session': 'claude a1',
+              'text': '[event 2-1] Saqlume: one.',
+              'process': {'pid': 7, 'start_time': 1},
+            },
+          ],
+        });
+        await book.change(
+          project,
+          const TrackerReturnToStage(number: 2, stage: 'plan'),
+        );
+        await pumpEventQueue();
+        helper.reply('tracker_change', {
+          ...listJson(project, revision: 3, items: items),
+          'word': {'id': '0-5', 'session': 'claude a1'},
+        });
+        await comment(book);
+        await pumpEventQueue();
+
+        expect(own.sent, hasLength(2));
+        expect(own.sent.first, contains('[event 2-1]'));
+        expect(own.sent.last, contains('commented on task 2'));
+        expect(resumed.sent, isEmpty);
+        expect(resumed.putIn, isEmpty);
+      });
+
       test('events for a console not taking words are said missed at '
           'once', () async {
         final console = FakeSessionInput(ready: false);
@@ -2668,6 +2926,223 @@ void main() {
     List<int> numbers(TrackerArchiveRows rows) => [
       for (final row in rows.rows) row.number,
     ];
+
+    // The first review of task 182, finding 4: the helper answers a
+    // snapshot by number, with the row it has now; a task reopened and
+    // closed again since the rows were read gave the older row the newer
+    // close's folder.
+    test("a snapshot's folder is the row's whose commit the helper "
+        'answered; another close reads the list again', () async {
+      helper.reply(
+        'tracker_list',
+        listJson(project, archive: archiveJson('v1')),
+      );
+      pagesOf('v1', [
+        [rowJson(118)],
+      ]);
+      final newer = {...rowJson(118), 'commit': 'feed118'};
+      helper.replyBy(
+        'tracker_archived_task',
+        (_) => {
+          'archived': true,
+          'row': newer,
+          'item': itemJson(118),
+          'folder': '/cache/118-feed118',
+          'body': '',
+          'entries': <Object?>[],
+        },
+      );
+      final (_, book) = await connected();
+      await book.watch(project);
+      await pumpEventQueue();
+      final older = book.archived(project, 118)!;
+      expect(older.commit, 'c0ffee118');
+      int lists() =>
+          helper.requests.where((r) => r.type == 'tracker_list').length;
+      final listed = lists();
+      helper.reply(
+        'tracker_list',
+        listJson(project, revision: 2, archive: archiveJson('v2')),
+      );
+      pagesOf('v2', [
+        [newer],
+      ]);
+
+      expect(book.archivedFolder(project, older), isNull);
+      await pumpEventQueue();
+
+      expect(
+        book.archivedFolder(project, older),
+        isNull,
+        reason: 'the folder of another close',
+      );
+      expect(lists(), greaterThan(listed));
+      final now = book.archived(project, 118)!;
+      expect(now.commit, 'feed118');
+      expect(book.archivedFolder(project, now), '/cache/118-feed118');
+    });
+
+    // The third review of task 182, finding 5: the answer for another close
+    // read the list again, but not the archive's pages it named, and the
+    // wait ended while the book still had the older row: a Command-click
+    // went on to the session's file of the name.
+    test('the answer for another close is awaited until the archive has '
+        'its row', () async {
+      helper.reply(
+        'tracker_list',
+        listJson(project, archive: archiveJson('v1')),
+      );
+      pagesOf('v1', [
+        [rowJson(118)],
+      ]);
+      final newer = {...rowJson(118), 'commit': 'feed118'};
+      helper.replyBy(
+        'tracker_archived_task',
+        (_) => {
+          'archived': true,
+          'row': newer,
+          'item': itemJson(118),
+          'folder': '/cache/118-feed118',
+          'body': '',
+          'entries': <Object?>[],
+        },
+      );
+      final (_, book) = await connected();
+      await book.watch(project);
+      await pumpEventQueue();
+      final older = book.archived(project, 118)!;
+      helper
+        ..reply(
+          'tracker_list',
+          listJson(project, revision: 2, archive: archiveJson('v2')),
+        )
+        ..hold('tracker_archive');
+      pagesOf('v2', [
+        [newer],
+      ]);
+
+      expect(book.archivedFolder(project, older), isNull);
+      final asked = book.archivedFolderAsked(project, older)!;
+      var answered = false;
+      unawaited(asked.then((_) => answered = true));
+      await pumpEventQueue();
+      expect(book.archived(project, 118)!.commit, 'c0ffee118');
+      expect(answered, isFalse, reason: "the archive's page is out");
+
+      helper.letGo('tracker_archive');
+      await pumpEventQueue();
+      expect(answered, isTrue);
+      final now = book.archived(project, 118)!;
+      expect(now.commit, 'feed118');
+      expect(book.archivedFolder(project, now), '/cache/118-feed118');
+    });
+
+    test('the answer for another close is awaited no longer than a failed '
+        'page', () async {
+      helper.reply(
+        'tracker_list',
+        listJson(project, archive: archiveJson('v1')),
+      );
+      pagesOf('v1', [
+        [rowJson(118)],
+      ]);
+      helper.replyBy(
+        'tracker_archived_task',
+        (_) => {
+          'archived': true,
+          'row': {...rowJson(118), 'commit': 'feed118'},
+          'item': itemJson(118),
+          'folder': '/cache/118-feed118',
+          'body': '',
+          'entries': <Object?>[],
+        },
+      );
+      final (_, book) = await connected();
+      await book.watch(project);
+      await pumpEventQueue();
+      final older = book.archived(project, 118)!;
+      helper
+        ..reply(
+          'tracker_list',
+          listJson(project, revision: 2, archive: archiveJson('v2')),
+        )
+        ..refuse(
+          'tracker_archive',
+          code: 'tracker_unavailable',
+          message: 'The tracker is not there.',
+        );
+
+      expect(book.archivedFolder(project, older), isNull);
+      await book.archivedFolderAsked(project, older);
+      expect(book.archiveProblem(project), isNotNull);
+      expect(book.archivedFolderAsked(project, older), isNull);
+    });
+
+    // The second review of task 182, finding 1: a Command-click waits for
+    // the snapshot asked for, which the first one did not, and opened
+    // another file of the name.
+    test('a snapshot asked for is awaited until the helper answered, its '
+        'folder told by then', () async {
+      helper.reply(
+        'tracker_list',
+        listJson(project, archive: archiveJson('v1')),
+      );
+      pagesOf('v1', [
+        [rowJson(118)],
+      ]);
+      helper
+        ..reply('tracker_archived_task', {
+          'archived': true,
+          'row': rowJson(118),
+          'item': itemJson(118),
+          'folder': '/cache/118-c0ffee118',
+          'body': '',
+          'entries': <Object?>[],
+        })
+        ..hold('tracker_archived_task');
+      final (_, book) = await connected();
+      await book.watch(project);
+      await pumpEventQueue();
+      final row = book.archived(project, 118)!;
+      expect(book.archivedFolderAsked(project, row), isNull, reason: 'unasked');
+
+      expect(book.archivedFolder(project, row), isNull);
+      final asked = book.archivedFolderAsked(project, row);
+      expect(asked, isNotNull);
+      var answered = false;
+      unawaited(asked!.then((_) => answered = true));
+      await pumpEventQueue();
+      expect(answered, isFalse, reason: 'the helper holds its answer');
+
+      helper.letGo('tracker_archived_task');
+      await pumpEventQueue();
+      expect(answered, isTrue);
+      expect(book.archivedFolder(project, row), '/cache/118-c0ffee118');
+      expect(book.archivedFolderAsked(project, row), isNull);
+    });
+
+    test('a refused snapshot is awaited no longer', () async {
+      helper
+        ..reply('tracker_list', listJson(project, archive: archiveJson('v1')))
+        ..refuse(
+          'tracker_archived_task',
+          code: 'tracker_no_item',
+          message: 'No such item.',
+        );
+      pagesOf('v1', [
+        [rowJson(118)],
+      ]);
+      final (_, book) = await connected();
+      await book.watch(project);
+      await pumpEventQueue();
+      final row = book.archived(project, 118)!;
+
+      expect(book.archivedFolder(project, row), isNull);
+      final asked = book.archivedFolderAsked(project, row)!;
+      await asked;
+      expect(book.archivedFolder(project, row), isNull);
+      expect(book.archivedFolderAsked(project, row), isNull);
+    });
 
     test('archive rows are read in pages after the version changes', () async {
       helper.reply(
@@ -3549,6 +4024,40 @@ void main() {
         '$folder release_holder codex k1',
         '$folder release_holder codex k2',
       ]);
+    });
+
+    test('lets go with the row\'s process: what another process holds '
+        'under its id stays (task 179)', () async {
+      helper.reply('tracker_change', listJson(folder, revision: 2));
+      final (_, book) = await connected();
+      final holding = BookTrackerHolding(book, home: home.path);
+      const started = '2026-08-24T08:00:00.123Z';
+
+      await holding.release([
+        AgentSession.fromJson(
+          agentSessionJson(
+            id: 'r',
+            vendor: 'claude',
+            conversationId: 'c1',
+            cwd: '~/app',
+            jobId: 'j',
+            pid: 4242,
+            startedAt: started,
+          ),
+        ),
+      ]);
+
+      final change = helper.requests
+          .lastWhere((request) => request.type == 'tracker_change')
+          .payload['change'];
+      expect(change, {
+        'kind': 'release_holder',
+        'holder': 'claude c1',
+        'process': {
+          'pid': 4242,
+          'start_time': DateTime.parse(started).microsecondsSinceEpoch,
+        },
+      });
     });
 
     test(

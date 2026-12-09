@@ -36,9 +36,11 @@ extension LiveHelperDaemon {
             clock: dependencies.clock,
             isLive: { [shared] in Self.isLive($0, in: registry, rows: shared.snapshot()?.agents ?? []) },
             oneCaller: { Self.oneCaller($0, $1, in: registry) },
+            isRunning: { registry.running($0) },
             granted: { leases in
                 for lease in leases {
-                    Self.tell(lease.holder, Self.grantNotice(lease, in: language()), in: box)
+                    Self.tell(
+                        lease.holder, Self.grantNotice(lease, in: language()), in: box, process: lease.process)
                 }
             }
         )
@@ -111,25 +113,25 @@ extension LiveHelperDaemon {
         // 2026-12-01, «бери вариант 3»). The word is still checked as a
         // duration, so a typo is told and not taken for a wish to queue.
         let queue = try Self.leaseDuration(take.wait, longest: .infinity) != nil
-        let holder = try await callerLeaseHolder(context)
+        let (holder, process) = try await callerHolderAndProcess(context)
         let desk = try requireDeviceLeaseDesk()
         let phone = try await phone(named: take.device, at: desk, for: holder)
         let (outcome, stored) = try await saved {
-            try await desk.take(phone, by: holder, for: term, apps: take.apps, queue: queue)
+            try await desk.take(phone, by: holder, process: process, for: term, apps: take.apps, queue: queue)
         }
         // The desk took it for the id the caller lives under now, which a
         // cycle between the naming and the desk may have changed, or for
         // another id of the same session that holds or waits for the phone.
-        let caller = await desk.caller(holder, at: phone.key)
+        let caller = await desk.caller(holder, at: phone.key, process: process)
         let answer = await takeAnswer("device_take", outcome, device: phone.key, caller: caller, desk: desk)
         return Self.marked(answer, saved: stored)
     }
 
     func dropDevice(_ device: String?, context: RequestContext) async throws -> HelperRouteResponse {
-        let holder = try await callerLeaseHolder(context)
+        let (holder, process) = try await callerHolderAndProcess(context)
         let desk = try requireDeviceLeaseDesk()
         guard let device else {
-            let (choice, stored) = try await saved { try await desk.dropOnly(by: holder) }
+            let (choice, stored) = try await saved { try await desk.dropOnly(by: holder, process: process) }
             switch choice {
             case let .success(dropped):
                 return Self.marked(Self.dropAnswer("device_drop", dropped: dropped), saved: stored)
@@ -140,7 +142,9 @@ extension LiveHelperDaemon {
         guard let key = try await leaseKey(named: device, at: desk) else {
             throw DeviceLeaseRefusal.noSuchDevice
         }
-        let (outcome, stored) = try await saved { try await desk.dropOrUnqueue(device: key, by: holder) }
+        let (outcome, stored) = try await saved {
+            try await desk.dropOrUnqueue(device: key, by: holder, process: process)
+        }
         guard case let .dropped(dropped) = outcome else {
             // A place in the queue, not a lease: the phone is still whoever's
             // it was, and the agent waits for it no more.
@@ -148,10 +152,9 @@ extension LiveHelperDaemon {
                 "result": .string("unqueued"), "device": .string(key),
             ]), saved: stored)
         }
-        let caller = await desk.current(holder)
         if dropped == nil,
            let other = await desk.snapshot().leases.first(where: { $0.device == key }),
-           other.holder != caller, !Self.oneCaller(other.holder, caller, in: sessionRegistry) {
+           !ours(other.holder, process: other.process, holder, process: process) {
             // Someone else's: the lease stands, and the agent is told whose it
             // is rather than told it dropped something it never held.
             let namer = leaseHolderNamer(rows: shared.snapshot()?.agents ?? [])
@@ -167,7 +170,7 @@ extension LiveHelperDaemon {
     }
 
     func describeDevices(context: RequestContext) async throws -> HelperRouteResponse {
-        let holder = try await callerLeaseHolder(context)
+        let (holder, process) = try await callerHolderAndProcess(context)
         let desk = try requireDeviceLeaseDesk()
         let phones = try await leasablePhones()
         let (leases, queues, handovers) = await desk.snapshot()
@@ -193,12 +196,12 @@ extension LiveHelperDaemon {
                     "until": .string(Self.leaseMoment(lease.until)),
                     "until_local": .string(Self.leaseClock(lease.until)),
                     "apps": .array(lease.apps.map(JSONValue.string)),
-                    "yours": .bool(Self.ours(lease.holder, holder, in: sessionRegistry)),
+                    "yours": .bool(ours(lease.holder, process: lease.process, holder, process: process)),
                 ].merging(Self.handoverField(handovers[phone.key])) { $1 })
             }
             let queue = queues[phone.key] ?? []
             entry["waiting"] = .array(queue.map { Self.waiterEntry($0, namer: namer) })
-            if let index = queue.firstIndex(where: { Self.ours($0.holder, holder, in: sessionRegistry) }) {
+            if let index = queue.firstIndex(where: { ours($0.holder, process: $0.process, holder, process: process) }) {
                 entry["place"] = .number(Double(index + 1))
             }
             return .object(entry)
@@ -247,8 +250,9 @@ extension LiveHelperDaemon {
         var notice: [String: JSONValue] = [:]
         if let before, case .session = before.holder {
             let words = Self.seizeNotice(lease, in: resolvedLanguage())
-            Self.tell(goesBy(before.holder), words, in: leaseNoticeBox)
-            notice = Self.noticeHolder(before.holder).merging(["notice": .string(words)]) { $1 }
+            Self.tell(before.holder, words, in: leaseNoticeBox, process: before.process)
+            notice = Self.noticeHolder(before.holder, process: before.process)
+                .merging(["notice": .string(words)]) { $1 }
         }
         let answer = Self.marked(await takeAnswer(
             "device_lease_seized", .taken(lease), device: phone.key, caller: .owner, desk: desk), saved: stored)
@@ -269,25 +273,38 @@ extension LiveHelperDaemon {
     /// words are not the helper's to post.
     ///
     /// The window names the holder its answer named; since then `/clear`
-    /// may have handed the session on, and its notes with it ([goesBy]).
+    /// may have renamed the holder of the phone, and its notes with it: the
+    /// id its process goes by now (`DeviceLeaseDesk.current`).
+    ///
+    /// [named] of [process], the process the answer named the note for: a
+    /// note for another process under the same id stays, and one that goes
+    /// back goes back for that process (task 179). A window before it names
+    /// none, and the lease's process stands for it.
     func takeLeaseNotice(
-        _ device: String, of named: LeaseHolder, back: String?, context: RequestContext
+        _ device: String, of named: LeaseHolder, process given: ProcessIdentity? = nil, back: String?,
+        context: RequestContext
     ) async throws -> HelperRouteResponse {
         guard try await passesOwnersLocks(context) else { throw DeviceLeaseRefusal.ownerOnly }
-        let holder = goesBy(named)
         let desk = try requireDeviceLeaseDesk()
         let key = try await leaseKey(named: device, at: desk) ?? device
+        let standing = await desk.snapshot().leases.first { $0.device == key }?.process
+        // The window names a row's process by its start to the millisecond:
+        // the session's own (task 179).
+        let process = given.map { Self.rowProcess($0, among: sessionRegistry.sessions()) } ?? standing
+        let holder = await desk.current(named, process: process)
         var payload: [String: JSONValue] = ["device": .string(key)]
         guard case let .session(vendor, sessionID) = holder, let box = leaseNoticeBox else {
             return HelperRouteResponse(type: "lease_notice", payload: payload)
         }
-        let notices = await leaseNotices(about: key, for: holder, at: desk)
+        let notices = await leaseNotices(about: key, for: holder, process: process, at: desk)
         if let back {
             if notices.contains(back) {
-                _ = box.withdraw(back, vendor: vendor, sessionID: sessionID)
-                try? box.post(back, vendor: vendor, sessionID: sessionID)
+                _ = box.withdraw(back, vendor: vendor, sessionID: sessionID, process: process)
+                try? box.post(back, vendor: vendor, sessionID: sessionID, process: process)
             }
-        } else if let notice = notices.first(where: { box.withdraw($0, vendor: vendor, sessionID: sessionID) }) {
+        } else if let notice = notices.first(where: {
+            box.withdraw($0, vendor: vendor, sessionID: sessionID, process: process)
+        }) {
             payload["notice"] = .string(notice)
         }
         return HelperRouteResponse(type: "lease_notice", payload: payload)
@@ -297,12 +314,18 @@ extension LiveHelperDaemon {
     /// leases stand now: the phone is its claim ([grantNotice]), it is asked
     /// to give the phone up ([handoverNotice]), or the owner took it
     /// ([seizeNotice]: the owner's lease now, taken when the note says).
-    func leaseNotices(about key: String, for holder: LeaseHolder, at desk: DeviceLeaseDesk) async -> [String] {
+    ///
+    /// A lease of another process than [process] under the same id is not
+    /// [holder]'s (task 179).
+    func leaseNotices(
+        about key: String, for holder: LeaseHolder, process: ProcessIdentity? = nil, at desk: DeviceLeaseDesk
+    ) async -> [String] {
         let (leases, _, handovers) = await desk.snapshot()
         guard let lease = leases.first(where: { $0.device == key }) else { return [] }
         let language = resolvedLanguage()
         var notices: [String] = []
-        if Self.same(lease.holder, holder) {
+        let theirs = lease.process.flatMap { held in process.map { held != $0 } } ?? false
+        if Self.same(lease.holder, holder), !theirs {
             if lease.claim { notices.append(Self.grantNotice(lease, in: language)) }
             if let handover = handovers[key] { notices.append(Self.handoverNotice(lease, handover, in: language)) }
         }
@@ -327,7 +350,7 @@ extension LiveHelperDaemon {
         switch outcome {
         case let .handingOver(lease, handover):
             let notice = Self.handoverNotice(lease, handover, in: resolvedLanguage())
-            Self.tell(goesBy(lease.holder), notice, in: leaseNoticeBox)
+            Self.tell(lease.holder, notice, in: leaseNoticeBox, process: lease.process)
             var payload: [String: JSONValue] = [
                 "result": .string("handing_over"),
                 "device": .string(lease.device),
@@ -336,7 +359,7 @@ extension LiveHelperDaemon {
             ]
             if case .session = lease.holder {
                 payload["notice"] = .string(notice)
-                payload.merge(Self.noticeHolder(lease.holder)) { $1 }
+                payload.merge(Self.noticeHolder(lease.holder, process: lease.process)) { $1 }
             }
             payload.merge(Self.handoverField(handover)) { $1 }
             answer = HelperRouteResponse(type: type, payload: payload)
@@ -405,10 +428,15 @@ extension LiveHelperDaemon {
         let held = Dictionary(leases.map { ($0.device, $0) }, uniquingKeysWith: { first, _ in first })
         let caller = LeaseHolder.session(vendor: check.vendor, sessionID: check.sessionID)
         // A lease of another id of the caller's session is its own: a Codex
-        // window on two threads after `/new` (`oneCaller(_:_:in:)`).
+        // window on two threads after `/new` (`oneCaller(_:_:in:)`). One of
+        // another running process under the caller's id is not (`heldBy`,
+        // task 179).
         let registry = sessionRegistry
-        let mine = Set(leases.filter { Self.ours($0.holder, caller, in: registry) }.map(\.device))
-        let others = leases.filter { !Self.ours($0.holder, caller, in: registry) }
+        func ours(_ lease: DeviceLease) -> Bool {
+            Self.ours(lease.holder, process: lease.process, caller, process: check.process, in: registry)
+        }
+        let mine = Set(leases.filter(ours).map(\.device))
+        let others = leases.filter { !ours($0) }
         let listed = deviceLeaseState.phones
         let phones = Self.guardPhones(
             listed: listed, leases: leases,
@@ -609,7 +637,12 @@ extension LiveHelperDaemon {
     ///
     /// [moves] are `claudeConversationMoves(of:now:)` of the same cycle, told
     /// to the registry with its sessions: the old ids stay live there until
-    /// this hands what they held on, and then no longer.
+    /// the cycle has renamed what they held, and then no longer.
+    ///
+    /// Each move renames what its process holds (`heldBy`): an id one
+    /// process leaves and another takes up in the same cycle — `/clear`
+    /// there, `/resume` of that conversation here — keeps what the second
+    /// holds, in whatever order the moves come (task 179).
     ///
     /// A Codex window's `/new` and `/resume` go the same way, by the thread
     /// the window showed (`threadMoves`, `CodexWindowThreads`), told to the
@@ -624,29 +657,60 @@ extension LiveHelperDaemon {
         sessions: [TrackedAgentSession], processes: [ProcessSnapshot]
     ) async {
         guard !moves.isEmpty || !threadMoves.isEmpty else { return }
-        defer { sessionRegistry.handedOn(Set((moves + threadMoves).map(\.from))) }
         let all = moves.map { (AgentVendor.claude, $0) } + threadMoves.map { (AgentVendor.codex, $0) }
+        func bare(_ vendor: AgentVendor, _ move: ClaudeRowConversations.Move) -> Bool {
+            !Self.carriedElsewhere(move.from, vendor: vendor, than: move.process, in: sessions)
+        }
         // First, before any wait: a note told to the old id meanwhile goes
         // to the new one, whose calls read it.
-        for (vendor, move) in all { handNotices(vendor: vendor, from: move.from, to: move.to) }
+        for (vendor, move) in all {
+            handNotices(vendor: vendor, from: move.from, to: move.to, process: move.process, bare: bare(vendor, move))
+        }
         if let desk = deviceLeaseDesk {
             for (vendor, move) in all {
                 do {
                     _ = try await desk.rekey(
                         from: .session(vendor: vendor, sessionID: move.from),
-                        to: .session(vendor: vendor, sessionID: move.to))
+                        to: .session(vendor: vendor, sessionID: move.to),
+                        process: move.process,
+                        bare: bare(vendor, move))
                 } catch {
                     logFailure(component: "device_lease", operation: "rekey", error: error)
                 }
             }
             // The desk told the old id of a phone granted it until the rekey
             // (`granted`, outside the helper's turn): that note goes too.
+            let registry = sessionRegistry
             for (vendor, move) in all {
-                leaseNoticeBox?.handOn(vendor: vendor, from: move.from, to: move.to)
+                leaseNoticeBox?.handOn(
+                    vendor: vendor, from: move.from, to: move.to, process: move.process,
+                    running: { registry.running($0) }, bare: bare(vendor, move))
             }
         }
-        for (vendor, move) in all {
-            await handTheTrackerToTheNewSession(move, vendor: vendor, sessions: sessions, processes: processes)
+        // One change a tracker for all the cycle's moves: who held its items
+        // before is renamed by one mapping, so a ring of moves swaps them
+        // (task 179).
+        let rekeys = all.map { vendor, move in
+            TrackerRekey(
+                from: "\(vendor.rawValue) \(move.from)", to: "\(vendor.rawValue) \(move.to)",
+                process: move.process, bare: bare(vendor, move))
+        }
+        let own = Set(all.compactMap { vendor, move in
+            trackerProjectOfTheMove(move, vendor: vendor, sessions: sessions, processes: processes)
+        })
+        await handTheTrackerToTheNewSessions(rekeys, own: own)
+    }
+
+    /// Whether a session of another process than [process] carries [id]
+    /// now: the conversation one process left, `/resume`d in another. What
+    /// stands under [id] with no process is then not the leaving process's
+    /// to take along (task 179).
+    nonisolated static func carriedElsewhere(
+        _ id: String, vendor: AgentVendor, than process: ProcessIdentity?, in sessions: [TrackedAgentSession]
+    ) -> Bool {
+        guard let process else { return false }
+        return sessions.contains {
+            $0.vendor == vendor && $0.agentSessionID == id && $0.ownProcess.map { $0 != process } ?? false
         }
     }
 
@@ -700,60 +764,82 @@ extension LiveHelperDaemon {
         claudeRowConversations.moves(
             of: sessions.map {
                 ClaudeRowConversations.Row(
-                    id: $0.id, vendor: $0.vendor, conversation: $0.agentSessionID)
+                    id: $0.id, vendor: $0.vendor, conversation: $0.agentSessionID, process: $0.ownProcess)
             },
             now: now)
     }
 
-    /// What the old session held in its project's tracker, tasks and epics
-    /// alike, goes to the new one: a lead keeps its epic through `/clear`,
-    /// and a Codex window's through `/new`.
-    /// The project is the one the session's folder is in; one without a
-    /// tracker has nothing to hand over, and none is made for it.
-    private func handTheTrackerToTheNewSession(
+    /// The project of the folder the session that moved is in, when that
+    /// project has a tracker or a desk: the moves are handed on there even
+    /// when the helper has had no desk for it yet.
+    private func trackerProjectOfTheMove(
         _ move: ClaudeRowConversations.Move, vendor: AgentVendor,
         sessions: [TrackedAgentSession], processes: [ProcessSnapshot]
-    ) async {
+    ) -> String? {
         let (_, shape) = sessionRegistry.sessionsAndShape()
-        guard let session = Self.tracked(vendor, move.to, sessions: sessions, shape: shape),
+        guard let session = move.process.flatMap({ process in sessions.first { $0.ownProcess == process } })
+                ?? Self.tracked(vendor, move.to, sessions: sessions, shape: shape),
               let folder = processes.first(where: { $0.identity == session.rootIdentity })?.cwd,
-              let project = Self.trackerProject(of: folder) else { return }
-        if trackerState.desks[project] == nil, !TrackerScan.scan(project: project).exists { return }
-        do {
-            let desk = try sessionTrackerDesk(project: project)
-            _ = try await desk.apply(
-                .rekeyHolder(from: "\(vendor.rawValue) \(move.from)", to: "\(vendor.rawValue) \(move.to)"))
-            await noteTrackerRevision(project: project, revision: await desk.revision)
-        } catch {
-            logFailure(component: "tracker", operation: "rekey_holder", error: error)
-        }
+              let project = Self.trackerProject(of: folder),
+              trackerState.desks[project] != nil || TrackerScan.scan(project: project).exists
+        else { return nil }
+        return project
     }
 
-    /// An id the lease desk or a tracker handed on that names a live session
-    /// of this cycle again — the conversation `/resume`d in another process,
-    /// a thread another window shows — holds for itself: the desks no longer
-    /// send its calls on to the id it was handed on to. Run every cycle,
-    /// after the hand-overs.
-    func forgetTheHandOvers(sessions: [TrackedAgentSession]) async {
-        let (_, shape) = sessionRegistry.sessionsAndShape()
-        if let desk = deviceLeaseDesk {
-            let live = await desk.handedOnHolders.filter { holder in
-                guard case let .session(vendor, id) = holder else { return false }
-                return Self.tracked(vendor, id, sessions: sessions, shape: shape) != nil
+    /// What the old sessions held in the trackers, tasks and epics alike,
+    /// goes to the new ones, a cycle's moves at once
+    /// (`TrackerChange.rekeyHolders`, task 179): a lead keeps its epic
+    /// through `/clear`, and a Codex window's through `/new`; and what it
+    /// held and let go of, or held when it closed, live or in the archive,
+    /// names the new one too (task 182). In the trackers of the projects the
+    /// moving sessions' folders are in ([own]), and in every other one the
+    /// helper has had a desk for, in this run or one before
+    /// (`TrackerState.projects`): a session holds or closes tasks of
+    /// another project too, and its Conversation reads all the window's
+    /// trackers (the first review of task 182, finding 3). A project a
+    /// restarted helper has not opened yet gets its desk here and the old
+    /// ids go on in it at once, as in the open ones: a desk that took the
+    /// hand-over only when first opened would take it again after the next
+    /// restart, from the old conversation `/resume`d since (the second
+    /// review, finding 2). A project without a tracker has nothing to hand
+    /// over, and none is made for it; a known one whose tracker is gone is
+    /// forgotten. One whose folder is not there, a disk away, is not: the
+    /// moves are owed to it, and written once it is back, before anything
+    /// reads or changes its tracker (`TrackerDesk.owe(handOvers:)`; the
+    /// third review, finding 2). A known one with no desk gets one only
+    /// when its tracker names an old id, read without a write: a desk's
+    /// first preparation commits what it finds uncommitted, and stays in
+    /// the cycle's rounds (the third review, finding 3).
+    private func handTheTrackerToTheNewSessions(_ moves: [TrackerRekey], own: Set<String>) async {
+        guard !moves.isEmpty else { return }
+        let projects = Set(trackerState.desks.keys).union(trackerState.projects).union(own)
+        for project in projects.sorted() {
+            let open = trackerState.desks[project]
+            guard TrackerScan.projectIsThere(project) else {
+                if let open {
+                    await open.owe(handOvers: moves)
+                } else {
+                    trackerState.owedHandOvers[project, default: []].append(moves)
+                }
+                continue
             }
-            if !live.isEmpty { await desk.forgetHandOvers(of: Set(live)) }
-        }
-        // A note to such an id is its own again.
-        notesHandedOn = notesHandedOn.filter { old, _ in
-            guard case let .session(vendor, id) = old else { return false }
-            return Self.tracked(vendor, id, sessions: sessions, shape: shape) == nil
-        }
-        for desk in trackerState.desks.values {
-            let live = await desk.handedOnHolders.filter { holder in
-                guard case let .session(vendor, id)? = Self.trackerHolder(holder) else { return false }
-                return Self.tracked(vendor, id, sessions: sessions, shape: shape) != nil
+            if open == nil, !own.contains(project) {
+                guard TrackerScan.exists(project: project) else {
+                    trackerState.projects.remove(project)
+                    trackerState.owedHandOvers.removeValue(forKey: project)
+                    continue
+                }
+                guard trackerState.owedHandOvers[project] != nil
+                    || moves.contains(where: { TrackerDesk.names($0, project: project) })
+                else { continue }
             }
-            if !live.isEmpty { await desk.forgetHandOvers(of: Set(live)) }
+            do {
+                let desk = try sessionTrackerDesk(project: project)
+                _ = try await desk.apply(.rekeyHolders(moves))
+                await noteTrackerRevision(project: project, revision: await desk.revision)
+            } catch {
+                logFailure(component: "tracker", operation: "rekey_holder", error: error)
+            }
         }
     }
 
@@ -827,30 +913,44 @@ extension LiveHelperDaemon {
     /// its file names it, and its caller is told to ask again, not that it is
     /// in none (`sessionNotNamed`).
     func callerLeaseHolder(_ context: RequestContext) async throws -> LeaseHolder {
+        try await callerHolderAndProcess(context).holder
+    }
+
+    /// The caller's session, as `callerLeaseHolder` names it, and the root of
+    /// its process: a session's window or Claude Code, nil for a thread on
+    /// Codex's shared server. What a holder holds is the caller's by the
+    /// process (`heldBy`, task 179): a conversation `/resume`d here while
+    /// another process left it with `/clear` calls as itself at once.
+    func callerHolderAndProcess(_ context: RequestContext) async throws -> (holder: LeaseHolder, process: ProcessIdentity?) {
         guard shared.settings().monitoringEnabled else { throw DeviceLeaseRefusal.monitoringOff }
         guard sessionRegistry.hasCycled else { throw LiveHelperDaemonError.stageUnavailable }
         guard let (place, _) = try await placeOfCaller(context) else {
             throw DeviceLeaseRefusal.notInASession
         }
+        let holder: LeaseHolder
+        let process: ProcessIdentity?
         switch place {
         case let .session(found):
+            process = found.ownProcess
             // A Codex caller that names its thread is that thread: the hook it
             // fires later names the thread it runs in, while the session's id
             // is what the tracker last read of the process, which a thread
             // switched within the same process leaves behind.
             if found.vendor == .codex, let thread = context.thread {
-                return .session(vendor: .codex, sessionID: thread)
+                holder = .session(vendor: .codex, sessionID: thread)
+            } else {
+                guard let sessionID = found.agentSessionID else { throw DeviceLeaseRefusal.sessionNotNamed }
+                holder = .session(vendor: found.vendor, sessionID: sessionID)
             }
-            guard let sessionID = found.agentSessionID else { throw DeviceLeaseRefusal.sessionNotNamed }
-            return .session(vendor: found.vendor, sessionID: sessionID)
         case .threadServer:
             guard let thread = context.thread else { throw DeviceLeaseRefusal.notInASession }
-            return .session(vendor: .codex, sessionID: thread)
+            return (.session(vendor: .codex, sessionID: thread), nil)
         case .nowhere:
             throw DeviceLeaseRefusal.notInASession
         case .unsettled:
             throw LiveHelperDaemonError.sessionUnsettled
         }
+        return (holder, process)
     }
 
     /// Whether a holder is still somewhere the helper can see it, as of the
@@ -934,6 +1034,28 @@ extension LiveHelperDaemon {
     ) -> Bool {
         goesOn(one, to: other, in: registry) || goesOn(other, to: one, in: registry)
             || onOneWindow(one, other, in: registry)
+    }
+
+    /// Whether what [held] of [heldProcess] holds is [caller]'s, from
+    /// [process]: by `heldBy` where both processes are known — its process's
+    /// under any id, and not another running process's under the same —
+    /// else by `ours(_:_:in:)` (task 179).
+    func ours(
+        _ held: LeaseHolder, process heldProcess: ProcessIdentity?, _ caller: LeaseHolder,
+        process: ProcessIdentity?
+    ) -> Bool {
+        Self.ours(held, process: heldProcess, caller, process: process, in: sessionRegistry)
+    }
+
+    /// `ours` by the processes too, where both are known (`heldBy`).
+    nonisolated static func ours(
+        _ held: LeaseHolder, process heldProcess: ProcessIdentity?, _ caller: LeaseHolder,
+        process: ProcessIdentity?, in registry: LiveStopSessionRegistry
+    ) -> Bool {
+        guard let heldProcess, let process else { return ours(held, caller, in: registry) }
+        return heldBy(
+            (id: held, process: heldProcess), caller: (id: caller, process: process),
+            running: { registry.running($0) })
     }
 
     /// Whether what `holder` holds is `caller`'s: the same id, or another id
@@ -1282,11 +1404,11 @@ extension LiveHelperDaemon {
                 device: lease.device,
                 title: titles[lease.device],
                 platform: lease.platform,
-                holder: namer.view(lease.holder),
+                holder: namer.view(lease.holder, process: lease.process),
                 until: lease.until,
                 apps: lease.apps,
                 waiting: (book.queues[lease.device] ?? []).map {
-                    LeaseWaiterEntry(holder: namer.view($0.holder), until: $0.until)
+                    LeaseWaiterEntry(holder: namer.view($0.holder, process: $0.process), until: $0.until)
                 },
                 handover: book.handovers[lease.device].map {
                     LeaseHandoverEntry(to: $0.to, until: $0.until)
@@ -1429,25 +1551,74 @@ extension LiveHelperDaemon {
         AgentNotices.staleStep(stale, at: moment, in: language)
     }
 
-    /// The id [holder] goes by now: the one a cycle handed it on to
-    /// (`/clear`), or its own. A note to it goes there, where its calls read.
-    func goesBy(_ holder: LeaseHolder) -> LeaseHolder {
-        notesHandedOn[holder] ?? holder
+    /// Session [old] went on as [new]: the notes of the lease and the
+    /// tracker waiting for it go to the new id, an event the window did not
+    /// print among them (tool/event_model, world clear). [process] is the
+    /// root of the process [new] lives in, when known: only what it holds by
+    /// `heldBy` goes, and a note for another process that runs stays with
+    /// the conversation `/resume`d there (task 179). A note told the old id
+    /// after this is for its process still, and its bridge takes it under
+    /// any id (`LeaseNoticeBox.take`).
+    /// [bare] false keeps under [old] the notes of no process
+    /// (`LeaseNoticeBox.handOn`).
+    func handNotices(
+        vendor: AgentVendor, from old: String, to new: String, process: ProcessIdentity? = nil, bare: Bool = true
+    ) {
+        let registry = sessionRegistry
+        let running = { @Sendable (process: ProcessIdentity) in registry.running(process) }
+        leaseNoticeBox?.handOn(vendor: vendor, from: old, to: new, process: process, running: running, bare: bare)
+        trackerNoticeBox?.handOn(vendor: vendor, from: old, to: new, process: process, running: running, bare: bare)
+        // An event the window has not said it printed waits under the id the
+        // holder had when it was told: the holder's, and it went on. Kept
+        // under the old id, it would be told to whoever names that id when
+        // the patience is over — a conversation `/resume`d in another
+        // process (the first review of task 179).
+        trackerState.unseenEvents = Self.handOn(
+            trackerState.unseenEvents, vendor: vendor, from: old, to: new, process: process,
+            running: running, bare: bare)
     }
 
-    /// Session [old] went on as [new]: the notes of the lease and the
-    /// tracker waiting for it go to the new id, and so does every note told
-    /// to it from now on, an event the window did not print among them
-    /// (tool/event_model, world clear).
-    func handNotices(vendor: AgentVendor, from old: String, to new: String) {
-        let from = LeaseHolder.session(vendor: vendor, sessionID: old)
-        let to = LeaseHolder.session(vendor: vendor, sessionID: new)
-        for (earlier, later) in notesHandedOn where later == from {
-            notesHandedOn[earlier] = to
+    /// [events] the window has not said it printed, with those of session
+    /// [old] gone on as [new], by the rule of the notes
+    /// (`LeaseNoticeBox.handOn`): an event for another process that runs
+    /// stays, one of no process stays unless [bare], and an event of
+    /// [process] goes under any id it waits under — one told the id the
+    /// process left a moment after it went on (the fifth review of task
+    /// 179).
+    nonisolated static func handOn(
+        _ events: [String: [String: TrackerStageEvent]], vendor: AgentVendor, from old: String, to new: String,
+        process: ProcessIdentity?, running: (ProcessIdentity) -> Bool, bare: Bool
+    ) -> [String: [String: TrackerStageEvent]] {
+        let oldSession = trackerSessionKey(trackerSession(vendor: vendor, id: old))
+        let newSession = trackerSession(vendor: vendor, id: new)
+        var handed = events
+        for (project, waiting) in events {
+            for (id, event) in waiting {
+                let key = event.session.map(trackerSessionKey)
+                let under = key == oldSession
+                let mine = process != nil && event.process == process && key != trackerSessionKey(newSession)
+                    && key?.hasPrefix(vendor.rawValue + " ") == true
+                guard under || mine else { continue }
+                if under, let process, let addressee = event.process, addressee != process, running(addressee) {
+                    continue
+                }
+                if under, event.process == nil, !bare, process != nil { continue }
+                handed[project]?[id] = TrackerStageEvent(
+                    id: event.id, number: event.number, session: newSession, text: event.text,
+                    process: event.process)
+            }
         }
-        notesHandedOn[from] = to
-        leaseNoticeBox?.handOn(vendor: vendor, from: old, to: new)
-        trackerNoticeBox?.handOn(vendor: vendor, from: old, to: new)
+        return handed
+    }
+
+    /// The `session` a tracker writes for [id] of [vendor].
+    nonisolated static func trackerSession(vendor: AgentVendor, id: String) -> String {
+        "\(vendor.rawValue) \(id)"
+    }
+
+    /// A tracker `session` as compared: spaces folded, case ignored.
+    nonisolated static func trackerSessionKey(_ session: String) -> String {
+        session.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
     }
 
     /// Leaves `text` for a session's next tool call. The owner reads the
@@ -1456,16 +1627,23 @@ extension LiveHelperDaemon {
     /// Whether the note reached the box: a box that cannot be written
     /// leaves the holder none (codex review of task 181, round 4).
     @discardableResult
-    nonisolated static func tell(_ holder: LeaseHolder, _ text: String, in box: LeaseNoticeBox?) -> Bool {
+    nonisolated static func tell(
+        _ holder: LeaseHolder, _ text: String, in box: LeaseNoticeBox?, process: ProcessIdentity? = nil
+    ) -> Bool {
         guard case let .session(vendor, sessionID) = holder, let box else { return false }
-        return (try? box.post(text, vendor: vendor, sessionID: sessionID)) != nil
+        return (try? box.post(text, vendor: vendor, sessionID: sessionID, process: process)) != nil
     }
 
     /// Whose box a notice of an answer went to: `notice_vendor` and
-    /// `notice_session_id`, as `take_lease_notice` asks for them.
-    static func noticeHolder(_ holder: LeaseHolder) -> [String: JSONValue] {
+    /// `notice_session_id`, as `take_lease_notice` asks for them, and
+    /// `notice_process`, the process it was left for, when known (task 179).
+    static func noticeHolder(_ holder: LeaseHolder, process: ProcessIdentity? = nil) -> [String: JSONValue] {
         guard case let .session(vendor, sessionID) = holder else { return [:] }
-        return ["notice_vendor": .string(vendor.rawValue), "notice_session_id": .string(sessionID)]
+        var fields: [String: JSONValue] = [
+            "notice_vendor": .string(vendor.rawValue), "notice_session_id": .string(sessionID),
+        ]
+        if let process { fields["notice_process"] = processObject(process) }
+        return fields
     }
 
     static func handoverNotice(
@@ -1716,9 +1894,16 @@ struct LeaseHolderNamer {
 
     /// A session's row is found through its tracked session; a Codex thread
     /// no tracked session claims is still found by the thread its row shows.
-    func view(_ holder: LeaseHolder) -> LeaseHolderView {
+    /// [process], the lease's or the place's, finds the session of that
+    /// process first: two rows of one conversation are two processes, and
+    /// the panel types the holder's notes into the row named here (the
+    /// fifth review of task 179).
+    func view(_ holder: LeaseHolder, process: ProcessIdentity? = nil) -> LeaseHolderView {
         guard case let .session(vendor, sessionID) = holder else { return .owner }
-        let tracked = LiveHelperDaemon.tracked(vendor, sessionID, sessions: sessions, shape: shape)
+        let own = process.flatMap { process in
+            sessions.filter { $0.vendor == vendor && $0.ownProcess == process }.min { $0.id < $1.id }
+        }
+        let tracked = own ?? LiveHelperDaemon.tracked(vendor, sessionID, sessions: sessions, shape: shape)
         let row = tracked.flatMap { session in rows.first { $0.id == session.id } }
             ?? (vendor == .codex
                 ? rows.first { $0.vendor == .codex && $0.threadId.map { LiveHelperDaemon.same($0, sessionID) } == true }

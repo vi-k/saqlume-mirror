@@ -102,6 +102,13 @@ final class LiveStopSessionRegistry: StopSessionProviding, @unchecked Sendable {
     }
 
     /// The sessions and the shape of one cycle, for `CallerSession.find`.
+    /// Whether [process] runs, by the table of the last cycle: before the
+    /// first one, every process does — a holder's process is not taken for
+    /// gone, and what it holds for anyone's, on a table not read yet.
+    func running(_ process: ProcessIdentity) -> Bool {
+        lock.withLock { seen?.contains(process) ?? true }
+    }
+
     func sessionsAndShape() -> (sessions: [TrackedAgentSession], shape: ProcessTreeShape) {
         lock.withLock { (Array(sessionsByID.values), treeShape) }
     }

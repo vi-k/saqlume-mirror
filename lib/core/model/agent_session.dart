@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import '../ipc/protocol_codec.dart';
 import 'context_window.dart';
 import 'conversation.dart';
@@ -158,6 +160,7 @@ class AgentSession {
     this.askingSince,
     this.jobAsksOutLoud = false,
     this.turnFailure,
+    this.permissionAsk,
     this.own,
     this.attention,
     this.model,
@@ -300,6 +303,13 @@ class AgentSession {
   /// `StopFailure`. Nothing while it waits after a turn that ended as turns
   /// do, while it does not wait, and from a helper too old to say.
   final String? turnFailure;
+
+  /// The question of permission the session waits on, while the helper
+  /// says it stands: the row waits for permission by its hooks' word and
+  /// the bridge named the tool. Shown at the end of its Conversation
+  /// (`ConversationEntryKind.permission`); nothing from a helper too old
+  /// to say. The owner's task 195.
+  final PermissionAsk? permissionAsk;
 
   /// Whether the session is Saqlume's: launched from its window, made its own
   /// by the owner, or a child of one of those. The helper decides it every
@@ -570,6 +580,7 @@ class AgentSession {
     askingSince: askingSince,
     jobAsksOutLoud: jobAsksOutLoud,
     turnFailure: turnFailure,
+    permissionAsk: permissionAsk,
     own: own,
     attention: attention,
     model: model,
@@ -675,6 +686,7 @@ class AgentSession {
         : requiredDateTime(json, 'asking_since'),
     jobAsksOutLoud: json['job_asks_out_loud'] == true,
     turnFailure: optionalString(json, 'turn_failure'),
+    permissionAsk: PermissionAsk.fromJson(json['permission_ask']),
     own: json['own'] is bool ? json['own']! as bool : null,
     attention: _attention(json['attention']),
     model: optionalString(json, 'model'),
@@ -732,6 +744,7 @@ class AgentSession {
       other.askingSince == askingSince &&
       other.jobAsksOutLoud == jobAsksOutLoud &&
       other.turnFailure == turnFailure &&
+      other.permissionAsk == permissionAsk &&
       other.own == own &&
       other.attention == attention &&
       other.model == model &&
@@ -784,6 +797,7 @@ class AgentSession {
     askingSince,
     jobAsksOutLoud,
     turnFailure,
+    permissionAsk,
     own,
     attention,
     model,
@@ -808,6 +822,174 @@ class AgentSession {
     unloaded,
     viewer,
   ]);
+}
+
+/// The question of permission a session waits on, as the helper says it
+/// (`PermissionAsk` in the native core): the tool, one line of what it is
+/// about to do, cut and its secrets masked by the bridge, and when the agent
+/// asked. While Saqlume's guard holds it, its number ([id]) and the answers
+/// the window may give ([options]): «список с ответом из Беседы, как у
+/// пикера» (the owner on the trial of task 195, 2026-12-09). See
+/// `docs/records/2026-12-09-permission-ask-design.md`.
+@immutable
+final class PermissionAsk {
+  const PermissionAsk({
+    required this.tool,
+    this.what,
+    required this.at,
+    this.id,
+    this.sessionId,
+    this.options,
+  });
+
+  /// The tool's name, as the agent spelled it: `Bash`, `mcp__srv__tool`.
+  final String tool;
+
+  /// What the tool is about to do; nothing where the bridge knew none of
+  /// its input's keys.
+  final String? what;
+
+  final DateTime at;
+
+  /// The question's number, which the window's answer names
+  /// (`answer_permission`): only while the guard holds it, with [options].
+  final String? id;
+
+  /// The session that asked, as its agent names it, which the window's
+  /// answer names too: only with [id].
+  final String? sessionId;
+
+  /// The answers the window may give, in their order: yes first, no last.
+  /// None while the question is only shown — Codex's, a tool the window
+  /// does not answer, a line not shown whole, a helper too old.
+  final List<PermissionOption>? options;
+
+  /// The question the helper sent, or nothing when it is not whole. Its
+  /// answers, when they are not whole, are none: the question is shown.
+  static PermissionAsk? fromJson(Object? json) => switch (json) {
+    {'tool': final String tool, 'at': final String at}
+        when tool.isNotEmpty &&
+            DateTime.tryParse(at) != null &&
+            (json['what'] == null || json['what'] is String) =>
+      PermissionAsk(
+        tool: tool,
+        what: json['what'] as String?,
+        at: DateTime.parse(at),
+        id: _offered(json)?.id,
+        sessionId: _offered(json)?.session,
+        options: _offered(json) == null
+            ? null
+            : PermissionOption.listFromJson(json['options']),
+      ),
+    _ => null,
+  };
+
+  /// The question's number and its session when its answers come whole
+  /// with them.
+  static ({String id, String session})? _offered(Map<Object?, Object?> json) =>
+      switch (json) {
+        {'id': final String id, 'session_id': final String session}
+            when id.isNotEmpty &&
+                session.isNotEmpty &&
+                PermissionOption.listFromJson(json['options']) != null =>
+          (id: id, session: session),
+        _ => null,
+      };
+
+  /// This question without its answers: what a press on one of them stays
+  /// with after the helper lets them go (`PermissionPresses`).
+  PermissionAsk get bare => PermissionAsk(tool: tool, what: what, at: at);
+
+  @override
+  bool operator ==(Object other) =>
+      other is PermissionAsk &&
+      other.tool == tool &&
+      other.what == what &&
+      other.at == at &&
+      other.id == id &&
+      other.sessionId == sessionId &&
+      listEquals(other.options, options);
+
+  @override
+  int get hashCode => Object.hash(
+    tool,
+    what,
+    at,
+    id,
+    sessionId,
+    options == null ? null : Object.hashAll(options!),
+  );
+
+  @override
+  String toString() =>
+      'PermissionAsk($tool, $what, $at, $id, $sessionId, $options)';
+}
+
+/// What an answer to a question of permission does
+/// ([PermissionOption.kind]), as the guard offers it.
+enum PermissionOptionKind {
+  /// «Да»: the call allowed, once.
+  allow,
+
+  /// «Да, и больше не спрашивать: `rtk git *`»: a rule of Claude Code's own.
+  rule,
+
+  /// «Да, и открыть доступ к каталогу: `~/other`».
+  directory,
+
+  /// «Да, и принимать правки до конца сессии».
+  acceptEdits,
+
+  /// «Да, и разрешить чтение до конца сессии: `//tmp/**`».
+  read,
+
+  /// «Нет»: denied, and the turn stopped, as «No» in the terminal.
+  deny;
+
+  static PermissionOptionKind? fromWire(Object? value) => switch (value) {
+    'allow' => allow,
+    'rule' => rule,
+    'directory' => directory,
+    'accept_edits' => acceptEdits,
+    'read' => read,
+    'deny' => deny,
+    _ => null,
+  };
+}
+
+/// One answer the window may give to a question of permission: its kind,
+/// and what it allows, shown whole, where the kind says what.
+@immutable
+final class PermissionOption {
+  const PermissionOption(this.kind, [this.text]);
+
+  final PermissionOptionKind kind;
+  final String? text;
+
+  /// The answers the helper sent, or nothing when any of them is not
+  /// whole: a number pressed must mean what the guard offered.
+  static List<PermissionOption>? listFromJson(Object? json) {
+    if (json is! List || json.length < 2) return null;
+    final options = <PermissionOption>[];
+    for (final each in json) {
+      if (each is! Map) return null;
+      final kind = PermissionOptionKind.fromWire(each['kind']);
+      final text = each['text'];
+      if (kind == null || (text != null && text is! String)) return null;
+      options.add(PermissionOption(kind, text as String?));
+    }
+    return List.unmodifiable(options);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is PermissionOption && other.kind == kind && other.text == text;
+
+  @override
+  int get hashCode => Object.hash(kind, text);
+
+  @override
+  String toString() => 'PermissionOption(${kind.name}, $text)';
 }
 
 /// What a session says about its own work, in its own words, for the owner:

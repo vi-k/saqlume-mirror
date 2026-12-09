@@ -36,7 +36,8 @@ import 'tracker_image_scale.dart';
 import 'tracker_model.dart';
 import 'tracker_mosaic.dart';
 import 'tracker_numbers.dart';
-import 'tracker_offers.dart' show trackerOfferPressWords;
+import 'tracker_offers.dart'
+    show trackerOfferPressTip, trackerOfferPresses, trackerOfferTipped;
 import 'tracker_page.dart';
 
 /// The pictures' sizes, read from their files once: their pixels per
@@ -887,34 +888,47 @@ class TrackerFeedState extends State<TrackerFeed> {
       if (entry.pictures.isEmpty && !entry.read && offer == null) continue;
       final span = _spanOf(page, entry.frame);
       if (span == null || span.bottom < 0 || span.top > height) continue;
-      // An open offer's decisions, on the blank last line of its card
-      // (task 167).
+      // An open offer's decisions, on the blank last lines of its card
+      // (task 167), each on its cells, the next line taking one that would
+      // pass the edge ([trackerOfferPresses]); the one its session
+      // recommends after a star, its reason on hover (task 185).
       if (offer != null && decide != null) {
         final deciding = widget.decidingOffers.contains(offer);
+        final words = AppLocalizations.of(context)!;
+        final advice = entry.offerAdvice;
+        final laid = trackerOfferPresses(
+          words,
+          advice,
+          _columns - MdFrame.lead,
+        );
         children.add(
           Positioned(
             left: MdFrame.lead * _cell.width,
-            top: span.bottom - pitch,
-            height: pitch,
+            top: span.bottom - laid.lines * pitch,
+            width: (_columns - MdFrame.lead) * _cell.width,
+            height: laid.lines * pitch,
             child: _passing(
-              Row(
+              Stack(
                 key: ValueKey('tracker-offer-actions-$offer'),
-                mainAxisSize: MainAxisSize.min,
                 children: [
-                  for (final (i, decision)
-                      in TrackerOfferDecision.values.indexed) ...[
-                    if (i > 0) SizedBox(width: 2 * _cell.width),
-                    TrackerActionWord(
-                      key: ValueKey('tracker-offer-${decision.name}-$offer'),
-                      word: trackerOfferPressWords(
-                        AppLocalizations.of(context)!,
-                        decision,
+                  for (final press in laid.presses)
+                    Positioned(
+                      left: press.column * _cell.width,
+                      top: press.line * pitch,
+                      height: pitch,
+                      child: trackerOfferTipped(
+                        trackerOfferPressTip(words, press.decision, advice),
+                        TrackerActionWord(
+                          key: ValueKey(
+                            'tracker-offer-${press.decision.name}-$offer',
+                          ),
+                          word: press.label,
+                          onPressed: deciding
+                              ? null
+                              : () => decide(offer, press.decision),
+                        ),
                       ),
-                      onPressed: deciding
-                          ? null
-                          : () => decide(offer, decision),
                     ),
-                  ],
                 ],
               ),
             ),

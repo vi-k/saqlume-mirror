@@ -1091,7 +1091,9 @@ extension LiveHelperDaemon {
         rememberTheConversationsOfTheRows(delta.sessions, unloaded: unloadedRows)
         await handTheLeasesToTheirNewSessions(
             conversationMoves, threadMoves: threadMoves, sessions: delta.sessions, processes: processes)
-        await forgetTheHandOvers(sessions: delta.sessions)
+        // Only now are the old ids no longer live: what they held has gone
+        // with their processes to the new ones.
+        sessionRegistry.handedOn(Set((conversationMoves + threadMoves).map(\.from)))
         await settleTheDeviceLeases()
         ensureStopCoordinator()
         // The tracker's shape, so the load, the process count and every rule
@@ -1326,6 +1328,13 @@ extension LiveHelperDaemon {
                     // nothing here, the way a helper too old to call says nothing.
                     jobAsksOutLoud: $0.jobAsksOutLoud ? true : nil,
                     turnFailure: $0.turnFailure,
+                    // The question while the row waits on it, for the
+                    // Conversation: the socket's alone, never the disk's.
+                    // With the answers the window may give while the guard
+                    // holds it.
+                    permissionAsk: $0.permissionAsk?.offering(
+                        permissionDesk.question(vendor: $0.vendor, ids: [$0.agentSessionID])
+                    ),
                     attention: $0.attention?.rawValue,
                     model: $0.model,
                     modelSource: $0.modelSource?.rawValue,
@@ -2015,6 +2024,39 @@ extension LiveHelperDaemon {
         }
     }
 
+    /// Reads back the projects the helper had tracker desks for before the
+    /// last restart, so that a `/clear` hands the old id on in those this
+    /// run has not opened yet; added to those a desk made before the read
+    /// names. A read that fails starts from these, as
+    /// `restoreDescendantMembership` does from nothing.
+    func restoreTrackerProjects(from persistence: PersistenceMode) async {
+        do {
+            let read = try await persistence.trackerProjects()
+            trackerState.projects.formUnion(read)
+            trackerProjectsOnDisk = read
+        } catch {
+            logFailure(component: "persistence", operation: "tracker_projects_load", error: error)
+            trackerProjectsOnDisk = []
+        }
+    }
+
+    /// Brings the database's copy of `trackerState.projects` up to memory,
+    /// as `writeDescendantMembership` does the claims. A write the database
+    /// did not take, gone or failing over, leaves the copy as it was: the
+    /// cycle after the database is back writes what changed since (the
+    /// third review of task 182, finding 4).
+    func writeTrackerProjects(to persistence: PersistenceMode) async {
+        guard let disk = trackerProjectsOnDisk else { return }
+        let current = trackerState.projects
+        let changes = TrackerProjectChanges(from: disk, to: current)
+        guard !changes.isEmpty else { return }
+        do {
+            if try await persistence.applyTrackerProjects(changes) { trackerProjectsOnDisk = current }
+        } catch {
+            logFailure(component: "persistence", operation: "tracker_projects_write", error: error)
+        }
+    }
+
     /// Reads back the limits each login last said before the last restart:
     /// a status line speaks again only after the next answer of the model,
     /// and the week's number is worth showing before it. A read that fails
@@ -2039,6 +2081,7 @@ extension LiveHelperDaemon {
         await writeDescendantMembership(to: persistence)
         await writeClaudeRowConversations(to: persistence)
         await writeCodexWindowThreads(to: persistence)
+        await writeTrackerProjects(to: persistence)
         let hosts = await supervisor.drainPersistence()
         let agents = pendingAgentSamples
         let sessionRecords = pendingSessionOrder.compactMap { pendingSessionRecords[$0] }

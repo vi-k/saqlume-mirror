@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_dialog.dart';
+import '../console/session_words.dart' show recommendedSign;
 import '../core/ipc/helper_client.dart';
 import '../l10n/app_localizations.dart';
+import '../markdown/md_text.dart' show mdColumns;
 import 'tracker_book.dart';
 import 'tracker_model.dart';
 import 'tracker_row_parts.dart' show trackerTasksIn;
@@ -13,9 +15,21 @@ import 'tracker_row_parts.dart' show trackerTasksIn;
 // item does not close: the window asks for the decisions first, and the
 // helper refuses a close that comes without them (`tracker_offers_open`).
 
+/// The decision the session that made an offer recommends the owner, and
+/// why, one line (task 185). It decides nothing: the owner presses any.
+final class TrackerOfferAdvice {
+  const TrackerOfferAdvice(this.decision, {this.reason});
+
+  final TrackerOfferDecision decision;
+
+  /// None when the session gave no reason.
+  final String? reason;
+}
+
 /// An offer as its entry in the feed says it: a note whose first line is
 /// `offer <N> by <session>: <title>`, then `into: <path>` when it is for
-/// another project, a blank line and its [text].
+/// another project, `recommend: <decision>[: <reason>]` when the session
+/// named one, a blank line and its [text].
 final class TrackerOffer {
   const TrackerOffer({
     required this.number,
@@ -23,6 +37,7 @@ final class TrackerOffer {
     required this.title,
     required this.text,
     this.project,
+    this.advice,
   });
 
   /// Its number among the item's offers, counted from 1.
@@ -36,12 +51,20 @@ final class TrackerOffer {
   /// The whole path of the project it is for, when another; none for the
   /// item's own.
   final String? project;
+
+  /// The decision the session recommends; none when it named none.
+  final TrackerOfferAdvice? advice;
 }
 
 /// The session's name runs to the first «: », as the helper reads it.
 final _offerHead = RegExp(r'^offer ([0-9]+) by ((?:(?!: ).)+): (.+)$');
 
-/// The offer note [text] makes; none for any other entry's words.
+const _recommend = 'recommend: ';
+
+/// The offer note [text] makes; none for any other entry's words. A
+/// `recommend:` line before the blank one leaves the text whatever it says;
+/// a word the window does not know is no recommendation, as the helper
+/// reads it.
 TrackerOffer? trackerOfferOf(String text) {
   final lines = text.replaceAll('\r', '').split('\n');
   final head = _offerHead.firstMatch(lines.first.trimRight());
@@ -54,14 +77,102 @@ TrackerOffer? trackerOfferOf(String text) {
     if (path.isNotEmpty) project = path;
     at++;
   }
+  TrackerOfferAdvice? advice;
+  if (at < lines.length && lines[at].startsWith(_recommend)) {
+    advice = _adviceOf(lines[at].substring(_recommend.length));
+    at++;
+  }
   return TrackerOffer(
     number: number,
     by: head[2]!,
     title: head[3]!.trim(),
     text: lines.skip(at).join('\n').trim(),
     project: project,
+    advice: advice,
   );
 }
+
+/// The recommendation of a `recommend:` line's [rest]: its decision, the
+/// word before the first «: », and its reason, all after it, when not
+/// empty.
+TrackerOfferAdvice? _adviceOf(String rest) {
+  final colon = rest.indexOf(': ');
+  final word = (colon < 0 ? rest : rest.substring(0, colon)).trim();
+  final reason = colon < 0 ? '' : rest.substring(colon + 2).trim();
+  final decision = TrackerOfferDecision.values
+      .where((decision) => decision.name == word)
+      .firstOrNull;
+  if (decision == null) return null;
+  return TrackerOfferAdvice(decision, reason: reason.isEmpty ? null : reason);
+}
+
+/// The label of the press [decision] under an offer the session made with
+/// [advice]: its words, after [recommendedSign] when the session recommends
+/// it, as a way it recommends under its console wears it.
+String trackerOfferPressLabel(
+  AppLocalizations words,
+  TrackerOfferDecision decision,
+  TrackerOfferAdvice? advice,
+) {
+  final said = trackerOfferPressWords(words, decision);
+  return advice?.decision == decision ? '$recommendedSign $said' : said;
+}
+
+/// How far apart the presses under an open offer stand, in cells.
+const trackerOfferPressGap = 2;
+
+/// The presses under an open offer the session made with [advice], [columns]
+/// cells wide, each where it stands on the console's grid: in the order of
+/// [TrackerOfferDecision.values], [trackerOfferPressGap] cells apart, a press
+/// that would pass the right edge on the next line; and how many [lines]
+/// they take. The page leaves its card that many blank lines, and the feed
+/// puts each press at its cells over them: the row passed the edge of
+/// a narrow feed, its last press out of reach (review of task 185, round 1,
+/// finding 1).
+({
+  List<({TrackerOfferDecision decision, String label, int column, int line})>
+  presses,
+  int lines,
+})
+trackerOfferPresses(
+  AppLocalizations words,
+  TrackerOfferAdvice? advice,
+  int columns,
+) {
+  final presses =
+      <({TrackerOfferDecision decision, String label, int column, int line})>[];
+  var column = 0;
+  var line = 0;
+  for (final decision in TrackerOfferDecision.values) {
+    final label = trackerOfferPressLabel(words, decision, advice);
+    final width = mdColumns(label);
+    if (column > 0 && column + width > columns) {
+      line++;
+      column = 0;
+    }
+    presses.add((decision: decision, label: label, column: column, line: line));
+    column += width + trackerOfferPressGap;
+  }
+  return (presses: presses, lines: line + 1);
+}
+
+/// The tip over the press [decision] the session recommends with [advice]:
+/// its reason, or that it recommends it; none for any other press.
+String? trackerOfferPressTip(
+  AppLocalizations words,
+  TrackerOfferDecision decision,
+  TrackerOfferAdvice? advice,
+) {
+  if (advice == null || advice.decision != decision) return null;
+  return switch (advice.reason) {
+    final reason? => words.trackerOfferRecommendedTip(reason),
+    null => words.trackerOfferRecommendedTipBare,
+  };
+}
+
+/// [press] under the tip [tip], when there is one.
+Widget trackerOfferTipped(String? tip, Widget press) =>
+    tip == null ? press : Tooltip(message: tip, child: press);
 
 /// The owner's decision on an offer as its note says it:
 /// `offer <N> decided by the owner: <decision>`, the decision `task #<M>`,
@@ -244,9 +355,15 @@ String trackerRefusalSaid(AppLocalizations? words, Object error) =>
       _ => '$error',
     };
 
-/// One open offer the dialog asks of: the item's number, the offer's and
-/// its title, none when the feed did not read.
-typedef TrackerOpenOffer = ({int item, int offer, String? title});
+/// One open offer the dialog asks of: the item's number, the offer's, its
+/// title and the decision its session recommends, none when the feed did
+/// not read.
+typedef TrackerOpenOffer = ({
+  int item,
+  int offer,
+  String? title,
+  TrackerOfferAdvice? advice,
+});
 
 /// What came of the open offers' dialog before a close
 /// ([trackerDecideOffersFirst]).
@@ -332,19 +449,24 @@ Future<TrackerOffersFirst> _decideOffersOf(
   final words = AppLocalizations.of(context);
   final open = <TrackerOpenOffer>[];
   for (final item in holding) {
-    // Their titles are in the item's feed; one that does not read says the
-    // offers by their numbers.
-    final titles = <int, String>{};
+    // Their titles and recommendations are in the item's feed; one that
+    // does not read says the offers by their numbers.
+    final notes = <int, TrackerOffer>{};
     try {
       final task = await book.task(project, item.number);
       for (final offer in trackerOffersOf(task)) {
-        titles[offer.offer.number] = offer.offer.title;
+        notes[offer.offer.number] = offer.offer;
       }
     } on Object {
       // The numbers alone.
     }
     for (final offer in item.openOffers) {
-      open.add((item: item.number, offer: offer, title: titles[offer]));
+      open.add((
+        item: item.number,
+        offer: offer,
+        title: notes[offer]?.title,
+        advice: notes[offer]?.advice,
+      ));
     }
   }
   if (!context.mounted) return TrackerOffersFirst.left;
@@ -497,14 +619,19 @@ class _OffersDialogState extends State<_OffersDialog> {
               children: [
                 for (final decision in TrackerOfferDecision.values)
                   if (!widget.dropping || decision != TrackerOfferDecision.fix)
-                    _button(
-                      theme,
-                      ValueKey(
-                        'tracker-offer-dialog-${offer.item}-${offer.offer}-'
-                        '${decision.name}',
+                    trackerOfferTipped(
+                      trackerOfferPressTip(words, decision, offer.advice),
+                      _button(
+                        theme,
+                        ValueKey(
+                          'tracker-offer-dialog-${offer.item}-${offer.offer}-'
+                          '${decision.name}',
+                        ),
+                        trackerOfferPressLabel(words, decision, offer.advice),
+                        _sending == null
+                            ? () => _decide(offer, decision)
+                            : null,
                       ),
-                      trackerOfferPressWords(words, decision),
-                      _sending == null ? () => _decide(offer, decision) : null,
                     ),
               ],
             ),

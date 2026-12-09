@@ -57,6 +57,20 @@ struct ClaudeLogin: Codable, Equatable, Sendable {
         )
     }
 
+    /// The longest folder the `rate_limits` route takes, in bytes: a path's
+    /// limit on macOS.
+    static let maximumFolderByteCount = 4_096
+
+    /// Whether `folder` is one the `rate_limits` route takes as a login's:
+    /// within `maximumFolderByteCount` and without a control character,
+    /// which no folder of a store has and a frame of the route must not
+    /// carry. The bridge names no login rather than one the helper refuses
+    /// with the whole report.
+    static func isSendable(_ folder: String) -> Bool {
+        folder.utf8.count <= maximumFolderByteCount
+            && !folder.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+    }
+
     /// The word for the store, and nothing for the shared one. See
     /// `DarwinEphemeralArgumentReader.accountSlot(ofDirectory:)`.
     var accountSlot: String? {

@@ -60,6 +60,13 @@ final class ConversationMark {
 /// And the error an API failure ended a turn on, as Claude Code wrote it
 /// ([failure]): its words, not the session's, «мне было бы интересно
 /// увидеть саму ошибку в Беседе» (the owner's task 130, 2026-12-06).
+/// And the question of permission the session waits on now ([permission]),
+/// the window's own entry from its row (`AgentSession.permissionAsk`), at
+/// the end of the page while it stands: the helper's book never holds it,
+/// for it goes with the answer (the owner's task 195). And under it, while
+/// Saqlume's guard holds the question, the answers the window may give
+/// ([permissionAnswers]), the window's own too: «список с ответом из
+/// Беседы, как у пикера» (the owner on the trial of task 195, 2026-12-09).
 enum ConversationEntryKind {
   prompt,
   answer,
@@ -68,6 +75,12 @@ enum ConversationEntryKind {
   now,
   suggestions,
   failure,
+  permission,
+  permissionAnswers;
+
+  /// Whether the window makes entries of this kind itself, from the row:
+  /// the helper's book never holds them.
+  bool get isWindows => this == permission || this == permissionAnswers;
 }
 
 /// Which of a conversation's entries History shows: «добавить в Историю
@@ -90,7 +103,9 @@ enum HistoryFilter {
 
   /// The owner's prompts, and a picker's questions the answers to which
   /// they are: «нужно вопросы перенести и в фильтр промптов. без вопросов
-  /// ответы непонятны» (the owner's task 75, 2026-12-03).
+  /// ответы непонятны» (the owner's task 75, 2026-12-03). And the question
+  /// of permission he is asked now with the answers to it (the owner's
+  /// task 195).
   prompts;
 
   /// Whether an entry of [kind] is shown.
@@ -100,7 +115,8 @@ enum HistoryFilter {
       kind == ConversationEntryKind.task || kind == ConversationEntryKind.now,
     prompts =>
       kind == ConversationEntryKind.prompt ||
-          kind == ConversationEntryKind.question,
+          kind == ConversationEntryKind.question ||
+          kind.isWindows,
   };
 
   /// The filter written as [name]; [all] for anything else, «Сводка» of
@@ -137,7 +153,8 @@ final class ConversationEntry {
 }
 
 /// The entries of the helper's answer to `describe_conversation`, in order;
-/// one of a kind this build cannot name, or not whole, is left out. A
+/// one of a kind this build cannot name, the window's own
+/// ([ConversationEntryKind.isWindows]), or not whole, is left out. A
 /// prompt's text pasted in it stands without the marks Claude Code puts
 /// round it ([unmarkPasted]).
 List<ConversationEntry> conversationEntriesFromJson(
@@ -165,7 +182,7 @@ List<ConversationEntry?> conversationEntriesInPlace(
             ConversationEntryKind.values.asNameMap()[kind],
             DateTime.tryParse(at),
           )) {
-            (final kind?, final at?) => ConversationEntry(
+            (final kind?, final at?) when !kind.isWindows => ConversationEntry(
               kind: kind,
               text: kind == ConversationEntryKind.prompt
                   ? unmarkPasted(text)

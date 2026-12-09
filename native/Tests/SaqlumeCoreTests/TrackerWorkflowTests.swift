@@ -506,8 +506,9 @@ final class TrackerWorkflowTests: XCTestCase {
         XCTAssertEqual(TrackerStageLimit.duration(5400), "1h30m")
     }
 
-    // The standard review stops at three rounds and two hours (the owner's
-    // word 2026-12-07); no other stage of the standard has a limit.
+    // The standard review stops at three rounds (the owner's word
+    // 2026-12-07) and four hours (the owner's word 2026-12-09, up from
+    // two); no other stage of the standard has a limit.
     func testTheStandardReviewHasItsLimits() throws {
         for language in AppLanguage.Resolved.allCases {
             let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
@@ -515,10 +516,83 @@ final class TrackerWorkflowTests: XCTestCase {
                 for stage in cycle.stages {
                     let expected =
                         kind == .task && stage.id == "review"
-                        ? TrackerStageLimit(rounds: 3, seconds: 7200) : .none
+                        ? TrackerStageLimit(rounds: 3, seconds: 14400) : .none
                     XCTAssertEqual(stage.limits, expected, "\(language) \(kind) \(stage.id)")
                 }
             }
+        }
+    }
+
+    // A task that changes what a user sees carries a mockup at Design and is
+    // held against it at Trial, in both languages, and a copy hears of it by
+    // the new version (the owner's word 2026-12-09): details of the look the
+    // owner missed at the trial came back at acceptance.
+    //
+    // The trial holds the work against the mockup from Design, not an
+    // approved one: in auto the session passes the Design gate itself, and
+    // a condition on the owner's approval left the trial out there (review
+    // of 2026-12-09, round 1, finding P2).
+    func testTheStandardAsksForAMockupOfWhatAUserSees() throws {
+        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 10)
+        struct Words {
+            let mockup: String
+            let design: [String]
+            let trial: [String]
+            let acceptance: String
+        }
+        let words: [AppLanguage.Resolved: Words] = [
+            .en: Words(
+                mockup: "mockup",
+                design: [
+                    "a popup or a tooltip", "does not skip this stage",
+                    "a picture put into the task with put_file",
+                ],
+                trial: [
+                    "When the task has a mockup from Design,", "\"mockup | made\"",
+                    "not in how the mockup was drawn", "A difference you can mend goes back to Build",
+                    "in interactive mode at this gate, in auto at acceptance", "\"before | after\"",
+                    "the states the fix changes or touches", "taken from the old code",
+                ],
+                acceptance: "the differences from the mockup the trial left to the owner"),
+            .ru: Words(
+                mockup: "макет",
+                design: [
+                    "всплывающее окно или подсказку", "этот этап не пропускает",
+                    "положенную в задачу через put_file",
+                ],
+                trial: [
+                    "Если у задачи есть макет с Проектирования,", "«макет | сделано»",
+                    "а не по способу рисования", "Расхождение, которое можно исправить, — возврат к реализации",
+                    "в интерактивном режиме на этих воротах, в авто — на приёмке", "«было | стало»",
+                    "по состояниям, которые правка меняет или задевает", "снимай со старого кода",
+                ],
+                acceptance: "расхождения с макетом, которые проба оставила владельцу"),
+        ]
+        // A stage's text breaks its lines where the file does.
+        func flat(_ text: String) -> String {
+            text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+        for language in AppLanguage.Resolved.allCases {
+            let word = try XCTUnwrap(words[language])
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            let task = try XCTUnwrap(workflow.cycles[.task])
+            for stage in task.stages {
+                let says = stage.text.lowercased().contains(word.mockup)
+                XCTAssertEqual(
+                    says, ["design", "trial", "acceptance"].contains(stage.id), "\(language) \(stage.id)")
+            }
+            let design = flat(try XCTUnwrap(task.stages.first { $0.id == "design" }).text)
+            for phrase in word.design {
+                XCTAssertTrue(design.contains(phrase), "\(language) design: \(phrase)")
+            }
+            let trial = flat(try XCTUnwrap(task.stages.first { $0.id == "trial" }).text)
+            for phrase in word.trial {
+                XCTAssertTrue(trial.contains(phrase), "\(language) trial: \(phrase)")
+            }
+            // In auto the owner decides what the trial left at acceptance, and
+            // a session gets the text of its own stage alone (round 2, Minor-1).
+            let acceptance = flat(try XCTUnwrap(task.stages.first { $0.id == "acceptance" }).text)
+            XCTAssertTrue(acceptance.contains(word.acceptance), "\(language) acceptance")
         }
     }
 

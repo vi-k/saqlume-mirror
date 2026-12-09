@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
@@ -16,7 +17,9 @@ import 'package:saqlume/console/drawer_colour.dart'
     show historyPaint, questionPaint, tasksPaint;
 import 'package:saqlume/console/drawer_line.dart'
     show DrawerLineColours, drawerLineColours;
+import 'package:saqlume/console/permission_presses.dart';
 import 'package:saqlume/console/project_files.dart' show findInProjectNow;
+import 'package:saqlume/console/sent_prompts.dart' show sentKeyOf, sentPrompts;
 import 'package:saqlume/console/session_words.dart'
     show ClosedTask, HeldTask, HeldTasks;
 import 'package:saqlume/core/model/agent_session.dart';
@@ -77,12 +80,15 @@ void main() {
     HeldTasks? heldTasks,
     ConsoleLinks? ownLinks,
     double height = 300,
+    double width = 600,
     Brightness brightness = Brightness.light,
     Locale locale = const Locale('ru'),
     FocusNode? prompt,
+    VoidCallback? onConsole,
+    Future<bool?> Function(PermissionAsk ask, int option)? onAnswerPermission,
   }) async {
     tester.view
-      ..physicalSize = Size(600, height)
+      ..physicalSize = Size(width, height)
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final view = ConversationView(
@@ -100,6 +106,8 @@ void main() {
       shownAsked: shownAsked,
       trackerTasks: trackerTasks,
       heldTasks: heldTasks,
+      onConsole: onConsole,
+      onAnswerPermission: onAnswerPermission,
     );
     await tester.pumpWidget(
       MaterialApp(
@@ -257,20 +265,24 @@ void main() {
     }
 
     /// The page of [text], an answer of a session in [worktree] holding
-    /// [task], task 160, or the tasks [held]; what a Command-click at
-    /// [column] of the answer's [line] opens, added to as it opens more.
+    /// [task], task 160, or the tasks [held], or [heldTasks] whole; what a
+    /// Command-click at [column] of the answer's [line] opens, added to as
+    /// it opens more.
     /// [beep] hears the beep of a click that opens nothing; [right], the
-    /// right button's press instead of the Command-click.
+    /// right button's press instead of the Command-click. [madeLinks] is
+    /// told the links the page opens with, for a case to show it again.
     Future<List<Uri>> cmdClick(
       WidgetTester tester,
       String text, {
       required String worktree,
       required String task,
       List<MdTaskFolder>? held,
+      HeldTasks? heldTasks,
       required int line,
       required int column,
       void Function()? beep,
       bool right = false,
+      void Function(ConsoleLinks links)? madeLinks,
     }) async {
       final opener = _Opener();
       final own = ConsoleLinks(
@@ -281,6 +293,7 @@ void main() {
         beep: beep ?? () => fail('beeped'),
         find: (root, tail) async => findInProjectNow(root, tail),
       );
+      madeLinks?.call(own);
       final said = [
         ConversationEntry(
           kind: ConversationEntryKind.answer,
@@ -297,7 +310,7 @@ void main() {
         said: said,
         of: of,
         ownLinks: own,
-        heldTasks: _Held(held ?? [(number: 160, folder: task)]),
+        heldTasks: heldTasks ?? _Held(held ?? [(number: 160, folder: task)]),
       );
       final view = tester.state<MdGridViewState>(find.byType(MdGridView));
       final grid = tester.getRect(find.byType(MdGridView));
@@ -775,6 +788,465 @@ void main() {
         expect(opened, [Uri.file('$other/review-1.md')]);
         expect(second, findsNothing);
       }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+    });
+
+    // The second review of task 182, finding 1: the snapshot of an archived
+    // task the session closed comes once the helper laid it out, after the
+    // first look. With two `review.md`, the session's and the snapshot's,
+    // the first Command-click opened the session's, the second the
+    // snapshot's. A Command-click waits for the folders coming.
+    group("a task's folder still coming", () {
+      const text = '`review.md` лежит в задаче';
+
+      /// [tree] with `review.md` in the session's folder and in the
+      /// snapshot of task 118, which comes [comes] after the press.
+      ({String worktree, String task, String snapshot, _LateHeld held}) coming({
+        Duration comes = const Duration(milliseconds: 200),
+      }) {
+        final (:main, :worktree, :task) = tree();
+        final snapshot = '${Directory(main).parent.path}/cache/118-c118';
+        Directory(snapshot).createSync(recursive: true);
+        File('$snapshot/review.md').writeAsStringSync('# 118\n');
+        File('$worktree/review.md').writeAsStringSync('# Session\n');
+        return (
+          worktree: worktree,
+          task: task,
+          snapshot: snapshot,
+          held: _LateHeld(
+            late: [(number: 118, folder: snapshot)],
+            comes: comes,
+          ),
+        );
+      }
+
+      testWidgets("the first ⌘-click opens the task's file, not the "
+          "session's", (tester) async {
+        final (:worktree, :task, :snapshot, :held) = coming();
+        final opened = await cmdClick(
+          tester,
+          text,
+          worktree: worktree,
+          task: task,
+          heldTasks: held,
+          line: 0,
+          column: 3,
+        );
+        expect(opened, [Uri.file('$snapshot/review.md')]);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets('with a held task of the name, the menu offers both', (
+        tester,
+      ) async {
+        final (:worktree, :task, :snapshot, held: _) = coming();
+        File('$task/review.md').writeAsStringSync('# 160\n');
+        final opened = await cmdClick(
+          tester,
+          text,
+          worktree: worktree,
+          task: task,
+          heldTasks: _LateHeld(
+            now: [(number: 160, folder: task)],
+            late: [(number: 118, folder: snapshot)],
+            comes: const Duration(milliseconds: 200),
+          ),
+          line: 0,
+          column: 3,
+        );
+        expect(opened, isEmpty);
+        expect(find.text('#160 review.md'), findsOneWidget);
+        expect(find.text('#118 review.md'), findsOneWidget);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets('the page scrolled while it waits, no menu comes', (
+        tester,
+      ) async {
+        final (:worktree, :task, :snapshot, held: _) = coming();
+        File('$task/review.md').writeAsStringSync('# 160\n');
+        const lines = 40;
+        final opened = await cmdClick(
+          tester,
+          '${[for (var i = 0; i < lines; i++) '- строка $i'].join('\n')}'
+          '\n\n$text',
+          worktree: worktree,
+          task: task,
+          heldTasks: _LateHeld(
+            now: [(number: 160, folder: task)],
+            late: [(number: 118, folder: snapshot)],
+            comes: const Duration(seconds: 2),
+          ),
+          line: lines + 1,
+          column: 3,
+        );
+        expect(opened, isEmpty, reason: 'still waiting');
+        final page = tester.getRect(find.byType(MdGridView));
+        tester.binding.handlePointerEvent(
+          PointerScrollEvent(
+            position: page.bottomRight - const Offset(40, 40),
+            scrollDelta: const Offset(0, -60),
+          ),
+        );
+        await tester.pump(const Duration(seconds: 2));
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text('#160 review.md'), findsNothing);
+        expect(find.text('#118 review.md'), findsNothing);
+        expect(opened, isEmpty);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets('the view gone while it waits, nothing opens', (
+        tester,
+      ) async {
+        final (:worktree, :task, :snapshot, held: _) = coming();
+        final opened = await cmdClick(
+          tester,
+          text,
+          worktree: worktree,
+          task: task,
+          heldTasks: _LateHeld(
+            late: [(number: 118, folder: snapshot)],
+            comes: const Duration(seconds: 2),
+          ),
+          line: 0,
+          column: 3,
+        );
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 2));
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(opened, isEmpty);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets('a folder that does not come in time is read without', (
+        tester,
+      ) async {
+        final (:worktree, :task, :snapshot, held: _) = coming();
+        final opened = await cmdClick(
+          tester,
+          text,
+          worktree: worktree,
+          task: task,
+          heldTasks: _LateHeld(
+            late: [(number: 118, folder: snapshot)],
+            comes: const Duration(seconds: 30),
+          ),
+          line: 0,
+          column: 3,
+        );
+        expect(opened, isEmpty, reason: 'still waiting');
+        await tester.pump(taskFoldersWaitLimit);
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(opened, [Uri.file('$worktree/review.md')]);
+        // The folder's timer, which the case does not wait for.
+        await tester.pump(const Duration(seconds: 30));
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      // The third review of task 182, finding 1: `/clear` in the same view
+      // while a Command-click waited, and the click opened the next
+      // conversation's `review.md`, a task's it holds.
+      testWidgets('another conversation in the same view lets the press go', (
+        tester,
+      ) async {
+        final (:worktree, :task, :snapshot, held: _) = coming();
+        final next = '${Directory(task).parent.path}/300-next';
+        Directory(next).createSync(recursive: true);
+        File('$next/review.md').writeAsStringSync('# 300\n');
+        late ConsoleLinks own;
+        final opened = await cmdClick(
+          tester,
+          text,
+          worktree: worktree,
+          task: task,
+          heldTasks: _LateHeld(
+            late: [(number: 118, folder: snapshot)],
+            comes: const Duration(seconds: 2),
+          ),
+          line: 0,
+          column: 3,
+          madeLinks: (links) => own = links,
+        );
+        expect(opened, isEmpty, reason: 'still waiting');
+
+        await show(
+          tester,
+          said: [
+            ConversationEntry(
+              kind: ConversationEntryKind.answer,
+              text: text,
+              at: DateTime.utc(2026, 12, 4, 10, 43),
+            ),
+          ],
+          of: AgentSession.fromJson({
+            ...agentSessionJson(state: 'idleInferred', cwd: worktree),
+            'conversation': {'key': 'claude:next', 'length': 1},
+          }),
+          ownLinks: own,
+          heldTasks: _Held([(number: 300, folder: next)]),
+        );
+        await tester.pump(const Duration(seconds: 2));
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(opened, isEmpty);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets('Escape while a Command-click waits, nothing opens', (
+        tester,
+      ) async {
+        final (:worktree, :task, :snapshot, held: _) = coming();
+        final opened = await cmdClick(
+          tester,
+          text,
+          worktree: worktree,
+          task: task,
+          heldTasks: _LateHeld(
+            late: [(number: 118, folder: snapshot)],
+            comes: const Duration(seconds: 2),
+          ),
+          line: 0,
+          column: 3,
+        );
+        expect(opened, isEmpty, reason: 'still waiting');
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump(const Duration(seconds: 2));
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(opened, isEmpty);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets('Escape while the right button waits, no menu comes', (
+        tester,
+      ) async {
+        final (:worktree, :task, :snapshot, held: _) = coming();
+        File('$task/review.md').writeAsStringSync('# 160\n');
+        await cmdClick(
+          tester,
+          text,
+          worktree: worktree,
+          task: task,
+          heldTasks: _LateHeld(
+            now: [(number: 160, folder: task)],
+            late: [(number: 118, folder: snapshot)],
+            comes: const Duration(seconds: 2),
+          ),
+          line: 0,
+          column: 3,
+          right: true,
+        );
+        expect(find.text('Открыть в редакторе кода'), findsNothing);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump(const Duration(seconds: 2));
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text('#160 review.md'), findsNothing);
+        expect(find.text('#118 review.md'), findsNothing);
+        expect(find.text('Открыть в редакторе кода'), findsNothing);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      // The third review of task 182: the right button's menu was laid out
+      // at the press, and offered the session's file of the name while the
+      // snapshot's was coming.
+      testWidgets("the right button offers the task's file, not the "
+          "session's", (tester) async {
+        final (:worktree, :task, :snapshot, :held) = coming();
+        final opened = await cmdClick(
+          tester,
+          text,
+          worktree: worktree,
+          task: task,
+          heldTasks: held,
+          line: 0,
+          column: 3,
+          right: true,
+        );
+        await tester.tap(find.text('Открыть в редакторе кода'));
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(opened, [Uri.file('$snapshot/review.md')]);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets('with a held task of the name, the right button offers '
+          'both', (tester) async {
+        final (:worktree, :task, :snapshot, held: _) = coming();
+        File('$task/review.md').writeAsStringSync('# 160\n');
+        await cmdClick(
+          tester,
+          text,
+          worktree: worktree,
+          task: task,
+          heldTasks: _LateHeld(
+            now: [(number: 160, folder: task)],
+            late: [(number: 118, folder: snapshot)],
+            comes: const Duration(milliseconds: 200),
+          ),
+          line: 0,
+          column: 3,
+          right: true,
+        );
+        expect(find.text('#160 review.md'), findsOneWidget);
+        expect(find.text('#118 review.md'), findsOneWidget);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets('the page scrolled while the right button waits, no menu '
+          'comes', (tester) async {
+        final (:worktree, :task, :snapshot, held: _) = coming();
+        File('$task/review.md').writeAsStringSync('# 160\n');
+        const lines = 40;
+        await cmdClick(
+          tester,
+          '${[for (var i = 0; i < lines; i++) '- строка $i'].join('\n')}'
+          '\n\n$text',
+          worktree: worktree,
+          task: task,
+          heldTasks: _LateHeld(
+            now: [(number: 160, folder: task)],
+            late: [(number: 118, folder: snapshot)],
+            comes: const Duration(seconds: 2),
+          ),
+          line: lines + 1,
+          column: 3,
+          right: true,
+        );
+        expect(find.text('Открыть в редакторе кода'), findsNothing);
+        final page = tester.getRect(find.byType(MdGridView));
+        tester.binding.handlePointerEvent(
+          PointerScrollEvent(
+            position: page.bottomRight - const Offset(40, 40),
+            scrollDelta: const Offset(0, -60),
+          ),
+        );
+        await tester.pump(const Duration(seconds: 2));
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text('#160 review.md'), findsNothing);
+        expect(find.text('#118 review.md'), findsNothing);
+        expect(find.text('Открыть в редакторе кода'), findsNothing);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      // The menu a search found after the wait is no press's: the next
+      // press on the page closes it, as it closes any.
+      testWidgets("the right button's search after the wait, the next press "
+          'closes its menu', (tester) async {
+        final (:worktree, :task, snapshot: _, :held) = coming();
+        await cmdClick(
+          tester,
+          '`design.md` лежит в проекте',
+          worktree: worktree,
+          task: task,
+          heldTasks: held,
+          line: 0,
+          column: 3,
+          right: true,
+        );
+        final item = find.text('Открыть в редакторе кода');
+        expect(item, findsOneWidget);
+        final page = tester.getRect(find.byType(MdGridView));
+        await tester.tapAt(
+          page.bottomRight - const Offset(40, 40),
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(item, findsNothing);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      // The third review of task 182: a name with no extension is a link
+      // only when a task's folder holds it, and the snapshot's was not
+      // told yet at the press.
+      group('named in backticks with no extension', () {
+        const text = '`REVIEWREADME` лежит в задаче';
+
+        testWidgets('a ⌘-click opens it once its folder comes', (tester) async {
+          final (:worktree, :task, :snapshot, :held) = coming();
+          File('$snapshot/REVIEWREADME').writeAsStringSync('review\n');
+          final opened = await cmdClick(
+            tester,
+            text,
+            worktree: worktree,
+            task: task,
+            heldTasks: held,
+            line: 0,
+            column: 3,
+          );
+          expect(opened, [Uri.file('$snapshot/REVIEWREADME')]);
+        }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+        testWidgets('the right button offers it once its folder comes', (
+          tester,
+        ) async {
+          final (:worktree, :task, :snapshot, :held) = coming();
+          File('$snapshot/REVIEWREADME').writeAsStringSync('review\n');
+          final opened = await cmdClick(
+            tester,
+            text,
+            worktree: worktree,
+            task: task,
+            heldTasks: held,
+            line: 0,
+            column: 3,
+            right: true,
+          );
+          await tester.tap(find.text('Открыть в редакторе кода'));
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+          await tester.pump(const Duration(milliseconds: 500));
+          expect(opened, [Uri.file('$snapshot/REVIEWREADME')]);
+        }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+        testWidgets('words no folder holds open nothing and do not beep', (
+          tester,
+        ) async {
+          final (:worktree, :task, snapshot: _, :held) = coming();
+          final opened = await cmdClick(
+            tester,
+            text,
+            worktree: worktree,
+            task: task,
+            heldTasks: held,
+            line: 0,
+            column: 3,
+          );
+          expect(opened, isEmpty);
+          expect(find.byKey(const Key('console-file-search')), findsNothing);
+        }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+        // In a table's cell, a ⌘-click on words that name nothing takes the
+        // cell; it waits for the folders too, and takes it after.
+        const table = 'см. таблицу\n\n| `REVIEWREADME` | y |\n|---|---|\n';
+
+        testWidgets("in a cell, a ⌘-click opens it once its folder comes", (
+          tester,
+        ) async {
+          final (:worktree, :task, :snapshot, :held) = coming();
+          File('$snapshot/REVIEWREADME').writeAsStringSync('review\n');
+          final opened = await cmdClick(
+            tester,
+            table,
+            worktree: worktree,
+            task: task,
+            heldTasks: held,
+            line: 3,
+            column: 5,
+          );
+          expect(opened, [Uri.file('$snapshot/REVIEWREADME')]);
+          expect(mdGridUnder(tester, find.byType(MdGridView)).cells, isEmpty);
+        }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+        testWidgets('in a cell, words no folder holds take the cell after '
+            'the wait', (tester) async {
+          final (:worktree, :task, snapshot: _, :held) = coming();
+          final opened = await cmdClick(
+            tester,
+            table,
+            worktree: worktree,
+            task: task,
+            heldTasks: held,
+            line: 3,
+            column: 5,
+          );
+          expect(opened, isEmpty);
+          expect(mdGridUnder(tester, find.byType(MdGridView)).cells, {
+            (row: 0, column: 0),
+          });
+        }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+      });
     });
   });
 
@@ -5057,6 +5529,628 @@ void main() {
       );
     });
   });
+  // «показ вопроса разрешения в Беседе» (the owner's task 195): the
+  // question the session waits on stands at the page's end, after the
+  // prompts sent, while it is asked; a press on it shows the console.
+  group('the question of permission', () {
+    ConversationEntry entry(ConversationEntryKind kind, String text, int at) =>
+        ConversationEntry(
+          kind: kind,
+          text: text,
+          // Long before now: a prompt sent now is not one of them.
+          at: DateTime.utc(2020, 1, 1, 10, at),
+        );
+    final said = [
+      entry(ConversationEntryKind.prompt, 'запушь', 0),
+      entry(ConversationEntryKind.task, 'выкладка', 1),
+      entry(ConversationEntryKind.answer, 'пушу', 2),
+    ];
+    AgentSession asking({
+      Object? ask = const {
+        'tool': 'Bash',
+        'what': 'git push origin main',
+        'at': '2026-12-09T10:03:00Z',
+      },
+      Map<String, Object?>? picker,
+    }) => AgentSession.fromJson({
+      ...agentSessionJson(state: 'waitingPermission'),
+      'conversation': {'key': 'claude:abc', 'length': 3},
+      'permission_ask': ?ask,
+      'picker': ?picker,
+    });
+    String text(WidgetTester tester) =>
+        tester.widget<MdGridView>(find.byType(MdGridView)).text;
+    List<MdFrame> frames(WidgetTester tester) =>
+        tester.widget<MdGridView>(find.byType(MdGridView)).frames;
+    const shown = 'Ждёт разрешения: **Bash**\n```\ngit push origin main\n```';
+
+    /// The page's lines as they are drawn, the marks of markdown gone.
+    List<String> drawn(WidgetTester tester) {
+      final view = tester.widget<MdGridView>(find.byType(MdGridView));
+      final laid = MdLayout(
+        MdDoc.parse(view.text, frames: view.frames),
+        look: MdLook.text,
+        columns: 100,
+      );
+      return [
+        for (var line = 0; line < laid.lineCount; line++)
+          laid.line(line).text.trimRight(),
+      ];
+    }
+
+    testWidgets('stands last, after the prompts sent, and goes with a '
+        'snapshot without it', (tester) async {
+      final key = sentKeyOf(asking());
+      addTearDown(() => sentPrompts.forget(key));
+      sentPrompts.add(key, 'и тэг тоже');
+      await show(tester, said: said, of: asking());
+      final page = text(tester);
+      expect(page, endsWith(shown));
+      expect(
+        page.indexOf('и тэг тоже'),
+        allOf(isNot(-1), lessThan(page.indexOf('Ждёт разрешения'))),
+      );
+      final last = frames(tester).last;
+      expect(page.substring(last.start), shown);
+      expect(last.mark, '?');
+      expect(last.markInk, MdInk.asking | MdInk.bold);
+
+      await show(tester, said: said, of: asking(ask: null));
+      expect(text(tester), isNot(contains('Ждёт разрешения')));
+      expect(frames(tester).map((frame) => frame.mark), isNot(contains('?')));
+    });
+
+    testWidgets("the tool's name in bold, the line in a block of code", (
+      tester,
+    ) async {
+      await show(tester, said: said, of: asking());
+      final lines = drawn(tester).where((line) => line.isNotEmpty).toList();
+      // Its time on the right, as every entry's.
+      expect(
+        lines[lines.length - 2],
+        matches(RegExp(r'^\? Ждёт разрешения: Bash +\d\d:\d\d$')),
+      );
+      expect(lines.last.trim(), 'git push origin main');
+    });
+
+    test('the fence is longer than any run of backticks in the line', () {
+      String words(String tool) => 'Ждёт разрешения: $tool';
+      final at = DateTime.utc(2026, 12, 9, 10);
+      expect(
+        permissionAskText(
+          PermissionAsk(tool: 'Bash', what: 'echo ```x``` `y`', at: at),
+          words,
+        ),
+        'Ждёт разрешения: **Bash**\n````\necho ```x``` `y`\n````',
+      );
+      expect(
+        permissionAskText(
+          PermissionAsk(tool: 'mcp__srv__do_it', at: at),
+          words,
+        ),
+        r'Ждёт разрешения: **mcp\_\_srv\_\_do\_it**',
+        reason: "the name's marks are its own letters, no code block",
+      );
+    });
+
+    testWidgets('backticks in the line stay in its block', (tester) async {
+      await show(
+        tester,
+        said: said,
+        of: asking(
+          ask: const {
+            'tool': 'Bash',
+            'what': 'echo ```x```',
+            'at': '2026-12-09T10:03:00Z',
+          },
+        ),
+      );
+      expect(text(tester), endsWith('\n````\necho ```x```\n````'));
+      expect(
+        drawn(tester).lastWhere((line) => line.isNotEmpty).trim(),
+        'echo ```x```',
+      );
+    });
+
+    testWidgets('none while the picker stands', (tester) async {
+      await show(
+        tester,
+        said: said,
+        of: asking(
+          picker: {
+            'id': 'p1',
+            'session_id': 'abc',
+            'since': '2026-12-09T10:03:00Z',
+            'questions': [
+              {
+                'question': 'Какой цвет?',
+                'header': 'Цвет',
+                'options': [
+                  {'label': 'Красный'},
+                  {'label': 'Зелёный'},
+                ],
+              },
+            ],
+          },
+        ),
+      );
+      expect(text(tester), isNot(contains('Ждёт разрешения')));
+    });
+
+    testWidgets('with the prompts, not with the tasks', (tester) async {
+      await show(
+        tester,
+        said: said,
+        of: asking(),
+        filter: HistoryFilter.prompts,
+      );
+      expect(text(tester), endsWith(shown));
+      await show(tester, said: said, of: asking(), filter: HistoryFilter.tasks);
+      expect(text(tester), isNot(contains('Ждёт разрешения')));
+    });
+
+    for (final filter in [HistoryFilter.all, HistoryFilter.prompts]) {
+      testWidgets('a press on it in ${filter.name} shows the console', (
+        tester,
+      ) async {
+        var consoles = 0;
+        final whole = <int>[];
+        await show(
+          tester,
+          said: said,
+          of: asking(),
+          filter: filter,
+          onConsole: () => consoles++,
+          onWhole: whole.add,
+        );
+        // A short page rests on the bottom: its last line is the
+        // question's.
+        final grid = tester.getRect(find.byType(MdGridView));
+        final gesture = await tester.createGesture(
+          kind: PointerDeviceKind.mouse,
+        );
+        addTearDown(gesture.removePointer);
+        await gesture.moveTo(Offset(grid.left + 20, grid.bottom - 2));
+        await tester.pump();
+        // On the whole page the hand, as over a way to go on; a filtered
+        // page lights the entry under the pointer instead.
+        if (filter == HistoryFilter.all) {
+          expect(
+            RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1),
+            SystemMouseCursors.click,
+          );
+        }
+        await tester.tapAt(
+          Offset(grid.left + 20, grid.bottom - 2),
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.pump();
+        expect(consoles, 1);
+        expect(whole, isEmpty);
+
+        // A press on the prompt above it is the page's own.
+        consoles = 0;
+        await tester.tapAt(
+          Offset(grid.left + 20, grid.top + 2),
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.pump();
+        expect(consoles, 0);
+      });
+    }
+
+    /// The answers the window may give, under the question while the guard
+    /// holds it (the owner on the trial of task 195: «список с ответом из
+    /// Беседы, как у пикера»).
+    group('its answers', () {
+      setUp(permissionPresses.clear);
+      tearDown(permissionPresses.clear);
+      const offered = {
+        'tool': 'Bash',
+        'what': 'rtk git log --oneline -5',
+        'at': '2026-12-09T10:03:00Z',
+        'id': 'q1',
+        'session_id': 'abc',
+        'options': [
+          {'kind': 'allow'},
+          {'kind': 'rule', 'text': 'rtk git *'},
+          {'kind': 'deny'},
+        ],
+      };
+
+      /// The last [count] lines of the page as drawn.
+      List<String> answers(WidgetTester tester, {int count = 3}) {
+        final lines = drawn(tester).where((line) => line.isNotEmpty).toList();
+        return [
+          for (final line in lines.sublist(lines.length - count))
+            line.replaceAll('\u00A0', ' '),
+        ];
+      }
+
+      /// The middle of the page's last entry's [line], from its first,
+      /// past the mark, on the screen.
+      Offset lineAt(WidgetTester tester, int line) {
+        final grid = tester.getRect(find.byType(MdGridView));
+        final view = tester.state<MdGridViewState>(find.byType(MdGridView));
+        final span = view.linesBetween(frames(tester).last.start, null)!;
+        return Offset(
+          grid.left + 40,
+          grid.top + span.top + view.linePitch! * (line + 0.5),
+        );
+      }
+
+      Future<void> press(WidgetTester tester, int line) async {
+        await tester.tapAt(lineAt(tester, line), kind: PointerDeviceKind.mouse);
+        await tester.pump();
+      }
+
+      testWidgets('stand numbered under the question, their words plain', (
+        tester,
+      ) async {
+        await show(
+          tester,
+          said: said,
+          of: asking(ask: offered),
+          onAnswerPermission: (_, _) async => true,
+        );
+        expect(answers(tester), [
+          '› 1. Да',
+          '  2. Да, и больше не спрашивать: rtk git *',
+          '  3. Нет',
+        ]);
+        final last = frames(tester).last;
+        expect(last.mark, '›');
+        expect(last.links, isFalse);
+        // No list: «1.» escaped, each line its own, no code in them.
+        expect(
+          text(tester).substring(last.start),
+          '1\\. Да  \n'
+          '2\\. Да\\, и больше не спрашивать\\: rtk git \\*  \n'
+          '3\\. Нет',
+        );
+        expect(
+          last.spans.map((span) => span.ink),
+          everyElement(MdInk.said | MdInk.quiet),
+        );
+      });
+
+      /// A question whose rule takes more than a line of a narrow page.
+      const long = {
+        'tool': 'Bash',
+        'what': 'rtk flutter test test/console/conversation_view_test.dart',
+        'at': '2026-12-09T10:03:00Z',
+        'id': 'q1',
+        'session_id': 'abc',
+        'options': [
+          {'kind': 'allow'},
+          {
+            'kind': 'rule',
+            'text':
+                "rtk flutter test --plain-name 'the question of permission' "
+                'test/console/*',
+          },
+          {'kind': 'deny'},
+        ],
+      };
+
+      /// The page's lines as the grid draws them.
+      List<String> gridLines(WidgetTester tester) => [
+        for (final line in mdGridDrawn(tester, find.byType(MdGridView)))
+          line.replaceAll('\u00A0', ' '),
+      ];
+
+      testWidgets('a long one wraps under its words, past its number, '
+          'chosen or not', (tester) async {
+        await show(
+          tester,
+          width: 420,
+          said: said,
+          of: asking(ask: long),
+          onAnswerPermission: (_, _) async => true,
+        );
+        void wrapsUnderWords() {
+          final lines = gridLines(tester);
+          final first = lines.indexWhere(
+            (line) => line.contains('2. Да, и больше'),
+          );
+          expect(first, isNot(-1));
+          final words = lines[first].indexOf('Да, и больше');
+          final next = lines[first + 1];
+          expect(next.trim(), isNot(startsWith('3.')), reason: 'it wraps');
+          expect(next.length - next.trimLeft().length, words, reason: next);
+        }
+
+        wrapsUnderWords();
+        await press(tester, 0);
+        expect(gridLines(tester), contains(startsWith('› ✓ 1. Да')));
+        wrapsUnderWords();
+      });
+
+      testWidgets('the pointer on a wrapped one lights all its lines', (
+        tester,
+      ) async {
+        await show(
+          tester,
+          width: 420,
+          said: said,
+          of: asking(ask: long),
+          onAnswerPermission: (_, _) async => true,
+        );
+        final lines = gridLines(tester);
+        final first = lines.indexWhere(
+          (line) => line.contains('2. Да, и больше'),
+        );
+        final third = lines.indexWhere((line) => line.contains('3. Нет'));
+        final count = third - first;
+        expect(count, greaterThan(1), reason: 'it wraps');
+        final gesture = await tester.createGesture(
+          kind: PointerDeviceKind.mouse,
+        );
+        addTearDown(gesture.removePointer);
+        // On its second line's words.
+        final grid = tester.getRect(find.byType(MdGridView));
+        await gesture.moveTo(Offset(grid.left + 120, lineAt(tester, 2).dy));
+        await tester.pump();
+        final rects = <Rect>[];
+        expect(
+          find.byKey(const ValueKey('conversation-way-lit')),
+          paints..everything((method, arguments) {
+            if (method == #drawRect) rects.add(arguments[0] as Rect);
+            return true;
+          }),
+        );
+        expect(rects, hasLength(count));
+        final pitch = rects.first.height;
+        for (final (line, rect) in rects.indexed) {
+          expect(rect.top, moreOrLessEquals(rects.first.top + line * pitch));
+        }
+        // Its first line from its number, the rest from its words.
+        expect(rects[1].left, greaterThan(rects.first.left));
+      });
+
+      testWidgets('none without a way to send them, nor without answers', (
+        tester,
+      ) async {
+        await show(
+          tester,
+          said: said,
+          of: asking(ask: offered),
+        );
+        expect(text(tester), isNot(contains('Да, и больше')));
+        await show(
+          tester,
+          said: said,
+          of: asking(),
+          onAnswerPermission: (_, _) async => true,
+        );
+        expect(text(tester), isNot(contains('1\\. Да')));
+      });
+
+      testWidgets('in English as Claude Code words them', (tester) async {
+        await show(
+          tester,
+          said: said,
+          of: asking(ask: offered),
+          locale: const Locale('en'),
+          onAnswerPermission: (_, _) async => true,
+        );
+        expect(answers(tester), [
+          '› 1. Yes',
+          "  2. Yes, and don't ask again: rtk git *",
+          '  3. No',
+        ]);
+      });
+
+      testWidgets('a press sends the answer pressed, which then stands '
+          'chosen, the rest quiet and taking no press', (tester) async {
+        final sent = <(String?, int)>[];
+        final taken = Completer<bool?>();
+        await show(
+          tester,
+          said: said,
+          of: asking(ask: offered),
+          onAnswerPermission: (ask, option) {
+            sent.add((ask.id, option));
+            return taken.future;
+          },
+        );
+        final gesture = await tester.createGesture(
+          kind: PointerDeviceKind.mouse,
+        );
+        addTearDown(gesture.removePointer);
+        await gesture.moveTo(lineAt(tester, 1));
+        await tester.pump();
+        expect(
+          RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1),
+          SystemMouseCursors.click,
+        );
+        await gesture.moveTo(tester.getRect(find.byType(MdGridView)).topLeft);
+        await tester.pump();
+        await press(tester, 1);
+        expect(sent, [('q1', 1)]);
+        // Chosen at once, before the helper says.
+        expect(answers(tester), [
+          '›   1. Да',
+          '  ✓ 2. Да, и больше не спрашивать: rtk git *',
+          '    3. Нет',
+        ]);
+        expect(frames(tester).last.spans.map((span) => span.ink), [
+          MdInk.quiet,
+          MdInk.said | MdInk.bold,
+          MdInk.quiet,
+        ]);
+
+        taken.complete(true);
+        await tester.pump();
+        await press(tester, 2);
+        expect(sent, hasLength(1), reason: 'the first answer wins');
+        expect(
+          answers(tester)[1],
+          '  ✓ 2. Да, и больше не спрашивать: rtk git *',
+        );
+      });
+
+      testWidgets('the one chosen stays once the helper lets the answers '
+          'go, the session still waiting', (tester) async {
+        await show(
+          tester,
+          said: said,
+          of: asking(ask: offered),
+          onAnswerPermission: (_, _) async => true,
+        );
+        await press(tester, 2);
+        // «Нет»: the helper took it and let the question's answers go.
+        final bare = Map.of(offered)
+          ..remove('id')
+          ..remove('session_id')
+          ..remove('options');
+        await show(
+          tester,
+          said: said,
+          of: asking(ask: bare),
+          onAnswerPermission: (_, _) async => true,
+        );
+        expect(answers(tester).last, '  ✓ 3. Нет');
+        // Another question says nothing of it.
+        await show(
+          tester,
+          said: said,
+          of: asking(ask: {...offered, 'id': 'q2', 'what': 'git status'}),
+          onAnswerPermission: (_, _) async => true,
+        );
+        expect(answers(tester).last, '  3. Нет');
+      });
+
+      testWidgets('too late: the answers quiet, the note under them', (
+        tester,
+      ) async {
+        final sent = <int>[];
+        await show(
+          tester,
+          said: said,
+          of: asking(ask: offered),
+          onAnswerPermission: (_, option) async {
+            sent.add(option);
+            return false;
+          },
+        );
+        await press(tester, 0);
+        expect(sent, [0]);
+        expect(answers(tester, count: 4), [
+          '› 1. Да',
+          '  2. Да, и больше не спрашивать: rtk git *',
+          '  3. Нет',
+          '     Вопрос уже снят — ответили в терминале',
+        ]);
+        final spans = frames(tester).last.spans;
+        expect(
+          spans.take(3).map((span) => span.ink),
+          everyElement(MdInk.quiet),
+        );
+        expect(spans.last.ink, MdInk.quiet | MdInk.italic);
+        await press(tester, 0);
+        expect(sent, [0], reason: 'the question is gone');
+      });
+
+      testWidgets('not sent: a note in red, and the answers are pressed '
+          'again', (tester) async {
+        final sent = <int>[];
+        await show(
+          tester,
+          said: said,
+          of: asking(ask: offered),
+          onAnswerPermission: (_, option) async {
+            sent.add(option);
+            return sent.length == 1 ? null : true;
+          },
+        );
+        await press(tester, 0);
+        expect(answers(tester, count: 1).single.trim(), startsWith('Не дошло'));
+        expect(
+          frames(tester).last.spans.last.ink,
+          MdInk.failure | MdInk.italic,
+        );
+        await press(tester, 0);
+        expect(sent, [0, 0]);
+        expect(answers(tester).first, '› ✓ 1. Да');
+      });
+
+      testWidgets('a press beside their words answers nothing', (tester) async {
+        final sent = <int>[];
+        await show(
+          tester,
+          said: said,
+          of: asking(ask: offered),
+          onAnswerPermission: (_, option) async {
+            sent.add(option);
+            return true;
+          },
+        );
+        final grid = tester.getRect(find.byType(MdGridView));
+        await tester.tapAt(
+          Offset(grid.right - 40, lineAt(tester, 2).dy),
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.pump();
+        expect(sent, isEmpty);
+      });
+
+      testWidgets('with the prompts a press answers too, with the tasks '
+          'none stands', (tester) async {
+        final sent = <int>[];
+        await show(
+          tester,
+          said: said,
+          of: asking(ask: offered),
+          filter: HistoryFilter.prompts,
+          onAnswerPermission: (_, option) async {
+            sent.add(option);
+            return true;
+          },
+        );
+        expect(answers(tester).first, '› 1. Да');
+        await press(tester, 1);
+        expect(sent, [1]);
+        await show(
+          tester,
+          said: said,
+          of: asking(ask: offered),
+          filter: HistoryFilter.tasks,
+          onAnswerPermission: (_, _) async => true,
+        );
+        expect(text(tester), isNot(contains('1\\. Да')));
+      });
+
+      testWidgets('none while the picker stands', (tester) async {
+        await show(
+          tester,
+          said: said,
+          of: AgentSession.fromJson({
+            ...agentSessionJson(state: 'waitingPermission'),
+            'conversation': {'key': 'claude:abc', 'length': 3},
+            'permission_ask': offered,
+            'picker': {
+              'id': 'p1',
+              'session_id': 'abc',
+              'since': '2026-12-09T10:03:00Z',
+              'questions': [
+                {
+                  'question': 'Какой цвет?',
+                  'header': 'Цвет',
+                  'options': [
+                    {'label': 'Красный'},
+                    {'label': 'Зелёный'},
+                  ],
+                },
+              ],
+            },
+          }),
+          onAnswerPermission: (_, _) async => true,
+        );
+        expect(text(tester), isNot(contains('1\\. Да')));
+      });
+    });
+  });
 }
 
 /// The tasks a session holds, by their numbers and folders alone.
@@ -5065,6 +6159,46 @@ final class _Held extends ChangeNotifier implements HeldTasks {
 
   @override
   final List<MdTaskFolder> folders;
+
+  @override
+  List<HeldTask> get tasks => const [];
+
+  @override
+  List<ClosedTask> get closed => const [];
+
+  @override
+  Future<void>? get foldersPending => null;
+}
+
+/// The tasks a session holds, by their numbers and folders: [now] at once,
+/// [late] [comes] after the first press asked whether any is coming, as
+/// the snapshots of the archived tasks it held before come once the helper
+/// laid them out ([HeldTasks.foldersPending]).
+final class _LateHeld extends ChangeNotifier implements HeldTasks {
+  _LateHeld({this.now = const [], required this.late, required this.comes});
+
+  final List<MdTaskFolder> now;
+  final List<MdTaskFolder> late;
+  final Duration comes;
+
+  Completer<void>? _told;
+
+  @override
+  List<MdTaskFolder> get folders => [
+    ...now,
+    if (_told?.isCompleted ?? false) ...late,
+  ];
+
+  @override
+  Future<void>? get foldersPending {
+    if (_told case final told?) return told.isCompleted ? null : told.future;
+    final told = _told = Completer<void>();
+    Timer(comes, () {
+      told.complete();
+      notifyListeners();
+    });
+    return told.future;
+  }
 
   @override
   List<HeldTask> get tasks => const [];

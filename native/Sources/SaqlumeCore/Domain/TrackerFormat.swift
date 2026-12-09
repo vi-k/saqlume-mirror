@@ -35,9 +35,18 @@ enum TrackerOfferState: String, Codable, Sendable, CaseIterable {
     case drop
 }
 
+/// The decision a session recommends the owner on its offer (task 185):
+/// `task`, `fix` or `drop`, never `open`, and why, one line. It decides
+/// nothing: the owner presses any of the three.
+struct TrackerOfferAdvice: Equatable, Sendable {
+    let decision: TrackerOfferState
+    var reason: String? = nil
+}
+
 /// A session's offer to the owner, as its note in the feed says it (task
 /// 167): `offer <number> by <by>: <title>`, then `into: <project>` for a
-/// task of another project, a blank line and the text.
+/// task of another project, `recommend: <decision>[: <reason>]` when the
+/// session named one (task 185), a blank line and the text.
 struct TrackerOffer: Equatable, Sendable {
     let number: Int
     let title: String
@@ -47,6 +56,8 @@ struct TrackerOffer: Equatable, Sendable {
     /// Another project's main checkout the task would go into; nil for this
     /// project.
     let project: String?
+    /// The decision the session recommends; nil when it named none.
+    var advice: TrackerOfferAdvice? = nil
 }
 
 /// The owner's decision on an offer, as its note in the feed says it (task
@@ -125,11 +136,11 @@ struct TrackerDocument: Equatable, Sendable {
     /// in the folders of the tasks its session held before too.
     var heldBefore: [String] { keys("held_before") }
 
-    /// Lets go of the holder: `session` goes, and the session it named
-    /// joins `held_before`.
+    /// Lets go of the holder: `session` goes with its process, and the
+    /// session it named joins `held_before`.
     mutating func letGoOfHolder() {
         let holder = session
-        header.removeAll { $0.key == "session" }
+        header.removeAll { ["session", "session_process"].contains($0.key) }
         if let holder { rememberHolder(holder) }
     }
 
@@ -142,19 +153,38 @@ struct TrackerDocument: Equatable, Sendable {
         setKeys("held_before", list)
     }
 
-    /// The item closes: `session` goes, and [holder], the session that held
-    /// it at the close, stays as `held_by`; none takes the key away.
-    mutating func closeHold(heldBy holder: String?) {
-        header.removeAll { $0.key == "session" || $0.key == "held_by" }
-        if let holder { set("held_by", holder) }
+    /// The place of the item's close among the closes of its tracker held
+    /// by a session, counted up from 1 (`close_order`): of two closed in
+    /// one second, as `closed` names it, the later has the greater, and
+    /// a Conversation lists them so (the first review of task 182, finding
+    /// 6). Nil for one closed with nobody holding it, and for one closed
+    /// before the key.
+    var closeOrder: Int? { nonEmpty("close_order").flatMap { Int($0) }.flatMap { $0 > 0 ? $0 : nil } }
+
+    /// The item closes: `session` goes with its process, and [holder], the
+    /// session that held it at the close, stays as `held_by`, its close
+    /// [order] as `close_order` (`TrackerDesk.nextCloseOrder`); none takes
+    /// both keys away.
+    mutating func closeHold(heldBy holder: String?, order: @autoclosure () -> Int) {
+        header.removeAll { ["session", "session_process", "held_by", "close_order"].contains($0.key) }
+        if let holder {
+            set("held_by", holder)
+            set("close_order", String(order()))
+        }
     }
 
     /// The item opens again: the session that held it at the close
-    /// ([holder], else `held_by`) joins `held_before`, and `held_by` goes.
+    /// ([holder], else `held_by`) joins `held_before`, and `held_by` and
+    /// `close_order` go.
     mutating func reopenHold(heldBy holder: String? = nil) {
         if let held = holder ?? heldBy { rememberHolder(held) }
-        header.removeAll { $0.key == "held_by" }
+        header.removeAll { $0.key == "held_by" || $0.key == "close_order" }
     }
+
+    /// The root process of the session that holds the task
+    /// (`ProcessIdentity.written`), nil when unknown: written beside
+    /// `session` since task 179, which reads the holder by it (`heldBy`).
+    var sessionProcess: ProcessIdentity? { nonEmpty("session_process").flatMap(ProcessIdentity.init(written:)) }
 
     /// The session of another project that added the task, as
     /// `<vendor> <session id>`; nil for a task made in its own project
@@ -196,6 +226,9 @@ struct TrackerDocument: Equatable, Sendable {
     /// stage: its holder, or the epic's lead with the holder gone. A second
     /// Accept is stale while it lives.
     var heard: String? { nonEmpty("heard") }
+
+    /// The root process of `heard`, as `sessionProcess` is of `session`.
+    var heardProcess: ProcessIdentity? { nonEmpty("heard_process").flatMap(ProcessIdentity.init(written:)) }
 
     /// The number of the release a task is in, from the header's `release`;
     /// nil when it has none or the value is no positive number.
@@ -373,7 +406,7 @@ struct TrackerDocument: Equatable, Sendable {
     /// Drops the owner's acceptance: `accepted`, and with it `heard`, the
     /// session told of it.
     mutating func dropAcceptance() {
-        header.removeAll { $0.key == "accepted" || $0.key == "heard" }
+        header.removeAll { ["accepted", "heard", "heard_process"].contains($0.key) }
     }
 
     /// Sets a key, keeping the order of the others; a new key goes last. `nil`
@@ -831,18 +864,52 @@ extension TrackerFormat {
     /// and the text. The title and the project are one line each. A `: ` in
     /// the session's name becomes ` - `: the name ends at the first one, and
     /// a name with its own would take a part of the title (codex review of
-    /// task 167, P3-1).
-    static func offerNote(number: Int, by: String, title: String, text: String, project: String?) -> String {
+    /// task 167, P3-1). The session's recommendation is a line of its own
+    /// after `into:`, `recommend: <decision>` with `: <reason>` when it
+    /// gave one (task 185): `into:` stays the second line, where a reader
+    /// from before the recommendation looks for it, and the header is not
+    /// touched, since nobody decides a recommendation.
+    static func offerNote(
+        number: Int, by: String, title: String, text: String, project: String?, advice: TrackerOfferAdvice? = nil
+    ) -> String {
         let name = singleLine(by).replacingOccurrences(of: ": ", with: " - ")
         var note = "offer \(number) by \(name): \(singleLine(title).trimmingCharacters(in: .whitespaces))\n"
         if let project { note += "into: \(singleLine(project))\n" }
+        if let advice {
+            note += "\(recommendPrefix)\(advice.decision.rawValue)"
+            let reason = advice.reason.map { singleLine($0).trimmingCharacters(in: .whitespaces) } ?? ""
+            note += reason.isEmpty ? "\n" : ": \(reason)\n"
+        }
         return note + "\n" + text.trimmingCharacters(in: .whitespacesAndNewlines) + "\n"
+    }
+
+    private static let recommendPrefix = "recommend: "
+
+    /// The recommendation a `recommend:` line names: its decision when the
+    /// tracker knows it and it is not `open`, and its reason, the rest after
+    /// the first `: `, when not empty. Nil for any other word.
+    private static func advice(in line: Substring) -> TrackerOfferAdvice? {
+        let word: Substring
+        var reason: String?
+        if let colon = line.range(of: ": ") {
+            word = line[..<colon.lowerBound]
+            let rest = line[colon.upperBound...].trimmingCharacters(in: .whitespaces)
+            if !rest.isEmpty { reason = rest }
+        } else {
+            word = line
+        }
+        guard let decision = TrackerOfferState(rawValue: word.trimmingCharacters(in: .whitespaces)),
+              decision != .open
+        else { return nil }
+        return TrackerOfferAdvice(decision: decision, reason: reason)
     }
 
     /// The offer a note of the feed makes, nil for any other entry. The
     /// name is all before the first `: ` after ` by `, as a skip's reason
     /// is read (`skipReason`): a session's name is one line, and a title
-    /// often has a colon of its own.
+    /// often has a colon of its own. A `recommend:` line before the blank
+    /// one leaves the text whatever it says; a word the tracker does not
+    /// know is no recommendation.
     static func offer(in entry: TrackerEntry) -> TrackerOffer? {
         guard entry.author == "note" else { return nil }
         var lines = entry.text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
@@ -858,10 +925,15 @@ extension TrackerFormat {
             project = String(line.dropFirst("into: ".count))
             lines.removeFirst()
         }
+        var advice: TrackerOfferAdvice?
+        if let line = lines.first, line.hasPrefix(recommendPrefix) {
+            advice = Self.advice(in: line.dropFirst(recommendPrefix.count))
+            lines.removeFirst()
+        }
         return TrackerOffer(
             number: number, title: String(first[title]),
             text: lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines),
-            by: String(first[by]), project: project)
+            by: String(first[by]), project: project, advice: advice)
     }
 
     /// The item's offers in the order their notes stand in the feed, each

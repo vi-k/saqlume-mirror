@@ -53,6 +53,13 @@ void mdKeepParsed(MdDoc doc) {
 /// ([MdGridView.taskFolders]).
 typedef MdTaskFolder = ({int number, String folder});
 
+/// How long a Command-click or the right button waits for the folders
+/// [MdGridView.taskFolders] still waits for
+/// ([MdGridView.taskFoldersPending]): the helper lays a snapshot out from
+/// git, which takes it a fraction of a second; one that takes longer is
+/// read without them, as before they were awaited.
+const taskFoldersWaitLimit = Duration(seconds: 3);
+
 /// The ink bits of a TLA+ operator drawn as its symbol: its glyph is
 /// styled without them.
 const _symbolInks = MdInk.symbol | MdInk.symbolStart;
@@ -200,6 +207,8 @@ class MdGridView extends StatefulWidget {
     this.folder,
     this.fileFolder,
     this.taskFolders,
+    this.taskFoldersPending,
+    this.pageKey,
     this.ownsAddress,
     this.numbers,
     this.commandTaken,
@@ -386,6 +395,25 @@ class MdGridView extends StatefulWidget {
   /// 2026-12-08, «#86 при нескольких задачах показывай меню выбора». Asked
   /// at a press.
   final List<MdTaskFolder> Function()? taskFolders;
+
+  /// Done once the folders [taskFolders] still waits for are told, null
+  /// when it waits for none: the snapshots of the archived tasks a
+  /// session held before, laid out by the helper on the first look. A
+  /// Command-click or the right button on what [taskFolders] may name, a
+  /// code span among it, waits for it, its name by the pointer,
+  /// [taskFoldersWaitLimit] at most: the first opened the session's file
+  /// of the name, a second the task's (the second review of task 182,
+  /// finding 1), and the right button's menu left the task out (the third
+  /// review). Asked at a press.
+  final Future<void>? Function()? taskFoldersPending;
+
+  /// Whose words the page shows, as its holder tells them apart: History's
+  /// conversation. A press still waiting for [taskFoldersPending], or for
+  /// a search, is let go when it changes: the folders it then reads are
+  /// another's, and a Command-click before `/clear` opened the next
+  /// conversation's file of the name, the view being the same (the third
+  /// review of task 182, finding 1).
+  final Object? pageKey;
 
   /// Whether a link's address is its owner's to open: a Command-click on
   /// such a link calls [onAddress] with it, and nothing else opens it. As
@@ -924,6 +952,65 @@ class MdGridViewState extends State<MdGridView>
     );
   }
 
+  /// Where the words of source offsets [from] up to [to] stand, a line
+  /// each of the lines that draw any of them, in their order: the line's
+  /// top and bottom in points from the view's top, as [linesBetween] says
+  /// them, and from the left of its first word to the right of its last,
+  /// in points on the screen, the spaces at their ends left out, as
+  /// [wordsAcross] says them. None before the text is laid out, or while
+  /// the lines of [from] are not counted yet.
+  List<({double top, double bottom, double left, double right})> wordsDown(
+    int from,
+    int to,
+  ) {
+    final grid = _grid;
+    final layout = grid?.mdLayout;
+    if (grid == null ||
+        layout == null ||
+        !_scroll.hasClients ||
+        !layout.countedAt(from)) {
+      return const [];
+    }
+    final pitch = grid.cellSize.height;
+    final cell = grid.cellSize.width;
+    // The find bar stands over the text, in the view.
+    final top = grid.viewTop - (_finding ? MdFindBar.height : 0);
+    final found = <({double top, double bottom, double left, double right})>[];
+    for (
+      var index = layout.lineOfNodeAt(from);
+      index < layout.lineCount;
+      index++
+    ) {
+      final line = layout.line(index);
+      int? first, last;
+      var past = false;
+      for (var unit = 0; unit < line.text.length; unit++) {
+        final source = line.sources[unit];
+        if (source >= to) past = true;
+        if (source < from || source >= to) continue;
+        if (line.text[unit].trim().isEmpty) continue;
+        first ??= unit;
+        last = unit;
+      }
+      if (first == null || last == null) {
+        if (past) break;
+        continue;
+      }
+      final shift = grid.left - grid.sidewaysOf(line.node);
+      found.add((
+        top: index * pitch - top,
+        bottom: (index + 1) * pitch - top,
+        left: grid
+            .localToGlobal(Offset(shift + line.columns[first] * cell, 0))
+            .dx,
+        right: grid
+            .localToGlobal(Offset(shift + _columnAfter(line, last) * cell, 0))
+            .dx,
+      ));
+    }
+    return found;
+  }
+
   /// Where the lines from the node at source offset [start] up to the one
   /// at [next] stand in the view, in points from its top, the blank line
   /// before [next] left out; to the end of the text with no [next]. Null
@@ -1113,6 +1200,7 @@ class MdGridViewState extends State<MdGridView>
   void didUpdateWidget(MdGridView oldWidget) {
     super.didUpdateWidget(oldWidget);
     final old = oldWidget;
+    if (widget.pageKey != old.pageKey) _seeker.letGo("the page is another's");
     if (!identical(old.chosen, widget.chosen)) {
       if (old.chosen?._view == this) old.chosen!._view = null;
       widget.chosen?._view = this;
@@ -1472,40 +1560,7 @@ class MdGridViewState extends State<MdGridView>
     // grid is its anchor, whose presses the menu counts as its own.
     if (_menu.isOpen) _menu.close();
     if (event.buttons & kSecondaryButton != 0) {
-      final link = _linkAt(event.position);
-      final inTasks = link == null ? null : _filesInTasks(link);
-      if (inTasks != null) {
-        setState(() {
-          _file = null;
-          _inTasks = inTasks;
-        });
-        _menu.open(position: event.localPosition);
-        return;
-      }
-      final file = link == null || link.anchor || link.own
-          ? null
-          : widget.links.fileAt(link.text, folder: _folderOf(link.text));
-      // A file's name without its folders is looked for in its project.
-      if (file == null &&
-          link != null &&
-          !link.anchor &&
-          !link.own &&
-          _seeker.offer(
-            link.text,
-            event.position,
-            folder: _folderOf(link.text),
-            above: _textAbove(event.position),
-          )) {
-        return;
-      }
-      // With nothing chosen there is nothing to copy: «если ничего
-      // не выделено, не показывай меню и пункты копирования».
-      if (file == null && !_chosen) return;
-      setState(() {
-        _file = file;
-        _inTasks = null;
-      });
-      _menu.open(position: event.localPosition);
+      _pressRight(event.position, event.localPosition);
       return;
     }
     if (event.buttons & kPrimaryButton == 0) return;
@@ -1651,8 +1706,9 @@ class MdGridViewState extends State<MdGridView>
     if (widget.commandTaken?.call(press.at) ?? false) return;
     final place = press.place;
     final cell = (row: place.row, column: place.column!);
-    if (place.text && _openAt(press.at, inCell: true)) return;
-    _choose(place.node, _toggled(place.node, {cell}));
+    void take() => _choose(place.node, _toggled(place.node, {cell}));
+    if (place.text && _openAt(press.at, inCell: true, orElse: take)) return;
+    take();
   }
 
   void _cancel(PointerCancelEvent event) {
@@ -1707,16 +1763,145 @@ class MdGridViewState extends State<MdGridView>
   /// `REVIEWREADME`, which no pattern takes for a path (codex's review of
   /// task 86, finding 2).
   String? _taskCodeAt(String line, int index) {
-    final tasks = widget.taskFolders?.call() ?? const <MdTaskFolder>[];
-    if (tasks.isEmpty) return null;
     final code = codeSpanAt(line, index);
-    if (code == null) return null;
-    for (final task in tasks) {
-      if (widget.links.targetIn(code, folder: task.folder) != null) {
-        return code;
-      }
+    return code != null && _inTaskFolder(code) ? code : null;
+  }
+
+  /// Whether [code], the words of a code span, name something inside one
+  /// of [MdGridView.taskFolders] ([_taskCodeAt]).
+  bool _inTaskFolder(String code) {
+    final tasks = widget.taskFolders?.call() ?? const <MdTaskFolder>[];
+    return tasks.any(
+      (task) => widget.links.targetIn(code, folder: task.folder) != null,
+    );
+  }
+
+  /// The words of the code span under [global] that are no link
+  /// ([_linkAt]) while [MdGridView.taskFolders] still waits for folders
+  /// ([MdGridView.taskFoldersPending]), with what it waits for: one of
+  /// them may hold a file of that name with no extension ([_taskCodeAt]),
+  /// which no pattern takes for a path, and the press waits for them
+  /// before it reads the words again (the third review of task 182). Null
+  /// off a code span, on a link's address, or when nothing is coming.
+  ({String name, Future<void> pending})? _codeComingAt(Offset global) {
+    final (line, unit) = _unitAt(global) ?? (null, -1);
+    if (line == null || line.sources[unit] < 0) return null;
+    final source = line.sources[unit];
+    if (!_doc.linksAt(source) || _targetAt(line.node, source) != null) {
+      return null;
     }
-    return null;
+    final row = _sourceLineOf(source);
+    final code = codeSpanAt(
+      _doc.sourceLines[row],
+      source - _doc.lineStarts[row],
+    );
+    if (code == null) return null;
+    final pending = widget.taskFoldersPending?.call();
+    return pending == null ? null : (name: code, pending: pending);
+  }
+
+  /// What a press at [global] waits for before it reads [link], what
+  /// [_linkAt] found there: the folders still coming a name may be read
+  /// from ([_foldersPendingFor]), or, with no link there, those that may
+  /// make the code span under it one ([_codeComingAt]); null when it reads
+  /// it at once.
+  ({String name, Future<void> pending})? _awaitedAt(
+    Offset global,
+    ({String text, bool anchor, bool own})? link,
+  ) {
+    if (link == null) return _codeComingAt(global);
+    if (link.anchor || link.own) return null;
+    final pending = _foldersPendingFor(link.text);
+    return pending == null ? null : (name: link.text, pending: pending);
+  }
+
+  /// [link], what a press found, or, when it found none, the code span
+  /// [name] once it names something inside a task's folder
+  /// ([_inTaskFolder]), after the folders [_awaitedAt] waited for.
+  ({String text, bool anchor, bool own})? _awaitedLink(
+    ({String text, bool anchor, bool own})? link,
+    String name,
+  ) =>
+      link ??
+      (_inTaskFolder(name) ? (text: name, anchor: false, own: false) : null);
+
+  /// The right button went down at [global], [local] in the view: the
+  /// menu of what a link there names ([_offerRight]). One whose name the
+  /// tasks' folders still coming may hold is offered once they are told,
+  /// [taskFoldersWaitLimit] at most, as a Command-click waits for them
+  /// ([_awaitedAt]): before, the menu left out a task's snapshot not yet
+  /// told, and offered the session's file of the name, or no menu for a
+  /// name with no extension (the third review of task 182).
+  void _pressRight(Offset global, Offset local) {
+    final link = _linkAt(global);
+    if (_awaitedAt(global, link) case (:final name, :final pending)) {
+      final above = _textAbove(global);
+      if (_seeker.after(
+        pending,
+        name: name,
+        position: global,
+        limit: taskFoldersWaitLimit,
+        open: false,
+        then: ({required scrolled}) {
+          if (!mounted) return;
+          if (scrolled) {
+            widget.links.journal('right click: no menu: the page scrolled');
+            return;
+          }
+          _offerRight(_awaitedLink(link, name), global, local, above: above);
+        },
+      )) {
+        return;
+      }
+      widget.links.journal('right click: no menu to wait in');
+    }
+    _offerRight(link, global, local);
+  }
+
+  /// Opens at [local] the right button's menu for [link], what a press at
+  /// [global] found: the file of each task a name alone is in
+  /// ([_filesInTasks]), the one file it names ([_folderOf]), what a search
+  /// of the project finds for it, those in a folder [above] names first,
+  /// or else the selection's items; no menu with none of them.
+  void _offerRight(
+    ({String text, bool anchor, bool own})? link,
+    Offset global,
+    Offset local, {
+    String? above,
+  }) {
+    final inTasks = link == null ? null : _filesInTasks(link);
+    if (inTasks != null) {
+      setState(() {
+        _file = null;
+        _inTasks = inTasks;
+      });
+      _menu.open(position: local);
+      return;
+    }
+    final file = link == null || link.anchor || link.own
+        ? null
+        : widget.links.fileAt(link.text, folder: _folderOf(link.text));
+    // A file's name without its folders is looked for in its project.
+    if (file == null &&
+        link != null &&
+        !link.anchor &&
+        !link.own &&
+        _seeker.offer(
+          link.text,
+          global,
+          folder: _folderOf(link.text),
+          above: above ?? _textAbove(global),
+        )) {
+      return;
+    }
+    // With nothing chosen there is nothing to copy: «если ничего
+    // не выделено, не показывай меню и пункты копирования».
+    if (file == null && !_chosen) return;
+    setState(() {
+      _file = file;
+      _inTasks = null;
+    });
+    _menu.open(position: local);
   }
 
   /// Opens [text] from the folder of [task], chosen in the menu [_openAt]
@@ -1766,34 +1951,95 @@ class MdGridViewState extends State<MdGridView>
 
   /// Opens what is under [global]: a link, or a path its source line names.
   /// [inCell], only a path that names something: else the press takes the
-  /// cell. True when it opened something, or beeped for it.
-  bool _openAt(Offset global, {bool inCell = false}) {
+  /// cell. True when it opened something, or beeped for it, or waits for
+  /// the tasks' folders still coming ([_awaitedAt]); [orElse] is done
+  /// when what it waited for names nothing, on the page as it was, the
+  /// press's taking the cell.
+  bool _openAt(Offset global, {bool inCell = false, void Function()? orElse}) {
     final link = _linkAt(global, inCell: inCell);
-    if (link == null) return false;
-    if (link.own) {
+    if (link != null && link.own) {
       widget.onAddress?.call(link.text);
-    } else if (link.anchor) {
+    } else if (link != null && link.anchor) {
       _scrollToAnchor(link.text.toLowerCase());
-    } else if (_tasksOf(link.text) case final tasks
-        when tasks.length > 1 && !link.text.contains('/')) {
-      if (!_seeker.choose([
+    } else if (_awaitedAt(global, link) case (:final name, :final pending)) {
+      final above = _textAbove(global);
+      final doc = _doc;
+      if (!_seeker.after(
+        pending,
+        name: name,
+        position: global,
+        limit: taskFoldersWaitLimit,
+        then: ({required scrolled}) {
+          if (!mounted) return;
+          if (_awaitedLink(link, name) case final link?) {
+            _openNamed(link.text, global, above: above, scrolled: scrolled);
+          } else if (orElse != null && identical(_doc, doc)) {
+            orElse();
+          } else {
+            widget.links.journal('cmd-click: no link');
+          }
+        },
+      )) {
+        widget.links.journal('cmd-click: a link, no menu to follow it');
+      }
+    } else if (link != null) {
+      _openNamed(link.text, global, above: _textAbove(global));
+    } else {
+      return false;
+    }
+    return true;
+  }
+
+  /// Opens [text], a path a line names, as a Command-click at [global]
+  /// does: from a task's folder or the session's ([_folderOf]), a name
+  /// alone two or more tasks have by a menu to choose the task. [above],
+  /// the text before it ([_textAbove]). [scrolled], the page scrolled
+  /// under the press while the tasks' folders were awaited: no menu, as
+  /// after a search (codex's review of task 86's menu, finding 3).
+  void _openNamed(
+    String text,
+    Offset global, {
+    required String above,
+    bool scrolled = false,
+  }) {
+    if (_tasksOf(text) case final tasks
+        when tasks.length > 1 && !text.contains('/')) {
+      if (scrolled) {
+        widget.links.journal(
+          "cmd-click: a task's file, no menu: the page scrolled",
+        );
+      } else if (!_seeker.choose([
         for (final task in tasks)
           (
-            label: '#${task.number} ${link.text}',
-            open: () => _openTaskFile(link.text, task),
+            label: '#${task.number} $text',
+            open: () => _openTaskFile(text, task),
           ),
       ], global)) {
         widget.links.journal("cmd-click: a task's file, no menu to choose");
       }
     } else if (!_seeker.follow(
-      link.text,
+      text,
       global,
-      folder: _folderOf(link.text),
-      above: _textAbove(global),
+      folder: _folderOf(text),
+      above: above,
+      scrolled: scrolled,
     )) {
       widget.links.journal('cmd-click: a link, no menu to follow it');
     }
-    return true;
+  }
+
+  /// What [_openNamed] waits for before it reads [text]: the folders
+  /// [MdGridView.taskFolders] still waits for, when [text] may be read
+  /// from one, as [_tasksOf] reads it; null when there are none, or for a
+  /// path with folders that names something in the session's.
+  Future<void>? _foldersPendingFor(String text) {
+    final pending = widget.taskFoldersPending?.call();
+    if (pending == null) return null;
+    if (text.contains('/') &&
+        widget.links.target(text, folder: _session) != null) {
+      return null;
+    }
+    return pending;
   }
 
   /// The page's text before what is under [global], a stretch of it back:

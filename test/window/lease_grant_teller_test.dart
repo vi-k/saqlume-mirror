@@ -123,15 +123,18 @@ void main() {
         start: (_) {},
         missed: (_) {},
       ),
-      take: (device, {required vendor, required sessionId, back}) async {
-        asked.add('$device $vendor $sessionId${back != null ? ' back' : ''}');
-        if (back != null) {
-          box[sessionId] = back;
-          return null;
-        }
-        meanwhile();
-        return box.remove(sessionId);
-      },
+      take:
+          (device, {required vendor, required sessionId, process, back}) async {
+            asked.add(
+              '$device $vendor $sessionId${back != null ? ' back' : ''}',
+            );
+            if (back != null) {
+              box[sessionId] = back;
+              return null;
+            }
+            meanwhile();
+            return box.remove(sessionId);
+          },
     );
 
     setUp(() {
@@ -157,6 +160,56 @@ void main() {
         expect(box, isEmpty, reason: 'the note comes once');
       },
     );
+
+    test('types into the console of the row the lease names, not another '
+        'row of its conversation, and asks for that process\'s note (task '
+        '179)', () async {
+      final other = FakeSessionInput();
+      final processes = <int?>[];
+      AgentSession process(String id, int pid) => AgentSession(
+        id: id,
+        vendor: AgentVendor.claude,
+        state: AgentSessionState.waitingInput,
+        stateName: 'waiting_input',
+        cwdBasename: 'hisbible',
+        conversationId: 'conv-b',
+        pid: pid,
+        startedAt: DateTime.utc(2026, 12, 8, 10, 0, 0, pid),
+      );
+      final both = [process('row-b', 10), process('row-c', 20)];
+      final teller = LeaseGrantTeller(
+        sessions: () => TrackerSessions(
+          // By the id alone, the other process's row.
+          console: (holder) => other,
+          processConsole: (holder, process) =>
+              process.pid == 10 ? input : other,
+          live: (_) => true,
+          name: (_) => null,
+          start: (_) {},
+          missed: (_) {},
+        ),
+        take:
+            (
+              device, {
+              required vendor,
+              required sessionId,
+              process,
+              back,
+            }) async {
+              processes.add(process?.pid);
+              return back == null ? box.remove(sessionId) : null;
+            },
+      );
+
+      await teller.follow({
+        'sim-1': lease(session('a'), line: [session('row-b')]),
+      }, both);
+      await teller.follow({'sim-1': lease(session('row-b'))}, both);
+
+      expect(input.sent, [note]);
+      expect(other.sent, isEmpty);
+      expect(processes, [10]);
+    });
 
     test(
       'says it once: the next snapshot of the same lease types nothing',

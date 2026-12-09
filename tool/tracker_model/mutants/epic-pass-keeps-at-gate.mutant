@@ -1,0 +1,6 @@
+# The epic's step forward on the owner's words keeps at_gate: it waits on the next stage,
+# where nobody handed it over. Task 213.
+in: MoveTo
+property: WaitOnlyAfterHandingOver
+-     /\ atGate' = IF i = E THEN "none" ELSE atGate
++     /\ atGate' = IF i = E /\ back THEN "none" ELSE atGate

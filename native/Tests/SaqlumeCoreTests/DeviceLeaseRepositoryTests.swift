@@ -46,7 +46,7 @@ final class DeviceLeaseRepositoryTests: XCTestCase {
         )
         XCTAssertEqual(columns, [
             "device", "platform", "holder_kind", "holder_vendor", "holder_session",
-            "until", "apps", "taken_at", "claim",
+            "until", "apps", "taken_at", "claim", "holder_process",
         ])
         let version = try await connection.intScalar("PRAGMA user_version")
         XCTAssertEqual(version, SchemaMigrator.latestVersion)
@@ -93,6 +93,23 @@ final class DeviceLeaseRepositoryTests: XCTestCase {
         try await store.save(lease("P1", holder: .session(vendor: .claude, sessionID: "abc")))
         let begun = try await store.all()
         XCTAssertEqual(begun.map(\.claim), [false])
+        await connection.close()
+    }
+
+    /// The holder's process comes back with the lease, and saving one
+    /// without it clears it: a holder of no known process (task 179).
+    func testTheHoldersProcessComesBack() async throws {
+        let (store, connection, fixture) = try await makeStore()
+        defer { fixture.remove() }
+        var held = lease("P1", holder: .session(vendor: .claude, sessionID: "abc"))
+        held.process = ProcessIdentity(pid: 4_141, startTime: 1_765_000_000_123_456, uid: 501)
+        try await store.save(held)
+        let read = try await store.all()
+        XCTAssertEqual(read, [held])
+
+        try await store.save(lease("P1", holder: .session(vendor: .codex, sessionID: "thread")))
+        let shared = try await store.all()
+        XCTAssertEqual(shared.map(\.process), [nil])
         await connection.close()
     }
 

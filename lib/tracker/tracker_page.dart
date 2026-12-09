@@ -42,6 +42,7 @@ final class TrackerPageEntry {
     required this.read,
     this.offer,
     this.offerOpen = false,
+    this.offerAdvice,
   });
 
   /// Its place in the task's entries.
@@ -89,6 +90,10 @@ final class TrackerPageEntry {
   /// Whether that offer waits for the owner's press in this feed: its last
   /// line is left blank for the feed to put its decisions over.
   final bool offerOpen;
+
+  /// The decision that offer's session recommends, which its press wears
+  /// a star for (task 185); none when it named none.
+  final TrackerOfferAdvice? offerAdvice;
 }
 
 /// A task's feed as a page: its [text] and [frames] for [MdGridView], and
@@ -373,7 +378,13 @@ TrackerPage trackerPage(
             offer,
             offerState!,
             decisions[offer.number],
-            buttons: offerOpen,
+            pressLines: offerOpen
+                ? trackerOfferPresses(
+                    words,
+                    offer.advice,
+                    columns - MdFrame.lead,
+                  ).lines
+                : 0,
           )
         : null;
     final body = hint
@@ -480,6 +491,7 @@ TrackerPage trackerPage(
       read: !asked && mine && trackerReadByAgent(task, index),
       offer: offer?.number,
       offerOpen: offerOpen,
+      offerAdvice: offer?.advice,
     );
     if (asked) {
       requestEntry = made;
@@ -1074,8 +1086,8 @@ const _consoleGreen = 2;
 /// The page's words for [offer], a session's offer to the owner (task 167),
 /// as a card: who offered it, quieter, its title in bold, its text as the
 /// session wrote it, the project it is for when another, quieter, and last
-/// where it stands. Open and with [buttons], its last line is left blank
-/// for the feed to put the owner's decisions over; decided, the decision
+/// where it stands. Open, its last [pressLines] lines are left blank for
+/// the feed to put the owner's decisions over; decided, the decision
 /// says itself, a task of this project a link to its tab ([decided] names
 /// it). The spans are where in the text.
 ({String text, List<({int start, int end, int ink})> spans}) _offerBody(
@@ -1083,7 +1095,7 @@ const _consoleGreen = 2;
   TrackerOffer offer,
   TrackerOfferState state,
   TrackerOfferDecided? decided, {
-  required bool buttons,
+  required int pressLines,
 }) {
   final out = StringBuffer();
   final spans = <({int start, int end, int ink})>[];
@@ -1123,8 +1135,11 @@ const _consoleGreen = 2;
     final at = out.length;
     out.write(word);
     spans.add((start: at, end: out.length, ink: MdInk.accent));
-  } else if (buttons) {
-    out.write('\n\n$trackerPictureFill');
+  } else if (pressLines > 0) {
+    // A blank line for each line of its presses ([trackerOfferPresses]).
+    out.write(
+      '\n\n${List.filled(pressLines, trackerPictureFill).join('  \n')}',
+    );
   }
   return (text: out.toString(), spans: spans);
 }

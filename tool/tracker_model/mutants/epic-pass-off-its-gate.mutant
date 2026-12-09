@@ -1,0 +1,6 @@
+# The owner's words to the epic pass a gate it does not wait at: words said before its lead
+# handed it over there, or after the owner's Accept stage let it go. Task 213.
+in: PassesOnWord
+property: GateHeld
+-     /\ IF i \in Tasks THEN status[i] = "review" ELSE atGate = stage[E]
++     /\ IF i \in Tasks THEN status[i] = "review" ELSE TRUE

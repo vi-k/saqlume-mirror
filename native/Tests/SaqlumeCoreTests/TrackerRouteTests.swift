@@ -563,7 +563,7 @@ final class TrackerRouteTests: XCTestCase {
                 XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .trackerChange, payload: request.payload))
                 continue
             }
-            guard case let .trackerChange(project, change, delivered, typing) =
+            guard case let .trackerChange(project, change, delivered, typing, _) =
                 try HelperRouteRequest.decode(kind: .trackerChange, payload: request.payload)
             else { return XCTFail("not a change: \(line)") }
             XCTAssertEqual(project, "/Users/owner/dev/app")
@@ -652,10 +652,10 @@ final class TrackerRouteTests: XCTestCase {
             try Self.change("/Users/owner/dev/app", fields.merging(["kind": .string("decide_offer")]) { $1 })
         }
         let good: [String: JSONValue] = ["number": .number(167), "offer": .number(1), "decision": .string("task")]
-        guard case let .trackerChange(_, change, delivered, _) = try decide(good) else { return XCTFail() }
+        guard case let .trackerChange(_, change, delivered, _, _) = try decide(good) else { return XCTFail() }
         XCTAssertEqual(change, .decideOffer(number: 167, offer: 1, decision: .task))
         XCTAssertTrue(delivered)
-        guard case let .trackerChange(_, _, undelivered, _) =
+        guard case let .trackerChange(_, _, undelivered, _, _) =
             try decide(good.merging(["delivered": .bool(false)]) { $1 })
         else { return XCTFail() }
         XCTAssertFalse(undelivered)
@@ -682,7 +682,7 @@ final class TrackerRouteTests: XCTestCase {
             "kind": .string("stage_limit"), "number": .number(3), "stage": .string("review"),
             "since": .number(2), "action": .string("one_more"),
         ]
-        guard case let .trackerChange(_, change, _, _) = try press(good) else { return XCTFail("not a change") }
+        guard case let .trackerChange(_, change, _, _, _) = try press(good) else { return XCTFail("not a change") }
         XCTAssertEqual(change, .stageLimit(number: 3, stage: "review", since: 2, action: .oneMore))
         var bad = good
         bad["action"] = .string("later")
@@ -748,7 +748,7 @@ final class TrackerRouteTests: XCTestCase {
                 ]),
             ])
         }
-        guard case let .trackerChange(_, .comment(_, _, images, _), _, _) = try comment(64) else {
+        guard case let .trackerChange(_, .comment(_, _, images, _), _, _, _) = try comment(64) else {
             return XCTFail("not a comment")
         }
         XCTAssertEqual(images.count, 64)
@@ -767,7 +767,7 @@ final class TrackerRouteTests: XCTestCase {
             "kind": .string("comment"), "number": .number(14), "text": .string(""),
         ]
         guard
-            case let .trackerChange(_, .comment(_, _, _, files), _, _) = try change(
+            case let .trackerChange(_, .comment(_, _, _, files), _, _, _) = try change(
                 comment.merging(["files": .array([.string("/Users/owner/notes.md")])]) { $1 })
         else { return XCTFail("not a comment") }
         XCTAssertEqual(files, ["/Users/owner/notes.md"])
@@ -786,7 +786,7 @@ final class TrackerRouteTests: XCTestCase {
         ]
         XCTAssertThrowsError(try change(edit))
         guard
-            case let .trackerChange(_, .editEntry(_, _, _, _, text, _, _, files), _, _) = try change(
+            case let .trackerChange(_, .editEntry(_, _, _, _, text, _, _, files), _, _, _) = try change(
                 edit.merging(["text": .string("Now")]) { $1 })
         else { return XCTFail("not an edit") }
         XCTAssertEqual(text, "Now")
@@ -1296,7 +1296,53 @@ final class TrackerRouteTests: XCTestCase {
             .offerTask(
                 .epic(3), title: "flutter_svg draws the arrow upside down",
                 text: "A bug of the library, not of the app.", project: "/Users/owner/dev/flutter_svg"),
+            // With the session's recommendation (task 185).
+            .offerTask(
+                .task(14), title: "Escape does not close the grid menu",
+                text: "The old menus: this task did not change them.",
+                advice: TrackerOfferAdvice(decision: .task, reason: "Their own requirements, not this task's.")),
         ])
+    }
+
+    /// The recommendation of offer_task (task 185): a decision of the three
+    /// and a reason of one line, its breaks made spaces; a reason alone is
+    /// no recommendation.
+    func testAnOfferReadsItsRecommendation() throws {
+        let base: [String: JSONValue] = ["task": .number(1), "title": .string("X"), "text": .string("Why.")]
+        func decoded(_ more: [String: JSONValue]) throws -> HelperRouteRequest {
+            try HelperRouteRequest.decode(kind: .offerTask, payload: base.merging(more) { $1 })
+        }
+        XCTAssertEqual(
+            try decoded(["recommend": .string("drop")]),
+            .offerTask(.task(1), title: "X", text: "Why.", advice: TrackerOfferAdvice(decision: .drop)))
+        XCTAssertEqual(
+            try decoded(["recommend": .string("fix"), "reason": .string("  Small,\nand here.\t")]),
+            .offerTask(
+                .task(1), title: "X", text: "Why.", advice: TrackerOfferAdvice(decision: .fix, reason: "Small, and here.")))
+        XCTAssertEqual(
+            try decoded(["recommend": .null, "reason": .null]), .offerTask(.task(1), title: "X", text: "Why."))
+        XCTAssertEqual(
+            try decoded(["recommend": .string("task"), "reason": .string(String(repeating: "я", count: 300))]),
+            .offerTask(
+                .task(1), title: "X", text: "Why.",
+                advice: TrackerOfferAdvice(decision: .task, reason: String(repeating: "я", count: 300))))
+        let bad: [[String: JSONValue]] = [
+            ["reason": .string("Because.")],
+            ["recommend": .string("open")],
+            ["recommend": .string("maybe")],
+            ["recommend": .string("Task")],
+            ["recommend": .number(1)],
+            ["recommend": .string("task"), "reason": .string("")],
+            ["recommend": .string("task"), "reason": .string(" \n ")],
+            ["recommend": .string("task"), "reason": .string(String(repeating: "a", count: 301))],
+            ["recommend": .string("task"), "reason": .string("a\u{0}b")],
+            ["recommend": .string("task"), "reason": .number(1)],
+        ]
+        for payload in bad {
+            XCTAssertThrowsError(try decoded(payload), "\(payload)") { error in
+                XCTAssertEqual(error as? HelperRouteValidationError, .invalidPayload, "\(payload)")
+            }
+        }
     }
 
     /// What the helper reads off a payload before any desk sees it.
@@ -1671,6 +1717,255 @@ final class TrackerRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// `/clear` hands the old id on in every tracker the helper has a desk
+    /// for, not only in the one of the session's folder: a task of another
+    /// project it holds, and one it held there when it closed, name the new
+    /// id too (the first review of task 182, finding 3: the other project
+    /// kept the old id).
+    func testClearHandsTheTrackersOfOtherProjectsOnToo() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let elsewhere = try Self.projectPath()
+        defer { Self.removeProject(elsewhere) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try await Self.prepared(elsewhere, running, [
+            ["kind": .string("create")],
+            ["kind": .string("add_task"), "title": .string("Held there")],
+            ["kind": .string("add_task"), "title": .string("Closed there")],
+        ])
+        await running.daemon.runSamplingCycle()
+        let desks = await running.daemon.trackerState.desks
+        let other = try XCTUnwrap(desks[elsewhere])
+        let old = "claude \(Self.claudeSession)"
+        let session = TrackerAgent(holder: old, author: "tracker")
+        for number in [1, 2] {
+            _ = try await other.apply(
+                .agentStatus(number: number, by: session, status: .working, slug: nil, expecting: nil))
+        }
+        _ = try await other.apply(.setStatus(number: 2, status: .done, workflow: nil))
+
+        let cleared = "9d1c0e2b-7a6f-4b3e-8d2c-1f0e9a8b7c6d"
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: "tracker", reportedState: nil, sessionID: cleared),
+            pid: 4_141)
+        await running.daemon.runSamplingCycle()
+
+        let held = try await other.holder(of: 1)
+        XCTAssertEqual(held, "claude \(cleared)")
+        let index = await other.index()
+        XCTAssertEqual(index.archive?.row(2)?.heldBy, "claude \(cleared)")
+        await running.runtime.shutdown()
+    }
+
+    /// A restarted helper hands the old id on in every tracker it has had a
+    /// desk for, also one it has not opened since the restart: the second
+    /// review of task 182, finding 2 (the other project, its desk first
+    /// opened after `/clear`, kept the old id, live and in its archive). The
+    /// hand-over is made then and there, not kept for the desk's first
+    /// opening: the old conversation `/resume`d in another process and
+    /// taking a task there keeps it through the next restart. A known
+    /// project whose tracker is gone is forgotten.
+    func testClearHandsOnInATrackerTheRestartedHelperHasNotOpened() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let elsewhere = try Self.projectPath()
+        defer { Self.removeProject(elsewhere) }
+        let gone = try Self.projectPath()
+        defer { Self.removeProject(gone) }
+        let (fixture, first) = try await Self.start(agentCwd: project, second: true)
+        defer { fixture.remove() }
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: "second", reportedState: nil, sessionID: nil),
+            pid: Self.secondAgent.identity.pid)
+        try await Self.trackerWithATask(gone, first)
+        try await Self.prepared(elsewhere, first, [
+            ["kind": .string("create")],
+            ["kind": .string("add_task"), "title": .string("Held there")],
+            ["kind": .string("add_task"), "title": .string("Closed there")],
+            ["kind": .string("add_task"), "title": .string("Taken after")],
+        ])
+        await first.daemon.runSamplingCycle()
+        let old = "claude \(Self.claudeSession)"
+        let session = TrackerAgent(holder: old, author: "tracker")
+        let made = await first.daemon.trackerState.desks
+        let before = try XCTUnwrap(made[elsewhere])
+        for number in [1, 2] {
+            _ = try await before.apply(
+                .agentStatus(number: number, by: session, status: .working, slug: nil, expecting: nil))
+        }
+        _ = try await before.apply(.setStatus(number: 2, status: .done, workflow: nil))
+        await first.runtime.shutdown()
+
+        let second = try await fixture.start()
+        await second.daemon.runSamplingCycle()
+        let unopened = await second.daemon.trackerState.desks
+        XCTAssertNil(unopened[elsewhere], "not opened since the restart")
+        try FileManager.default.removeItem(atPath: gone + "/.tracker")
+        let cleared = "9d1c0e2b-7a6f-4b3e-8d2c-1f0e9a8b7c6d"
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: "tracker", reportedState: nil, sessionID: cleared),
+            pid: 4_141)
+        await second.daemon.runSamplingCycle()
+
+        let other = try await second.daemon.sessionTrackerDesk(project: elsewhere)
+        let held = try await other.holder(of: 1)
+        XCTAssertEqual(held, "claude \(cleared)")
+        let index = await other.index()
+        XCTAssertEqual(index.archive?.row(2)?.heldBy, "claude \(cleared)")
+        let known = await second.daemon.trackerState.projects
+        XCTAssertFalse(known.contains(gone), "its tracker is gone")
+        XCTAssertTrue(known.contains(elsewhere))
+        // The old conversation resumed in the second process takes task 3.
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: "second", reportedState: nil, sessionID: Self.claudeSession),
+            pid: Self.secondAgent.identity.pid)
+        await second.daemon.runSamplingCycle()
+        _ = try await other.apply(
+            .agentStatus(number: 3, by: session, status: .working, slug: nil, expecting: nil))
+        await second.runtime.shutdown()
+
+        let third = try await fixture.start()
+        await third.daemon.runSamplingCycle()
+        let again = try await third.daemon.sessionTrackerDesk(project: elsewhere)
+        let resumed = try await again.holder(of: 3)
+        XCTAssertEqual(resumed, old, "the resumed conversation's own")
+        let still = try await again.holder(of: 1)
+        XCTAssertEqual(still, "claude \(cleared)")
+        let remembered = await third.daemon.trackerState.projects
+        XCTAssertFalse(remembered.contains(gone), "forgotten on file too")
+        await third.runtime.shutdown()
+    }
+
+    /// A project a disk away at `/clear` is not one whose tracker was
+    /// removed: it stays known, and once back its tracker names the new id
+    /// before anything reads it, live and in its archive, with a desk of
+    /// this run or without one. Its tracker was taken for one removed and
+    /// forgotten, and back, kept the old id: the third review of task 182,
+    /// finding 2. The holder written back carries the process the old id
+    /// went on in, as an open tracker's does (task 179): the debt was a bare
+    /// pair of ids, and the holder came back with no process.
+    func testClearOwesTheHandOverToAProjectADiskAway() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let unopened = try Self.projectPath()
+        defer { Self.removeProject(unopened) }
+        let opened = try Self.projectPath()
+        defer { Self.removeProject(opened) }
+        let (fixture, first) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let old = "claude \(Self.claudeSession)"
+        let session = TrackerAgent(holder: old, author: "tracker")
+        for away in [unopened, opened] {
+            try await Self.prepared(away, first, [
+                ["kind": .string("create")],
+                ["kind": .string("add_task"), "title": .string("Held there")],
+                ["kind": .string("add_task"), "title": .string("Closed there")],
+            ])
+            let desks = await first.daemon.trackerState.desks
+            let desk = try XCTUnwrap(desks[away])
+            for number in [1, 2] {
+                _ = try await desk.apply(
+                    .agentStatus(number: number, by: session, status: .working, slug: nil, expecting: nil))
+            }
+            _ = try await desk.apply(.setStatus(number: 2, status: .done, workflow: nil))
+        }
+        await first.daemon.runSamplingCycle()
+        await first.runtime.shutdown()
+
+        let second = try await fixture.start()
+        await second.daemon.runSamplingCycle()
+        _ = try await second.daemon.sessionTrackerDesk(project: opened).holder(of: 1)
+        let unplugged = await second.daemon.trackerState.desks
+        XCTAssertNil(unplugged[unopened], "not opened since the restart")
+        func folder(_ project: String) -> String { (project as NSString).deletingLastPathComponent }
+        for away in [unopened, opened] {
+            try FileManager.default.moveItem(atPath: folder(away), toPath: folder(away) + "-away")
+        }
+        let cleared = "9d1c0e2b-7a6f-4b3e-8d2c-1f0e9a8b7c6d"
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: "tracker", reportedState: nil, sessionID: cleared),
+            pid: 4_141)
+        await second.daemon.runSamplingCycle()
+        let known = await second.daemon.trackerState.projects
+        XCTAssertTrue(known.contains(unopened), "a disk away, not removed")
+        XCTAssertTrue(known.contains(opened))
+        for away in [unopened, opened] {
+            try FileManager.default.moveItem(atPath: folder(away) + "-away", toPath: folder(away))
+        }
+
+        for back in [unopened, opened] {
+            let desk = try await second.daemon.sessionTrackerDesk(project: back)
+            let held = try await desk.holder(of: 1)
+            XCTAssertEqual(held, "claude \(cleared)", back)
+            let index = await desk.index()
+            XCTAssertEqual(index.archive?.row(2)?.heldBy, "claude \(cleared)", back)
+            let process = index.items.first { $0.number == 1 }?.sessionProcess
+            XCTAssertEqual(process?.pid, 4_141, back)
+        }
+        await second.runtime.shutdown()
+    }
+
+    /// `/clear` readies no tracker it has nothing to hand over in: a known
+    /// project with no desk whose tracker does not name the old id keeps
+    /// what is uncommitted in it, and gets no desk. It was readied, which
+    /// committed a file left in it, and its desk stayed in the cycle's
+    /// rounds: the third review of task 182, finding 3.
+    func testClearReadiesNoTrackerThatDoesNotNameTheOldId() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let other = try Self.projectPath()
+        defer { Self.removeProject(other) }
+        let (fixture, first) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(other, first)
+        await first.daemon.runSamplingCycle()
+        await first.runtime.shutdown()
+
+        let second = try await fixture.start()
+        await second.daemon.runSamplingCycle()
+        let root = other + "/.tracker"
+        try "Not yet.\n".write(toFile: root + "/stray.md", atomically: true, encoding: .utf8)
+        let cleared = "9d1c0e2b-7a6f-4b3e-8d2c-1f0e9a8b7c6d"
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: "tracker", reportedState: nil, sessionID: cleared),
+            pid: 4_141)
+        await second.daemon.runSamplingCycle()
+
+        let desks = await second.daemon.trackerState.desks
+        XCTAssertNil(desks[other], "no desk made for nothing to hand over")
+        XCTAssertNil(TrackerHistory.show(root, revision: "HEAD", path: "stray.md"), "left uncommitted")
+        let known = await second.daemon.trackerState.projects
+        XCTAssertTrue(known.contains(other))
+        await second.runtime.shutdown()
+    }
+
+    /// The projects written while the database is not there, failing over
+    /// or never opened, are written once it is: they were taken for written,
+    /// and the list stayed empty after the database came back, so that a
+    /// `/clear` after the next restart did not hand on in them: the third
+    /// review of task 182, finding 4.
+    func testTrackerProjectsTheDatabaseMissedAreWrittenOnceItIsBack() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let mode = PersistenceMode(generation: 1, clock: { Date() })
+        await running.daemon.restoreTrackerProjects(from: mode)
+        _ = try await running.daemon.sessionTrackerDesk(project: project)
+        await running.daemon.writeTrackerProjects(to: mode)
+
+        let store = try await PersistentPersistence.open(at: fixture.root.appendingPathComponent("back.sqlite"))
+        let installed = await mode.install(store, generation: 1)
+        XCTAssertTrue(installed)
+        await running.daemon.writeTrackerProjects(to: mode)
+        let kept = try await store.trackerProjects()
+        XCTAssertTrue(kept.contains(project))
+        await mode.shutdown()
+        await running.runtime.shutdown()
+    }
+
     /// The tracker follows `/clear` from the old id to the new one only while
     /// the old id names no session: the old conversation resumed in another
     /// process takes a task for itself, not for the session that cleared.
@@ -1705,12 +2000,13 @@ final class TrackerRouteTests: XCTestCase {
     }
 
     /// A note waits under the id the session had when it was left, and
-    /// `/clear` gives the session another: the cycle that hands it the task
-    /// hands it the note too. A note told to the old id after that, an event
+    /// `/clear` gives the session another: the cycle that renames its task
+    /// takes the note along. A note told to the old id after that, an event
     /// the window did not print and the helper tells once its patience is
-    /// over, goes to the new id as well. The session's calls name only the
-    /// new id: under the old one nobody reads it (tool/event_model, world
-    /// clear).
+    /// over, is for the session's process: its calls take it under the new
+    /// id, and a call under the old one from another process — the
+    /// conversation `/resume`d there — does not (tool/event_model, world
+    /// clear; task 179).
     func testANoteToAnIdTheSessionClearedFromGoesToItsNewId() async throws {
         let project = try Self.projectPath()
         defer { Self.removeProject(project) }
@@ -1721,8 +2017,9 @@ final class TrackerRouteTests: XCTestCase {
         _ = try await running.daemon.handle(
             try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller)
         let old = "claude \(Self.claudeSession)"
+        let own = Self.agent.identity
         await running.daemon.tellTrackerEvents([
-            TrackerStageEvent(id: "1-1", number: 1, session: old, text: "[event 1-1] returned"),
+            TrackerStageEvent(id: "1-1", number: 1, session: old, text: "[event 1-1] returned", process: own),
         ])
 
         let cleared = "9d1c0e2b-7a6f-4b3e-8d2c-1f0e9a8b7c6d"
@@ -1731,10 +2028,12 @@ final class TrackerRouteTests: XCTestCase {
             pid: 4_141)
         await running.daemon.runSamplingCycle()
         await running.daemon.tellTrackerEvents([
-            TrackerStageEvent(id: "1-2", number: 1, session: old, text: "[event 1-2] mode auto"),
+            TrackerStageEvent(id: "1-2", number: 1, session: old, text: "[event 1-2] mode auto", process: own),
         ])
 
-        let waiting = await Self.notice(running, session: cleared)
+        let resumed = await Self.notice(running, from: Self.secondAgent.identity)
+        let waiting = await Self.notice(running, session: cleared, from: own)
+        XCTAssertNil(resumed)
         XCTAssertEqual(waiting, "[event 1-1] returned\n\n[event 1-2] mode auto")
         let left = await Self.notice(running)
         XCTAssertNil(left)
@@ -1793,7 +2092,9 @@ final class TrackerRouteTests: XCTestCase {
 
         XCTAssertEqual(stranger, "tracker_taken")
         XCTAssertNil(own)
-        XCTAssertEqual(during, "claude \(cleared)")
+        // The process's own under either id: the name is the cycle's to
+        // change (task 179).
+        XCTAssertEqual(during, "claude \(Self.claudeSession)")
         let after = try await desk.holder(of: epic)
         XCTAssertEqual(after, "claude \(cleared)")
         await running.runtime.shutdown()
@@ -2011,6 +2312,86 @@ final class TrackerRouteTests: XCTestCase {
             note, "Saqlume: the owner's words in a comment on epic \(epic), naming no task, are said to "
                 + "task 1 \"Fix the login\", the epic's one task on review. "
                 + "Read it with describe_tracker, epic \(epic).")
+
+        // The epic waiting at its gate as well: a comment naming none is
+        // said to neither, and its holder hears nothing. Words in the lead's
+        // console go to the epic: the task another live session holds is
+        // none the lead may close (task 213).
+        _ = try await running.daemon.handle(
+            try Self.agent(.setStage, ["epic": .number(Double(epic)), "stage": .string("plan")]),
+            context: Self.sessionCaller)
+        _ = try await running.daemon.handle(
+            try Self.agent(.setTask, ["epic": .number(Double(epic)), "status": .string("review")]),
+            context: Self.sessionCaller)
+        try await Self.owner(project, running, [
+            "kind": .string("comment"), "number": .number(Double(epic)), "text": .string("Годится."),
+        ])
+        note = await Self.notice(running, session: Self.secondSession)
+        XCTAssertNil(note, "the epic at its gate and its task on review")
+        _ = try await running.daemon.handle(.hookEvent(HookEvent(
+            vendor: .claude, event: "UserPromptSubmit", sessionID: Self.claudeSession,
+            cwdBasename: "project", timestamp: Self.now, prompt: "Годится, принимаю"
+        )), context: .unknown)
+        let said = try await desk.task(epic)
+        XCTAssertEqual(said.entries.last?.text, "Годится, принимаю\n")
+        let current = await desk.index()
+        let file = try XCTUnwrap(current.item(epic)?.folder)
+        let addressed = TrackerFormat.parse(
+            try String(contentsOfFile: project + "/.tracker/" + file + "/epic.md", encoding: .utf8)).addressed
+        XCTAssertEqual(addressed[said.entries.count - 2], 0, "the comment")
+        XCTAssertEqual(addressed[said.entries.count - 1], epic, "the lead's console")
+        await running.runtime.shutdown()
+    }
+
+    /// The owner's words in the lead's console while the epic waits at its
+    /// gate, and no task of it on review, are said to the epic: they land
+    /// in its feed, and the lead's set_stage on passes the gate on them
+    /// (task 213). The epic's set_task review names the word that accepts.
+    func testTheOwnersWordsInTheLeadsConsolePassTheEpicsGate() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("add_epic"), "title": .string("Auth")]),
+            context: Self.windowCaller)
+        await running.daemon.runSamplingCycle()
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let opened = await desk.index()
+        let epic = try XCTUnwrap(opened.items.first { $0.isEpic }?.number)
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["epic": .number(Double(epic))]), context: Self.sessionCaller)
+        _ = try await running.daemon.handle(
+            try Self.agent(.setStage, ["epic": .number(Double(epic)), "stage": .string("plan")]),
+            context: Self.sessionCaller)
+        let handed = try await running.daemon.handle(
+            try Self.agent(.setTask, ["epic": .number(Double(epic)), "status": .string("review")]),
+            context: Self.sessionCaller)
+        XCTAssertNotNil(handed.payload["accept_word"])
+        let held = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.agent(.setStage, ["epic": .number(Double(epic)), "stage": .string("work")]),
+                context: Self.sessionCaller)
+        }
+        XCTAssertEqual(held, "tracker_gate")
+
+        _ = try await running.daemon.handle(.hookEvent(HookEvent(
+            vendor: .claude, event: "UserPromptSubmit", sessionID: Self.claudeSession,
+            cwdBasename: "project", timestamp: Self.now, prompt: "Plan fine, accept"
+        )), context: .unknown)
+        _ = try await running.daemon.handle(
+            try Self.agent(.setStage, ["epic": .number(Double(epic)), "stage": .string("work")]),
+            context: Self.sessionCaller)
+        let view = try await desk.task(epic)
+        let notes = view.entries.filter { $0.author == "note" }.map {
+            $0.text.trimmingCharacters(in: .newlines)
+        }
+        XCTAssertEqual(notes.suffix(2), [
+            "stage plan accepted by tracker on the owner's word: Plan fine, accept",
+            "stage work by tracker",
+        ])
         await running.runtime.shutdown()
     }
 
@@ -3251,6 +3632,15 @@ final class TrackerRouteTests: XCTestCase {
         await running.daemon.trackerNoticeBox?.take(vendor: .claude, sessionID: session)
     }
 
+    /// The notices the bridge of a call from [process] takes under
+    /// [session], with every process running (`NoticeReader`).
+    private static func notice(
+        _ running: RunningDaemon, session: String = claudeSession, from process: ProcessIdentity
+    ) async -> String? {
+        await running.daemon.trackerNoticeBox?.take(
+            vendor: .claude, sessionID: session, reader: NoticeReader(ancestors: [process]) { _ in true })
+    }
+
     /// The owner types [words] into the console of the session `claude`, as
     /// its `UserPromptSubmit` hook brings them: what a deferred task, and
     /// one into another project, is added on (task 167).
@@ -3272,14 +3662,16 @@ final class TrackerRouteTests: XCTestCase {
     }
 
     /// The owner's change sent as the window sends one it is to type into
-    /// the console of `typing`; the helper's answer.
+    /// the console of `typing`, of [process] when given; the helper's answer.
     private static func owner(
-        _ project: String, _ running: RunningDaemon, _ fields: [String: JSONValue], typing: String
+        _ project: String, _ running: RunningDaemon, _ fields: [String: JSONValue], typing: String,
+        process: ProcessIdentity? = nil
     ) async throws -> HelperRouteResponse {
-        let request = try HelperRouteRequest.decode(
-            kind: .trackerChange,
-            payload: ["project": .string(project), "change": .object(fields), "typing": .string(typing)]
-        )
+        var payload: [String: JSONValue] = [
+            "project": .string(project), "change": .object(fields), "typing": .string(typing),
+        ]
+        if let process { payload["typing_process"] = LiveHelperDaemon.processObject(process) }
+        let request = try HelperRouteRequest.decode(kind: .trackerChange, payload: payload)
         return try await running.daemon.handle(request, context: windowCaller)
     }
 
@@ -3495,7 +3887,7 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertThrowsError(
             try decode(base.merging(["tags": .array(Array(repeating: .string("t"), count: 65))]) { $1 }))
         XCTAssertThrowsError(try decode(base.merging(["tags": .array([.string("a\u{0}b")])]) { $1 }))
-        guard case let .trackerChange(_, change, _, _) = try decode(base.merging(["tags": .array([])]) { $1 })
+        guard case let .trackerChange(_, change, _, _, _) = try decode(base.merging(["tags": .array([])]) { $1 })
         else { return XCTFail("not a change") }
         XCTAssertEqual(change, .setTags(number: 2, tags: []))
     }
@@ -3568,8 +3960,8 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertThrowsError(try decode(base.merging(["type": .number(1)]) { $1 }))
         XCTAssertThrowsError(
             try decode(base.merging(["type": .string("bug"), "delivered": .bool(true)]) { $1 }))
-        guard case let .trackerChange(_, typed, _, _) = try decode(base.merging(["type": .string("bug")]) { $1 }),
-              case let .trackerChange(_, cleared, _, _) = try decode(base.merging(["type": .null]) { $1 })
+        guard case let .trackerChange(_, typed, _, _, _) = try decode(base.merging(["type": .string("bug")]) { $1 }),
+              case let .trackerChange(_, cleared, _, _, _) = try decode(base.merging(["type": .null]) { $1 })
         else { return XCTFail("not a change") }
         XCTAssertEqual(typed, .setType(number: 2, type: .bug))
         XCTAssertEqual(cleared, .setType(number: 2, type: nil))
@@ -3583,7 +3975,7 @@ final class TrackerRouteTests: XCTestCase {
                 "deferred": .bool(true),
             ]),
         ])
-        guard case let .trackerChange(_, change, _, _) = decoded else { return XCTFail("not a change") }
+        guard case let .trackerChange(_, change, _, _, _) = decoded else { return XCTFail("not a change") }
         XCTAssertEqual(
             change, .addTask(epic: nil, title: "T", body: nil, after: nil, type: .feature, deferred: true))
         XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .trackerChange, payload: [
@@ -4477,7 +4869,7 @@ final class TrackerRouteTests: XCTestCase {
     func testDecodesReopenAndForget() throws {
         let project = "/Users/owner/dev/app"
         func read(_ fields: [String: JSONValue]) throws -> TrackerChange {
-            guard case let .trackerChange(_, change, _, _) = try Self.change(project, fields) else {
+            guard case let .trackerChange(_, change, _, _, _) = try Self.change(project, fields) else {
                 throw NoRevision()
             }
             return change
@@ -4505,6 +4897,179 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertEqual(TrackerChange.forget(number: 12, withTasks: true).summary, "Forget task 12")
     }
 
+    /// The owner types into the console of another process under the
+    /// holder's id — the conversation `/resume`d there: the words go into
+    /// none of the holder's feeds. Typed into the holder's own, they do
+    /// (task 179).
+    func testTheOwnersWordsGoByTheProcessTheyWereTypedInto() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller)
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let index = await desk.index()
+        let held = try XCTUnwrap(index.item(1)?.held?.process)
+        let other = ProcessIdentity(pid: held.pid + 1000, startTime: held.startTime + 1, uid: held.uid)
+        let before = try await desk.task(1).entries.count
+        func type(_ words: String, in process: ProcessIdentity) async throws {
+            var event = HookEvent(
+                vendor: .claude, event: "UserPromptSubmit", sessionID: Self.claudeSession,
+                cwdBasename: "project", timestamp: Self.now, prompt: words)
+            event.process = HookEvent.Process(process)
+            _ = try await running.daemon.handle(.hookEvent(event), context: .unknown)
+        }
+
+        try await type("принимаю", in: other)
+        let after = try await desk.task(1).entries.count
+        try await type("годится", in: held)
+
+        XCTAssertEqual(after, before, "another process's words")
+        let feed = try await desk.task(1).entries
+        XCTAssertEqual(feed.last?.text, "годится\n")
+        await running.runtime.shutdown()
+    }
+
+    /// The owner's words typed into another process under the session's id
+    /// are not quoted by the session's own process: a deferred task on
+    /// them is refused, and added on the words typed into its own (task 179).
+    func testTheOwnersPromptsAreKeptByTheProcessTheyWereTypedInto() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        // The session's process, as the desk writes it beside a task taken.
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller)
+        let desks = await running.daemon.trackerState.desks
+        let index = await try XCTUnwrap(desks[project]).index()
+        let own = try XCTUnwrap(index.item(1)?.held?.process)
+        let other = ProcessIdentity(pid: own.pid + 1000, startTime: own.startTime + 1, uid: own.uid)
+        func type(_ words: String, in process: ProcessIdentity) async throws {
+            var event = HookEvent(
+                vendor: .claude, event: "UserPromptSubmit", sessionID: Self.claudeSession,
+                cwdBasename: "project", timestamp: Self.now, prompt: words)
+            event.process = HookEvent.Process(process)
+            _ = try await running.daemon.handle(.hookEvent(event), context: .unknown)
+        }
+        func add() async -> String? {
+            await Self.failureCode {
+                try await running.daemon.handle(
+                    try Self.agent(.addTask, [
+                        "title": .string("Receipts"), "deferred": .bool(true),
+                        "quote": .string("отложи задачу на чеки"),
+                    ]),
+                    context: Self.sessionCaller)
+            }
+        }
+
+        try await type("отложи задачу на чеки", in: other)
+        let refused = await add()
+        try await type("отложи задачу на чеки", in: own)
+        let added = await add()
+
+        XCTAssertEqual(refused, "tracker_owner_word")
+        XCTAssertNil(added)
+        await running.runtime.shutdown()
+    }
+
+    /// The window types the owner's comment into the console of another
+    /// process under the holder's id — the conversation `/resume`d there:
+    /// the helper leaves the holder's process the note and names it in the
+    /// answer, for the window to type nothing. Into the holder's own
+    /// console the window types it (task 179).
+    func testTypingIntoAnotherProcessUnderTheIdLeavesTheHolderTheNote() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, eventPatience: .seconds(600))
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller)
+        let desks = await running.daemon.trackerState.desks
+        let index = await try XCTUnwrap(desks[project]).index()
+        let held = try XCTUnwrap(index.item(1)?.held?.process)
+        let other = ProcessIdentity(pid: held.pid + 1000, startTime: held.startTime + 1, uid: held.uid)
+        _ = await Self.notice(running, from: held)
+        let comment: [String: JSONValue] = [
+            "kind": .string("comment"), "number": .number(1), "text": .string("Refunds first."),
+        ]
+        let console = "claude \(Self.claudeSession)"
+
+        let toOther = try await Self.owner(project, running, comment, typing: console, process: other)
+        let note = await Self.notice(running, from: held)
+        let toHolder = try await Self.owner(project, running, comment, typing: console, process: held)
+
+        XCTAssertEqual(toOther.payload["recipient"], .string(console))
+        XCTAssertNil(toOther.payload["word"])
+        XCTAssertEqual(
+            note, "Saqlume: the owner commented on task 1 \"Fix the login\". Read it with describe_tracker, task 1.")
+        XCTAssertNil(toHolder.payload["recipient"])
+        XCTAssertNotNil(toHolder.payload["word"])
+        await running.runtime.shutdown()
+    }
+
+    /// `typing_process` is the console's process, read as a holder's is,
+    /// and only beside `typing` (task 179).
+    func testTypingProcessGoesWithTheConsole() throws {
+        let change: JSONValue = .object(["kind": .string("comment"), "number": .number(1), "text": .string("A")])
+        let process = ProcessIdentity(pid: 77, startTime: 5, uid: getuid())
+        let read = try HelperRouteRequest.decode(kind: .trackerChange, payload: [
+            "project": .string("/Users/owner/dev/app"), "change": change, "typing": .string("claude abc"),
+            "typing_process": LiveHelperDaemon.processObject(process),
+        ])
+        guard case let .trackerChange(_, _, _, _, typingProcess) = read else { return XCTFail("\(read)") }
+        XCTAssertEqual(typingProcess, process)
+        XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .trackerChange, payload: [
+            "project": .string("/Users/owner/dev/app"), "change": change,
+            "typing_process": LiveHelperDaemon.processObject(process),
+        ]))
+    }
+
+    /// A write's events name the caller's process and another running one
+    /// under the same id: the answer is the caller's, and the other's is
+    /// told to it (task 179).
+    func testTheAnswerOfAWriteIsTheCallersProcessEvent() {
+        let mine = ProcessIdentity(pid: 10, startTime: 1, uid: 501)
+        let theirs = ProcessIdentity(pid: 20, startTime: 2, uid: 501)
+        let id = "claude \(Self.claudeSession)"
+        let events = [
+            TrackerStageEvent(id: "1-1", number: 1, session: id, text: "theirs", process: theirs),
+            TrackerStageEvent(id: "2-1", number: 2, session: id, text: "mine", process: mine),
+        ]
+
+        let answer = LiveHelperDaemon.answer(
+            among: events, to: TrackerAgent(holder: id, author: "session", process: mine),
+            running: { _ in true }, oneSession: { _, _ in false })
+
+        XCTAssertEqual(answer?.id, "2-1")
+    }
+
+    /// The window names a removed row's process by the row's start, kept to
+    /// the millisecond: the helper takes the session's own process for it,
+    /// and a start a millisecond off or another pid is none (task 179).
+    func testARemovedRowsProcessIsTheSessionsOwn() {
+        let own = ProcessIdentity(pid: 4_100, startTime: 1_796_000_000_123_456, uid: 501)
+        let other = ProcessIdentity(pid: 4_200, startTime: 1_796_000_000_123_456, uid: 501)
+        let sessions = [own, other].map { process in
+            TrackedAgentSession(
+                id: "row-\(process.pid)", agentSessionID: "A", vendor: .claude, rootIdentity: process,
+                state: .waitingInput, stateSource: .hook, cwdBasename: "p", lastSeenAt: Date())
+        }
+        let asked = ProcessIdentity(pid: 4_100, startTime: 1_796_000_000_123_000, uid: 501)
+        let late = ProcessIdentity(pid: 4_100, startTime: 1_796_000_000_124_500, uid: 501)
+
+        XCTAssertEqual(LiveHelperDaemon.rowProcess(asked, among: sessions), own)
+        XCTAssertEqual(LiveHelperDaemon.rowProcess(late, among: sessions), late)
+    }
+
     func testTheNewChangesAreStrictlyRead() throws {
         let project = "/Users/owner/dev/app"
         func read(_ fields: [String: JSONValue]) throws -> HelperRouteRequest {
@@ -4524,6 +5089,22 @@ final class TrackerRouteTests: XCTestCase {
                 try read(["kind": .string("release_holder"), "holder": .string(holder)]), holder)
         }
         XCTAssertThrowsError(try read(["kind": .string("release_holder")]))
+        // Task 179: the row's process, as the helper's events name it.
+        let row = try read([
+            "kind": .string("release_holder"), "holder": .string("claude a"),
+            "process": .object(["pid": .number(77), "start_time": .number(1_765_000_000_000_000)]),
+        ])
+        guard case let .trackerChange(_, .releaseHolder(_, process), _, _, _) = row else { return XCTFail("\(row)") }
+        XCTAssertEqual(process, ProcessIdentity(pid: 77, startTime: 1_765_000_000_000_000, uid: getuid()))
+        XCTAssertNoThrow(try read(["kind": .string("release_holder"), "holder": .string("claude a"), "process": .null]))
+        for process: JSONValue in [
+            .object(["pid": .number(0), "start_time": .number(1)]), .object(["pid": .number(7)]),
+            .object(["pid": .number(7), "start_time": .number(-1)]), .string("7 1"),
+            .object(["pid": .number(7), "start_time": .number(1), "uid": .number(0)]),
+        ] {
+            XCTAssertThrowsError(
+                try read(["kind": .string("release_holder"), "holder": .string("claude a"), "process": process]))
+        }
         XCTAssertThrowsError(try read([
             "kind": .string("release_holder"), "holder": .string("claude a"), "epic": .number(1),
         ]))
@@ -4567,7 +5148,7 @@ final class TrackerRouteTests: XCTestCase {
                 "change": .object(["kind": .string("comment"), "number": .number(1), "text": .string("A")]),
                 "typing": typing,
             ])
-            guard case let .trackerChange(_, _, _, typing) = request else { throw NoRevision() }
+            guard case let .trackerChange(_, _, _, typing, _) = request else { throw NoRevision() }
             return typing
         }
         XCTAssertEqual(
@@ -4577,7 +5158,7 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertThrowsError(try read(.string("someone abc")))
         XCTAssertThrowsError(try read(.number(1)))
         XCTAssertThrowsError(try read(.null))
-        guard case let .trackerChange(_, _, _, none) = try Self.change("/Users/owner/dev/app", [
+        guard case let .trackerChange(_, _, _, none, _) = try Self.change("/Users/owner/dev/app", [
             "kind": .string("comment"), "number": .number(1), "text": .string("A"),
         ]) else { throw NoRevision() }
         XCTAssertNil(none)
@@ -6397,7 +6978,7 @@ final class TrackerRouteTests: XCTestCase {
             context: Self.windowCaller)
         XCTAssertEqual(read.payload["body"]?.text?.trimmingCharacters(in: .newlines), "Cards and refunds.")
 
-        guard case let .trackerChange(_, change, _, _) = try Self.change(project, [
+        guard case let .trackerChange(_, change, _, _, _) = try Self.change(project, [
             "kind": .string("add_epic"), "title": .string("Cards"), "body": .null,
         ]) else { return XCTFail("not a change") }
         XCTAssertEqual(change, .addEpic(title: "Cards", body: nil, after: nil))
@@ -7990,12 +8571,11 @@ extension TrackerRouteTests {
         let taken = await Self.failureCode { try await Self.ask(running, .setStage, move) }
 
         XCTAssertEqual(taken, "tracker_taken")
-        let held = try await desk.holder(of: 2)
-        XCTAssertEqual(held, "claude \(Self.secondSession)")
+        let held = try await desk.held(of: 2)
+        XCTAssertEqual(held?.id, "claude \(Self.secondSession)")
 
         let gone = TrackerAgent(holder: "claude dead-id", author: "session gone")
-        _ = try await desk.apply(.agentStatus(
-            number: 2, by: gone, status: .working, slug: nil, expecting: "claude \(Self.secondSession)"))
+        _ = try await desk.apply(.agentStatus(number: 2, by: gone, status: .working, slug: nil, expecting: held))
         let moved = try await Self.ask(running, .setStage, move)
 
         XCTAssertEqual(moved.type, "tracker_stage")
@@ -8498,6 +9078,111 @@ extension TrackerRouteTests {
         }
         XCTAssertTrue(came, "the unseen event was never told")
         XCTAssertTrue(told?.hasPrefix("[event 1-") ?? false, told ?? "")
+        await running.runtime.shutdown()
+    }
+
+    /// An event the window has not said it printed waits under the id the
+    /// holder had when the owner made the change. The holder goes on under
+    /// another with `/clear`, and another process `/resume`s the old one:
+    /// the event, told once the patience is over, goes to the holder's new
+    /// id, not to the conversation that took the old one up (the first
+    /// review of task 179).
+    func testAnUnseenEventGoesOnWithItsHoldersClear() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(
+            agentCwd: project, second: true, eventPatience: .seconds(600))
+        defer { fixture.remove() }
+        let wait = try await Self.waitingAtTheFirstGate(project, running)
+        let accepted = try await running.daemon.handle(
+            try Self.accept(project, stage: "requirements", since: wait), context: Self.windowCaller)
+        let id = try XCTUnwrap(Self.events(accepted).first?["id"]?.text)
+
+        let cleared = "9d1c0e2b-7a6f-4b3e-8d2c-1f0e9a8b7c6d"
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: "tracker", reportedState: nil, sessionID: cleared),
+            pid: 4_141)
+        await running.daemon.runSamplingCycle()
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: "second", reportedState: nil, sessionID: Self.claudeSession),
+            pid: Self.secondAgent.identity.pid)
+        await running.daemon.runSamplingCycle()
+        for project in await running.daemon.trackerState.unseenEvents.keys {
+            await running.daemon.tellUnseenTrackerEvents(project: project, ids: [id])
+        }
+
+        let theirs = await Self.notice(running)
+        let ours = await Self.notice(running, session: cleared)
+        XCTAssertNil(theirs, "told to the conversation resumed under the old id")
+        XCTAssertTrue(ours?.hasPrefix("[event \(id)]") ?? false, ours ?? "")
+        await running.runtime.shutdown()
+    }
+
+    /// An event the window is to print names its holder's process: the
+    /// window prints it into that process's console, not into another row
+    /// of the same conversation, and its word that it printed it says the
+    /// holder heard it (task 179).
+    func testAnEventForTheWindowNamesItsHoldersProcess() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, eventPatience: .seconds(600))
+        defer { fixture.remove() }
+        let wait = try await Self.waitingAtTheFirstGate(project, running)
+        let accepted = try await running.daemon.handle(
+            try Self.accept(project, stage: "requirements", since: wait), context: Self.windowCaller)
+
+        let event = try XCTUnwrap(Self.events(accepted).first)
+        XCTAssertEqual(event["process"], LiveHelperDaemon.processObject(Self.agent.identity))
+        let id = try XCTUnwrap(event["id"]?.text)
+        _ = try await running.daemon.handle(try Self.seenWord(project, [id]), context: Self.windowCaller)
+        let unseen = await running.daemon.trackerState.unseenEvents
+        XCTAssertTrue(unseen.isEmpty, "\(unseen)")
+        await running.runtime.shutdown()
+    }
+
+    /// Task 179: `/clear` in the holder's process and `/resume` of its old
+    /// conversation in another, as the registry sees them before the cycle
+    /// has renamed anything. The resumed conversation's take is its own at
+    /// once, under the old id, and the cycle's rename takes only what the
+    /// first process holds: before, the call waited for the cycle, and
+    /// before that it went to the first process.
+    func testATakeOfAConversationResumedElsewhereMidCycleIsItsOwn() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, second: true)
+        defer { fixture.remove() }
+        let desk = try await Self.twoEpics(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await Self.ask(running, .takeTask, ["epic": .number(1)])
+        let cleared = "9d1c0e2b-7a6f-4b3e-8d2c-1f0e9a8b7c6d"
+        let registry = await running.daemon.sessionRegistry
+        let (sessions, shape) = registry.sessionsAndShape()
+        let midCycle = sessions.map { session in
+            let id = session.rootIdentity == Self.secondAgent.identity ? Self.claudeSession
+                : session.agentSessionID == Self.claudeSession ? cleared : session.agentSessionID
+            return TrackedAgentSession(
+                id: session.id, agentSessionID: id, vendor: session.vendor, rootIdentity: session.rootIdentity,
+                state: session.state, stateSource: session.stateSource, cwdBasename: session.cwdBasename,
+                lastSeenAt: session.lastSeenAt)
+        }
+        registry.replace(with: midCycle, shape: shape, goingOn: [Self.claudeSession: cleared])
+
+        _ = try await Self.ask(running, .takeTask, ["task": .number(4)], as: Self.secondCaller)
+        let resumed = try await desk.held(of: 4)
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: "tracker", reportedState: nil, sessionID: cleared), pid: 4_141)
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: "second", reportedState: nil, sessionID: Self.claudeSession),
+            pid: Self.secondAgent.identity.pid)
+        await running.daemon.runSamplingCycle()
+
+        let theirs = TrackerHeld(id: "claude \(Self.claudeSession)", process: Self.secondAgent.identity)
+        XCTAssertEqual(resumed, theirs)
+        let task = try await desk.held(of: 4)
+        let epic = try await desk.held(of: 1)
+        XCTAssertEqual(task, theirs)
+        XCTAssertEqual(epic?.id, "claude \(cleared)")
+        XCTAssertEqual(epic?.process?.pid, 4_141)
         await running.runtime.shutdown()
     }
 
@@ -9590,7 +10275,7 @@ extension TrackerRouteTests {
     /// The window's hooks keep it on the old thread after `/new` until an
     /// event of the new one comes: the cycle sees the window on both threads
     /// and hands nothing on. The new thread asking for the epic the old one
-    /// holds is the same window, not another session, and takes it;
+    /// holds is the same window, not another session, and holds it;
     /// another session is still refused (tool/tracker_model, codex, rule 3).
     func testACodexWindowOnBothThreadsAfterNewTakesItsOwnEpic() async throws {
         let project = try Self.projectPath()
@@ -9620,8 +10305,10 @@ extension TrackerRouteTests {
 
         XCTAssertEqual(stranger, "tracker_taken")
         XCTAssertNil(own)
+        // The window's own under either thread: the name is the cycle's to
+        // change, once the window goes on (task 179).
         let holder = try await desk.holder(of: epic)
-        XCTAssertEqual(holder, "codex \(Self.newThread)")
+        XCTAssertEqual(holder, "codex \(Self.oldThread)")
         await running.runtime.shutdown()
     }
 
@@ -10690,6 +11377,58 @@ extension TrackerRouteTests {
         await running.runtime.shutdown()
     }
 
+    /// The session's recommendation through the helper (task 185):
+    /// describe_tracker's offers and set_task's open_offers name it, with
+    /// its reason when there is one; an offer with none carries neither key.
+    func testAnOffersRecommendationGoesBackToTheSession() async throws {
+        let own = try Self.projectPath()
+        defer { Self.removeProject(own) }
+        let (fixture, running) = try await Self.start(agentCwd: own)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(own, running)
+        try await Self.unmark(1, own, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller)
+        for fields: [String: JSONValue] in [
+            ["title": .string("Old menus"), "recommend": .string("task"), "reason": .string("Not\nthis task's.")],
+            ["title": .string("A typo"), "recommend": .string("fix")],
+            ["title": .string("Nothing said")],
+        ] {
+            _ = try await running.daemon.handle(
+                try Self.agent(.offerTask, fields.merging(["task": .number(1), "text": .string("Why.")]) { $1 }),
+                context: Self.sessionCaller)
+        }
+
+        let review = try await running.daemon.handle(
+            try Self.agent(.setTask, ["task": .number(1), "status": .string("review")]), context: Self.sessionCaller)
+        XCTAssertEqual(review.payload["open_offers"], .array([
+            .object([
+                "number": .number(1), "title": .string("Old menus"), "recommend": .string("task"),
+                "reason": .string("Not this task's."),
+            ]),
+            .object(["number": .number(2), "title": .string("A typo"), "recommend": .string("fix")]),
+            .object(["number": .number(3), "title": .string("Nothing said")]),
+        ]))
+        let described = try await running.daemon.handle(
+            try Self.describe(["task": .number(1)]), context: Self.sessionCaller)
+        XCTAssertEqual(described.payload["offers"], .array([
+            .object([
+                "number": .number(1), "title": .string("Old menus"), "state": .string("open"),
+                "by": .string("tracker"), "recommend": .string("task"), "reason": .string("Not this task's."),
+            ]),
+            .object([
+                "number": .number(2), "title": .string("A typo"), "state": .string("open"), "by": .string("tracker"),
+                "recommend": .string("fix"),
+            ]),
+            .object([
+                "number": .number(3), "title": .string("Nothing said"), "state": .string("open"),
+                "by": .string("tracker"),
+            ]),
+        ]))
+        await running.runtime.shutdown()
+    }
+
     /// The holder of task 1 of [project], `claude`, at work on it with
     /// offer 1 "Lib flips the arrow" into [into], or into this project when
     /// nil; its box emptied.
@@ -11280,14 +12019,15 @@ extension TrackerRouteTests {
         XCTAssertEqual(answer.payload["note_for"], .string("claude \(Self.secondSession)"))
 
         // The holder went on after `/clear` before the desk heard of it: the
-        // answer names the id the note was for now (round 6).
+        // answer names the holder as the desk has it, and the window finds
+        // its console by the process the list names (round 6; task 179).
         await running.daemon.handNotices(vendor: .claude, from: Self.secondSession, to: "cleared-id")
         _ = try await desk.apply(.agentOffer(number: 2, by: second, title: "Refunds UI", text: "Later."))
         let afterClear = try await Self.owner(
             project, running,
             ["kind": .string("decide_offer"), "number": .number(2), "offer": .number(2), "decision": .string("fix")],
             typing: "claude \(Self.claudeSession)")
-        XCTAssertEqual(afterClear.payload["note_for"], .string("claude cleared-id"))
+        XCTAssertEqual(afterClear.payload["note_for"], .string("claude \(Self.secondSession)"))
         await running.runtime.shutdown()
     }
 
@@ -11550,8 +12290,8 @@ extension TrackerRouteTests {
     }
 
     /// Task 173, codex review, a finding older than it: a `/clear` handed
-    /// on while `set_task done` was on its way leaves the event addressed to
-    /// the new id, and the answer still carries it as `event_text`.
+    /// on while `set_task done` was on its way leaves the answer to the
+    /// caller, which carries its event as `event_text`.
     func testSetTaskDoneAnswersWithItsEventAcrossAHandOver() async throws {
         let project = try Self.projectPath()
         defer { Self.removeProject(project) }
@@ -11584,8 +12324,10 @@ extension TrackerRouteTests {
         }
         let closed = try await Self.ask(running, .setTask, ["task": .number(1), "status": .string("done")])
         XCTAssertEqual(closed.payload["archived"], .bool(true))
+        // The answer is the caller's, under the id it called by: the holder
+        // is its process's under either id (task 179).
         let events = await desk.lastEvents
-        XCTAssertEqual(events.first?.session, "claude \(cleared)")
+        XCTAssertEqual(events.first?.session, "claude \(Self.claudeSession)")
         XCTAssertTrue(
             closed.payload["event_text"]?.text?.contains("PROJECT-DONE") == true,
             "payload \(closed.payload); events \(events)")

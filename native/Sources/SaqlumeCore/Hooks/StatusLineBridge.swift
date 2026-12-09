@@ -54,7 +54,9 @@ public struct StatusLineBridge {
         // The limits are Claude Code's alone: a line under another vendor
         // still hands over, and tells the helper nothing.
         if vendor == .claude, let socketURL, case let .ended(bytes) = input,
-           let report = Self.report(from: bytes, receivedAt: Date()) {
+           let report = Self.report(
+               from: bytes, receivedAt: Date(),
+               login: Self.login(environment: ProcessInfo.processInfo.environment)) {
             Self.send(report, through: UnixSocketHookTransport(socketURL: socketURL))
         }
         guard let previousLine else { return }
@@ -177,8 +179,9 @@ public struct StatusLineBridge {
     /// as none (`contextCleared`), so that the number before it goes. `nil`
     /// without a session the helper would take, or with neither a window
     /// of limits, which a key login does not have, nor a context; and for an
-    /// input past a hook's limit, which is not parsed at all.
-    static func report(from input: Data, receivedAt: Date) -> RateLimitReport? {
+    /// input past a hook's limit, which is not parsed at all. `login` is the
+    /// login the report names, the bridge's own (`login(environment:)`).
+    static func report(from input: Data, receivedAt: Date, login: ClaudeLogin? = nil) -> RateLimitReport? {
         guard input.count <= HookSanitizer.maximumInputByteCount,
               let object = (try? JSONSerialization.jsonObject(with: input)) as? [String: Any],
               let sessionID = object["session_id"] as? String,
@@ -196,7 +199,24 @@ public struct StatusLineBridge {
         guard !windows.isEmpty || context != nil || cleared else { return nil }
         return RateLimitReport(
             sessionID: sessionID, windows: windows, timestamp: receivedAt, context: context,
-            contextCleared: context == nil && cleared)
+            contextCleared: context == nil && cleared, login: login)
+    }
+
+    /// The login of the process the bridge runs in, out of `environment`:
+    /// the two variables that pick Claude Code's store and nothing else of
+    /// it. The status line inherits the environment of the Claude Code
+    /// process that runs it, and with it the login the numbers on its input
+    /// are of — a background job's own too, which its spare is given at the
+    /// handover (`RateLimitReport.login`). Nothing when a folder is not one
+    /// the route takes (`ClaudeLogin.isSendable`): the row names the login
+    /// then, as for a bridge that does not say it.
+    static func login(environment: [String: String]) -> ClaudeLogin? {
+        let login = ClaudeLogin(
+            storage: environment["CLAUDE_SECURESTORAGE_CONFIG_DIR"],
+            configDirectory: environment["CLAUDE_CONFIG_DIR"]
+        )
+        let folders = [login.storage, login.configDirectory].compactMap { $0 }
+        return folders.allSatisfy(ClaudeLogin.isSendable) ? login : nil
     }
 
     /// The context as the helper reads it: the percentage clamped to 0…100,
@@ -269,6 +289,12 @@ public struct StatusLineBridge {
             ])
         } else if report.contextCleared {
             payload["context"] = .null
+        }
+        if let login = report.login {
+            var fields: [String: JSONValue] = [:]
+            if let storage = login.storage { fields["storage"] = .string(storage) }
+            if let directory = login.configDirectory { fields["config_directory"] = .string(directory) }
+            payload["login"] = .object(fields)
         }
         var frame = try ProtocolCodec.encodeRequest(RequestEnvelope(
             requestID: requestID, type: HelperRouteKind.rateLimits.rawValue, payload: payload

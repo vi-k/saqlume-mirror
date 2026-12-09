@@ -56,21 +56,27 @@ public struct HookBridgeRunner {
     private let receivedAt: () -> Date
     private let requestID: () -> String
     private let report: (HookDeliveryFailure) -> Void
+    /// The process of the session above the bridge, for the owner's words
+    /// (`HookEvent.process`).
+    private let sessionProcess: (AgentVendor) -> ProcessIdentity?
 
     public init() {
         receivedAt = Date.init
         requestID = { UUID().uuidString }
         report = HookDeliveryLog.record
+        sessionProcess = { NoticeReader.own(vendor: $0).session }
     }
 
-    public init(
+    init(
         receivedAt: @escaping () -> Date,
         requestID: @escaping () -> String,
-        report: @escaping (HookDeliveryFailure) -> Void = HookDeliveryLog.record
+        report: @escaping (HookDeliveryFailure) -> Void = HookDeliveryLog.record,
+        sessionProcess: @escaping (AgentVendor) -> ProcessIdentity? = { _ in nil }
     ) {
         self.receivedAt = receivedAt
         self.requestID = requestID
         self.report = report
+        self.sessionProcess = sessionProcess
     }
 
     /// Whether the command line asks for the guard (`--guard`) rather than
@@ -147,6 +153,9 @@ public struct HookBridgeRunner {
                 answer: MidTurnAnswerGuard(language: AgentNotices.read(socketURL: socketURL))
             ),
             pickerGuard: PickerGuard(line: UnixSocketPickerGuardLine(socketURL: socketURL)),
+            permissionGuard: PermissionGuard(line: UnixSocketPickerGuardLine(
+                socketURL: socketURL, route: "ask_permission", waitsForHelper: false
+            )),
             startedAt: startedAt,
             events: UnixSocketHookTransport(socketURL: socketURL)
         )
@@ -168,9 +177,10 @@ public struct HookBridgeRunner {
 
     /// The end of a turn is the stop guard's (`SummaryStopGuard`), a Bash
     /// call the device guard's, the picker's permission request the picker
-    /// guard's (`PickerGuard`): all stand on the same line, and each says
-    /// nothing to the others' payloads. The picker guard alone is not held
-    /// to the deadline from [startedAt]: it waits for the owner.
+    /// guard's (`PickerGuard`), any other permission request the permission
+    /// guard's (`PermissionGuard`): all stand on the same line, and each
+    /// says nothing to the others' payloads. The question guards alone are
+    /// not held to the deadline from [startedAt]: they wait for the owner.
     ///
     /// A turn the stop guard sends back is told to the helper through
     /// [events] (`HookEvent.stopSentBack`).
@@ -180,14 +190,21 @@ public struct HookBridgeRunner {
         guardian: DeviceGuard,
         stopGuard: SummaryStopGuard = SummaryStopGuard(due: nil),
         pickerGuard: PickerGuard? = nil,
+        permissionGuard: PermissionGuard? = nil,
         startedAt: DispatchTime,
         events: (any HookBridgeTransport)? = nil
     ) -> Data? {
         guard let invocation = Self.invocation(arguments: arguments), invocation.mode == .guard,
               input.count <= HookSanitizer.maximumInputByteCount
         else { return nil }
-        if PickerGuard.isPicker(vendor: invocation.vendor, input: input) {
-            return pickerGuard?.answer(vendor: invocation.vendor, input: input)
+        // A question of permission is the question guards' alone: the
+        // device guard read a `Bash` one as its own `PreToolUse`, answered
+        // it in that shape and took the session's notices with it.
+        if PermissionGuard.isQuestion(input) {
+            if PickerGuard.isPicker(vendor: invocation.vendor, input: input) {
+                return pickerGuard?.answer(vendor: invocation.vendor, input: input)
+            }
+            return permissionGuard?.answer(vendor: invocation.vendor, input: input)
         }
         // Read before the guard thinks, as the sender reads its own moment
         // when it starts.
@@ -284,13 +301,20 @@ public struct HookBridgeRunner {
         guard let invocation = Self.invocation(arguments: arguments),
               case let .event(declaredEvent) = invocation.mode,
               input.count <= HookSanitizer.maximumInputByteCount,
-              let event = try? HookSanitizer.sanitize(
+              var event = try? HookSanitizer.sanitize(
                   vendor: invocation.vendor,
                   input: input,
                   receivedAt: receivedAt(),
                   declaredEvent: declaredEvent
               ),
-              let payload = try? event.payload(),
+              let payload = try? {
+                  // The owner's words go to the session of this process
+                  // (task 179).
+                  if event.event == "UserPromptSubmit", event.prompt != nil {
+                      event.process = sessionProcess(invocation.vendor).map(HookEvent.Process.init)
+                  }
+                  return try event.payload()
+              }(),
               var frame = try? ProtocolCodec.encodeRequest(RequestEnvelope(
                   requestID: requestID(),
                   type: "hook_event",

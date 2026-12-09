@@ -140,6 +140,15 @@ final class HookSanitizerTests: XCTestCase {
             XCTAssertEqual(
                 event.failureText, eventName == "StopFailure" ? "SYNTHETIC_ASSISTANT_CANARY" : nil, name
             )
+            // The question of permission, its tool and what it does, from
+            // the question alone, the secret in the command masked.
+            XCTAssertEqual(event.askedTool, eventName == "PermissionRequest" ? "Bash" : nil, name)
+            XCTAssertEqual(
+                event.askedWhat,
+                eventName == "PermissionRequest"
+                    ? "git status && curl -H 'Authorization: ***' https://example.com" : nil,
+                name
+            )
 
             let encoded = try hookEncoder().encode(event)
             let source = try XCTUnwrap(
@@ -395,6 +404,72 @@ final class HookSanitizerTests: XCTestCase {
         var russian = wire
         russian["failure"] = .string("лимит")
         XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .hookEvent, payload: russian))
+    }
+
+    /// A question of permission goes on with its tool and a line of what
+    /// it does, and no other event carries them (the owner's task 195). The
+    /// picker's is its card's, and a tool named out of shape is none: the
+    /// event goes on without them, its wait as ever.
+    func testAQuestionOfPermissionGoesWithItsToolAndWhatAlone() throws {
+        func sanitized(_ vendor: AgentVendor, _ event: String, _ tool: String) throws -> HookEvent {
+            try HookSanitizer.sanitize(vendor: vendor, input: Data("""
+            {"session_id": "s-1", "cwd": "/Users/example/work/saqlume", "hook_event_name": "\(event)",
+             "tool_name": "\(tool)", "tool_input": {"file_path": "/Users/example/work/saqlume/lib/a.dart",
+             "content": "BODY_CANARY"}}
+            """.utf8), receivedAt: Date())
+        }
+        let asked = try sanitized(.claude, "PermissionRequest", "Write")
+        XCTAssertEqual(asked.askedTool, "Write")
+        XCTAssertEqual(asked.askedWhat, "lib/a.dart")
+        let codex = try sanitized(.codex, "PermissionRequest", "Write")
+        XCTAssertEqual(codex.askedTool, "Write")
+        XCTAssertEqual(codex.askedWhat, "lib/a.dart")
+        for event in ["PreToolUse", "PostToolUse"] {
+            let other = try sanitized(.claude, event, "Write")
+            XCTAssertNil(other.askedTool, event)
+            XCTAssertNil(other.askedWhat, event)
+        }
+        let picker = try sanitized(.claude, "PermissionRequest", "AskUserQuestion")
+        XCTAssertNil(picker.askedTool)
+        XCTAssertNil(picker.askedWhat)
+        let odd = try sanitized(.claude, "PermissionRequest", "Write it")
+        XCTAssertEqual(odd.event, "PermissionRequest")
+        XCTAssertNil(odd.askedTool)
+
+        // The helper's door takes them on the question alone, the line as
+        // the bridge cuts it.
+        let wire = try ProtocolCodec.encodeDomain(asked)
+        XCTAssertEqual(wire["asked_tool"], .string("Write"))
+        XCTAssertEqual(wire["asked_what"], .string("lib/a.dart"))
+        XCTAssertNoThrow(try HelperRouteRequest.decode(kind: .hookEvent, payload: wire))
+        var toolAlone = wire
+        toolAlone["asked_what"] = nil
+        XCTAssertNoThrow(try HelperRouteRequest.decode(kind: .hookEvent, payload: toolAlone))
+        var onPreTool = wire
+        onPreTool["event"] = .string("PreToolUse")
+        XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .hookEvent, payload: onPreTool))
+        var whatAlone = wire
+        whatAlone["asked_tool"] = nil
+        XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .hookEvent, payload: whatAlone))
+        var unsafe = wire
+        unsafe["asked_tool"] = .string("Write it")
+        XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .hookEvent, payload: unsafe))
+        var picked = wire
+        picked["asked_tool"] = .string("AskUserQuestion")
+        XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .hookEvent, payload: picked))
+        var long = wire
+        long["asked_what"] = .string(String(repeating: "a", count: PermissionAsk.longestWhat + 1))
+        XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .hookEvent, payload: long))
+        var cut = wire
+        cut["asked_what"] = .string(String(repeating: "a", count: PermissionAsk.longestWhat - 1) + "…")
+        XCTAssertNoThrow(try HelperRouteRequest.decode(kind: .hookEvent, payload: cut))
+        var twoLines = wire
+        twoLines["asked_what"] = .string("a\nb")
+        XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .hookEvent, payload: twoLines))
+        var fromAgy = wire
+        fromAgy["vendor"] = .string("agy")
+        fromAgy["cwd_basename"] = .string("")
+        XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .hookEvent, payload: fromAgy))
     }
 
     /// The owner's answer in Claude Code's picker, by the question's short

@@ -1077,7 +1077,7 @@ final class TrackerArchivingTests: XCTestCase {
         _ = try await desk.apply(
             .agentStatus(number: 3, by: agent, status: .waiting, slug: nil, expecting: nil, waits: [1]))
         _ = try await desk.apply(
-            .agentStatus(number: 4, by: other, status: .working, slug: nil, expecting: agent.holder))
+            .agentStatus(number: 4, by: other, status: .working, slug: nil, expecting: agent.held))
         _ = try await desk.apply(.setStatus(number: 5, status: .done, workflow: Self.noReleases))
         _ = try await desk.apply(.rekeyHolder(from: agent.holder, to: "claude C"))
         let index = try await desk.apply(.reopen(number: 5))
@@ -1091,6 +1091,79 @@ final class TrackerArchivingTests: XCTestCase {
         XCTAssertNil(reopened.session)
         XCTAssertNil(reopened.heldBy)
         XCTAssertEqual(reopened.heldBefore, ["claude C"])
+        assertClean()
+    }
+
+    /// A task one session let go of and another closed keeps the first in
+    /// its row's `held_before`, which `/clear` hands on as it does
+    /// `held_by`; opened again, it remembers them as the row names them,
+    /// not as its snapshot did (the first review of task 182, finding 2:
+    /// the row had no `held_before`, and the reopened task came back with
+    /// `[A, B]`, not `[C, B]`).
+    func testTheRowKeepsWhoLetGoOfTheTaskAndHandsThemOn() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "Passed on")
+        let other = TrackerAgent(holder: "claude B", author: "session B")
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent, status: .open, slug: nil, expecting: nil))
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: other, status: .working, slug: nil, expecting: nil))
+        let closed = try await desk.apply(.setStatus(number: 1, status: .done, workflow: Self.noReleases))
+        XCTAssertEqual(closed.archive?.row(1)?.heldBy, other.holder)
+        XCTAssertEqual(closed.archive?.row(1)?.heldBefore, [agent.holder])
+        XCTAssertEqual(rows().first?.heldBefore, [agent.holder])
+
+        let handed = try await desk.apply(.rekeyHolder(from: agent.holder, to: "claude C"))
+        XCTAssertEqual(handed.archive?.row(1)?.heldBefore, ["claude C"])
+        XCTAssertEqual(rows().first?.heldBefore, ["claude C"])
+        XCTAssertEqual(rows().first?.heldBy, other.holder)
+
+        let index = try await desk.apply(.reopen(number: 1))
+        let reopened = try XCTUnwrap(index.item(1))
+        XCTAssertEqual(reopened.heldBefore, ["claude C", other.holder])
+        XCTAssertNil(reopened.heldBy)
+        assertClean()
+    }
+
+    /// Two tasks held by a session and closed in one second, as `closed`
+    /// names it, keep the order of their closes in `close_order`: the later
+    /// close has the greater, a third the greatest, whatever their numbers;
+    /// one closed with nobody holding it has none, and one opened again
+    /// loses it (the first review of task 182, finding 6: the window could
+    /// only order them by number).
+    func testClosesOfOneSecondKeepTheirOrder() async throws {
+        let desk = try await createdDesk()
+        for title in ["First", "Second", "Nobody", "Again"] { try await addTask(desk, title) }
+        for number in [1, 2, 4] {
+            _ = try await desk.apply(
+                .agentStatus(number: number, by: agent, status: .working, slug: nil, expecting: nil))
+        }
+
+        _ = try await desk.apply(.setStatus(number: 2, status: .done, workflow: Self.noReleases))
+        _ = try await desk.apply(.setStatus(number: 1, status: .dropped, workflow: Self.noReleases))
+        _ = try await desk.apply(.setStatus(number: 3, status: .done, workflow: Self.noReleases))
+        let index = try await desk.apply(.setStatus(number: 4, status: .done, workflow: Self.noReleases))
+
+        let first = try XCTUnwrap(index.archive?.row(1))
+        let second = try XCTUnwrap(index.archive?.row(2))
+        XCTAssertEqual(first.closed, second.closed)
+        XCTAssertEqual(second.closeOrder, 1)
+        XCTAssertEqual(first.closeOrder, 2)
+        XCTAssertNil(index.archive?.row(3)?.closeOrder)
+        XCTAssertEqual(index.archive?.row(4)?.closeOrder, 3)
+        XCTAssertEqual(rows().map(\.closeOrder), [2, 1, nil, 3])
+        let snapshot = TrackerFormat.parse(try XCTUnwrap(show(first.commit, "1-first/task.md")))
+        XCTAssertEqual(snapshot.closeOrder, 2)
+        guard case let .object(object) = LiveHelperDaemon.archiveRowObject(first) else {
+            return XCTFail("a row is no object")
+        }
+        XCTAssertEqual(object["close_order"], .number(2))
+
+        let reopened = try await desk.apply(.reopen(number: 4))
+        XCTAssertNil(reopened.item(4)?.closeOrder)
+        XCTAssertNil(TrackerFormat.parse(read("4-again/task.md") ?? "").closeOrder)
         assertClean()
     }
 

@@ -63,8 +63,9 @@ final class TrackerStageActions {
 
   /// Whether the owner's words accept the stage too: a task at a gate
   /// before its last stage goes on once their last words end in the
-  /// accepting word, which the helper reads itself (task 170). The buttons
-  /// say so under «Accept stage».
+  /// accepting word, which the helper reads itself (task 170), and so does
+  /// an epic at such a gate on their words in its feed (task 213). The
+  /// buttons say so under «Accept stage».
   final bool byWord;
 
   /// The owner accepted the task on its last stage in this wait, and the
@@ -244,8 +245,14 @@ TrackerStageActions trackerStageActions(
     accept: accepts && last,
     acceptStage: accepts && !last && !heldBack,
     // The helper reads the owner's words at a gate of the task's cycle
-    // only: on a stage the cycle lost, only the press accepts.
-    byWord: isTask && inCycle && cycle[at].gate && accepts && !last,
+    // only: on a stage the cycle lost, only the press accepts. An epic's
+    // gate before its last stage too (task 213); its last the owner closes.
+    byWord:
+        !item.isRelease &&
+        inCycle &&
+        cycle[at].gate &&
+        accepts &&
+        at != cycle.length - 1,
     acceptedLast: acceptedLast,
     returnTo: [
       for (final stage in inCycle ? cycle.take(at + 1) : cycle) stage.id,

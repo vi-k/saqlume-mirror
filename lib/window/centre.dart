@@ -57,6 +57,7 @@ import 'quit_plaque.dart';
 import 'tracker_held_tabs.dart'
     show
         TrackerClosedTask,
+        TrackerLetGoTask,
         trackerHolderTabs,
         trackerPlaceOf,
         trackerTasksHeldBefore;
@@ -780,12 +781,7 @@ class _CentrePagesState extends State<CentrePages> {
               keepsOnDisk: _keepsOnDisk,
               onKeep: _keep,
             ),
-      onShow: (path) {
-        if (path == null && drawer.full) {
-          widget.window.setHistoryDrawerOf(key, drawer.copyWith(full: false));
-        }
-        _pressTab(key, path);
-      },
+      onShow: (path) => path == null ? _showConsole(key) : _pressTab(key, path),
       onMove: (path, to) => widget.window.moveFileTab(key, path, to),
       onClose: (path) => _closeTab(key, path),
       onEdit: (path) {
@@ -812,6 +808,17 @@ class _CentrePagesState extends State<CentrePages> {
     if (filter != null && filter != drawer.filter) _drawerPlaces.remove(key);
     final next = drawer.copyWith(full: true, filter: filter ?? drawer.filter);
     if (next != drawer) widget.window.setHistoryDrawerOf(key, next);
+    _pressTab(key, null);
+  }
+
+  /// The console of the row [key] over its History, as a press on its tab
+  /// shows it: from the tab, and from the question of permission on
+  /// History's page (the owner's task 195).
+  void _showConsole(String key) {
+    final drawer = widget.window.layout.historyDrawerOf(key);
+    if (drawer.full) {
+      widget.window.setHistoryDrawerOf(key, drawer.copyWith(full: false));
+    }
     _pressTab(key, null);
   }
 
@@ -981,6 +988,7 @@ class _CentrePagesState extends State<CentrePages> {
                                     .setHistoryDrawerOf(key, place),
                                 read: controller.conversation,
                                 onAnswerPicker: controller.answerPicker,
+                                onAnswerPermission: controller.answerPermission,
                                 pickerDrafts: conductor.pickerDrafts,
                                 promptDrafts: conductor.promptDrafts,
                                 links: widget.links,
@@ -1024,6 +1032,9 @@ class _CentrePagesState extends State<CentrePages> {
                                   _ => null,
                                 },
                                 onKeep: _keep,
+                                onConsole: key == null
+                                    ? null
+                                    : () => _showConsole(key),
                                 child: _shown(
                                   key,
                                   row,
@@ -1920,10 +1931,7 @@ final class _SessionHeld implements HeldTasks {
   final bool Function(String holder) holds;
   final void Function(String project, int number) onOpenItem;
 
-  ({
-    List<TrackerClosedTask> closed,
-    List<({String project, TrackerItem item})> letGo,
-  })
+  ({List<TrackerClosedTask> closed, List<TrackerLetGoTask> letGo})
   get _before => trackerTasksHeldBefore(
     lists: book.lists,
     archive: book.archive,
@@ -1974,32 +1982,59 @@ final class _SessionHeld implements HeldTasks {
   ];
 
   /// The folders of the tasks it holds, in their tabs' order; then of
-  /// those it let go of, by number, and of those it closed, the latest
-  /// closed first, each in its snapshot once the helper laid it out
+  /// those it let go of, live by number, then archived, closed by another,
+  /// the latest closed first; and of those it closed, the latest closed
+  /// first. An archived one's is its snapshot, once the helper laid it out
   /// ([TrackerBook.archivedFolder]: the first look asks for it). Each
   /// folder once.
   @override
   List<MdTaskFolder> get folders {
     final seen = <String>{};
     final before = _before;
+    String? folderOf(String project, String? folder, TrackerArchiveRow? row) =>
+        folder ??
+        switch (row) {
+          final row? => book.archivedFolder(project, row),
+          null => null,
+        };
     return [
       for (final path in paths)
         if ((trackerTabOf(path), trackerTabFiles(book, path))
             case (final tab?, final files?) when seen.add(files.folder))
           (number: tab.number, folder: files.folder),
-      for (final (:project, :item) in before.letGo)
-        if ('$project/.tracker/${item.folder}' case final folder
+      for (final task in before.letGo)
+        if (folderOf(task.project, task.folder, task.row) case final folder?
             when seen.add(folder))
-          (number: item.number, folder: folder),
+          (number: task.number, folder: folder),
       for (final task in before.closed.reversed)
-        if ((task.folder ??
-                switch (task.row) {
-                  final row? => book.archivedFolder(task.project, row),
-                  null => null,
-                })
-            case final folder? when seen.add(folder))
+        if (folderOf(task.project, task.folder, task.row) case final folder?
+            when seen.add(folder))
           (number: task.number, folder: folder),
     ];
+  }
+
+  /// The snapshots of the archived tasks it held before whose folders
+  /// [folders] has not got yet, asked for here when nothing asked yet.
+  @override
+  Future<void>? get foldersPending {
+    final before = _before;
+    Future<void>? asking(
+      String project,
+      String? folder,
+      TrackerArchiveRow? row,
+    ) => switch ((folder, row)) {
+      (null, final row?) when book.archivedFolder(project, row) == null =>
+        book.archivedFolderAsked(project, row),
+      _ => null,
+    };
+    final asked = [
+      for (final task in before.letGo)
+        ?asking(task.project, task.folder, task.row),
+      for (final task in before.closed)
+        ?asking(task.project, task.folder, task.row),
+    ];
+    // Each completes and never fails (TrackerBook._askSnapshot).
+    return asked.isEmpty ? null : asked.wait;
   }
 
   /// Gives the task of [path] the kind after its [type], as its card's sign

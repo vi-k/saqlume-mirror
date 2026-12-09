@@ -1,0 +1,6 @@
+# The desk does not take the owner's words in the epic's feed for passing the epic's own
+# gate: only Accept stage lets it go on, as before task 213.
+in: PassesOnWord
+property: RightCallsGoThrough
+-     /\ IF i \in Tasks THEN status[i] = "review" ELSE atGate = stage[E]
++     /\ IF i \in Tasks THEN status[i] = "review" ELSE FALSE

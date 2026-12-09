@@ -3,10 +3,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/app_controller.dart';
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/console/console_link.dart';
+import 'package:saqlume/console/session_words.dart' show recommendedSign;
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_card.dart';
+import 'package:saqlume/tracker/tracker_feed.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_offers.dart';
 import 'package:saqlume/tracker/tracker_page.dart';
@@ -31,6 +33,29 @@ const _offer =
 const _offerInto =
     'offer 2 by claude app: The pty leaks a descriptor\n'
     'into: /Users/owner/dev/flutter_pty\n'
+    '\n'
+    'A closed pty keeps its descriptor.';
+
+/// Offer 1 with the session's recommendation and its reason (task 185).
+const _offerAdvised =
+    'offer 1 by claude app: The parser drops tabs\n'
+    'recommend: task: Its own requirements, not this task\'s.\n'
+    '\n'
+    'The header loses its tabs. Not this task: the importer does it.';
+
+/// Offer 1 with the last decision recommended: its star makes the row of
+/// presses the longest.
+const _offerAdvisedDrop =
+    'offer 1 by claude app: The parser drops tabs\n'
+    'recommend: drop: The importer does it.\n'
+    '\n'
+    'The header loses its tabs. Not this task: the importer does it.';
+
+/// Offer 2 into another project, recommended with no reason.
+const _offerIntoAdvised =
+    'offer 2 by claude app: The pty leaks a descriptor\n'
+    'into: /Users/owner/dev/flutter_pty\n'
+    'recommend: drop\n'
     '\n'
     'A closed pty keeps its descriptor.';
 
@@ -190,8 +215,39 @@ void main() {
         expect(into.project, '/Users/owner/dev/flutter_pty');
         expect(into.text, 'A closed pty keeps its descriptor.');
         expect(trackerOfferOf('taken by claude app'), isNull);
+        expect(offer.advice, isNull);
+        expect(into.advice, isNull);
       },
     );
+
+    test('an offer note reads the session\'s recommendation, its reason '
+        'apart, and keeps its line out of the text (task 185)', () {
+      final offer = trackerOfferOf(_offerAdvised)!;
+      expect(offer.advice?.decision, TrackerOfferDecision.task);
+      expect(offer.advice?.reason, 'Its own requirements, not this task\'s.');
+      expect(offer.text, startsWith('The header loses its tabs.'));
+      expect(offer.project, isNull);
+      final into = trackerOfferOf(_offerIntoAdvised)!;
+      expect(into.project, '/Users/owner/dev/flutter_pty');
+      expect(into.advice?.decision, TrackerOfferDecision.drop);
+      expect(into.advice?.reason, isNull);
+      expect(into.text, 'A closed pty keeps its descriptor.');
+      // A word the window does not know is no recommendation, and its line
+      // is not the text's.
+      for (final word in ['maybe', 'open', '']) {
+        final unknown = trackerOfferOf(
+          'offer 3 by claude app: T\nrecommend: $word\n\nX.',
+        )!;
+        expect(unknown.advice, isNull, reason: word);
+        expect(unknown.text, 'X.', reason: word);
+      }
+      // After the blank line it is the text.
+      final late = trackerOfferOf(
+        'offer 3 by claude app: T\n\nrecommend: fix\nX.',
+      )!;
+      expect(late.advice, isNull);
+      expect(late.text, 'recommend: fix\nX.');
+    });
 
     test('a decision note reads each decision', () {
       expect(trackerOfferDecidedOf('offer 1 decided by the owner: task #21'), (
@@ -414,6 +470,23 @@ void main() {
       expect(page.text, contains('**The parser drops tabs**'));
       expect(page.text, contains('The header loses its tabs.'));
       expect(page.text, endsWith(trackerPictureFill));
+    });
+
+    test('an open offer\'s entry carries the session\'s recommendation, and '
+        'its card shows no line of it (task 185)', () {
+      final page = pageOf(_taskOf(_task13(), [_note(_offerAdvised)]));
+      final entry = page.entries.single;
+      expect(entry.offerAdvice?.decision, TrackerOfferDecision.task);
+      expect(
+        entry.offerAdvice?.reason,
+        'Its own requirements, not this '
+        'task\'s.',
+      );
+      expect(page.text, isNot(contains('recommend')));
+      expect(
+        pageOf(_taskOf(_task13(), [_note(_offer)])).entries.single.offerAdvice,
+        isNull,
+      );
     });
 
     test('an offer into another project says the project', () {
@@ -697,6 +770,7 @@ void main() {
       Map<String, Object?>? item,
       List<Map<String, Object?>>? entries,
       ValueChanged<int>? onOpenTask,
+      Locale locale = const Locale('en'),
     }) async {
       final row = item ?? _task13();
       helper.reply('tracker_list', _list([row]));
@@ -726,7 +800,7 @@ void main() {
       });
       await tester.pumpWidget(
         MaterialApp(
-          locale: const Locale('en'),
+          locale: locale,
           localizationsDelegates: localizationDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: Material(
@@ -1052,6 +1126,187 @@ void main() {
         },
       ]);
       expect(opened, [21]);
+    });
+
+    // Task 185: the session's recommended decision wears the star the
+    // recommended ways under a console wear, its reason on hover.
+    testWidgets('the recommended decision wears a star and says why on '
+        'hover; the others are as before', (tester) async {
+      await pumpTab(tester, entries: [_note(_offerAdvised)]);
+      expect(
+        find.text('$recommendedSign ${en.trackerOfferMakeTask}'),
+        findsOneWidget,
+      );
+      expect(find.text(en.trackerOfferFixHere), findsOneWidget);
+      expect(find.text(en.trackerOfferDrop), findsOneWidget);
+      final tip = find.byTooltip(
+        en.trackerOfferRecommendedTip(
+          'Its own requirements, not this task\'s.',
+        ),
+      );
+      expect(tip, findsOneWidget);
+      expect(
+        find.descendant(of: tip, matching: _key('tracker-offer-task-1')),
+        findsOneWidget,
+      );
+      for (final other in ['fix', 'drop']) {
+        expect(
+          find.ancestor(
+            of: _key('tracker-offer-$other-1'),
+            matching: find.byType(Tooltip),
+          ),
+          findsNothing,
+          reason: other,
+        );
+      }
+      // The star decides nothing: any press goes.
+      await tester.tap(_key('tracker-offer-drop-1'));
+      await settle(tester);
+      expect(changes().single['decision'], 'drop');
+    });
+
+    // Review of task 185, round 1, finding 1: the row of decisions stood
+    // on one line, past the feed's right edge in a narrow tab, its last
+    // press out of reach; the star made it longer still.
+    // Russian from 440 points: under it the heading's line of the folder
+    // and «добавить теги» overflows, a defect of its own.
+    for (final (locale, widths) in const [
+      (Locale('en'), [380.0, 400.0, 440.0, 480.0]),
+      (Locale('ru'), [440.0, 480.0]),
+    ]) {
+      for (final width in widths) {
+        final at = '${locale.languageCode} $width';
+        testWidgets('the decisions under an offer wrap in a narrow feed, '
+            'each in sight and pressed, the feed\'s words under them clear: '
+            '$at', (tester) async {
+          addTearDown(tester.view.reset);
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = Size(width, 600);
+          await pumpTab(
+            tester,
+            locale: locale,
+            entries: [
+              _note(_offerAdvisedDrop),
+              {
+                'at': '2026-12-06 10:20',
+                'author': 'owner',
+                'text': 'The words after the offer.',
+              },
+            ],
+          );
+          expect(tester.takeException(), isNull, reason: at);
+          final feed = tester.state<TrackerFeedState>(find.byType(TrackerFeed));
+          final presses = [
+            for (final decision in TrackerOfferDecision.values)
+              tester.getRect(_key('tracker-offer-${decision.name}-1')),
+          ];
+          for (final (i, decision) in TrackerOfferDecision.values.indexed) {
+            expect(
+              _key('tracker-offer-${decision.name}-1').hitTestable(),
+              findsOneWidget,
+              reason: '$at ${decision.name}',
+            );
+            expect(presses[i].right, lessThanOrEqualTo(width), reason: at);
+          }
+          final words = lookupAppLocalizations(locale);
+          expect(
+            find.text('$recommendedSign ${words.trackerOfferDrop}'),
+            findsOneWidget,
+            reason: at,
+          );
+          // The card keeps a blank line for each line of presses, and the
+          // entry after it starts below the last of them.
+          final lines = {for (final press in presses) press.top}.length;
+          final page = feed.page!;
+          final last = page.frames[page.entries.first.frame + 1].start;
+          final card = page.text.substring(0, last).trimRight();
+          expect(
+            card,
+            endsWith(List.filled(lines, trackerPictureFill).join('  \n')),
+            reason: at,
+          );
+          final offer = feed.wordsOf(0)!;
+          final after = feed.wordsOf(1)!;
+          for (final press in presses) {
+            expect(press.bottom, lessThanOrEqualTo(offer.bottom), reason: at);
+            expect(press.bottom, lessThanOrEqualTo(after.top), reason: at);
+          }
+        });
+      }
+    }
+
+    testWidgets('an offer with no recommendation has no star and no tip', (
+      tester,
+    ) async {
+      await pumpTab(tester);
+      expect(find.textContaining(recommendedSign), findsNothing);
+      for (final decision in TrackerOfferDecision.values) {
+        expect(
+          find.ancestor(
+            of: _key('tracker-offer-${decision.name}-1'),
+            matching: find.byType(Tooltip),
+          ),
+          findsNothing,
+          reason: decision.name,
+        );
+      }
+    });
+
+    testWidgets('the dialog of done puts each offer\'s star on its own '
+        'button, a reason-less one with the bare tip', (tester) async {
+      await pumpTab(
+        tester,
+        item: _task13(
+          offers: [
+            {'number': 1, 'state': 'open'},
+            {'number': 2, 'state': 'open'},
+          ],
+        ),
+        entries: [
+          _note(_offerAdvised),
+          _note(_offerIntoAdvised, at: '2026-12-06 10:20'),
+        ],
+      );
+      await tester.tap(_key('tracker-task-status'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('tracker-task-status-done'));
+      await settle(tester);
+      final dialog = _key('tracker-offers-dialog');
+      expect(dialog, findsOneWidget);
+      String label(String key) => tester
+          .widget<Text>(
+            find.descendant(of: _key(key), matching: find.byType(Text)),
+          )
+          .data!;
+      expect(
+        label('tracker-offer-dialog-13-1-task'),
+        '$recommendedSign ${en.trackerOfferMakeTask}',
+      );
+      expect(label('tracker-offer-dialog-13-1-fix'), en.trackerOfferFixHere);
+      expect(label('tracker-offer-dialog-13-1-drop'), en.trackerOfferDrop);
+      expect(label('tracker-offer-dialog-13-2-task'), en.trackerOfferMakeTask);
+      expect(
+        label('tracker-offer-dialog-13-2-drop'),
+        '$recommendedSign ${en.trackerOfferDrop}',
+      );
+      expect(
+        find.descendant(
+          of: find.byTooltip(
+            en.trackerOfferRecommendedTip(
+              'Its own requirements, not this task\'s.',
+            ),
+          ),
+          matching: _key('tracker-offer-dialog-13-1-task'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byTooltip(en.trackerOfferRecommendedTipBare),
+          matching: _key('tracker-offer-dialog-13-2-drop'),
+        ),
+        findsOneWidget,
+      );
     });
 
     testWidgets('a task made in another project opens where the window '

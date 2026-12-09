@@ -35,6 +35,10 @@ struct DeviceLease: Equatable, Sendable {
     /// so a restart keeps it a claim, and the holder's first take still starts
     /// the term it asks for though others wait.
     var claim = false
+    /// The root of the holder's process, nil when unknown — a thread on
+    /// Codex's shared server, a lease from before task 179. Whose the lease
+    /// is goes by `heldBy`.
+    var process: ProcessIdentity? = nil
 }
 
 /// A holder standing in the queue for a phone.
@@ -45,6 +49,8 @@ struct LeaseWaiter: Equatable, Sendable {
     let holder: LeaseHolder
     let until: Date
     let since: Date
+    /// The root of the waiter's process, as `DeviceLease.process`.
+    var process: ProcessIdentity? = nil
 }
 
 /// Whom a phone goes to when the owner has asked its holder to let it go.

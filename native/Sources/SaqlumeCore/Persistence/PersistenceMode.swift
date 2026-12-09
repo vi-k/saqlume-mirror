@@ -1165,6 +1165,54 @@ actor PersistenceMode {
         }
     }
 
+    /// The projects of the trackers on file, or none while the database is
+    /// unavailable, for the reason `processMembership` gives.
+    func trackerProjects() async throws -> Set<String> {
+        switch backend {
+        case let .persistent(store):
+            do {
+                return try await store.trackerProjects()
+            } catch {
+                let disposition = beginFailoverIfUnavailable(error, from: store)
+                guard disposition != .none else { throw error }
+                startCleanupIfNeeded(disposition, store: store)
+                return []
+            }
+        case .boundedMemory:
+            return []
+        case let .installing(_, task):
+            _ = await task.value
+            return try await trackerProjects()
+        }
+    }
+
+    /// Written to the database or nowhere: true when the database has them.
+    /// The caller keeps what did not reach it and writes it again once the
+    /// database is back (`writeTrackerProjects`): a project lost to a
+    /// failover was gone from the list after the database came back, and a
+    /// `/clear` after the next restart did not hand on in it (the third
+    /// review of task 182, finding 4). The helper holds the whole list, so
+    /// memory here keeps no copy of it.
+    func applyTrackerProjects(_ changes: TrackerProjectChanges) async throws -> Bool {
+        switch backend {
+        case let .persistent(store):
+            do {
+                try await store.applyTrackerProjects(changes)
+                return true
+            } catch {
+                let disposition = beginFailoverIfUnavailable(error, from: store)
+                guard disposition != .none else { throw error }
+                startCleanupIfNeeded(disposition, store: store)
+                return false
+            }
+        case .boundedMemory:
+            return false
+        case let .installing(_, task):
+            _ = await task.value
+            return try await applyTrackerProjects(changes)
+        }
+    }
+
     /// A lease taken while the database is unavailable lives in memory until
     /// the mode promotes itself back; the helper's restart forgets it either
     /// way, and a forgotten lease frees a phone rather than locking one.

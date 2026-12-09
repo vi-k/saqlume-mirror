@@ -4335,6 +4335,91 @@ final class SessionTrackerTests: XCTestCase {
         XCTAssertNil(next.turnFailure, "a turn the hooks did not see ended as the file said")
     }
 
+    /// The question of permission the row waits on stands on it, tool and
+    /// line, while it waits for permission by the hooks' word: bookkeeping
+    /// keeps it, a new question replaces it, any other word takes it. The
+    /// owner's task 195.
+    func testAQuestionOfPermissionStandsOnTheRowWhileItWaitsOnIt() throws {
+        let base = Date(timeIntervalSince1970: 1_777_000_400)
+        let tracker = makeTracker()
+        func tick(
+            _ second: TimeInterval, _ name: String? = nil, tool: String? = nil, what: String? = nil,
+            subagent: String? = nil
+        ) throws -> TrackedAgentSession {
+            try XCTUnwrap(tracker.reconcile(
+                processes: [claudeSnapshot(pid: 50)],
+                events: name.map { [HookEvent(
+                    vendor: .claude, event: $0, sessionID: "s", cwdBasename: "monorepo",
+                    timestamp: base.addingTimeInterval(second), subagentID: subagent,
+                    askedTool: tool, askedWhat: what
+                )] } ?? [],
+                now: base.addingTimeInterval(second)
+            ).sessions.first)
+        }
+        XCTAssertNil(try tick(0, "PreToolUse").permissionAsk)
+
+        let asked = try tick(1, "PermissionRequest", tool: "Bash", what: "git push")
+        XCTAssertEqual(asked.state, .waitingPermission)
+        XCTAssertEqual(asked.permissionAsk, PermissionAsk(tool: "Bash", what: "git push", at: base.addingTimeInterval(1)))
+        XCTAssertEqual(try tick(30).permissionAsk?.what, "git push", "it stays while the row waits")
+        XCTAssertEqual(
+            try tick(31, "SubagentStop", subagent: "a").permissionAsk?.what, "git push", "bookkeeping keeps it"
+        )
+
+        let next = try tick(32, "PermissionRequest", tool: "Edit", what: "lib/a.dart")
+        XCTAssertEqual(next.permissionAsk, PermissionAsk(tool: "Edit", what: "lib/a.dart", at: base.addingTimeInterval(32)))
+        let bare = try tick(33, "PermissionRequest")
+        XCTAssertEqual(bare.state, .waitingPermission)
+        XCTAssertNil(bare.permissionAsk, "a question the bridge could not name is not the one before")
+
+        XCTAssertNotNil(try tick(34, "PermissionRequest", tool: "Bash").permissionAsk)
+        let allowed = try tick(35, "PostToolUse")
+        XCTAssertEqual(allowed.state, .working)
+        XCTAssertNil(allowed.permissionAsk)
+
+        for (second, end) in [(40.0, "Interrupt"), (50.0, "Stop"), (60.0, "UserPromptSubmit")] {
+            XCTAssertNotNil(try tick(second, "PermissionRequest", tool: "Bash").permissionAsk, end)
+            let ended = try tick(second + 1, end)
+            XCTAssertNil(ended.permissionAsk, end)
+            // Nor does it come back at the next wait for permission.
+            XCTAssertNil(try tick(second + 2).permissionAsk, end)
+        }
+    }
+
+    /// The question leaves the row as the wait does: Esc on it, which only
+    /// the agent's file tells, and codex's question while it is held its ten
+    /// seconds — its automatic reviewer answers most of them.
+    func testAQuestionOfPermissionGoesWithTheWaitTheFileEndsAndWaitsCodexsTenSeconds() throws {
+        let reader = ScriptedSessionMetadataReader()
+        let tracker = makeTracker(metadataReader: reader)
+        let base = Date(timeIntervalSince1970: 1_777_000_400)
+        func tick(_ second: TimeInterval, _ name: String? = nil, tool: String? = nil) throws -> TrackedAgentSession {
+            try XCTUnwrap(tracker.reconcile(
+                processes: [agentSnapshot()],
+                events: name.map { [HookEvent(
+                    vendor: .codex, event: $0, sessionID: "s", cwdBasename: "project",
+                    timestamp: base.addingTimeInterval(second), askedTool: tool, askedWhat: tool.map { _ in "ls" }
+                )] } ?? [],
+                now: base.addingTimeInterval(second)
+            ).sessions.first)
+        }
+        XCTAssertEqual(try tick(0, "UserPromptSubmit").state, .working)
+        let held = try tick(1, "PermissionRequest", tool: "Bash")
+        XCTAssertEqual(held.state, .working, "held for codex's reviewer")
+        XCTAssertNil(held.permissionAsk)
+        let shown = try tick(1 + SessionTracker.waitingConfirmationDelay)
+        XCTAssertEqual(shown.state, .waitingPermission)
+        XCTAssertEqual(shown.permissionAsk, PermissionAsk(tool: "Bash", what: "ls", at: base.addingTimeInterval(1)))
+
+        reader.metadata = AgentSessionMetadata(
+            name: nil, reportedState: .waitingInput, stateReportedAt: base.addingTimeInterval(20)
+        )
+        let left = try tick(21)
+        XCTAssertEqual(left.state, .waitingInput)
+        XCTAssertEqual(left.stateSource, .agentFile)
+        XCTAssertNil(left.permissionAsk, "Esc took the question with the wait")
+    }
+
     /// Claude Code's own `Interrupt` (2.1.337): a turn the owner cut short,
     /// with no `Stop` after it, waits for him at once, as Codex's does.
     func testAClaudeInterruptWaitsAtOnce() throws {

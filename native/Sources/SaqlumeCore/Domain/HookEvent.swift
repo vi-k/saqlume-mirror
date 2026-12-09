@@ -61,6 +61,35 @@ struct HookEvent: Codable, Equatable, Sendable {
     /// the turn's answer, and the summary does not take them. «мне было бы
     /// интересно увидеть саму ошибку в Беседе» (the owner, 2026-12-06).
     let failureText: String?
+    /// The tool a question of permission is about, from `PermissionRequest`
+    /// alone (`PermissionAsk.asked`): the window shows the question in the
+    /// Conversation while the row waits on it (the owner's task 195). Not
+    /// the picker's, whose question its card shows.
+    let askedTool: String?
+    /// What that tool is about to do, one line cut as the bridge cuts it
+    /// (`PermissionAsk.what`): a command, a path, an address, its secrets
+    /// masked; nothing where the bridge knows none of its input's keys.
+    let askedWhat: String?
+
+    /// The process of the session the owner typed into, as its bridge found
+    /// it above itself (`NoticeReader.session`), on `UserPromptSubmit`: the
+    /// same id in another process is a conversation `/resume`d there, and
+    /// the owner's words are not its (task 179). Nil when the bridge found
+    /// none, under Codex's shared server among them.
+    var process: Process?
+
+    /// A process on the wire: its pid and start time, of the helper's user.
+    struct Process: Codable, Equatable, Sendable {
+        let pid: Int32
+        let startTime: UInt64
+
+        init(_ identity: ProcessIdentity) {
+            pid = identity.pid
+            startTime = identity.startTime
+        }
+
+        var identity: ProcessIdentity { ProcessIdentity(pid: pid, startTime: startTime, uid: getuid()) }
+    }
 
     /// Saqlume's own event, not an agent's: the bridge's stop guard
     /// (`SummaryStopGuard`) sent the turn back, and the `Stop` beside it is
@@ -88,7 +117,9 @@ struct HookEvent: Codable, Equatable, Sendable {
         tookStep: Bool? = nil,
         startedByNotice: Bool? = nil,
         failure: String? = nil,
-        failureText: String? = nil
+        failureText: String? = nil,
+        askedTool: String? = nil,
+        askedWhat: String? = nil
     ) {
         self.vendor = vendor
         self.event = event
@@ -107,6 +138,8 @@ struct HookEvent: Codable, Equatable, Sendable {
         self.startedByNotice = startedByNotice == true ? true : nil
         self.failure = failure
         self.failureText = failureText
+        self.askedTool = askedTool
+        self.askedWhat = askedWhat
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
@@ -127,6 +160,9 @@ struct HookEvent: Codable, Equatable, Sendable {
         case startedByNotice
         case failure
         case failureText
+        case askedTool
+        case askedWhat
+        case process
     }
 }
 
@@ -199,6 +235,14 @@ extension HookEvent.CodingKeys {
         // Only on `StopFailure`, an event a helper built before it refuses
         // by its name.
         case .failure, .failureText:
+            .ignorable
+        // On `PermissionRequest`, which a helper built before them reads for
+        // the wait it says: it may pass the question's words over.
+        case .askedTool, .askedWhat:
+            .ignorable
+        // A helper before task 179 reads the owner's words by the id alone,
+        // as it did.
+        case .process:
             .ignorable
         }
     }

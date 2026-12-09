@@ -8,8 +8,9 @@ protocol DeviceLeaseStore: Sendable {
     func delete(device: String) async throws
 }
 
-/// One row per phone, as the migrations `017_device_leases.sql` and
-/// `021_device_lease_claim.sql` lay it out.
+/// One row per phone, as the migrations `017_device_leases.sql`,
+/// `021_device_lease_claim.sql` and `024_device_lease_holder_process.sql`
+/// lay it out.
 struct SQLiteDeviceLeaseStore: DeviceLeaseStore {
     private let connection: SQLiteConnection
 
@@ -30,8 +31,8 @@ struct SQLiteDeviceLeaseStore: DeviceLeaseStore {
             """
             INSERT INTO device_leases
                 (device, platform, holder_kind, holder_vendor, holder_session,
-                 until, apps, taken_at, claim)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 until, apps, taken_at, claim, holder_process)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(device) DO UPDATE SET
                 platform = excluded.platform,
                 holder_kind = excluded.holder_kind,
@@ -40,7 +41,8 @@ struct SQLiteDeviceLeaseStore: DeviceLeaseStore {
                 until = excluded.until,
                 apps = excluded.apps,
                 taken_at = excluded.taken_at,
-                claim = excluded.claim
+                claim = excluded.claim,
+                holder_process = excluded.holder_process
             """,
             parameters: [
                 .text(lease.device),
@@ -52,6 +54,7 @@ struct SQLiteDeviceLeaseStore: DeviceLeaseStore {
                 .text(Self.encode(apps: lease.apps)),
                 .double(lease.takenAt.timeIntervalSince1970),
                 .int(lease.claim ? 1 : 0),
+                lease.process.map { .text($0.written) } ?? .null,
             ]
         )
     }
@@ -72,7 +75,7 @@ struct SQLiteDeviceLeaseStore: DeviceLeaseStore {
         let rows = try await connection.rows(
             """
             SELECT device, platform, holder_kind, holder_vendor, holder_session,
-                   until, apps, taken_at, claim
+                   until, apps, taken_at, claim, holder_process
             FROM device_leases
             ORDER BY taken_at, device
             """
@@ -117,8 +120,16 @@ struct SQLiteDeviceLeaseStore: DeviceLeaseStore {
             until: Date(timeIntervalSince1970: until),
             apps: apps,
             takenAt: Date(timeIntervalSince1970: takenAt),
-            claim: row["claim"] == .int(1)
+            claim: row["claim"] == .int(1),
+            process: Self.process(from: row["holder_process"])
         )
+    }
+
+    /// A process written beside the holder; none for a row from before, or
+    /// one that does not read.
+    private static func process(from value: SQLiteValue?) -> ProcessIdentity? {
+        guard case let .text(written)? = value else { return nil }
+        return ProcessIdentity(written: written)
     }
 }
 

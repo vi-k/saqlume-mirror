@@ -177,7 +177,9 @@ with **Make a task**, **Fix it here** and **Drop** under it, and the task's
 row, card and tab say **OFFERS · 1** while offers wait: a click on it opens the
 task at the first offer waiting. **Make a task** adds a deferred task, here or
 in the other project the offer names; **Fix it here** tells the session to do
-it in this task; **Drop** takes the offer off. A task does not close while one
+it in this task; **Drop** takes the offer off. The one the session recommends
+wears a ★, as the ways it recommends under its console do, and hovering it says
+why; any of the three is still yours to press. A task does not close while one
 of its offers waits: **Accept**, **DONE**, **DROPPED** and closing its epic
 first list the offers left with the same buttons, and **Fix it here** among
 them keeps the task open for its session.
@@ -239,42 +241,45 @@ old code; at Build of debt the session keeps what users see as it is. Change
 the type, and the task goes by the new type's stages at once. Requirements,
 Design, Plan and Trial may be skipped with a reason, and Requirements, Design
 and Acceptance are gates, where the session hands the work to you and waits.
-Trial is a gate once the session enters it (`gate: entered` in the workflow
-file): it shows you what came out and waits for your word, and after a redo it
-shows it again. An epic goes through its Plan, Work and Summary the same way. A
-session working **With me** passes no gate on its own: it enters every gate,
-even one it would skip, puts there the proposal to skip it or the options for
-you, and waits; only Trial it skips with a reason when there is nothing to look
-at. One working **On its own** passes the gates in between and waits only at
-the last. In the panel a task's status comes with its stage after a dot, as IN
-PROGRESS · Build, an epic at a gate says WAITS FOR YOU, and a task's tab shows
-the row of its stages right under its title, in sky blue, its pill saying the
-status alone: passed with a tick, skipped with the reason in a tooltip, the
-current one in bold and those ahead dimmed. A task or epic waiting at a gate
-offers **Accept stage** in its card and its tab, which lets the session go on,
-and **Return ▾**, which sends it back to the current stage or an earlier one,
-in the tab with what you have typed in its comment field. A task's gate opens
-on your words too, as the quiet line under **Accept stage** says: end a line
-of your last words in the session's console or in the task's feed with
-"accept", or the word of your language, «принимаю» in Russian, and the
-session goes on. Each line is read by itself, so the next line may say
-something else, "take #143" for another task. Saqlume reads the word itself,
-not the session: a question, "looks fine" or words after it on its line
-accept nothing. Before the word, write the changes
+Design is not skipped when the task changes what a user sees: the session draws
+there a mockup of every state the task touches, and at Trial it puts the
+finished work beside the mockup and names each difference; a bug whose fix
+changes what a user sees is shown before and after. Trial is a gate once the
+session enters it (`gate: entered` in the workflow file): it shows you what
+came out and waits for your word, and after a redo it shows it again. An epic
+goes through its Plan, Work and Summary the same way. A session working **With
+me** passes no gate on its own: it enters every gate, even one it would skip,
+puts there the proposal to skip it or the options for you, and waits; only
+Trial it skips with a reason when there is nothing to look at. One working **On
+its own** passes the gates in between and waits only at the last. In the panel
+a task's status comes with its stage after a dot, as IN PROGRESS · Build, an
+epic at a gate says WAITS FOR YOU, and a task's tab shows the row of its stages
+right under its title, in sky blue, its pill saying the status alone: passed
+with a tick, skipped with the reason in a tooltip, the current one in bold and
+those ahead dimmed. A task or epic waiting at a gate offers **Accept stage** in
+its card and its tab, which lets the session go on, and **Return ▾**, which
+sends it back to the current stage or an earlier one, in the tab with what you
+have typed in its comment field. A task's gate opens on your words too, as the
+quiet line under **Accept stage** says: end a line of your last words in the
+session's console or in the task's feed with "accept", or the word of your
+language, «принимаю» in Russian, and the session goes on. Each line is read by
+itself, so the next line may say something else, "take #143" for another task.
+Saqlume reads the word itself, not the session: a question, "looks fine" or
+words after it on its line accept nothing. Before the word, write the changes
 you want first, as in "option A, accept"; after it, the stages ahead to skip,
 as in "accept, skip design": gates, or an optional stage the task went to by
 mistake. The stage's name may be inflected, and its key will do too. On the
 last stage, **Accept** is your word that the work is done, and so are your
-words with a line ending with "accept": the session cleans up after itself and closes the
-task. No session closes a task before its last stage; you
-may, at any stage, after a question. When you close, drop or return a task, its
-session hears what the workflow says to do then. A task made before the tracker
-had stages keeps the old rules until a session moves it onto a stage. The
-standard workflow comes in English and Russian, in the app's language.
+words with a line ending with "accept": the session cleans up after itself and
+closes the task. No session closes a task before its last stage; you may, at
+any stage, after a question. When you close, drop or return a task, its session
+hears what the workflow says to do then. A task made before the tracker had
+stages keeps the old rules until a session moves it onto a stage. The standard
+workflow comes in English and Russian, in the app's language.
 
 **Limits of a stage.** A stage may limit its rounds and its time: mark its
-heading `rounds: 3` and `limit: 2h` (or `45m`, `1h30m`), as the standard Review
-is marked, `## Review {id: review, rounds: 3, limit: 2h}`. A round is each
+heading `rounds: 3` and `limit: 4h` (or `45m`, `1h30m`), as the standard Review
+is marked, `## Review {id: review, rounds: 3, limit: 4h}`. A round is each
 entry into the stage and each start of it over again, as after fixing what a
 review found. The time runs while the session holding the task is busy, its
 background jobs included. The app keeps the count, not the session: a round
@@ -497,6 +502,15 @@ agent has been quiet for half a minute and it still has not come, its mark
 turns red and **not delivered** stands in place of its time. A command (`/…`
 or `!…`) stands there too, but one that has not come goes quietly instead:
 Claude Code's own commands never reach the Conversation.
+While the session waits for your permission, the question stands last on the
+page: **Waiting for permission:** and the tool's name, and under it what the
+tool is about to do, a command or a file; a click on it shows the console.
+For Claude Code's own tools (commands, files, the web) the answers stand
+under it as in the terminal: **1. Yes**, **2. Yes, and don't ask again: …**,
+**3. No**, and a click on one answers; the one you chose is marked with ✓.
+If the terminal answered first, the Conversation says so. A question it
+cannot show whole, and one of Codex, of an MCP tool or of a subagent, you
+answer in the console.
 Questions the session asks with options come as a card under the page, several
 of them on tabs, as in Claude Code: Return in your own answer goes on to the
 next question, and on **Submit** it answers. While the card stands, the prompt
@@ -891,28 +905,30 @@ It does this to show your Claude limits in saqlume's status bar, as
 `5h 32% · 7d 57%`: orange from 75% and red from 90%, grey below. Claude Code
 gives the limits out only to that command. saqlume reads from it the session's
 id, the five-hour and weekly limits and how full the context is, and nothing
-else. Your own status line stays exactly as it was: it runs inside saqlume's
-command, gets the same input and prints what it printed before. **Remove** in
-Settings gives your line back as it stood. Every login has its limits there,
-its name after Claude's sign, as `c1 5h 32% · 7d 57%`, whichever session the
-centre shows. A login's numbers come from its sessions' answers and stop moving
-when none of them works, so numbers that have not changed for over an hour are
-faded, and those that have not changed for over a day are not shown. Where the
-bar is short of room, the last logins give way whole. Hover them to see when
-each limit resets, and right-click the bar to hide them. They
-appear after the first answer of a Claude Code session, and only for Pro, Max
-and Ultra subscriptions. The same command gives the session's context, as
-`context 41%` at the end of the session's line: the share of the window before
-Claude Code compacts it, as `/context` counts it, in the limits' colours; with
-auto-compact off, the share of the whole window. Hover it to see the tokens,
-the whole window and about where Claude Code compacts, worked out from the
-percent: `compacts at 400K`. It shows for every Claude Code session, a key
-login's too, from its first answer; after `/compact` it goes until the next
-one. Saqlume keeps the last one across a restart, so an idle session still
-shows it. A folder whose own settings name a status line uses that one instead,
-and its sessions send no limits and no context. After an update, Claude Code's
-row in Settings asks for **Repair** once, with the reason "limits are not read
-from the status line": that press puts saqlume's command in.
+else. From its own environment it takes which login the session signs in with,
+so that each login gets its own numbers. Your own status line stays exactly as
+it was: it runs inside saqlume's command, gets the same input and prints what
+it printed before. **Remove** in Settings gives your line back as it stood.
+Every login has its limits there, its name after Claude's sign, as
+`c1 5h 32% · 7d 57%`, whichever session the centre shows. A login's numbers
+come from its sessions' answers and stop moving when none of them works, so
+numbers that have not changed for over an hour are faded, and those that have
+not changed for over a day are not shown. Where the bar is short of room, the
+last logins give way whole. Hover them to see when each limit resets, and
+right-click the bar to hide them. They appear after the first answer of a
+Claude Code session, and only for Pro, Max and Ultra subscriptions. The same
+command gives the session's context, as `context 41%` at the end of the
+session's line: the share of the window before Claude Code compacts it, as
+`/context` counts it, in the limits' colours; with auto-compact off, the share
+of the whole window. Hover it to see the tokens, the whole window and about
+where Claude Code compacts, worked out from the percent: `compacts at 400K`. It
+shows for every Claude Code session, a key login's too, from its first answer;
+after `/compact` it goes until the next one. Saqlume keeps the last one across
+a restart, so an idle session still shows it. A folder whose own settings name
+a status line uses that one instead, and its sessions send no limits and no
+context. After an update, Claude Code's row in Settings asks for **Repair**
+once, with the reason "limits are not read from the status line": that press
+puts saqlume's command in.
 
 For Claude Code and Codex saqlume also hooks the end of a turn: a session that
 has not passed its suggestions to `set_summary` since your last message is sent
@@ -1259,6 +1275,15 @@ The plaque about a question macOS asks in saqlume's name
 command that made it ask. The helper reads it while the question is on the
 screen and hands it to the window, which shows it on the plaque until the
 question is answered. saqlume does not store it.
+
+The question of permission at the end of the Conversation shows the tool's
+name and one line of what it is about to do: a command, a path, an address
+without its query. The helper takes it from the agent's hook, never the
+contents of a file or an edit, and masks what looks like a token or
+a password in it; it goes to the window while the session waits, and
+nowhere else. saqlume does not store it. The answers under it are Claude
+Code's own suggestions: the window sends back only the number of the one you
+clicked, and a rule you keep is written by Claude Code.
 
 Everything saqlume keeps is in one place, apart from the log of what went
 wrong in the app ([Reporting a problem](#reporting-a-problem)):

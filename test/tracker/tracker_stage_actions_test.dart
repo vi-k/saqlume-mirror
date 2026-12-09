@@ -260,11 +260,31 @@ void main() {
       _ref,
     );
     expect(actions.acceptStage, isTrue);
-    expect(actions.byWord, isFalse, reason: 'an epic goes on by the press');
+    expect(
+      actions.byWord,
+      isFalse,
+      reason: 'on its last stage the owner closes the epic',
+    );
     expect(actions.accept, isFalse, reason: 'an epic has no acceptance');
     expect(actions.returnTo, ['plan', 'work', 'summary']);
     expect(actions.stage, 'summary');
     expect(actions.since, 2);
+  });
+
+  test('an epic at a gate before its last: the owner may write it too', () {
+    // Task 213: the helper reads the owner's words in the epic's feed.
+    final actions = trackerStageActions(
+      _item(
+        isEpic: true,
+        stage: 'plan',
+        entered: const ['plan'],
+        atGate: 'plan',
+        waitSince: 1,
+      ),
+      _ref,
+    );
+    expect(actions.acceptStage, isTrue);
+    expect(actions.byWord, isTrue);
   });
 
   test('an epic on a gate it does not wait at offers nothing', () {

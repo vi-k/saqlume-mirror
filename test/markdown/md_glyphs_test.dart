@@ -135,7 +135,7 @@ void main() {
   test("a picker's question is in the questions' colour, not bold, over the "
       "owner's words too", () {
     for (final brightness in Brightness.values) {
-      const question = Color(0xFFAA00AA);
+      const question = Color(0xFFAA00AA), asking = Color(0xFFEECC00);
       final file = MdGlyphs(
         MdPaint(
           brightness,
@@ -147,11 +147,15 @@ void main() {
             step: const Color(0xFF0066AA),
             stepGround: const Color(0xFF101010),
             question: question,
+            asking: asking,
           ),
         ),
         TextScaler.noScaling,
       );
       addTearDown(file.dispose);
+      // The sign of a question of permission, in a session's asking
+      // colour (the owner's task 195).
+      expect(file.styleOf(MdInk.asking | MdInk.bold).color, asking);
       for (final ink in [MdInk.question, MdInk.question | MdInk.said]) {
         expect(file.styleOf(ink).color, question);
         expect(file.styleOf(ink).fontWeight, isNot(file.paint.bold.fontWeight));

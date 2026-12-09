@@ -243,6 +243,36 @@ void main() {
     );
   });
 
+  // The question of permission the session waits on is the window's own
+  // entry, from the row (the owner's task 195): shown with the prompts,
+  // not with the tasks, and never read from the helper's book.
+  test('a question of permission is the window\'s, shown with the prompts', () {
+    for (final kind in [
+      ConversationEntryKind.permission,
+      ConversationEntryKind.permissionAnswers,
+    ]) {
+      expect(
+        [for (final filter in HistoryFilter.values) filter.shows(kind)],
+        [true, false, true],
+      );
+    }
+    expect(
+      conversationEntriesFromJson({
+        'key': 'claude:abc',
+        'entries': [
+          {'kind': 'permission', 'text': 'Bash', 'at': '2026-12-09T10:00:00Z'},
+          {
+            'kind': 'permissionAnswers',
+            'text': 'Да',
+            'at': '2026-12-09T10:00:00Z',
+          },
+          {'kind': 'answer', 'text': 'ok', 'at': '2026-12-09T10:00:01Z'},
+        ],
+      }).map((entry) => entry.kind),
+      [ConversationEntryKind.answer],
+    );
+  });
+
   // «а если написать ответы на своих местах? т.е. сразу после вопроса.
   // соответственно, без "Следующее →"» (the owner's task 75, 2026-12-03).
   group('a picker\'s answers in place', () {

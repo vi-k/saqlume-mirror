@@ -1627,7 +1627,7 @@ final class TrackerDeskTests: XCTestCase {
         // The caller saw the holder dead: it expects it, and takes over.
         _ = try await desk.apply(
             .agentStatus(
-                number: 1, by: agent, status: .working, slug: nil, expecting: "codex X"))
+                number: 1, by: agent, status: .working, slug: nil, expecting: TrackerHeld(id: "codex X")))
         let held = try await desk.holder(of: 1)
         XCTAssertEqual(held, "claude 4b1f9a2c-0000")
     }
@@ -2003,6 +2003,35 @@ final class TrackerDeskTests: XCTestCase {
             XCTAssertEqual(
                 doc.entries.last?.text, "done by app on the owner's word: #2 и #3 годятся, принимаю.\n", "\(number)")
         }
+    }
+
+    /// The lead closing a task of its epic on the owner's word does not
+    /// become its holder: one nobody holds closes with none in its row, one
+    /// whose holder the lead found gone with that holder (the first review
+    /// of task 182, finding 1: both rows named the lead).
+    func testALeadClosingATaskItDoesNotHoldIsNotItsHolder() async throws {
+        let desk = try await epicDesk()
+        let gone = "claude gone"
+        write("1-epik/epic.md", "---\ntitle: Эпик\nsession: \(agent.holder)\n---\n")
+        write("1-epik/2-a/task.md", "---\ntitle: a\nstatus: working\n---\nBody.\n")
+        write("1-epik/3-b/task.md", held("b", status: "working", session: gone))
+        await desk.rescan()
+        _ = try await desk.apply(
+            .agentStatus(number: 2, by: agent, status: .review, slug: nil, expecting: nil))
+        _ = try await desk.apply(
+            .agentStatus(number: 3, by: agent, status: .review, slug: nil, expecting: TrackerHeld(id: gone)))
+        clock.advance(1)
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: agent.holder, text: "#2 и #3 годятся, принимаю."))
+
+        _ = try await desk.apply(
+            .agentStatus(number: 2, by: agent, status: .done, slug: nil, expecting: nil))
+        let index = try await desk.apply(
+            .agentStatus(number: 3, by: agent, status: .done, slug: nil, expecting: TrackerHeld(id: gone)))
+
+        XCTAssertNotNil(index.archive?.row(2))
+        XCTAssertNil(index.archive?.row(2)?.heldBy)
+        XCTAssertEqual(index.archive?.row(3)?.heldBy, gone)
+        XCTAssertNil(TrackerFormat.parse(archived(index, 2, "task.md")).heldBy)
     }
 
     /// A handing over whose time names no moment (February 31, written by
@@ -2386,48 +2415,388 @@ final class TrackerDeskTests: XCTestCase {
         XCTAssertTrue(first.entries.isEmpty)
     }
 
-    /// A call named by an id the desk has handed on since holds under the
-    /// new id. `take_task` goes out under the id the last cycle saw; when
-    /// the cycle that sees `/clear` hands the holder on while the call is on
-    /// its way, the call lands after the hand-over and would hold the task
-    /// under an id no session answers to any more, free for any other
-    /// session to take (tool/tracker_model, NoStrandedHold).
-    func testACallUnderAnIdHandedOnHoldsUnderTheNewOne() async throws {
-        let desk = try await agentDesk()
-        _ = try await desk.apply(.rekeyHolder(from: agent.holder, to: "claude C"))
+    /// The process a session ran in before, and one that `/resume`d its
+    /// conversation.
+    private let leftIn = ProcessIdentity(pid: 10, startTime: 1, uid: 501)
+    private let resumedIn = ProcessIdentity(pid: 20, startTime: 2, uid: 501)
 
-        _ = try await desk.apply(
-            .agentStatus(number: 1, by: agent, status: .working, slug: nil, expecting: nil))
-
-        let doc = TrackerFormat.parse(read("1-zadacha/task.md"))
-        XCTAssertEqual(doc.session, "claude C")
-        XCTAssertEqual(doc.entries.last?.text, "taken by app\n")
-        let named = try await desk.holder(of: 1, for: agent.holder)
-        XCTAssertEqual(named.held, "claude C")
-        XCTAssertEqual(named.caller, "claude C")
+    private func agent(in process: ProcessIdentity, as holder: String? = nil) -> TrackerAgent {
+        TrackerAgent(holder: holder ?? agent.holder, author: agent.author, process: process)
     }
 
-    /// Two hand-overs in a row lead the first id to the last, and one back
-    /// to an earlier id leads nowhere further.
-    func testHandOversFollowEachOther() async throws {
-        let desk = try await agentDesk()
-        _ = try await desk.apply(.rekeyHolder(from: agent.holder, to: "claude B"))
-        _ = try await desk.apply(.rekeyHolder(from: "claude B", to: "claude C"))
+    /// A desk with a task whose processes run as [running] says, which the
+    /// case changes on the way.
+    private func processDesk(_ running: Running) async throws -> TrackerDesk {
+        let clock = self.clock
+        let desk = TrackerDesk(
+            project: project, clock: { clock.now }, zone: zone, isRunning: { running.has($0) })
+        _ = try await desk.apply(.create)
+        try await addTask(desk, "Задача", body: "Запрос.")
+        try await addTask(desk, "Вторая")
+        return desk
+    }
 
-        var named = try await desk.holder(of: 1, for: agent.holder)
-        XCTAssertEqual(named.caller, "claude C")
-        named = try await desk.holder(of: 1, for: "claude B")
-        XCTAssertEqual(named.caller, "claude C")
+    /// The processes a case lets run.
+    private final class Running: @unchecked Sendable {
+        private let lock = NSLock()
+        private var processes: Set<ProcessIdentity>
+        init(_ processes: ProcessIdentity...) { self.processes = Set(processes) }
+        func has(_ process: ProcessIdentity) -> Bool { lock.withLock { processes.contains(process) } }
+        func set(_ processes: ProcessIdentity...) { lock.withLock { self.processes = Set(processes) } }
+    }
 
-        _ = try await desk.apply(.rekeyHolder(from: "claude C", to: agent.holder))
+    /// A tracker names a move when a holder there is written with the
+    /// move's process under an id the process left before: `/clear` readies
+    /// it, and the holder goes along. It was named by the id alone, and a
+    /// tracker the helper had not opened kept the holder under the id it
+    /// left (the review of the merge of task 179, finding 3).
+    func testATrackerNamesAMoveByTheHoldersProcess() async throws {
+        let desk = try await processDesk(Running(leftIn, resumedIn))
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent(in: leftIn), status: .working, slug: nil, expecting: nil))
 
-        named = try await desk.holder(of: 1, for: agent.holder)
-        XCTAssertEqual(named.caller, agent.holder)
-        named = try await desk.holder(of: 1, for: "claude C")
-        XCTAssertEqual(named.caller, agent.holder)
-        named = try await desk.holder(of: 1, for: "claude other")
-        XCTAssertEqual(named.caller, "claude other")
-        XCTAssertNil(named.held)
+        let move = TrackerRekey(from: "claude C", to: "claude D", process: leftIn)
+        XCTAssertTrue(TrackerDesk.names(move, project: project))
+        let other = TrackerRekey(from: "claude C", to: "claude D", process: resumedIn)
+        XCTAssertFalse(TrackerDesk.names(other, project: project))
+        XCTAssertFalse(TrackerDesk.names(TrackerRekey(from: "claude C", to: "claude D"), project: project))
+    }
+
+    /// The desk writes the holder's process beside its id, and `/clear` in
+    /// that process renames the holder. A call under the id before, late
+    /// after it, is the holder's still, and leaves the id the process goes
+    /// by now (task 179).
+    func testAProcessHoldsUnderEitherIdOfItsClear() async throws {
+        let desk = try await processDesk(Running(leftIn, resumedIn))
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent(in: leftIn), status: .working, slug: nil, expecting: nil))
+        XCTAssertEqual(TrackerFormat.parse(read("1-zadacha/task.md")).sessionProcess, leftIn)
+
+        _ = try await desk.apply(.rekeyHolder(from: agent.holder, to: "claude C", process: leftIn))
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent(in: leftIn), status: .working, slug: nil, expecting: nil))
+
+        let doc = TrackerFormat.parse(read("1-zadacha/task.md"))
+        XCTAssertEqual(doc.held, TrackerHeld(id: "claude C", process: leftIn))
+        let held = try await desk.held(of: 1)
+        XCTAssertEqual(held, doc.held)
+    }
+
+    /// A take of a task nobody holds under an id its process left with
+    /// `/clear`, late after the cycle's rename, stands under the id the
+    /// process goes by now; the conversation `/resume`d under that id in
+    /// another process keeps the id (task 179).
+    func testATakeUnderAnIdTheProcessLeftStandsUnderItsNewId() async throws {
+        let desk = try await processDesk(Running(leftIn, resumedIn))
+        _ = try await desk.apply(.rekeyHolder(from: agent.holder, to: "claude C", process: leftIn))
+
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent(in: leftIn), status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(
+            .agentStatus(number: 2, by: agent(in: resumedIn), status: .working, slug: nil, expecting: nil))
+
+        XCTAssertEqual(
+            TrackerFormat.parse(read("1-zadacha/task.md")).held, TrackerHeld(id: "claude C", process: leftIn))
+        XCTAssertEqual(
+            TrackerFormat.parse(read("2-vtoraya/task.md")).held, TrackerHeld(id: agent.holder, process: resumedIn))
+    }
+
+    /// A call of the holder's process under the id it went on as, before
+    /// the cycle renamed its task, is the holder's own: its old id does
+    /// not join `held_before` as a holder let go of (tasks 179 and 182).
+    /// One taken from another process gone does.
+    func testATakeByTheHoldersOwnProcessLeavesNoHolderBefore() async throws {
+        let running = Running(leftIn, resumedIn)
+        let desk = try await processDesk(running)
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent(in: leftIn), status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(
+            .agentStatus(number: 2, by: agent(in: resumedIn, as: "claude B"), status: .working, slug: nil,
+                         expecting: nil))
+
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent(in: leftIn, as: "claude C"), status: .working, slug: nil,
+                         expecting: nil))
+        running.set(leftIn)
+        _ = try await desk.apply(
+            .agentStatus(number: 2, by: agent(in: leftIn, as: "claude C"), status: .working, slug: nil,
+                         expecting: TrackerHeld(id: "claude B", process: resumedIn)))
+
+        XCTAssertEqual(TrackerFormat.parse(read("1-zadacha/task.md")).heldBefore, [])
+        XCTAssertEqual(TrackerFormat.parse(read("2-vtoraya/task.md")).heldBefore, ["claude B"])
+    }
+
+    /// A ring of moves in one cycle: the process of A goes on as B and the
+    /// process of B as A. Each holder goes with its process, and who held
+    /// an item before is renamed once, so the two swap instead of both
+    /// ending under one id (task 179, the fourth review).
+    func testARingOfMovesSwapsWhoHeldBefore() async throws {
+        let desk = try await processDesk(Running(leftIn, resumedIn))
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent(in: leftIn, as: "claude A"), status: .working, slug: nil,
+                         expecting: nil))
+        _ = try await desk.apply(.agentStatus(number: 1, by: agent(in: leftIn, as: "claude A"), status: .open,
+                                              slug: nil, expecting: nil))
+        _ = try await desk.apply(
+            .agentStatus(number: 2, by: agent(in: resumedIn, as: "claude B"), status: .working, slug: nil,
+                         expecting: nil))
+        _ = try await desk.apply(.agentStatus(number: 2, by: agent(in: resumedIn, as: "claude B"), status: .open,
+                                              slug: nil, expecting: nil))
+        XCTAssertEqual(TrackerFormat.parse(read("1-zadacha/task.md")).heldBefore, ["claude A"])
+
+        _ = try await desk.apply(
+            .rekeyHolders([
+                TrackerRekey(from: "claude A", to: "claude B", process: leftIn),
+                TrackerRekey(from: "claude B", to: "claude A", process: resumedIn),
+            ]))
+
+        XCTAssertEqual(TrackerFormat.parse(read("1-zadacha/task.md")).heldBefore, ["claude B"])
+        XCTAssertEqual(TrackerFormat.parse(read("2-vtoraya/task.md")).heldBefore, ["claude A"])
+    }
+
+    /// Who held an item before names no process. While another running
+    /// process carries the id, or two processes leave the id in one cycle,
+    /// nothing says whose it is, and it stays under the id (the fifth
+    /// review of task 179).
+    func testWhoHeldBeforeStaysUnderAnIdAnotherProcessCarries() async throws {
+        let desk = try await processDesk(Running(leftIn, resumedIn))
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent(in: leftIn, as: "claude A"), status: .working, slug: nil,
+                         expecting: nil))
+        _ = try await desk.apply(.agentStatus(number: 1, by: agent(in: leftIn, as: "claude A"), status: .open,
+                                              slug: nil, expecting: nil))
+
+        _ = try await desk.apply(
+            .rekeyHolders([TrackerRekey(from: "claude A", to: "claude C", process: leftIn, bare: false)]))
+        let shared = TrackerFormat.parse(read("1-zadacha/task.md")).heldBefore
+        _ = try await desk.apply(
+            .rekeyHolders([
+                TrackerRekey(from: "claude A", to: "claude C", process: leftIn),
+                TrackerRekey(from: "claude A", to: "claude D", process: resumedIn),
+            ]))
+        let both = TrackerFormat.parse(read("1-zadacha/task.md")).heldBefore
+
+        XCTAssertEqual(shared, ["claude A"])
+        XCTAssertEqual(both, ["claude A"])
+    }
+
+    /// The owner deletes the row of one process: what another running
+    /// process holds under the same id stays its own (task 179).
+    func testDeletingARowKeepsWhatAnotherProcessUnderItsIdHolds() async throws {
+        let desk = try await processDesk(Running(leftIn, resumedIn))
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent(in: leftIn), status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(
+            .agentStatus(number: 2, by: agent(in: resumedIn), status: .working, slug: nil, expecting: nil))
+
+        _ = try await desk.apply(.releaseHolder(holder: agent.holder, process: resumedIn))
+
+        XCTAssertEqual(
+            TrackerFormat.parse(read("1-zadacha/task.md")).held, TrackerHeld(id: agent.holder, process: leftIn))
+        XCTAssertNil(TrackerFormat.parse(read("2-vtoraya/task.md")).held)
+    }
+
+    /// The holder's process closes its task late under the id before its
+    /// `/clear`: the task remembers it by the id the desk has, the one the
+    /// process goes by now (task 179, the fourth review).
+    func testALateDoneOfTheHoldersProcessRemembersItsCurrentId() async throws {
+        let desk = try await processDesk(Running(leftIn, resumedIn))
+        // A task of no workflow: no stage stands between review and done.
+        write(
+            "1-zadacha/task.md",
+            "---\ntitle: Задача\nstatus: working\nsession: \(agent.holder)\n"
+                + "session_process: \(leftIn.written)\n---\nBody.\n")
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent(in: leftIn), status: .review, slug: nil, expecting: nil))
+        _ = try await desk.apply(.rekeyHolder(from: agent.holder, to: "claude C", process: leftIn))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: "claude C", text: "принимаю"))
+
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent(in: leftIn), status: .done, slug: nil, expecting: nil))
+
+        let archived = await desk.index().archive?.row(1)
+        XCTAssertEqual(archived?.heldBy, "claude C")
+    }
+
+    /// The lead of an epic closes a task of it nobody holds late under the
+    /// id its process left with `/clear`: the task names no holder, neither
+    /// the old id nor the new one. The lead closing a task nobody holds does
+    /// not become its holder (the first review of task 182, finding 1); the
+    /// fifth review of task 179 named the lead by its new id before that.
+    func testALateDoneOfTheLeadOnATaskNobodyHoldsNamesNobody() async throws {
+        let desk = try await processDesk(Running(leftIn, resumedIn))
+        _ = try await desk.apply(.addEpic(title: "Эпик", after: nil))
+        let opened = await desk.index()
+        let epic = try XCTUnwrap(opened.items.first { $0.isEpic }?.number)
+        _ = try await desk.apply(.place(number: 1, epic: epic, after: nil))
+        _ = try await desk.apply(
+            .agentStatus(number: epic, by: agent(in: leftIn), status: .working, slug: nil, expecting: nil))
+        let placed = await desk.index()
+        let file = try XCTUnwrap(placed.item(1)?.folder) + "/task.md"
+        write(file, read(file).replacingOccurrences(of: "workflow: 1\n", with: ""))
+        await desk.rescan()
+        // Its holder hands the task over and is gone: nobody holds it.
+        let holder = agent(in: resumedIn, as: "claude B")
+        _ = try await desk.apply(.agentStatus(number: 1, by: holder, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(.agentStatus(number: 1, by: holder, status: .review, slug: nil, expecting: nil))
+        write(
+            file,
+            read(file).replacingOccurrences(of: "session: claude B\n", with: "")
+                .replacingOccurrences(of: "session_process: \(resumedIn.written)\n", with: ""))
+        await desk.rescan()
+        let unheld = await desk.index()
+        XCTAssertNil(unheld.item(1)?.session)
+        _ = try await desk.apply(.rekeyHolder(from: agent.holder, to: "claude C", process: leftIn))
+        _ = try await desk.apply(.comment(number: 1, text: "принимаю", images: []))
+
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent(in: leftIn), status: .done, slug: nil, expecting: nil))
+
+        let archived = await desk.index().archive?.row(1)
+        XCTAssertNotNil(archived)
+        XCTAssertNil(archived?.heldBy)
+    }
+
+    /// A holder with no process, written by an older build, stays under
+    /// its id when another running process carries that id: the process
+    /// leaving the id does not take it along (task 179).
+    func testABareHolderStaysWhenAnotherProcessCarriesItsId() async throws {
+        let desk = try await processDesk(Running(leftIn, resumedIn))
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent, status: .working, slug: nil, expecting: nil))
+        XCTAssertNil(TrackerFormat.parse(read("1-zadacha/task.md")).sessionProcess)
+
+        _ = try await desk.apply(.rekeyHolder(from: agent.holder, to: "claude C", process: leftIn, bare: false))
+
+        XCTAssertEqual(TrackerFormat.parse(read("1-zadacha/task.md")).session, agent.holder)
+    }
+
+    /// The owner's words typed into the console of a conversation
+    /// `/resume`d in another process under the holder's id are not the
+    /// holder's: they go into none of its feeds and accept nothing
+    /// (task 179, the fourth review).
+    func testTheOwnersWordsToAnotherProcessUnderTheIdAreNotTheHolders() async throws {
+        let desk = try await processDesk(Running(leftIn, resumedIn))
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent(in: leftIn), status: .working, slug: nil, expecting: nil))
+        let before = TrackerFormat.parse(read("1-zadacha/task.md")).entries.count
+
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: agent.holder, text: "принимаю", process: resumedIn))
+        XCTAssertEqual(TrackerFormat.parse(read("1-zadacha/task.md")).entries.count, before)
+
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: agent.holder, text: "принимаю", process: leftIn))
+        XCTAssertEqual(TrackerFormat.parse(read("1-zadacha/task.md")).entries.last?.text, "принимаю\n")
+    }
+
+    /// The conversation `/resume`d in another process while the holder's
+    /// runs is not the holder: what it calls under the same id is `taken`.
+    func testAConversationResumedBesideItsRunningProcessIsNotTheHolder() async throws {
+        let desk = try await processDesk(Running(leftIn, resumedIn))
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent(in: leftIn), status: .working, slug: nil, expecting: nil))
+        let before = read("1-zadacha/task.md")
+
+        let refused = await refusal {
+            try await desk.apply(
+                .agentStatus(
+                    number: 1, by: self.agent(in: self.resumedIn), status: .review, slug: nil, expecting: nil))
+        }
+
+        XCTAssertEqual(refused, .taken(1))
+        XCTAssertEqual(read("1-zadacha/task.md"), before)
+    }
+
+    /// The holder's process is gone: the conversation opened again under
+    /// its id takes up what it held, and the desk writes the new process.
+    /// Another id does not, unless it found the holder gone (`expecting`).
+    func testAConversationOpenedAgainAfterItsProcessTakesItUp() async throws {
+        let running = Running(leftIn, resumedIn)
+        let desk = try await processDesk(running)
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent(in: leftIn), status: .working, slug: nil, expecting: nil))
+        running.set(resumedIn)
+
+        let refused = await refusal {
+            try await desk.apply(
+                .agentStatus(
+                    number: 1, by: self.agent(in: self.resumedIn, as: "claude other"), status: .working,
+                    slug: nil, expecting: nil))
+        }
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent(in: resumedIn), status: .working, slug: nil, expecting: nil))
+
+        XCTAssertEqual(refused, .taken(1))
+        XCTAssertEqual(
+            TrackerFormat.parse(read("1-zadacha/task.md")).held,
+            TrackerHeld(id: agent.holder, process: resumedIn))
+    }
+
+    /// The caller expects the holder it read, process and all: one that
+    /// came between — the conversation opened again in another process — is
+    /// `taken`, though it goes by the id read.
+    func testTheHolderExpectedIsTheProcessReadToo() async throws {
+        let running = Running(leftIn, resumedIn)
+        let desk = try await processDesk(running)
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent(in: leftIn), status: .working, slug: nil, expecting: nil))
+        running.set(resumedIn)
+        let read = try await desk.held(of: 1)
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent(in: resumedIn), status: .working, slug: nil, expecting: nil))
+        let before = self.read("1-zadacha/task.md")
+        let other = TrackerAgent(
+            holder: "claude other", author: "session other",
+            process: ProcessIdentity(pid: 30, startTime: 3, uid: 501))
+
+        let refused = await refusal {
+            try await desk.apply(
+                .agentStatus(number: 1, by: other, status: .working, slug: nil, expecting: read))
+        }
+
+        XCTAssertEqual(refused, .taken(1))
+        XCTAssertEqual(self.read("1-zadacha/task.md"), before)
+    }
+
+    /// `/clear` renames what its process holds and what it heard, and
+    /// nothing of another process under the same id — the conversation
+    /// `/resume`d there. A holder written with no process goes by the id,
+    /// and takes the process.
+    func testRekeyRenamesWhatTheProcessHolds() async throws {
+        let desk = try await processDesk(Running(leftIn, resumedIn))
+        try await addTask(desk, "Третья")
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent(in: leftIn), status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(
+            .agentStatus(number: 2, by: agent(in: resumedIn), status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(
+            .agentStatus(number: 3, by: agent, status: .working, slug: nil, expecting: nil))
+
+        _ = try await desk.apply(.rekeyHolder(from: agent.holder, to: "claude C", process: leftIn))
+
+        func held(_ path: String) -> TrackerHeld? { TrackerFormat.parse(read(path)).held }
+        XCTAssertEqual(held("1-zadacha/task.md"), TrackerHeld(id: "claude C", process: leftIn))
+        XCTAssertEqual(held("2-vtoraya/task.md"), TrackerHeld(id: agent.holder, process: resumedIn))
+        XCTAssertEqual(held("3-tretya/task.md"), TrackerHeld(id: "claude C", process: leftIn))
+    }
+
+    /// `describe_tracker` marks a session's own work by its process: what
+    /// the conversation `/resume`d under the same id took is its, and not
+    /// the session's that left the id with `/clear` (task 179).
+    func testTheOwnWorkOfASessionIsMarkedByItsProcess() async throws {
+        let desk = try await processDesk(Running(leftIn, resumedIn))
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent(in: leftIn), status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(.rekeyHolder(from: agent.holder, to: "claude C", process: leftIn))
+        _ = try await desk.apply(
+            .agentStatus(number: 2, by: agent(in: resumedIn), status: .working, slug: nil, expecting: nil))
+
+        let theirs = await desk.listing(for: agent.holder, process: resumedIn).mine
+        let ours = await desk.listing(for: "claude C", process: leftIn).mine
+        let late = await desk.listing(for: agent.holder, process: leftIn).mine
+
+        XCTAssertEqual(theirs, [2])
+        XCTAssertEqual(ours, [1])
+        XCTAssertEqual(late, [1])
     }
 
     func testAnAgentsTaskStartsWithItsNote() async throws {

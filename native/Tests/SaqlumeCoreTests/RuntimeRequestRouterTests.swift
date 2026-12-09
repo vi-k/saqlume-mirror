@@ -292,6 +292,25 @@ final class RuntimeRequestRouterTests: XCTestCase {
                 "vendor": .string("claude"), "session_id": .string("0b6c1f0e-3a7d"),
                 "id": .string("5F0B2C3D-0000-4000-8000-000000000000"), "answers": .array([.string("Red, Blue")]),
             ], .answerPicker),
+            ("ask_permission", [
+                "vendor": .string("claude"), "session_id": .string("0b6c1f0e-3a7d"), "pid": .number(4242),
+                "tool": .string("Bash"), "what": .string("rtk git log --oneline -5"),
+                "options": .array([
+                    .object(["kind": .string("allow")]),
+                    .object(["kind": .string("rule"), "text": .string("rtk git *")]),
+                    .object(["kind": .string("accept_edits")]),
+                    .object(["kind": .string("deny")]),
+                ]),
+            ], .askPermission),
+            ("ask_permission", [
+                "vendor": .string("claude"), "session_id": .string("0b6c1f0e-3a7d"), "pid": .number(4242),
+                "tool": .string("Read"), "asked_at": .string("2026-12-09T10:03:00.250Z"),
+                "options": .array([.object(["kind": .string("allow")]), .object(["kind": .string("deny")])]),
+            ], .askPermission),
+            ("answer_permission", [
+                "vendor": .string("claude"), "session_id": .string("0b6c1f0e-3a7d"),
+                "id": .string("5F0B2C3D-0000-4000-8000-000000000000"), "option": .number(2),
+            ], .answerPermission),
             ("ready_to_end", ["thread": .string("019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b")], .readyToEnd),
             ("describe_conversation", ["key": .string("claude:0b6c1f0e-3a7d")], .describeConversation),
             (
@@ -587,6 +606,57 @@ final class RuntimeRequestRouterTests: XCTestCase {
                 "vendor": .string("claude"), "session_id": .string("s1"), "id": .string("p1"),
                 "answers": .array([.string(String(repeating: "ж", count: PickerQuestion.longestText + 1))]),
             ]),
+            // A question of permission is Claude Code's, of a tool the
+            // window answers, its line and its answers shown whole: yes
+            // first, no last, each kind saying what it allows when it does.
+            ("ask_permission", Self.permission { $0["vendor"] = .string("codex") }),
+            ("ask_permission", Self.permission { $0["tool"] = .string("mcp__srv__tool") }),
+            ("ask_permission", Self.permission { $0["tool"] = .string("AskUserQuestion") }),
+            ("ask_permission", Self.permission { $0["pid"] = .number(0) }),
+            ("ask_permission", Self.permission { $0["what"] = .string("git add a\ngit commit") }),
+            ("ask_permission", Self.permission {
+                $0["what"] = .string(String(repeating: "x", count: PermissionAsk.longestWhat + 1))
+            }),
+            ("ask_permission", Self.permission { $0["extra"] = .bool(true) }),
+            ("ask_permission", Self.permission { $0["options"] = .array([.object(["kind": .string("allow")])]) }),
+            ("ask_permission", Self.permission { $0["options"] = .array([
+                .object(["kind": .string("deny")]), .object(["kind": .string("allow")]),
+            ]) }),
+            ("ask_permission", Self.permission { $0["options"] = .array([
+                .object(["kind": .string("allow")]), .object(["kind": .string("deny")]), .object(["kind": .string("deny")]),
+            ]) }),
+            ("ask_permission", Self.permission { $0["options"] = .array([
+                .object(["kind": .string("allow")]), .object(["kind": .string("bypass")]), .object(["kind": .string("deny")]),
+            ]) }),
+            ("ask_permission", Self.permission { $0["options"] = .array([
+                .object(["kind": .string("allow")]), .object(["kind": .string("rule")]), .object(["kind": .string("deny")]),
+            ]) }),
+            ("ask_permission", Self.permission { $0["options"] = .array([
+                .object(["kind": .string("allow")]), .object(["kind": .string("accept_edits"), "text": .string("x")]),
+                .object(["kind": .string("deny")]),
+            ]) }),
+            ("ask_permission", Self.permission { $0["options"] = .array([
+                .object(["kind": .string("allow")]), .object(["kind": .string("rule"), "text": .string("GH_TOKEN=abc *")]),
+                .object(["kind": .string("deny")]),
+            ]) }),
+            ("ask_permission", Self.permission { $0["options"] = .array(
+                [.object(["kind": .string("allow")])]
+                    + Array(repeating: .object(["kind": .string("accept_edits")]), count: PermissionGuard.mostOptions - 1)
+                    + [.object(["kind": .string("deny")])]
+            ) }),
+            ("answer_permission", [
+                "vendor": .string("claude"), "session_id": .string("s1"), "id": .string("p1"), "option": .number(-1),
+            ]),
+            ("answer_permission", [
+                "vendor": .string("claude"), "session_id": .string("s1"), "id": .string("p1"), "option": .number(1.5),
+            ]),
+            ("answer_permission", [
+                "vendor": .string("claude"), "session_id": .string("s1"), "id": .string("p1"),
+                "option": .number(Double(PermissionGuard.mostOptions)),
+            ]),
+            ("answer_permission", [
+                "vendor": .string("codex"), "session_id": .string("s1"), "id": .string("p1"), "option": .number(0),
+            ]),
             ("set_summary", ["now": .string(" \n ")]),
             ("set_summary", ["now": .string(String(repeating: "ж", count: 301))]),
             ("set_summary", ["overall": .number(1)]),
@@ -819,6 +889,17 @@ final class RuntimeRequestRouterTests: XCTestCase {
         XCTAssertEqual(response.error?.code, "request_failed")
         XCTAssertEqual(response.error?.message, "The helper request could not be completed")
         XCTAssertFalse(String(describing: response).contains(canary))
+    }
+
+    /// A question of permission the route takes, with [change] made to it.
+    private static func permission(_ change: (inout [String: JSONValue]) -> Void) -> [String: JSONValue] {
+        var payload: [String: JSONValue] = [
+            "vendor": .string("claude"), "session_id": .string("s1"), "pid": .number(4242),
+            "tool": .string("Bash"), "what": .string("git add *"),
+            "options": .array([.object(["kind": .string("allow")]), .object(["kind": .string("deny")])]),
+        ]
+        change(&payload)
+        return payload
     }
 }
 

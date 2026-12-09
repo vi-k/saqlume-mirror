@@ -35,6 +35,8 @@ struct DeviceGuard: Sendable {
     private let notices: LeaseNoticeBox?
     private let summaryNotices: LeaseNoticeBox?
     private let trackerNotices: LeaseNoticeBox?
+    /// Whose notices this bridge takes (`NoticeReader`), read once a call.
+    private let reader: @Sendable (AgentVendor) -> NoticeReader
 
     /// `environment` gives the parser `HOME` and `ANDROID_SERIAL`, the only
     /// names it reads. `readIdentifier` reads the application id of the build
@@ -49,8 +51,10 @@ struct DeviceGuard: Sendable {
         readIdentifier: @escaping @Sendable (URL) -> String? = DeviceGuard.identifier(of:),
         notices: LeaseNoticeBox? = nil,
         summaryNotices: LeaseNoticeBox? = nil,
-        trackerNotices: LeaseNoticeBox? = nil
+        trackerNotices: LeaseNoticeBox? = nil,
+        reader: @escaping @Sendable (AgentVendor) -> NoticeReader = NoticeReader.own(vendor:)
     ) {
+        self.reader = reader
         self.line = line
         self.environment = environment
         self.readIdentifier = readIdentifier
@@ -69,12 +73,13 @@ struct DeviceGuard: Sendable {
     /// would be lost.
     func answer(vendor: AgentVendor, input: Data, by deadline: DispatchTime) -> Data? {
         guard let call = Self.bashCall(vendor: vendor, input: input) else { return nil }
-        let notice = takeNotice(vendor: vendor, call: call)
+        let reader = reader(vendor)
+        let notice = takeNotice(vendor: vendor, call: call, reader: reader)
         let reason = Box<String>()
         let done = DispatchSemaphore(value: 0)
         let guardian = self
         DispatchQueue.global(qos: .userInitiated).async {
-            reason.set(guardian.deniedReason(vendor: vendor, call: call))
+            reason.set(guardian.deniedReason(vendor: vendor, call: call, process: reader.session))
             done.signal()
         }
         let denied = done.wait(timeout: deadline) == .success ? reason.value : nil
@@ -90,8 +95,10 @@ struct DeviceGuard: Sendable {
     /// command go.
     func answer(vendor: AgentVendor, input: Data) -> Data? {
         guard let call = Self.bashCall(vendor: vendor, input: input) else { return nil }
-        let notice = takeNotice(vendor: vendor, call: call)
-        return Self.output(reason: deniedReason(vendor: vendor, call: call), context: notice)
+        let reader = reader(vendor)
+        let notice = takeNotice(vendor: vendor, call: call, reader: reader)
+        return Self.output(
+            reason: deniedReason(vendor: vendor, call: call, process: reader.session), context: notice)
     }
 
     /// The call the guard answers: a `Bash` call of a session, from Claude
@@ -113,24 +120,30 @@ struct DeviceGuard: Sendable {
         return call
     }
 
-    private func takeNotice(vendor: AgentVendor, call: ToolCall) -> String? {
+    private func takeNotice(vendor: AgentVendor, call: ToolCall, reader: NoticeReader) -> String? {
         guard let sessionID = call.sessionID else { return nil }
-        let lease = notices?.take(vendor: vendor, sessionID: sessionID)
-        let summary = call.agentID == nil ? summaryNotices?.take(vendor: vendor, sessionID: sessionID) : nil
-        let tracker = call.agentID == nil ? trackerNotices?.take(vendor: vendor, sessionID: sessionID) : nil
+        guard notices != nil || summaryNotices != nil || trackerNotices != nil else { return nil }
+        let lease = notices?.take(vendor: vendor, sessionID: sessionID, reader: reader)
+        let summary =
+            call.agentID == nil ? summaryNotices?.take(vendor: vendor, sessionID: sessionID, reader: reader) : nil
+        let tracker =
+            call.agentID == nil ? trackerNotices?.take(vendor: vendor, sessionID: sessionID, reader: reader) : nil
         let both = [lease, summary, tracker].compactMap { $0 }
         return both.isEmpty ? nil : both.joined(separator: "\n\n")
     }
 
     /// The helper's reason to deny the call, or `nil` to let it go. A
     /// command that is not a string goes unasked.
-    private func deniedReason(vendor: AgentVendor, call: ToolCall) -> String? {
+    /// [process] is the bridge's session's (`NoticeReader.session`).
+    private func deniedReason(vendor: AgentVendor, call: ToolCall, process: ProcessIdentity?) -> String? {
         guard let sessionID = call.sessionID, let command = call.toolInput?.command else { return nil }
-        return deniedReason(vendor: vendor, sessionID: sessionID, command: command, cwd: call.cwd)
+        return deniedReason(vendor: vendor, sessionID: sessionID, process: process, command: command, cwd: call.cwd)
     }
 
     /// The helper's reason to deny the command, or `nil` to let it go.
-    private func deniedReason(vendor: AgentVendor, sessionID: String, command: String, cwd: String?) -> String? {
+    private func deniedReason(
+        vendor: AgentVendor, sessionID: String, process: ProcessIdentity? = nil, command: String, cwd: String?
+    ) -> String? {
         let directory = cwd.flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0, isDirectory: true) : nil }
         let touches = DeviceCommandParser.touches(in: command, cwd: directory, environment: environment)
         guard !touches.isEmpty else { return nil }
@@ -139,7 +152,7 @@ struct DeviceGuard: Sendable {
             let mapped = wireTouch(touch)
             if !sent.contains(mapped) { sent.append(mapped) }
         }
-        let request = Self.request(vendor: vendor, sessionID: sessionID, touches: sent)
+        let request = Self.request(vendor: vendor, sessionID: sessionID, process: process, touches: sent)
         // A question the helper would refuse is not asked: its refusal lets
         // the command go all the same.
         guard (try? HelperRouteRequest.decode(kind: .checkDeviceCommand, payload: request)) != nil,
@@ -272,8 +285,13 @@ struct DeviceGuard: Sendable {
         return (output, false)
     }
 
-    static func request(vendor: AgentVendor, sessionID: String, touches: [DeviceCommandTouch]) -> [String: JSONValue] {
-        [
+    /// [process], the session's, rides along when known: the same id in
+    /// another process is a conversation `/resume`d there, and its phone is
+    /// not this session's (task 179).
+    static func request(
+        vendor: AgentVendor, sessionID: String, process: ProcessIdentity? = nil, touches: [DeviceCommandTouch]
+    ) -> [String: JSONValue] {
+        var request: [String: JSONValue] = [
             "vendor": .string(vendor.rawValue),
             "session_id": .string(sessionID),
             "touches": .array(touches.map { touch in
@@ -285,6 +303,12 @@ struct DeviceGuard: Sendable {
                 ])
             }),
         ]
+        if let process {
+            request["process"] = .object([
+                "pid": .number(Double(process.pid)), "start_time": .number(Double(process.startTime)),
+            ])
+        }
+        return request
     }
 
     /// Claude Code's PreToolUse denial, the reason shown to the model: these
@@ -403,11 +427,29 @@ struct UnixSocketDeviceGuardLine: DeviceGuardLine {
         let line = line
         let patience = patience
         DispatchQueue.global(qos: .userInitiated).async {
-            answer.set(try? line.askBlocking("check_device_command", request, patience: patience))
+            answer.set(Self.ask(line, request, patience: patience))
             done.signal()
         }
         guard done.wait(timeout: deadline) == .success else { return nil }
         return answer.value
+    }
+
+    /// The helper's answer to [request]. A helper from before task 179
+    /// refuses a question with the session's `process`, a key it does not
+    /// know: asked again without it, within the same deadline, it still
+    /// guards the phone by the session's id (the fifth review of task 179).
+    private static func ask(
+        _ line: UnixSocketHelperLine, _ request: [String: JSONValue], patience: Duration
+    ) -> JSONValue? {
+        do {
+            return try line.askBlocking("check_device_command", request, patience: patience)
+        } catch is HelperRefusal where request["process"] != nil {
+            var bare = request
+            bare["process"] = nil
+            return try? line.askBlocking("check_device_command", bare, patience: patience)
+        } catch {
+            return nil
+        }
     }
 }
 

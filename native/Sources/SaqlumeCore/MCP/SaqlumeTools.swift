@@ -85,7 +85,11 @@ enum SaqlumeTools {
         plan into the epic's feed. If take_task {epic} answers tracker_taken, another session leads the epic: \
         tell the owner so and stop; do not work on it. The epic goes by its own stages as \
         its tasks go by theirs: set_stage moves it, and at a gate the epic's mode \
-        (describe_tracker says it) holds, set_task review on the epic waits for the owner. \
+        (describe_tracker says it) holds, set_task review on the epic waits for the owner: \
+        their Accept stage, or their words in the epic's feed (your console's words land there) \
+        that accept, as for a task (set_stage says how), let you set_stage the epic on; \
+        words naming no task are the epic's only while no task of it you may close waits on \
+        review, else the owner names it (#N). \
         You move the stages of a task of the epic no other live session holds. In either \
         mode a task is done only on the owner's word: once you have checked a task's work, \
         set_task review on it and ask the owner to look, one task at a time or several \
@@ -289,7 +293,7 @@ enum SaqlumeTools {
             + "stage_text (what the stage must end with) or, on no stage yet or one the workflow no longer "
             + "has, first_thing, and "
             + "workflow (whose file they come from); its offers, the offers made to the owner on it and "
-            + "where each stands. "
+            + "where each stands, each with recommend and reason when its session named them. "
             + "The tracker is changed with take_task before you work on a task, set_stage to move "
             + "it on, post_task to answer the owner in a conversation or say what you did, set_task, "
             + "add_task for a task the owner asks for, offer_task to offer the owner a finding beyond "
@@ -408,7 +412,8 @@ enum SaqlumeTools {
             + "is not taken again (tracker_gate): set_stage it back instead. A release is taken with "
             + "take_release. open_offers, when there, are the offers of it the owner has not decided yet; "
             + "offers, when there, are all of them and where each stands: one the owner wants fixed here "
-            + "(fix) is yours to do before you hand the task over.",
+            + "(fix) is yours to do before you hand the task over. Each carries recommend and reason "
+            + "when its session named them.",
         properties: ["task": taskNumber, "epic": epicNumber, "slug": slugField]
     )
 
@@ -421,15 +426,17 @@ enum SaqlumeTools {
             + "with reason it hands over on any stage in any mode, to call the owner when you are "
             + "stuck or need their decision, and the task waits for them. "
             + "On an epic, open lets the lead go, and review on an epic at a gate waits there for "
-            + "the owner. done closes a task on its last stage waiting for review once the owner "
+            + "the owner, whose Accept stage or words that accept (see set_stage) let it go on. "
+            + "done closes a task on its last stage waiting for review once the owner "
             + "has spoken since it was handed over, in its feed (your console's words land "
             + "there) or, for its epic's lead, in the epic's feed: the session holding it or "
             + "the lead closes it then, in any mode, if the owner's last words for it accept, "
             + "which the tracker reads itself (tracker_no_accept); words count for the task they "
             + "name (#48), words naming none only while it is the one task on review you may close. "
             + "Its answer's event_text says what is left to do. Before that done, like dropped and "
-            + "returned, is the owner's: refused with owner_only. review on a task answers "
-            + "accept_word, the word the owner accepts with: name it when you ask them to look; "
+            + "returned, is the owner's: refused with owner_only. review on a task, or on an epic at "
+            + "a gate before its last stage, answers accept_word, the word the owner accepts with: "
+            + "name it when you ask them to look; "
             + "one stopped there (your call with reason, a stage's limit) answers continue_word "
             + "instead, the word that lets it go on. "
             + "waiting, with waits, lets go of a task that cannot go on until other tasks of this "
@@ -439,8 +446,9 @@ enum SaqlumeTools {
             + "and it opens again by itself once the last of them closes, the epic's lead hearing "
             + "of it; the owner can lift the wait sooner. A task does not wait on itself, a closed "
             + "task (tracker_bad_wait) or one that waits on it (tracker_wait_cycle). The answer's "
-            + "open_offers, when there, are your offers the owner has not decided: list them to the "
-            + "owner when you hand over; the task does not close with them.",
+            + "open_offers, when there, are your offers the owner has not decided, each with recommend "
+            + "and reason when you named them: list them to the owner when you hand over, saying "
+            + "those too; the task does not close with them.",
         properties: [
             "task": taskNumber,
             "epic": epicNumber,
@@ -496,15 +504,16 @@ enum SaqlumeTools {
             + "(the workflow changed) is gone through first (tracker_stage_missed). "
             + "A gate you entered in interactive mode waits for the owner: "
             + "set_task review there, and move on once they accept (tracker_gate): their Accept "
-            + "stage, or, on a task's gate before its last stage, their last words since you "
-            + "handed it over, in its feed (your console's words land there) or in its epic's "
-            + "feed, if they accept by their form, which the tracker reads itself "
+            + "stage, or, on a gate before the last stage, their last words since you handed it "
+            + "over, in its feed (your console's words land there; for a task, its epic's feed "
+            + "too), if they accept by their form, which the tracker reads itself "
             + "(tracker_no_accept), each line by itself: a line's last piece, between commas, "
             + "full stops, semicolons or dashes, is the word set_task review answered as accept_word, in the user's "
             + "language or English (\"accept\"), and before it come the changes you make first. "
             + "After it, a skip may name stages ahead to pass over: gates, and optional stages "
             + "the task entered before (\"вариант А, принимаю, пропусти проектирование\"). "
-            + "Words count for the task they name (#48), words naming none only when said to it. "
+            + "Words count for the task or epic they name (#48), words naming none only when said "
+            + "to it: to an epic at its gate while no task of it you may close is on review. "
             + "Back is open, and on review it takes the task back to working. A stage with rounds "
             + "counts each step onto it, onto the stage you stand on too, as a round; one past its "
             + "rounds is refused (tracker_stage_limit) and the task waits for the owner, every step "
@@ -697,7 +706,9 @@ enum SaqlumeTools {
             + "typed into its console or left as a note, both starting \"Saqlume:\"; it is newer than "
             + "any open_offers you were answered before. "
             + "A finding within your task you fix there instead. project: another project's folder, "
-            + "for a bug of a tool or library you use. Give exactly one of task, which you hold at "
+            + "for a bug of a tool or library you use. Name the decision you recommend in recommend "
+            + "and why in reason: the window marks that button for the owner, who still presses any "
+            + "of the three. Give exactly one of task, which you hold at "
             + "work or on review, and epic, which you lead; the answer names the offer and the offers "
             + "still open.",
         properties: [
@@ -718,6 +729,21 @@ enum SaqlumeTools {
                 "description": .string(
                     "The absolute path of another project's folder the task would go into; this "
                         + "project's when left out."),
+            ]),
+            "recommend": .object([
+                "type": .string("string"),
+                "enum": .array([.string("task"), .string("fix"), .string("drop")]),
+                "description": .string(
+                    "The decision you recommend the owner: task, a task for later; fix, fix it in this "
+                        + "task; drop, drop it. Name one whenever you have a view."),
+            ]),
+            "reason": .object([
+                "type": .string("string"),
+                "minLength": .number(1),
+                "maxLength": .number(Double(HelperRouteRequest.longestOfferReason)),
+                "description": .string(
+                    "Why you recommend it, one short line the owner sees over the button; only with "
+                        + "recommend."),
             ]),
         ],
         required: ["title", "text"]

@@ -9,6 +9,10 @@ MCProcs   == {A, B}
 MCDevices == {d1}
 MCIdsOf   == (A :> <<a1, a2>>) @@ (B :> <<b1>>)
 
+\* B открывает /resume беседу a1, которую A ещё держит открытой: один id
+\* в двух живых процессах (задача 179, shared.cfg).
+MCIdsOfShared == (A :> <<a1, a2>>) @@ (B :> <<b1, a1>>)
+
 \* Тот же мир без /clear, у каждого процесса один id.
 MCIdsOfNoClear == (A :> <<a1>>) @@ (B :> <<b1>>)
 

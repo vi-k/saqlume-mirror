@@ -9,15 +9,17 @@
 # limits of a stage's rounds and time (TrackerStageLimits.tla, root
 # MCStageLimits.tla, the world limits, task 72).
 # The runs that walk the rules the code and the design have (claude,
-# claude_restart, codex_rules, codex_restart, stages, stages_trial, releases,
-# waits, offers, limits)
+# claude_restart, codex_rules, codex_restart, resume, stages, stages_trial,
+# releases, waits, offers, limits)
 # ask that every property holds and that every action of the model fires at
 # least once, so the model is not empty. The other runs ask that TLC still finds the
 # violation README.md records for each: before, the rules the code had before
 # 2026-11-30, so the properties still catch what they caught; codex, a Codex
 # window's /new under the code's rules without the rules of a Codex thread;
 # codex_forgetful, a restart of the helper forgetting the threads of Codex
-# windows, as the code did before 2026-12-02; stages_broken, stages_selfclose,
+# windows, as the code did before 2026-12-02; resume_before, a conversation
+# /resume'd in another process under the rules the code had before task 179;
+# stages_broken, stages_selfclose,
 # stages_earlyword and releases_broken, a desk with a bug planted, so
 # GateHeld, AgentDoneOnlyOnOwnersWord and PublishOnlyAsAccepted still catch
 # it. When one of them passes, the model changed, and README.md is out of
@@ -25,7 +27,8 @@
 # does not parse, or when TLC cannot be had.
 #
 # Usage: tool/tracker_model/check.sh [fast | full | config ...]
-#        (fast, the default: every world below but stages and stages_trial;
+#        (fast, the default: every world below but stages, stages_trial
+#         and resume;
 #         full: every world, then every mutant)
 #        tool/tracker_model/check.sh mutants [name ...]
 #        (the mutants of the stages, releases, waits, offers and limits
@@ -63,6 +66,7 @@ expected_violation() {
   case "$1" in
     codex | before) echo NoOwnRefusal ;;
     codex_forgetful) echo NoStrandedHold ;;
+    resume_before) echo NoStealFromLive ;;
     stages_broken) echo GateHeld ;;
     stages_selfclose | stages_earlyword) echo AgentDoneOnlyOnOwnersWord ;;
     releases_broken) echo PublishOnlyAsAccepted ;;
@@ -198,10 +202,11 @@ run_mutants() {
 }
 
 # The fast tier, for a task as it works: every world but the two long
-# ones of the stages model (2 h 47 min and about 2.5 h); the full tier, at a
-# task's check, adds them and runs every mutant after (task 144).
-FAST_WORLDS=(claude claude_restart codex codex_rules codex_restart codex_forgetful before stages_broken stages_selfclose stages_earlyword releases releases_broken waits offers limits)
-FULL_WORLDS=("${FAST_WORLDS[@]}" stages stages_trial)
+# ones of the stages model (2 h 47 min and about 2.5 h) and resume of the
+# holder model (25 min, 18 million states); the full tier, at a task's
+# check, adds them and runs every mutant after (task 144).
+FAST_WORLDS=(claude claude_restart codex codex_rules codex_restart codex_forgetful before resume_before stages_broken stages_selfclose stages_earlyword releases releases_broken waits offers limits)
+FULL_WORLDS=("${FAST_WORLDS[@]}" resume stages stages_trial)
 model_tier_configs "$@"
 
 # Checks one world, or a mutant (mutants/<name>); 0 when it holds what it

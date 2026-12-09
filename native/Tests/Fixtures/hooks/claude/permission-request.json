@@ -8,8 +8,8 @@
   "agent_id": "claude-agent-42",
   "agent_type": "my-plugin:security-reviewer",
   "tool_name": "Bash",
-  "tool_input": {"command": "SYNTHETIC_COMMAND_CANARY"},
+  "tool_input": {"command": "git status && curl -H 'Authorization: Bearer SYNTHETIC_TOKEN_CANARY' https://example.com", "description": "SYNTHETIC_COMMAND_CANARY"},
   "prompt": "SYNTHETIC_PROMPT_CANARY",
   "unknown_nested": {"secret": "SYNTHETIC_SECRET_CANARY"},
-  "synthetic_test_canaries": ["SYNTHETIC_TRANSCRIPT_CANARY", "SYNTHETIC_COMMAND_CANARY", "SYNTHETIC_PROMPT_CANARY", "SYNTHETIC_SECRET_CANARY"]
+  "synthetic_test_canaries": ["SYNTHETIC_TRANSCRIPT_CANARY", "SYNTHETIC_COMMAND_CANARY", "SYNTHETIC_PROMPT_CANARY", "SYNTHETIC_SECRET_CANARY", "SYNTHETIC_TOKEN_CANARY"]
 }

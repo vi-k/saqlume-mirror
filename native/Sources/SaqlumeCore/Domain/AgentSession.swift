@@ -150,6 +150,13 @@ struct AgentSession: Codable, Equatable, Sendable {
     /// nothing. See `TrackedAgentSession.turnFailure`.
     let turnFailure: String?
 
+    /// The question of permission the session waits on, its tool and what it
+    /// is about to do: on the wire only while it waits on one the bridge
+    /// named, and the window shows it at the end of the Conversation; a
+    /// helper too old to know says nothing. Never on disk. See
+    /// `TrackedAgentSession.permissionAsk`.
+    let permissionAsk: PermissionAsk?
+
     /// Whether the owner has seen that episode, spelled as the tracker spells it
     /// (`SessionAttention`). Nothing while the agent is neither waiting nor
     /// holding a job that has asked for him.
@@ -317,6 +324,7 @@ struct AgentSession: Codable, Equatable, Sendable {
         jobHeldSince: Date? = nil,
         jobAsksOutLoud: Bool? = nil,
         turnFailure: String? = nil,
+        permissionAsk: PermissionAsk? = nil,
         attention: String? = nil,
         model: String? = nil,
         modelSource: String? = nil,
@@ -364,6 +372,7 @@ struct AgentSession: Codable, Equatable, Sendable {
         self.jobHeldSince = jobHeldSince
         self.jobAsksOutLoud = jobAsksOutLoud
         self.turnFailure = turnFailure
+        self.permissionAsk = permissionAsk
         self.attention = attention
         self.model = model
         self.modelSource = modelSource
@@ -389,33 +398,43 @@ struct AgentSession: Codable, Equatable, Sendable {
 
     /// The same session with its episode's attention changed and nothing else.
     func marked(attention: SessionAttention) -> AgentSession {
-        copy(attention: attention.rawValue, own: own, summary: summary, conversation: conversation, picker: picker, contextWindow: contextWindow)
+        copy(attention: attention.rawValue, own: own, summary: summary, conversation: conversation, picker: picker, permissionAsk: permissionAsk, contextWindow: contextWindow)
     }
 
     /// The same session, the owner's or not, and nothing else changed.
     func with(own: Bool) -> AgentSession {
-        copy(attention: attention, own: own, summary: summary, conversation: conversation, picker: picker, contextWindow: contextWindow)
+        copy(attention: attention, own: own, summary: summary, conversation: conversation, picker: picker, permissionAsk: permissionAsk, contextWindow: contextWindow)
     }
 
     /// The same session with what it just said about its work, and its
     /// conversation as long as it is now.
     func with(summary: SessionSummary, conversation: ConversationMark?) -> AgentSession {
-        copy(attention: attention, own: own, summary: summary, conversation: conversation, picker: picker, contextWindow: contextWindow)
+        copy(attention: attention, own: own, summary: summary, conversation: conversation, picker: picker, permissionAsk: permissionAsk, contextWindow: contextWindow)
     }
 
     /// The same session with the picker it waits on now, or none.
     func with(picker: PendingPicker?) -> AgentSession {
-        copy(attention: attention, own: own, summary: summary, conversation: conversation, picker: picker, contextWindow: contextWindow)
+        copy(attention: attention, own: own, summary: summary, conversation: conversation, picker: picker, permissionAsk: permissionAsk, contextWindow: contextWindow)
+    }
+
+    /// The same session with its question of permission offering the
+    /// answers of [pending], the question the guard holds for it, or none
+    /// (`PermissionAsk.offering`).
+    func with(permissionQuestion pending: PendingPermission?) -> AgentSession {
+        copy(
+            attention: attention, own: own, summary: summary, conversation: conversation, picker: picker,
+            permissionAsk: permissionAsk?.offering(pending), contextWindow: contextWindow
+        )
     }
 
     /// The same session with how full its context is now.
     func with(contextWindow: ContextWindow?) -> AgentSession {
-        copy(attention: attention, own: own, summary: summary, conversation: conversation, picker: picker, contextWindow: contextWindow)
+        copy(attention: attention, own: own, summary: summary, conversation: conversation, picker: picker, permissionAsk: permissionAsk, contextWindow: contextWindow)
     }
 
     private func copy(
         attention: String?, own: Bool?, summary: SessionSummary?, conversation: ConversationMark?,
-        picker: PendingPicker?, contextWindow: ContextWindow?
+        picker: PendingPicker?, permissionAsk: PermissionAsk?, contextWindow: ContextWindow?
     ) -> AgentSession {
         AgentSession(
             id: id,
@@ -443,6 +462,7 @@ struct AgentSession: Codable, Equatable, Sendable {
             jobHeldSince: jobHeldSince,
             jobAsksOutLoud: jobAsksOutLoud,
             turnFailure: turnFailure,
+            permissionAsk: permissionAsk,
             attention: attention,
             model: model,
             modelSource: modelSource,

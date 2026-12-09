@@ -77,15 +77,56 @@ class ConsoleFileMenuController {
   /// found are offered at the global [position], those in a folder [above]
   /// names first. False when no menu is there to do it, which the caller
   /// writes in the journal: the press did nothing.
+  /// [scrolled], the page scrolled under the press already, while
+  /// [after] waited: several found offer no menu.
   bool follow(
     String text,
     Offset position, {
     String? folder,
     String above = '',
+    bool scrolled = false,
   }) {
     final menu = _menu;
     if (menu == null) return false;
-    menu._follow(text, position, folder: folder, above: above);
+    menu._follow(
+      text,
+      position,
+      folder: folder,
+      above: above,
+      scrolled: scrolled,
+    );
+    return true;
+  }
+
+  /// Waits for [ready], [limit] at most, [name] by the global [position]
+  /// as a search shows its own, then calls [then], told whether the page
+  /// scrolled under the press meanwhile ([scrolled]): a Command-click whose
+  /// folders to read a name from are still coming (the second review of
+  /// task 182, finding 1). Another press or the view gone drops it, as a
+  /// search; the journal says which. False when no menu is there to do it.
+  /// [open], for a Command-click; else for the right button's menu, asked
+  /// as the button goes down, before the press reaches the menu, which
+  /// would take it for another press (the third review of task 182).
+  bool after(
+    Future<void> ready, {
+    required String name,
+    required Offset position,
+    required Duration limit,
+    bool open = true,
+    required void Function({required bool scrolled}) then,
+  }) {
+    final menu = _menu;
+    if (menu == null) return false;
+    unawaited(
+      menu._wait(
+        ready,
+        name: name,
+        at: position,
+        limit: limit,
+        open: open,
+        then: then,
+      ),
+    );
     return true;
   }
 
@@ -112,8 +153,18 @@ class ConsoleFileMenuController {
 
   /// Closes the menu open, choosing none: Escape over a view whose keys
   /// take it before the menu, the focus staying in the view (proposal
-  /// 86/4 of task 86's review). False when no menu was open.
+  /// 86/4 of task 86's review). A search or a wait ([after]) under way is
+  /// let go too, and offers nothing when it ends: after Escape, the menu of
+  /// a right button pressed before came all the same (the third review of
+  /// task 182, finding 1). False when neither was there.
   bool dismiss() => _menu?._dismiss() ?? false;
+
+  /// Lets go of a search or a wait ([after]) under way, [why] said in the
+  /// journal: the page is another's, whose words the press was not on. A
+  /// Command-click waiting for a conversation's folders opened, after
+  /// `/clear` in the same view, the next conversation's file of the name
+  /// (the third review of task 182, finding 1). The menu open stays.
+  void letGo(String why) => _menu?._letGoUnderWay(why);
 }
 
 class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
@@ -137,6 +188,13 @@ class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
 
   /// The search under way, by its number: a press drops it.
   var _search = 0;
+
+  /// The number of the search or the wait ([_wait]) not ended yet, which
+  /// Escape and [ConsoleFileMenuController.letGo] let go; null when none.
+  int? _underWay;
+
+  /// Which search they let go, and why, for the journal's line as it ends.
+  ({int search, String why})? _letGo;
 
   /// The number of the search the page last scrolled under: its menu
   /// would stand over other words ([ConsoleFileMenuController.scrolled]).
@@ -195,11 +253,19 @@ class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
     Offset position, {
     String? folder,
     String above = '',
+    bool scrolled = false,
   }) {
     final links = widget.links;
     if (links.searchable(text, folder: folder)) {
       unawaited(
-        _seek(text, position, folder: folder, above: above, open: true),
+        _seek(
+          text,
+          position,
+          folder: folder,
+          above: above,
+          open: true,
+          scrolled: scrolled,
+        ),
       );
     } else {
       links.journal('cmd-click: a path');
@@ -221,28 +287,25 @@ class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
     required String? folder,
     required String above,
     required bool open,
+    bool scrolled = false,
   }) async {
     final links = widget.links;
     final press = open ? 'cmd-click' : 'right click';
     final took = Stopwatch()..start();
-    final mine = ++_search;
-    _lookingShown?.cancel();
-    _lookingFor = (
-      name: links.searchedName(text, folder: folder) ?? text,
-      at: position,
+    final mine = _startLooking(
+      links.searchedName(text, folder: folder) ?? text,
+      position,
     );
-    _lookingShown = Timer(consoleSearchShownAfter, () {
-      if (mounted && mine == _search) _looking.show();
-    });
+    if (scrolled) _movedUnder = mine;
     final found = await links.search(text, folder: folder);
     final ms = took.elapsedMilliseconds;
     if (!mounted || mine != _search) {
       links.journal(
-        '$press: a name, its search let go after $ms ms, '
-        '${mounted ? 'another press came' : 'the view went'}',
+        '$press: a name, its search let go after $ms ms, ${_whyLetGo(mine)}',
       );
       return;
     }
+    _underWay = null;
     _stopLooking();
     if (found == null || found.files.isEmpty) {
       links.journal('$press: a name, none found in $ms ms');
@@ -274,6 +337,60 @@ class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
     _show(files, at: position, found: found, choose: open);
   }
 
+  /// The next search, by its number, [name] shown by the pointer at the
+  /// global [at] once it takes longer than [consoleSearchShownAfter].
+  int _startLooking(String name, Offset at) {
+    final mine = _underWay = ++_search;
+    _lookingShown?.cancel();
+    _lookingFor = (name: name, at: at);
+    _lookingShown = Timer(consoleSearchShownAfter, () {
+      if (mounted && mine == _search) _looking.show();
+    });
+    return mine;
+  }
+
+  /// [ConsoleFileMenuController.after].
+  Future<void> _wait(
+    Future<void> ready, {
+    required String name,
+    required Offset at,
+    required Duration limit,
+    required bool open,
+    required void Function({required bool scrolled}) then,
+  }) async {
+    final links = widget.links;
+    final press = open ? 'cmd-click' : 'right click';
+    final took = Stopwatch()..start();
+    // The right button's press reaches the menu after this, as [_offer]'s.
+    if (!open) _opening = true;
+    final mine = _startLooking(name, at);
+    var told = true;
+    await ready.timeout(
+      limit,
+      onTimeout: () {
+        told = false;
+      },
+    );
+    final ms = took.elapsedMilliseconds;
+    if (!mounted || mine != _search) {
+      links.journal(
+        "$press: a name, the tasks' folders awaited, let go after $ms ms, "
+        '${_whyLetGo(mine)}',
+      );
+      return;
+    }
+    _underWay = null;
+    _stopLooking();
+    links.journal(
+      "$press: a name, the tasks' folders "
+      '${told ? 'told' : 'not all told'} in $ms ms',
+    );
+    then(scrolled: _movedUnder == mine);
+    // What [then] offered ([_offer]) waits for no press: the next one is
+    // another, which closes the menu.
+    _opening = false;
+  }
+
   void _offerChoices(List<ConsoleMenuChoice> choices, Offset at) {
     widget.links.journal(
       'cmd-click: a name in ${choices.length} folders, a menu',
@@ -296,10 +413,37 @@ class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
   }
 
   bool _dismiss() {
-    if (!_menu.isOpen) return false;
+    final underWay = _letGoUnderWay('Escape');
+    if (!_menu.isOpen) return underWay;
     widget.links.journal('file menu: let go, Escape');
     _menu.close();
     return true;
+  }
+
+  /// [ConsoleFileMenuController.letGo]; true when a search or a wait was
+  /// under way.
+  bool _letGoUnderWay(String why) {
+    final search = _underWay;
+    if (search == null || search != _search) return false;
+    _letGo = (search: search, why: why);
+    final next = ++_search;
+    _underWay = null;
+    // Told in the middle of a build, as another page is: the name by the
+    // pointer goes after it, unless another search took its place.
+    afterLayout(() {
+      if (mounted && _search == next) _stopLooking();
+    });
+    return true;
+  }
+
+  /// Why the search or the wait [mine] was let go, as its journal's line
+  /// says.
+  String _whyLetGo(int mine) {
+    if (!mounted) return 'the view went';
+    if (_letGo case (:final search, :final why) when search == mine) {
+      return why;
+    }
+    return 'another press came';
   }
 
   void _show(

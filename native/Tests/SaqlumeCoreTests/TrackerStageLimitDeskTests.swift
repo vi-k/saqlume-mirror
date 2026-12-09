@@ -563,6 +563,32 @@ final class TrackerStageLimitDeskTests: XCTestCase {
         XCTAssertEqual(after, scans)
     }
 
+    // Two processes under one id: the holder's process idles, the other
+    // works. The holder's stage takes none of the other's time: busy goes
+    // by the holder's process while it runs (task 179).
+    func testAnotherProcessUnderTheHoldersIdTakesNoTimeOfItsStage() async throws {
+        let holder = ProcessIdentity(pid: 10, startTime: 1, uid: 501)
+        let other = ProcessIdentity(pid: 20, startTime: 2, uid: 501)
+        let desk = try await taskDesk([
+            "status": "working", "session": a.holder, "session_process": holder.written, "mode": "interactive",
+            "workflow": "1", "stage": "review", "entered": "build, review", "rounds": "review 1",
+        ])
+        let processes = [holder: false, other: true]
+        _ = await desk.countStageClocks(busy: ["claude a"], processes: processes, workflow: workflow)
+        clock.advance(700)
+        let due = await desk.countStageClocks(busy: ["claude a"], processes: processes, workflow: workflow)
+        XCTAssertFalse(due)
+
+        clock.advance(60)
+        let busy = await desk.countStageClocks(
+            busy: ["claude a"], processes: [holder: true, other: false], workflow: workflow)
+        XCTAssertFalse(busy)
+        clock.advance(600)
+        let counted = await desk.countStageClocks(
+            busy: [], processes: [holder: true, other: false], workflow: workflow)
+        XCTAssertTrue(counted, "the holder's own process works: its time runs")
+    }
+
     // Time out, a new round of the stage is refused with nothing written;
     // going on to the next stage is open and ends the stop.
     func testTimeOutHoldsANewRoundButNotTheNextStage() async throws {

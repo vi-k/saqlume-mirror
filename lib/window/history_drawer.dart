@@ -76,8 +76,22 @@ class HistoryDrawer extends StatefulWidget {
     this.pickerDrafts,
     this.promptDrafts,
     this.keys,
+    this.onConsole,
+    this.onAnswerPermission,
     required this.child,
   });
+
+  /// Shows the session's console, as a press on its tab does: a press on
+  /// the question of permission the session waits on, at its page's end
+  /// ([ConversationView.onConsole]). The owner's task 195.
+  final VoidCallback? onConsole;
+
+  /// Sends the owner's answer to the question of permission the session
+  /// waits on, pressed under it on its page
+  /// ([ConversationView.onAnswerPermission]); null when it did not reach
+  /// the helper.
+  final Future<bool?> Function(PermissionAsk ask, int option)?
+  onAnswerPermission;
 
   /// Asks it where the keys go back to ([HistoryKeys.give]).
   final HistoryKeys? keys;
@@ -541,6 +555,8 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
             key: ValueKey((session.id, widget.place.filter)),
             filter: widget.place.filter,
             onWhole: (start) => _filter(HistoryFilter.all, at: start),
+            onConsole: widget.onConsole,
+            onAnswerPermission: widget.onAnswerPermission,
             lit: _opened,
             findAsked: _findAsked,
             shownAsked: _shownAsked,

@@ -371,9 +371,10 @@ int? trackerEpicOf(TrackerBook? book, String path) {
 
 /// A task a session held when it closed (task 182): its [project] and
 /// [number], the number of the [epic] it is in, whether it is [done] or
-/// dropped, its [title] and when it [closed]; [row], its row of the
-/// archive, or null for a task closed and not archived yet, whose live
-/// [folder] (absolute) it has.
+/// dropped, its [title], when it [closed] and the [order] of its close in
+/// its tracker ([TrackerItem.closeOrder]); [row], its row of the archive,
+/// or null for a task closed and not archived yet, whose live [folder]
+/// (absolute) it has.
 typedef TrackerClosedTask = ({
   String project,
   int number,
@@ -381,24 +382,37 @@ typedef TrackerClosedTask = ({
   bool done,
   String title,
   String? closed,
+  int? order,
   TrackerArchiveRow? row,
   String? folder,
+});
+
+/// A task or an epic a session let go of and does not hold again (task
+/// 182): its [project] and [number]; its live [folder] (absolute) while it
+/// is in its list, else its [row] of the archive, another session having
+/// closed it, or nobody.
+typedef TrackerLetGoTask = ({
+  String project,
+  int number,
+  String? folder,
+  TrackerArchiveRow? row,
 });
 
 /// The tasks the session that [holds] a holder held before and holds no
 /// longer (task 182). [closed], the tasks it held when they closed, done
 /// or dropped: the rows of each list's archive ([archive]) and the tasks
 /// of [lists] closed and not archived yet, by their holder at the close,
-/// the earliest closed first (an undated one last), then by number. A task
-/// it let go of and another session closed is not among them: «Задачу,
-/// которую сессия отпустила, а закрыла другая, не показывать» (the owner's
-/// task 182). [letGo], the live tasks and epics it let go of and does not
-/// hold again, by number: their folders are where a file it named alone
-/// may lie.
-({
-  List<TrackerClosedTask> closed,
-  List<({String project, TrackerItem item})> letGo,
-})
+/// the earliest closed first (an undated one last); of two closed in one
+/// second, as the stamps name it, of one tracker the earlier closed first
+/// ([TrackerItem.closeOrder]), of two trackers or without it by number. A
+/// task it let go of and another session closed is not among them:
+/// «Задачу, которую сессия отпустила, а закрыла другая, не показывать»
+/// (the owner's task 182). [letGo], the tasks and epics it let go of and
+/// does not hold again, whose folders are where a file it named alone may
+/// lie: those of the lists, closed by another too, by number; then those
+/// of the archives, the latest closed first (the first review of task
+/// 182, finding 2: an archived one lost its folder).
+({List<TrackerClosedTask> closed, List<TrackerLetGoTask> letGo})
 trackerTasksHeldBefore({
   required Iterable<TrackerList> lists,
   required TrackerArchiveRows? Function(String project) archive,
@@ -409,7 +423,8 @@ trackerTasksHeldBefore({
   bool mine(String? holder) =>
       holder != null && (asked[holder] ??= holds(holder));
   final closed = <TrackerClosedTask>[];
-  final letGo = <({String project, TrackerItem item})>[];
+  final letGo = <TrackerLetGoTask>[];
+  final archivedLetGo = <TrackerClosedTask>[];
   for (final list in lists) {
     final project = list.project;
     final live = <int>{};
@@ -419,56 +434,92 @@ trackerTasksHeldBefore({
       final status = item.status;
       final shut =
           status == TrackerStatus.done || status == TrackerStatus.dropped;
-      if (shut) {
-        if (!item.isEpic && mine(item.heldBy)) {
-          closed.add((
-            project: project,
-            number: item.number,
-            epic: item.epic,
-            done: status == TrackerStatus.done,
-            title: item.title,
-            closed: item.closed,
-            row: null,
-            folder: '$project/.tracker/${item.folder}',
-          ));
-        }
-      } else if (!mine(item.session) && item.heldBefore.any(mine)) {
-        letGo.add((project: project, item: item));
+      final folder = '$project/.tracker/${item.folder}';
+      if (shut && !item.isEpic && mine(item.heldBy)) {
+        closed.add((
+          project: project,
+          number: item.number,
+          epic: item.epic,
+          done: status == TrackerStatus.done,
+          title: item.title,
+          closed: item.closed,
+          order: item.closeOrder,
+          row: null,
+          folder: folder,
+        ));
+      } else if (!mine(shut ? item.heldBy : item.session) &&
+          item.heldBefore.any(mine)) {
+        letGo.add((
+          project: project,
+          number: item.number,
+          folder: folder,
+          row: null,
+        ));
       }
     }
     for (final row in archive(project)?.rows ?? const <TrackerArchiveRow>[]) {
-      if (live.contains(row.number)) continue;
-      // None for an epic's row and a release's.
+      if (live.contains(row.number) || row.isRelease) continue;
+      // None for an epic's row.
       final status = row.status;
-      if (status == null || !mine(row.heldBy)) continue;
-      closed.add((
+      final task = (
         project: project,
         number: row.number,
         epic: row.epic,
         done: status == TrackerStatus.done,
         title: row.title,
         closed: row.closed,
+        order: row.closeOrder,
         row: row,
         folder: null,
-      ));
+      );
+      if (status != null && mine(row.heldBy)) {
+        closed.add(task);
+      } else if (!mine(row.heldBy) && row.heldBefore.any(mine)) {
+        archivedLetGo.add(task);
+      }
     }
   }
+  _byClose(closed);
+  _byClose(archivedLetGo);
+  letGo
+    ..sort((a, b) {
+      final byNumber = a.number.compareTo(b.number);
+      return byNumber != 0 ? byNumber : a.project.compareTo(b.project);
+    })
+    ..addAll([
+      for (final task in archivedLetGo.reversed)
+        (
+          project: task.project,
+          number: task.number,
+          folder: null,
+          row: task.row,
+        ),
+    ]);
+  return (closed: closed, letGo: letGo);
+}
+
+/// Sorts [tasks] by their close, the earliest first, an undated one last.
+/// Of one moment, as the helper's stamps name it to the second: by
+/// project, whose closes of one second no stamp orders; in one, by the
+/// order of their closes, one without it (closed before the key) after,
+/// then by number.
+void _byClose(List<TrackerClosedTask> tasks) {
   // The helper's stamps of a close, ISO 8601 with their offset.
   final moments = {
-    for (final task in closed) task: trackerArchiveMoment(task.closed),
+    for (final task in tasks) task: trackerArchiveMoment(task.closed),
   };
-  closed.sort((a, b) {
+  tasks.sort((a, b) {
     final (at, bt) = (moments[a], moments[b]);
     if (at != null && bt != null && at != bt) return at.compareTo(bt);
     if ((at == null) != (bt == null)) return at == null ? 1 : -1;
-    final byNumber = a.number.compareTo(b.number);
-    return byNumber != 0 ? byNumber : a.project.compareTo(b.project);
+    final byProject = a.project.compareTo(b.project);
+    if (byProject != 0) return byProject;
+    if ((a.order == null) != (b.order == null)) return a.order == null ? 1 : -1;
+    if ((a.order, b.order) case (final ao?, final bo?) when ao != bo) {
+      return ao.compareTo(bo);
+    }
+    return a.number.compareTo(b.number);
   });
-  letGo.sort((a, b) {
-    final byNumber = a.item.number.compareTo(b.item.number);
-    return byNumber != 0 ? byNumber : a.project.compareTo(b.project);
-  });
-  return (closed: closed, letGo: letGo);
 }
 
 int _epicsFirst(

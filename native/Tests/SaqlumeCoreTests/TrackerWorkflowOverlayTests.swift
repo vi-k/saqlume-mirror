@@ -88,7 +88,9 @@ final class TrackerWorkflowOverlayTests: XCTestCase {
             """
         let composed = try compose(body, over: base).get()
         let task = try XCTUnwrap(composed.cycles[.task])
-        XCTAssertEqual(task.stage("review")?.limits, TrackerStageLimit(rounds: 5, seconds: 7200))
+        // The section changes the rounds and keeps the standard's time.
+        let time = try XCTUnwrap(base.cycles[.task]?.stage("review")?.limits.seconds)
+        XCTAssertEqual(task.stage("review")?.limits, TrackerStageLimit(rounds: 5, seconds: time))
         XCTAssertEqual(task.stage("build")?.limits, TrackerStageLimit(rounds: nil, seconds: 10800))
         XCTAssertEqual(task.stage("verify")?.limits, TrackerStageLimit.none)
         XCTAssertEqual(task.stage("demo")?.limits, TrackerStageLimit(rounds: 1, seconds: nil))

@@ -313,6 +313,7 @@ final class MdFrame {
     this.close = false,
     this.room = 0,
     this.links = true,
+    this.hang = 0,
   });
 
   /// How far in a frame's lines stand.
@@ -356,6 +357,12 @@ final class MdFrame {
   /// ссылки и файлы» (the owner's task 66, 2026-12-02).
   final bool links;
 
+  /// How many columns further in than a line of its words the lines it
+  /// wraps into stand, its line's breaks not: the answers to a question of
+  /// permission, a long one's words under its words, past its number, as
+  /// the owner's mock of task 195 draws them.
+  final int hang;
+
   /// The ink [spans] give the unit at [source], 0 outside them.
   int spanInkAt(int source) {
     var ink = 0;
@@ -377,6 +384,7 @@ final class MdFrame {
         other.close != close ||
         other.room != room ||
         other.links != links ||
+        other.hang != hang ||
         other.spans.length != spans.length) {
       return false;
     }
@@ -397,6 +405,7 @@ final class MdFrame {
     close,
     room,
     links,
+    hang,
     Object.hashAll(spans),
   );
 
@@ -405,7 +414,8 @@ final class MdFrame {
       'MdFrame($start, $mark, $ink'
       '${markInk == 0 ? '' : ', mark ink $markInk'}, $ground, $aside'
       '${close ? ', close' : ''}${room > 0 ? ', room $room' : ''}'
-      '${links ? '' : ', no links'}${spans.isEmpty ? '' : ', $spans'})';
+      '${links ? '' : ', no links'}${hang > 0 ? ', hang $hang' : ''}'
+      '${spans.isEmpty ? '' : ', $spans'})';
 }
 
 final _quote = RegExp(r'^ {0,3}((?:>[ \t]?)+)');

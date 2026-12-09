@@ -310,9 +310,27 @@ final class MCPServerTests: XCTestCase {
         let offer = try XCTUnwrap(tools.first { $0["name"] as? String == "offer_task" })
         let offerSchema = try XCTUnwrap(offer["inputSchema"] as? [String: Any])
         let offerProperties = try XCTUnwrap(offerSchema["properties"] as? [String: Any])
-        XCTAssertEqual(Set(offerProperties.keys), ["task", "epic", "title", "text", "project"])
+        XCTAssertEqual(
+            Set(offerProperties.keys), ["task", "epic", "title", "text", "project", "recommend", "reason"])
         let offerText = try XCTUnwrap(offer["description"] as? String)
         XCTAssertTrue(offerText.contains("a task for later, fix it here, or drop it"), offerText)
+        // The session names the decision it recommends, and why (task 185).
+        XCTAssertTrue(offerText.contains("recommend"), offerText)
+        let recommend = try XCTUnwrap(offerProperties["recommend"] as? [String: Any])
+        XCTAssertEqual(recommend["enum"] as? [String], ["task", "fix", "drop"])
+        let reason = try XCTUnwrap(offerProperties["reason"] as? [String: Any])
+        XCTAssertEqual(reason["maxLength"] as? Int, 300)
+        XCTAssertEqual(reason["minLength"] as? Int, 1)
+        // The answers' offers carry the recommendation back: the session
+        // says it to the owner as it lists them (review of task 185,
+        // round 1, finding 3).
+        for name in ["describe_tracker", "take_task", "set_task"] {
+            let tool = try XCTUnwrap(tools.first { $0["name"] as? String == name }, name)
+            let text = try XCTUnwrap(tool["description"] as? String, name)
+            XCTAssertTrue(text.contains("recommend and reason"), name)
+        }
+        let setTask = try XCTUnwrap(tools.first { $0["name"] as? String == "set_task" })
+        XCTAssertTrue(try XCTUnwrap(setTask["description"] as? String).contains("saying those too"))
         let add = try XCTUnwrap(tools.first { $0["name"] as? String == "add_task" })
         let addProperties = try XCTUnwrap((add["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])
         XCTAssertEqual((addProperties["quote"] as? [String: Any])?["type"] as? String, "string")
@@ -915,6 +933,10 @@ final class MCPServerTests: XCTestCase {
         XCTAssertTrue(description.contains("take_task"), description)
         XCTAssertTrue(description.contains("tracker_no_accept"), description)
         XCTAssertTrue(description.contains("accept_word"), description)
+        // An epic's gate goes on on the owner's words too (task 213).
+        XCTAssertTrue(description.contains("on a gate before the last stage, their last words"), description)
+        XCTAssertTrue(description.contains("to an epic at its gate"), description)
+        XCTAssertTrue(SaqlumeTools.leadInstructions.contains("their words in the epic's feed"))
     }
 
     /// An epic hands over at a gate with set_task review: its description no

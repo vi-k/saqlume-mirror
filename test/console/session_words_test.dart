@@ -1445,6 +1445,7 @@ void main() {
         step: const Color(0xFF0066AA),
         stepGround: const Color(0xFF101010),
         question: question,
+        asking: const Color(0xFFEECC00),
       ),
     );
     final bold = MdPaint.of(
@@ -3102,6 +3103,9 @@ final class _Held extends ChangeNotifier implements HeldTasks {
 
   @override
   List<MdTaskFolder> get folders => const [];
+
+  @override
+  Future<void>? get foldersPending => null;
 }
 
 final class _Opener implements LinkOpener {

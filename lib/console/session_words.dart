@@ -46,6 +46,11 @@ import 'conversation_view.dart' show ConversationShow, historyTaskWords;
 import 'drawer_colour.dart' show trackerTaskPaint;
 import 'session_heading.dart';
 
+/// The sign before what a session recommends: a way to go on under its
+/// console and in History, and the decision on its offer in a tracker
+/// task's feed and in the dialog of a close (task 185), one sign for all.
+const recommendedSign = '★';
+
 /// What the agent in the centre says about its work, at the top of its
 /// Conversation, under the Conversation's line and over its page: what it
 /// works on, as it said it through `set_summary`, the owner's latest
@@ -1034,6 +1039,15 @@ abstract interface class HeldTasks implements Listenable {
   /// before: those it let go of, and those it closed, in their snapshots
   /// (task 182, the owner's offer 1 of task 86).
   List<MdTaskFolder> get folders;
+
+  /// Done once the folders of the tasks it held before that [folders]
+  /// still waits for, the snapshots the helper is laying out, are told or
+  /// refused; null when it waits for none. A Command-click or the right
+  /// button on a file named alone waits for it before it chooses the
+  /// folder: the first opened the session's file of the name, the second
+  /// the snapshot's (the second review of task 182, finding 1), and the
+  /// right button's menu left the snapshot out (the third review).
+  Future<void>? get foldersPending;
 }
 
 /// No tasks held, ever: the field's [ListenableBuilder] with none.
@@ -3089,7 +3103,7 @@ final class _SessionSuggestionsState extends State<SessionSuggestions> {
             padding: const EdgeInsets.symmetric(horizontal: 5),
             child: Text(
               [
-                if (widget.recommended.contains(text)) '★',
+                if (widget.recommended.contains(text)) recommendedSign,
                 if (draft) '✎',
                 text,
               ].join(' '),

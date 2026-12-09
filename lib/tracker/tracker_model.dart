@@ -279,6 +279,7 @@ final class TrackerItem {
     required this.headerBroken,
     required this.duplicate,
     this.session,
+    this.sessionProcess,
     this.mode = TrackerMode.interactive,
     this.tags = const [],
     this.type,
@@ -287,6 +288,7 @@ final class TrackerItem {
     this.skipped = const [],
     this.accepted,
     this.heard,
+    this.heardProcess,
     this.atGate,
     this.marked = false,
     this.waitSince,
@@ -301,6 +303,7 @@ final class TrackerItem {
     this.limits,
     this.heldBy,
     this.heldBefore = const [],
+    this.closeOrder,
   });
 
   factory TrackerItem.fromJson(Map<String, Object?> json) => TrackerItem(
@@ -321,6 +324,7 @@ final class TrackerItem {
     headerBroken: json['header_broken'] as bool? ?? false,
     duplicate: json['duplicate'] as bool? ?? false,
     session: json['session'] as String?,
+    sessionProcess: TrackerProcess.fromJson(json['session_process']),
     mode: TrackerMode.fromWire(json['mode']),
     tags: List.unmodifiable([
       for (final tag in (json['tags'] as List<Object?>? ?? const []))
@@ -334,6 +338,7 @@ final class TrackerItem {
     accepted: json['accepted'] as String?,
     // None from a helper from before it: the holder is taken to have heard.
     heard: json['heard'] as String?,
+    heardProcess: TrackerProcess.fromJson(json['heard_process']),
     atGate: json['at_gate'] as String?,
     marked: json['marked'] == true,
     waitSince: (json['wait_since'] as num?)?.toInt(),
@@ -361,6 +366,7 @@ final class TrackerItem {
     // None from a helper from before task 182.
     heldBy: json['held_by'] as String?,
     heldBefore: _keys(json['held_before']),
+    closeOrder: (json['close_order'] as num?)?.toInt(),
   );
 
   /// The stage keys of a list the helper wrote, none when it wrote none.
@@ -400,6 +406,11 @@ final class TrackerItem {
   /// The session that holds the item, `<vendor> <id>`, or null.
   final String? session;
 
+  /// The process of [session], when the helper knows it: the holder is the
+  /// row of that process whatever conversation it shows now, and not
+  /// another row of the same conversation (task 179).
+  final TrackerProcess? sessionProcess;
+
   /// How the holder works. The list says the mode the item works in: a
   /// task of an epic works in the epic's, whatever its own header says.
   final TrackerMode mode;
@@ -430,6 +441,11 @@ final class TrackerItem {
   /// stage: its holder, or the epic's lead with the holder gone. While it
   /// lives the word is with it, and a second «Accept» is stale.
   final String? heard;
+
+  /// The process of [heard], when the helper knows it: the word is with
+  /// that process's row, not another row of the same conversation (task
+  /// 179).
+  final TrackerProcess? heardProcess;
 
   /// The gate an epic waits for the owner at, by key.
   final String? atGate;
@@ -493,6 +509,13 @@ final class TrackerItem {
   /// order they did (task 182): a Conversation reads a file named alone in
   /// their folders after its own tasks' ones.
   final List<String> heldBefore;
+
+  /// The place of its close among the closes of its tracker a session
+  /// held, counted up from 1: of two closed in one second, as [closed]
+  /// names it, the later has the greater (the first review of task 182,
+  /// finding 6). Null while open, for one closed with nobody holding it,
+  /// and from a helper from before it.
+  final int? closeOrder;
 
   /// Whether the task waits for the owner's answer to a stop at a stage's
   /// limit (task 72): on review, or at work with its time run out.
@@ -1311,6 +1334,7 @@ final class TrackerStageEvent {
     required this.number,
     required this.session,
     required this.text,
+    this.process,
   });
 
   /// The events of a change's [answer] the window can print: each with
@@ -1328,6 +1352,7 @@ final class TrackerStageEvent {
           number: number.toInt(),
           session: session,
           text: text,
+          process: TrackerProcess.fromJson(event['process']),
         ),
   ];
 
@@ -1336,6 +1361,56 @@ final class TrackerStageEvent {
   final int number;
   final String session;
   final String text;
+
+  /// The process of [session], when the helper knows it: the event goes into
+  /// that process's console (task 179).
+  final TrackerProcess? process;
+}
+
+/// The process a holder runs in, as the helper names it: its pid, and its
+/// start in microseconds since the epoch. Two rows of one conversation are
+/// two processes, and this says which of them holds (task 179).
+final class TrackerProcess {
+  const TrackerProcess({required this.pid, required this.startTime});
+
+  /// The process [json] names, `{pid, start_time}`; null for anything else.
+  static TrackerProcess? fromJson(Object? json) => switch (json) {
+    {'pid': final num pid, 'start_time': final num start} => TrackerProcess(
+      pid: pid.toInt(),
+      startTime: start.toInt(),
+    ),
+    _ => null,
+  };
+
+  final int pid;
+  final int startTime;
+
+  /// The process of a row of [pid] started at [startedAt], to the
+  /// millisecond the row keeps; null when the row has either not. The
+  /// helper takes the session's own process for it.
+  static TrackerProcess? ofRow(int? pid, DateTime? startedAt) =>
+      pid == null || startedAt == null
+      ? null
+      : TrackerProcess(pid: pid, startTime: startedAt.microsecondsSinceEpoch);
+
+  /// As the helper reads a process: `{pid, start_time}`.
+  Map<String, Object?> toJson() => {'pid': pid, 'start_time': startTime};
+
+  /// Whether a row of [pid], whose process started at [startedAt], is this
+  /// process: a row's start is written to the millisecond.
+  bool isRow(int? pid, DateTime? startedAt) =>
+      pid == this.pid &&
+      startedAt != null &&
+      (startedAt.microsecondsSinceEpoch - startTime).abs() < 1000;
+
+  @override
+  bool operator ==(Object other) =>
+      other is TrackerProcess &&
+      other.pid == pid &&
+      other.startTime == startTime;
+
+  @override
+  int get hashCode => Object.hash(pid, startTime);
 }
 
 /// One row of the archive's index: a task or an epic gone into the archive,
@@ -1360,6 +1435,8 @@ final class TrackerArchiveRow {
     this.entered = const [],
     this.skipped = const [],
     this.heldBy,
+    this.heldBefore = const [],
+    this.closeOrder,
   });
 
   factory TrackerArchiveRow.fromJson(Map<String, Object?> json) {
@@ -1398,6 +1475,11 @@ final class TrackerArchiveRow {
       // None from a helper from before task 182, and in a row closed with
       // nobody holding it.
       heldBy: json['held_by'] as String?,
+      // The sessions that let go of it before its close, and the place of
+      // its close (the first review of task 182, findings 2 and 6): none
+      // from a helper from before them.
+      heldBefore: TrackerItem._keys(json['held_before']),
+      closeOrder: (json['close_order'] as num?)?.toInt(),
     );
   }
 
@@ -1450,6 +1532,16 @@ final class TrackerArchiveRow {
   /// nobody holding it and for a row from before task 182. Its session's
   /// Conversation lists it among its done and dropped tasks.
   final String? heldBy;
+
+  /// The holders that held it and let go of it before its close, handed
+  /// on with `/clear` as [heldBy] is: their Conversations read a file named
+  /// alone in its snapshot too, after their own tasks' ones.
+  final List<String> heldBefore;
+
+  /// The place of its close among the closes of its tracker a session
+  /// held ([TrackerItem.closeOrder]); null with [heldBy] null and for a row
+  /// from before the key.
+  final int? closeOrder;
 
   /// The row as an item of a list, for a view that shows an item: its
   /// folder is [path]; no feed was read, and it has no holder.
@@ -2154,14 +2246,21 @@ final class TrackerLetGo extends TrackerChange {
 /// The owner removed the session [holder] names (`claude <id>` |
 /// `codex <thread>`): everything it held is let go, each with the note
 /// `session removed by owner` (task 193). Nobody is told: the holder is
-/// gone for good.
+/// gone for good. With [process], the row's, what another running process
+/// holds under the same id stays (task 179); the helper finds the process
+/// its row's start, kept to the millisecond, names.
 final class TrackerReleaseHolder extends TrackerChange {
-  const TrackerReleaseHolder({required this.holder});
+  const TrackerReleaseHolder({required this.holder, this.process});
 
   final String holder;
+  final TrackerProcess? process;
 
   @override
-  Map<String, Object?> toJson() => {'kind': 'release_holder', 'holder': holder};
+  Map<String, Object?> toJson() => {
+    'kind': 'release_holder',
+    'holder': holder,
+    'process': ?process?.toJson(),
+  };
 }
 
 /// An entry for the owner's feed; [images] are absolute paths of files the

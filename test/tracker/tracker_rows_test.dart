@@ -2200,6 +2200,54 @@ void main() {
       });
     });
 
+    testWidgets('▶ opens the console of the holder\'s process, not another '
+        'row of its conversation (task 179)', (tester) async {
+      final resumed = FakeSessionInput();
+      final own = FakeSessionInput();
+      final item = _item(5, title: 'Pay', session: 'claude a1')
+        ..['session_process'] = {'pid': 7, 'start_time': 1};
+
+      await pumpRows(
+        tester,
+        [item],
+        sessions: fakeSessions(
+          inputs: {'claude a1': resumed},
+          byProcess: {('claude a1', 7): own},
+          byProcessOnly: true,
+        ),
+      );
+      await mouseOver(tester, find.text('Pay'));
+      await tester.tap(_key('tracker-play-5'));
+      await tester.pumpAndSettle();
+
+      expect(own.opened, 1);
+      expect(resumed.opened, 0);
+    });
+
+    testWidgets('▶ of a holder whose process has no row offers a new '
+        'session, not the conversation\'s other row (task 179)', (
+      tester,
+    ) async {
+      final resumed = FakeSessionInput();
+      final item = _item(5, title: 'Pay', session: 'claude a1')
+        ..['session_process'] = {'pid': 7, 'start_time': 1};
+
+      await pumpRows(
+        tester,
+        [item],
+        sessions: fakeSessions(
+          inputs: {'claude a1': resumed},
+          byProcessOnly: true,
+        ),
+      );
+      await mouseOver(tester, find.text('Pay'));
+      await tester.tap(_key('tracker-play-5'));
+      await tester.pumpAndSettle();
+
+      expect(resumed.opened, 0);
+      expect(find.text(words.trackerToNewSession), findsOneWidget);
+    });
+
     testWidgets('the menu of ▶ keeps the card open', (tester) async {
       final shown = await pumpRows(tester, [
         _item(5, title: 'Pay'),
@@ -2617,6 +2665,35 @@ void main() {
     await tester.tap(find.text('gone-one'));
     await tester.pump();
     expect(rows, ['row-abc']);
+  });
+
+  // The name of a holder another row of whose conversation runs in another
+  // process opens the row of the holder's process, as its ▶ does (the
+  // fifth review of task 179).
+  testWidgets("a holder's name opens the row of its process", (tester) async {
+    final rows = <String>[];
+    rowsView = TrackerRowsView.working;
+    await pumpRows(
+      tester,
+      [
+        _item(1, status: 'working', session: 'claude abc')
+          ..['session_process'] = {'pid': 8, 'start_time': 1},
+      ],
+      sessions: fakeSessions(
+        byProcess: {('claude abc', 8): FakeSessionInput()},
+        byProcessOnly: true,
+        live: {'claude abc'},
+        names: {'claude abc': 'live-one'},
+        rows: {'claude abc': 'row-other'},
+        processRows: {('claude abc', 8): 'row-own'},
+        opened: rows,
+      ),
+    );
+
+    await tester.tap(find.text('live-one'));
+    await tester.pump();
+
+    expect(rows, ['row-own']);
   });
 
   testWidgets('a narrow row puts the whole title under a wide pill', (

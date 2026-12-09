@@ -19,6 +19,14 @@ enum TrackerScan {
             && isDirectory.boolValue
     }
 
+    /// Whether the project's folder is there at all: one on a disk taken
+    /// away is not, and its tracker is away with it, not removed (the third
+    /// review of task 182, finding 2).
+    static func projectIsThere(_ project: String, fileManager: FileManager = .default) -> Bool {
+        var isDirectory: ObjCBool = false
+        return fileManager.fileExists(atPath: project, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
+
     static func scan(project: String, fileManager: FileManager = .default) -> TrackerIndex {
         let root = (project as NSString).appendingPathComponent(folderName)
         var isDirectory: ObjCBool = false
@@ -252,6 +260,9 @@ enum TrackerScan {
         if !isEpic, !isRelease { item.limits = TrackerItemLimits(doc) }
         item.heldBy = doc.heldBy
         item.heldBefore = doc.heldBefore
+        item.closeOrder = doc.closeOrder
+        item.sessionProcess = doc.sessionProcess
+        item.heardProcess = doc.heardProcess
         return Row(item: item, names: names)
     }
 
@@ -363,6 +374,9 @@ extension TrackerItem {
         item.limits = limits
         item.heldBy = heldBy
         item.heldBefore = heldBefore
+        item.closeOrder = closeOrder
+        item.sessionProcess = sessionProcess
+        item.heardProcess = heardProcess
         return item
     }
 }

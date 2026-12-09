@@ -18826,6 +18826,7 @@ void main() {
       List<Object?> journal = const [],
       Map<String, Object?>? held,
       bool withSession = true,
+      List<Map<String, Object?>> others = const [],
     }) {
       final json = snapshotJson(
         agents: [
@@ -18836,6 +18837,7 @@ void main() {
               vendor: 'claude',
               jobId: '975e0f1b',
             ),
+          ...others,
         ],
         settings: settingsJson(
           compactBlocks: [
@@ -18873,6 +18875,7 @@ void main() {
       Map<String, Object?>? ios,
       String row = 'SM_A556E',
       Finder? cardKind,
+      List<Map<String, Object?>> others = const [],
     }) async {
       card = cardKind ?? find.byType(DeviceHoverCard);
       helper
@@ -18899,7 +18902,12 @@ void main() {
       await open(
         tester,
         withCentre: true,
-        snapshot: world(journal: journal, held: held, withSession: withSession),
+        snapshot: world(
+          journal: journal,
+          held: held,
+          withSession: withSession,
+          others: others,
+        ),
         host: host,
       );
       await tester.pumpAndSettle();
@@ -19339,6 +19347,49 @@ void main() {
           'session_id': 'conv-held',
           'back': notice,
         });
+        await settle(tester);
+      });
+
+      testWidgets('typed into the console of the process it is for, not '
+          'another row of the conversation (the fifth review of task 179)', (
+        tester,
+      ) async {
+        final host = _RecordingHost();
+        final started = DateTime.parse('2026-08-24T08:00:00.000Z');
+        helper
+          ..reply('hand_over_device_lease', {
+            'result': 'handing_over',
+            'device': serial,
+            'notice': notice,
+            'notice_vendor': 'claude',
+            'notice_session_id': 'conv-held',
+            'notice_process': {
+              'pid': 5151,
+              'start_time': started.microsecondsSinceEpoch,
+            },
+          })
+          ..reply('take_lease_notice', {'device': serial, 'notice': notice});
+        await openCard(
+          tester,
+          held: lease(holder()),
+          host: host,
+          others: [
+            agentSessionJson(
+              id: 'b',
+              name: 'resumed',
+              vendor: 'claude',
+              pid: 5151,
+              jobId: 'b1b1b1b1',
+            ),
+          ],
+        );
+        await tester.tap(inCard(find.byKey(Key('lease-hand-over-$serial'))));
+        for (var i = 0; i < 4; i++) {
+          await tester.pump();
+        }
+
+        expect(host.consoles, ['b1b1b1b1']);
+        expect(host.typed, [notice]);
         await settle(tester);
       });
 

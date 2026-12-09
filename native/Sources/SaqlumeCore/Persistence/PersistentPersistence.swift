@@ -80,6 +80,11 @@ protocol PersistentPersistenceBackend: AnyObject, Sendable {
     func rateLimits() async throws -> [LoginRateLimits]
     /// The limits of one login, replacing whatever was on file for it.
     func saveRateLimits(_ entry: LoginRateLimits) async throws
+    /// The projects the helper has had a tracker desk for. See
+    /// `024_tracker_projects.sql`.
+    func trackerProjects() async throws -> Set<String>
+    /// The projects that changed since the last write, in one transaction.
+    func applyTrackerProjects(_ changes: TrackerProjectChanges) async throws
     func close() async
 }
 
@@ -142,6 +147,14 @@ extension PersistentPersistenceBackend {
         throw RateLimitPersistenceError.unsupported
     }
 
+    func trackerProjects() async throws -> Set<String> {
+        throw TrackerProjectPersistenceError.unsupported
+    }
+
+    func applyTrackerProjects(_: TrackerProjectChanges) async throws {
+        throw TrackerProjectPersistenceError.unsupported
+    }
+
     func replay(sessions: [SessionPersistenceRecord]) async throws {
         for session in sessions {
             try await upsert(session: session)
@@ -199,6 +212,7 @@ final class PersistentPersistence: PersistentPersistenceBackend, Sendable {
     private let conversationStore: SQLiteClaudeRowConversationStore
     private let windowThreadStore: SQLiteCodexWindowThreadStore
     private let rateLimitStore: SQLiteRateLimitStore
+    private let trackerProjectStore: SQLiteTrackerProjectStore
 
     init(connection: SQLiteConnection) {
         self.connection = connection
@@ -215,6 +229,7 @@ final class PersistentPersistence: PersistentPersistenceBackend, Sendable {
         conversationStore = SQLiteClaudeRowConversationStore(connection: connection)
         windowThreadStore = SQLiteCodexWindowThreadStore(connection: connection)
         rateLimitStore = SQLiteRateLimitStore(connection: connection)
+        trackerProjectStore = SQLiteTrackerProjectStore(connection: connection)
     }
 
     static func open(at url: URL) async throws -> PersistentPersistence {
@@ -474,6 +489,14 @@ final class PersistentPersistence: PersistentPersistenceBackend, Sendable {
 
     func saveRateLimits(_ entry: LoginRateLimits) async throws {
         try await rateLimitStore.save(entry)
+    }
+
+    func trackerProjects() async throws -> Set<String> {
+        try await trackerProjectStore.all()
+    }
+
+    func applyTrackerProjects(_ changes: TrackerProjectChanges) async throws {
+        try await trackerProjectStore.apply(changes)
     }
 
     func insertStopAuditIntent(_ record: StopAuditRecord) async throws {

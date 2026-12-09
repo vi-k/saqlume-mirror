@@ -815,4 +815,50 @@ final class DeviceLeaseBookTests: XCTestCase {
             seized.queues[phone]?.first?.until,
             at(5000 + DeviceLeaseBook.defaultTerm + DeviceLeaseBook.claim))
     }
+
+    // MARK: - Two processes under one id (task 179)
+
+    private let leaving = ProcessIdentity(pid: 401, startTime: 1, uid: 501)
+    private let resumed = ProcessIdentity(pid: 402, startTime: 2, uid: 501)
+
+    /// A process that goes on under an id another process already waits
+    /// under — `/clear` there, `/resume` of that conversation here — keeps
+    /// its own place: the two places are not one caller's (the fourth
+    /// review of task 179).
+    func testARenameOntoAnIdAnotherProcessWaitsUnderKeepsBothPlaces() {
+        var book = DeviceLeaseBook()
+        _ = take(&book, carol)
+        _ = book.take(
+            phone, platform: .android, by: bob, process: resumed, for: nil, apps: nil, queue: true,
+            now: at(1), isLive: allLive)
+        _ = book.take(
+            phone, platform: .android, by: alice, process: leaving, for: nil, apps: nil, queue: true,
+            now: at(2), isLive: allLive)
+
+        _ = book.rename(where: { $0 == alice && $1 == leaving }, to: bob, process: leaving, now: at(3))
+
+        XCTAssertEqual(book.queues[phone]?.map(\.holder), [bob, bob])
+        XCTAssertEqual(book.queues[phone]?.map(\.process), [resumed, leaving])
+    }
+
+    /// Two processes under one id hold a phone each: the one whose process
+    /// ended lets its phone go after `goneGrace`, though the id lives on in
+    /// the other.
+    func testAProcessGoneLetsItsPhoneGoThoughItsIdLivesOn() {
+        var book = DeviceLeaseBook()
+        let other = "R5CT999"
+        _ = book.take(
+            phone, platform: .android, by: alice, process: leaving, for: nil, apps: nil, queue: false,
+            now: at(0), isLive: allLive)
+        _ = book.take(
+            other, platform: .android, by: alice, process: resumed, for: nil, apps: nil, queue: false,
+            now: at(0), isLive: allLive)
+        let running: (ProcessIdentity) -> Bool = { [resumed] in $0 == resumed }
+
+        book.notice(now: at(100), isLive: allLive, running: running)
+        _ = book.settle(now: at(100 + DeviceLeaseBook.goneGrace), isLive: allLive, running: running)
+
+        XCTAssertNil(book.lease(of: phone, now: at(400)))
+        XCTAssertEqual(book.lease(of: other, now: at(400))?.process, resumed)
+    }
 }

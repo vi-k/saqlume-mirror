@@ -40,6 +40,42 @@ void main() {
     ),
   );
 
+  test('an item another running process holds under the row\'s id is not '
+      'the row\'s; one of a process with no row is (task 179)', () {
+    AgentSession process(String id, int pid, String started) =>
+        AgentSession.fromJson(
+          agentSessionJson(
+            id: id,
+            vendor: 'claude',
+            conversationId: 'conv-1',
+            jobId: '975e0f1b',
+            pid: pid,
+            startedAt: started,
+          ),
+        );
+    final resumed = process('resumed', 5353, '2026-08-24T09:00:00.000Z');
+    final holder = process('holder', 4242, '2026-08-24T08:00:00.123Z');
+    final lists = [
+      list('/p', [
+        {
+          ...item(5, 'claude conv-1'),
+          'session_process': {
+            'pid': 4242,
+            'start_time': holder.startedAt!.microsecondsSinceEpoch + 456,
+          },
+        },
+        item(6, 'claude conv-1'),
+      ]),
+    ];
+    List<int> held(AgentSession row, List<AgentSession> rows) => [
+      for (final item in trackerHeldBy(row, lists, rows: rows)) item.number,
+    ];
+
+    expect(held(resumed, [resumed, holder]), [6]);
+    expect(held(holder, [resumed, holder]), [5, 6]);
+    expect(held(resumed, [resumed]), [5, 6], reason: 'its process is gone');
+  });
+
   test('names what the row holds: leads first, then tasks, by number', () {
     final lists = [
       list('/p', [

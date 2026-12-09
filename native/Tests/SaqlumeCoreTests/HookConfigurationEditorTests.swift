@@ -1477,11 +1477,11 @@ final class HookConfigurationEditorTests: XCTestCase {
             )
             if vendor == .claude {
                 let picker = try groups(event: "PermissionRequest", object: installed)
-                    .filter { $0["matcher"] as? String == "AskUserQuestion" }
+                    .filter { $0["matcher"] as? String == ClaudeHookAdapter.questionGuardMatcher }
                 XCTAssertEqual(picker.count, 1)
                 XCTAssertEqual(
                     try handlers(group: picker[0])[0]["timeout"] as? Int,
-                    Int(ClaudeHookAdapter.pickerGuardTimeout),
+                    Int(ClaudeHookAdapter.questionGuardTimeout),
                     "the picker waits on its owner as long as Claude Code lets it"
                 )
             }
@@ -1623,10 +1623,10 @@ final class HookConfigurationEditorTests: XCTestCase {
         try editor.install(vendor: .claude, bridgeURL: bridgeURL)
         let installed = try Data(contentsOf: claudeSettingsURL)
         let cases: [(String, String?, Any?, [HookRepairReason])] = [
-            ("PermissionRequest", "AskUserQuestion", 2, [.pickerGuardMissing]),
-            ("PermissionRequest", "AskUserQuestion", nil, [.pickerGuardMissing]),
-            ("PermissionRequest", "AskUserQuestion", 86_399, [.pickerGuardMissing]),
-            ("PermissionRequest", "AskUserQuestion", 90_000, []),
+            ("PermissionRequest", ClaudeHookAdapter.questionGuardMatcher, 2, [.questionGuardMissing]),
+            ("PermissionRequest", ClaudeHookAdapter.questionGuardMatcher, nil, [.questionGuardMissing]),
+            ("PermissionRequest", ClaudeHookAdapter.questionGuardMatcher, 86_399, [.questionGuardMissing]),
+            ("PermissionRequest", ClaudeHookAdapter.questionGuardMatcher, 90_000, []),
             ("PreToolUse", "Bash", 1, [.guardMissing]),
             ("PreToolUse", "Bash", nil, []),
             ("Stop", nil, "5", [.stopGuardMissing]),

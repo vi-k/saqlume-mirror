@@ -430,6 +430,17 @@ final class ProcessTreeBuilderTests: XCTestCase {
         XCTAssertNil(details.executablePath)
     }
 
+    /// `proc_listallpids` says a failure by 0 and `errno`, not by a negative
+    /// count: a machine without a process is none. Read as an empty list,
+    /// every holder of a task or a phone would be dead to the cycle, and
+    /// anyone could take it up (the third review of task 179).
+    func testDarwinLibprocReadsNoProcessesAsAFailure() throws {
+        let system = DarwinLibprocSystem(calls: ListingDarwinLibprocCalls(
+            result: LibprocCallResult(value: 0, errorCode: ENOMEM)))
+
+        XCTAssertThrowsError(try system.listProcessIDs())
+    }
+
     func testDarwinLibprocStillReportsAHardPathFailure() throws {
         let system = DarwinLibprocSystem(calls: ZeroedDarwinLibprocCalls(pathErrorCode: EPERM))
         let metadata = try XCTUnwrap(try system.processMetadata(pid: 4_242))
@@ -610,6 +621,34 @@ private struct FixtureDarwinLibprocCalls: DarwinLibprocCalling {
         byteCount: UInt32
     ) -> LibprocCallResult {
         LibprocCallResult(value: 0, errorCode: 0)
+    }
+}
+
+private struct ListingDarwinLibprocCalls: DarwinLibprocCalling {
+    let result: LibprocCallResult
+
+    func listAllProcessIDs(
+        buffer: UnsafeMutableRawPointer?,
+        byteCount: Int32
+    ) -> LibprocCallResult {
+        result
+    }
+
+    func processInfo(
+        pid: Int32,
+        flavor: Int32,
+        buffer: UnsafeMutableRawPointer?,
+        byteCount: Int32
+    ) -> LibprocCallResult {
+        LibprocCallResult(value: 0, errorCode: EINVAL)
+    }
+
+    func processPath(
+        pid: Int32,
+        buffer: UnsafeMutableRawPointer?,
+        byteCount: UInt32
+    ) -> LibprocCallResult {
+        LibprocCallResult(value: 0, errorCode: EINVAL)
     }
 }
 

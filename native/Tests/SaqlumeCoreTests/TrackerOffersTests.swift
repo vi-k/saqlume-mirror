@@ -90,10 +90,11 @@ final class TrackerOffersTests: XCTestCase {
     @discardableResult
     private func offer(
         _ desk: TrackerDesk, _ number: Int, by: TrackerAgent? = nil, title: String = "Export drops the zone",
-        text: String = "Not this task's work: the reports show the wrong hour.", project: String? = nil
+        text: String = "Not this task's work: the reports show the wrong hour.", project: String? = nil,
+        advice: TrackerOfferAdvice? = nil
     ) async throws -> TrackerIndex {
         try await desk.apply(
-            .agentOffer(number: number, by: by ?? agent, title: title, text: text, project: project))
+            .agentOffer(number: number, by: by ?? agent, title: title, text: text, project: project, advice: advice))
     }
 
     private func decide(_ desk: TrackerDesk, _ number: Int, _ offer: Int, _ decision: TrackerOfferState)
@@ -241,6 +242,109 @@ final class TrackerOffersTests: XCTestCase {
             notes(file).first { $0.hasPrefix("offer 1 ") },
             "offer 1 by task 167 - offers: Export drops the zone\n\n"
                 + "Not this task's work: the reports show the wrong hour.")
+    }
+
+    // MARK: The session's recommendation (task 185)
+
+    /// The note names the session's recommendation on its own line, after
+    /// `into:` and before the blank line, its reason after it; the offer
+    /// reads it back, and its text stays without the line.
+    func testAnOfferNamesItsRecommendation() async throws {
+        let desk = try await desk()
+        let file = try await task(desk, "Login", "status: working\nsession: claude A\n")
+
+        try await offer(
+            desk, 1, advice: TrackerOfferAdvice(decision: .task, reason: "Old menus: this task did not touch them."))
+        try await offer(
+            desk, 1, title: "flutter_svg flips the arrow", text: "A bug of the library.",
+            project: "/Users/owner/dev/flutter_svg", advice: TrackerOfferAdvice(decision: .drop))
+
+        XCTAssertEqual(
+            notes(file).first { $0.hasPrefix("offer 1 ") },
+            "offer 1 by app: Export drops the zone\nrecommend: task: Old menus: this task did not touch them.\n\n"
+                + "Not this task's work: the reports show the wrong hour.")
+        XCTAssertEqual(
+            notes(file).first { $0.hasPrefix("offer 2 ") },
+            "offer 2 by app: flutter_svg flips the arrow\ninto: /Users/owner/dev/flutter_svg\nrecommend: drop\n\n"
+                + "A bug of the library.")
+        XCTAssertEqual(
+            TrackerFormat.offers(in: TrackerFormat.parse(read(file))),
+            [
+                TrackerOffer(
+                    number: 1, title: "Export drops the zone",
+                    text: "Not this task's work: the reports show the wrong hour.", by: "app", project: nil,
+                    advice: TrackerOfferAdvice(decision: .task, reason: "Old menus: this task did not touch them.")),
+                TrackerOffer(
+                    number: 2, title: "flutter_svg flips the arrow", text: "A bug of the library.", by: "app",
+                    project: "/Users/owner/dev/flutter_svg", advice: TrackerOfferAdvice(decision: .drop)),
+            ])
+        // The header holds the states alone: a recommendation decides nothing.
+        XCTAssertEqual(TrackerFormat.parse(read(file)).value("offers"), "1=open,2=open")
+    }
+
+    /// An offer with no recommendation is written as before task 185, byte
+    /// for byte.
+    func testAnOfferWithNoRecommendationIsWrittenAsBefore() {
+        XCTAssertEqual(
+            TrackerFormat.offerNote(number: 3, by: "app", title: "T", text: "X.", project: "/p"),
+            "offer 3 by app: T\ninto: /p\n\nX.\n")
+        XCTAssertEqual(
+            TrackerFormat.offerNote(number: 3, by: "app", title: "T", text: "X.", project: nil, advice: nil),
+            "offer 3 by app: T\n\nX.\n")
+        XCTAssertEqual(
+            TrackerFormat.offerNote(
+                number: 3, by: "app", title: "T", text: "X.", project: nil,
+                advice: TrackerOfferAdvice(decision: .fix, reason: "Two\nlines")),
+            "offer 3 by app: T\nrecommend: fix: Two lines\n\nX.\n")
+    }
+
+    /// An old note reads as it did; a recommendation of a word the tracker
+    /// does not know, `open` among them, is no recommendation, and its line
+    /// leaves the text.
+    func testAnUnknownRecommendationReadsAsNone() {
+        func offer(_ text: String) -> TrackerOffer? {
+            TrackerFormat.offer(in: TrackerEntry(at: "2026-12-09 10:00", author: "note", text: text))
+        }
+        XCTAssertEqual(
+            offer("offer 1 by app: T\n\nrecommend: task\nX.\n"),
+            TrackerOffer(number: 1, title: "T", text: "recommend: task\nX.", by: "app", project: nil),
+            "a line of the text after the blank one is the text")
+        for word in ["maybe", "open", "", "task:"] {
+            XCTAssertEqual(
+                offer("offer 1 by app: T\ninto: /p\nrecommend: \(word)\n\nX.\n"),
+                TrackerOffer(number: 1, title: "T", text: "X.", by: "app", project: "/p"), word)
+        }
+        XCTAssertEqual(
+            offer("offer 1 by app: T\nrecommend: fix\n\nX.")?.advice,
+            TrackerOfferAdvice(decision: .fix))
+        XCTAssertEqual(
+            offer("offer 1 by app: T\nrecommend: drop: \n\nX.")?.advice,
+            TrackerOfferAdvice(decision: .drop), "an empty reason is none")
+    }
+
+    /// A task made of an offer carries its text alone, not the
+    /// recommendation's line.
+    func testATaskOfARecommendedOfferCarriesNoRecommendation() async throws {
+        let desk = try await desk()
+        try await task(desk, "Login", "status: working\nsession: claude A\n")
+        try await offer(desk, 1, advice: TrackerOfferAdvice(decision: .task, reason: "Big."))
+
+        let index = try await decide(desk, 1, 1, .task)
+
+        let made = try XCTUnwrap(index.item(2))
+        let text = read(made.folder + "/task.md")
+        XCTAssertFalse(text.contains("recommend"), text)
+        XCTAssertEqual(
+            TrackerFormat.parse(text).body.trimmingCharacters(in: .whitespacesAndNewlines),
+            "Not this task's work: the reports show the wrong hour.")
+    }
+
+    /// The standard workflow asks a session to name its recommendation, in
+    /// both languages, and a copy hears of it by the new version.
+    func testTheStandardWorkflowAsksForTheRecommendation() {
+        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 9)
+        XCTAssertEqual(TrackerWorkflowStandard.text(.en).components(separatedBy: "recommend").count - 1, 2)
+        XCTAssertEqual(TrackerWorkflowStandard.text(.ru).components(separatedBy: "рекомендаци").count - 1, 2)
     }
 
     // MARK: No close with an open offer

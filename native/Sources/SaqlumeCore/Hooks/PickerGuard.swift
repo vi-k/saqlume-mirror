@@ -242,21 +242,34 @@ struct PickerGuard: Sendable {
 /// bridge left behind would hold the picker in the window for a day.
 struct UnixSocketPickerGuardLine: PickerGuardLine {
     /// How long the guard waits for the owner: the hook's own timeout
-    /// (`ClaudeHookAdapter.pickerGuardTimeout`).
-    static let patience: Duration = .seconds(ClaudeHookAdapter.pickerGuardTimeout)
+    /// (`ClaudeHookAdapter.questionGuardTimeout`).
+    static let patience: Duration = .seconds(ClaudeHookAdapter.questionGuardTimeout)
 
     /// How long the guard waits before it asks again.
     static let pause: Duration = .seconds(1)
 
     private let line: UnixSocketHelperLine
     private let patience: Duration
+    private let route: String
+    private let waitsForHelper: Bool
 
     /// The bridge's parent when the line was made.
     private let parent = getppid()
 
-    init(socketURL: URL, patience: Duration = Self.patience) {
+    /// [route] is the question's: `ask_picker`, or `ask_permission` for the
+    /// permission guard (`PermissionGuard`). Without [waitsForHelper] a
+    /// helper away at the first ask ends it: the question is the terminal's,
+    /// and a session without Saqlume does not wait on it.
+    init(
+        socketURL: URL,
+        route: String = "ask_picker",
+        waitsForHelper: Bool = true,
+        patience: Duration = Self.patience
+    ) {
         line = UnixSocketHelperLine(socketURL: socketURL, client: "saqlume-hook")
         self.patience = patience
+        self.route = route
+        self.waitsForHelper = waitsForHelper
     }
 
     /// Asks again, a second apart, while the helper is away or answers that
@@ -268,7 +281,11 @@ struct UnixSocketPickerGuardLine: PickerGuardLine {
     func answers(_ request: [String: JSONValue]) -> JSONValue? {
         let line = line
         let patience = patience
-        return Self.whileParentLives(parent) { Self.ask(line, request, patience: patience) }
+        let route = route
+        let waitsForHelper = waitsForHelper
+        return Self.whileParentLives(parent) {
+            Self.ask(line, request, route: route, waitsForHelper: waitsForHelper, patience: patience)
+        }
     }
 
     /// [work]'s answer, waited for while the bridge's parent is [parent];
@@ -295,23 +312,32 @@ struct UnixSocketPickerGuardLine: PickerGuardLine {
         return answer.value
     }
 
+    /// [request] asked on [route] until an answer, a refusal or the end of
+    /// [patience]; again after a pause while the helper is away or answers
+    /// `again`. Without [waitsForHelper], a helper away before any held the
+    /// question ends it at once.
     static func ask(
         _ line: some PickerAskingLine,
         _ request: [String: JSONValue],
+        route: String = "ask_picker",
+        waitsForHelper: Bool = true,
         patience: Duration,
         pause: Duration = Self.pause,
         clock: ContinuousClock = ContinuousClock()
     ) -> JSONValue? {
         let deadline = clock.now + patience
+        // Once a helper held the question, its restart is waited for.
+        var waits = waitsForHelper
         while true {
             let left = deadline - clock.now
             guard left > .zero else { return nil }
             do {
-                let answer = try line.askBlocking("ask_picker", request, patience: left)
+                let answer = try line.askBlocking(route, request, patience: left)
                 guard case let .object(payload) = answer, payload["again"] == .bool(true) else { return answer }
+                waits = true
             } catch let error as HelperLineError {
                 switch error {
-                case .noHelper, .unreachable: break
+                case .noHelper, .unreachable: if !waits { return nil }
                 case .timedOut: return nil
                 }
             } catch {

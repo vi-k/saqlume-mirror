@@ -27,6 +27,40 @@ final class StatusLineBridgeTests: XCTestCase {
             ContextWindow(usedPercentage: 31, totalInputTokens: 61_234, contextWindowSize: 200_000))
     }
 
+    /// The report names the login of the line's own process, as its
+    /// environment picks the store: the numbers are that login's (task 246).
+    /// Only the two variables that pick it go into the report.
+    func testTheReportNamesTheLoginOfItsOwnEnvironment() throws {
+        let environment = [
+            "CLAUDE_SECURESTORAGE_CONFIG_DIR": "/Users/someone/.claude-auth-2",
+            "CLAUDE_CONFIG_DIR": "/Users/someone/.claude-work",
+            "HOME": "/Users/someone",
+        ]
+        let login = try XCTUnwrap(StatusLineBridge.login(environment: environment))
+        XCTAssertEqual(login, ClaudeLogin(
+            storage: "/Users/someone/.claude-auth-2", configDirectory: "/Users/someone/.claude-work"))
+        XCTAssertEqual(login.accountSlot, "c2")
+        XCTAssertEqual(StatusLineBridge.login(environment: ["HOME": "/Users/someone"]), .unnamed)
+        XCTAssertEqual(
+            StatusLineBridge.login(environment: ["CLAUDE_SECURESTORAGE_CONFIG_DIR": ""]), ClaudeLogin(storage: ""))
+        // A folder the route would refuse with the whole report names no
+        // login: the row names it then.
+        XCTAssertNil(StatusLineBridge.login(environment: ["CLAUDE_CONFIG_DIR": "/Users/someone/.claude\n-work"]))
+        XCTAssertNil(StatusLineBridge.login(
+            environment: ["CLAUDE_SECURESTORAGE_CONFIG_DIR": String(repeating: "a", count: 4_097)]))
+
+        let report = try XCTUnwrap(
+            StatusLineBridge.report(from: try statusLine(), receivedAt: receivedAt, login: login))
+        XCTAssertEqual(report.login, login)
+        let frame = try StatusLineBridge.frame(for: report, requestID: "status-line-1")
+        let request = try ProtocolCodec.decodeRequest(Data(frame.dropLast()))
+        XCTAssertEqual(request.payload["login"], .object([
+            "storage": .string("/Users/someone/.claude-auth-2"),
+            "config_directory": .string("/Users/someone/.claude-work"),
+        ]))
+        XCTAssertNil(frame.range(of: Data("HOME".utf8)))
+    }
+
     /// The context of the line: its percentage of the window before the
     /// compaction (Claude Code 2.1.336 and later), clamped to 0…100, the
     /// tokens in it and the whole window. A number of another shape leaves
@@ -302,6 +336,16 @@ final class StatusLineBridgeTests: XCTestCase {
                 sessionID: full.sessionID, windows: [:], timestamp: receivedAt,
                 context: ContextWindow(usedPercentage: 41.5, totalInputTokens: 0, contextWindowSize: 1)),
             RateLimitReport(sessionID: full.sessionID, windows: [:], timestamp: receivedAt, contextCleared: true),
+            RateLimitReport(
+                sessionID: full.sessionID, windows: full.windows, timestamp: receivedAt,
+                login: ClaudeLogin(storage: "/Users/someone/.claude-auth-1")),
+            RateLimitReport(
+                sessionID: full.sessionID, windows: full.windows, timestamp: receivedAt,
+                login: ClaudeLogin(configDirectory: "/Users/someone/.claude-work")),
+            RateLimitReport(
+                sessionID: full.sessionID, windows: full.windows, timestamp: receivedAt,
+                login: ClaudeLogin(storage: "")),
+            RateLimitReport(sessionID: full.sessionID, windows: full.windows, timestamp: receivedAt, login: .unnamed),
         ]
 
         for report in reports {
@@ -347,9 +391,38 @@ final class StatusLineBridgeTests: XCTestCase {
         }
     }
 
+    /// The helper reads a login of the exact shape the bridge writes and
+    /// refuses any other: a key it does not know, a value that is not a
+    /// string, a folder past a path's length or one with a control in it.
+    func testTheRouteRefusesALoginOfAnotherShape() throws {
+        func payload(_ login: JSONValue) -> [String: JSONValue] {
+            [
+                "vendor": .string("claude"), "session_id": .string("session-1"),
+                "timestamp": .string("2026-12-03T13:00:00Z"), "login": login,
+            ]
+        }
+        XCTAssertNoThrow(try HelperRouteRequest.decode(
+            kind: .rateLimits, payload: payload(.object(["storage": .string("/Users/someone/.claude-auth-1")]))))
+        XCTAssertNoThrow(try HelperRouteRequest.decode(kind: .rateLimits, payload: payload(.object([:]))))
+
+        let refused: [JSONValue] = [
+            .null,
+            .string("c1"),
+            .object(["storage": .number(1)]),
+            .object(["storage": .null]),
+            .object(["slot": .string("c1")]),
+            .object(["storage": .string(String(repeating: "a", count: 4_097))]),
+            .object(["config_directory": .string("/Users/someone/.claude\n-auth-1")]),
+        ]
+        for login in refused {
+            XCTAssertThrowsError(
+                try HelperRouteRequest.decode(kind: .rateLimits, payload: payload(login)), "\(login)")
+        }
+    }
+
     /// Each line of the route's fixture reads the same as a frame the bridge
-    /// built — the numbers, and the `null` of a context gone: the two are one
-    /// contract.
+    /// built — the numbers, the login, and the `null` of a context gone: the
+    /// two are one contract.
     func testTheRouteFixtureIsTheShapeTheBridgeSends() throws {
         let fixture = try String(
             contentsOf: repositoryRoot.appendingPathComponent("protocol/fixtures/requests/rate_limits.jsonl"),
@@ -358,23 +431,26 @@ final class StatusLineBridgeTests: XCTestCase {
         let lines = fixture.split(separator: "\n")
         XCTAssertEqual(lines.count, 2)
         var cleared = 0
+        var named = 0
         for line in lines {
             let fromFixture = try ProtocolCodec.decodeRequest(Data(line.utf8))
             guard case let .rateLimits(report) = try HelperRouteRequest.decode(
                 kind: .rateLimits, payload: fromFixture.payload
             ) else { return XCTFail("not a rate_limits request") }
             if report.contextCleared { cleared += 1 }
+            if report.login != nil { named += 1 }
 
             let frame = try StatusLineBridge.frame(for: report, requestID: fromFixture.requestID)
             let built = try ProtocolCodec.decodeRequest(Data(frame.dropLast()))
 
             XCTAssertEqual(Set(built.payload.keys), Set(fromFixture.payload.keys))
             XCTAssertEqual(built.type, fromFixture.type)
-            for key in ["vendor", "session_id", "five_hour", "seven_day", "context"] {
+            for key in ["vendor", "session_id", "five_hour", "seven_day", "context", "login"] {
                 XCTAssertEqual(built.payload[key], fromFixture.payload[key], key)
             }
         }
         XCTAssertEqual(cleared, 1, "the line of a context gone")
+        XCTAssertEqual(named, 1, "a line naming its login, and one of a bridge that does not")
     }
 
     /// A report the helper never got is said out loud, as a lost event is

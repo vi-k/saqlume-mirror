@@ -90,6 +90,15 @@ struct TrackerItem: Equatable, Sendable, Codable {
     /// The sessions that held the item and let go of it
     /// (`TrackerDocument.heldBefore`, task 182).
     var heldBefore: [String] = []
+    /// The place of its close among those held by a session
+    /// (`TrackerDocument.closeOrder`, task 182); nil while open, for one
+    /// closed with nobody holding it and for one closed before the key. On
+    /// the wire too, left out while nil.
+    var closeOrder: Int? = nil
+    /// The root process of the holder and of `heard`
+    /// (`TrackerDocument.sessionProcess`, task 179). On the wire too.
+    var sessionProcess: ProcessIdentity? = nil
+    var heardProcess: ProcessIdentity? = nil
 
     /// A new field of the item goes here too, or it is lost from the wire.
     private enum CodingKeys: String, CodingKey {
@@ -97,7 +106,7 @@ struct TrackerItem: Equatable, Sendable, Codable {
         case images, headerBroken, duplicate, session, mode, tags, type
         case stage, entered, skipped, accepted, heard, atGate, marked, waitSince
         case isRelease, release, next, foundIn, waits, woke, offers, stamp, limits
-        case heldBy, heldBefore
+        case heldBy, heldBefore, closeOrder, sessionProcess, heardProcess
     }
 
     /// The numbers of the offers that wait for the owner's decision.

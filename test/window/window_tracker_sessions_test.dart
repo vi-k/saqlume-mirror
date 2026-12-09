@@ -4,6 +4,7 @@ import 'package:saqlume/panel/blocks/agent_sections.dart';
 import 'package:saqlume/panel/blocks/section_colours.dart';
 import 'package:saqlume/panel/blocks/session_sections.dart';
 import 'package:saqlume/panel/compact_panel.dart';
+import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/window/centre.dart';
 import 'package:saqlume/window/window_tracker_sessions.dart';
 
@@ -147,6 +148,76 @@ void main() {
     await hostAsks(tester, 'beforeQuit');
   });
 
+  // Task 179: the holder's process `/clear`ed, and another process
+  // `/resume`d its old conversation. The tracker still names the old id
+  // with the holder's process: its console is the row of that process,
+  // whatever conversation it shows now. A process the window has no row of
+  // is by the holder's id.
+  testWidgets("a holder of a process is that process's console, not another "
+      "row's of the same conversation", (tester) async {
+    const resumedJob = '5a6b7c8d';
+    const started = '2026-08-24T08:00:00.123Z';
+    final world = FakeConsoleWorld();
+    addTearDown(world.cleanUp);
+    final opened = await openWindow(
+      tester,
+      helper,
+      world: world,
+      snapshot: snapshotJson(
+        agents: [
+          agentSessionJson(
+            id: 'cleared',
+            vendor: 'claude',
+            name: 'cleared',
+            conversationId: 'conv-b',
+            jobId: job,
+            pid: 4242,
+            startedAt: started,
+          ),
+          agentSessionJson(
+            id: 'resumed',
+            vendor: 'claude',
+            name: 'resumed',
+            conversationId: 'conv-a',
+            jobId: resumedJob,
+            pid: 5353,
+            startedAt: '2026-08-24T09:00:00.000Z',
+          ),
+        ],
+      ),
+    );
+    final host = tester
+        .widget<CompactPanel>(find.byType(CompactPanel).first)
+        .host;
+    final conductor = opened.consoles.conductor;
+    final sessions = windowTrackerSessions(
+      opened.controller,
+      conductor,
+      host,
+      const NativeControl(),
+    );
+    final held = TrackerProcess(
+      pid: 4242,
+      startTime: DateTime.parse(started).microsecondsSinceEpoch + 456,
+    );
+
+    sessions.consoleOf('claude conv-a', held)!.open();
+    await settle(tester);
+    expect(conductor.shown?.job, job, reason: "the holder's process");
+
+    // A process with no row has no console, and is not live: the row of
+    // the same conversation is another process's (task 179).
+    const gone = TrackerProcess(pid: 77, startTime: 1);
+    expect(sessions.consoleOf('claude conv-a', gone), isNull);
+    expect(sessions.liveOf('claude conv-a', gone), isFalse);
+    expect(sessions.liveOf('claude conv-a', held), isTrue);
+    expect(sessions.consoleOf('claude conv-a', null)?.canEnd, isTrue);
+    sessions.consoleOf('claude conv-a', null)!.open();
+    await settle(tester);
+    expect(conductor.shown?.job, resumedJob, reason: 'no process: by the id');
+    await hostAsks(tester, 'beforeQuit');
+  });
+
   testWidgets('a holder is live as the helper calls it in the snapshot, its '
       'row or none', (tester) async {
     final opened = await openWindow(
@@ -256,6 +327,149 @@ void main() {
   // «бери малую: ▶ открывает терминал» (the owner's word of 2026-12-04):
   // Claude Code run in a terminal of the window has no job, and ▶ stood
   // grey over it as over a session outside the window.
+  // Two terminals of the window show the thread; the one of another
+  // process stands first. The holder's process finds its own row, and
+  // the console is that row's terminal, not the first one showing the
+  // thread (the sixth review of task 179).
+  testWidgets('a holder of a process is the terminal of its own row, not '
+      'another showing its thread', (tester) async {
+    const newThread = '01a163dc-9f7e-7c63-b187-b82275ddc240';
+    const startedAt = '2026-08-24T08:00:00.000Z';
+    final world = FakeConsoleWorld();
+    addTearDown(world.cleanUp);
+    final opened = await openWindow(tester, helper, world: world);
+    final host = tester
+        .widget<CompactPanel>(find.byType(CompactPanel).first)
+        .host;
+    final conductor = opened.consoles.conductor;
+
+    host.resumeThread('~', thread);
+    await settle(tester);
+    final other = conductor.shellTerminals.single;
+    for (var turn = 0; turn < 10 && other.shell.tty == null; turn++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    final otherTty = other.shell.tty;
+    host.resumeThread('~', newThread);
+    await settle(tester);
+    final own = conductor.shellTerminals.singleWhere(
+      (terminal) => terminal.id != other.id,
+    );
+    for (var turn = 0; turn < 10 && own.shell.tty == null; turn++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    final ownTty = own.shell.tty;
+    expect(otherTty, isNotNull);
+    expect(ownTty, isNotNull);
+    expect(ownTty, isNot(otherTty));
+    helper.publish(
+      snapshotJson(
+        capturedAt: '2026-08-24T08:01:00.000Z',
+        agents: [
+          agentSessionJson(
+            id: 'other',
+            pid: 111,
+            tty: otherTty,
+            threadId: thread,
+            own: true,
+          ),
+          agentSessionJson(
+            id: 'own',
+            pid: 222,
+            tty: ownTty,
+            threadId: newThread,
+            own: true,
+          ),
+        ],
+      ),
+    );
+    await settle(tester);
+    final sessions = windowTrackerSessions(
+      opened.controller,
+      conductor,
+      host,
+      const NativeControl(),
+    );
+    final process = TrackerProcess(
+      pid: 222,
+      startTime: DateTime.parse(startedAt).microsecondsSinceEpoch,
+    );
+    expect(sessions.rowIdOf('codex $thread', process), 'own');
+    final input = sessions.consoleOf('codex $thread', process)!;
+    expect(input.canEnd, isTrue);
+    input.end();
+    await settle(tester);
+
+    final terminals = conductor.shellTerminals
+        .map((terminal) => terminal.id)
+        .toList();
+    await hostAsks(tester, 'beforeQuit');
+    expect(terminals, [other.id]);
+  });
+
+  // The holder's process runs codex in a terminal outside the window, on
+  // another thread by now; a terminal of the window opened the holder's
+  // thread for another process, its row not yet in the snapshot. That
+  // terminal is not the holder's console (the seventh review of task 179).
+  testWidgets('a holder of a process in a terminal outside the window has '
+      'no console in a terminal of the window showing its thread', (
+    tester,
+  ) async {
+    const newThread = '01a163dc-9f7e-7c63-b187-b82275ddc240';
+    const startedAt = '2026-08-24T08:00:00.000Z';
+    final world = FakeConsoleWorld();
+    addTearDown(world.cleanUp);
+    final opened = await openWindow(tester, helper, world: world);
+    final host = tester
+        .widget<CompactPanel>(find.byType(CompactPanel).first)
+        .host;
+    final conductor = opened.consoles.conductor;
+
+    host.resumeThread('~', thread);
+    await settle(tester);
+    final other = conductor.shellTerminals.single;
+    for (var turn = 0; turn < 10 && other.shell.tty == null; turn++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(other.shell.tty, isNotNull);
+    expect(other.shell.tty, isNot('ttys777'));
+    helper.publish(
+      snapshotJson(
+        capturedAt: '2026-08-24T08:01:00.000Z',
+        agents: [
+          agentSessionJson(
+            id: 'outside',
+            pid: 222,
+            tty: 'ttys777',
+            threadId: newThread,
+            own: false,
+          ),
+        ],
+      ),
+    );
+    await settle(tester);
+    final sessions = windowTrackerSessions(
+      opened.controller,
+      conductor,
+      host,
+      const NativeControl(),
+    );
+    final process = TrackerProcess(
+      pid: 222,
+      startTime: DateTime.parse(startedAt).microsecondsSinceEpoch,
+    );
+    expect(sessions.rowIdOf('codex $thread', process), 'outside');
+    final input = sessions.consoleOf('codex $thread', process);
+    expect(input, isNull);
+    if (input?.canEnd ?? false) input!.end();
+    await settle(tester);
+    final terminalIds = conductor.shellTerminals
+        .map((terminal) => terminal.id)
+        .toList();
+    await hostAsks(tester, 'beforeQuit');
+    expect(terminalIds, [other.id]);
+  });
+
   testWidgets("Claude Code in a terminal of the window is opened by ▶ and "
       'typed into never', (tester) async {
     final world = FakeConsoleWorld();

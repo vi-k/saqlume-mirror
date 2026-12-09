@@ -96,6 +96,18 @@ private final class LiveSet: @unchecked Sendable {
     }
 }
 
+/// The processes a case lets run, changed as it goes.
+private final class ProcessSet: @unchecked Sendable {
+    private let lock = NSLock()
+    private var processes: Set<ProcessIdentity>
+
+    init(_ processes: ProcessIdentity...) { self.processes = Set(processes) }
+
+    func has(_ process: ProcessIdentity) -> Bool { lock.withLock { processes.contains(process) } }
+
+    func set(_ processes: ProcessIdentity...) { lock.withLock { self.processes = Set(processes) } }
+}
+
 private final class TestClock: @unchecked Sendable {
     private let lock = NSLock()
     private var current: Date
@@ -194,11 +206,11 @@ final class DeviceLeaseDeskTests: XCTestCase {
     private func makeDesk(
         store: any DeviceLeaseStore = MemoryLeaseStore(), clock: TestClock? = nil,
         sleeper: ManualSleeper = ManualSleeper(), grants: GrantLog = GrantLog(),
-        live: LiveSet = LiveSet()
+        live: LiveSet = LiveSet(), running: @escaping @Sendable (ProcessIdentity) -> Bool = { _ in true }
     ) -> (DeviceLeaseDesk, TestClock, ManualSleeper) {
         let clock = clock ?? TestClock(t0)
         let desk = DeviceLeaseDesk(
-            store: store, clock: { clock.now }, isLive: { live.isLive($0) },
+            store: store, clock: { clock.now }, isLive: { live.isLive($0) }, isRunning: running,
             sleeper: { try await sleeper.sleep($0) },
             granted: { grants.add($0) })
         return (desk, clock, sleeper)
@@ -677,14 +689,16 @@ final class DeviceLeaseDeskTests: XCTestCase {
     /// taken for the new id, as a lease in the book would have been.
     func testARowReadLateGoesToTheIdItsHolderWasHandedOnTo() async throws {
         let store = FlakyLeaseStore()
-        try await store.inner.save(lease("P1", alice))
+        var row = lease("P1", alice)
+        row.process = leftIn
+        try await store.inner.save(row)
         await store.failReads(true)
         let (desk, _, _) = makeDesk(store: store)
         do {
             try await desk.load()
             XCTFail("the read was to fail")
         } catch {}
-        let moved = try await desk.rekey(from: alice, to: bob)
+        let moved = try await desk.rekey(from: alice, to: bob, process: leftIn)
         XCTAssertFalse(moved)
 
         await store.failReads(false)
@@ -755,17 +769,17 @@ final class DeviceLeaseDeskTests: XCTestCase {
     }
 
     /// A waiter's drop is told apart from a holder's, under the id the desk
-    /// knows it by now: a call named by the old id after a rename leaves the
-    /// place the rename moved.
+    /// knows it by now: a call of the process named by the id it left after
+    /// a rename leaves the place the rename moved.
     func testADropTellsALeftPlaceFromALetGoLease() async throws {
         let store = MemoryLeaseStore()
         let (desk, _, _) = makeDesk(store: store)
         let carol = LeaseHolder.session(vendor: .claude, sessionID: "carol")
         _ = try await desk.take(phone(serial), by: alice, for: nil, apps: nil, queue: false)
-        _ = try await desk.take(phone(serial), by: bob, for: nil, apps: nil, queue: true)
-        _ = try await desk.rekey(from: bob, to: carol)
+        _ = try await desk.take(phone(serial), by: bob, process: leftIn, for: nil, apps: nil, queue: true)
+        _ = try await desk.rekey(from: bob, to: carol, process: leftIn)
 
-        let left = try await desk.dropOrUnqueue(device: serial, by: bob)
+        let left = try await desk.dropOrUnqueue(device: serial, by: bob, process: leftIn)
 
         XCTAssertEqual(left, .unqueued)
         var snapshot = await desk.snapshot()
@@ -843,62 +857,165 @@ final class DeviceLeaseDeskTests: XCTestCase {
         XCTAssertEqual(stored.map(\.holder), [bob])
     }
 
+    /// The process a session ran in, and one that `/resume`d its
+    /// conversation.
+    private let leftIn = ProcessIdentity(pid: 10, startTime: 1, uid: 501)
+    private let resumedIn = ProcessIdentity(pid: 20, startTime: 2, uid: 501)
+
     /// `take_device` names its caller before two awaits: a call named by the
-    /// id the cycle has since handed on reaches the desk after `rekey`, and
-    /// the lease stands under the new id, not under one that is dead once
-    /// the cycle ends (the lease model's forgetful.cfg).
-    func testATakeNamedByAnIdHandedOnHoldsUnderTheNewId() async throws {
+    /// id before `/clear` reaches the desk after the cycle's `rekey`, and the
+    /// lease stands under the id the process goes by now, not under one that
+    /// is dead once the cycle ends (the lease model's forgetful.cfg). The
+    /// desk knows it by the process: the same id from another process is
+    /// another conversation (task 179).
+    func testATakeOfTheProcessUnderItsIdBeforeHoldsUnderTheNewId() async throws {
         let store = MemoryLeaseStore()
         let (desk, _, _) = makeDesk(store: store)
         let carol = LeaseHolder.session(vendor: .claude, sessionID: "carol")
-        let moved = try await desk.rekey(from: alice, to: carol)
+        let moved = try await desk.rekey(from: alice, to: carol, process: leftIn)
         XCTAssertFalse(moved)
 
-        let outcome = try await desk.take(phone(serial), by: alice, for: nil, apps: nil, queue: false)
+        let outcome = try await desk.take(phone(serial), by: alice, process: leftIn, for: nil, apps: nil, queue: false)
 
         guard case .taken(let lease) = outcome else { return XCTFail("\(outcome)") }
         XCTAssertEqual(lease.holder, carol)
-        let current = await desk.current(alice)
+        XCTAssertEqual(lease.process, leftIn)
+        let current = await desk.current(alice, process: leftIn)
+        let theirs = await desk.current(alice, process: resumedIn)
         XCTAssertEqual(current, carol)
+        XCTAssertEqual(theirs, alice)
         let stored = try await store.all()
         XCTAssertEqual(stored.map(\.holder), [carol])
+        XCTAssertEqual(stored.map(\.process), [leftIn])
     }
 
-    /// Two `/clear` in a row: a call named by the first id lands under the
-    /// last, and a drop by it drops the last id's lease.
-    func testAnIdHandedOnTwiceSpeaksForTheLastId() async throws {
+    /// A process's calls under its id before a `/clear` the cycle has not
+    /// renamed yet, and after, are its: one phone, extended and let go of
+    /// under either.
+    func testAProcessHoldsItsPhoneUnderEitherIdOfItsClear() async throws {
         let (desk, _, _) = makeDesk()
         let carol = LeaseHolder.session(vendor: .claude, sessionID: "carol")
-        let dave = LeaseHolder.session(vendor: .claude, sessionID: "dave")
-        _ = try await desk.rekey(from: alice, to: carol)
-        _ = try await desk.rekey(from: carol, to: dave)
+        _ = try await desk.take(phone(serial), by: alice, process: leftIn, for: nil, apps: nil, queue: false)
 
-        _ = try await desk.take(phone(serial), by: alice, for: nil, apps: nil, queue: false)
-        let held = await desk.snapshot().leases.map(\.holder)
-        XCTAssertEqual(held, [dave])
+        let again = try await desk.take(phone(serial), by: carol, process: leftIn, for: nil, apps: nil, queue: false)
+        guard case .extended(let lease) = again else { return XCTFail("\(again)") }
+        XCTAssertEqual(lease.holder, alice)
+        let dropped = try await desk.drop(device: serial, by: carol, process: leftIn)
 
-        let dropped = try await desk.drop(device: serial, by: carol)
-        XCTAssertEqual(dropped?.holder, dave)
+        XCTAssertEqual(dropped?.holder, alice)
         let left = await desk.snapshot().leases
         XCTAssertEqual(left, [])
     }
 
-    /// The old id resumed in another process (`/resume`) is a session of its
-    /// own again: once the desk forgets the hand-over, it holds for itself.
-    func testAForgottenHandOverLetsTheOldIdHoldForItself() async throws {
+    /// The conversation `/resume`d beside its running process finds the
+    /// phone held, and cannot let it go; once that process is gone, it
+    /// takes the phone up under the same id.
+    func testAConversationResumedBesideARunningProcessFindsItsPhoneHeld() async throws {
+        let running = ProcessSet(leftIn, resumedIn)
+        let (desk, _, _) = makeDesk(running: { running.has($0) })
+        _ = try await desk.take(phone(serial), by: alice, process: leftIn, for: nil, apps: nil, queue: false)
+
+        let beside = try await desk.take(
+            phone(serial), by: alice, process: resumedIn, for: nil, apps: nil, queue: true)
+        let dropped = try await desk.drop(device: serial, by: alice, process: resumedIn)
+        guard case .held(let lease, let waiting) = beside else { return XCTFail("\(beside)") }
+        XCTAssertEqual(lease?.process, leftIn)
+        XCTAssertEqual(waiting, [])
+        XCTAssertNil(dropped)
+        let still = await desk.snapshot().leases.map(\.process)
+        XCTAssertEqual(still, [leftIn])
+
+        running.set(resumedIn)
+        let taken = try await desk.take(phone(serial), by: alice, process: resumedIn, for: nil, apps: nil, queue: false)
+        guard case .extended(let up) = taken else { return XCTFail("\(taken)") }
+        XCTAssertEqual(up.process, resumedIn)
+    }
+
+    /// The process that took the phone is gone, and the conversation
+    /// `/resume`d under its id lets the phone go, named or not: the lease of
+    /// a process gone is the id's (the sixth review of task 179).
+    func testAConversationResumedAfterItsProcessLetsThePhoneGo() async throws {
+        let running = ProcessSet(leftIn, resumedIn)
+        let (desk, _, _) = makeDesk(running: { running.has($0) })
+        _ = try await desk.take(phone(serial), by: alice, process: leftIn, for: nil, apps: nil, queue: false)
+        running.set(resumedIn)
+
+        let named = try await desk.dropOrUnqueue(device: serial, by: alice, process: resumedIn)
+        let after = await desk.snapshot().leases
+
+        guard case .dropped(let lease) = named else { return XCTFail("\(named)") }
+        XCTAssertEqual(lease?.process, leftIn)
+        XCTAssertEqual(after, [])
+    }
+
+    /// A process queued for the phone takes up, by `/resume`, the id of the
+    /// process that holds it; that process gone, it lets the phone go, and the phone
+    /// is not granted back to it from its own place (the seventh review of
+    /// task 179).
+    func testLettingGoOfAPhoneOfAProcessGoneLeavesTheOwnPlace() async throws {
+        let running = ProcessSet(leftIn, resumedIn)
+        let (desk, _, _) = makeDesk(running: { running.has($0) })
+        _ = try await desk.take(phone(serial), by: alice, process: leftIn, for: nil, apps: nil, queue: false)
+        let carol = LeaseHolder.session(vendor: .claude, sessionID: "carol")
+        _ = try await desk.take(phone(serial), by: carol, process: resumedIn, for: nil, apps: nil, queue: true)
+        _ = try await desk.rekey(from: carol, to: alice, process: resumedIn)
+        let queued = await desk.snapshot().queues[serial, default: []].map(\.process)
+        running.set(resumedIn)
+
+        let dropped = try await desk.dropOrUnqueue(device: serial, by: alice, process: resumedIn)
+        let after = await desk.snapshot()
+
+        XCTAssertEqual(queued, [resumedIn])
+        guard case .dropped(let lease) = dropped else { return XCTFail("\(dropped)") }
+        XCTAssertEqual(lease?.process, leftIn)
+        XCTAssertEqual(after.leases, [])
+        XCTAssertEqual(after.queues[serial, default: []].count, 0)
+    }
+
+    /// Two processes wait under one id after a rename: the conversation
+    /// `/resume`d first, then the process that `/clear`ed into it. The phone
+    /// goes to the first on a claim, and it takes it up and lets it go as
+    /// its own: the other's place under the same id makes it no stranger.
+    /// The second leaves its own place only (the fifth review of task 179).
+    func testAClaimUnderAnIdAnotherProcessWaitsUnderIsTheOwners() async throws {
         let (desk, _, _) = makeDesk()
         let carol = LeaseHolder.session(vendor: .claude, sessionID: "carol")
-        _ = try await desk.rekey(from: alice, to: carol)
-        let handedOn = await desk.handedOnHolders
-        XCTAssertEqual(handedOn, [alice])
+        let p = phone(serial)
+        _ = try await desk.take(p, by: bob, for: nil, apps: nil, queue: false)
+        _ = try await desk.take(p, by: carol, process: resumedIn, for: nil, apps: nil, queue: true)
+        _ = try await desk.take(p, by: alice, process: leftIn, for: nil, apps: nil, queue: true)
+        _ = try await desk.rekey(from: alice, to: carol, process: leftIn)
+        _ = try await desk.drop(device: serial, by: bob)
 
-        await desk.forgetHandOvers(of: [alice])
+        let left = try await desk.dropOrUnqueue(device: serial, by: carol, process: leftIn)
+        let taken = try await desk.take(p, by: carol, process: resumedIn, for: nil, apps: nil, queue: false)
+        let dropped = try await desk.drop(device: serial, by: carol, process: resumedIn)
 
-        _ = try await desk.take(phone(serial), by: alice, for: nil, apps: nil, queue: false)
-        let held = await desk.snapshot().leases.map(\.holder)
-        XCTAssertEqual(held, [alice])
-        let left = await desk.handedOnHolders
-        XCTAssertEqual(left, [])
+        XCTAssertEqual(left, .unqueued)
+        guard case .extended(let lease) = taken else { return XCTFail("\(taken)") }
+        XCTAssertEqual(lease.process, resumedIn)
+        XCTAssertEqual(dropped?.process, resumedIn)
+    }
+
+    /// `/clear` renames what its process holds and the places it stands in,
+    /// and nothing of the conversation `/resume`d under the same id in
+    /// another process.
+    func testRekeyRenamesWhatTheProcessHolds() async throws {
+        let (desk, _, _) = makeDesk()
+        let carol = LeaseHolder.session(vendor: .claude, sessionID: "carol")
+        _ = try await desk.take(phone(serial), by: alice, process: leftIn, for: nil, apps: nil, queue: false)
+        _ = try await desk.take(phone("other"), by: alice, process: resumedIn, for: nil, apps: nil, queue: false)
+        _ = try await desk.take(phone("other"), by: bob, for: nil, apps: nil, queue: false)
+        _ = try await desk.take(phone("other"), by: alice, process: leftIn, for: nil, apps: nil, queue: true)
+
+        let moved = try await desk.rekey(from: alice, to: carol, process: leftIn)
+
+        XCTAssertTrue(moved)
+        let (leases, queues, _) = await desk.snapshot()
+        let held = Dictionary(uniqueKeysWithValues: leases.map { ($0.device, $0.holder) })
+        XCTAssertEqual(held[serial], carol)
+        XCTAssertEqual(held["other"], alice)
+        XCTAssertEqual(queues["other"]?.map(\.holder) ?? [], [])
     }
 
     // MARK: - Taking a phone back from a session
@@ -952,5 +1069,45 @@ final class DeviceLeaseDeskTests: XCTestCase {
         _ = try await desk.drop(device: serial, by: alice)
         XCTAssertEqual(grants.all.map(\.holder), [bob])
         XCTAssertEqual(grants.all.first?.until, at(DeviceLeaseBook.claim))
+    }
+
+    /// `drop_device` with no phone named from the conversation `/resume`d
+    /// under an id another process handed on: it lets go of its own lease,
+    /// and the session that left the id, waiting in the queue, gets the
+    /// phone. Read again as of no process, the id would be the other's, and
+    /// the drop would take that one out of the queue (the first review of
+    /// task 179).
+    func testDropOnlyFromAResumedConversationLetsGoOfItsOwn() async throws {
+        let grants = GrantLog()
+        let (desk, _, _) = makeDesk(grants: grants)
+        let leftIn = ProcessIdentity(pid: 10, startTime: 1, uid: 501)
+        let resumedIn = ProcessIdentity(pid: 20, startTime: 2, uid: 501)
+        let cleared = LeaseHolder.session(vendor: .claude, sessionID: "alice-2")
+        _ = try await desk.rekey(from: alice, to: cleared, process: leftIn)
+        let p = phone(serial)
+        _ = try await desk.take(p, by: alice, process: resumedIn, for: nil, apps: nil, queue: false)
+        _ = try await desk.take(p, by: cleared, process: leftIn, for: nil, apps: nil, queue: true)
+
+        let dropped = try await desk.dropOnly(by: alice, process: resumedIn)
+
+        XCTAssertEqual(try dropped.get()?.holder, alice)
+        XCTAssertEqual(grants.all.map(\.holder), [cleared])
+    }
+
+    /// A lease of an older build stands under an id with no process, and
+    /// another running process carries that id now: the `/resume` there.
+    /// The process leaving the id does not take the lease along: which of
+    /// the two took it, nothing says (task 179).
+    func testABareLeaseStaysWhenAnotherProcessCarriesItsId() async throws {
+        let store = MemoryLeaseStore()
+        let (desk, _, _) = makeDesk(store: store)
+        let carol = LeaseHolder.session(vendor: .claude, sessionID: "carol")
+        _ = try await desk.take(phone(serial), by: alice, for: nil, apps: nil, queue: false)
+
+        let moved = try await desk.rekey(from: alice, to: carol, process: leftIn, bare: false)
+
+        XCTAssertFalse(moved)
+        let leases = await desk.snapshot().leases
+        XCTAssertEqual(leases.map(\.holder), [alice])
     }
 }

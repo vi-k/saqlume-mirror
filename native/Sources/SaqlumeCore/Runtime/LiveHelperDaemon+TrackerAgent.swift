@@ -28,9 +28,8 @@ extension LiveHelperDaemon {
     /// `take_task` is `working` with a slug; `set_task` any status, the
     /// owner's refused by the desk. A task or an epic another live session
     /// holds is refused; one whose holder is gone goes to the caller. An
-    /// epic's holder is its lead. The caller is who it goes by now: the id
-    /// the desk handed its holder on to, and a holder the cycle is handing on
-    /// to the caller is the caller itself (tool/tracker_model).
+    /// epic's holder is its lead. What the caller holds goes
+    /// by `heldBy`: its process's under any id (tool/tracker_model).
     func setTaskStatus(
         _ target: TrackerTarget, status: TrackerStatus, slug: String?, quote: String? = nil,
         waits: [Int] = [], reason: String? = nil, context: RequestContext
@@ -39,7 +38,7 @@ extension LiveHelperDaemon {
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
         try Self.check(target, in: place.index)
-        let (held, now) = try await heldElsewhere(number, by: agent, place: place)
+        let held = try await heldElsewhere(number, by: agent, place: place)
         let workflow = trackerWorkflow(project: place.index.project)
         // The holder read is the one the desk lets go: another one written
         // meanwhile is `taken` there.
@@ -47,7 +46,7 @@ extension LiveHelperDaemon {
             .agentStatus(
                 number: number, by: agent, status: status, slug: slug, expecting: held, workflow: workflow,
                 quote: quote, waits: waits, reason: reason),
-            number: number, place: place, answering: now
+            number: number, place: place, answering: agent
         )
         var payload: [String: JSONValue] = [
             "number": .number(Double(written.item.number)),
@@ -78,6 +77,13 @@ extension LiveHelperDaemon {
             } else {
                 payload["accept_word"] = .string(TrackerAcceptance.acceptWord(language))
             }
+        }
+        // An epic at a gate before its last stage goes on on the owner's
+        // words as a task does (task 213): the lead names the word too.
+        if status == .review, written.item.isEpic, let gate = written.item.atGate,
+           let cycle = TrackerDesk.cycle(of: written.item, in: workflow), gate != cycle.last.id
+        {
+            payload["accept_word"] = .string(TrackerAcceptance.acceptWord(trackerLanguage()()))
         }
         // Set to wait: on what, as the desk took the list (task 135).
         if written.item.status == .waiting {
@@ -122,7 +128,7 @@ extension LiveHelperDaemon {
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
         try Self.check(target, in: place.index)
-        let (held, _) = try await heldElsewhere(number, by: agent, place: place)
+        let held = try await heldElsewhere(number, by: agent, place: place)
         let workflow = trackerWorkflow(project: place.index.project)
         let written = try await agentWrite(
             .agentStage(
@@ -149,7 +155,7 @@ extension LiveHelperDaemon {
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
         try Self.check(.release(number), in: place.index)
-        let (held, _) = try await heldElsewhere(number, by: agent, place: place)
+        let held = try await heldElsewhere(number, by: agent, place: place)
         let workflow = trackerWorkflow(project: place.index.project)
         let written = try await agentWrite(
             .takeRelease(number: number, by: agent, expecting: held, workflow: workflow),
@@ -196,23 +202,31 @@ extension LiveHelperDaemon {
         return HelperRouteResponse(type: "tracker_release_set", payload: payload)
     }
 
-    /// [number]'s holder as the desk reads it, and the holder the caller
-    /// goes by now; `taken` when another live session holds it. The caller
-    /// is who it goes by now: the id the desk handed its holder on to, and a
-    /// holder the cycle is handing on to the caller, or another thread of
-    /// the caller's Codex window, is the caller itself (tool/tracker_model).
+    /// [number]'s holder as the desk reads it; `taken` when another live
+    /// session holds it. Whose it is goes by `heldBy`: a holder whose
+    /// process runs is that process's alone, under any id — a `/clear` in
+    /// it, a late call under the id before — and one whose process is gone
+    /// goes to the caller of its id, the conversation opened again (task
+    /// 179). A holder or a caller of no known process — a thread on Codex's
+    /// shared server, a header from before — is the caller's by its id, by
+    /// the id the cycle is handing it on to, or as another thread of the
+    /// caller's Codex window (tool/tracker_model).
     private func heldElsewhere(
         _ number: Int, by agent: TrackerAgent, place: AgentTrackerPlace
-    ) async throws -> (held: String?, now: String) {
-        let (held, now) = try await place.desk.holder(of: number, for: agent.holder)
-        let caller = Self.trackerHolder(now) ?? .owner
-        if let held, let holder = Self.trackerHolder(held), !Self.same(holder, caller),
-           !Self.goesOn(holder, to: caller, in: sessionRegistry),
-           !Self.onOneWindow(holder, caller, in: sessionRegistry),
-           trackerLive(holder) {
-            throw TrackerRefusal.taken(number)
-        }
-        return (held, now)
+    ) async throws -> TrackerHeld? {
+        let held = try await place.desk.held(of: number)
+        guard let held, let holder = Self.trackerHolder(held.id) else { return held }
+        let caller = Self.trackerHolder(agent.holder) ?? .owner
+        let registry = sessionRegistry
+        let mine =
+            held.process != nil && agent.process != nil
+            ? heldBy(
+                (id: held.id, process: held.process), caller: (id: agent.holder, process: agent.process),
+                running: { registry.running($0) })
+            : Self.same(holder, caller) || Self.goesOn(holder, to: caller, in: registry)
+                || Self.onOneWindow(holder, caller, in: registry)
+        if !mine, trackerLive(held) { throw TrackerRefusal.taken(number) }
+        return held
     }
 
     /// How many of the owner's entries no session has read (the header's
@@ -247,10 +261,10 @@ extension LiveHelperDaemon {
         if let epic { try Self.check(.epic(epic), in: place.index) }
         var heard: [String] = []
         if deferred || place.from != nil {
-            heard = trackerState.ownersPrompts[agent.holder] ?? []
+            heard = ownersPrompts(heardBy: agent.holder, process: agent.process)
             if place.from != nil, let own = place.own,
                let (desk, _) = try? await readAgentTrackerDesk(own, missing: .noTracker) {
-                heard += await desk.ownersWords(heardBy: agent.holder)
+                heard += await desk.ownersWords(heardBy: agent.holder, process: agent.process)
             }
         }
         // The new task is the newest number the desk answers.
@@ -326,8 +340,9 @@ extension LiveHelperDaemon {
             .agentPlace(number: number, epic: epic, after: after, by: agent), number: number, place: place
         ) { before, after in
             let notes = self.trackerMoveNotes(
-                of: number, before: before, after: after, by: agent.author, mover: mover)
-            for note in notes { self.tellTracker(note.holder, note.text) }
+                of: number, before: before, after: after, by: agent.author, mover: mover,
+                moverProcess: agent.process)
+            for note in notes { self.tellTracker(note.holder, note.text, process: note.process) }
         }
         return HelperRouteResponse(type: "tracker_moved", payload: [
             "number": .number(Double(written.item.number)),
@@ -348,7 +363,7 @@ extension LiveHelperDaemon {
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
         try Self.check(target, in: place.index)
-        let (held, _) = try await heldElsewhere(number, by: agent, place: place)
+        let held = try await heldElsewhere(number, by: agent, place: place)
         let written = try await agentWrite(
             .agentEditRequest(number: number, by: agent, text: text, reason: reason, expecting: held),
             number: number, place: place
@@ -369,16 +384,18 @@ extension LiveHelperDaemon {
     /// (task 167); the owner decides it with a press. The holder checks are
     /// those of `setTaskStatus`. `project`, a path of another project with a
     /// tracker, is where the task would go; one into this project is this
-    /// one. The answer names the offer and every offer of the item still
-    /// waiting for the owner.
+    /// one. `advice` is the decision the session recommends (task 185). The
+    /// answer names the offer and every offer of the item still waiting for
+    /// the owner.
     func offerTask(
-        _ target: TrackerTarget, title: String, text: String, project: String?, context: RequestContext
+        _ target: TrackerTarget, title: String, text: String, project: String?, advice: TrackerOfferAdvice?,
+        context: RequestContext
     ) async throws -> HelperRouteResponse {
         let number = target.number
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
         try Self.check(target, in: place.index)
-        let (held, _) = try await heldElsewhere(number, by: agent, place: place)
+        let held = try await heldElsewhere(number, by: agent, place: place)
         var into: String?
         if let project {
             let other = try Self.anotherProject(project)
@@ -392,7 +409,9 @@ extension LiveHelperDaemon {
             }
         }
         let written = try await agentWrite(
-            .agentOffer(number: number, by: agent, title: title, text: text, project: into, expecting: held),
+            .agentOffer(
+                number: number, by: agent, title: title, text: text, project: into, advice: advice,
+                expecting: held),
             number: number, place: place
         )
         return HelperRouteResponse(type: "tracker_offered", payload: [
@@ -443,8 +462,9 @@ extension LiveHelperDaemon {
     /// the name the owner gave it.
     func trackerAgent(_ context: RequestContext) async throws -> TrackerAgent {
         let holder: LeaseHolder
+        let process: ProcessIdentity?
         do {
-            holder = try await callerLeaseHolder(context)
+            (holder, process) = try await callerHolderAndProcess(context)
         } catch let refusal as DeviceLeaseRefusal {
             throw TrackerAgentRefusal(refusal) ?? refusal
         }
@@ -457,7 +477,8 @@ extension LiveHelperDaemon {
         let name = Self.tracked(vendor, sessionID, sessions: sessions, shape: shape)?.name
         return TrackerAgent(
             holder: "\(vendor.rawValue) \(sessionID)",
-            author: "session " + Self.trackerAuthorName(name, vendor: vendor, sessionID: sessionID)
+            author: "session " + Self.trackerAuthorName(name, vendor: vendor, sessionID: sessionID),
+            process: process
         )
     }
 
@@ -654,7 +675,7 @@ extension LiveHelperDaemon {
     /// first one addressed to [answering], the caller, is its answer, kept
     /// as `answer` and not told.
     private func agentWrite(
-        _ change: TrackerChange, number: Int?, place: AgentTrackerPlace, answering: String? = nil,
+        _ change: TrackerChange, number: Int?, place: AgentTrackerPlace, answering: TrackerAgent? = nil,
         standing: ((_ before: TrackerIndex, _ after: TrackerIndex) -> Void)? = nil
     ) async throws -> TrackerAgentWrite {
         await trackerState.beforeAgentWrite?()
@@ -674,18 +695,40 @@ extension LiveHelperDaemon {
         // `/clear` handed on to while the change was on its way: the event
         // names the holder the desk knew then (task 173, codex review,
         // pre-existing finding).
+        let registry = sessionRegistry
         answered.answer = answering.flatMap { caller in
-            written.events.first { $0.session == caller }
-                ?? written.events.first { event in
-                    guard let session = event.session, let one = Self.trackerHolder(session),
-                        let other = Self.trackerHolder(caller)
-                    else { return false }
-                    return oneSession(one, other)
-                }
+            Self.answer(
+                among: written.events, to: caller, running: { registry.running($0) },
+                oneSession: { oneSession($0, $1) })
         }
         tellTrackerEvents(written.events.filter { $0.id != answered.answer?.id })
         await noteTrackerRevision(project: written.index.project, revision: written.revision)
         return answered
+    }
+}
+
+extension LiveHelperDaemon {
+    /// The event of [events] that answers [caller]: the first of its own by
+    /// `heldBy`, or else the first under another id of its session's (a
+    /// `/clear` on the way). An event of another running process under the
+    /// caller's id is that one's, told to it (task 179).
+    nonisolated static func answer(
+        among events: [TrackerStageEvent], to caller: TrackerAgent, running: (ProcessIdentity) -> Bool,
+        oneSession: (LeaseHolder, LeaseHolder) -> Bool
+    ) -> TrackerStageEvent? {
+        func ours(_ event: TrackerStageEvent, _ id: String) -> Bool {
+            heldBy(
+                (id: id, process: event.process), caller: (id: caller.holder, process: caller.process),
+                running: running)
+        }
+        return events.first { event in event.session.map { ours(event, $0) } ?? false }
+            ?? events.first { event in
+                guard let session = event.session, let one = trackerHolder(session),
+                    let other = trackerHolder(caller.holder), oneSession(one, other)
+                else { return false }
+                // Another id of the caller's session: by its process, when known.
+                return ours(event, caller.holder)
+            }
     }
 }
 

@@ -919,6 +919,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
       ),
       sessions: sessions,
       holder: epic.session,
+      process: epic.sessionProcess,
       open: release ? words.trackerOpenReleaseLead : words.trackerOpenLead,
       outside: release
           ? words.trackerReleaseLeadOutside
@@ -930,6 +931,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
       onPressed: () => _pressPlay(
         sessions,
         epic.session,
+        process: epic.sessionProcess,
         otherwise: () {
           // The session launched before has not taken it yet.
           if (_book.starting(list.project, epic.number)) return;
@@ -1020,27 +1022,31 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
         key: key,
         sessions: sessions,
         holder: item.session,
+        process: item.sessionProcess,
         open: words.trackerOpenHolder,
         outside: words.trackerHolderOutside,
         start: words.trackerStartTask,
         onPressed: () => _pressPlay(
           sessions,
           item.session,
+          process: item.sessionProcess,
           otherwise: () => menu.isOpen ? menu.close() : menu.open(),
         ),
       ),
     );
   }
 
-  /// How a ▶ looks for an item [holder] holds, as the window's sessions are
-  /// at the build: the open console of a live holder in the window, grey
-  /// with [outside] for one live elsewhere, grey with [starting] while a
-  /// session launched for it has not taken it, otherwise [start].
+  /// How a ▶ looks for an item [holder] holds, running in [process] when
+  /// known, as the window's sessions are at the build: the open console of
+  /// a live holder in the window, grey with [outside] for one live
+  /// elsewhere, grey with [starting] while a session launched for it has
+  /// not taken it, otherwise [start].
   Widget _playSign(
     BuildContext context, {
     required Key key,
     required TrackerSessions sessions,
     required String? holder,
+    required TrackerProcess? process,
     required String Function(String name) open,
     required String Function(String name) outside,
     required String start,
@@ -1048,9 +1054,11 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
     String? starting,
   }) {
     final theme = Theme.of(context);
-    final live = holder != null && sessions.live(holder) ? holder : null;
+    final live = holder != null && sessions.liveOf(holder, process)
+        ? holder
+        : null;
     final name = live == null ? null : sessions.name(live) ?? live;
-    final away = live != null && sessions.console(live) == null;
+    final away = live != null && sessions.consoleOf(live, process) == null;
     final waits = name == null && starting != null;
     final grey = away || waits;
     final tooltip = switch (name) {
@@ -1079,18 +1087,20 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
           child: child,
         );
 
-  /// A press on a ▶ of an item [holder] holds, the sessions asked anew: the
-  /// rows do not hear of the agents' rows, and a lead come since the build
-  /// is opened, not given a second. The console of a live holder in the
-  /// window is shown; one live elsewhere has nothing the window can show;
-  /// with none live, [otherwise].
+  /// A press on a ▶ of an item [holder] holds, running in [process] when
+  /// known, the sessions asked anew: the rows do not hear of the agents'
+  /// rows, and a lead come since the build is opened, not given a second.
+  /// The console of a live holder in the window is shown, not another
+  /// process's row of the same conversation (task 179); one live elsewhere
+  /// has nothing the window can show; with none live, [otherwise].
   static void _pressPlay(
     TrackerSessions sessions,
     String? holder, {
+    required TrackerProcess? process,
     required VoidCallback otherwise,
   }) {
-    if (holder != null && sessions.live(holder)) {
-      sessions.console(holder)?.open();
+    if (holder != null && sessions.liveOf(holder, process)) {
+      sessions.consoleOf(holder, process)?.open();
       return;
     }
     otherwise();
@@ -1207,12 +1217,16 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
     final parts = holder == null ? null : trackerHolderOf(holder);
     if (holder == null || parts == null) return null;
     final sessions = _book.sessions;
-    final rowId = sessions?.rowId(holder);
+    // The row of the holder's process, as its ▶ opens (the fifth review of
+    // task 179): another row of the conversation is another process.
+    final process = item.sessionProcess;
+    final rowId = sessions?.rowIdOf(holder, process);
     return (
       vendor: parts.vendor == 'codex' ? AgentVendor.codex : AgentVendor.claude,
       name: sessions?.name(holder) ?? parts.id,
       rowId: rowId,
-      open: sessions != null && rowId != null && sessions.live(holder)
+      open:
+          sessions != null && rowId != null && sessions.liveOf(holder, process)
           ? () => sessions.open(rowId)
           : null,
     );

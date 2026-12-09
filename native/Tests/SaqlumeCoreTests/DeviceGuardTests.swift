@@ -96,7 +96,9 @@ final class DeviceGuardTests: XCTestCase {
         && adb -s R5CX uninstall com.example.private --user 0
         """
         let line = StubDeviceGuardLine(answer: .object(["verdict": .string("allow")]))
-        let guardian = DeviceGuard(line: line, environment: ["HOME": "/Users/someone-secret"])
+        // A bridge that found no session above it: the process it would
+        // name is the case below (`testTheQuestionNamesTheSessionsProcess`).
+        let guardian = DeviceGuard(line: line, environment: ["HOME": "/Users/someone-secret"], reader: Self.noSession)
 
         XCTAssertNil(guardian.answer(vendor: .claude, input: bash(command, cwd: "/Users/someone-secret/project")))
 
@@ -181,6 +183,27 @@ final class DeviceGuardTests: XCTestCase {
         XCTAssertEqual(line.requests.first?["session_id"], .string(session))
     }
 
+    /// A reader that found no session above the bridge.
+    private static let noSession: @Sendable (AgentVendor) -> NoticeReader = { _ in
+        NoticeReader(ancestors: [], running: { _ in true })
+    }
+
+    /// The bridge names the process of its session in the question: the
+    /// nearest agent above it (`NoticeReader.session`), so that the helper
+    /// tells a conversation `/resume`d in another process apart (task 179).
+    func testTheQuestionNamesTheSessionsProcess() throws {
+        let line = StubDeviceGuardLine(answer: Self.deny("held"))
+        let process = ProcessIdentity(pid: 4242, startTime: 7, uid: getuid())
+        let guardian = DeviceGuard(
+            line: line, environment: [:],
+            reader: { _ in NoticeReader(ancestors: [process], running: { _ in true }, session: process) })
+
+        _ = guardian.answer(vendor: .claude, input: bash("adb -s R5CX shell ls"))
+
+        XCTAssertEqual(
+            line.requests.first?["process"], .object(["pid": .number(4242), "start_time": .number(7)]))
+    }
+
     /// Codex's other tools — `apply_patch`, an MCP tool — are not asked
     /// about, as Claude's are not; nor is a command Codex hands as anything
     /// but a string.
@@ -205,7 +228,8 @@ final class DeviceGuardTests: XCTestCase {
     /// field, with the keys of the route's fixture.
     func testWhatTheBridgeSendsDecodesAsTheRoute() throws {
         let line = StubDeviceGuardLine(answer: nil)
-        let guardian = DeviceGuard(line: line, environment: ["ANDROID_SERIAL": "192.168.1.5:5555"])
+        let guardian = DeviceGuard(
+            line: line, environment: ["ANDROID_SERIAL": "192.168.1.5:5555"], reader: Self.noSession)
 
         _ = guardian.answer(vendor: .claude, input: bash("adb uninstall com.example.app; adb shell ls; flutter run"))
 
@@ -594,6 +618,27 @@ final class DeviceGuardTests: XCTestCase {
         XCTAssertEqual(Set(payload.keys), ["vendor", "session_id", "touches"])
     }
 
+    /// A helper from before task 179 refuses the session's process, a key
+    /// it does not know: the bridge asks again without it, and the phone
+    /// stays guarded by the id (the fifth review of task 179).
+    func testAHelperRefusingTheProcessIsAskedWithoutIt() throws {
+        let helper = try GuardSocket(connections: 2) { request in
+            let id = request["request_id"] as? String ?? ""
+            let payload = request["payload"] as? [String: Any] ?? [:]
+            if payload["process"] != nil {
+                return #"{"protocol_version":1,"request_id":"\#(id)","type":"check_device_command","error":{"code":"invalid_payload","message":"process"}}"#
+            }
+            return #"{"protocol_version":1,"request_id":"\#(id)","type":"device_command_verdict","payload":{"verdict":"deny","reason":"held"}}"#
+        }
+        let request = DeviceGuard.request(
+            vendor: .claude, sessionID: "s", process: ProcessIdentity(pid: 10, startTime: 1, uid: 501),
+            touches: [DeviceCommandTouch(what: "install", device: nil, packageOnly: false, app: nil)])
+
+        let answer = UnixSocketDeviceGuardLine(socketURL: helper.url).verdict(request)
+
+        XCTAssertEqual(answer, .object(["verdict": .string("deny"), "reason": .string("held")]))
+    }
+
     func testSocketRefusalLetsTheCommandGo() throws {
         let helper = try GuardSocket { id in
             #"{"protocol_version":1,"request_id":"\#(id)","type":"check_device_command","error":{"code":"invalid_payload","message":"no"}}"#
@@ -740,11 +785,25 @@ final class GuardSocket: @unchecked Sendable {
     /// `trickle`: after the reply, a space every 0.2 s for 3 s and never a
     /// newline, a helper that is always about to answer. `ending` follows
     /// the reply: without the newline the answer is a line never finished.
-    init(
+    convenience init(
         at socketPath: URL? = nil,
         trickle: Bool = false,
         ending: String = "\n",
         reply: @escaping @Sendable (String) -> String?
+    ) throws {
+        try self.init(at: socketPath, trickle: trickle, ending: ending, connections: 1) { request in
+            reply(request["request_id"] as? String ?? "")
+        }
+    }
+
+    /// [connections] taken one after another, each answered by [respond]
+    /// from its whole request; all but the last closed once answered.
+    init(
+        at socketPath: URL? = nil,
+        trickle: Bool = false,
+        ending: String = "\n",
+        connections: Int,
+        respond: @escaping @Sendable ([String: Any]) -> String?
     ) throws {
         url = socketPath ?? URL(fileURLWithPath: "/tmp/guard-\(UUID().uuidString.prefix(8)).sock")
         let listener = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -767,6 +826,7 @@ final class GuardSocket: @unchecked Sendable {
         let state = state
         Thread.detachNewThread {
             defer { close(listener) }
+            for turn in 1...max(connections, 1) {
             guard state.readable(listener) else { return }
             let accepted = accept(listener, nil, nil)
             guard accepted >= 0 else { return }
@@ -780,7 +840,7 @@ final class GuardSocket: @unchecked Sendable {
             }
             let request = (try? JSONSerialization.jsonObject(with: pending)) as? [String: Any] ?? [:]
             state.keep(request)
-            if let line = reply(request["request_id"] as? String ?? "") {
+            if let line = respond(request) {
                 let frame = Data((line + ending).utf8)
                 _ = frame.withUnsafeBytes { write(accepted, $0.baseAddress!, frame.count) }
             }
@@ -791,8 +851,10 @@ final class GuardSocket: @unchecked Sendable {
                     usleep(200_000)
                 }
             }
+            if turn < connections { continue }
             // Held open, saying nothing more, until the socket object goes.
             while !state.isStopped { usleep(50_000) }
+            }
         }
     }
 

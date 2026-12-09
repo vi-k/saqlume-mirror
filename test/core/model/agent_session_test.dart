@@ -21,6 +21,151 @@ void main() {
     expect(AgentSession.fromJson(payload).startedBy, AgentSessionOrigin.owner);
   });
 
+  /// The question of permission the session waits on, as the helper sends
+  /// it while it stands (the owner's task 195): its tool, what it does,
+  /// when it asked. A question out of shape, and a helper before it, say
+  /// none.
+  test('the question of permission is read from the row', () {
+    final asked = AgentSession.fromJson({
+      ...agentSessionJson(state: 'waitingPermission'),
+      'permission_ask': {
+        'tool': 'Bash',
+        'what': 'git push',
+        'at': '2026-12-09T10:00:00.250Z',
+      },
+    });
+    expect(
+      asked.permissionAsk,
+      PermissionAsk(
+        tool: 'Bash',
+        what: 'git push',
+        at: DateTime.utc(2026, 12, 9, 10, 0, 0, 250),
+      ),
+    );
+    expect(
+      AgentSession.fromJson({
+        ...agentSessionJson(state: 'waitingPermission'),
+        'permission_ask': {'tool': 'mcp__x__y', 'at': '2026-12-09T10:00:00Z'},
+      }).permissionAsk?.what,
+      isNull,
+    );
+    for (final odd in [
+      <String, Object?>{'tool': '', 'at': '2026-12-09T10:00:00Z'},
+      <String, Object?>{'tool': 'Bash', 'at': 'yesterday'},
+      <String, Object?>{'what': 'ls', 'at': '2026-12-09T10:00:00Z'},
+      <String, Object?>{
+        'tool': 'Bash',
+        'what': 3,
+        'at': '2026-12-09T10:00:00Z',
+      },
+    ]) {
+      expect(
+        AgentSession.fromJson({
+          ...agentSessionJson(state: 'waitingPermission'),
+          'permission_ask': odd,
+        }).permissionAsk,
+        isNull,
+        reason: '$odd',
+      );
+    }
+    expect(AgentSession.fromJson(agentSessionJson()).permissionAsk, isNull);
+    expect(
+      asked,
+      isNot(
+        AgentSession.fromJson(agentSessionJson(state: 'waitingPermission')),
+      ),
+    );
+    expect(asked.unmeasured.permissionAsk, asked.permissionAsk);
+  });
+
+  /// While the guard holds the question, its number and the answers the
+  /// window may give come with it; answers out of shape, or a number
+  /// without them, leave the question only shown.
+  test('the answers to the question of permission are read with it', () {
+    Map<String, Object?> asked(Map<String, Object?> extra) => {
+      ...agentSessionJson(state: 'waitingPermission'),
+      'permission_ask': {
+        'tool': 'Bash',
+        'what': 'git add *',
+        'at': '2026-12-09T10:00:00Z',
+        ...extra,
+      },
+    };
+    final offered = AgentSession.fromJson(
+      asked({
+        'id': 'p1',
+        'session_id': 's1',
+        'options': [
+          {'kind': 'allow'},
+          {'kind': 'rule', 'text': 'git add *'},
+          {'kind': 'directory', 'text': '~/other'},
+          {'kind': 'accept_edits'},
+          {'kind': 'read', 'text': '//tmp/**'},
+          {'kind': 'deny'},
+        ],
+      }),
+    ).permissionAsk!;
+    expect(offered.id, 'p1');
+    expect(offered.sessionId, 's1');
+    expect(offered.options, const [
+      PermissionOption(PermissionOptionKind.allow),
+      PermissionOption(PermissionOptionKind.rule, 'git add *'),
+      PermissionOption(PermissionOptionKind.directory, '~/other'),
+      PermissionOption(PermissionOptionKind.acceptEdits),
+      PermissionOption(PermissionOptionKind.read, '//tmp/**'),
+      PermissionOption(PermissionOptionKind.deny),
+    ]);
+    expect(
+      offered.bare,
+      PermissionAsk(tool: 'Bash', what: 'git add *', at: offered.at),
+    );
+    for (final odd in <Map<String, Object?>>[
+      {'id': 'p1'},
+      {
+        'options': [
+          {'kind': 'allow'},
+          {'kind': 'deny'},
+        ],
+      },
+      {
+        'id': 'p1',
+        'options': [
+          {'kind': 'allow'},
+          {'kind': 'deny'},
+        ],
+      },
+      {
+        'id': 'p1',
+        'session_id': 's1',
+        'options': [
+          {'kind': 'allow'},
+          {'kind': 'bypass'},
+          {'kind': 'deny'},
+        ],
+      },
+      {
+        'id': 'p1',
+        'options': [
+          {'kind': 'allow'},
+          {'kind': 'rule', 'text': 3},
+          {'kind': 'deny'},
+        ],
+      },
+      {
+        'id': '',
+        'options': [
+          {'kind': 'allow'},
+          {'kind': 'deny'},
+        ],
+      },
+    ]) {
+      final ask = AgentSession.fromJson(asked(odd)).permissionAsk;
+      expect(ask?.tool, 'Bash', reason: '$odd');
+      expect(ask?.id, isNull, reason: '$odd');
+      expect(ask?.options, isNull, reason: '$odd');
+    }
+  });
+
   /// Whether the session is Saqlume's, as the helper decided it this cycle.
   /// A helper from before own sessions sends nothing, and nothing is decided
   /// either way.

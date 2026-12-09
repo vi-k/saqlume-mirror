@@ -1348,6 +1348,27 @@ final class HookBridgeRunnerTests: XCTestCase {
         )
     }
 
+    /// The owner's words carry the process of the session above the bridge,
+    /// and no other event does (task 179).
+    func testTheOwnersWordsCarryTheSessionsProcess() throws {
+        let process = ProcessIdentity(pid: 4242, startTime: 7, uid: getuid())
+        let runner = HookBridgeRunner(
+            receivedAt: { Date(timeIntervalSince1970: 1_787_318_055) }, requestID: { "r" },
+            sessionProcess: { _ in process })
+        func sent(_ name: String) throws -> HookEvent {
+            let transport = RecordingHookBridgeTransport()
+            _ = runner.run(
+                arguments: ["--vendor", "claude"], input: try fixture(vendor: .claude, name: name),
+                transport: transport)
+            let frame = try XCTUnwrap(transport.frames.first)
+            let request = try ProtocolCodec.decodeRequest(Data(frame.dropLast()))
+            return try ProtocolCodec.decodeDomain(HookEvent.self, from: request.payload)
+        }
+
+        XCTAssertEqual(try sent("user-prompt-submit").process?.identity, process)
+        XCTAssertNil(try sent("pre-tool-use").process)
+    }
+
     private func fixture(vendor: AgentVendor, name: String) throws -> Data {
         let directory = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()

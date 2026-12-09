@@ -13,8 +13,9 @@ final class CodexWindowThreadsTests: XCTestCase {
         ProcessTreeShape(rootByThread: roots, rowByThread: rows)
     }
 
-    private func move(_ from: String, _ to: String) -> CodexWindowThreads.Move {
-        CodexWindowThreads.Move(from: from, to: to)
+    /// A move of [in], `window` unless named: the window is its process.
+    private func move(_ from: String, _ to: String, in process: ProcessIdentity? = nil) -> CodexWindowThreads.Move {
+        CodexWindowThreads.Move(from: from, to: to, process: process ?? window)
     }
 
     func testAWindowTheShapePlacesOnAnotherThreadIsAMove() {
@@ -53,7 +54,7 @@ final class CodexWindowThreadsTests: XCTestCase {
         _ = memory.moves(windows: [window, other], shape: shape(["a": window, "c": other]))
         XCTAssertEqual(
             memory.moves(windows: [window, other], shape: shape(["b": window, "a": other])),
-            [move("c", "a")])
+            [move("c", "a", in: other)])
 
         var rowMemory = CodexWindowThreads()
         _ = rowMemory.moves(windows: [window, row], shape: shape(["a": window]))

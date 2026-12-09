@@ -58,6 +58,11 @@ abstract final class MdInk {
   /// Claude Code wrote it, in History (the owner's task 130, 2026-12-06).
   static const failure = 1 << 20;
 
+  /// In the colour of a session that asks for the owner: the sign of the
+  /// question of permission it waits on, in its Conversation (the owner's
+  /// task 195).
+  static const asking = 1 << 21;
+
   /// A code block's tone ([CodeTone]) in four bits from [toneShift]: code
   /// by its language (the owner, 2026-11-21: «да, своя на Prism»).
   static const toneShift = 12, tones = 0xF << toneShift;

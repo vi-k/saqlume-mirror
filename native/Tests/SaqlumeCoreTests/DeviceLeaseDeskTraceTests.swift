@@ -11,8 +11,11 @@ import XCTest
 /// already come; `notice` is the cycle's `tick()`; `restart` is a new desk on
 /// the same database and its `load()`. A `take_device` that lands (`land`) is
 /// given the id it was named by before the cycle's rekey, and the desk must
-/// hold it for the id the model resolved: the desk's memory of hand-overs is
-/// the model's `renamed`. Every call of a session is made by the id it is
+/// hold it for the id the model resolved: the desk's memory of the id each
+/// process goes by is the model's `renamed`. A session's ids are its
+/// process's: the model names them by the session's letter and a count of
+/// its `/clear` (`a1`, `a2`), and the replay gives each letter a process
+/// (task 179). Every call of a session is made by the id it is
 /// named by (`as`); the desk is told the other id of its process before the
 /// rekey (`mates`), as the helper asks its registry, and must take the call
 /// under the id the model does (`who`, the model's `Own`). A write the model let fail fails in the store
@@ -91,6 +94,7 @@ private final class DeskTraceReplay {
         return DeviceLeaseDesk(
             store: store, clock: { clock.now }, isLive: { live.isLive($0) },
             oneCaller: { mates.oneCaller($0, $1) },
+            isRunning: { live.runs($0) },
             sleeper: { try await sleeper.sleep($0) })
     }
 
@@ -184,7 +188,7 @@ private final class DeskTraceReplay {
             let term = label["term"] as? Int ?? 0
             note = LeaseTraceText.kind(
                 try await desk.take(
-                    phone, by: named, for: Double(term) * step, apps: nil,
+                    phone, by: named, process: Self.process(of: named), for: Double(term) * step, apps: nil,
                     queue: label["queue"] as? Bool ?? false))
         case "ask", "die", "clear":
             break
@@ -193,7 +197,7 @@ private final class DeskTraceReplay {
             if let wrong = await calledAs(named, act, label, phone: phone.key, counts: &counts) {
                 return wrong
             }
-            _ = try await desk.drop(device: phone.key, by: named)
+            _ = try await desk.drop(device: phone.key, by: named, process: Self.process(of: named))
         case "owner take":
             _ = try await desk.take(
                 phone, by: .owner, for: DeviceLeaseBook.defaultTerm, apps: nil, queue: false)
@@ -220,9 +224,10 @@ private final class DeskTraceReplay {
             clock.set(clock.now.addingTimeInterval(step))
             model.tick()
         case "rekey":
+            let old = LeaseTraceText.holder(label["old"] as? String ?? "")
             let moved = try await desk.rekey(
-                from: LeaseTraceText.holder(label["old"] as? String ?? ""),
-                to: LeaseTraceText.holder(label["new"] as? String ?? ""))
+                from: old, to: LeaseTraceText.holder(label["new"] as? String ?? ""),
+                process: Self.process(of: old))
             note = moved ? "moved" : "nothing moved"
             if moved { counts["rekey: moved", default: 0] += 1 }
         case "restart":
@@ -246,20 +251,27 @@ private final class DeskTraceReplay {
     ) async -> String? {
         var base = named
         if act == "land" {
-            base = await desk.current(named)
+            base = await desk.current(named, process: Self.process(of: named))
             if LeaseTraceText.name(base) != label["resolved"] as? String {
                 return "!the desk holds a call named \(label["as"]!) for "
                     + "\(LeaseTraceText.name(base)), the model for \(label["resolved"]!)"
             }
             if base != named { counts["land: handed on", default: 0] += 1 }
         }
-        let taken = await desk.caller(named, at: phone)
+        let taken = await desk.caller(named, at: phone, process: Self.process(of: named))
         if LeaseTraceText.name(taken) != label["who"] as? String {
             return "!the desk takes a call named \(label["as"]!) under "
                 + "\(LeaseTraceText.name(taken)), the model under \(label["who"]!)"
         }
         if taken != base { counts["\(act): as its other id", default: 0] += 1 }
         return nil
+    }
+
+    /// The process of a session of the model: one for each letter its ids
+    /// start with; none for the owner.
+    static func process(of holder: LeaseHolder) -> ProcessIdentity? {
+        guard case let .session(_, id) = holder, let letter = id.unicodeScalars.first else { return nil }
+        return ProcessIdentity(pid: Int32(letter.value), startTime: 1, uid: 501)
     }
 
     /// Lets the desk's timer sleep end and waits for its turn: the sleep may
@@ -335,6 +347,12 @@ private final class TraceLive: @unchecked Sendable {
 
     func isLive(_ holder: LeaseHolder) -> Bool {
         lock.withLock { names.contains(LeaseTraceText.name(holder)) }
+    }
+
+    /// Whether a process of the model runs: some id of its letter is live
+    /// (`process(of:)`).
+    func runs(_ process: ProcessIdentity) -> Bool {
+        lock.withLock { names.contains { $0.unicodeScalars.first.map { Int32($0.value) } == process.pid } }
     }
 }
 

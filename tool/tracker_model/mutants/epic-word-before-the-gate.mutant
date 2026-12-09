@@ -1,0 +1,6 @@
+# The lead's handing over at a gate does not clear the owner's words to the epic said
+# before it: a word on the plan's draft passes the gate. Task 213.
+in: Review
+property: GateHeld
+-             /\ spoke' = [spoke EXCEPT ![E] = IF BugEarlyWord THEN @ ELSE FALSE]
++             /\ spoke' = spoke

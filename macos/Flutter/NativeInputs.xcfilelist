@@ -85,6 +85,8 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/HookSanitizer.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/LeaseNoticeBox.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/MidTurnAnswerGuard.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/OwnersLastMessage.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/PermissionAsk.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/PermissionGuard.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/PickerGuard.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/StableHookManager.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/StatusLineBridge.swift
@@ -143,6 +145,8 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/Migrations/020_claude_row_c
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/Migrations/021_device_lease_claim.sql
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/Migrations/022_codex_window_threads.sql
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/Migrations/023_rate_limits.sql
+$(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/Migrations/024_tracker_projects.sql
+$(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/Migrations/025_device_lease_holder_process.sql
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/PersistenceConformances.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/PersistenceFileSystem.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/PersistenceMode.swift
@@ -154,6 +158,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/SQLiteConnection.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/SampleRepository.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/SchemaMigrator.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/StopAuditRepository.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/TrackerProjectRepository.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/AgentRecognizer.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/AgentSessionMetadata.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/AgyConversationReader.swift
@@ -208,6 +213,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+AgentDesk.swif
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+DeviceLease.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Ios.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+OwnSessions.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Permission.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Picker.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+PrivacyPrompts.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Requests.swift
@@ -228,6 +234,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PickerDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PmsetDisplaySleepCommand.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PmsetSleepDisableCommand.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ProcessStart.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/QuestionDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RuntimeSupervisor.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/SleepController.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/SleepDecision.swift

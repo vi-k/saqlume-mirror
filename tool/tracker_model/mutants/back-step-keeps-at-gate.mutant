@@ -1,5 +1,5 @@
 # The epic's step back does not withdraw at_gate. Review: m12.
 in: MoveTo
 property: WaitOnlyAfterHandingOver
--     /\ atGate' = IF i = E /\ back THEN "none" ELSE atGate
-+     /\ atGate' = atGate
+-     /\ atGate' = IF i = E THEN "none" ELSE atGate
++     /\ atGate' = IF i = E /\ ~back THEN "none" ELSE atGate

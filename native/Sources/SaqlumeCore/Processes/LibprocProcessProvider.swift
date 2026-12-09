@@ -344,8 +344,12 @@ struct DarwinLibprocSystem: LibprocSystemCalling {
     }
 
     func listProcessIDs() throws -> [Int32] {
+        // A failure comes as 0 with `errno`, not only as a negative count
+        // (libproc.c): no machine runs no process, and an empty list read as
+        // a snapshot would leave every holder dead to the cycle (the third
+        // review of task 179).
         let estimate = calls.listAllProcessIDs(buffer: nil, byteCount: 0)
-        guard estimate.value >= 0 else {
+        guard estimate.value > 0 else {
             throw operationError(
                 "proc_listallpids",
                 pid: nil,
@@ -362,7 +366,7 @@ struct DarwinLibprocSystem: LibprocSystemCalling {
                     byteCount: Int32(buffer.count)
                 )
             }
-            guard result.value >= 0 else {
+            guard result.value > 0 else {
                 throw operationError(
                     "proc_listallpids",
                     pid: nil,

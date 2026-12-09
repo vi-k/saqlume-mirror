@@ -1425,6 +1425,30 @@ void main() {
       );
     });
 
+    // A press on the question of permission at History's page's end shows
+    // the console, where it is answered (the owner's task 195): the page
+    // is told how, and it is the console's tab's way.
+    testWidgets("History's page shows the console as the console's tab does", (
+      tester,
+    ) async {
+      window.setHistoryDrawer(const HistoryDrawerPlace(askNoMore: true));
+      await console(tester);
+      await tester.tap(find.byKey(const ValueKey('file-tab-history')));
+      await tester.pumpAndSettle();
+      expect(window.layout.historyDrawerOf('job:975e0f1b').full, isTrue);
+
+      tester
+          .widget<ConversationView>(find.byType(ConversationView))
+          .onConsole!();
+      await tester.pumpAndSettle();
+      expect(window.layout.historyDrawerOf('job:975e0f1b').full, isFalse);
+      expect(find.byKey(const ValueKey('history-over')), findsNothing);
+      expect(
+        tester.widget<FileTabsBar>(find.byType(FileTabsBar)).conversationShown,
+        isFalse,
+      );
+    });
+
     testWidgets("History's tab over a file shown shows History, and the "
         "console's tab the console", (tester) async {
       window.setHistoryDrawer(const HistoryDrawerPlace(askNoMore: true));
@@ -2266,13 +2290,34 @@ void main() {
       window.holdTrackerTabs({
         job: [trackerTabPath(project, 21)],
       });
+      helper.hold('tracker_archived_task');
       await _pressHistoryTab(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('history-intro-switch')));
       await tester.pumpAndSettle();
-      // The snapshots the line asked for.
+      // The snapshots the line asked for, awaited by a Command-click until
+      // the helper answers (the second review of task 182, finding 1).
+      final pending = tester
+          .widget<ConversationView>(find.byType(ConversationView))
+          .heldTasks
+          ?.foldersPending;
+      expect(pending, isNotNull);
+      var told = false;
+      unawaited(pending!.then((_) => told = true));
+      await tester.runAsync(pumpEventQueue);
+      await tester.pump();
+      expect(told, isFalse, reason: 'the helper holds its answers');
+      helper.letGo('tracker_archived_task');
       await tester.runAsync(pumpEventQueue);
       await tester.pumpAndSettle();
+      expect(told, isTrue);
+      expect(
+        tester
+            .widget<ConversationView>(find.byType(ConversationView))
+            .heldTasks
+            ?.foldersPending,
+        isNull,
+      );
 
       Finder closed(int number) =>
           find.byKey(ValueKey('session-words-closed-$project#$number'));
@@ -2304,6 +2349,102 @@ void main() {
       await tester.runAsync(pumpEventQueue);
       await tester.pumpAndSettle();
       expect(controller.centreItem, trackerTabPath(project, 89));
+    });
+
+    /// The first review of task 182, finding 5: 122 closed tasks in a
+    /// centre of 480 × 360 made the header higher than History, which
+    /// overflowed and pushed its page out. The header takes half of it at
+    /// most and scrolls there; the page keeps the rest.
+    testWidgets('a header of many closed tasks scrolls and leaves the page '
+        'its room', (tester) async {
+      const project = '/Users/owner/dev/app';
+      const me = 'claude conv-it';
+      final rows = [
+        for (var number = 1; number <= 122; number++)
+          {
+            'number': number,
+            'kind': 'task',
+            'status': 'done',
+            'title': 'Row $number',
+            'epic': null,
+            'path': '$number-row',
+            'created': null,
+            'closed': '2026-12-08T09:00:00+05:00',
+            'commit': 'c$number',
+            'held_by': me,
+          },
+      ];
+      helper
+        ..reply('tracker_archive', {
+          'version': 'v1',
+          'rows': rows,
+          'next': null,
+        })
+        ..reply('tracker_list', {
+          'project': project,
+          'exists': true,
+          'revision': 1,
+          'archive': {'version': 'v1'},
+          'items': const <Object?>[],
+          'aliases': <String, Object?>{},
+          'notes': null,
+        })
+        ..refuse(
+          'tracker_archived_task',
+          code: 'tracker_no_item',
+          message: 'No such item.',
+        );
+      late TrackerBook book;
+      await console(
+        tester,
+        tracker: (controller) => book = TrackerBook(controller),
+      );
+      helper.publish(
+        snapshotJson(
+          agents: [
+            agentSessionJson(
+              id: 'it',
+              vendor: 'claude',
+              jobId: '975e0f1b',
+              conversationId: 'CONV-IT',
+            ),
+          ],
+        ),
+      );
+      await tester.runAsync(() async {
+        await book.watch(project);
+        await pumpEventQueue();
+      });
+      await tester.pumpAndSettle();
+      await _pressHistoryTab(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('history-intro-switch')));
+      await tester.pumpAndSettle();
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      tester.view.physicalSize = const Size(480, 360);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final page = tester.getRect(find.byType(ConversationView));
+      final header = tester.getRect(
+        find.byKey(const ValueKey('session-words-scroll')),
+      );
+      final first = find.byKey(ValueKey('session-words-closed-$project#1'));
+      final last = find.byKey(ValueKey('session-words-closed-$project#122'));
+      expect(first, findsOne);
+      expect(header.bottom, lessThanOrEqualTo(page.top));
+      // Half of History at most, the window 360 high.
+      expect(header.height, lessThanOrEqualTo(180));
+      expect(page.height, greaterThan(0));
+      // The last line out of sight, under the header's bottom, until the
+      // header is scrolled to it with the wheel: a drag there chooses words.
+      expect(tester.getRect(last).top, greaterThan(header.bottom));
+      final wheel = TestPointer(1, PointerDeviceKind.mouse);
+      await tester.sendEventToBinding(wheel.hover(header.center));
+      await tester.sendEventToBinding(wheel.scroll(const Offset(0, 2000)));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(last).bottom, lessThanOrEqualTo(header.bottom));
     });
 
     /// «выполненные задачи должны становиться или НАД работающими

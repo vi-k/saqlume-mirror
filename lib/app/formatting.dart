@@ -350,8 +350,8 @@ String? hookRepairReasonLabel(
   HookRepairReason.hooksDisabledInConfig =>
     words.settingsHookReasonHooksDisabledInConfig,
   HookRepairReason.hooksNotTrusted => words.settingsHookReasonHooksNotTrusted,
-  HookRepairReason.pickerGuardMissing =>
-    words.settingsHookReasonPickerGuardMissing,
+  HookRepairReason.questionGuardMissing =>
+    words.settingsHookReasonQuestionGuardMissing,
   HookRepairReason.statusLineMissing =>
     words.settingsHookReasonStatusLineMissing,
   HookRepairReason.stopGuardMissing => words.settingsHookReasonStopGuardMissing,

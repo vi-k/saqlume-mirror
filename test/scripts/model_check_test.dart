@@ -1560,11 +1560,13 @@ fi
 
       // The worlds each tier runs, whole: the tracker's default before task
       // 144 was its fast tier with the stages worlds; the lease's, its fast
-      // tier.
+      // tier. Task 179 adds resume_before to the tracker's fast tier and
+      // resume to its full one.
       const trackerFast =
           'worlds: claude claude_restart codex codex_rules codex_restart '
-          'codex_forgetful before stages_broken stages_selfclose '
-          'stages_earlyword releases releases_broken waits offers limits';
+          'codex_forgetful before resume_before stages_broken '
+          'stages_selfclose stages_earlyword releases releases_broken waits '
+          'offers limits';
       const leaseFast =
           'worlds: no_restart restart coverage patient late writes_fail '
           'lost_drop lost_take lost_rekey forgetful two_callers traces';
@@ -1589,7 +1591,7 @@ fi
           expect(lines, isNot(contains(startsWith('mutants: '))));
           expect(lines.sublist(1), [
             'fast level; left to the full level (check.sh full): '
-                'stages stages_trial mutants',
+                'resume stages stages_trial mutants',
             'all checks passed',
           ]);
         },
@@ -1609,7 +1611,7 @@ fi
             reason: '${result.stdout}${result.stderr}',
           );
           final lines = linesOf(result);
-          expect(lines.first, '$trackerFast stages stages_trial');
+          expect(lines.first, '$trackerFast resume stages stages_trial');
           expect(lines.sublist(1), [
             'full level',
             'all checks passed',

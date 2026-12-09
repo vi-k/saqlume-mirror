@@ -72,24 +72,27 @@ enum ClaudeHookAdapter {
         ["hooks": [["type": "command", "command": command, "timeout": 5]]]
     }
 
-    /// The event the picker guard stands on (`PickerGuard`), and the tool it
-    /// stands behind: the picker's permission request, which Claude Code
-    /// 2.1.334 answers with the hook's `answers` while its own picker stays
-    /// live in the terminal.
-    static let pickerGuardEvent = PickerGuard.event
-    static let pickerGuardMatcher = PickerGuard.tool
+    /// The event the question guards stand on, the picker's (`PickerGuard`)
+    /// and the question of permission's (`PermissionGuard`), and the tools
+    /// they stand behind: the picker, which Claude Code 2.1.334 answers with
+    /// the hook's `answers` while its own picker stays live in the terminal,
+    /// and the tools whose question the window answers, which 2.1.340 lets
+    /// the hook decide while its dialog stays live in the terminal.
+    static let questionGuardEvent = PickerGuard.event
+    static let questionGuardMatcher = ([PickerGuard.tool] + PermissionGuard.tools).joined(separator: "|")
 
-    /// How long the picker guard may hold the picker, in seconds: a day. The
-    /// owner does not keep a picker waiting longer, and a hook taken away at
-    /// its timeout leaves the picker in the terminal as it was.
-    static let pickerGuardTimeout: Int64 = 86_400
+    /// How long a question guard may hold the question, in seconds: a day.
+    /// The owner does not keep a question waiting longer, and a hook taken
+    /// away at its timeout leaves the question in the terminal as it was.
+    static let questionGuardTimeout: Int64 = 86_400
 
-    /// The picker guard's group: the same line as the device guard's,
-    /// synchronous, so its answer is the picker's, behind the picker alone.
-    static func pickerGuardEntry(command: String) -> [String: Any] {
+    /// The question guards' group: the same line as the device guard's,
+    /// synchronous, so its answer is the owner's, behind the picker and the
+    /// tools the window answers alone.
+    static func questionGuardEntry(command: String) -> [String: Any] {
         [
-            "matcher": pickerGuardMatcher,
-            "hooks": [["type": "command", "command": command, "timeout": pickerGuardTimeout]],
+            "matcher": questionGuardMatcher,
+            "hooks": [["type": "command", "command": command, "timeout": questionGuardTimeout]],
         ]
     }
 }

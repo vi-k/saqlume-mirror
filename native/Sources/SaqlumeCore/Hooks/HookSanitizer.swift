@@ -38,7 +38,8 @@ enum HookSanitizer {
         vendor: AgentVendor,
         input: Data,
         receivedAt: Date,
-        declaredEvent: String? = nil
+        declaredEvent: String? = nil,
+        home: String = NSHomeDirectory()
     ) throws -> HookEvent {
         guard !input.isEmpty else { throw HookSanitizationError.emptyPayload }
         guard input.count <= maximumInputByteCount else {
@@ -123,6 +124,10 @@ enum HookSanitizer {
         let failureText = event == "StopFailure"
             ? (object["last_assistant_message"] as? String).flatMap { SessionSummary.answerText($0) }
             : nil
+        // The question of permission: its tool and a line of what it does,
+        // from known keys of its input alone (the owner's task 195).
+        let asked = event == "PermissionRequest"
+            ? PermissionAsk.asked(vendor: vendor, payload: object, home: home) : nil
 
         return HookEvent(
             vendor: vendor,
@@ -141,7 +146,9 @@ enum HookSanitizer {
             tookStep: tookStep,
             startedByNotice: startedByNotice,
             failure: failure,
-            failureText: failureText
+            failureText: failureText,
+            askedTool: asked?.tool,
+            askedWhat: asked?.what
         )
     }
 

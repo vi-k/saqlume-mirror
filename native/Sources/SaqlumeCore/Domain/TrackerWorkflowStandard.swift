@@ -9,7 +9,7 @@
 enum TrackerWorkflowStandard {
     /// The version a copy records in its first line. Raise it when the texts
     /// change in a way a copy should hear about.
-    static let version = 8
+    static let version = 10
 
     static func text(_ language: AppLanguage.Resolved) -> String {
         switch language {
@@ -45,6 +45,21 @@ approved. When there is nothing to design: in interactive mode enter the
 stage, propose to the owner to skip it with the reason and hand over; in auto
 skip the stage and give the reason.
 
+A task that changes what a user sees (a screen, a window, its layout, a text,
+an icon, a popup or a tooltip, what happens under the pointer) does not skip
+this stage, and its design carries a mockup: a picture put into the task with
+put_file. Draw it as close to the real thing as the project allows: with the
+project's own components when it can draw them into a picture (a stand, a
+test), otherwise in HTML or as a drawing. The mockup shows, each with a
+caption, every state the task changes or touches, of those the project has:
+empty and full, a long text, a narrow and a wide window, hover and popups, an
+error, the light and the dark theme, each language of the interface. What
+changes over time (appears, moves, updates on its own) a picture cannot show:
+list such scenes under it in words, what happens and what stays in place.
+Options for the owner to choose from go side by side on one sheet, under
+letters. For such a task the stage ends with a mockup the owner approved, and
+Build makes what was approved.
+
 ## Plan {id: plan, optional}
 Break the work into small steps and say how each one will be checked. Put
 the plan into the task with put_file. When the work is a single step, skip
@@ -61,8 +76,8 @@ green.
 A finding on the way, in the code the task touches or in what it changed,
 you fix here. One beyond the task (another part of the system, its own
 requirements or design, much larger than the task) you offer to the owner
-with offer_task and go on: the owner decides it, and no file keeps it for
-later.
+with offer_task, naming the decision you recommend and why, and go on: the
+owner decides it, and no file keeps it for later.
 
 The trial comes next, and whether to enter it is decided here. When there is
 nothing to look at, such as a change to documents only, skip it from here
@@ -87,6 +102,18 @@ Watch the change itself work, not only the tests. Put what you saw into the
 task with put_file: a screenshot, a log, a few lines. A failure goes back to
 Build.
 
+When the task has a mockup from Design, hold the work against it before you
+show it to the owner: take the same states from the finished work, the same
+way the mockup was drawn when the project can, and put a sheet
+"mockup | made" into the task with put_file. Name each difference in
+substance (what is there, where, its text, how it behaves), not in how the
+mockup was drawn, or say there are none. A difference you can mend goes
+back to Build before the showing. One that cannot be helped, or that you
+hold for the better, stays on the sheet with the reason, and the owner
+decides it: in interactive mode at this gate, in auto at acceptance. A bug
+whose fix changes what a user sees is shown by a sheet "before | after" of
+the states the fix changes or touches, "before" taken from the old code.
+
 In interactive mode a trial you entered is a gate: show the owner what came
 out, hand over and wait for their word; go on only once they accept. A
 request to redo is no acceptance: go back to Build, redo, enter the trial
@@ -96,7 +123,7 @@ reason to skip it. A trial with nothing to look at, such as a change to
 documents only, is skipped from Build with the reason; once you are here,
 say so to the owner and wait for their word.
 
-## Review {id: review, rounds: 3, limit: 2h}
+## Review {id: review, rounds: 3, limit: 4h}
 Have the work reviewed by the project's rules by someone who did not write
 it: a fresh agent without the history of your work, given the diff, the
 requirements and the design. If no such reviewer can be had, review it
@@ -104,9 +131,9 @@ yourself and say so in the report. The review holds the work against the
 requirements and the design and looks for bugs and for what is missing. Put
 the review report into the task with put_file. The stage ends with every
 finding fixed in this task, or rejected as not confirmed with the reason.
-A finding beyond the task is offered to the owner with offer_task; it is
-neither kept as a known limit nor put off in a report, a file of notes or
-a backlog.
+A finding beyond the task is offered to the owner with offer_task, with the
+decision you recommend and why; it is neither kept as a known limit nor put
+off in a report, a file of notes or a backlog.
 
 The stage counts its rounds and its time. Begin each new round with
 set_stage onto this same stage, and begin one only when a fix of a serious
@@ -122,12 +149,13 @@ failure gets fixed, not explained away; go back to Build if it takes that,
 and go through the stages after it again.
 
 ## Acceptance {id: acceptance, gate}
-Hand the work to the owner: a few plain lines on what was done and how it
-was checked, and the offers of the task the owner has not decided yet: the
-task does not close until they decide each. Before you tell the owner an
-offer is undecided, read the task again with describe_tracker, not the
-offers of an earlier answer: the owner may have decided it in the window.
-Then wait for the owner's verdict.
+Hand the work to the owner: a few plain lines on what was done and how it was
+checked, and the offers of the task the owner has not decided yet: the task
+does not close until they decide each. Before you tell the owner an offer is
+undecided, read the task again with describe_tracker, not the offers of an
+earlier answer: the owner may have decided it in the window. Name too the
+differences from the mockup the trial left to the owner: in auto they decide
+them here. Then wait for the owner's verdict.
 
 ## Returned {on: returned}
 The owner returned the task to a stage of their choice: take_task shows it
@@ -227,6 +255,20 @@ with set_release.
 в интерактивном режиме войди на этап, предложи владельцу пропустить его,
 назвав причину, и сдай; в авто пропусти этап и назови причину.
 
+Задача, которая меняет то, что видит пользователь (экран, окно, раскладку,
+текст, значок, всплывающее окно или подсказку, поведение под указателем), этот
+этап не пропускает, и её проектное решение несёт макет: картинку, положенную
+в задачу через put_file. Рисуй макет как можно ближе к настоящему: компонентами
+самого проекта, если он умеет рисовать их в картинку (стенд, тест), иначе HTML
+или рисунком. На макете с подписью каждое состояние, которое задача меняет или
+задевает, из тех, что у проекта есть: пусто и полно, длинный текст, узкое
+и широкое окно, наведение и всплывающее, ошибка, светлая и тёмная тема, каждый
+язык интерфейса. То, что меняется во времени (появляется, сдвигается,
+обновляется само), картинка не покажет: под ней перечисли такие сцены словами —
+что происходит и что остаётся на месте. Варианты, из которых выбирает владелец,
+ставь на один лист рядом, под буквами. Итог этапа для такой задачи — макет,
+одобренный владельцем, и реализация делает одобренное.
+
 ## План {id: plan, optional}
 Разбей работу на небольшие шаги и для каждого скажи, как его проверить.
 Положи план в задачу через put_file. Если работа в один шаг, пропусти этап
@@ -242,8 +284,8 @@ with set_release.
 Находку по ходу работы в коде, который задача трогает или изменила,
 исправь здесь. Находку вне рамок задачи (другая часть системы, свои
 требования или проект, заметно больше самой задачи) предложи владельцу
-через offer_task и иди дальше: решает владелец, и никакой файл её
-на потом не хранит.
+через offer_task, назвав рекомендацию и почему, и иди дальше: решает
+владелец, и никакой файл её на потом не хранит.
 
 Дальше идёт проба, и входить ли на неё, решается здесь. Если смотреть
 нечего, например изменились только документы, пропусти её отсюда и назови
@@ -268,6 +310,18 @@ with set_release.
 только тесты. Положи увиденное в задачу через put_file: снимок экрана,
 журнал, несколько строк. Не работает — вернись к реализации.
 
+Если у задачи есть макет с Проектирования, до показа владельцу сверь с ним
+сделанное: сними те же состояния с готовой работы, тем же способом, каким
+рисовал макет, если проект так умеет, и положи через put_file лист
+«макет | сделано». Назови каждое расхождение по сути (что есть, где стоит,
+какой текст, как ведёт себя), а не по способу рисования, или скажи, что
+их нет. Расхождение, которое можно исправить, — возврат к реализации
+до показа. Неустранимое или то, что ты считаешь лучше макета, остаётся
+на листе с причиной, и решает его владелец: в интерактивном режиме на этих
+воротах, в авто — на приёмке. Баг, исправление которого меняет то, что
+видит пользователь, показывай листом «было | стало» по состояниям, которые
+правка меняет или задевает; «было» снимай со старого кода.
+
 Проба, на которую вошли, в интерактивном режиме — ворота: покажи владельцу,
 что получилось, сдай и жди его слова; дальше — только после его принятия.
 Просьба переделать — не принятие: вернись к реализации, переделай, снова
@@ -277,7 +331,7 @@ with set_release.
 документов, пропускают с реализации, назвав причину; раз уж ты здесь, скажи
 это владельцу и жди его слова.
 
-## Ревью {id: review, rounds: 3, limit: 2h}
+## Ревью {id: review, rounds: 3, limit: 4h}
 Отдай работу на ревью по правилам проекта тому, кто её не писал: свежему
 агенту без истории твоей работы — с диффом, требованиями и проектным
 решением. Если такого ревьюера взять негде, сделай ревью сам и скажи об этом
@@ -285,8 +339,8 @@ with set_release.
 ошибки и упущенное. Положи отчёт ревью в задачу через put_file. Итог этапа —
 каждая находка исправлена в этой задаче или отклонена как
 неподтвердившаяся, с причиной. Находку вне рамок задачи предложи владельцу
-через offer_task; известным ограничением её не оставляют и в отчёт, файл
-заметок или бэклог на потом не откладывают.
+через offer_task, назвав рекомендацию и почему; известным ограничением её
+не оставляют и в отчёт, файл заметок или бэклог на потом не откладывают.
 
 Этап считает свои круги и время. Каждый новый круг начинай шагом set_stage
 на этот же этап, и начинай его, только когда его требует правка серьёзной
@@ -303,11 +357,12 @@ with set_release.
 
 ## Приёмка {id: acceptance, gate}
 Сдай работу владельцу: в нескольких простых строках — что сделано, как
-проверено и какие предложения задачи владелец ещё не решил: пока он
-не решит каждое, задача не закроется. Прежде чем сказать владельцу, что
-предложение не решено, перечитай задачу через describe_tracker, а не бери
-список из прежнего ответа: владелец мог решить его кнопкой в окне. Дальше
-жди его вердикта.
+проверено и какие предложения задачи владелец ещё не решил: пока он не решит
+каждое, задача не закроется. Прежде чем сказать владельцу, что предложение
+не решено, перечитай задачу через describe_tracker, а не бери список
+из прежнего ответа: владелец мог решить его кнопкой в окне. Назови
+и расхождения с макетом, которые проба оставила владельцу: в авто он решает их
+здесь. Дальше жди его вердикта.
 
 ## Вернули {on: returned}
 Владелец вернул задачу на этап, который выбрал сам: его и его текст покажет

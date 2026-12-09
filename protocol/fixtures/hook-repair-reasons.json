@@ -8,7 +8,7 @@
     "guardMissing",
     "hooksDisabledInConfig",
     "hooksNotTrusted",
-    "pickerGuardMissing",
+    "questionGuardMissing",
     "statusLineMissing",
     "stopGuardMissing"
   ]

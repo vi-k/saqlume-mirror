@@ -1354,3 +1354,13 @@ final class NotAgentMemory: @unchecked Sendable {
         lock.withLock { paths = paths.filter { running.contains($0.key) } }
     }
 }
+
+extension AgentRecognizer {
+    /// Whether [invocation], a process's `argv[0]`, is what [vendor]'s own
+    /// runs are started as: the hook bridge's way to find its session's
+    /// process above it (`NoticeReader`).
+    static func invokes(_ vendor: AgentVendor, _ invocation: String?) -> Bool {
+        guard let invocation, let profile = AgentExecutableProfile.profiles[vendor] else { return false }
+        return profile.accepts(invocation: invocation)
+    }
+}
