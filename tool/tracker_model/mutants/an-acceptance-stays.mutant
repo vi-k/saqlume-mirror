@@ -2,5 +2,6 @@
 # still lets a session go on. Task 170.
 in: Say
 property: AgentDoneOnlyOnOwnersWord
+world: stages_l
 -     /\ spoke' = [spoke EXCEPT ![t] = acc]
 +     /\ spoke' = [spoke EXCEPT ![t] = @ \/ acc]

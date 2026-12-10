@@ -2,5 +2,6 @@
 in: Mode
 property: StaleClickWritesNothing
 without: AutoNoMiddleWait
+world: stages_l
 -         passes == /\ m = "auto" /\ status[t] = "review"
 +         passes == /\ mode[x] = "auto" /\ status[t] = "review"

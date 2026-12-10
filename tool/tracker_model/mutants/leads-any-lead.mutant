@@ -7,5 +7,6 @@
 in: MayMove
 property: AgentDoneOnlyOnOwnersWord
 without: GateHeld NoForwardOnReview GateNotSkippedInInteractive
+world: stages_t
 -     \/ i = T /\ holder[E] = s /\ holder[T] = None
 +     \/ i = T /\ holder[E] # None /\ holder[T] = None

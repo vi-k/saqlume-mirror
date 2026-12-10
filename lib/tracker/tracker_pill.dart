@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../console/console_palette.dart' show panelGround;
 import '../l10n/app_localizations.dart';
 import '../panel/blocks/agents_block.dart' show markCalling, markMoving;
 import 'tracker_model.dart';
@@ -141,11 +142,37 @@ String trackerEpicPillText(AppLocalizations words, TrackerItem epic) =>
     ? words.trackerEpicWaitsPill
     : trackerEpicPillWords(words, trackerEpicState(epic));
 
+/// The words on a pill of [fill] drawn on a plate ([TrackerPill.onPlate]):
+/// of the theme's two inks, its text and the panel's ground, the one
+/// further from [fill], by the contrast of WCAG; the dark one in either
+/// theme on the colours of the states.
+Color trackerPillInk(ThemeData theme, Color fill) {
+  final ink = theme.colorScheme.onSurface;
+  final ground = panelGround(theme.brightness);
+  return trackerContrast(ink, fill) >= trackerContrast(ground, fill)
+      ? ink
+      : ground;
+}
+
+/// The contrast of WCAG between [one] and [other], from 1 to 21.
+double trackerContrast(Color one, Color other) {
+  final a = one.computeLuminance();
+  final b = other.computeLuminance();
+  return (math.max(a, b) + 0.05) / (math.min(a, b) + 0.05);
+}
+
 /// [words] on a tint (18 %) of [colour]; [outlined] draws the contour instead
 /// of the tint (an open task), or beside it with [tinted], [dim] softens a closed one: closed items are not
 /// struck out, they are dimmed (owner, 2026-11-30). A [stage] follows the
 /// words after a dot, `IN PROGRESS · Build`, and is the first to be cut
 /// when the pill is given less room than it asks.
+///
+/// [onPlate] draws it on a coloured plate, as the Conversation's header
+/// stands its tasks (task 237): solid in [colour], its words in
+/// [trackerPillInk], whatever the state. The tint was lost on a plate of
+/// the same lightness: «плашки "В работе" и "Ждёт тебя" плохо видно» (the
+/// owner, 2026-12-09 22:03); of the four ways the sixth mock drew, the
+/// owner took the solid one, «#237 А, проект принимаю» (22:25).
 class TrackerPill extends StatelessWidget {
   const TrackerPill({
     super.key,
@@ -155,6 +182,7 @@ class TrackerPill extends StatelessWidget {
     this.tinted = false,
     this.dim = false,
     this.stage,
+    this.onPlate = false,
   });
 
   /// The pill of a task's [status], as its row and its card draw it: its
@@ -171,6 +199,7 @@ class TrackerPill extends StatelessWidget {
     this.stage,
     bool accepted = false,
     List<int> waits = const [],
+    this.onPlate = false,
   }) : words = trackerPillWords(text, status, accepted: accepted, waits: waits),
        colour = _acceptedOn(status, accepted)
            ? markMoving(theme.brightness)
@@ -190,6 +219,7 @@ class TrackerPill extends StatelessWidget {
     TrackerItem epic, {
     super.key,
     this.stage,
+    this.onPlate = false,
   }) : words = trackerEpicPillText(text, epic),
        colour = trackerEpicWaits(epic)
            ? markCalling(theme.brightness)
@@ -212,21 +242,33 @@ class TrackerPill extends StatelessWidget {
   /// The name of the stage the item stands at; none, the words alone.
   final String? stage;
 
+  /// Whether it stands on a coloured plate, not on the panel's ground:
+  /// solid then ([TrackerPill]).
+  final bool onPlate;
+
   @override
   Widget build(BuildContext context) {
     final style = trackerPillStyle.copyWith(
-      color: dim ? colour.withValues(alpha: _dimWord) : colour,
+      color: onPlate
+          ? trackerPillInk(Theme.of(context), colour)
+          : dim
+          ? colour.withValues(alpha: _dimWord)
+          : colour,
     );
     final said = Text(words, maxLines: 1, softWrap: false, style: style);
     final stage = this.stage;
     return Container(
       padding: _pillPadding,
       decoration: BoxDecoration(
-        color: outlined && !tinted
+        color: onPlate
+            ? colour
+            : outlined && !tinted
             ? null
             : colour.withValues(alpha: dim ? _dimTint : _tint),
+        // The same border on a plate, unseen: the pill as wide as on the
+        // panel ([trackerPillWidth]).
         border: Border.all(
-          color: outlined
+          color: outlined && !onPlate
               ? colour.withValues(alpha: _outline)
               : const Color(0x00000000),
         ),

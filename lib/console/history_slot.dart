@@ -6,7 +6,8 @@ import '../markdown/md_grid_view.dart' show MdGridChosen;
 import 'console_font.dart';
 import 'console_metrics.dart' show consoleCell;
 import 'conversation_view.dart' show ConversationShow, WindowWays;
-import 'session_words.dart' show HeldTasks;
+import 'held_view.dart';
+import 'session_words.dart' show HeldTasks, SessionWordsField;
 
 /// History, handed down from the window's centre to the frame round the
 /// agent, which lays it over the whole agent while its tab is shown
@@ -26,6 +27,8 @@ final class HistorySlot extends InheritedWidget {
     this.show,
     this.prompt,
     this.held,
+    this.heldView = HeldView.full,
+    this.onHeldView,
     this.page,
     this.windowWays,
     required this.ground,
@@ -65,6 +68,14 @@ final class HistorySlot extends InheritedWidget {
   /// The tracker's tasks the session holds, which its summary, History's
   /// header, names first ([SessionWordsField.held]); none, none named.
   final HeldTasks? held;
+
+  /// How the summary draws [held] ([SessionWordsField.heldView]): the full
+  /// view unless the owner turned it for the session (task 237).
+  final HeldView heldView;
+
+  /// Told the view the summary's button turns [held] to; none, the button
+  /// does nothing.
+  final ValueChanged<HeldView>? onHeldView;
 
   /// Its page while its tab is shown, its filters over its top
   /// (`ConversationView.tabs`); none else. The filters stood in a row of

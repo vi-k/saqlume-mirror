@@ -1,5 +1,6 @@
 # The desk refuses the owner's release of an epic whose lead holds its task. Review: round 4, m4.
 in: Release
 property: ReleaseLetsGoOfTheTask
+world: stages_t
 -        IF h # None
 +        IF h # None /\ holder[T] # h

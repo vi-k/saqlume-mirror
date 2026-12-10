@@ -30,7 +30,10 @@ import Foundation
 /// or of `deny`, and answers only where the line shown is all of the call
 /// ([isShownWhole]): what the owner sees is what he allows. Nothing here
 /// fails the hook: every doubt is silence, and silence leaves the question
-/// to the terminal.
+/// to the terminal. An edit of a file that gives the session powers — its
+/// settings and hooks, git's, a shell's profile, what macOS starts — is the
+/// terminal's alone too ([PowerFiles]): the window shows its path, the
+/// terminal its diff.
 struct PermissionGuard: Sendable {
     let line: any PickerGuardLine
 
@@ -46,6 +49,10 @@ struct PermissionGuard: Sendable {
 
     /// The owner's home, for a path to be shown from `~`.
     var home: String = NSHomeDirectory()
+
+    /// The guard's environment, Claude Code's: where it keeps its settings
+    /// when they are moved out of home ([PowerFiles.movedSettings]).
+    var environment: [String: String] = ProcessInfo.processInfo.environment
 
     /// The event the guard stands on.
     static let event = "PermissionRequest"
@@ -91,6 +98,12 @@ struct PermissionGuard: Sendable {
         "WebSearch": ["query", "allowed_domains", "blocked_domains"],
     ]
 
+    /// The key of the path of each tool that edits a file: an edit of a
+    /// file of power is answered in the terminal alone ([PowerFiles]).
+    static let editedPath = [
+        "Edit": "file_path", "MultiEdit": "file_path", "Write": "file_path", "NotebookEdit": "notebook_path",
+    ]
+
     /// The most answers a question has: yes, no, and Claude Code's
     /// suggestions between them.
     static let mostOptions = 8
@@ -111,7 +124,8 @@ struct PermissionGuard: Sendable {
     /// did not answer in the window.
     func answer(vendor: AgentVendor, input: Data) -> Data? {
         guard let call = Self.call(vendor: vendor, input: input),
-              let what = Self.shownWhole(call, home: home)
+              let what = Self.shownWhole(call, home: home),
+              !Self.givesPowers(call, home: home, environment: environment)
         else { return nil }
         let offered = Self.options(call.suggestions, tool: call.tool, home: home)
         let request: [String: JSONValue] = [
@@ -199,6 +213,15 @@ struct PermissionGuard: Sendable {
               PermissionAsk.what(tool: call.tool, vendor: .claude, input: call.input, cwd: call.cwd, home: home) == said
         else { return nil }
         return said
+    }
+
+    /// Whether [call] edits a file that gives the session powers
+    /// ([PowerFiles]): its path is all the window shows, and the diff only
+    /// the terminal does.
+    static func givesPowers(_ call: Call, home: String, environment: [String: String]) -> Bool {
+        guard let key = editedPath[call.tool] else { return false }
+        guard let path = call.input[key] as? String else { return true }
+        return PowerFiles.givesPowers(path, cwd: call.cwd, home: home, environment: environment)
     }
 
     /// Whether [text] is shown as it is: one line, no secret masked, not

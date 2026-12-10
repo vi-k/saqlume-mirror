@@ -1,5 +1,6 @@
 # The desk refuses every right "Accept stage": on the epic and on a task's intermediate gate. Review: round 4.
 in: Accept
 property: AcceptEndsTheWait
+world: stages_l
 -     /\ IF Waiting(i) /\ clicked[i] = CurrentWait(i)
 +     /\ IF Waiting(i) /\ clicked[i] = CurrentWait(i) /\ i \in Tasks /\ stage[i] = Last

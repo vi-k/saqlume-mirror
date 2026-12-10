@@ -5603,7 +5603,22 @@ void main() {
     testWidgets("the tool's name in bold, the line in a block of code", (
       tester,
     ) async {
-      await show(tester, said: said, of: asking());
+      // Asked today, at the start of the local day: a time of another day
+      // takes its day's word, «вчера 10:03», and the case went red the day
+      // after it was written, when it asked at a date of its own.
+      final today = DateTime.now();
+      final at = DateTime(today.year, today.month, today.day).toUtc();
+      await show(
+        tester,
+        said: said,
+        of: asking(
+          ask: {
+            'tool': 'Bash',
+            'what': 'git push origin main',
+            'at': at.toIso8601String(),
+          },
+        ),
+      );
       final lines = drawn(tester).where((line) => line.isNotEmpty).toList();
       // Its time on the right, as every entry's.
       expect(

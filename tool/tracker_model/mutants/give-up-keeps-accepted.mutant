@@ -2,5 +2,7 @@
 # the stages model's seven rules.
 in: GiveUp
 property: GateHeld
+without: ClearedOnlyAccepted
+world: stages_l
 -     /\ accepted' = [accepted EXCEPT ![t] = "none"]
 +     /\ UNCHANGED accepted

@@ -2,5 +2,6 @@
 # in it. Codex review of task 104, finding 13.
 in: CycleOf
 property: TypeShapesTheCycle
+world: stages_l
 -     IF i \in Tasks /\ cut[i] THEN SelectSeq(Cycle, LAMBDA k : k # Gone) ELSE Cycle
 +     Cycle

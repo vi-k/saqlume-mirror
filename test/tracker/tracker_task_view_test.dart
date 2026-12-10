@@ -18,7 +18,10 @@ import 'package:saqlume/console/conversation_view.dart'
     show conversationLitAlpha;
 import 'package:saqlume/console/drawer_colour.dart';
 import 'package:saqlume/console/drawer_line.dart';
-import 'package:saqlume/console/session_words.dart' show heldTaskWords;
+import 'package:saqlume/console/held_header.dart' show HeldHeader;
+import 'package:saqlume/console/held_view.dart';
+import 'package:saqlume/console/session_words.dart'
+    show HeldKind, HeldTask, heldTaskWords;
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
@@ -37,12 +40,15 @@ import 'package:saqlume/tracker/tracker_card.dart'
     show TrackerTaskCard, trackerOwnersStatusesFrom;
 import 'package:saqlume/tracker/tracker_feed.dart';
 import 'package:saqlume/tracker/tracker_filter.dart' show TrackerShelf;
+import 'package:saqlume/tracker/tracker_item_block.dart' show trackerItemBlock;
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_page.dart';
 import 'package:saqlume/tracker/tracker_pill.dart';
 import 'package:saqlume/tracker/tracker_row_parts.dart' show trackerTypeSign;
 import 'package:saqlume/tracker/tracker_rows.dart'
     show TrackerCardParts, TrackerCardsOf, TrackerCardsScope;
+import 'package:saqlume/tracker/tracker_stage_pills.dart'
+    show TrackerStagePills;
 import 'package:saqlume/tracker/tracker_task_view.dart';
 import 'package:saqlume/window/file_drop.dart';
 import 'package:saqlume/window/window_controller.dart';
@@ -5599,12 +5605,16 @@ void main() {
       expect(trackerTabHeld(en, null, path), isNull);
       ({TrackerItem item, bool accepted, String? stage}) pillOf(Widget pill) =>
           switch (pill) {
-            TrackerHeldPill(:final item, :final accepted, :final stage) => (
-              item: item,
-              accepted: accepted,
-              stage: stage,
-            ),
-            _ => throw StateError('not a held pill: $pill'),
+            // Solid on its plate, as the top of the Conversation draws it
+            // (task 237).
+            TrackerHeldPill(
+              :final item,
+              :final accepted,
+              :final stage,
+              onPlate: true,
+            ) =>
+              (item: item, accepted: accepted, stage: stage),
+            _ => throw StateError('not a held pill on a plate: $pill'),
           };
 
       final working = await pumpTab(
@@ -5617,9 +5627,19 @@ void main() {
         ),
       );
       final work = trackerTabHeld(en, working.book, path)!;
+      expect(work.kind, HeldKind.task);
       expect(work.type, TrackerTaskType.bug);
       expect(work.turns, isTrue);
+      expect(work.number, 13);
+      expect(work.title, 'The feed with pictures');
       expect(work.label, '#13 The feed with pictures');
+      // At work and no more: the compact view leaves its pill out.
+      expect(work.calling, isFalse);
+      expect(work.plainWork, isTrue);
+      expect(work.block, trackerItemBlock(working.book, path));
+      expect(work.block, isNotNull);
+      expect(work.progress, isNull);
+      expect(work.within, isNull);
       expect(work.state, 'in progress');
       expect(pillOf(work.pill).item.status, TrackerStatus.working);
       expect(pillOf(work.pill).accepted, isFalse);
@@ -5627,19 +5647,20 @@ void main() {
       // вариант 1» (the owner's task 115, 2026-12-05).
       expect(pillOf(work.pill).stage, isNull);
       expect(trackerTabHeld(ru, working.book, path)?.state, 'в работе');
-      // Its stages as its page's heading says them, in the colour given:
-      // «в Беседе под Задачей помести информацию про этапы, как они сейчас
-      // показываются в Задаче. только цвет возьми небесный, как у Задачи»
-      // (the owner's task 115, 2026-12-05).
-      const sky = Color(0xFF00AAFF);
-      final strip = work.stages!(sky) as TrackerHeldStages;
+      // Its stages as its page's heading says them: «в Беседе под Задачей
+      // помести информацию про этапы, как они сейчас показываются
+      // в Задаче» (the owner's task 115, 2026-12-05); drawn by the header,
+      // in its block's colour, since task 237.
+      final stages = work.stages!;
       expect(
-        strip.cycle,
-        working.book.list(_project)!.workflow!.cycleOf(strip.item),
+        stages.cycle,
+        working.book.list(_project)!.workflow!.cycleOf(stages.item),
       );
-      expect(strip.cycle, isNotEmpty);
-      expect(strip.item.status, TrackerStatus.working);
-      expect(strip.colour, sky);
+      expect(stages.cycle, isNotEmpty);
+      expect(stages.item.status, TrackerStatus.working);
+      final read = stages.read((_) => const SizedBox()) as TrackerHeldStages;
+      expect(read.cycle, stages.cycle);
+      expect(read.item, same(stages.item));
       expect(
         trackerTabHeld(en, working.book, trackerTabPath(_project, 99)),
         isNull,
@@ -5660,6 +5681,9 @@ void main() {
       expect(waits.state, 'review');
       expect(pillOf(waits.pill).stage, isNull);
       expect(pillOf(waits.pill).accepted, isFalse);
+      // On review it waits for the owner: its stage calls.
+      expect(waits.calling, isTrue);
+      expect(waits.plainWork, isFalse);
 
       // Accepted on its last stage, it waits for its session: its pill says
       // so, as the panel's row does.
@@ -5675,6 +5699,8 @@ void main() {
       final done = trackerTabHeld(en, accepted.book, path)!;
       expect(done.state, 'accepted');
       expect(pillOf(done.pill).accepted, isTrue);
+      expect(done.calling, isFalse);
+      expect(done.plainWork, isFalse);
 
       // An epic has no kind to turn; its pill is an epic's.
       final epic = await pumpTab(
@@ -5686,6 +5712,12 @@ void main() {
         ),
       );
       final held = trackerTabHeld(en, epic.book, path)!;
+      expect(held.kind, HeldKind.epic);
+      expect(held.type, isNull);
+      expect(held.calling, isFalse);
+      // Led and not waiting: its band says no state.
+      expect(held.plainWork, isTrue);
+      expect(held.within, isNull);
       expect(held.turns, isFalse);
       expect(held.state, 'in progress');
       expect(pillOf(held.pill).item.isEpic, isTrue);
@@ -5709,6 +5741,8 @@ void main() {
         ),
       );
       expect(trackerTabHeld(en, gate.book, path)?.state, 'waits for you');
+      expect(trackerTabHeld(en, gate.book, path)?.calling, isTrue);
+      expect(trackerTabHeld(en, gate.book, path)?.plainWork, isFalse);
       expect(trackerTabHeld(ru, gate.book, path)?.state, 'ждёт тебя');
       expect(pillOf(trackerTabHeld(en, gate.book, path)!.pill).stage, isNull);
 
@@ -5829,25 +5863,100 @@ void main() {
         tab.book,
         trackerTabPath(_project, 13),
       )!;
-      const sky = Color(0xFF00AAFF);
+      final stages = held.stages!;
       await tester.pumpWidget(
         MaterialApp(
           localizationsDelegates: localizationDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          home: Material(child: held.stages!(sky)),
+          home: Material(
+            child: stages.read(
+              (reasons) => TrackerStagePills(
+                cycle: stages.cycle,
+                item: stages.item,
+                paint: defaultSectionPaint,
+                plate: Colors.black,
+                keyPrefix: 'held-13-stage',
+                reasons: reasons,
+              ),
+            ),
+          ),
         ),
       );
       await tester.runAsync(pumpEventQueue);
       await tester.pumpAndSettle();
-      expect(
-        stageText(tester, 'requirements').style!.decoration,
-        TextDecoration.lineThrough,
-      );
+      expect(_key('held-13-stage-requirements-cross'), findsOneWidget);
       expect(
         find.byTooltip(words.trackerStageSkippedTip('nothing to ask')),
         findsOneWidget,
       );
-      expect(stageText(tester, 'design').style!.color, sky);
+      expect(_key('held-13-stage-design-tick'), findsOneWidget);
+    });
+
+    // Task 237, finding 2 of its review: each view drew the stages in
+    // another place, so each turn of it built them anew and read the task
+    // again, its reasons missing till the answer came.
+    testWidgets("a turn of the header's view does not read a held task "
+        'again', (tester) async {
+      final row = staged(status: 'working');
+      final tab = await pumpTab(
+        tester,
+        list: _list(items: [row], workflow: workflow),
+        answer: {
+          ...task(),
+          'item': row,
+          'skip_reasons': {'requirements': 'nothing to ask'},
+        },
+      );
+      final words = lookupAppLocalizations(const Locale('en'));
+      final held = trackerTabHeld(
+        words,
+        tab.book,
+        trackerTabPath(_project, 13),
+      )!;
+      final HeldTask plate = (
+        kind: held.kind,
+        type: held.type,
+        number: held.number,
+        title: held.title,
+        label: held.label,
+        state: held.state,
+        pill: held.pill,
+        calling: held.calling,
+        plainWork: held.plainWork,
+        block: held.block,
+        open: () {},
+        turnType: null,
+        stages: held.stages,
+        progress: held.progress,
+        epic: null,
+        within: held.within,
+      );
+      Future<void> show(HeldView view) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            localizationsDelegates: localizationDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Material(
+              child: HeldHeader(tasks: [plate], view: view),
+            ),
+          ),
+        );
+        await tester.runAsync(pumpEventQueue);
+        await tester.pumpAndSettle();
+      }
+
+      final before = taskReads();
+      await show(HeldView.full);
+      expect(taskReads(), before + 1);
+      final reason = find.byTooltip(
+        words.trackerStageSkippedTip('nothing to ask'),
+      );
+      expect(reason, findsOneWidget);
+      for (final view in [HeldView.compact, HeldView.line, HeldView.full]) {
+        await show(view);
+        expect(taskReads(), before + 1, reason: '$view');
+      }
+      expect(reason, findsOneWidget);
     });
 
     // Skipped, gone back to, and skipped again for another reason, while
@@ -5867,13 +5976,25 @@ void main() {
         },
       );
       final words = lookupAppLocalizations(const Locale('en'));
-      const sky = Color(0xFF00AAFF);
-      final first = trackerTabHeld(
+      Widget pills(Map<String, String> reasons, TrackerItem item) =>
+          TrackerStagePills(
+            cycle: tab.book.list(_project)!.workflow!.cycleOf(item)!,
+            item: item,
+            paint: defaultSectionPaint,
+            plate: Colors.black,
+            keyPrefix: 'held-13-stage',
+            reasons: reasons,
+          );
+      final stages = trackerTabHeld(
         words,
         tab.book,
         trackerTabPath(_project, 13),
-      )!.stages!(sky) as TrackerHeldStages;
+      )!.stages!;
+      final first = stages.read(
+        (reasons) => pills(reasons, stages.item),
+      ) as TrackerHeldStages;
       Future<void> show(Map<String, Object?> item) async {
+        final read = TrackerItem.fromJson(item);
         await tester.pumpWidget(
           MaterialApp(
             localizationsDelegates: localizationDelegates,
@@ -5883,8 +6004,8 @@ void main() {
                 book: first.book,
                 project: first.project,
                 cycle: first.cycle,
-                item: TrackerItem.fromJson(item),
-                colour: sky,
+                item: read,
+                builder: (reasons) => pills(reasons, read),
               ),
             ),
           ),

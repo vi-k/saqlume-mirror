@@ -3,5 +3,6 @@
 # the owner would say it twice. Task 127.
 in: StageOK
 property: RightCallsGoThrough
--                    /\ j \in Gates \ OnEntry => ModeOf(i) # "interactive" \/ j \in named[i]
-+                    /\ j \in Gates \ OnEntry => ModeOf(i) # "interactive"
+world: stages_l
+-                       /\ j \in Gates \ OnEntry => ModeOf(i) # "interactive" \/ j \in named[i]
++                       /\ j \in Gates \ OnEntry => ModeOf(i) # "interactive"

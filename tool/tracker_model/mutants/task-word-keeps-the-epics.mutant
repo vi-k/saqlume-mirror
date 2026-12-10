@@ -3,5 +3,7 @@
 # acceptance taken back. Task 170.
 in: Say
 property: GateHeld
+without: ClearedOnlyAccepted
+world: stages_t
 -     /\ spokeEpic' = IF t = T THEN FALSE ELSE spokeEpic
 +     /\ spokeEpic' = spokeEpic

@@ -2,5 +2,6 @@
 # round. Task 188.
 in: MoveTo
 property: ClearedOnlyAccepted
+world: stages_l
 -                      (@ \cup (IF ~back /\ stage[i] \in OnEntry /\ DeskAccepted(i) THEN {stage[i]} ELSE {})) \ {k}]
 +                      (@ \cup (IF ~back /\ stage[i] \in OnEntry /\ DeskAccepted(i) THEN {stage[i]} ELSE {}))]

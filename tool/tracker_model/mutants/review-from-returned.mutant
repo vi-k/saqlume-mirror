@@ -2,5 +2,6 @@
 # old task without the sign do. The owner's word of 2026-12-03.
 in: ReviewOK
 property: HandOverHeld
+world: stages_l
 -     THEN /\ MayMove(s, i) /\ status[i] \in {"working", "review"}
 +     THEN /\ MayMove(s, i) /\ status[i] \in {"working", "review", "returned"}

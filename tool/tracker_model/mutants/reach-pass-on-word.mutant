@@ -2,5 +2,6 @@
 # the codex review, finding 5.
 in: NoForwardOnReview
 property: NoForwardOnReview
+world: stages_l
 -     [][/\ \A t \in Tasks : status[t] = "review" /\ ~OnOwnersWord(t) => ~Forward(t)
 +     [][/\ \A t \in Tasks : status[t] = "review" => ~Forward(t)

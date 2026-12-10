@@ -1359,8 +1359,29 @@ extension AgentRecognizer {
     /// Whether [invocation], a process's `argv[0]`, is what [vendor]'s own
     /// runs are started as: the hook bridge's way to find its session's
     /// process above it (`NoticeReader`).
+    ///
+    /// A process that titled itself counts too: claude's background session
+    /// and its terminal rename themselves to `claude bg-spare` and
+    /// `claude bg-pty-host` (2.1.340), and the bridge then took the shared
+    /// supervisor above them for its session, so the owner's words in its
+    /// console came from a foreign process and counted for nothing
+    /// (2026-12-09). Whether the run serves others is `serves`.
     static func invokes(_ vendor: AgentVendor, _ invocation: String?) -> Bool {
         guard let invocation, let profile = AgentExecutableProfile.profiles[vendor] else { return false }
-        return profile.accepts(invocation: invocation)
+        if profile.accepts(invocation: invocation) { return true }
+        let name = invocation.split(separator: "/").last.map(String.init) ?? invocation
+        guard let title = name.split(separator: " ", maxSplits: 1).first, title.count < name.count else {
+            return false
+        }
+        return profile.accepts(invocation: String(title))
+    }
+
+    /// Whether a run of [vendor] started with [first] as its subcommand
+    /// serves other processes rather than holding a conversation: claude's
+    /// supervisor (`daemon`), a background session's terminal
+    /// (`--bg-pty-host`), Codex's servers.
+    static func serves(_ vendor: AgentVendor, _ first: String?) -> Bool {
+        guard let first, let profile = AgentExecutableProfile.profiles[vendor] else { return false }
+        return profile.serviceSubcommands.contains(first)
     }
 }

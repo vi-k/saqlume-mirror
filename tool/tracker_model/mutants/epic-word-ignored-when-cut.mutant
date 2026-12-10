@@ -1,0 +1,8 @@
+# The desk ignores the word in the epic's feed while the task's type takes a stage out:
+# the epic's task waits at s1, its type takes s2 out, and the lead's step on the word
+# is refused. Task 143's review, round 1.
+in: PassesOnWord
+property: RightCallsGoThrough
+world: stages_t
+-     /\ spoke[i] \/ (i = T /\ spokeEpic)
++     /\ spoke[i] \/ (i = T /\ spokeEpic /\ ~cut[i])

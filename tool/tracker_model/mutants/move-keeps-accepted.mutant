@@ -1,5 +1,7 @@
 # A step does not clear accepted. Review: m1.
 in: MoveTo
 property: GateHeld
+without: ClearedOnlyAccepted
+world: stages_l
 -     /\ accepted' = [accepted EXCEPT ![i] = "none"]
 +     /\ accepted' = accepted

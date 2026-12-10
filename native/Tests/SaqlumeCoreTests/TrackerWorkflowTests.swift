@@ -596,6 +596,56 @@ final class TrackerWorkflowTests: XCTestCase {
         }
     }
 
+    // A third agent judges the findings by a bar before the code is checked,
+    // in both languages, and a copy hears of it by the new version (the
+    // owner's word 2026-12-09, task 251): a finding that sounds grave is
+    // often a very rare one, and the owner could not tell which.
+    func testTheStandardJudgesFindingsByTheBar() throws {
+        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 11)
+        let words: [AppLanguage.Resolved: [String: [String]]] = [
+            .en: [
+                "review": [
+                    "in three lines, with no words that weigh it",
+                    "A third one judges the findings, neither you nor the reviewer",
+                    "a finding below the bar is not checked against the code",
+                    "Not a defect:", "A defect:", "is neither fixed nor offered",
+                    "ask the owner about the kind, not about the one finding",
+                    "a fix of a defect above the bar",
+                    "how many findings above and below the bar",
+                ],
+                "build": ["the bar of Review"],
+                "verify": ["count it no longer yours"],
+            ],
+            .ru: [
+                "review": [
+                    "тремя строками без оценочных слов",
+                    "Находки судит третий — не ты и не ревьюер",
+                    "находку ниже планки по коду не проверяют",
+                    "Не дефект:", "Дефект:", "не чинят и не предлагают",
+                    "спроси владельца о классе, а не об одной находке",
+                    "правка дефекта, прошедшего планку",
+                    "сколько находок выше и ниже планки",
+                ],
+                "build": ["планкой этапа «Ревью»"],
+                "verify": ["больше не считай его своим"],
+            ],
+        ]
+        // A stage's text breaks its lines where the file does.
+        func flat(_ text: String) -> String {
+            text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+        for language in AppLanguage.Resolved.allCases {
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            let task = try XCTUnwrap(workflow.cycles[.task])
+            for (stage, phrases) in try XCTUnwrap(words[language]) {
+                let text = flat(try XCTUnwrap(task.stages.first { $0.id == stage }).text)
+                for phrase in phrases {
+                    XCTAssertTrue(text.contains(phrase), "\(language) \(stage): \(phrase)")
+                }
+            }
+        }
+    }
+
     // The last stage is every type's: a task closes there, so a type without
     // it would have nowhere to close.
     func testExceptOnTheLastStageIsBroken() {

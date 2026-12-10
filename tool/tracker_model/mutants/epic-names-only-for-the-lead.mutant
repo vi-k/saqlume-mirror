@@ -1,0 +1,8 @@
+# The gates the epic's feed names count only when the epic's lead holds the task:
+# the holder B, the lead A, and B's step over a named gate is refused. Task 143's
+# review, round 1.
+in: PassesOnWord
+property: RightCallsGoThrough
+world: stages_t
+-     /\ spoke[i] \/ (i = T /\ spokeEpic)
++     /\ spoke[i] \/ (i = T /\ spokeEpic /\ (named[i] = {} \/ holder[E] \in {None, s}))

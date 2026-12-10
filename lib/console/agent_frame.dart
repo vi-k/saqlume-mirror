@@ -37,6 +37,7 @@ import 'conversation_view.dart'
 import 'drawer_colour.dart';
 import 'drawer_line.dart';
 import 'drawer_menu.dart';
+import 'held_view.dart';
 import 'history_list.dart';
 import 'history_slot.dart';
 import 'other_copy.dart';
@@ -655,6 +656,8 @@ final class _AgentFrameState extends State<AgentFrame> {
           selection: widget.words,
           onShow: inHistory ? slot.show : null,
           held: inHistory ? slot.held : null,
+          heldView: inHistory ? slot.heldView : HeldView.full,
+          onHeldView: inHistory ? slot.onHeldView : null,
           drawsRule: !inHistory,
           blank: inHistory,
           inks: _summaryInks(brightness),

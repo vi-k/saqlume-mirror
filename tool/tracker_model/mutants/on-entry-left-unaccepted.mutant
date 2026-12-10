@@ -2,5 +2,6 @@
 # session of task 115 went on to review with a redone trial nobody saw. Task 121.
 in: GateOpen
 property: GateHeld
+world: stages_l
 -     (stage[i] \in GatesOf(i) /\ stage[i] \in entered[i] /\ ModeOf(i) = "interactive")
 +     (stage[i] \in GatesOf(i) \ OnEntry /\ stage[i] \in entered[i] /\ ModeOf(i) = "interactive")

@@ -21,12 +21,14 @@ import '../console/console_palette.dart';
 import '../console/conversation_view.dart' show historyStepWords;
 import '../console/drawer_colour.dart';
 import '../console/drawer_line.dart';
-import '../console/session_words.dart' show SessionWordsField, heldTaskWords;
+import '../console/held_header.dart' show HeldHeader;
+import '../console/session_words.dart' show HeldKind, HeldStages, heldTaskWords;
 import '../core/ipc/helper_client.dart';
 import '../core/native/native_control.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_doc.dart' show MdFrame;
 import '../markdown/md_glyphs.dart' show timeColour;
+import '../panel/block_arrangement.dart' show CompactBlockKind;
 import '../panel/block_menu.dart' show panelMenuItemStyle, panelMenuStyle;
 import '../panel/blocks/agent_marks.dart';
 import '../panel/compact_block.dart' show rowActionHeight;
@@ -42,7 +44,7 @@ import 'tracker_card.dart'
 import 'tracker_feed.dart';
 import 'tracker_filter.dart' show TrackerPlacing, TrackerShelf;
 import 'tracker_grid.dart';
-import 'tracker_item_block.dart' show trackerItemPaint;
+import 'tracker_item_block.dart' show trackerItemBlock, trackerItemPaint;
 import 'tracker_model.dart';
 import 'tracker_numbers.dart' show trackerKnownNumbers;
 import 'tracker_offers.dart';
@@ -56,9 +58,12 @@ import 'tracker_page.dart'
         trackerSplitQuote;
 import 'tracker_pill.dart'
     show
+        TrackerEpicState,
         TrackerOffersPill,
         TrackerPill,
         trackerEpicPillText,
+        trackerEpicState,
+        trackerEpicWaits,
         trackerPillWords,
         trackerReleaseName,
         trackerReleaseTitled;
@@ -160,35 +165,48 @@ String trackerTabTip(AppLocalizations words, TrackerBook? book, String path) {
   };
 }
 
-/// What the summary over a session's Conversation says of the task, epic or
+/// What the top of a session's Conversation draws of the task, epic or
 /// release a tracker tab shows, one the session holds (`HeldTask` of the
-/// summary): a task's [type], and whether a press [turns] it — a task the
-/// tab could change, not an epic, a release, a duplicate or a task whose
-/// header is broken; its tab's words ([trackerTabLabel]); its state in its
-/// pill's words in small letters, for speech, «принята» on review once the
-/// owner accepted its last stage, «ждёт тебя» for an epic at a gate
-/// ([trackerEpicPillText]); and its [pill], the panel row's without its
-/// stage ([TrackerHeldPill]). The «!» of a task that waits
-/// gave way to the pill's colours: «„!“ убрать, цвета состояния сделать
-/// такими же как в панели, включая фон» (the owner, 2026-12-04, task 82).
-/// A task of a state this build does not know has no state and no pill, as
-/// its row has none. And its [stages] in a colour given, as its page's
-/// heading says them ([TrackerStageStrip]), none with no cycle: «в Беседе
-/// под Задачей помести информацию про этапы, как они сейчас показываются
-/// в Задаче. только цвет возьми небесный, как у Задачи» (the owner's task
-/// 115, 2026-12-05). Why a stage was skipped is the read task's
-/// ([TrackerTask.skipReasons]), not the list's, so the strip reads the task
+/// summary, `HeldHeader`): its [kind]; a task's [type], and whether a press
+/// [turns] it — a task the tab could change, not an epic, a release, a
+/// duplicate or a task whose header is broken; its [number] and [title],
+/// a release's its name ([trackerReleaseName]); its tab's words
+/// ([trackerTabLabel]); its state in its pill's words in small letters, for
+/// speech, «принята» on review once the owner accepted its last stage,
+/// «ждёт тебя» for an epic at a gate ([trackerEpicPillText]); its [pill],
+/// the panel row's without its stage, drawn for a plate
+/// ([TrackerHeldPill.onPlate]); whether it is [calling] the owner — a task
+/// on review not accepted or stopped at a limit, an epic at a gate
+/// ([trackerEpicWaits]) — and whether its state is [plainWork], at work
+/// and no more; the [block] of the panel it stands in
+/// ([trackerItemBlock]); an epic's [progress] ([TrackerList.epicCount]),
+/// none with no task counted; the epic a task is [within]; and its
+/// [stages], none with no cycle. The «!» of a task that waits gave way to
+/// the pill's colours: «„!“ убрать, цвета состояния сделать такими же как
+/// в панели, включая фон» (the owner, 2026-12-04, task 82). A task of a
+/// state this build does not know has no state and no pill, as its row has
+/// none. Why a stage was skipped is the read task's
+/// ([TrackerTask.skipReasons]), not the list's, so the stages read the task
 /// itself ([TrackerHeldStages]): «подсказка о причине пропуска нужна - если
-/// в сводке указана задача, то она открыта. найди выход» (the same day).
-/// The pill has no stage, the strip says it: «плашка - вариант 1» (the
-/// same day). Null before its list is read and for a tab of no item.
+/// в сводке указана задача, то она открыта. найди выход» (the owner's task
+/// 115, 2026-12-05). The pill has no stage, the stages say it: «плашка -
+/// вариант 1» (the same day). Null before its list is read and for a tab
+/// of no item.
 ({
+  HeldKind kind,
   TrackerTaskType? type,
   bool turns,
+  int number,
+  String title,
   String label,
   String state,
   Widget pill,
-  Widget Function(Color colour)? stages,
+  bool calling,
+  bool plainWork,
+  CompactBlockKind? block,
+  ({int done, int total})? progress,
+  ({String project, int number})? within,
+  HeldStages? stages,
 })?
 trackerTabHeld(AppLocalizations words, TrackerBook? book, String path) {
   final item = trackerTabItem(book, path);
@@ -198,6 +216,7 @@ trackerTabHeld(AppLocalizations words, TrackerBook? book, String path) {
   var accepted = false;
   final status = item.status;
   final task = !item.isEpic && !item.isRelease;
+  final list = book.list(tab.project);
   if (!task) {
     state = trackerEpicPillText(words, item);
   } else if (status == null) {
@@ -205,7 +224,7 @@ trackerTabHeld(AppLocalizations words, TrackerBook? book, String path) {
   } else {
     accepted = trackerAcceptedLast(
       item,
-      book.list(tab.project)?.workflow,
+      list?.workflow,
       heardLive: trackerHeardLive(item, book.sessions),
     );
     state = trackerPillWords(
@@ -215,30 +234,58 @@ trackerTabHeld(AppLocalizations words, TrackerBook? book, String path) {
       waits: item.waits,
     );
   }
+  final progress = item.isEpic && list != null
+      ? list.epicCount(item.number)
+      : null;
   return (
+    kind: item.isRelease
+        ? HeldKind.release
+        : item.isEpic
+        ? HeldKind.epic
+        : HeldKind.task,
     type: task ? item.type : null,
     turns: task && !item.duplicate && !item.headerBroken,
+    number: item.number,
+    title: item.isRelease ? trackerReleaseName(words, item) : item.title,
     label: trackerTabLabel(words, book, path),
     state: state.toLowerCase(),
-    pill: TrackerHeldPill(item: item, accepted: accepted),
-    stages: switch (book.list(tab.project)?.workflow?.cycleOf(item)) {
-      final cycle? when cycle.isNotEmpty => (colour) => TrackerHeldStages(
-        book: book,
-        project: tab.project,
+    pill: TrackerHeldPill(item: item, accepted: accepted, onPlate: true),
+    calling: task
+        ? status == TrackerStatus.review && !accepted ||
+              item.limits?.over != null
+        : trackerEpicWaits(item),
+    plainWork: task
+        ? item.shownStatus == TrackerStatus.working
+        : !trackerEpicWaits(item) &&
+              trackerEpicState(item) == TrackerEpicState.working,
+    block: trackerItemBlock(book, path),
+    progress: progress == null || progress.total == 0 ? null : progress,
+    within: switch (item.epic) {
+      final epic? when task => (project: tab.project, number: epic),
+      _ => null,
+    },
+    stages: switch (list?.workflow?.cycleOf(item)) {
+      final cycle? when cycle.isNotEmpty => (
         cycle: cycle,
         item: item,
-        colour: colour,
+        read: (build) => TrackerHeldStages(
+          book: book,
+          project: tab.project,
+          cycle: cycle,
+          item: item,
+          builder: build,
+        ),
       ),
       _ => null,
     },
   );
 }
 
-/// The stages of a held [item] under its line in the summary
-/// ([TrackerStageStrip]), with why a stage was skipped over it: the list
-/// does not say why, so the task is read once it has a stage skipped, and
-/// again when the stages it skipped change. A refused read leaves the
-/// stages without the reasons.
+/// The stages of a held [item] on its plate at the top of the
+/// Conversation, as [builder] draws them with why a stage was skipped:
+/// the list does not say why, so the task is read once it has a stage
+/// skipped, and again when the stages it skipped change. A refused read
+/// leaves the stages without the reasons.
 class TrackerHeldStages extends StatefulWidget {
   const TrackerHeldStages({
     super.key,
@@ -246,14 +293,17 @@ class TrackerHeldStages extends StatefulWidget {
     required this.project,
     required this.cycle,
     required this.item,
-    this.colour,
+    required this.builder,
   });
 
   final TrackerBook book;
   final String project;
   final List<TrackerStageMark> cycle;
   final TrackerItem item;
-  final Color? colour;
+
+  /// The stages drawn, with why each skipped one was, by its key: the
+  /// pills, the cells or the stage now (`HeldHeader`).
+  final Widget Function(Map<String, String> reasons) builder;
 
   @override
   State<TrackerHeldStages> createState() => _TrackerHeldStagesState();
@@ -304,37 +354,41 @@ class _TrackerHeldStagesState extends State<TrackerHeldStages> {
   }
 
   @override
-  Widget build(BuildContext context) => TrackerStageStrip(
-    cycle: widget.cycle,
-    item: widget.item,
-    reasons: _reasons,
-    colour: widget.colour,
-  );
+  Widget build(BuildContext context) => widget.builder(_reasons);
 }
 
-/// The pill of a held [item] in the summary, as its row in the panel draws
-/// it: a task's by its state, «accepted» once the owner [accepted] its last
-/// stage; an epic's or a release's as their headings'; with its [stage]
-/// after the words, cut first where the line is short. None for a state
-/// this build does not know.
+/// The pill of a held [item], as its row in the panel draws it: a task's
+/// by its state, «accepted» once the owner [accepted] its last stage; an
+/// epic's or a release's as their headings'; with its [stage] after the
+/// words, cut first where the line is short. Solid on a coloured plate
+/// with [onPlate] ([TrackerPill.onPlate]), as the top of the Conversation
+/// stands it (task 237). None for a state this build does not know.
 class TrackerHeldPill extends StatelessWidget {
   const TrackerHeldPill({
     super.key,
     required this.item,
     required this.accepted,
     this.stage,
+    this.onPlate = false,
   });
 
   final TrackerItem item;
   final bool accepted;
   final String? stage;
+  final bool onPlate;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final words = AppLocalizations.of(context)!;
     if (item.isEpic || item.isRelease) {
-      return TrackerPill.epic(theme, words, item, stage: stage);
+      return TrackerPill.epic(
+        theme,
+        words,
+        item,
+        stage: stage,
+        onPlate: onPlate,
+      );
     }
     return switch (item.shownStatus) {
       final status? => TrackerPill.status(
@@ -344,6 +398,7 @@ class TrackerHeldPill extends StatelessWidget {
         stage: stage,
         accepted: accepted,
         waits: item.waits,
+        onPlate: onPlate,
       ),
       null => const SizedBox.shrink(),
     };
@@ -3193,8 +3248,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                         child: ConstrainedBox(
                           constraints: BoxConstraints(
                             maxWidth:
-                                constraints.maxWidth *
-                                SessionWordsField.stateShare,
+                                constraints.maxWidth * HeldHeader.stateShare,
                           ),
                           child: SizedBox(
                             key: const ValueKey('tracker-heading-state'),

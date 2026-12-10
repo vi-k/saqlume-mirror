@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../app/dashboard_section.dart';
 import '../console/drawer_colour.dart';
+import '../console/held_view.dart';
 import '../console/session_heading.dart';
 import '../core/model/settings.dart';
 import '../core/model/sign_style.dart';
@@ -93,6 +94,11 @@ final class WindowController extends ChangeNotifier {
   /// sized; null for the centre with no row's console.
   void setHistoryDrawerOf(String? key, HistoryDrawerPlace drawer) =>
       _change(_layout.withHistoryDrawerOf(key, drawer));
+
+  /// The view of the tasks the session of the row [key] holds, at the top
+  /// of its Conversation, turned by its button (task 237).
+  void setHeldViewOf(String key, HeldView view) =>
+      _change(_layout.withHeldViewOf(key, view));
 
   /// «View → Animation».
   void toggleSignMotion() => _change(_layout.withSignsMove(!_layout.signsMove));

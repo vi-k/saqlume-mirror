@@ -2,5 +2,6 @@
 # owner's wait without a step back. Backlog, the stages model's seven rules.
 in: TakeTask
 property: SessionKeepsTheWait
+world: stages_t
 -                             IF @ \in {"open", "returned"} THEN "working" ELSE @]
 +                             IF @ \in {"open", "returned", "review"} THEN "working" ELSE @]

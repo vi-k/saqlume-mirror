@@ -1,0 +1,8 @@
+# The owner's deferral keeps a holder other than the epic's lead on T once its
+# type took a stage out: A leads, B holds T, the type changes, the owner defers
+# T and B still holds it. Task 143's review, round 3.
+in: Defer
+property: DeferredHeldByNobody
+world: stages_t
+-     /\ holder' = [holder EXCEPT ![t] = None]
++     /\ holder' = [holder EXCEPT ![t] = IF t = T /\ cut[t] /\ holder[E] \notin {None, @} THEN @ ELSE None]

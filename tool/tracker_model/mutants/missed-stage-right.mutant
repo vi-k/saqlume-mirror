@@ -1,0 +1,7 @@
+# The design lets a task go forward past a required stage missed behind it, which the
+# desk refuses: the session's right call finds the desk stricter. Task 143.
+in: StepRight
+property: RightCallsGoThrough
+world: stages_l_gone
+-             /\ ~Missed(i, visited[i])
++             /\ TRUE

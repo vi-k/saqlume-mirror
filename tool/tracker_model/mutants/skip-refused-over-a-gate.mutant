@@ -2,5 +2,6 @@
 # design refuses it in interactive only (task 116). Backlog, the stages model's seven rules.
 in: ForwardOK
 property: RightCallsGoThrough
+world: stages_l
 -          /\ j \in Gates \ OnEntry => ModeOf(i) # "interactive"
 +          /\ j \notin Gates

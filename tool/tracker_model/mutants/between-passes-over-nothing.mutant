@@ -3,5 +3,6 @@
 in: Between
 property: SkipOnlyOptionalUnentered
 without: GateNotSkippedInInteractive
+world: stages_l
 - Between(i, a, b) == {CycleOf(i)[n] : n \in (Idx(i, a) + 1)..(Idx(i, b) - 1)}
 + Between(i, a, b) == {}

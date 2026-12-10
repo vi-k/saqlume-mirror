@@ -22,6 +22,7 @@ import '../markdown/md_glyphs.dart'
 import '../markdown/md_grid_view.dart';
 import '../markdown/md_inline.dart' show MdInk, mdRuns;
 import '../markdown/md_layout.dart';
+import '../panel/block_arrangement.dart' show CompactBlockKind;
 import '../panel/blocks/agents_block.dart'
     show agentStateColour, isCalling, panelLabel, sessionMark;
 import '../panel/blocks/section_colours.dart' show defaultSectionPaint;
@@ -35,15 +36,16 @@ import '../panel/hover_card.dart'
 import '../project/git_watch.dart';
 import '../shared/charts/metric_chart.dart' show MetricChart;
 import '../shared/sign_beside.dart';
-import '../tracker/tracker_grid.dart' show trackerHeadingSignSize;
-import '../tracker/tracker_model.dart' show TrackerStatus, TrackerTaskType;
-import '../tracker/tracker_row_parts.dart' show TrackerTypeSign, trackerGlyph;
+import '../tracker/tracker_model.dart'
+    show TrackerItem, TrackerStageMark, TrackerTaskType;
 import 'console_file_menu.dart';
 import 'console_font.dart';
 import 'console_link.dart';
 import 'console_palette.dart';
 import 'conversation_view.dart' show ConversationShow, historyTaskWords;
 import 'drawer_colour.dart' show trackerTaskPaint;
+import 'held_header.dart';
+import 'held_view.dart';
 import 'session_heading.dart';
 
 /// The sign before what a session recommends: a way to go on under its
@@ -97,18 +99,20 @@ const recommendedSign = '★';
 /// ссылками» (the owner, 2026-11-29). A Command-click on a link in them
 /// opens the link, as before.
 ///
-/// Over the task, the tracker's tasks the session holds ([held]), a line
-/// each: «первой строкой над "Задачей" поместить задачу трекера с её
-/// состоянием и этапом. подобрать цвет из палитры. по нажатию открывать
-/// задачу» (the owner's task 80, 2026-12-04). Among them, in a line that
-/// wraps, the tasks it held when they closed ([HeldTasks.closed]), each by
-/// a sign of how and its number: «кратко показать остальные задачи этой
-/// сессии — выполненные и снятые: номер и состояние, нажатие открывает
-/// вкладку задачи, при наведении — полное название» (the owner's task 182,
-/// 2026-12-08); those of an epic named right under its line, the others
-/// over the lines held ([_laidClosed]). The tooltip with its title is the
-/// one tooltip of the field: the owner asked for it in task 182 over the
-/// word of 2026-11-28 above.
+/// Over the task, the tracker's tasks the session holds ([held]): «первой
+/// строкой над "Задачей" поместить задачу трекера с её состоянием и этапом.
+/// подобрать цвет из палитры. по нажатию открывать задачу» (the owner's
+/// task 80, 2026-12-04). Plates since task 237, as the panel draws them,
+/// in one of three views a button turns ([heldView], `HeldHeader`); the
+/// session's lines under them stay as they are in each. Among them the
+/// tasks it held when they closed ([HeldTasks.closed]), each by a sign of
+/// how and its number: «кратко показать остальные задачи этой сессии —
+/// выполненные и снятые: номер и состояние, нажатие открывает вкладку
+/// задачи, при наведении — полное название» (the owner's task 182,
+/// 2026-12-08); those of an epic named in its section before its tasks at
+/// work, the others over all the items held ([_laidClosed]). The tooltips
+/// over the header's numbers, stages and button are its own: the owner
+/// asked for them in tasks 182 and 237 over the word of 2026-11-28 above.
 ///
 /// The session's name and its facts are not here: they are its line of state
 /// at the bottom of the centre ([SessionStatusLine]).
@@ -120,6 +124,8 @@ final class SessionWordsField extends StatelessWidget {
     this.selection,
     this.onShow,
     this.held,
+    this.heldView = HeldView.full,
+    this.onHeldView,
     this.drawsRule = true,
     this.blank = false,
     this.frame,
@@ -151,12 +157,20 @@ final class SessionWordsField extends StatelessWidget {
   }
 
   /// The tracker's tasks, epics and releases the session holds, first in
-  /// the field, over its task: the sign of a task's kind in the palette's
-  /// colour of the kind, each one's number, title and stages as its tab has them
-  /// in the palette's sky, a task's ([heldTaskWords]), and the panel's pill
-  /// of its state and stage where the other lines have their times. A press
-  /// on one opens its tab. None, none shown.
+  /// the field, over its task, drawn as the panel draws them (`HeldHeader`,
+  /// task 237): an epic a section in its block's colour, its tasks plates
+  /// in theirs, each with the sign of its kind, its number and title, the
+  /// panel's pill of its state and its stages, in the view [heldView]. A
+  /// press on one opens its tab. None, none shown.
   final HeldTasks? held;
+
+  /// How [held] is drawn: the full view, as a new session's is, unless the
+  /// owner turned it ([WindowLayout.heldViewOf]).
+  final HeldView heldView;
+
+  /// Told the view the button over [held] turns to; none, the button does
+  /// nothing.
+  final ValueChanged<HeldView>? onHeldView;
 
   /// History's colours, as its page draws its entries: the task in its
   /// words on its band, the step on its quieter band, the owner's message
@@ -405,6 +419,8 @@ final class SessionWordsField extends StatelessWidget {
                 for (final task in tasks)
                   '${task.type?.name} ${task.label} ${task.state}',
               ].join('\n'),
+              // Another view stands other words where the chosen were.
+              heldView,
             ),
             colour: consoleTheme(paint.brightness).selection,
             child: _rows(
@@ -608,34 +624,26 @@ final class SessionWordsField extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            // Those of no epic the field names, over the tasks held and
-            // their epics; those of one, right under its line.
-            if (laidClosed.over.isNotEmpty)
-              _closedRow(
-                laidClosed.over,
-                key: const ValueKey('session-words-closed'),
-                labelWidth: labelWidth,
-                said: said,
-                paint: paint,
-              ),
-            for (var index = 0; index < tasks.length; index++) ...[
-              _heldRow(
-                tasks[index],
-                index: index,
-                label: label,
-                labelWidth: labelWidth,
-                said: said,
-                paint: paint,
-              ),
-              if (laidClosed.under[index] case final under?)
-                _closedRow(
-                  under,
-                  key: ValueKey('session-words-held-$index-closed'),
-                  labelWidth: labelWidth,
-                  said: said,
-                  paint: paint,
+            // The tracker's items it holds and those it closed, drawn as
+            // the panel draws them (task 237), over the session's own
+            // lines, which the view leaves as they are.
+            // In the mock's room ([HeldHeader.inset]): four points at the
+            // sides and over it, two over the session's lines, none under
+            // it with no lines.
+            if (tasks.isNotEmpty || closed.isNotEmpty)
+              Padding(
+                padding: lines.isEmpty
+                    ? HeldHeader.inset.copyWith(bottom: 0)
+                    : HeldHeader.inset,
+                child: HeldHeader(
+                  key: const ValueKey('held-header'),
+                  tasks: tasks,
+                  closedOver: laidClosed.over,
+                  closedUnder: laidClosed.under,
+                  view: heldView,
+                  onView: onHeldView,
                 ),
-            ],
+              ),
             // Nothing said, a row of the type saying so in the labels'
             // grey, where a line's words start ([blank]): «в пустой сводке
             // пиши подсказку как предложил» (the owner, 2026-11-28). Not
@@ -781,228 +789,95 @@ final class SessionWordsField extends StatelessWidget {
     );
   }
 
-  /// The line of [task], one the session holds ([held]): the sign of its
-  /// kind in the signs' column, which a press turns, none for an epic or a
-  /// release; its number and title, which a click opens the tab of; and the
-  /// panel's pill of its state and stage where the other lines' times
-  /// stand, on no more than [stateShare] of the line, its stage cut first.
-  Widget _heldRow(
-    HeldTask task, {
-    required int index,
-    required TextStyle label,
-    required double labelWidth,
-    required TextStyle said,
-    required MdPaint paint,
-  }) {
-    final colour = heldTaskWords(paint.brightness);
-    final turnType = task.turnType;
-    final row = LayoutBuilder(
-      builder: (context, constraints) {
-        // A line of the words, for the sign and the pill to stand in.
-        final painter = TextPainter(
-          text: TextSpan(
-            text: ' ',
-            style: DefaultTextStyle.of(context).style.merge(said),
-          ),
-          textDirection: Directionality.of(context),
-          textScaler: MediaQuery.textScalerOf(context),
-        )..layout();
-        final line = painter.height;
-        painter.dispose();
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              key: ValueKey('session-words-held-$index-mark'),
-              width: labelWidth,
-              height: line,
-              child: turnType == null
-                  ? null
-                  // In the first of the column's two characters, as the
-                  // other lines' signs and its page's heading stand it,
-                  // not across both: «сейчас значок в шапке Беседы
-                  // занимает 2 символа, а в шапке Задачи 1 символ» (the
-                  // owner's task 115, 2026-12-05).
-                  : Align(
-                      alignment: Alignment.topLeft,
-                      child: TrackerTypeSign(
-                        type: task.type,
-                        keyPrefix: 'session-words-held-$index-type',
-                        onChange: (_) => turnType(),
-                        // As large as its page's heading has it (task
-                        // 115), not of the line's own height.
-                        size: trackerHeadingSignSize(ConsoleFont.of(context)),
-                        cell: Size(labelWidth / 2, line),
-                      ),
-                    ),
-            ),
-            Expanded(
-              child: _markedText(
-                _literal(task.label),
-                paint: paint,
-                links: links,
-                folder: session.cwd,
-                key: ValueKey('session-words-held-$index'),
-                onPressed: task.open,
-                style: said.copyWith(color: colour),
-              ),
-            ),
-            Padding(
-              padding: EdgeInsets.only(left: _beforeTime(labelWidth)),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: constraints.maxWidth * stateShare,
-                ),
-                child: SelectionContainer.disabled(
-                  child: SizedBox(
-                    key: ValueKey('session-words-held-$index-state'),
-                    height: line,
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      widthFactor: 1,
-                      child: Semantics(
-                        label: task.state,
-                        excludeSemantics: true,
-                        child: task.pill,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-    final stages = task.stages;
-    if (stages == null) return row;
-    // Under the line, in the task's sky, where the words start.
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        row,
-        Padding(
-          key: ValueKey('session-words-held-$index-stages'),
-          padding: EdgeInsets.only(left: labelWidth),
-          child: SelectionContainer.disabled(child: stages(colour)),
-        ),
-      ],
-    );
-  }
-
   /// Where the tasks the session closed ([closed]) stand among those it
-  /// holds ([tasks]): [under] an epic's line, by its index, the tasks of
-  /// that epic, before the epic's tasks at work; [over], over the lines
-  /// held, the others, of no epic or of one whose line the field has not.
+  /// holds ([tasks]): [under] an epic's section, by the epic, the tasks of
+  /// that epic, before the epic's tasks at work; [over], over all the
+  /// items held, the others, of no epic or of one the field does not name.
   /// «выполненные задачи должны становиться или НАД работающими задачами,
   /// или сразу под строкой своего эпика (если они в эпике). если есть эпик,
   /// но задачи не в эпике, то они становятся НАД эпиком» (the owner's task
   /// 182, 2026-12-08); all under the tasks held before. Each group keeps
   /// the order they closed in.
-  static ({List<ClosedTask> over, Map<int, List<ClosedTask>> under})
+  static ({
+    List<ClosedTask> over,
+    Map<({String project, int number}), List<ClosedTask>> under,
+  })
   _laidClosed(List<HeldTask> tasks, List<ClosedTask> closed) {
-    final lineOf = <({String project, int number}), int>{};
-    for (final (index, task) in tasks.indexed) {
-      if (task.epic case final epic?) lineOf.putIfAbsent(epic, () => index);
-    }
+    final named = {
+      for (final task in tasks)
+        if (task.kind == HeldKind.epic) ?task.epic,
+    };
     final over = <ClosedTask>[];
-    final under = <int, List<ClosedTask>>{};
+    final under = <({String project, int number}), List<ClosedTask>>{};
     for (final task in closed) {
-      switch (lineOf[task.epic]) {
-        case final index?:
-          (under[index] ??= []).add(task);
-        case null:
+      switch (task.epic) {
+        case final epic? when named.contains(epic):
+          (under[epic] ??= []).add(task);
+        case _:
           over.add(task);
       }
     }
     return (over: over, under: under);
   }
-
-  /// The tasks the session held when they closed ([closed]), in the order
-  /// they closed, where the other lines' words start: each the strip of
-  /// stages' sign of how it ended (`TrackerStageStrip`, task 89), a tick
-  /// for done, a cross for dropped, before its number; two cells apart,
-  /// wrapping to the next line. A click opens its tab; the pointer over it
-  /// shows its title.
-  ///
-  /// In the grey of what is quiet, History's times' and a page's stages
-  /// gone by ([MdPaint.marker]), the sign before the number: «цвет -
-  /// серый. галочка перед задачей, а не после» (the owner's task 182,
-  /// 2026-12-08). The number was in its kind's colour, the tick green and
-  /// the cross red after it; the two signs' shapes tell them apart now.
-  Widget _closedRow(
-    List<ClosedTask> closed, {
-    required Key key,
-    required double labelWidth,
-    required TextStyle said,
-    required MdPaint paint,
-  }) => Padding(
-    key: key,
-    padding: EdgeInsets.only(left: labelWidth),
-    child: SelectionContainer.disabled(
-      child: Wrap(
-        spacing: labelWidth,
-        children: [
-          for (final task in closed)
-            Tooltip(
-              message: task.title,
-              waitDuration: const Duration(milliseconds: 400),
-              child: MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: GestureDetector(
-                  onTap: task.open,
-                  child: Text(
-                    '${task.done ? trackerGlyph(TrackerStatus.done) : '✗'} '
-                    '#${task.number}',
-                    // By its project too: two projects' tasks may have
-                    // one number.
-                    key: ValueKey(
-                      'session-words-closed-${task.project}#${task.number}',
-                    ),
-                    style: said.copyWith(color: paint.marker.color),
-                    maxLines: 1,
-                    softWrap: false,
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    ),
-  );
-
-  /// The most of a line a held task's state and stage take, cut short with
-  /// an ellipsis past it: its title has the rest.
-  static const stateShare = 0.4;
 }
 
-/// A task, an epic or a release of the tracker a session holds, as its
-/// summary names it ([SessionWordsField.held]): [type], a task's kind, none
-/// yet or none at all; [label], its number and title as its tab has them,
-/// `#80 Title`; [state], its state in words, for speech; [pill], the
-/// panel's pill of its state and stage; [open] opens its tab; [turnType]
-/// gives the task the next kind, null for an epic and a release, whose
-/// sign's column stays empty (task 82); [stages], its stages in a colour
-/// given, under its line where the others' words start, none with no
-/// cycle: «в Беседе под Задачей помести информацию про этапы, как они
-/// сейчас показываются в Задаче. только цвет возьми небесный, как у
-/// Задачи» (the owner's task 115, 2026-12-05). No card stands over its
-/// line: «убери показ карточки задачи из Беседы, из Задачи, из таба
-/// Задачи» (the same day), after one from «при наведении на задачу в шапке
-/// Беседы показывай карточку задачи» (task 74, 2026-12-04). [epic], for an
-/// epic's line, the epic it is, by its project and number: the tasks of it
-/// the session closed stand under its line ([ClosedTask.epic]); null for a
-/// task and a release.
+/// What a tracker's item a session holds is: a task, an epic or a release.
+enum HeldKind { task, epic, release }
+
+/// The stages of a held item, for its plate to draw (task 237): its
+/// workflow's [cycle] and the [item] as its list has it, which say where
+/// each stage stands ([trackerStageStates]), and [read], which builds what
+/// it is given with why a stage was skipped, the task read for it
+/// (`TrackerHeldStages`): the pills of the full view, the cells of the
+/// compact one or the stage now alone.
+typedef HeldStages = ({
+  List<TrackerStageMark> cycle,
+  TrackerItem item,
+  Widget Function(Widget Function(Map<String, String> reasons) build) read,
+});
+
+/// A task, an epic or a release of the tracker a session holds, as the top
+/// of its Conversation draws it ([SessionWordsField.held], `HeldHeader`):
+/// its [kind]; [type], a task's kind, none yet or none at all; its
+/// [number] and [title]; [label], both as its tab has them, `#80 Title`,
+/// for speech and for what the field says; [state], its state in words,
+/// for speech; [pill], the panel's pill of its state, drawn for a plate;
+/// [calling], whether it waits for the owner — a task on review not
+/// accepted or stopped at a limit, an epic at a gate — its stage now in
+/// the calling colour then; [plainWork], whether its state says no more
+/// than that it is at work, its pill left out where the view is short;
+/// [block], the panel's block it stands in, whose colour it wears; [open]
+/// opens its tab; [turnType] gives the task the next kind, null for an
+/// epic, a release, a duplicate or a task whose header is broken (task
+/// 82); [stages], none with no cycle; [progress], an epic's tasks done of
+/// all, none for a task, a release or an epic with none counted. [epic],
+/// for an epic, the epic it is, by its project and number: the tasks of
+/// it the session closed stand in its section ([ClosedTask.epic]); [within],
+/// for a task, the epic it is in, under whose section it stands when the
+/// session holds the epic too.
+///
+/// No longer a line of the console's in the palette's sky: «этапы —
+/// плашками, как состояние на панели», three views and a button (the
+/// owner's task 237, 2026-12-09). It was from «первой строкой над
+/// "Задачей" поместить задачу трекера» (task 80) and «только цвет возьми
+/// небесный, как у Задачи» (task 115) till then.
 typedef HeldTask = ({
+  HeldKind kind,
   TrackerTaskType? type,
+  int number,
+  String title,
   String label,
   String state,
   Widget pill,
+  bool calling,
+  bool plainWork,
+  CompactBlockKind? block,
   VoidCallback open,
   VoidCallback? turnType,
-  Widget Function(Color colour)? stages,
+  HeldStages? stages,
+  ({int done, int total})? progress,
   ({String project, int number})? epic,
+  ({String project, int number})? within,
 });
 
 /// A task a session held when it closed, as its summary names it in short
@@ -1061,23 +936,17 @@ final class _NoTasks implements Listenable {
   void removeListener(VoidCallback listener) {}
 }
 
-/// The words of a task the session holds in the summary
-/// ([SessionWordsField.held]): the palette's sky as is, a tracker's task's
-/// ([trackerTaskPaint]), a feature's sign's, and so of the title on the
-/// task's page. «небесный цвет задачи не совпадает с цветом значка», «дай
-/// посмотреть на А» (the owner's task 126, 2026-12-05): till then brought
+/// The words of a tracker's task in the palette's sky as is, a tracker's
+/// task's ([trackerTaskPaint]), a feature's sign's: the title on the
+/// task's page and its row among the tabs of Control-Tab. The top of the
+/// Conversation drew its tasks in it too, till they became plates in their
+/// blocks' colours (task 237). «небесный цвет задачи не совпадает с цветом
+/// значка», «дай посмотреть на А» (the owner's task 126, 2026-12-05): till
+/// then brought
 /// as near the console's ground as the session's task is to its green
 /// ([historyTaskWords]), from its words brightened on the dark ground.
 Color heldTaskWords(Brightness brightness) =>
     trackerTaskPaint.colour(brightness);
-
-/// [text] as markdown that reads as [text] itself: each mark CommonMark
-/// lets a backslash escape escaped, so that a title's `*` or `_` is not
-/// read as emphasis.
-String _literal(String text) => text.replaceAllMapped(
-  RegExp(r'''[!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~]'''),
-  (match) => '\\${match[0]}',
-);
 
 /// The words chosen in a [SessionWordsField], held by its console:
 /// Command-C there copies them, and a choice in one lets the other's go.

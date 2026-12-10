@@ -1,28 +1,36 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/localization_delegates.dart';
+import 'package:saqlume/app/localized_app.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/blocks/agents_block.dart'
     show markCalling, markMoving;
+import 'package:saqlume/panel/blocks/section_colours.dart';
+import 'package:saqlume/panel/compact_block.dart'
+    show headingBand, tintedGround;
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_pill.dart';
 
-TrackerItem _epic({String? closed, String? session}) => TrackerItem(
-  number: 1,
-  folder: '1-epic',
-  isEpic: true,
-  epic: null,
-  title: 'Epic',
-  status: null,
-  order: 0,
-  created: null,
-  closed: closed,
-  entries: 0,
-  images: 0,
-  headerBroken: false,
-  duplicate: false,
-  session: session,
-);
+import '../support/contrast.dart';
+
+TrackerItem _epic({String? closed, String? session, String? atGate}) =>
+    TrackerItem(
+      number: 1,
+      folder: '1-epic',
+      isEpic: true,
+      epic: null,
+      title: 'Epic',
+      status: null,
+      order: 0,
+      created: null,
+      closed: closed,
+      entries: 0,
+      images: 0,
+      headerBroken: false,
+      duplicate: false,
+      session: session,
+      atGate: atGate,
+    );
 
 Widget _host(Widget child, {double width = 200}) => MaterialApp(
   home: Scaffold(
@@ -281,6 +289,172 @@ void main() {
       );
     });
   });
+
+  /// The pill's fill and the colour of its words, as it is drawn.
+  ({Color? fill, Color? words, Color? border}) drawn(WidgetTester tester) {
+    final box = tester.widget<Container>(
+      find.descendant(
+        of: find.byType(TrackerPill),
+        matching: find.byType(Container),
+      ),
+    );
+    final decoration = box.decoration! as BoxDecoration;
+    final text = tester.widget<Text>(
+      find.descendant(
+        of: find.byType(TrackerPill),
+        matching: find.byType(Text),
+      ),
+    );
+    return (
+      fill: decoration.color,
+      words: text.style?.color,
+      border: (decoration.border! as Border).top.color,
+    );
+  }
+
+  /// [pill] in [theme], in English, on [plate].
+  Future<void> pumpOn(
+    WidgetTester tester,
+    ThemeData theme,
+    Color plate,
+    Widget Function(BuildContext context) pill,
+  ) => tester.pumpWidget(
+    MaterialApp(
+      theme: theme,
+      localizationsDelegates: localizationDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: ColoredBox(
+        color: plate,
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: Builder(builder: pill),
+        ),
+      ),
+    ),
+  );
+
+  // The state pills on a task's plate and an epic's band in the
+  // Conversation's header sank into it: «плашки "В работе" и "Ждёт тебя"
+  // плохо видно» (the owner, 2026-12-09 22:03); of the four ways of the
+  // sixth mock the owner took A, all solid in the state's colour, «#237 А,
+  // проект принимаю» (22:25).
+  for (final theme in [saqlumeDarkTheme, saqlumeTheme]) {
+    final brightness = theme.brightness;
+    testWidgets('on a plate a pill is solid in its colour and its words '
+        'read on it, in every colour of the palette, in the '
+        '${brightness.name} theme', (tester) async {
+      final calling = markCalling(brightness);
+      final moving = markMoving(brightness);
+      for (final hue in SectionHue.values) {
+        final colour = SectionPaint(
+          hue: hue,
+          step: 0,
+          byOwner: true,
+        ).colour(brightness);
+        final plates = {
+          'task of an epic': tintedGround(theme, colour, depth: 2),
+          'task of no epic': tintedGround(theme, colour),
+          "epic's band": headingBand(theme, colour),
+        };
+        for (final MapEntry(key: where, value: plate) in plates.entries) {
+          final pills = <String, (Color, Widget Function(BuildContext))>{
+            'waits for you': (
+              calling,
+              (context) => TrackerPill.status(
+                Theme.of(context),
+                AppLocalizations.of(context)!,
+                TrackerStatus.review,
+                onPlate: true,
+              ),
+            ),
+            'in progress': (
+              moving,
+              (context) => TrackerPill.status(
+                Theme.of(context),
+                AppLocalizations.of(context)!,
+                TrackerStatus.working,
+                onPlate: true,
+              ),
+            ),
+            'epic waits for you': (
+              calling,
+              (context) => TrackerPill.epic(
+                Theme.of(context),
+                AppLocalizations.of(context)!,
+                _epic(session: 'claude 1', atGate: 'design'),
+                onPlate: true,
+              ),
+            ),
+          };
+          for (final MapEntry(key: state, value: (fill, pill))
+              in pills.entries) {
+            await pumpOn(tester, theme, plate, pill);
+            final reason = '$state on the $where, ${hue.name}';
+            final seen = drawn(tester);
+            expect(seen.fill, fill, reason: reason);
+            expect(seen.fill!.a, 1.0, reason: reason);
+            expect(
+              contrast(seen.words!, seen.fill!),
+              greaterThanOrEqualTo(4.4),
+              reason: reason,
+            );
+          }
+        }
+      }
+      // The two words, as the sixth mock counted them.
+      final words = brightness == Brightness.dark
+          ? (working: 4.41, calling: 7.16)
+          : (working: 4.53, calling: 5.62);
+      expect(
+        contrast(trackerPillInk(theme, moving), moving),
+        closeTo(words.working, 0.01),
+      );
+      expect(
+        contrast(trackerPillInk(theme, calling), calling),
+        closeTo(words.calling, 0.01),
+      );
+    });
+
+    // The panel, its cards and an epic's heading are not plates: the pill
+    // stays as the owner approved it there (2026-11-30).
+    testWidgets('off a plate a pill is the tint it was, in the '
+        '${brightness.name} theme', (tester) async {
+      final ground = theme.colorScheme.surface;
+      final pills = <String, (Color, Widget Function(BuildContext))>{
+        'waits for you': (
+          markCalling(brightness),
+          (context) => TrackerPill.status(
+            Theme.of(context),
+            AppLocalizations.of(context)!,
+            TrackerStatus.review,
+          ),
+        ),
+        'in progress': (
+          markMoving(brightness),
+          (context) => TrackerPill.status(
+            Theme.of(context),
+            AppLocalizations.of(context)!,
+            TrackerStatus.working,
+          ),
+        ),
+        'epic waits for you': (
+          markCalling(brightness),
+          (context) => TrackerPill.epic(
+            Theme.of(context),
+            AppLocalizations.of(context)!,
+            _epic(session: 'claude 1', atGate: 'design'),
+          ),
+        ),
+      };
+      for (final MapEntry(key: state, value: (colour, pill)) in pills.entries) {
+        await pumpOn(tester, theme, ground, pill);
+        final seen = drawn(tester);
+        expect(seen.fill, colour.withValues(alpha: 0.18), reason: state);
+        expect(seen.words, colour, reason: state);
+        expect(seen.border, const Color(0x00000000), reason: state);
+      }
+    });
+  }
 
   test("an epic's state: closed, led, or open", () {
     expect(

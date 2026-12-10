@@ -17,7 +17,9 @@ import '../console/console_view.dart';
 import '../console/conversation_view.dart' show ConversationTasks;
 import '../console/drawer_colour.dart';
 import '../console/drawer_menu.dart';
-import '../console/session_words.dart' show ClosedTask, HeldTask, HeldTasks;
+import '../console/held_view.dart';
+import '../console/session_words.dart'
+    show ClosedTask, HeldKind, HeldTask, HeldTasks;
 import '../console/shell_terminal.dart';
 import '../console/shell_view.dart';
 import '../core/ipc/helper_client.dart';
@@ -207,6 +209,11 @@ class _CentrePagesState extends State<CentrePages> {
   /// line asked again goes there again.
   ({String key, String path, int line, int number})? _jump;
   var _jumps = 0;
+
+  /// Told each time the owner asks for a tab to be shown, for the bar to
+  /// bring it into sight even when it was shown already
+  /// ([FileTabsBar.reveals]).
+  final _reveals = _Asks();
   final _unwritten = <(String, String), int>{};
   Timer? _placeTimer;
   static const _placeWait = Duration(milliseconds: 500);
@@ -262,6 +269,7 @@ class _CentrePagesState extends State<CentrePages> {
     widget.controller.removeListener(_controllerSpoke);
     widget.conductor.removeListener(_filesKeyMoved);
     _consoleArea.dispose();
+    _reveals.dispose();
     super.dispose();
   }
 
@@ -539,6 +547,7 @@ class _CentrePagesState extends State<CentrePages> {
     if (trackerPageOf(key) == null) {
       if (_showRow(key)) {
         _open(key, path);
+        _reveals.ask();
         return;
       }
       // A console that cannot be shown: the item's own page.
@@ -551,6 +560,7 @@ class _CentrePagesState extends State<CentrePages> {
     } else {
       _open(key, path);
     }
+    _reveals.ask();
   }
 
   /// Shows the console of the row [key] in the centre: a job's, the
@@ -597,6 +607,7 @@ class _CentrePagesState extends State<CentrePages> {
   /// A press on the tab [path] of the row [key], null for the console's:
   /// shows it, and on the tab shown, ends its fleeting.
   void _pressTab(String key, String? path) {
+    if (path != null) _reveals.ask();
     if (path != null && _tabs.value[key]?.shown == path) {
       if (_cameFrom.remove((key, path)) != null) {
         setState(() {});
@@ -794,7 +805,11 @@ class _CentrePagesState extends State<CentrePages> {
     String? shown,
   ) {
     return FileTabsBar(
+      // Each row's own, its items' scroll too: another row's starts from
+      // its own (the review of task 238, finding 2).
+      key: ValueKey('file-tabs-bar:$key'),
       tabs: tabs,
+      reveals: _reveals,
       // An item's page has the item's tab first, named as a tab of it is
       // (task 125): by its number (task 238, requirement 7).
       page: switch (centreItemShown(controller, conductor)) {
@@ -1035,6 +1050,15 @@ class _CentrePagesState extends State<CentrePages> {
                                 ),
                                 onPlace: (place) => widget.window
                                     .setHistoryDrawerOf(key, place),
+                                heldView: key == null
+                                    ? HeldView.full
+                                    : widget.window.layout.heldViewOf(key),
+                                onHeldView: key == null
+                                    ? null
+                                    : (view) => widget.window.setHeldViewOf(
+                                        key,
+                                        view,
+                                      ),
                                 read: controller.conversation,
                                 onAnswerPicker: controller.answerPicker,
                                 onAnswerPermission: controller.answerPermission,
@@ -1935,6 +1959,11 @@ class _HeldFileState extends State<_HeldFile> {
   Widget build(BuildContext context) => widget.builder(_document);
 }
 
+/// Something asked for, each ask told to those who listen.
+final class _Asks extends ChangeNotifier {
+  void ask() => notifyListeners();
+}
+
 /// The tasks a session holds, its tabs pinned beside its console
 /// ([FileTabs.held]), for the summary over its conversation to name first
 /// ([trackerTabHeld]); [onOpen] opens one's tab. A tab whose list is not
@@ -2003,17 +2032,25 @@ final class _SessionHeld implements HeldTasks {
     for (final path in paths)
       if (trackerTabHeld(words, book, path) case final held?)
         (
+          kind: held.kind,
           type: held.type,
+          number: held.number,
+          title: held.title,
           label: held.label,
           state: held.state,
           pill: held.pill,
+          calling: held.calling,
+          plainWork: held.plainWork,
+          block: held.block,
           open: () => onOpen(path),
           turnType: held.turns ? () => _turn(path, held.type) : null,
           stages: held.stages,
-          epic: switch ((trackerTabOf(path), trackerTabItem(book, path))) {
-            (final tab?, final item?) when item.isEpic => tab,
+          progress: held.progress,
+          epic: switch ((trackerTabOf(path), held.kind)) {
+            (final tab?, HeldKind.epic) => tab,
             _ => null,
           },
+          within: held.within,
         ),
   ];
 

@@ -1,5 +1,6 @@
 # Live does not count the epic's lead for the epic's task. Review: Live.
 in: Live
 property: AcceptOnTheLastStage
+world: stages_t
 - Live(t) == holder[t] # None \/ (t = T /\ holder[E] # None)
 + Live(t) == holder[t] # None

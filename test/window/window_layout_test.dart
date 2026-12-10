@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/app/dashboard_section.dart';
+import 'package:saqlume/console/held_view.dart';
 import 'package:saqlume/console/session_heading.dart';
 import 'package:saqlume/core/model/conversation.dart';
 import 'package:saqlume/core/model/settings.dart';
@@ -1349,6 +1350,99 @@ void main() {
           layout.withSessionPanesKept((key) => key == b).sessionPanes.keys,
           [b],
         );
+      });
+    });
+
+    // How the tasks a session holds are drawn at the top of its
+    // Conversation, kept for each row as its History is (task 237): «вид
+    // 1. с остальным согласен» (the owner, 2026-12-09) — a new session
+    // starts with the full view.
+    group('each row keeps the view of the tasks it holds', () {
+      const a = 'job:975e0f1b';
+      const b = 'terminal:t0000abcd';
+
+      test('a new row, and one of a layout written before the views, has '
+          'the full view', () {
+        expect(WindowLayout.initial.heldViewOf(a), HeldView.full);
+        final before = WindowLayout.decode(
+          '{"session_panes": {"$a": {"history_full": true}}}',
+        )!;
+        expect(before.sessionPanes, {a: const SessionPanes(historyFull: true)});
+        expect(before.heldViewOf(a), HeldView.full);
+        expect(before.heldViewOf(b), HeldView.full);
+      });
+
+      test('a view chosen survives a write and a read, the full one is not '
+          'written', () {
+        final compact = WindowLayout.initial.withHeldViewOf(
+          a,
+          HeldView.compact,
+        );
+        final line = compact.withHeldViewOf(b, HeldView.line);
+        final written = line.encode();
+        expect(written, contains('"held_view":"compact"'));
+        expect(written, contains('"held_view":"line"'));
+        final read = WindowLayout.decode(written)!;
+        expect(read.heldViewOf(a), HeldView.compact);
+        expect(read.heldViewOf(b), HeldView.line);
+        expect(read.sessionPanes, line.sessionPanes);
+
+        // Back at the full view, the row is as one with none.
+        final back = read.withHeldViewOf(a, HeldView.full);
+        expect(back.sessionPanes.keys, [b]);
+        expect(back.heldViewOf(a), HeldView.full);
+        expect(back.encode(), isNot(contains('"full"')));
+        // «full» written all the same reads as it.
+        final full = WindowLayout.decode(
+          '{"session_panes": {"$a": {"held_view": "full", '
+          '"history_full": true}}}',
+        )!;
+        expect(full.heldViewOf(a), HeldView.full);
+        expect(full.encode(), isNot(contains('held_view')));
+      });
+
+      test('the view and History of a row keep each other', () {
+        final layout = WindowLayout.initial
+            .withHeldViewOf(a, HeldView.line)
+            .withHistoryDrawerOf(
+              a,
+              const HistoryDrawerPlace(full: true, filter: HistoryFilter.tasks),
+            );
+        expect(layout.heldViewOf(a), HeldView.line);
+        final again = layout.withHeldViewOf(a, HeldView.compact);
+        expect(again.historyDrawerOf(a).full, isTrue);
+        expect(again.historyDrawerOf(a).filter, HistoryFilter.tasks);
+        expect(
+          WindowLayout.decode(again.encode())!.sessionPanes[a],
+          const SessionPanes(
+            historyFull: true,
+            historyFilter: HistoryFilter.tasks,
+            heldView: HeldView.compact,
+          ),
+        );
+      });
+
+      test('a view this build does not know is none', () {
+        final read = WindowLayout.decode(
+          '{"session_panes": {"$a": {"held_view": "folded"}, '
+          '"$b": {"held_view": 2, "history_full": true}}}',
+        )!;
+        expect(read.sessionPanes, {b: const SessionPanes(historyFull: true)});
+        expect(read.heldViewOf(a), HeldView.full);
+        expect(
+          SessionPanes.fromJson(const {'held_view': 'folded'}).heldView,
+          isNull,
+        );
+      });
+
+      test('a row that is gone forgets its view', () {
+        final layout = WindowLayout.initial
+            .withHeldViewOf(a, HeldView.line)
+            .withHeldViewOf(b, HeldView.compact);
+        final kept = layout.withSessionPanesKept((key) => key == b);
+        expect(kept.sessionPanes.keys, [b]);
+        expect(kept.heldViewOf(a), HeldView.full);
+        expect(kept.heldViewOf(b), HeldView.compact);
       });
     });
 

@@ -645,6 +645,51 @@ void main() {
     expect(lefts[1], moreOrLessEquals(2 * cell, epsilon: 0.001));
   });
 
+  // Task 249, «что это за значок под звездочкой»: the blank a tracker's
+  // offer leaves under its presses, U+2800, which the owner's console font
+  // lacks, came out of macOS's Apple Braille Outline as six rings under the
+  // star of the recommended press.
+  testWidgets('a blank braille cell keeps its place and draws '
+      'nothing', (tester) async {
+    await show(tester, 'a⠀b\n\n⠀');
+    final render = mdGridUnder(tester, grid);
+    final cell = render.cellSize.width;
+    final lefts = <double>[];
+    expect(
+      render,
+      paints..everything((method, arguments) {
+        if (method == #drawParagraph) lefts.add((arguments[1]! as Offset).dx);
+        return true;
+      }),
+    );
+    lefts.sort();
+    expect(lefts, hasLength(2), reason: 'a and b, no blank cell');
+    expect(lefts.last - lefts.first, moreOrLessEquals(2 * cell));
+  });
+
+  testWidgets('a line runs on under a blank braille cell as under '
+      'a space', (tester) async {
+    List<double> drawnLefts() {
+      final lefts = <double>[];
+      expect(
+        mdGridUnder(tester, grid),
+        paints..everything((method, arguments) {
+          if (method == #drawParagraph) {
+            lefts.add((arguments[1]! as Offset).dx);
+          }
+          return true;
+        }),
+      );
+      return lefts..sort();
+    }
+
+    await show(tester, '~~a b~~');
+    final space = drawnLefts();
+    await show(tester, '~~a⠀b~~');
+    expect(space, hasLength(3), reason: 'a, the space\'s line, b');
+    expect(drawnLefts(), space);
+  });
+
   // The owner's TODO.md, 2026-11-15: «в истории выделение сейчас выделяет
   // и левые отступы. в консоли и сводке отступы не выделяются. исправь»;
   // and the same day, «время в истории не надо выделять».

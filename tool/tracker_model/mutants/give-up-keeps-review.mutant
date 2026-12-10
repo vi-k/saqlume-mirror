@@ -1,5 +1,6 @@
 # Set_task open leaves review. Review: m6.
 in: GiveUp
 property: StaleClickWritesNothing
+world: stages_l
 -     /\ status' = [status EXCEPT ![t] = "open"]
 +     /\ status' = [status EXCEPT ![t] = IF @ = "review" THEN @ ELSE "open"]

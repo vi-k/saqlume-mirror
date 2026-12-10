@@ -1,5 +1,6 @@
 # The lead hands over an epic already at its gate. Backlog, the stages model's seven rules.
 in: ReviewOK
 property: HandOverHeld
+world: stages_e
 -     ELSE /\ holder[E] = s /\ atGate = "none"
 +     ELSE /\ holder[E] = s

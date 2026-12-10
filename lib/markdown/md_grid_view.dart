@@ -64,6 +64,15 @@ const taskFoldersWaitLimit = Duration(seconds: 3);
 /// styled without them.
 const _symbolInks = MdInk.symbol | MdInk.symbolStart;
 
+/// U+2800, braille's cell with no dot raised, which the grid draws as
+/// a space: a console font without it, as JetBrains Mono and Menlo are,
+/// falls back to macOS's Apple Braille Outline, which draws the six dots
+/// it leaves flat as rings; a blank cell has nothing to draw in any font.
+/// A tracker's feed writes it on the lines it leaves blank
+/// (`trackerPictureFill`), and the rings showed under the star of an
+/// offer's recommended press (task 249).
+const _brailleBlank = '⠀';
+
 /// [text] read with [frames], its HTML comments hidden when
 /// [hideComments], as [MdDoc.parse] reads it, or as plain lines
 /// ([MdDoc.plain]) when [plain], a code file's in [language] and [tones],
@@ -3808,13 +3817,13 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
           ink &= ~_symbolInks;
         }
         final glyph = text.substring(u, v);
-        if (glyph != ' ') {
+        if (glyph != ' ' && glyph != _brailleBlank) {
           glyphs.add((_glyphs.of(glyph, ink), Offset(left, y)));
         } else if (_glyphs.paint.strikes(ink) ||
             _glyphs.paint.underlines(ink)) {
           // A line runs on under a space between its words, but Flutter
           // draws none under a space alone: a no-break space takes it, as
-          // the console's cells do.
+          // the console's cells do. A blank braille cell is a space too.
           glyphs.add((_glyphs.of('\u00A0', ink), Offset(left, y)));
         }
         u = v;

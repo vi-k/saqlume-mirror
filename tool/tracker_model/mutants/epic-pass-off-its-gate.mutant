@@ -2,5 +2,6 @@
 # handed it over there, or after the owner's Accept stage let it go. Task 213.
 in: PassesOnWord
 property: GateHeld
+world: stages_e
 -     /\ IF i \in Tasks THEN status[i] = "review" ELSE atGate = stage[E]
 +     /\ IF i \in Tasks THEN status[i] = "review" ELSE TRUE

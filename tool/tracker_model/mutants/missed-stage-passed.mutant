@@ -1,0 +1,7 @@
+# The desk lets a task go forward with a required stage behind it it never went through:
+# its type gave it back (tracker_stage_missed). Task 143.
+in: StageOK
+property: MissedStageHolds
+world: stages_l_gone
+-        THEN /\ ~Missed(i, entered[i])
++        THEN /\ TRUE

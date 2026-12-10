@@ -1,5 +1,6 @@
 # "Accept stage" on the epic leaves at_gate. Review: o6.
 in: Accept
 property: AcceptEndsTheWait
+world: stages_e
 -                THEN /\ atGate' = "none"
 +                THEN /\ atGate' = atGate

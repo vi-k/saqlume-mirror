@@ -2,5 +2,6 @@
 # then «принимаю» still passes design over. Task 170.
 in: Words
 property: GateNotSkippedInInteractive
+world: stages_l
 -     /\ named' = [named EXCEPT ![t] = n]
 +     /\ named' = [named EXCEPT ![t] = @ \cup n]

@@ -2,5 +2,6 @@
 # gate: only Accept stage lets it go on, as before task 213.
 in: PassesOnWord
 property: RightCallsGoThrough
+world: stages_e
 -     /\ IF i \in Tasks THEN status[i] = "review" ELSE atGate = stage[E]
 +     /\ IF i \in Tasks THEN status[i] = "review" ELSE FALSE

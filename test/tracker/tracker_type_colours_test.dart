@@ -10,13 +10,7 @@ import 'package:saqlume/panel/blocks/section_colours.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_row_parts.dart';
 
-/// The contrast ratio of two opaque colours, as WCAG counts it.
-double contrast(Color a, Color b) {
-  final la = a.computeLuminance();
-  final lb = b.computeLuminance();
-  final (hi, lo) = la > lb ? (la, lb) : (lb, la);
-  return (hi + 0.05) / (lo + 0.05);
-}
+import '../support/contrast.dart';
 
 void main() {
   test('the kinds of task wear the hues the owner chose (tasks 101 and '

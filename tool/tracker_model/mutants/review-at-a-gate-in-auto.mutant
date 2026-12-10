@@ -1,5 +1,6 @@
 # Set_task review is let through at an intermediate gate in auto. Review: o9.
 in: ReviewOK
 property: AutoNoMiddleWait
+world: stages_l
 -             \/ stage[i] \in GatesOf(i) /\ ModeOf(i) = "interactive"
 +             \/ stage[i] \in GatesOf(i)

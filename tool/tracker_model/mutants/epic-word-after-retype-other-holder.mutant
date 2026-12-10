@@ -1,0 +1,8 @@
+# The word in the epic's feed lets no session but the lead step on once the type
+# took a stage out: A leads, B holds T at s1, the type takes s2 out after the
+# word, and B's step is refused. Task 143's review, round 2.
+in: PassesOnWord
+property: RightCallsGoThrough
+world: stages_t
+-     /\ spoke[i] \/ (i = T /\ spokeEpic)
++     /\ spoke[i] \/ (i = T /\ spokeEpic /\ (~cut[i] \/ holder[E] \in {None, s}))

@@ -1,0 +1,8 @@
+# The owner's word in the epic's feed naming a trial T has entered does not count:
+# T enters the trial s2, goes back to s1, and its step over s2 on that word is
+# refused. Task 143's review, round 2.
+in: StageOK
+property: RightCallsGoThrough
+world: stages_t_trial
+-                       /\ j \in Optional /\ (BugBackSkip \/ j \notin entered[i] \/ j \in named[i] \/ Cleared(i, j))
++                       /\ j \in Optional /\ (BugBackSkip \/ j \notin entered[i] \/ (j \in named[i] /\ ~(i = T /\ spokeEpic /\ j \in OnEntry)) \/ Cleared(i, j))

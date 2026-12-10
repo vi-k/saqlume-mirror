@@ -1,5 +1,6 @@
 # A task's step back does not withdraw review. Review: m11.
 in: MoveTo
 property: WaitOnlyAfterHandingOver
+world: stages_l
 -        THEN status' = [status EXCEPT ![i] = "working"]   \* review withdrawn
 +        THEN status' = status

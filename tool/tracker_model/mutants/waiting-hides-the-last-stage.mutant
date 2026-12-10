@@ -1,5 +1,6 @@
 # The desk does not count a task on review on its last stage as waiting, so "Accept" there is never taken; the window remembers the wait by its own copy OwnerWaits, and the press's ghosts know the desk refused it. Review: round 5.
 in: Waiting
 property: AcceptOnTheLastStage
+world: stages_l
 -     IF i \in Tasks THEN status[i] = "review" /\ stage[i] # "none"
 +     IF i \in Tasks THEN status[i] = "review" /\ stage[i] # "none" /\ stage[i] # Last

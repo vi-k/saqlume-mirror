@@ -3,5 +3,7 @@
 # acceptance taken back. Task 170.
 in: SayEpic
 property: GateHeld
+without: ClearedOnlyAccepted
+world: stages_t
 -     /\ spoke' = [spoke EXCEPT ![T] = FALSE]
 +     /\ spoke' = spoke

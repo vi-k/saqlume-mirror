@@ -1,5 +1,6 @@
 # The release of the epic lets go of the lead's task but leaves the epic its lead. Review: round 3.
 in: Release
 property: ReleaseLetsGoOfTheTask
+world: stages_t
 -                             IF i = E \/ (i = T /\ holder[T] = h) THEN None ELSE holder[i]]
 +                             IF (i = T /\ holder[T] = h) THEN None ELSE holder[i]]

@@ -16,7 +16,7 @@
 (* these.                                                                  *)
 EXTENDS TrackerStages
 
-CONSTANTS A, B
+CONSTANTS A, B, Walk
 
 MCSessions == {A, B}
 MCCycle == <<"s1", "s2", "s3", "s4">>
@@ -34,6 +34,23 @@ MCOld == {L}
 (* design in the standard's bug (task 104). In stages_trial.cfg it is the  *)
 (* trial.                                                                   *)
 MCGone == "s2"
+
+(* The small worlds (task 143): each walks one cycle (Walk) with the       *)
+(* features it checks (Typing, Naming, Deferring); the two worlds of T     *)
+(* have every feature on the cycle without the flat s3. README.md, "World *)
+(* and its cuts", says which world checks what.                            *)
+(* An optional gate before the last stage: the owner's word at it, the     *)
+(* type taking it out.                                                      *)
+MCCycle2 == <<"s2", "s4">>
+(* A gate between two stages: the trial or a full gate to pass over.       *)
+MCCycle3 == <<"s1", "s2", "s4">>
+MCOnEntryNone == {}
+(* stages_l_gone: s2 a required gate, which the type takes out (MCGone).   *)
+(* A task the type let pass s2 has it behind when the type gives it back,  *)
+(* and goes through it before it goes on (tracker_stage_missed; the review *)
+(* of task 104, finding 14). s3 taken out would hold nothing: after it     *)
+(* comes only the last stage, and no step forward goes from there.         *)
+MCOptionalGone == {"s1"}
 
 (* Sessions are alike: A and B may change places. *)
 MCSymmetry == Permutations(MCSessions)
@@ -71,7 +88,7 @@ OneCall ==
 
 OneCycle ==
     /\ OneCall
-    /\ \/ Idle(E) /\ Idle(T)
-       \/ Idle(L) /\ AtRest(E)
-       \/ Idle(L) /\ Idle(T)
+    /\ \/ Walk \in {"L", "all"} /\ Idle(E) /\ Idle(T)
+       \/ Walk \in {"T", "all"} /\ Idle(L) /\ AtRest(E)
+       \/ Walk \in {"E", "all"} /\ Idle(L) /\ Idle(T)
 =============================================================================

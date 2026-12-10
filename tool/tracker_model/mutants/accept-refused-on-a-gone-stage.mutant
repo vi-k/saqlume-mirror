@@ -2,5 +2,6 @@
 # before task 104: the wait never ends, and its button stays.
 in: Accept
 property: AcceptEndsTheWait
+world: stages_l
 -     /\ IF Waiting(i) /\ clicked[i] = CurrentWait(i)
 +     /\ IF Waiting(i) /\ clicked[i] = CurrentWait(i) /\ stage[i] \in KeysOf(i)

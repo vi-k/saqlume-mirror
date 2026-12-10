@@ -1,5 +1,6 @@
 # "Accept" on the last stage acts as "Accept stage". Review: I-3.
 in: Accept
 property: AcceptOnTheLastStage
+world: stages_l
 -                ELSE IF stage[i] # Last
 +                ELSE IF TRUE

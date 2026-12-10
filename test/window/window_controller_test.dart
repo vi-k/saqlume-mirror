@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/app/dashboard_section.dart';
+import 'package:saqlume/console/held_view.dart';
 import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/core/model/sign_style.dart';
 import 'package:saqlume/panel/block_arrangement.dart';
@@ -446,5 +447,19 @@ void main() {
     window.keepFileTabs((_) => false);
     await pumpEventQueue();
     expect(WindowLayout.decode(memory.writes.last)!.sessionPanes, isEmpty);
+  });
+
+  test("a row's view of the tasks it holds is written down", () async {
+    final memory = ListMemory();
+    final window = WindowController(memory: memory);
+    addTearDown(window.dispose);
+    const key = 'job:0123abcd';
+    window.setHeldViewOf(key, HeldView.line);
+    expect(window.layout.heldViewOf(key), HeldView.line);
+    await pumpEventQueue();
+    expect(
+      WindowLayout.decode(memory.writes.last)!.heldViewOf(key),
+      HeldView.line,
+    );
   });
 }

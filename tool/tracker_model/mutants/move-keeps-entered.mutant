@@ -1,5 +1,6 @@
 # A step does not write entered. Review: m4.
 in: MoveTo
 property: GateHeld
+world: stages_l
 -     /\ entered' = [entered EXCEPT ![i] = @ \cup {k}]
 +     /\ entered' = entered

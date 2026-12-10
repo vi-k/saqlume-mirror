@@ -141,7 +141,10 @@ CONSTANTS
     Gone,         \* the stage a task's type takes out of its cycle (task 104)
     BugBackSkip,  \* a broken desk: going forward skips entered stages
     BugAutoClose, \* a broken desk: a session closes in auto without a word
-    BugEarlyWord  \* a broken desk: a word before the handing over counts
+    BugEarlyWord, \* a broken desk: a word before the handing over counts
+    Typing,       \* a task's type may change (Retype)
+    Naming,       \* the owner's words may name the gates they pass over
+    Deferring     \* the owner may defer a task (Defer)
 
 (* A gate that holds once entered is a gate (TrackerStage.gateOnEntry is   *)
 (* gate && entered) and optional, as the trial: one that may not be        *)
@@ -236,6 +239,14 @@ Ahead(i) ==
     THEN {k \in Nameable \cap KeysOf(i) : Idx(i, k) > Idx(i, stage[i])}
     ELSE {}
 Between(i, a, b) == {CycleOf(i)[n] : n \in (Idx(i, a) + 1)..(Idx(i, b) - 1)}
+(* A required stage of the item's cycle behind the stage it stands on that *)
+(* it neither entered nor skipped (TrackerStageRules.missedBehind): a type *)
+(* gave it back behind the task (task 104). A step forward waits for it    *)
+(* (tracker_stage_missed); on a stage the cycle lacks there is none.       *)
+Missed(i, went) ==
+    /\ stage[i] \in KeysOf(i)
+    /\ \E j \in KeysOf(i) \ Optional :
+         Idx(i, j) < Idx(i, stage[i]) /\ j \notin went \cup skipped[i]
 FromOn(i, k) == {j \in KeysOf(i) : Idx(i, j) >= Idx(i, k)}
 (* The stages before k in the whole cycle, Gone among them whatever a      *)
 (* task's type (TrackerCycle.order, the review of task 104).               *)
@@ -249,8 +260,9 @@ deskVars == <<stage, entered, skipped, cleared, accepted, holder, status, mode, 
 openGhosts == <<visited, approved, handedAt, sinceEntry, passedGate, word, wordEpic>>
 ghosts == <<openGhosts, closedAs, released, chosen>>
 \* The names in the owner's words change only with the words and the
-\* handing over (Words, WordsEpic, HandOver); every other action keeps them
-\* (OwnerNext, SessionNext).
+\* handing over (Words, WordsEpic, HandOver); every other action keeps them,
+\* each in its own UNCHANGED names: under a group of actions TLC's coverage
+\* names the group, and a count of it says nothing of each action in it.
 names == <<named, wordNamed>>
 vars == <<deskVars, pending, clicked, ghosts, seenOver, names>>
 
@@ -389,12 +401,13 @@ PassesOnWord(s, i) ==
 StageOK(s, i, k) ==
     /\ k \in KeysOf(i) /\ k # stage[i]
     /\ IF ~Off(i) /\ Idx(i, k) > Idx(i, stage[i])
-       THEN IF PassesOnWord(s, i)
-            THEN \A j \in Between(i, stage[i], k) :
-                   /\ j \in Optional /\ (BugBackSkip \/ j \notin entered[i] \/ j \in named[i] \/ Cleared(i, j))
-                   /\ j \in Gates \ OnEntry => ModeOf(i) # "interactive" \/ j \in named[i]
-            ELSE /\ ForwardOK(i, k)
-                 /\ IF i \in Tasks THEN status[i] = "working" ELSE atGate = "none"
+       THEN /\ ~Missed(i, entered[i])
+            /\ IF PassesOnWord(s, i)
+               THEN \A j \in Between(i, stage[i], k) :
+                      /\ j \in Optional /\ (BugBackSkip \/ j \notin entered[i] \/ j \in named[i] \/ Cleared(i, j))
+                      /\ j \in Gates \ OnEntry => ModeOf(i) # "interactive" \/ j \in named[i]
+               ELSE /\ ForwardOK(i, k)
+                    /\ IF i \in Tasks THEN status[i] = "working" ELSE atGate = "none"
        ELSE i \in Tasks => status[i] \in {"working", "review"}
 
 (* set_task done of a session: ownerApproved and the holder check of       *)
@@ -512,6 +525,7 @@ StepRight(s, i, k) ==
     /\ k \in KeysOf(i) /\ k # stage[i]
     /\ IF stage[i] \in KeysOf(i) \cup {"none"} /\ Idx(i, k) > Idx(i, stage[i])
        THEN /\ \A j \in PassedOver(i, stage[i], k) : j \in Optional
+            /\ ~Missed(i, visited[i])
             /\ \/ /\ IF i \in Tasks THEN status[i] = "working"
                      ELSE ~OwnerWaits(E)
                   /\ (stage[i] \in GatesOf(i) /\ stage[i] \in visited[i]
@@ -586,6 +600,7 @@ TakeTask(s, i) ==
     /\ UNCHANGED <<stage, entered, skipped, cleared, cut, accepted, mode, atGate, waitSince,
                    spoke, spokeEpic, closedBy, pending, clicked, openGhosts,
                    closedAs, chosen, seenOver>>
+    /\ UNCHANGED names
 
 SetStageBegin(s, i, k) ==
     /\ pending[s] = None
@@ -593,6 +608,7 @@ SetStageBegin(s, i, k) ==
     /\ pending' = [pending EXCEPT ![s] =
                      [op |-> "stage", item |-> i, to |-> k, expecting |-> holder[i]]]
     /\ UNCHANGED <<deskVars, clicked, ghosts, seenOver>>
+    /\ UNCHANGED names
 
 SetStageEnd(s) ==
     /\ pending[s] # None /\ pending[s].op = "stage"
@@ -602,6 +618,7 @@ SetStageEnd(s) ==
          THEN MoveTo(r.item, r.to)
          ELSE UNCHANGED <<deskVars, ghosts, seenOver>>
     /\ UNCHANGED clicked
+    /\ UNCHANGED names
 
 (* set_task review: a new entry "ready for review by" (for the epic, "at   *)
 (* gate ... by"); the owner's words and their acceptance before it no      *)
@@ -642,6 +659,7 @@ DoneBegin(s, t) ==
     /\ pending' = [pending EXCEPT ![s] =
                      [op |-> "done", item |-> t, to |-> "none", expecting |-> holder[t]]]
     /\ UNCHANGED <<deskVars, clicked, ghosts, seenOver>>
+    /\ UNCHANGED names
 
 DoneEnd(s) ==
     /\ pending[s] # None /\ pending[s].op = "done"
@@ -657,6 +675,7 @@ DoneEnd(s) ==
               /\ EndWait({t})
          ELSE UNCHANGED <<deskVars, closedAs, seenOver>>
     /\ UNCHANGED <<clicked, openGhosts, released, chosen>>
+    /\ UNCHANGED names
 
 (* set_task open: the session lets the task go; stage and entered stay,    *)
 (* review and accepted go.                                                 *)
@@ -672,6 +691,7 @@ GiveUp(s, t) ==
                    spokeEpic, closedBy, pending, clicked, visited, approved, handedAt,
                    passedGate, word, wordEpic, closedAs, released, chosen>>
     /\ EndWait({t})
+    /\ UNCHANGED names
 
 (* set_task open {epic}: the lead lets the epic go. at_gate goes with the  *)
 (* lead, as on the owner's release: nobody leads the epic on from the     *)
@@ -686,6 +706,7 @@ LetGoEpic(s) ==
     /\ UNCHANGED <<stage, entered, skipped, cleared, cut, accepted, status, mode, waitSince,
                    spoke, spokeEpic, closedBy, pending, clicked, openGhosts,
                    closedAs, released, chosen>>
+    /\ UNCHANGED names
 
 ----------------------------------------------------------------------------
 (* The owner *)
@@ -697,6 +718,7 @@ See(i) ==
     /\ OwnerWaits(i) /\ clicked[i] \notin Waits
     /\ clicked' = [clicked EXCEPT ![i] = CurrentWait(i)]
     /\ UNCHANGED <<deskVars, pending, ghosts, seenOver>>
+    /\ UNCHANGED names
 
 (* "Accept stage", "Accept" on the last stage: only on the wait the window *)
 (* showed; otherwise tracker_stage_stale and nothing written.              *)
@@ -741,6 +763,7 @@ Accept(i) ==
             /\ UNCHANGED <<deskVars, closedAs>>
     /\ UNCHANGED <<pending, visited, approved, handedAt, wordEpic, released, chosen>>
     /\ seenOver' = [seenOver EXCEPT ![i] = FALSE]
+    /\ UNCHANGED names
 
 (* A comment of the owner's or words typed into the holder's console, at   *)
 (* any time the task is open; acc: the entry accepts by its form (task     *)
@@ -818,6 +841,7 @@ ReturnTo(i, k) ==
     /\ UNCHANGED <<holder, mode, waitSince, spoke, spokeEpic, closedBy, cut,
                    pending, clicked, word, wordEpic, closedAs, released,
                    chosen>>
+    /\ UNCHANGED names
 
 (* done on any stage (closed at stage ...) or dropped. *)
 Close(t) ==
@@ -829,6 +853,7 @@ Close(t) ==
                    waitSince, spoke, spokeEpic, pending, clicked, openGhosts,
                    released, chosen>>
     /\ EndWait({t})
+    /\ UNCHANGED names
 
 Drop(t) ==
     /\ status[t] \notin {"done", "dropped"}
@@ -839,11 +864,13 @@ Drop(t) ==
                    waitSince, spoke, spokeEpic, pending, clicked, openGhosts,
                    released, chosen>>
     /\ EndWait({t})
+    /\ UNCHANGED names
 
 (* deferred, the owner's: an open task nobody takes (task 76). The desk     *)
 (* lets go of it as on the owner's open: the holder, accepted and the wait *)
 (* go; the stage stays, and the task goes on from it once raised.          *)
 Defer(t) ==
+    /\ Deferring
     /\ status[t] \notin {"done", "dropped", "deferred"}
     /\ status' = [status EXCEPT ![t] = "deferred"]
     /\ holder' = [holder EXCEPT ![t] = None]
@@ -853,6 +880,7 @@ Defer(t) ==
                    spokeEpic, closedBy, pending, clicked, visited, approved, handedAt,
                    passedGate, word, wordEpic, closedAs, released, chosen>>
     /\ EndWait({t})
+    /\ UNCHANGED names
 
 (* "Into the plan": the owner raises a deferred task to open. *)
 Undefer(t) ==
@@ -861,6 +889,7 @@ Undefer(t) ==
     /\ UNCHANGED <<stage, entered, skipped, cleared, cut, accepted, holder, mode, atGate,
                    waitSince, spoke, spokeEpic, closedBy, pending, clicked,
                    openGhosts, closedAs, released, chosen, seenOver>>
+    /\ UNCHANGED names
 
 (* To auto: tasks on review at an intermediate gate go on working (gate    *)
 (* passed: mode auto), the epic leaves at_gate there. Back to interactive  *)
@@ -890,6 +919,7 @@ Mode(x) ==
                      /\ stage[j] \in Gates \ KeysOf(j) \/ stage[j] \in GatesOf(j)}
                   \cup (IF x = E /\ mode[x] = "interactive" /\ atGate \in Gates \ {Last}
                         THEN {E} ELSE {}))
+       /\ UNCHANGED names
 
 (* release: the epic loses its lead, its task held by the lead too;        *)
 (* working becomes open, at_gate goes. A task another session holds stays  *)
@@ -912,6 +942,7 @@ Release ==
     /\ UNCHANGED <<stage, entered, skipped, cleared, cut, accepted, mode, waitSince, spoke,
                    spokeEpic, closedBy, pending, clicked, openGhosts, closedAs,
                    chosen>>
+    /\ UNCHANGED names
 
 (* set_type of the owner's or a session's (task 104): the task goes by its  *)
 (* new type's variant at once. The desk writes the type alone: the stage,  *)
@@ -919,6 +950,7 @@ Release ==
 (* "Смена типа на ходу"). It is no answer to a wait: WaitHasAWayOut asks   *)
 (* the owner's other actions.                                               *)
 Retype(t) ==
+    /\ Typing
     /\ status[t] \notin {"done", "dropped"}
     /\ cut' = [cut EXCEPT ![t] = ~@]
     /\ UNCHANGED <<stage, entered, skipped, cleared, accepted, holder, status, mode,
@@ -961,25 +993,33 @@ HandOver(s, i) ==
     /\ named' = IF ~BugEarlyWord THEN [named EXCEPT ![i] = {}] ELSE named
     /\ wordNamed' = [wordNamed EXCEPT ![i] = {}]
 
+(* The owner's accepting words on t that name gates to pass over (n): the  *)
+(* gates ahead only, and none in a world without names (Naming). Apart     *)
+(* from Words, so TLC's coverage counts them on their own.                 *)
+NamingWords(t, n) == Naming /\ n \in SUBSET Ahead(t) /\ Words(t, TRUE, n)
+NamingWordsEpic(n) == Naming /\ n \in SUBSET Ahead(T) /\ WordsEpic(TRUE, n)
+NamingWordsGate(n) == Naming /\ n \in SUBSET Ahead(E) /\ WordsGate(TRUE, n)
+
 OwnerNext ==
-    \/ /\ \/ \E i \in Items : See(i) \/ Accept(i)
-          \/ \E i \in Items, k \in Keys \cup {"none"} : ReturnTo(i, k)
-          \/ \E t \in Tasks : Close(t) \/ Drop(t)
-          \/ \E t \in Tasks : Defer(t) \/ Undefer(t)
-          \/ \E x \in {L, E} : Mode(x)
-          \/ Release
-       /\ UNCHANGED names
-    \/ \E t \in Tasks : Words(t, FALSE, {}) \/ \E n \in SUBSET Ahead(t) : Words(t, TRUE, n)
-    \/ WordsEpic(FALSE, {}) \/ \E n \in SUBSET Ahead(T) : WordsEpic(TRUE, n)
-    \/ WordsGate(FALSE, {}) \/ \E n \in SUBSET Ahead(E) : WordsGate(TRUE, n)
+    \/ \E i \in Items : See(i) \/ Accept(i)
+    \/ \E i \in Items, k \in Keys \cup {"none"} : ReturnTo(i, k)
+    \/ \E t \in Tasks : Close(t) \/ Drop(t)
+    \/ \E t \in Tasks : Defer(t) \/ Undefer(t)
+    \/ \E x \in {L, E} : Mode(x)
+    \/ Release
+    \/ \E t \in Tasks : Words(t, FALSE, {}) \/ Words(t, TRUE, {})
+    \/ \E t \in Tasks, n \in SUBSET Nameable \ {{}} : NamingWords(t, n)
+    \/ WordsEpic(FALSE, {}) \/ WordsEpic(TRUE, {})
+    \/ \E n \in SUBSET Nameable \ {{}} : NamingWordsEpic(n)
+    \/ WordsGate(FALSE, {}) \/ WordsGate(TRUE, {})
+    \/ \E n \in SUBSET Nameable \ {{}} : NamingWordsGate(n)
 
 SessionNext ==
-    \/ /\ \/ \E s \in Sessions, i \in Items : TakeTask(s, i)
-          \/ \E s \in Sessions, i \in Items, k \in Keys : SetStageBegin(s, i, k)
-          \/ \E s \in Sessions : SetStageEnd(s) \/ DoneEnd(s)
-          \/ \E s \in Sessions, t \in Tasks : DoneBegin(s, t) \/ GiveUp(s, t)
-          \/ \E s \in Sessions : LetGoEpic(s)
-       /\ UNCHANGED names
+    \/ \E s \in Sessions, i \in Items : TakeTask(s, i)
+    \/ \E s \in Sessions, i \in Items, k \in Keys : SetStageBegin(s, i, k)
+    \/ \E s \in Sessions : SetStageEnd(s) \/ DoneEnd(s)
+    \/ \E s \in Sessions, t \in Tasks : DoneBegin(s, t) \/ GiveUp(s, t)
+    \/ \E s \in Sessions : LetGoEpic(s)
     \/ \E s \in Sessions, i \in Items : HandOver(s, i)
 
 TypeNext == \E t \in Tasks : Retype(t)
@@ -1053,6 +1093,16 @@ SkipOnlyOptionalUnentered ==
 (* the item has not entered or gone back from since (task 188).            *)
 ClearedOnlyAccepted ==
     \A i \in Items : cleared[i] \subseteq approved[i] \cap OnEntry
+
+(* A step forward leaves no required stage of the item's cycle behind it   *)
+(* that the item never entered nor skipped: a type that gave one back      *)
+(* behind the task (task 104) holds the task until it goes through it      *)
+(* (tracker_stage_missed, task 116).                                       *)
+MissedStageHolds ==
+    [][\A i \in Items :
+         Forward(i) /\ stage[i] \in KeysOf(i) =>
+            \A j \in KeysOf(i) \ Optional :
+              Idx(i, j) < Idx(i, stage[i]) => j \in visited[i] \cup skipped[i]]_vars
 
 (* In interactive a step forward passes over no gate: the session enters   *)
 (* it, puts there what the owner is to decide and hands over (task 116).   *)

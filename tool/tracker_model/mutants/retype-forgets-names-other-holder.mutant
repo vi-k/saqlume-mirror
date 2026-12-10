@@ -1,0 +1,8 @@
+# A change of the type forgets the gates the epic's words named for T when a
+# session other than the lead holds it: B's step over the named s2 is refused.
+# Task 143's review, round 3.
+in: Retype
+property: RightCallsGoThrough
+world: stages_t
+-                    clicked, ghosts, seenOver, names>>
++                    clicked, ghosts, seenOver, wordNamed>> /\ named' = IF t = T /\ holder[T] # None /\ holder[E] \notin {None, holder[T]} THEN [named EXCEPT ![t] = {}] ELSE named

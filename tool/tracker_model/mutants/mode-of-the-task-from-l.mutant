@@ -2,5 +2,6 @@
 in: ModeOf
 property: AutoNoMiddleWait
 without: RightCallsGoThrough
+world: stages_t
 - ModeOf(i) == IF i = T THEN mode[E] ELSE mode[i]
 + ModeOf(i) == IF i = T THEN mode[L] ELSE mode[i]

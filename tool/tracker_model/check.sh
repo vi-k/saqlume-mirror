@@ -9,10 +9,12 @@
 # limits of a stage's rounds and time (TrackerStageLimits.tla, root
 # MCStageLimits.tla, the world limits, task 72).
 # The runs that walk the rules the code and the design have (claude,
-# claude_restart, codex_rules, codex_restart, resume, stages, stages_trial,
+# claude_restart, codex_rules, codex_restart, resume, the stages worlds,
 # releases, waits, offers, limits)
 # ask that every property holds and that every action of the model fires at
-# least once, so the model is not empty. The other runs ask that TLC still finds the
+# least once, so the model is not empty; a small world of the stages model is
+# excused the actions its line "\* never:" names, and every action must move
+# in one of them (task 143). The other runs ask that TLC still finds the
 # violation README.md records for each: before, the rules the code had before
 # 2026-11-30, so the properties still catch what they caught; codex, a Codex
 # window's /new under the code's rules without the rules of a Codex thread;
@@ -27,9 +29,10 @@
 # does not parse, or when TLC cannot be had.
 #
 # Usage: tool/tracker_model/check.sh [fast | full | config ...]
-#        (fast, the default: every world below but stages, stages_trial
-#         and resume;
-#         full: every world, then every mutant)
+#        (fast, the default: every world below but resume and the whole
+#         worlds stages and stages_trial, whose small worlds run instead
+#         (task 143); full: every world but stages and stages_trial, which
+#         run by name only, then every mutant)
 #        tool/tracker_model/check.sh mutants [name ...]
 #        (the mutants of the stages, releases, waits, offers and limits
 #         models in mutants/, all by default; the full tier runs them too)
@@ -61,6 +64,21 @@ root_module() {
   esac
 }
 
+# The actions of Next by root module, as TLC's coverage names them: one
+# missing from a world's coverage never fires either (an action dropped
+# from Next, or one whose quantifier runs over nothing gets no line at all;
+# the review of task 143). An action added to a model goes here too.
+model_actions() {
+  case "$1" in
+    MC.tla) echo "Apply Check Clear Die HandAll HandedOn Next Observe OwnerSets Release ReleaseHolder Restart Write" ;;
+    MCStages.tla) echo "Accept Close Defer DoneBegin DoneEnd Drop GiveUp HandOver LetGoEpic Mode NamingWords NamingWordsEpic NamingWordsGate Release ReturnTo Retype See SetStageBegin SetStageEnd TakeTask Undefer Words WordsEpic WordsGate" ;;
+    MCReleases.tla) echo "Accept Close Done Drop Mode Move NewRelease Reopen Stage Switch" ;;
+    MCWaits.tla) echo "AgentWait Close Defer GiveUp HandOver Lead Lift OwnerWait Return Say Step Take" ;;
+    MCOffers.tla) echo "Accept AddLater AgentDone Close CloseEpic Decide Die HandOver Offer Say Step Take Tell" ;;
+    MCStageLimits.tla) echo "AnewPress Call Halt More Release Return Say Step Take Tick" ;;
+  esac
+}
+
 # The violation each recorded run must find: the first one TLC reaches.
 expected_violation() {
   case "$1" in
@@ -76,18 +94,56 @@ expected_violation() {
 
 # The model, its root and its world a mutant is for, by the prefix of its
 # name: releases-* are mutants of the releases model, waits-* of the waits
-# model, offers-* of the offers model, limits-* of the limits model,
-# trial-* of the stages model in the world with the trial on s2
-# (stages_trial.cfg), the others of the stages model.
+# model, offers-* of the offers model, limits-* of the limits model, the
+# others of the stages model, in the small world its line "world:" names
+# (task 143): nothing when it names none.
 mutant_model() {
+  local world
   case "$1" in
-    trial-*) echo "TrackerStages.tla MCStages.tla stages_trial.cfg" ;;
     releases-*) echo "TrackerReleases.tla MCReleases.tla releases.cfg" ;;
     waits-*) echo "TrackerWaits.tla MCWaits.tla waits.cfg" ;;
     offers-*) echo "TrackerOffers.tla MCOffers.tla offers.cfg" ;;
     limits-*) echo "TrackerStageLimits.tla MCStageLimits.tla limits.cfg" ;;
-    *) echo "TrackerStages.tla MCStages.tla stages.cfg" ;;
+    *)
+      world="$(sed -n 's/^world: //p' "mutants/$1.mutant" 2>/dev/null | head -1)"
+      echo "TrackerStages.tla MCStages.tla ${world:+${world}.cfg}"
+      ;;
   esac
+}
+
+# The small worlds of the stages model (task 143): each walks one cycle with
+# the features it checks, and together they check what the worlds stages and
+# stages_trial did, which only run by name. README.md, "World and its cuts".
+SMALL_STAGES=(stages_l stages_l_trial stages_l_gone stages_t stages_t_trial stages_e)
+
+# Whether $1 is one of the small worlds, the whole name.
+small_stages_world() {
+  local w
+  for w in "${SMALL_STAGES[@]}"; do
+    [[ "$1" == "${w}" ]] && return 0
+  done
+  return 1
+}
+
+# The actions world $1 is excused from moving: its line "\* never:" (a
+# feature it leaves out, a walk it does not take).
+excused_actions() {
+  sed -n 's/^\\\* never: //p' "$1.cfg"
+}
+
+# The actions excused in every small world of the stages model: none may be,
+# or an action of the model is checked by no world. Prints them.
+excused_everywhere() {
+  local common w a next
+  common="$(excused_actions "${SMALL_STAGES[0]}")"
+  for w in "${SMALL_STAGES[@]:1}"; do
+    next=""
+    for a in ${common}; do
+      [[ " $(excused_actions "${w}" | tr '\n' ' ') " == *" ${a} "* ]] && next+="${a} "
+    done
+    common="${next}"
+  done
+  echo "${common}"
 }
 
 # The mutants of the stages, releases and waits models (check.sh mutants
@@ -96,7 +152,8 @@ mutant_model() {
 # property TLC must find violated ("property:"); "without:" drops properties
 # (names separated by spaces) from the copy of the model's world (cfg), to see
 # that another one catches the mutant too. The model, its root module and its
-# world come from the prefix of the name (mutant_model). The line must
+# world come from the prefix of the name, a stages mutant's world from its
+# line "world:" (mutant_model). The line must
 # be in its definition exactly once: when the model changes there, the
 # mutant has to be looked at again. A copy of the model with the one line
 # changed goes to the world's own room beside its copy in build/
@@ -131,8 +188,25 @@ check_mutant() {
   [[ -z "${want}" ]] && missing+=" 'property: '"
   [[ -z "${old}" ]] && missing+=" '- '"
   [[ -z "${new}" ]] && missing+=" '+ '"
+  [[ -z "${cfg}" ]] && missing+=" 'world: '"
   if [[ -n "${missing}" ]]; then
     echo "mutant ${name}: no line${missing}; ${m}"
+    return 1
+  fi
+  if [[ ! -f "${cfg}" ]]; then
+    echo "mutant ${name}: no world ${cfg}; ${m}"
+    return 1
+  fi
+  # A world with a bug planted catches anything, and a whole world is no
+  # tier's: a stages mutant goes in a small world only.
+  # One line "world:", naming one small world whole: "stages_l stages_t"
+  # is no world, though both its words are (the review of task 143).
+  if [[ "${model}" == TrackerStages.tla && "$(grep -c '^world: ' "${m}")" -ne 1 ]]; then
+    echo "mutant ${name}: more than one line 'world: '; ${m}"
+    return 1
+  fi
+  if [[ "${model}" == TrackerStages.tla ]] && ! small_stages_world "${cfg%.cfg}"; then
+    echo "mutant ${name}: '${cfg%.cfg}' is no small world of the stages model (${SMALL_STAGES[*]}); ${m}"
     return 1
   fi
   if [[ "${count}" -ne 1 ]]; then
@@ -201,18 +275,20 @@ run_mutants() {
   return ${code}
 }
 
-# The fast tier, for a task as it works: every world but the two long
-# ones of the stages model (2 h 47 min and about 2.5 h) and resume of the
-# holder model (25 min, 18 million states); the full tier, at a task's
-# check, adds them and runs every mutant after (task 144).
-FAST_WORLDS=(claude claude_restart codex codex_rules codex_restart codex_forgetful before resume_before stages_broken stages_selfclose stages_earlyword releases releases_broken waits offers limits)
-FULL_WORLDS=("${FAST_WORLDS[@]}" resume stages stages_trial)
+# The fast tier, for a task as it works: every world, the small ones of the
+# stages model among them, but resume of the holder model (25 min, 18
+# million states); the full tier, at a task's check, adds it and runs every
+# mutant after (task 144). The two whole worlds of the stages model, stages
+# and stages_trial, run by name only: the small ones check what they do
+# (task 143).
+FAST_WORLDS=(claude claude_restart codex codex_rules codex_restart codex_forgetful before resume_before "${SMALL_STAGES[@]}" stages_broken stages_selfclose stages_earlyword releases releases_broken waits offers limits)
+FULL_WORLDS=("${FAST_WORLDS[@]}" resume)
 model_tier_configs "$@"
 
 # Checks one world, or a mutant (mutants/<name>); 0 when it holds what it
 # must.
 check_world() {
-  local config="$1" out want workers code never
+  local config="$1" out want workers code never excused kept a expected seen unknown
   if [[ "${config}" == mutants/* ]]; then
     check_mutant "${config#mutants/}"
     return
@@ -248,13 +324,41 @@ check_world() {
   # Every action of Next has fired: TLC's coverage prints <Action ...>: n:m,
   # n the distinct states it found. A world without a restart of the helper
   # never restarts it, and one without a Codex window has no thread to write.
-  never=$(grep -E '^<[A-Za-z]+ line .*>: 0:' "${out}" | sed -E 's/^<([A-Za-z]+) .*/\1/' | tr '\n' ' ')
+  never=$(grep -E '^<[A-Za-z][A-Za-z0-9_]* line .*>: 0:' "${out}" | sed -E 's/^<([A-Za-z][A-Za-z0-9_]*) .*/\1/' | tr '\n' ' ')
+  # An action of the model with no line in the coverage never fires either,
+  # and a line of an action the list does not know means the list is old.
+  expected=" $(model_actions "$(root_module "${config}")") "
+  seen=" $(grep -E '^<[A-Za-z][A-Za-z0-9_]* line .*>: [0-9]+:' "${out}" | sed -E 's/^<([A-Za-z][A-Za-z0-9_]*) .*/\1/' | sort -u | tr '\n' ' ') "
+  for a in ${expected}; do
+    [[ "${seen}" == *" ${a} "* ]] || never+="${a} "
+  done
+  unknown=""
+  for a in ${seen}; do
+    [[ "${a}" == Init || "${expected}" == *" ${a} "* ]] || unknown+="${a} "
+  done
+  if [[ -n "${unknown}" ]]; then
+    echo "${config}: coverage names actions model_actions does not list: ${unknown}; full output: ${out}"
+    return 1
+  fi
   if grep -q 'AllowRestart = FALSE' "${config}.cfg"; then
     never="${never//Restart /}"
   fi
   if grep -q 'Codex <- MCNoCodex' "${config}.cfg"; then
     never="${never//Write /}"
   fi
+  # Without the holder as a pair of id and process (task 179) the moves of
+  # one cycle go one by one (Hand), never all at once.
+  if grep -q 'HolderProcess = FALSE' "${config}.cfg"; then
+    never="${never//HandAll /}"
+  fi
+  # A small world of the stages model is excused what its "never:" names;
+  # excused_everywhere sees that some other world moves it.
+  excused=" $(excused_actions "${config}" | tr '\n' ' ') "
+  kept=""
+  for a in ${never}; do
+    [[ "${excused}" == *" ${a} "* ]] || kept+="${a} "
+  done
+  never="${kept}"
   if [[ -n "${never}" ]]; then
     echo "${config}: never fires: ${never}; full output: ${out}"
     return 1
@@ -285,6 +389,11 @@ world_inputs() {
   if [[ "$1" == mutants/* ]]; then
     read -r model root cfg <<<"$(mutant_model "${1#mutants/}")"
     printf '%s\n' "${root}" "${cfg}" "$1.mutant" "${model}"
+    # A stages mutant reads its world from its file, here and again in the
+    # copy it runs on: with every small world in its fingerprint, the world
+    # it ran in is there whichever "world:" each reading met (the review of
+    # task 143).
+    [[ "${model}" == TrackerStages.tla ]] && printf '%s.cfg\n' "${SMALL_STAGES[@]}"
     return 0
   fi
   printf '%s\n' "$(root_module "$1")" "$1.cfg"
@@ -297,7 +406,13 @@ if [[ "${1:-}" == mutants ]]; then
 fi
 
 code=0
-if model_run_worlds "${CONFIGS[@]}"; then
+# Every action of the stages model is one some small world must move.
+everywhere="$(excused_everywhere)"
+if [[ -n "${everywhere// /}" ]]; then
+  echo "stages: every small world is excused from ${everywhere}(\"\\* never:\"): no world checks it"
+  code=1
+fi
+if ((code == 0)) && model_run_worlds "${CONFIGS[@]}"; then
   MODEL_TIER_ALSO=mutants model_tier_say
   echo "all checks passed"
 else

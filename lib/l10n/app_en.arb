@@ -4348,6 +4348,18 @@
   "@sessionWordsNothing": {
     "description": "Quiet hint in the summary at the top of the Conversation while the session has said nothing of its work (no set_summary, no prompt): the summary stands there all the same."
   },
+  "heldViewCompact": "Compact",
+  "@heldViewCompact": {
+    "description": "Tooltip and spoken name of the button at the top of the Conversation that turns how the tracker's tasks the session holds are drawn, while it goes to the compact view: a task's stages as cells after its title."
+  },
+  "heldViewLine": "In a line",
+  "@heldViewLine": {
+    "description": "Tooltip and spoken name of the same button while it goes to the line: a task's number and its stage now, all in one wrapping line with the tasks closed."
+  },
+  "heldViewFull": "In full",
+  "@heldViewFull": {
+    "description": "Tooltip and spoken name of the same button while it goes to the full view: each stage of a task a pill of its own under its title."
+  },
   "sessionWordsAnswers": "Answers",
   "@sessionWordsAnswers": {
     "description": "Label of the top line of the field under an agent's console: a box for each thing the agent said at the end of a turn since the owner's latest message, shown from the second one on. A colon follows it."

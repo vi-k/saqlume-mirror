@@ -22,7 +22,11 @@ and this project uses
   not shown whole — a command cut or with a secret masked, a call with more
   than its line shows, such as a command to run out of the sandbox — and one
   of Codex, of an MCP tool or of a subagent, is still answered in the
-  console. The helper brings Claude Code's hooks up to date itself when the
+  console. So is an edit of a file that gives the session new powers or runs
+  code on its own, whose diff only the terminal shows: an agent's settings,
+  hooks, skills and MCP servers (`.claude`, `.codex`, `.gemini`,
+  `.claude.json`, `.mcp.json`), git's folder and config, a shell's profile,
+  `~/Library/LaunchAgents` and `.ssh`. The helper brings Claude Code's hooks up to date itself when the
   new version starts.
 
 - **The tasks a session finished, in its Conversation.** The summary over a
@@ -308,6 +312,19 @@ and this project uses
 
 ### Changed
 
+- **The tasks at the top of the Conversation, as the panel draws them.** The
+  tasks, epics and releases a session holds stand in the colours of their
+  blocks: an epic or a release is a section with its band, an epic's progress
+  on it, and its tasks under it, a plate each; tasks of no epic stand under
+  the sections. Each stage is a pill of its own: passed with a green tick,
+  skipped with a red cross, the stage now solid, those ahead in a contour.
+  The pill of a task's state on its plate is solid in the state's colour, so
+  **IN PROGRESS** and **WAITS FOR YOU** read on any colour. A button at the
+  right of the first band goes round three views: **In full**, **Compact**,
+  with the stages as small cells, and **In a line**, a task's number and its
+  stage now. Each session keeps its view; a new one starts in full. The tasks
+  the session closed stand in a contour of the Archive's colour, those of an
+  epic in its section.
 - **Each task a tab of its own.** Every task, epic and release open over the
   centre is a tab of its own with a close, named by its number alone:
   **#13**, **Epic #10**, **Release #5**; the pointer on it shows its title and

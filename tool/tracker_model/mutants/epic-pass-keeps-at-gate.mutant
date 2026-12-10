@@ -2,5 +2,6 @@
 # where nobody handed it over. Task 213.
 in: MoveTo
 property: WaitOnlyAfterHandingOver
+world: stages_e
 -     /\ atGate' = IF i = E THEN "none" ELSE atGate
 +     /\ atGate' = IF i = E /\ back THEN "none" ELSE atGate

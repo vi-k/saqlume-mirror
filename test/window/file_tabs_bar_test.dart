@@ -56,6 +56,7 @@ void main() {
     Map<DrawerKind, DrawerColour>? chosen,
     Map<CompactBlockKind, DrawerColour>? blocks,
     double textScale = 1,
+    Listenable? reveals,
   }) async {
     moved.clear();
     pressed.clear();
@@ -99,6 +100,7 @@ void main() {
                 conversationShown: conversationShown,
                 onConversation: () => pressed.add(_conversation),
                 conversationMenu: conversationMenu,
+                reveals: reveals,
               ),
             ),
           ),
@@ -1088,6 +1090,43 @@ void main() {
             );
         }
       }
+    });
+
+    // «Вид», 3, «при открытии из панели, по `#N`»: the review of task 238,
+    // finding 1 — the tab shown, scrolled out of sight, stayed there when
+    // asked for again, the bar the same.
+    testWidgets('the tab shown, scrolled away, is brought back when asked '
+        'for, and stays scrolled otherwise', (tester) async {
+      final numbers = [1, 2, 3, 4, 5, 6, 7, 8];
+      final book = await trackerOf(tester, [
+        for (final number in numbers) _item(number),
+      ]);
+      final items = [for (final number in numbers) task(number)];
+      final asks = ValueNotifier(0);
+      addTearDown(asks.dispose);
+      final tabs = FileTabs(files: items, shown: items.first);
+      await show(tester, tabs, width: 300, tracker: book, reveals: asks);
+      final scroll = tester
+          .state<ScrollableState>(
+            find.descendant(
+              of: find.byKey(const ValueKey('file-tabs-items')),
+              matching: find.byType(Scrollable),
+            ),
+          )
+          .position;
+      expect(scroll.pixels, 0);
+      final end = scroll.maxScrollExtent;
+      expect(end, greaterThan(0));
+      scroll.jumpTo(end);
+      await tester.pump();
+
+      // Built again as it was, asked for nothing: the owner's scroll kept.
+      await show(tester, tabs, width: 300, tracker: book, reveals: asks);
+      expect(scroll.pixels, end);
+
+      asks.value++;
+      await tester.pump();
+      expect(scroll.pixels, 0);
     });
 
     // Сверка с макетом 238, кадр 4в: подсчёт по ширинам, округлённым

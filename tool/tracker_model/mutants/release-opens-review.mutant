@@ -2,5 +2,6 @@
 in: Release
 property: ReleaseLetsGoOfTheTask
 without: AcceptOnTheLastStage
+world: stages_t
 -                             IF holder[T] = h /\ @ = "working" THEN "open" ELSE @]
 +                             IF holder[T] = h /\ @ \in {"working", "review"} THEN "open" ELSE @]

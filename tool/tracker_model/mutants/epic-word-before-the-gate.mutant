@@ -2,5 +2,7 @@
 # before it: a word on the plan's draft passes the gate. Task 213.
 in: Review
 property: GateHeld
+without: ClearedOnlyAccepted
+world: stages_e
 -             /\ spoke' = [spoke EXCEPT ![E] = IF BugEarlyWord THEN @ ELSE FALSE]
 +             /\ spoke' = spoke

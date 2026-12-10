@@ -1,5 +1,6 @@
 # "Accept" on the last stage takes a session for alive never. Review: Live.
 in: Accept
 property: AcceptOnTheLastStage
+world: stages_l
 -                ELSE IF Live(i)
 +                ELSE IF FALSE

@@ -2,5 +2,6 @@
 # requirements and design so. Task 116.
 in: ForwardOK
 property: GateNotSkippedInInteractive
+world: stages_l
 -          /\ j \in Gates \ OnEntry => ModeOf(i) # "interactive"
 +          /\ TRUE

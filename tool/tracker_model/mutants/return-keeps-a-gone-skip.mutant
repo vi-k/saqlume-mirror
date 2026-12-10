@@ -3,5 +3,6 @@
 # the task.
 in: ReturnTo
 property: SkippedOnlyBehind
+world: stages_l
 -                   ELSE [skipped EXCEPT ![i] = @ \cap Before(k)]
 +                   ELSE [skipped EXCEPT ![i] = @ \ FromOn(i, k)]

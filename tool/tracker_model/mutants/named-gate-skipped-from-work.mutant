@@ -3,5 +3,6 @@
 # step that leaves a gate on the owner's words reads the names. Task 127.
 in: ForwardOK
 property: GateNotSkippedInInteractive
+world: stages_l
 -          /\ j \in Gates \ OnEntry => ModeOf(i) # "interactive"
 +          /\ j \in Gates \ OnEntry => ModeOf(i) # "interactive" \/ (i \in Tasks /\ j \in named[i])

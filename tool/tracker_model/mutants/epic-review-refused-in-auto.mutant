@@ -2,5 +2,6 @@
 # model's seven rules.
 in: ReviewOK
 property: RightCallsGoThrough
+world: stages_e
 -          /\ (mode[E] = "interactive" \/ stage[E] = Last)
 +          /\ mode[E] = "interactive"

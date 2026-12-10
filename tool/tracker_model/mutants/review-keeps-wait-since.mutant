@@ -1,5 +1,6 @@
 # Set_task review does not start a new entry. Review: m2.
 in: Review
 property: StaleClickWritesNothing
+world: stages_l
 -     /\ waitSince' = [waitSince EXCEPT ![i] = NewSince(i)]
 +     /\ waitSince' = waitSince

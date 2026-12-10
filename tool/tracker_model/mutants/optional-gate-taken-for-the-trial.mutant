@@ -3,5 +3,6 @@
 # interactive again, as in task 100.
 in: ForwardOK
 property: GateNotSkippedInInteractive
+world: stages_l
 -          /\ j \in Gates \ OnEntry => ModeOf(i) # "interactive"
 +          /\ j \in Gates \ Optional => ModeOf(i) # "interactive"

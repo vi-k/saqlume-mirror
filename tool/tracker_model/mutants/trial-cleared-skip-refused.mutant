@@ -2,5 +2,6 @@
 # from acceptance with nothing new to look at waits at the trial again. Task 188.
 in: ForwardOK
 property: RightCallsGoThrough
+world: stages_l_trial
 -          /\ j \in Optional /\ (BugBackSkip \/ j \notin entered[i] \/ Cleared(i, j))
 +          /\ j \in Optional /\ (BugBackSkip \/ j \notin entered[i])

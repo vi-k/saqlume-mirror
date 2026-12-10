@@ -1,5 +1,6 @@
 # The lead's own release of the epic (set_task open {epic}) leaves at_gate.
 in: LetGoEpic
 property: StaleClickWritesNothing
+world: stages_e
 -     /\ atGate' = "none"
 +     /\ atGate' = atGate

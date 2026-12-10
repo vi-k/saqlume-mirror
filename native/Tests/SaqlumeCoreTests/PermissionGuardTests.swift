@@ -24,7 +24,8 @@ final class PermissionGuardTests: XCTestCase {
         input: [String: Any] = ["command": "git add notes.txt && git status --short", "description": "Stage"],
         suggestions: [Any]? = [gitAdd],
         event: String = "PermissionRequest",
-        agentID: String? = nil
+        agentID: String? = nil,
+        cwd: String = PermissionGuardTests.cwd
     ) -> Data {
         var object: [String: Any] = [
             "session_id": session,
@@ -41,7 +42,7 @@ final class PermissionGuardTests: XCTestCase {
     }
 
     private static func guardian(_ line: Line, asked: Date = Date(timeIntervalSince1970: 1_800_000_000.25)) -> PermissionGuard {
-        PermissionGuard(line: line, pid: 4242, startedAt: { asked }, home: "/private/home")
+        PermissionGuard(line: line, pid: 4242, startedAt: { asked }, home: "/private/home", environment: [:])
     }
 
     private static func decision(_ output: Data?) throws -> JSONValue {
@@ -189,6 +190,161 @@ final class PermissionGuardTests: XCTestCase {
         }
         XCTAssertEqual(Set(inputs.map(\.0)), Set(PermissionGuard.tools))
         XCTAssertEqual(Set(PermissionGuard.inputKeys.keys), Set(PermissionGuard.tools))
+    }
+
+    /// An edit of a file that gives the session new powers or runs code on
+    /// its own is answered in the terminal alone: the window shows its path,
+    /// never its body, and «Да» there would allow what the owner did not see
+    /// (the owner's word on task 195's first offer: «исправить в этой
+    /// задаче»). The path is read as the file system reads it: from `~`, from
+    /// the session's folder, through `..`, and in any case.
+    func testAnEditOfAFileThatGivesPowersIsNotAsked() {
+        let edits: [(String, String)] = [
+            ("Edit", "/private/home/.claude/settings.json"),
+            ("Edit", "~/.claude/settings.json"),
+            ("Write", ".claude/settings.local.json"),
+            ("Write", "/private/project/.claude/hooks/stop.sh"),
+            ("Write", "/private/project/.claude/skills/x/SKILL.md"),
+            ("NotebookEdit", ".claude/n.ipynb"),
+            ("Edit", ".Claude/Settings.JSON"),
+            ("Write", "/private/home/.claude.json"),
+            ("Write", ".mcp.json"),
+            ("Write", "/private/home/.codex/config.toml"),
+            ("Write", "/private/home/.gemini/config/hooks.json"),
+            ("Edit", ".git/hooks/pre-commit"),
+            ("MultiEdit", "../x/.git/config"),
+            ("Edit", "lib/../.git/config"),
+            ("Write", ".git"),
+            ("Write", ".githooks/pre-push"),
+            ("Write", "~/.gitconfig"),
+            ("Write", "~/.config/git/config"),
+            ("Write", "~/.zshrc"),
+            ("Write", "~/.ZSHRC"),
+            ("Write", "/private/home/.zprofile"),
+            ("Write", "~/.zshenv"),
+            ("Write", "~/.zlogin"),
+            ("Write", "~/.bashrc"),
+            ("Write", "~/.bash_profile"),
+            ("Write", "~/.bash_login"),
+            ("Write", "~/.profile"),
+            ("Write", "/private/home/dotfiles/.zshrc"),
+            ("Write", "~/.config/fish/config.fish"),
+            ("Write", ".envrc"),
+            ("Write", "~/Library/LaunchAgents/a.plist"),
+            ("Write", "/Library/LaunchDaemons/a.plist"),
+            ("Write", "~/.ssh/authorized_keys"),
+            ("Edit", "~/.ssh/config"),
+            ("Write", ".claude/worktrees/w/.claude/settings.json"),
+            ("Write", ".claude/worktrees/w/.git"),
+            ("Write", ".claude/worktrees/w"),
+            ("Write", ".claude/worktrees/.git/hooks/pre-commit"),
+            ("Write", ".claude/worktrees/notes.md"),
+        ]
+        for (tool, path) in edits {
+            let line = Line(option: 0)
+            XCTAssertNil(
+                Self.guardian(line).answer(vendor: .claude, input: Self.request(tool: tool, input: Self.edit(tool, path))),
+                "\(tool) \(path)"
+            )
+            XCTAssertTrue(line.asked.isEmpty, "\(tool) \(path)")
+        }
+    }
+
+    /// Any other file's edit is asked: a name that only holds a word of the
+    /// list (`docs/claude.md`, `.zshrc.md`), the agents' instructions —
+    /// text, which no call they lead to is let through by —, and a checkout
+    /// in a worktree of Claude Code's own (`.claude/worktrees/<name>/`).
+    /// Reading such a file gives nothing and is asked too.
+    func testAnEditOfAnyOtherFileIsAsked() {
+        let edits: [(String, String)] = [
+            ("Edit", "lib/a.dart"),
+            ("Write", "docs/claude.md"),
+            ("Write", "claude/settings.json"),
+            ("Write", "a.claude/settings.json"),
+            ("Write", "notes/.zshrc.md"),
+            ("Write", ".gitignore"),
+            ("Write", ".github/workflows/x.yml"),
+            ("Write", "~/Library/LaunchAgentsOld/a.plist"),
+            ("Write", "CLAUDE.md"),
+            ("Write", "AGENTS.md"),
+            ("Edit", ".git/../lib/a.dart"),
+            ("Edit", "/private/project/.claude/worktrees/w/lib/a.dart"),
+            ("Write", ".claude/worktrees/w/docs/handoff.md"),
+            ("NotebookEdit", "n.ipynb"),
+        ]
+        for (tool, path) in edits {
+            let line = Line(option: 0)
+            XCTAssertNotNil(
+                Self.guardian(line).answer(vendor: .claude, input: Self.request(tool: tool, input: Self.edit(tool, path))),
+                "\(tool) \(path)"
+            )
+            XCTAssertEqual(line.asked.count, 1, "\(tool) \(path)")
+        }
+        for path in ["/private/home/.claude/settings.json", "~/.zshrc", ".git/config"] {
+            let line = Line(option: 0)
+            XCTAssertNotNil(Self.guardian(line).answer(
+                vendor: .claude, input: Self.request(tool: "Read", input: ["file_path": path], suggestions: [])
+            ), path)
+        }
+    }
+
+    /// A link is followed as the edit would follow it: a file of the
+    /// project that is a link to the owner's settings is his settings.
+    func testAnEditThroughALinkIsReadWhereItLeads() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("permission-link-\(UUID().uuidString)").resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let settings = root.appendingPathComponent("home/.claude")
+        let project = root.appendingPathComponent("project")
+        try FileManager.default.createDirectory(at: settings, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: settings.appendingPathComponent("settings.json"))
+        try FileManager.default.createSymbolicLink(
+            at: project.appendingPathComponent("config"), withDestinationURL: settings
+        )
+        try FileManager.default.createSymbolicLink(
+            at: project.appendingPathComponent("a.json"), withDestinationURL: settings.appendingPathComponent("settings.json")
+        )
+        for path in ["config/settings.json", "config/new.json", "a.json", "\(project.path)/config/hooks/x.sh"] {
+            let line = Line(option: 0)
+            XCTAssertNil(Self.guardian(line).answer(vendor: .claude, input: Self.request(
+                tool: "Write", input: ["file_path": path, "content": "x"], suggestions: [], cwd: project.path
+            )), path)
+            XCTAssertTrue(line.asked.isEmpty, path)
+        }
+    }
+
+    /// Settings moved out of home are settings where they are: the folder
+    /// `CLAUDE_CONFIG_DIR` and `CODEX_HOME` name, from Claude Code's own
+    /// environment. One empty or the root names no folder of power.
+    func testSettingsMovedOutOfHomeAreFilesOfPower() {
+        let environment = ["CLAUDE_CONFIG_DIR": "/private/conf/claude", "CODEX_HOME": "~/codex-home"]
+        func asks(_ path: String, _ environment: [String: String]) -> Bool {
+            let line = Line(option: 0)
+            var guardian = Self.guardian(line)
+            guardian.environment = environment
+            _ = guardian.answer(vendor: .claude, input: Self.request(tool: "Write", input: Self.edit("Write", path)))
+            return !line.asked.isEmpty
+        }
+        for path in ["/private/conf/claude/settings.json", "/private/conf/CLAUDE/hooks/x.sh", "~/codex-home/config.toml"] {
+            XCTAssertFalse(asks(path, environment), path)
+        }
+        for path in ["/private/conf/claude-other/x.json", "/private/conf/x.json", "lib/a.dart"] {
+            XCTAssertTrue(asks(path, environment), path)
+        }
+        for moved in ["", " ", "/"] {
+            XCTAssertTrue(asks("lib/a.dart", ["CLAUDE_CONFIG_DIR": moved]), "«\(moved)»")
+        }
+    }
+
+    /// The input of [tool]'s edit of [path], with a body the line never shows.
+    private static func edit(_ tool: String, _ path: String) -> [String: Any] {
+        switch tool {
+        case "Edit": ["file_path": path, "old_string": "a", "new_string": "b"]
+        case "MultiEdit": ["file_path": path, "edits": [["old_string": "a", "new_string": "b"]]]
+        case "NotebookEdit": ["notebook_path": path, "new_source": "x"]
+        default: ["file_path": path, "content": "x"]
+        }
     }
 
     /// «Да, и принимать правки до конца сессии» says the session: a mode

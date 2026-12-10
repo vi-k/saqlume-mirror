@@ -3,5 +3,6 @@
 # which the words must name anyway: only the trial on s2 tells the mutant apart.
 in: StageOK
 property: GateHeld
--                    /\ j \in Optional /\ (BugBackSkip \/ j \notin entered[i] \/ j \in named[i] \/ Cleared(i, j))
-+                    /\ j \in Optional
+world: stages_l_trial
+-                       /\ j \in Optional /\ (BugBackSkip \/ j \notin entered[i] \/ j \in named[i] \/ Cleared(i, j))
++                       /\ j \in Optional

@@ -2,5 +2,6 @@
 # Backlog, the stages model's seven rules.
 in: ReviewOK
 property: RightCallsGoThrough
+world: stages_l
 -             \/ stage[i] = Last
 +             \/ stage[i] = Last /\ ModeOf(i) = "interactive"

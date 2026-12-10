@@ -2,5 +2,6 @@
 # documents only would make the owner accept a trial with nothing to look at. Task 121.
 in: ForwardOK
 property: RightCallsGoThrough
+world: stages_l
 -          /\ j \in Gates \ OnEntry => ModeOf(i) # "interactive"
 +          /\ j \in Gates => ModeOf(i) # "interactive"

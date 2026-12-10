@@ -2,5 +2,6 @@
 # model's seven rules.
 in: MoveTo
 property: SkippedOnlyBehind
+world: stages_l
 -                      IF back THEN @ \cap Before(k)
 +                      IF back THEN @

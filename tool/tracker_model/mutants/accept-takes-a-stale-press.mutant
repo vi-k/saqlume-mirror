@@ -1,6 +1,7 @@
 # The desk takes a press on any wait, not the one the window showed; without StaleClickWritesNothing the gate's ghost catches it. Review: round 4.
 in: Accept
 property: GateHeld
-without: StaleClickWritesNothing
+without: StaleClickWritesNothing ClearedOnlyAccepted
+world: stages_l
 -     /\ IF Waiting(i) /\ clicked[i] = CurrentWait(i)
 +     /\ IF Waiting(i)

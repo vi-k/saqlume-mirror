@@ -1,5 +1,6 @@
 # "Accept stage" on a task at an intermediate gate leaves it on review. Review: o2.
 in: Accept
 property: AcceptEndsTheWait
+world: stages_l
 -                THEN /\ status' = [status EXCEPT ![i] = "working"]
 +                THEN /\ status' = status

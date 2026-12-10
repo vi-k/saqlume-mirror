@@ -90,6 +90,7 @@ class FileTabsBar extends StatelessWidget {
     this.relativeOf,
     this.home,
     required this.onLook,
+    this.reveals,
   });
 
   final FileTabs tabs;
@@ -161,6 +162,13 @@ class FileTabsBar extends StatelessWidget {
 
   /// A press on the switch of the file shown: «Исходник» or «Текст».
   final ValueChanged<MdLook> onLook;
+
+  /// Told each time the owner asks for a tab to be shown — an item pressed
+  /// in the panel, its link `#N`, a tab pressed — the tab shown brought into
+  /// sight then even when it was shown already, scrolled away since: «открытая
+  /// вкладка сама подводится в видимую часть ... при открытии из панели,
+  /// по `#N`» (task 238, «Вид», 3; its review, finding 1).
+  final Listenable? reveals;
 
   /// The tabs' height: a line of the window's small text and a little air;
   /// the owner's word of 2026-11-10 «давай табы сделаем меньше по высоте».
@@ -505,6 +513,7 @@ class FileTabsBar extends StatelessWidget {
                       widthOf(path).cut + widthOf(path).kept,
                   ],
                   shown: shown,
+                  reveals: reveals,
                   onMove: (from, to) => _move(loose, from, to),
                   builder: tab,
                 ),
@@ -596,6 +605,7 @@ class _ItemsStrip extends StatefulWidget {
     required this.carried,
     required this.widths,
     required this.shown,
+    this.reveals,
     required this.onMove,
     required this.builder,
   });
@@ -609,6 +619,9 @@ class _ItemsStrip extends StatefulWidget {
   /// bar.
   final List<double> widths;
   final String? shown;
+
+  /// [FileTabsBar.reveals].
+  final Listenable? reveals;
 
   /// One of [carried] let go at [to] of them.
   final void Function(int from, int to) onMove;
@@ -633,12 +646,17 @@ class _ItemsStripState extends State<_ItemsStrip> {
   void initState() {
     super.initState();
     _scroll.addListener(_edges);
+    widget.reveals?.addListener(_asked);
     _reveal();
   }
 
   @override
   void didUpdateWidget(_ItemsStrip old) {
     super.didUpdateWidget(old);
+    if (old.reveals != widget.reveals) {
+      old.reveals?.removeListener(_asked);
+      widget.reveals?.addListener(_asked);
+    }
     _laid.removeWhere((path, _) => !widget.paths.contains(path));
     if (old.shown != widget.shown || old.paths.length != widget.paths.length) {
       _reveal();
@@ -647,8 +665,16 @@ class _ItemsStripState extends State<_ItemsStrip> {
 
   @override
   void dispose() {
+    widget.reveals?.removeListener(_asked);
     _scroll.dispose();
     super.dispose();
+  }
+
+  /// The owner asked for a tab to be shown ([FileTabsBar.reveals]): the tab
+  /// shown brought into sight, though the bar has nothing new to build.
+  void _asked() {
+    _reveal();
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   /// Which edges have items past them, as the strip stands now.

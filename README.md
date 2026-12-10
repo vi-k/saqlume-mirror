@@ -74,7 +74,7 @@ epics the session holds or leads and its other tasks and releases, then the
 other tasks open, such as one done, then the files. Each task, epic and release
 is a tab of its own with a close, named by its number: **#13**, **Epic #10**,
 **Release #5**; the pointer on it shows its title and stage. Where they do not
-fit, the files go into one tab at the right, **Files 5 · notes.md**, and past
+fit, the files go into one tab at the right, **Files 5: notes.md**, and past
 that long file names are cut; the pointer on that tab lists its files, to show
 one or close it. The tabs of tasks are never cut nor put into a group: where
 they do not fit, they scroll sideways between the Conversation and the files,
@@ -525,7 +525,10 @@ When the terminal answers first, the answers go; a click that comes after it
 is told the question was answered in the terminal. A question it cannot show
 whole, with more than its line says among them (a command to run out of the
 sandbox), and one of Codex, of an MCP tool or of a subagent, you answer in
-the console.
+the console. So is the edit of a file that gives the session new powers or
+runs code by itself, such as an agent's settings, hooks and skills, git's
+folder and config, a shell's profile, a launch agent or `.ssh`: the window
+shows only its path, and the console shows the diff.
 Questions the session asks with options come as a card under the page, several
 of them on tabs, as in Claude Code: Return in your own answer goes on to the
 next question, and on **Submit** it answers. While the card stands, the prompt
@@ -544,18 +547,28 @@ whether conversations are kept in memory only or on disk ([Privacy](#privacy)).
 At the top of the Conversation, over its page, the summary says what the
 session is doing: its goal, which the agent writes itself through saqlume's
 `set_summary` tool, and your messages of the turn in up to three lines. Over
-them stand the tracker's tasks, epics and releases the session holds, a line
-each in sky blue: a task's kind sign, which a press turns to the next kind, its
-number and title, which a click opens the tab of, and on the right the pill of
-its state the panel's row has, in its colours; under the line, in sky blue too,
-its stages as its tab's heading shows them, the pointer on a stage skipped
-saying why. Among these lines, in grey, in a line that wraps, stand the tasks
-the session held when they closed, in the order they closed:
-`✓ #89  ✓ #196  ✗ #118`, a tick before a task done and a cross before one
-dropped. Those of an epic whose line is there stand right under it, before its
-tasks at work; the others stand over the tasks held and the epic. The pointer
-on one shows its title, and a click opens its tab. A task the
-session let go of and another closed is not among them. A file the Conversation
+them stand the tracker's tasks, epics and releases the session holds, drawn as
+the panel draws them, in the colours of their blocks. An epic or a release is a
+section: its number and title on its band, an epic's progress at the band's
+right, its tasks under the band. A task stands on a plate: its kind sign, which
+a press turns to the next kind, its number and title, which a click opens the
+tab of, and on the right the pill of its state, solid in the state's colour.
+Under the title its stages stand a pill each: a stage passed with a green
+tick, one skipped with a red cross and the pointer on it saying why, the stage
+now solid, those ahead in a contour; a task that waits for you has its stage
+now in the calling colour. Tasks of no epic stand under the sections. A button
+at the right end of the first band, or right of the first line when there is
+no epic, goes round three views: **In full**, as above; **Compact**, the stages
+as small cells after the title with the stage now named, and a pill only when
+it says more than that the task is at work; and **In a line**, each task its
+number and its stage now, the pointer on it showing its title. Each session
+keeps its view, and a new one starts in full. The tasks the session held when
+they closed stand among them, each in a contour of the Archive's colour, in the
+order they closed: `✓ #89  ✓ #196  ✗ #118`, a tick before a task done and a
+cross before one dropped. Those of an epic shown stand in its section, before
+its tasks at work; the others stand over everything. The pointer on one shows
+its title, and a click opens its tab. A task the session let go of and another
+closed is not among them. A file the Conversation
 names by its name alone is looked for in the folders of the tasks the session
 holds, then of those it let go of and those it closed; when several have it, a
 Command-click on it offers a menu of them. From the second answer on,

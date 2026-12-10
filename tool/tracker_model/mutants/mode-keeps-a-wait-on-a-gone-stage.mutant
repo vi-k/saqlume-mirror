@@ -2,5 +2,6 @@
 # before task 104: once the type gives it back, the task waits at a gate auto passes.
 in: Mode
 property: AutoNoMiddleWait
+world: stages_l
 -                   /\ stage[t] \in GatesOf(t) \ {Last} \/ Off(t)
 +                   /\ stage[t] \in GatesOf(t) \ {Last}

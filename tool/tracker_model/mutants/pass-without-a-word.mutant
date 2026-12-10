@@ -1,5 +1,7 @@
 # A task passes its gate on review with no word of the owner's. Task 65.
 in: PassesOnWord
 property: GateHeld
+without: ClearedOnlyAccepted
+world: stages_l
 -     /\ spoke[i] \/ (i = T /\ spokeEpic)
 +     /\ TRUE

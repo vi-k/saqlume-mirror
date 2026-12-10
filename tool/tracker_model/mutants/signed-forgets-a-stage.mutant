@@ -2,5 +2,6 @@
 in: Signed
 property: AgentDoneOnlyAtLast
 without: HandOverWhereGatesHold AutoNoMiddleWait
+world: stages_l
 - Signed(t) == t \notin Old \/ stage[t] # "none"
 + Signed(t) == t \notin Old

@@ -3,5 +3,6 @@
 # Tasks 116 and 127.
 in: StageOK
 property: GateNotSkippedInInteractive
--                    /\ j \in Gates \ OnEntry => ModeOf(i) # "interactive" \/ j \in named[i]
-+                    /\ TRUE
+world: stages_l
+-                       /\ j \in Gates \ OnEntry => ModeOf(i) # "interactive" \/ j \in named[i]
++                       /\ TRUE

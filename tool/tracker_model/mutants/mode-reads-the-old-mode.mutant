@@ -1,5 +1,6 @@
 # A mode change decides by the mode before it. Review: m17.
 in: Mode
 property: AutoNoMiddleWait
+world: stages_l
 -         passes == /\ m = "auto" /\ status[t] = "review"
 +         passes == /\ mode[x] = "auto" /\ status[t] = "review"

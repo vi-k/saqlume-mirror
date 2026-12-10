@@ -2,5 +2,7 @@
 # without the owner's Accept stage in the new one. The owner's word of 2026-12-03.
 in: Review
 property: GateHeld
+without: ClearedOnlyAccepted
+world: stages_l
 -     /\ accepted' = [accepted EXCEPT ![i] = "none"]
 +     /\ accepted' = accepted

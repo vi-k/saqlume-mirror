@@ -7,6 +7,7 @@ import '../app/dashboard_section.dart';
 import '../console/console_launch.dart';
 import '../console/console_link.dart' show consoleLinkInTab;
 import '../console/drawer_colour.dart';
+import '../console/held_view.dart';
 import '../console/session_heading.dart';
 import '../console/shell_place.dart' show isTerminalId;
 import '../core/model/conversation.dart' show HistoryFilter;
@@ -923,6 +924,28 @@ final class WindowLayout {
             ? null
             : drawer.filter,
         historyFull: drawer.full,
+        heldView: sessionPanes[key]?.heldView,
+      ),
+    );
+  }
+
+  /// How the tasks the session of the row [key] holds are drawn at the top
+  /// of its Conversation, as the owner left it ([SessionPanes.heldView]);
+  /// the full view for a row with none, a new session's: «вид 1.
+  /// с остальным согласен» (the owner, 2026-12-09, task 237).
+  HeldView heldViewOf(String key) =>
+      sessionPanes[key]?.heldView ?? HeldView.full;
+
+  /// [view] as the view of the tasks held by the row [key]; the full one
+  /// written as none, as it is read, and a row at the defaults so not kept.
+  WindowLayout withHeldViewOf(String key, HeldView view) {
+    final panes = sessionPanes[key] ?? const SessionPanes();
+    return _withPanes(
+      key,
+      SessionPanes(
+        historyFilter: panes.historyFilter,
+        historyFull: panes.historyFull,
+        heldView: view == HeldView.full ? null : view,
       ),
     );
   }
@@ -2290,38 +2313,65 @@ final class HistoryDrawerPlace {
 /// owner, 2026-12-04) kept the drawer under the console here as well, open
 /// or not, its share, its lines, the summary alone and put away from over
 /// the whole agent: read as nothing.
+///
+/// And how the tasks the row's session holds are drawn at the top of its
+/// Conversation ([heldView], task 237): as the tab and the filter, kept for
+/// the row, over a restart too. None is the full view, which a new session
+/// starts with: «вид 1. с остальным согласен» (the owner, 2026-12-09); a
+/// row in it is not written, and `held_view: 'full'` reads as it.
 @immutable
 final class SessionPanes {
-  const SessionPanes({this.historyFilter, this.historyFull = false});
+  const SessionPanes({
+    this.historyFilter,
+    this.historyFull = false,
+    this.heldView,
+  });
 
   final HistoryFilter? historyFilter;
 
   /// History's tab shown ([HistoryDrawerPlace.full]).
   final bool historyFull;
 
-  /// As a row with none of its own: nothing worth keeping.
-  bool get isDefault => historyFilter == null && !historyFull;
+  /// The view of the tasks held at the top of the Conversation
+  /// ([WindowLayout.heldViewOf]); none, or [HeldView.full], the full one.
+  final HeldView? heldView;
 
-  SessionPanes copyWith({HistoryFilter? historyFilter, bool? historyFull}) =>
-      SessionPanes(
-        historyFilter: historyFilter ?? this.historyFilter,
-        historyFull: historyFull ?? this.historyFull,
-      );
+  /// As a row with none of its own: nothing worth keeping.
+  bool get isDefault =>
+      historyFilter == null &&
+      !historyFull &&
+      (heldView == null || heldView == HeldView.full);
+
+  SessionPanes copyWith({
+    HistoryFilter? historyFilter,
+    bool? historyFull,
+    HeldView? heldView,
+  }) => SessionPanes(
+    historyFilter: historyFilter ?? this.historyFilter,
+    historyFull: historyFull ?? this.historyFull,
+    heldView: heldView ?? this.heldView,
+  );
 
   Map<String, Object?> toJson() => {
     'history_filter': ?historyFilter?.name,
     if (historyFull) 'history_full': true,
+    if (heldView case final view? when view != HeldView.full)
+      'held_view': view.name,
   };
 
-  /// What was written; a filter this build does not know is none:
-  /// «Сводка», of a build before 2026-11-28, too.
+  /// What was written; a filter or a view this build does not know is
+  /// none: «Сводка», of a build before 2026-11-28, too.
   static SessionPanes fromJson(Map<Object?, Object?> value) {
     final filter = value['history_filter'];
+    final view = value['held_view'];
     return SessionPanes(
       historyFilter: HistoryFilter.values
           .where((known) => known.name == filter)
           .firstOrNull,
       historyFull: value['history_full'] == true,
+      heldView: HeldView.values
+          .where((known) => known.name == view)
+          .firstOrNull,
     );
   }
 
@@ -2329,14 +2379,16 @@ final class SessionPanes {
   bool operator ==(Object other) =>
       other is SessionPanes &&
       other.historyFilter == historyFilter &&
-      other.historyFull == historyFull;
+      other.historyFull == historyFull &&
+      other.heldView == heldView;
 
   @override
-  int get hashCode => Object.hash(historyFilter, historyFull);
+  int get hashCode => Object.hash(historyFilter, historyFull, heldView);
 
   @override
   String toString() =>
-      'SessionPanes(history: $historyFilter, full: $historyFull)';
+      'SessionPanes(history: $historyFilter, full: $historyFull, '
+      'held: $heldView)';
 }
 
 /// The stored panes this build can read: a key of [isFileTabsKey]'s shape;

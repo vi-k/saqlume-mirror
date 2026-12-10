@@ -1,0 +1,7 @@
+# In interactive the epic's task may not pass over a trial on the first stage: its
+# first step onto s2 is refused. Task 143's review, round 1.
+in: ForwardOK
+property: RightCallsGoThrough
+world: stages_t
+-          /\ j \in Gates \ OnEntry => ModeOf(i) # "interactive"
++          /\ (j \in Gates \ OnEntry \/ (i = T /\ j = Cycle[1] /\ j \in OnEntry)) => ModeOf(i) # "interactive"

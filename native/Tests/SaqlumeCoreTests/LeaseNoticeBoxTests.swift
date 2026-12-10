@@ -162,6 +162,7 @@ final class LeaseNoticeBoxTests: XCTestCase {
 
     private let outer = ProcessIdentity(pid: 30, startTime: 3, uid: 501)
     private let shell = ProcessIdentity(pid: 31, startTime: 4, uid: 501)
+    private let supervisor = ProcessIdentity(pid: 34, startTime: 7, uid: 501)
 
     /// A session started inside another one's command — `claude` run from
     /// the outer session's Bash — takes none of the outer session's notices:
@@ -196,6 +197,55 @@ final class LeaseNoticeBoxTests: XCTestCase {
 
         XCTAssertTrue(reader.anyProcess)
         XCTAssertEqual(box.take(vendor: .codex, sessionID: "019a-thread", reader: reader), "yours")
+    }
+
+    /// A background session of claude titles itself `claude bg-spare` and
+    /// runs under its terminal `claude bg-pty-host` and the shared
+    /// supervisor `claude daemon`: the session is its own process, not the
+    /// supervisor, or the owner's words in its console count for nothing
+    /// (2026-12-09, as 2.1.340 runs it).
+    func testABackgroundSessionIsItsOwnProcessNotTheSupervisor() {
+        let pty = ProcessIdentity(pid: 33, startTime: 6, uid: 501)
+        let chain = [
+            NoticeReader.Step(process: shell, invocation: "/bin/zsh", first: "-c"),
+            NoticeReader.Step(process: leftIn, invocation: "claude bg-spare", first: "--bg-spare"),
+            NoticeReader.Step(process: pty, invocation: "claude bg-pty-host", first: "--bg-pty-host"),
+            NoticeReader.Step(process: supervisor, invocation: "/Users/a/.local/bin/claude", first: "daemon"),
+            NoticeReader.Step(process: outer, invocation: "claude", first: "--resume"),
+        ]
+        let reader = NoticeReader.reading(chain, vendor: .claude) { _ in true }
+
+        XCTAssertEqual(reader.session, leftIn)
+        XCTAssertEqual(reader.ancestors, [leftIn])
+    }
+
+    /// A background session whose title the bridge cannot read as claude's
+    /// is neither its terminal, nor the supervisor, nor the session that
+    /// started the supervisor and lives above it: no process is named, and
+    /// the owner's words go by the session's id.
+    func testAnUnknownTitleNamesNoProcessAboveTheSupervisor() {
+        let pty = ProcessIdentity(pid: 33, startTime: 6, uid: 501)
+        let chain = [
+            NoticeReader.Step(process: leftIn, invocation: "claude-next spare", first: "--spare"),
+            NoticeReader.Step(process: pty, invocation: "/Applications/Claude.app/Contents/MacOS/claude", first: "--bg-pty-host"),
+            NoticeReader.Step(process: supervisor, invocation: "/Users/a/.local/bin/claude", first: "daemon"),
+            NoticeReader.Step(process: outer, invocation: "claude", first: "--resume"),
+        ]
+        let reader = NoticeReader.reading(chain, vendor: .claude) { _ in true }
+
+        XCTAssertNil(reader.session)
+        XCTAssertEqual(reader.ancestors, [leftIn])
+    }
+
+    /// A service of claude's started from another session's Bash —
+    /// `claude rc` — is not that session's process.
+    func testAServiceUnderASessionNamesNoProcess() {
+        let chain = [
+            NoticeReader.Step(process: leftIn, invocation: "claude", first: "rc"),
+            NoticeReader.Step(process: shell, invocation: "/bin/zsh", first: "-c"),
+            NoticeReader.Step(process: outer, invocation: "claude", first: nil),
+        ]
+        XCTAssertNil(NoticeReader.reading(chain, vendor: .claude) { _ in true }.session)
     }
 
     /// A bridge with no agent above it — a session started some other way —

@@ -320,9 +320,11 @@ public struct LeaseNoticeBox: Sendable {
 /// (`heldBy`, task 179).
 struct NoticeReader: Sendable {
     /// The process of the bridge's session: the nearest above it that runs
-    /// the agent itself (`chain`). Called `ancestors` for the days it held
-    /// every process above: a session started inside another one's command
-    /// then took the outer session's notices.
+    /// the agent itself (`chain`). Under a service of the agent's that holds
+    /// no session the bridge can read, the processes below the service; with
+    /// no agent above at all, every process above. Called `ancestors` for the
+    /// days it always held every process above: a session started inside
+    /// another one's command then took the outer session's notices.
     let ancestors: Set<ProcessIdentity>
     let running: @Sendable (ProcessIdentity) -> Bool
     /// The bridge runs under Codex's shared server, which runs the threads
@@ -350,18 +352,32 @@ struct NoticeReader: Sendable {
 
     /// The reader of a bridge of [vendor] with [chain] above it: the session
     /// is the nearest process started as the vendor's agent
-    /// (`AgentRecognizer.invokes`), and Codex's shared server (`app-server`)
-    /// makes the reader take any process's notice under its id. A chain with
+    /// (`AgentRecognizer.invokes`), unless that run serves others
+    /// (`AgentRecognizer.serves`): then no session is named and nothing
+    /// above the service is the bridge's. Codex's shared server
+    /// (`app-server`) makes the reader take any process's notice under its
+    /// id. A chain with
     /// no such process keeps all of it, as the bridge read it before: its
     /// notices are not lost to a session started some other way.
     static func reading(
         _ chain: [Step], vendor: AgentVendor, running: @escaping @Sendable (ProcessIdentity) -> Bool
     ) -> NoticeReader {
-        guard let session = chain.first(where: { AgentRecognizer.invokes(vendor, $0.invocation) }) else {
+        guard let at = chain.firstIndex(where: { AgentRecognizer.invokes(vendor, $0.invocation) }) else {
             return NoticeReader(ancestors: Set(chain.map(\.process)), running: running)
         }
+        let session = chain[at]
         if vendor == .codex, session.first == "app-server" {
             return NoticeReader(ancestors: [], running: running, anyProcess: true)
+        }
+        // The nearest run that serves others — claude's supervisor, a
+        // background session's terminal — is a border, not the session: taken
+        // for one, the supervisor made the owner's words foreign to the
+        // process holding the task (2026-12-09). Nothing above it is the
+        // bridge's either: the supervisor is a child of the session that
+        // started it, and its words would count for that one. No process is
+        // named then, and the words go by the session's id.
+        if AgentRecognizer.serves(vendor, session.first) {
+            return NoticeReader(ancestors: Set(chain[..<at].map(\.process)), running: running)
         }
         return NoticeReader(ancestors: [session.process], running: running, session: session.process)
     }

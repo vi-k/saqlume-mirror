@@ -2,5 +2,6 @@
 # neither back in the plan nor closed. Review of task 76.
 in: ReturnTo
 property: DeferredLeavesByOwner
+world: stages_l
 -     /\ IF i \in Tasks THEN status[i] \in {"working", "review"} ELSE TRUE
 +     /\ IF i \in Tasks THEN status[i] \in {"working", "review", "deferred"} ELSE TRUE

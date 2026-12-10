@@ -1,5 +1,6 @@
 # "Accept" on the last stage with a live session writes no owner's word. Review: N-2.
 in: Accept
 property: AcceptOnTheLastStage
+world: stages_l
 -                THEN /\ spoke' = [spoke EXCEPT ![i] = TRUE]
 +                THEN /\ spoke' = spoke
