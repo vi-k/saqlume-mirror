@@ -749,7 +749,7 @@ final class _AgentFrameState extends State<AgentFrame> {
                         most: constraints.maxHeight * _headerShare,
                       ),
                     Expanded(child: fullPage ?? const SizedBox.shrink()),
-                    ?slot.prompt,
+                    ...slot.footIn(constraints.maxHeight),
                   ],
                 ),
               ),

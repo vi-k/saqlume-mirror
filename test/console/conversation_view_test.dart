@@ -2822,7 +2822,59 @@ void main() {
         ],
       );
       expect(answered, isNotEmpty);
-      expect(drawn(tester).strokes, answered);
+      // Each question, with no prompt of its moment after it, was sent
+      // unanswered: the word under it (task 209) moves the strokes down,
+      // and adds none.
+      expect(drawn(tester).strokes, hasLength(answered.length));
+    });
+
+    // «сейчас в ленте во втором вопросе непонятно, что я не ответил. ответа
+    // нет, но это не сразу видно. нужно что-то явно написать» (the owner's
+    // task 209, 2026-12-10). The helper's book as it keeps the trial's
+    // pickers: one answered in part, one sent with none.
+    testWidgets('a picker\'s question sent with no answer says so in the '
+        'page\'s words', (tester) async {
+      final asked = DateTime.utc(2026, 12, 10, 13, 20);
+      final sent = DateTime.utc(2026, 12, 10, 13, 25);
+      const questions =
+          '**Вопрос 1**\nКакой вариант?\n- Первый — А\n\n'
+          '**Вопрос 2**\nКакие цвета?\n- Красный — Б';
+      final said = [
+        ConversationEntry(
+          kind: ConversationEntryKind.question,
+          text: questions,
+          at: asked,
+        ),
+        ConversationEntry(
+          kind: ConversationEntryKind.prompt,
+          text: '\u001CВопрос 1 →\u001D Первый',
+          at: asked,
+        ),
+        ConversationEntry(
+          kind: ConversationEntryKind.question,
+          text: questions,
+          at: sent,
+        ),
+        ConversationEntry(
+          kind: ConversationEntryKind.answer,
+          text: 'Ответа нет.',
+          at: DateTime.utc(2026, 12, 10, 13, 26),
+        ),
+      ];
+      for (final (locale, word) in [
+        (const Locale('ru'), 'нет ответа'),
+        (const Locale('en'), 'no answer'),
+      ]) {
+        await tester.pumpWidget(const SizedBox());
+        await show(tester, said: said, locale: locale, height: 800);
+        final text = tester.widget<MdGridView>(find.byType(MdGridView)).text;
+        expect(
+          RegExp(RegExp.escape(word)).allMatches(text),
+          hasLength(3),
+          reason: '$locale: one under the first picker, two under the second',
+        );
+        expect(text, contains('Первый\n'));
+      }
     });
 
     // «цвета линий приведи в соответствие с цветами в истории» (the owner,

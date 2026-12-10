@@ -255,6 +255,12 @@ extension LiveHelperDaemon {
                     await putOwnersWordsIntoTheFeeds(
                         prompt, vendor: event.vendor, sessionID: event.sessionID, process: event.process?.identity)
                 }
+            } else if event.prompt == nil, let question = event.question {
+                // The picker sent with no answer: its questions alone, for
+                // the window to say none came (`HookSanitizer.answeredNothing`).
+                sessionConversations.add(
+                    .question, text: question, vendor: event.vendor, sessionID: event.sessionID, at: moment
+                )
             }
             return HelperRouteResponse(type: "hook_event_accepted", payload: [:])
         case let .updateSettings(sent):
@@ -406,6 +412,8 @@ extension LiveHelperDaemon {
             return await askPicker(ask)
         case let .answerPicker(answer):
             return try await answerPicker(answer, context: context)
+        case let .declinePicker(decline):
+            return try await declinePicker(decline, context: context)
         case let .askPermission(ask):
             return await askPermission(ask)
         case let .answerPermission(answer):

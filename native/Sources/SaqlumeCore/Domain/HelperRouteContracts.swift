@@ -67,6 +67,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case checkDeviceCommand = "check_device_command"
     case askPicker = "ask_picker"
     case answerPicker = "answer_picker"
+    case declinePicker = "decline_picker"
     case askPermission = "ask_permission"
     case answerPermission = "answer_permission"
     case setSummary = "set_summary"
@@ -285,12 +286,20 @@ struct PickerAsk: Equatable, Sendable {
 }
 
 /// The window answers the picker [id] a session waits on: one answer each
-/// question, in their order.
+/// question, in their order, `nil` for a question left unanswered.
 struct PickerAnswer: Equatable, Sendable {
     let vendor: AgentVendor
     let sessionID: String
     let id: String
-    let answers: [String]
+    let answers: [String?]
+}
+
+/// The window takes back the picker [id] a session waits on: the owner's Esc
+/// on its card, which the guard hands to Claude Code as Esc in the terminal.
+struct PickerDecline: Equatable, Sendable {
+    let vendor: AgentVendor
+    let sessionID: String
+    let id: String
 }
 
 /// The permission guard asks the owner a session's question of permission
@@ -538,6 +547,9 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// The window answers a session's picker. Refused to any caller inside
     /// a session.
     case answerPicker(PickerAnswer)
+    /// The window takes back a session's picker, the owner's Esc on its
+    /// card. Refused to any caller inside a session.
+    case declinePicker(PickerDecline)
     /// The permission guard waits for the owner's answer to a session's
     /// question of permission.
     case askPermission(PermissionQuestionAsk)
@@ -726,6 +738,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .readyToEnd: .readyToEnd
         case .askPicker: .askPicker
         case .answerPicker: .answerPicker
+        case .declinePicker: .declinePicker
         case .askPermission: .askPermission
         case .answerPermission: .answerPermission
         case .trackerList: .trackerList

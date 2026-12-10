@@ -559,7 +559,8 @@ final class HookSanitizerTests: XCTestCase {
     }
 
     /// No answer, no question: a picker the owner left says nothing, and
-    /// another tool's questions are not the picker's.
+    /// another tool's questions are not the picker's. A picker sent with no
+    /// question answered brings its questions alone.
     func testAQuestionComesOnlyWithTheAnswer() throws {
         let unanswered = try HookSanitizer.sanitize(vendor: .claude, input: Data("""
         {"session_id": "claude-picker", "cwd": "/Users/example/work/saqlume",
@@ -569,6 +570,45 @@ final class HookSanitizerTests: XCTestCase {
         """.utf8), receivedAt: Date())
         XCTAssertNil(unanswered.prompt)
         XCTAssertNil(unanswered.question)
+
+        // Sent with nothing answered, as Claude Code's record of 2026-12-10
+        // has it («The user did not answer the questions.»): the questions
+        // come alone, for the window to say none was answered.
+        let sentEmpty = try HookSanitizer.sanitize(vendor: .claude, input: Data("""
+        {"session_id": "claude-picker", "cwd": "/Users/example/work/saqlume",
+         "hook_event_name": "PostToolUse", "tool_name": "AskUserQuestion",
+         "tool_input": {"questions": [
+           {"question": "Какой вариант?", "header": "Вопрос 1", "multiSelect": false,
+            "options": [{"label": "Первый", "description": "А"}]},
+           {"question": "Какие цвета?", "header": "Вопрос 2", "multiSelect": true,
+            "options": [{"label": "Красный", "description": "Пробный"}]}]},
+         "tool_response": {"questions": [], "answers": {}}}
+        """.utf8), receivedAt: Date())
+        XCTAssertNil(sentEmpty.prompt)
+        XCTAssertEqual(sentEmpty.question, """
+        **Вопрос 1**
+        Какой вариант?
+        - Первый — А
+
+        **Вопрос 2**
+        Какие цвета?
+        - Красный — Пробный
+        """)
+        // The helper's door takes the questions with no answer too.
+        let routed = try HelperRouteRequest.decode(
+            kind: .hookEvent, payload: try ProtocolCodec.encodeDomain(sentEmpty))
+        guard case let .hookEvent(accepted) = routed else { return XCTFail("refused: \(routed)") }
+        XCTAssertNil(accepted.prompt)
+        XCTAssertEqual(accepted.question, sentEmpty.question)
+
+        // Taken back with Esc, Claude Code gives no answers at all.
+        let declined = try HookSanitizer.sanitize(vendor: .claude, input: Data("""
+        {"session_id": "claude-picker", "cwd": "/Users/example/work/saqlume",
+         "hook_event_name": "PostToolUse", "tool_name": "AskUserQuestion",
+         "tool_input": {"questions": [{"question": "Q", "header": "H", "options": []}]},
+         "tool_response": "User rejected tool use"}
+        """.utf8), receivedAt: Date())
+        XCTAssertNil(declined.question)
 
         let other = try HookSanitizer.sanitize(vendor: .claude, input: Data("""
         {"session_id": "claude-picker", "cwd": "/Users/example/work/saqlume",

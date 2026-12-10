@@ -123,9 +123,13 @@ enum TrackerStageRules {
     /// `accepted` and `atGate` go. A current stage the cycle no longer has
     /// lets any stage in. The step writes the mark.
     ///
-    /// While the item waits (a task on review, an epic at its gate) only a
-    /// step back goes: one to the stage it waits on withdraws nothing and is
-    /// refused too. An `atGate` or `accepted` on a key that is no longer a
+    /// While the item waits (a task on review, an epic at its gate) no step
+    /// forward goes: a step back withdraws the wait, and so does a step to
+    /// the stage it waits on, the item at work there again with no
+    /// acceptance (the owner's word 2026-12-10: what they ask to redo at a
+    /// gate is redone on it, not by way of an earlier stage). Not on the
+    /// last stage, nor a release's: a redo there goes back, so the review
+    /// and the checks, a release's build, come again after it. An `atGate` or `accepted` on a key that is no longer a
     /// gate of [cycle] (the file changed) holds nothing, and the step drops
     /// it (the design's "Файл сменили посреди работы").
     ///
@@ -146,7 +150,14 @@ enum TrackerStageRules {
         let current = from.stage.flatMap { cycle.index(of: $0) }
         let waits = status == .review || next.atGate != nil
         if from.stage == to {
-            return waits ? .failure(waiting(from, at: current, gate: next.atGate)) : .success(next)
+            if waits {
+                guard kind != .release, current != cycle.stages.count - 1 else {
+                    return .failure(waiting(from, at: current, gate: next.atGate))
+                }
+                next.accepted = nil
+                next.atGate = nil
+            }
+            return .success(next)
         }
         if isBack(from: from, to: to, cycle: cycle) {
             clearing(&next, from: from, to: to, forward: false, cycle: cycle)

@@ -96,10 +96,12 @@ String _liveKey(String holder) {
 
 /// The row of [holder] among [rows]: Claude Code's by its conversation,
 /// codex's by its thread, an unloaded conversation none. Of [process], when
-/// given, the row of that process, whatever conversation it shows now, and
-/// none when it has no row: a row of the same conversation in another
-/// process is a conversation `/resume`d there (task 179), and the words
-/// for the holder go by the helper's note instead.
+/// given, the row of that process, whatever conversation it shows now: a
+/// row of the same conversation in another process is a conversation
+/// `/resume`d there (task 179). A process with no row is gone, and the
+/// holder is the session under its id, as the helper's `heldBy` and
+/// [trackerHeldBy] read it: a background session Claude Code started
+/// again goes on in a new process (offer 2 of epic 186).
 AgentSession? _rowOf(
   String holder,
   List<AgentSession> rows, {
@@ -114,7 +116,6 @@ AgentSession? _rowOf(
         return row;
       }
     }
-    return null;
   }
   return trackerHolderRows(
     holder,

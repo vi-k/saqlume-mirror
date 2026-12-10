@@ -193,11 +193,11 @@ class _HeldHeaderState extends State<HeldHeader> {
           children: [
             if (oneLine)
               for (final task in closedOver) _ClosedChip(task),
-            for (final keyed in outside) _LinePlate(keyed, depth: 0),
+            for (final keyed in outside) _LinePlate(keyed),
           ],
         ),
       if (view != HeldView.line)
-        for (final keyed in outside) _TaskPlate(keyed, view: view, depth: 0),
+        for (final keyed in outside) _TaskPlate(keyed, view: view),
     ];
     final column = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -368,13 +368,13 @@ class _EpicSection extends StatelessWidget {
           runSpacing: HeldHeader.gap,
           children: [
             for (final task in closed) _ClosedChip(task),
-            for (final keyed in tasks) _LinePlate(keyed, depth: 2),
+            for (final keyed in tasks) _LinePlate(keyed, on: ground),
           ],
         ),
       if (view != HeldView.line) ...[
         if (closed.isNotEmpty)
           _closedRow(closed, key: ValueKey('held-$n-closed')),
-        for (final keyed in tasks) _TaskPlate(keyed, view: view, depth: 2),
+        for (final keyed in tasks) _TaskPlate(keyed, view: view, on: ground),
       ],
     ];
     final progress = section.progress;
@@ -517,20 +517,40 @@ class _EpicSection extends StatelessWidget {
   }
 }
 
-/// A task the session holds, on a plate of its block's colour — [depth] 2
-/// on its epic's ground, 0 for one of no epic — in the full view or the
-/// compact one: the sign of its kind, which a press turns; its number and
-/// title, which a press opens it by; its state's pill on the right, on no
-/// more than [HeldHeader.stateShare] of the line, in the compact view only
-/// when it says more than that it is at work. Under them its stages as
-/// pills in the full view; in the compact one its stages as cells after the
-/// title, under it when they do not fit.
+/// The corners of a task's plate, in every view.
+const _plateRadius = BorderRadius.all(Radius.circular(4));
+
+/// The frame of a task's plate standing on its epic's ground: a line of its
+/// block's colour, with no fill, drawn over the plate inside its edges, so
+/// that the plate is as large as a solid one and what it holds stands where
+/// it stood (task 260). The block's colour itself, not the step on of the
+/// stages ahead ([TrackerStageInks.ahead]), so that the plate's frame is not
+/// taken for a stage's: it stands at 3.09:1 or more on an epic's ground of
+/// its colour in the dark theme, 3.61:1 in the light one.
+BoxDecoration _plateFrame(Color colour) => BoxDecoration(
+  border: Border.all(color: colour),
+  borderRadius: _plateRadius,
+);
+
+/// A task the session holds, in the full view or the compact one: of no
+/// epic on a plate of its block's colour; standing on its epic's ground
+/// [on], a contour of that colour with no fill of its own, the epic's ground
+/// under it (task 260). On it the sign of its kind, which a press turns;
+/// its number and title, which a press opens it by; its state's pill on the
+/// right, on no more than [HeldHeader.stateShare] of the line, in the
+/// compact view only when it says more than that it is at work. Under them
+/// its stages as pills in the full view; in the compact one its stages as
+/// cells after the title, under it when they do not fit. The stages take
+/// their colours from what they stand on: the plate, or the epic's ground.
 class _TaskPlate extends StatelessWidget {
-  const _TaskPlate(this.keyed, {required this.view, required this.depth});
+  const _TaskPlate(this.keyed, {required this.view, this.on});
 
   final _Keyed keyed;
   final HeldView view;
-  final int depth;
+
+  /// The ground of the epic the plate stands in, none for a task of no
+  /// epic.
+  final Color? on;
 
   @override
   Widget build(BuildContext context) {
@@ -538,7 +558,9 @@ class _TaskPlate extends StatelessWidget {
     final theme = Theme.of(context);
     final brightness = theme.brightness;
     final paint = blockPaint(context, task.block);
-    final plate = tintedGround(theme, paint.colour(brightness), depth: depth);
+    final colour = paint.colour(brightness);
+    final on = this.on;
+    final plate = on ?? tintedGround(theme, colour);
     final title = _titleStyle(theme);
     final n = task.number;
     final stages = task.stages;
@@ -626,10 +648,12 @@ class _TaskPlate extends StatelessWidget {
     return Container(
       key: ValueKey('held-$n-plate'),
       padding: HeldHeader.platePadding(view),
-      decoration: BoxDecoration(
-        color: plate,
-        borderRadius: BorderRadius.circular(4),
-      ),
+      decoration: on == null
+          ? BoxDecoration(color: plate, borderRadius: _plateRadius)
+          : null,
+      // Over the plate, not round it: a frame in [Container.decoration]
+      // would add its width to the room the plate leaves.
+      foregroundDecoration: on == null ? null : _plateFrame(colour),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -660,19 +684,24 @@ class _TaskPlate extends StatelessWidget {
   }
 }
 
-/// A task the session holds in the line: its number bold on its plate —
-/// [depth] 2 on its epic's ground, 0 for one of no epic — and right after
-/// it its stage now, solid, flush with the plate at the top, the bottom
-/// and the right, the corners the plate's: «в виде 3 у плашек задач между
-/// плашкой этапа и плашкой самой задачи убери паддинг» (the owner,
-/// 2026-12-09 20:50). Over it `#237 Title · Stage`; a press opens it. Its
-/// stages are read here too, though it shows no reason: the reading stays
-/// for the views that do ([HeldHeader]).
+/// A task the session holds in the line: its number bold on its plate, and
+/// right after it its stage now, solid, flush with the plate at the top,
+/// the bottom and the right, the corners the plate's: «в виде 3 у плашек
+/// задач между плашкой этапа и плашкой самой задачи убери паддинг» (the
+/// owner, 2026-12-09 20:50). Of no epic the plate is of its block's colour;
+/// standing on its epic's ground [on], its number has no fill of its own,
+/// and one frame of the block's colour goes round the number and the stage
+/// ([_plateFrame], task 260). Over it `#237 Title · Stage`; a press opens
+/// it. Its stages are read here too, though it shows no reason: the
+/// reading stays for the views that do ([HeldHeader]).
 class _LinePlate extends StatelessWidget {
-  const _LinePlate(this.keyed, {required this.depth});
+  const _LinePlate(this.keyed, {this.on});
 
   final _Keyed keyed;
-  final int depth;
+
+  /// The ground of the epic the plate stands in, none for a task of no
+  /// epic.
+  final Color? on;
 
   @override
   Widget build(BuildContext context) {
@@ -680,7 +709,9 @@ class _LinePlate extends StatelessWidget {
     final theme = Theme.of(context);
     final brightness = theme.brightness;
     final paint = blockPaint(context, task.block);
-    final plate = tintedGround(theme, paint.colour(brightness), depth: depth);
+    final colour = paint.colour(brightness);
+    final on = this.on;
+    final plate = on ?? tintedGround(theme, colour);
     final stages = task.stages;
     final now = stages == null
         ? null
@@ -690,6 +721,16 @@ class _LinePlate extends StatelessWidget {
     Widget read(Widget plate) => stages == null
         ? plate
         : _readStages(stages, keyed.stages, (_) => plate);
+    // One frame round the number and the stage, over them: as large as a
+    // plate with none.
+    Widget framed(Widget line) => on == null
+        ? line
+        : DecoratedBox(
+            key: ValueKey('held-$n-line-frame'),
+            position: DecorationPosition.foreground,
+            decoration: _plateFrame(colour),
+            child: line,
+          );
     return Tooltip(
       message: now == null
           ? '#$n ${task.title}'
@@ -699,59 +740,61 @@ class _LinePlate extends StatelessWidget {
         child: _opening(
           task.open,
           read(
-            ClipRRect(
-              key: ValueKey('held-$n-line'),
-              borderRadius: BorderRadius.circular(4),
-              child: IntrinsicHeight(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Container(
-                      color: plate,
-                      padding: const EdgeInsets.fromLTRB(6, 2, 5, 2),
-                      alignment: Alignment.center,
-                      child: Text(
-                        '#$n',
-                        key: ValueKey('held-$n-number'),
-                        maxLines: 1,
-                        softWrap: false,
-                        style: _titleStyle(theme).copyWith(
-                          color: paint.words(brightness),
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    // A stage named longer than the line is cut with an
-                    // ellipsis, its number whole: «название этапа из
-                    // workflow любой длины» (risk 3 of the design of task
-                    // 237). As wide as its name, no wider.
-                    if (now != null)
-                      Flexible(
-                        child: Container(
-                          key: ValueKey('held-$n-line-stage'),
-                          color: inks.fillNow(calling: task.calling),
-                          padding: const EdgeInsets.fromLTRB(6, 2, 7, 2),
-                          child: Align(
-                            widthFactor: 1,
-                            child: Text(
-                              now.name,
-                              maxLines: 1,
-                              softWrap: false,
-                              overflow: TextOverflow.ellipsis,
-                              style:
-                                  trackerPlateType(
-                                    theme,
-                                    trackerStageNowSize,
-                                  ).copyWith(
-                                    color: inks.inkNow(calling: task.calling),
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                            ),
+            framed(
+              ClipRRect(
+                key: ValueKey('held-$n-line'),
+                borderRadius: _plateRadius,
+                child: IntrinsicHeight(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Container(
+                        color: on == null ? plate : null,
+                        padding: const EdgeInsets.fromLTRB(6, 2, 5, 2),
+                        alignment: Alignment.center,
+                        child: Text(
+                          '#$n',
+                          key: ValueKey('held-$n-number'),
+                          maxLines: 1,
+                          softWrap: false,
+                          style: _titleStyle(theme).copyWith(
+                            color: paint.words(brightness),
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
                       ),
-                  ],
+                      // A stage named longer than the line is cut with an
+                      // ellipsis, its number whole: «название этапа из
+                      // workflow любой длины» (risk 3 of the design of task
+                      // 237). As wide as its name, no wider.
+                      if (now != null)
+                        Flexible(
+                          child: Container(
+                            key: ValueKey('held-$n-line-stage'),
+                            color: inks.fillNow(calling: task.calling),
+                            padding: const EdgeInsets.fromLTRB(6, 2, 7, 2),
+                            child: Align(
+                              widthFactor: 1,
+                              child: Text(
+                                now.name,
+                                maxLines: 1,
+                                softWrap: false,
+                                overflow: TextOverflow.ellipsis,
+                                style:
+                                    trackerPlateType(
+                                      theme,
+                                      trackerStageNowSize,
+                                    ).copyWith(
+                                      color: inks.inkNow(calling: task.calling),
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),

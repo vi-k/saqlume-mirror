@@ -11,6 +11,7 @@ import '../tracker/tracker_grid.dart';
 import 'console_caret.dart';
 import 'console_font.dart';
 import 'console_palette.dart';
+import 'console_tabs.dart';
 import 'drawer_colour.dart';
 import 'drawer_line.dart';
 import 'picker_drafts.dart';
@@ -35,20 +36,32 @@ import 'prompt_rule.dart';
 /// than the ends; ←/→ and Tab over the tabs, in the field only while it is
 /// empty, its words taking them else; Enter or Space picks the item — of
 /// one choice it marks it and goes on to the next question, of several it
-/// turns the mark; Command-Enter sends with every question answered. One
-/// question of one choice is answered by Enter or a click at once.
+/// turns the mark; Command-Enter sends as «Submit» does. One question of
+/// one choice is answered by Enter or a click at once.
 ///
-/// Several questions stand on tabs ([PickerTabs]): «сейчас у нас
+/// Several questions stand on tabs ([ConsoleTabs]): «сейчас у нас
 /// показываются все вопросы сразу, а в claude они идут вкладками» (the
 /// owner's task 74, 2026-12-03). A tab a question, its header or its
 /// number marked ☐ or ☒ as it has an answer, and the last «Submit», where
 /// each question stands with its answer on a line, «question: answer»,
 /// over the button «Submit». The button takes the keys as its tab opens,
-/// lit; quieter while a question has no answer, when Enter on it goes to
-/// the first such. One question of several choices has its button under
-/// the field. Sent, the card stands quiet until the picker leaves the
-/// session's row; refused — the terminal answered first — it goes at once,
-/// and the conversation's line says what was answered.
+/// lit, and sends with a question or all of them unanswered, as the
+/// terminal's «Submit» does: «вот здесь я ошибся ... сейчас она НЕ
+/// активна, а должна быть активна и должна отправлять» (the owner,
+/// 2026-12-10). One question of several choices has its button under the
+/// field. Sent, the
+/// card stands quiet until the picker leaves the session's row; refused —
+/// the terminal answered first — it goes at once, and the conversation's
+/// line says what was answered.
+///
+/// Esc takes the question back from the session, as Esc in Claude Code's
+/// terminal does: the turn stops and the session waits for the owner's
+/// prompt (the owner's task 209). The window hands Esc to the card
+/// ([PickerKeys.decline]) once a menu over the page took none of it, from
+/// wherever the card has the keys, but from its field while an input method
+/// composes there. The card stands quiet till the helper says; taken, or
+/// the picker gone already, it goes; not delivered, it is back as it was,
+/// the pointer where it stood, with a red line at its foot.
 ///
 /// What is marked and typed is kept in [drafts] as it changes, and is back
 /// on the card shown again — after the window's restart, or another
@@ -62,6 +75,7 @@ class PickerCard extends StatefulWidget {
     super.key,
     required this.picker,
     required this.onAnswer,
+    this.onDecline,
     this.drafts,
     this.keys,
   });
@@ -87,9 +101,15 @@ class PickerCard extends StatefulWidget {
   /// lost with the card.
   final PickerDrafts? drafts;
 
-  /// Sends the answers, one a question in its order; whether the picker
-  /// took them, and null when they did not reach it.
-  final Future<bool?> Function(List<String> answers) onAnswer;
+  /// Sends the answers, one a question in its order, null for a question
+  /// left unanswered; whether the picker took them, and null when they did
+  /// not reach it.
+  final Future<bool?> Function(List<String?> answers) onAnswer;
+
+  /// Takes the question back from the session, the owner's Esc; whether
+  /// the picker took it — false when it no longer waited —, and null when
+  /// it did not reach it. None, and Esc does nothing.
+  final Future<bool?> Function()? onDecline;
 
   @override
   State<PickerCard> createState() => _PickerCardState();
@@ -101,6 +121,7 @@ final class PickerKeys {
   PickerKeys({this.onRefused});
 
   bool Function()? _take;
+  bool Function()? _decline;
 
   /// Told the id of the picker whose card is gone, its answers refused:
   /// the prompt hidden under it comes back, the card's keys with it.
@@ -108,6 +129,12 @@ final class PickerKeys {
 
   /// The keys to the card's tab shown; false with no card to take them.
   bool take() => _take?.call() ?? false;
+
+  /// The owner's Esc to the card shown: the question taken back from the
+  /// session ([PickerCard.onDecline]). False when the card takes none of
+  /// it — none shown, none to send it to, one sent and standing quiet, or
+  /// an input method composing in its field —, and the key goes on.
+  bool decline() => _decline?.call() ?? false;
 }
 
 class _PickerCardState extends State<PickerCard> {
@@ -135,10 +162,21 @@ class _PickerCardState extends State<PickerCard> {
     ..addListener(_keysMoved);
 
   /// The answers sent, standing quiet; nothing before.
-  List<String>? _sent;
+  List<String?>? _sent;
 
   /// Whether the picker did not take them: the card is gone.
   var _refused = false;
+
+  /// Whether the owner's Esc is on its way, the card standing quiet.
+  var _declining = false;
+
+  /// Whether the last Esc did not reach the helper: the red line at the
+  /// card's foot, till the next Esc or the answers sent.
+  var _undelivered = false;
+
+  /// Whether the card waits on the helper's word, its answers sent or its
+  /// Esc: it stands quiet and takes no keys.
+  bool get _busy => _sent != null || _declining;
 
   List<PickerQuestion> get _questions => widget.picker.questions;
 
@@ -165,10 +203,15 @@ class _PickerCardState extends State<PickerCard> {
   void initState() {
     super.initState();
     widget.keys?._take = _take;
+    widget.keys?._decline = _decline;
     for (final (index, focus) in _focus.indexed) {
       focus.addListener(_fieldListeners[index]);
     }
-    final draft = widget.drafts?.of(widget.picker.sessionId, _texts);
+    final draft = widget.drafts?.of(
+      widget.picker.sessionId,
+      _texts,
+      since: widget.picker.since,
+    );
     if (draft != null) _restore(draft);
     _tab = draft?.tab ?? _keys ?? _firstUnanswered();
     _values = [for (final own in _own) own.value];
@@ -219,13 +262,15 @@ class _PickerCardState extends State<PickerCard> {
     super.didUpdateWidget(old);
     if (identical(old.keys, widget.keys)) return;
     if (old.keys?._take == _take) old.keys?._take = null;
+    if (old.keys?._decline == _decline) old.keys?._decline = null;
     widget.keys?._take = _take;
+    widget.keys?._decline = _decline;
   }
 
   /// The keys to the tab shown: the item its pointer is on, or «Submit».
   /// Not on a card sent and standing quiet, nor on one gone.
   bool _take() {
-    if (_refused || _sent != null) return false;
+    if (_refused || _busy) return false;
     final node = _nodeOf(_tab);
     if (node.context == null) return false;
     if (!node.hasPrimaryFocus) node.requestFocus();
@@ -242,6 +287,7 @@ class _PickerCardState extends State<PickerCard> {
   @override
   void dispose() {
     if (widget.keys?._take == _take) widget.keys?._take = null;
+    if (widget.keys?._decline == _decline) widget.keys?._decline = null;
     for (final own in _own) {
       own.dispose();
     }
@@ -311,7 +357,7 @@ class _PickerCardState extends State<PickerCard> {
   /// What is marked and typed, kept for the card shown again. Sent, it
   /// is not: the card stands quiet till the picker goes.
   void _keep() {
-    if (_sent != null) return;
+    if (_busy) return;
     widget.drafts?.keep(widget.picker.sessionId, _draft);
   }
 
@@ -332,19 +378,24 @@ class _PickerCardState extends State<PickerCard> {
           : null,
       tab: _tab,
       at: List.of(_at),
+      since: widget.picker.since,
     );
   }
 
-  /// The answer to question [index] as it stands: the owner's own words,
-  /// or the options marked in their order joined as the picker joins
-  /// them; nothing yet.
+  /// The answer to question [index] as it stands: of one choice, the
+  /// owner's own words or the option marked; of several, the options marked
+  /// in their order and his own words after them, joined as the picker
+  /// joins them, «в вопросе, где несколько вариантов, все варианты
+  /// стираются, когда я пишу свой вариант. так не должно быть» (the owner,
+  /// 2026-12-10); nothing yet.
   String? _answer(int index) {
     final own = _own[index].text.trim();
-    if (own.isNotEmpty) return own;
-    final options = _questions[index].options;
+    final question = _questions[index];
+    if (own.isNotEmpty && !question.multiSelect) return own;
     final picked = [
-      for (final (at, option) in options.indexed)
+      for (final (at, option) in question.options.indexed)
         if (_picked[index].contains(at)) option.label,
+      if (own.isNotEmpty) own,
     ];
     return picked.isEmpty ? null : picked.join(', ');
   }
@@ -358,19 +409,17 @@ class _PickerCardState extends State<PickerCard> {
     return _questions.length;
   }
 
-  List<String>? get _answers {
-    final answers = <String>[];
-    for (var index = 0; index < _questions.length; index++) {
-      final answer = _answer(index);
-      if (answer == null) return null;
-      answers.add(answer);
-    }
-    return answers;
-  }
+  /// The answers as they stand, one a question, null for one with none.
+  List<String?> get _answers => [
+    for (var index = 0; index < _questions.length; index++) _answer(index),
+  ];
 
-  Future<void> _send(List<String> answers) async {
-    if (_sent != null) return;
-    setState(() => _sent = answers);
+  Future<void> _send(List<String?> answers) async {
+    if (_busy) return;
+    setState(() {
+      _sent = answers;
+      _undelivered = false;
+    });
     // Dropped as the answers go, not when the helper's word comes back: a
     // word come late took the draft of the picker the session asked next
     // (codex's review of 2026-12-03, finding 5).
@@ -392,12 +441,59 @@ class _PickerCardState extends State<PickerCard> {
     _keep();
   }
 
+  /// The owner's Esc, from wherever the card has the keys: the question
+  /// taken back from the session. Not while an input method composes in a
+  /// field: Esc is its own then. The card stands quiet till the helper
+  /// says, as with the answers sent ([_send]); its draft dropped as the Esc
+  /// goes, and kept again if it is back.
+  bool _decline() {
+    final decline = widget.onDecline;
+    if (decline == null || _refused || _busy) return false;
+    for (final (index, focus) in _focus.indexed) {
+      if (focus.hasFocus && _own[index].value.composing.isValid) return false;
+    }
+    setState(() {
+      _declining = true;
+      _undelivered = false;
+    });
+    widget.drafts?.drop(widget.picker.sessionId);
+    unawaited(_declined(decline()));
+    return true;
+  }
+
+  /// The helper's word on the owner's Esc: taken, or the picker gone
+  /// already, the card goes, the prompt hidden under it back with the keys;
+  /// not delivered, the card is back with its draft and a red line.
+  Future<void> _declined(Future<bool?> answer) async {
+    final taken = await answer;
+    if (!mounted) return;
+    if (taken != null) {
+      widget.keys?.onRefused?.call(widget.picker.id);
+      setState(() => _refused = true);
+      return;
+    }
+    setState(() {
+      _declining = false;
+      _undelivered = true;
+    });
+    _keep();
+  }
+
   /// Option [option] of [question] picked, by Enter, Space or a click:
   /// of one choice marked and on to the next question, of several its mark
   /// turned; one question of one choice answered at once.
   void _press(int question, int option) {
-    if (_sent != null) return;
+    if (_busy) return;
     if (_atOnce) {
+      // Marked as on any card, the quiet card showing what went by its
+      // marks alone: own words that read as an option lit the option too.
+      setState(() {
+        _at[question] = option;
+        _picked[question]
+          ..clear()
+          ..add(option);
+        _own[question].clear();
+      });
       _send([_questions.single.options[option].label]);
       return;
     }
@@ -410,8 +506,9 @@ class _PickerCardState extends State<PickerCard> {
         picked
           ..clear()
           ..add(option);
+        // Of one choice, an option chosen in place of his own words.
+        _own[question].clear();
       }
-      _own[question].clear();
     });
     _keep();
     // Chosen, on to the next.
@@ -421,7 +518,7 @@ class _PickerCardState extends State<PickerCard> {
   /// A click on option [option] of [question]: the pointer there, the keys
   /// on the options, and the option picked as Enter picks it.
   void _click(int question, int option) {
-    if (_sent != null) return;
+    if (_busy) return;
     _at[question] = option;
     _listKeys.requestFocus();
     _press(question, option);
@@ -440,8 +537,7 @@ class _PickerCardState extends State<PickerCard> {
       _sendKeys.requestFocus();
       return;
     }
-    final answers = _answers;
-    if (answers != null) _send(answers);
+    _send(_answers);
   }
 
   /// Tab [at] shown, the keys going with it when the card had them, as in
@@ -472,10 +568,12 @@ class _PickerCardState extends State<PickerCard> {
         .requestFocus();
   }
 
-  /// Command-Enter, wherever the keys are on the card: sent with every
-  /// question answered.
+  /// Command-Enter, wherever the keys are on the card: sent as «Submit»
+  /// sends, a question unanswered or all of them. Not on one question
+  /// answered at once, which has no «Submit»: nothing chosen there is
+  /// nothing to send.
   bool _sendAll() {
-    if (_answers case final answers?) _send(answers);
+    if (!_atOnce || _answer(0) != null) _send(_answers);
     return true;
   }
 
@@ -497,7 +595,7 @@ class _PickerCardState extends State<PickerCard> {
     // Not the keys of the field under it, come up from there.
     if (!node.hasPrimaryFocus ||
         !_down(event) ||
-        _sent != null ||
+        _busy ||
         _tab >= _questions.length) {
       return KeyEventResult.ignored;
     }
@@ -538,7 +636,7 @@ class _PickerCardState extends State<PickerCard> {
   /// are the field's while it holds words, as an input method's keys are
   /// while it composes.
   KeyEventResult _fieldKey(int index, KeyEvent event) {
-    if (!_down(event) || _sent != null) return KeyEventResult.ignored;
+    if (!_down(event) || _busy) return KeyEventResult.ignored;
     final own = _own[index];
     if (own.value.composing.isValid) return KeyEventResult.ignored;
     final key = event.logicalKey;
@@ -571,19 +669,16 @@ class _PickerCardState extends State<PickerCard> {
     return KeyEventResult.ignored;
   }
 
-  /// The keys on «Submit»: Enter or Space sends, every question answered,
-  /// or goes to the first with no answer.
+  /// The keys on «Submit»: Enter, Command-Enter or Space sends, a
+  /// question unanswered or all of them, as the terminal's «Submit» does
+  /// (the owner, 2026-12-10), and the keys do not go to the first question
+  /// unanswered: «при нажатии на Enter на последней вкладке, перекидывает
+  /// на первую вкладку» (the owner, 2026-12-10).
   KeyEventResult _sendKey(FocusNode node, KeyEvent event) {
-    if (!_down(event) || _sent != null) return KeyEventResult.ignored;
+    if (!_down(event) || _busy) return KeyEventResult.ignored;
     final key = event.logicalKey;
     if (_isEnter(key) || key == LogicalKeyboardKey.space) {
-      if (_answers case final answers?) {
-        _send(answers);
-      } else if (_tabbed) {
-        _go(_firstUnanswered());
-      } else {
-        _point(0, _at[0]);
-      }
+      _send(_answers);
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.tab && _tabbed) {
@@ -612,12 +707,11 @@ class _PickerCardState extends State<PickerCard> {
     final words = AppLocalizations.of(context)!;
     final brightness = Theme.of(context).brightness;
     final ink = _Ink.of(brightness, TrackerGrid.of(ConsoleFont.of(context)));
-    final answers = _answers;
     final onSend = !_tabbed || _tab == _questions.length;
     return Opacity(
-      opacity: _sent == null ? 1 : 0.5,
+      opacity: _busy ? 0.5 : 1,
       child: IgnorePointer(
-        ignoring: _sent != null,
+        ignoring: _busy,
         child: Column(
           key: const ValueKey('picker-card'),
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -625,8 +719,10 @@ class _PickerCardState extends State<PickerCard> {
           children: [
             PromptRule(grid: ink.grid, colour: ink.question),
             if (_tabbed) ...[
-              PickerTabs(
+              ConsoleTabs(
                 grid: ink.grid,
+                name: 'picker-tab',
+                fill: ink.question,
                 labels: [
                   for (final (index, question) in _questions.indexed)
                     '${_answer(index) == null ? '☐' : '☒'} '
@@ -674,17 +770,28 @@ class _PickerCardState extends State<PickerCard> {
                         key: const ValueKey('picker-answer'),
                         word: words.pickerSendTab,
                         lit: _sendKeys.hasFocus,
-                        enabled: answers != null,
-                        onPressed: answers == null
-                            ? null
-                            : () => _send(answers),
+                        onPressed: () => _send(_answers),
                       ),
-                      if (_sendKeys.hasFocus && answers != null) ...[
+                      if (_sendKeys.hasFocus) ...[
                         SizedBox(width: ink.grid.across(PromptFrame.lead)),
                         Text('↩', style: ink.quiet, strutStyle: ink.strut),
                       ],
                     ],
                   ),
+                ),
+              ),
+            // Esc that did not reach the helper, inside the rules as the
+            // prompt's refusal is (the design of task 209, scene 12).
+            if (_undelivered)
+              Padding(
+                padding: EdgeInsets.only(
+                  left: ink.grid.across(PromptFrame.lead),
+                ),
+                child: Text(
+                  words.pickerDeclineNotSent,
+                  key: const ValueKey('picker-decline-not-sent'),
+                  style: ink.refused,
+                  strutStyle: ink.strut,
                 ),
               ),
             PromptRule(grid: ink.grid, colour: ink.question),
@@ -743,10 +850,7 @@ class _PickerCardState extends State<PickerCard> {
           key: ValueKey('picker-option-$index-$option'),
           grid: ink.grid,
           pointer: pointing && at == option,
-          mark: mark(
-            _picked[index].contains(option) ||
-                _sent != null && _sent![index] == item.label,
-          ),
+          mark: mark(_picked[index].contains(option)),
           label: item.label,
           description: item.description,
           onTap: () => _click(index, option),
@@ -802,7 +906,12 @@ class _PickerCardState extends State<PickerCard> {
           cursorWidth: ink.grid.cell.width,
           onChanged: (_) {
             setState(() {
-              if (own.text.trim().isNotEmpty) _picked[index].clear();
+              // Of one choice, his own words in place of the option; of
+              // several, beside the options marked.
+              if (own.text.trim().isNotEmpty &&
+                  !_questions[index].multiSelect) {
+                _picked[index].clear();
+              }
             });
             _keep();
           },
@@ -916,10 +1025,15 @@ final class _Ink {
   /// The owner's prompts' orange, as the page's ([historyPaint]).
   late final prompt = drawerLineColours(brightness, historyPaint).line;
 
-  /// A question, in its teal and bold, as Claude Code asks it.
-  late final asked = grid.bold.copyWith(color: question);
+  /// A question, in its teal, as Claude Code asks it; of the console's
+  /// plain weight, «жирный вопрос не понравился» (the owner, 2026-12-10).
+  late final asked = grid.text.copyWith(color: question);
 
   late final lit = trackerLitGround(brightness);
+
+  /// A word that did not reach the helper, in the console's red, as the
+  /// prompt's refusal ([ConversationPrompt]).
+  late final refused = type.copyWith(color: _console.red);
 }
 
 /// An item of a picker's question on the console's grid: `❯` in the first
@@ -1013,71 +1127,6 @@ final class PickerRow extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: row,
-      ),
-    );
-  }
-}
-
-/// The tabs of a picker's questions and «Submit» on the console's grid,
-/// as Claude Code's: the one [shown] filled with the questions' teal, its
-/// word bold in the page's ground; the others quiet. «Вкладки — Т-А» (the
-/// owner's task 209, 2026-12-10). A press opens one ([onTap]).
-final class PickerTabs extends StatelessWidget {
-  const PickerTabs({
-    super.key,
-    required this.grid,
-    required this.labels,
-    required this.keys,
-    required this.shown,
-    required this.onTap,
-  });
-
-  final TrackerGrid grid;
-  final List<String> labels;
-
-  /// The tabs' keys, `picker-tab-<key>`.
-  final List<String> keys;
-  final int shown;
-  final ValueChanged<int> onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final brightness = Theme.of(context).brightness;
-    final console = consoleTheme(brightness);
-    final teal = drawerLineColours(brightness, questionPaint).line;
-    final quiet = grid.text.copyWith(
-      color: timeColour(brightness, console.foreground),
-    );
-    final open = grid.bold.copyWith(color: console.background);
-    return Padding(
-      // Each tab a cell wider either side: its words in the column of the
-      // question's.
-      padding: EdgeInsets.only(
-        left: grid.across(PromptFrame.lead) - grid.cell.width,
-      ),
-      child: Wrap(
-        children: [
-          for (final (at, label) in labels.indexed)
-            MouseRegion(
-              cursor: SystemMouseCursors.click,
-              child: GestureDetector(
-                key: ValueKey('picker-tab-${keys[at]}'),
-                behavior: HitTestBehavior.opaque,
-                onTap: () => onTap(at),
-                child: ColoredBox(
-                  color: at == shown ? teal : const Color(0x00000000),
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(horizontal: grid.cell.width),
-                    child: Text(
-                      label,
-                      style: at == shown ? open : quiet,
-                      strutStyle: grid.strut,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
       ),
     );
   }

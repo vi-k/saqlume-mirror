@@ -985,8 +985,9 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                 + "set it to work again or close it."
         case let .noWayBack(number, key, kind):
             "\(Self.noun(kind)) \(number) waits for the owner at stage \(key), its first: there is "
-                + "no stage to step back to, and none ahead while it waits. Wait for the owner to "
-                + "accept the stage or return it"
+                + "no stage to step back to, and none ahead while it waits. "
+                + (kind == .release ? "" : "To redo it there, take it back to work with set_stage to \(key); else ")
+                + "wait for the owner to accept the stage or return it"
                 + (kind == .release
                     ? "."
                     : "; it goes on on their last words since the handing over too, when they accept "
@@ -4383,9 +4384,16 @@ actor TrackerDesk {
         // The release's first step stops its gathering.
         let started = item.isRelease && doc.next
         if started { changed.header.removeAll { $0.key == "next" } }
-        // Already there: only a missing mark is written, with no note, and
-        // a new round of a stage with limits with its note.
+        // A step back, or one to the stage the item waits on, is the way out
+        // of a wait: review and at_gate go (the owner's word 2026-12-10).
+        let withdraws = passed == nil && resumed == nil && (isTask ? doc.status == .review : before.atGate != nil)
+        // Already there: only a missing mark is written, with no note, a new
+        // round of a stage with limits with its note, and the wait withdrawn.
         if before.stage == key {
+            if withdraws {
+                if isTask { changed.set("status", TrackerStatus.working.rawValue) }
+                notes.append("review withdrawn by \(by.name)")
+            }
             if let round { notes.append("round \(round) of stage \(key) by \(by.name)") }
             guard after != before || started || !notes.isEmpty || changed != doc else { return false }
             if started { notes.append("next taken off: started") }
@@ -4399,8 +4407,6 @@ actor TrackerDesk {
             if isTask { changed.set("status", TrackerStatus.working.rawValue) }
             notes.append("stage \(passed.gate) accepted by \(by.name) on the owner's word: \(passed.words)")
         }
-        // A step back is the way out of a wait: review and at_gate go.
-        let withdraws = passed == nil && resumed == nil && (isTask ? doc.status == .review : before.atGate != nil)
         if withdraws {
             if isTask { changed.set("status", TrackerStatus.working.rawValue) }
             notes.append("review withdrawn by \(by.name)")

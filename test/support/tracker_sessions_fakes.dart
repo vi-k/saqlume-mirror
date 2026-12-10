@@ -127,8 +127,9 @@ final class FakeSessionInput implements TrackerSessionInput {
 ///
 /// A holder's process has the console [byProcess] gives it; without
 /// [byProcessOnly], one it gives none has the holder's, and lives as the
-/// holder does. With it, the window's rule (task 179): a process with no
-/// console has no row, and does not live.
+/// holder does, as the window reads a process with no row: gone, the holder
+/// being the session under its id. With it, a process with no console that
+/// does not live either: the holder's own process, whatever the id shows.
 TrackerSessions fakeSessions({
   Map<String, FakeSessionInput> inputs = const {},
   Map<(String, int), FakeSessionInput> byProcess = const {},

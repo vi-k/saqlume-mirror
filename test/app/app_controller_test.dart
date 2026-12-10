@@ -22,6 +22,7 @@ import 'package:saqlume/core/model/device_lease.dart';
 import 'package:saqlume/core/model/hook_state.dart';
 import 'package:saqlume/core/model/host_sample.dart';
 import 'package:saqlume/core/model/ios_facts.dart';
+import 'package:saqlume/core/model/pending_picker.dart';
 import 'package:saqlume/core/model/rule_catalogue.dart';
 import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/core/model/snapshot.dart';
@@ -5506,6 +5507,69 @@ void main() {
           expect(helper.requests.sublist(before), isEmpty);
         },
       );
+    });
+
+    /// The owner's Esc on a picker's card (task 209): the picker named, no
+    /// answers; whether the guard took it comes back, null when it did not
+    /// reach the helper — an older helper knows no such route.
+    group('Esc on a picker', () {
+      final picker = PendingPicker(
+        id: 'p1',
+        sessionId: 's1',
+        since: DateTime.utc(2026, 12, 10, 10),
+        questions: const [
+          PickerQuestion(
+            question: 'Which colour?',
+            options: [PickerOption(label: 'Red')],
+          ),
+        ],
+      );
+
+      test('names the picker and nothing else', () async {
+        final controller = await connected();
+        helper.reply('decline_picker', {'taken': true});
+        final before = helper.requests.length;
+
+        expect(await controller.declinePicker(picker), isTrue);
+        final asked = helper.requests.sublist(before).single;
+        expect(asked.type, 'decline_picker');
+        expect(asked.payload, {
+          'vendor': 'claude',
+          'session_id': 's1',
+          'id': 'p1',
+        });
+
+        helper.reply('decline_picker', {'taken': false});
+        expect(await controller.declinePicker(picker), isFalse);
+      });
+
+      test('refused, it did not get there', () async {
+        final controller = await connected();
+        helper.refuse(
+          'decline_picker',
+          code: 'unknown_route',
+          message: 'No such route.',
+        );
+        expect(await controller.declinePicker(picker), isNull);
+      });
+
+      // «Submit» with a question unanswered, as the terminal's (the owner,
+      // 2026-12-10): null in its place, for the guard to leave it out.
+      test('answers a question unanswered with null', () async {
+        final controller = await connected();
+        helper.reply('answer_picker', {'taken': true});
+        final before = helper.requests.length;
+
+        expect(await controller.answerPicker(picker, [null]), isTrue);
+        final asked = helper.requests.sublist(before).single;
+        expect(asked.type, 'answer_picker');
+        expect(asked.payload, {
+          'vendor': 'claude',
+          'session_id': 's1',
+          'id': 'p1',
+          'answers': [null],
+        });
+      });
     });
 
     group('a pinned device counts at once', () {

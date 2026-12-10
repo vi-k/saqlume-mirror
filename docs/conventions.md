@@ -243,7 +243,8 @@ jar TLC или файла — мир идёт. Переменные Java отс�
   и квитанции слов (`tracker_events_seen`, `tracker_events_missed`) helper,
   `TrackerDesk.attempting`.
 - **Выбор в Беседе** — `tool/picker_model/check.sh`: `PickerDesk` (`ask`,
-  `answer`, `release`, слежка за процессом моста), время и повторы сторожа
+  `answer`, `decline`, `release`, слежка за процессом моста), отказ сторожа
+  на Esc окна (`deny` с `interrupt`), время и повторы сторожа
   (`PickerGuard`, `UnixSocketPickerGuardLine`), события, которые снимают
   пикер (`letsThePickerGo`).
 - **События этапов и записки трекера** — `tool/event_model/check.sh`:

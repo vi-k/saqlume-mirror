@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../app/dashboard_section.dart';
 import '../console/drawer_colour.dart';
 import '../console/held_view.dart';
+import '../console/offers_place.dart';
 import '../console/session_heading.dart';
 import '../core/model/settings.dart';
 import '../core/model/sign_style.dart';
@@ -99,6 +100,11 @@ final class WindowController extends ChangeNotifier {
   /// of its Conversation, turned by its button (task 237).
   void setHeldViewOf(String key, HeldView view) =>
       _change(_layout.withHeldViewOf(key, view));
+
+  /// The offers under the prompt of the Conversation of the row [key]
+  /// opened, folded or turned to another tab (task 219).
+  void setOffersOf(String key, OffersPlace place) =>
+      _change(_layout.withOffersOf(key, place));
 
   /// «View → Animation».
   void toggleSignMotion() => _change(_layout.withSignsMove(!_layout.signsMove));

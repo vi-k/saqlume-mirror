@@ -21,7 +21,9 @@ struct HookEvent: Codable, Equatable, Sendable {
     /// Markdown, whole as an answer is (`HookSanitizer.pickerQuestions`).
     /// The helper keeps it in the session's conversation right before the
     /// answer: «сейчас в беседе мы показываем только ответы. нужен вопрос»
-    /// (the owner's task 75, 2026-12-03).
+    /// (the owner's task 75, 2026-12-03). A picker sent with no answer
+    /// brings it with no [prompt], and it stands alone
+    /// (`HookSanitizer.answeredNothing`).
     let question: String?
     /// The words a Claude Code session armed its own scheduler with
     /// (`ScheduleWakeup`, `CronCreate`), cut as the field cuts [prompt]. When the turn

@@ -9,7 +9,7 @@
 enum TrackerWorkflowStandard {
     /// The version a copy records in its first line. Raise it when the texts
     /// change in a way a copy should hear about.
-    static let version = 15
+    static let version = 16
 
     static func text(_ language: AppLanguage.Resolved) -> String {
         switch language {
@@ -67,9 +67,11 @@ the stage and give the reason.
 
 ## Build {id: build}
 Do the work by the plan and by the project's rules: code, tests,
-documentation. The stage ends with the change made, covered by tests, and the
-tests of what changed green. The project's full checks are not run here: they
-come last, after the trial and the review. After fixing failed tests, run
+documentation. The stage ends with the change made and working, and the tests
+of what changed green. Here cover with tests how it behaves; what the owner
+will look at on the trial and may ask to redo (the look, the layout, the
+texts) gets its tests at the end of the trial. The project's full checks are
+not run here: they come last, after the trial and the review. After fixing failed tests, run
 those tests by name; run all the tests of what changed once, when they are
 green.
 
@@ -79,7 +81,9 @@ requirements or design, much larger than the task) you do not weigh
 yourself: put it in three lines and give it to the judge at Review with
 the reviewer's findings.
 
-The trial comes next, and whether to enter it is decided here. When there is
+Showing the work to the owner is the trial's, not Build's: once it is ready
+to look at, go on to the trial. The trial comes next, and whether to enter it
+is decided here. When there is
 nothing to look at, such as a change to documents only, skip it from here
 with the reason. Once entered, it is not skipped: in interactive mode it
 waits for the owner's word. Only a trial the owner accepted on this path
@@ -99,16 +103,21 @@ Try the work yourself where it runs, the way a user will meet it: on the
 stand, on a device or in the running app, by the project's rules. Take a
 phone or a simulator with take_device and give it back with drop_device.
 Watch the change itself work, not only the tests. Put what you saw into the
-task with put_file: a screenshot, a log, a few lines. A failure goes back to
-Build.
+task with put_file: a screenshot, a log, a few lines.
+
+Mend what the trial finds here, without going back to Build: what does not
+work, a difference from the mockup, what the owner asks to redo. After a fix
+run the tests of what changed and try it again. Go back to Build only when the
+redo changes the approach (what Design or Plan settled) or grows into new
+work.
 
 When the task has a mockup from Design, hold the work against it before you
 show it to the owner: take the same states from the finished work, the same
 way the mockup was drawn when the project can, and put a sheet
 "mockup | made" into the task with put_file. Name each difference in
 substance (what is there, where, its text, how it behaves), not in how the
-mockup was drawn, or say there are none. A difference you can mend goes
-back to Build before the showing. One that cannot be helped, or that you
+mockup was drawn, or say there are none. A difference you can mend you mend
+before the showing. One that cannot be helped, or that you
 hold for the better, stays on the sheet with the reason, and the owner
 decides it: in interactive mode at this gate, in auto at acceptance. A bug
 whose fix changes what a user sees is shown by a sheet "before | after" of
@@ -116,12 +125,16 @@ the states the fix changes or touches, "before" taken from the old code.
 
 In interactive mode a trial you entered is a gate: show the owner what came
 out, hand over and wait for their word; go on only once they accept. A
-request to redo is no acceptance: go back to Build, redo, enter the trial
-again, show it and wait again. When showing needs the owner's permission by
+request to redo is no acceptance: redo it here, show it again and wait
+again. A task handed over goes back to work by set_stage to this same
+stage. When showing needs the owner's permission by
 the project's rules, ask for it here: that is part of the trial, not a
 reason to skip it. A trial with nothing to look at, such as a change to
 documents only, is skipped from Build with the reason; once you are here,
 say so to the owner and wait for their word.
+
+Before you leave the trial, cover with tests what the owner looked at and
+what you changed here, and have the tests of what changed green.
 
 ## Review {id: review, rounds: 3, limit: 4h}
 Give the work for review, by the project's rules, to a fresh agent without
@@ -186,7 +199,9 @@ does not close until they decide each. Before you tell the owner an offer is
 undecided, read the task again with describe_tracker, not the offers of an
 earlier answer: the owner may have decided it in the window. Name too the
 differences from the mockup the trial left to the owner: in auto they decide
-them here. Then wait for the owner's verdict.
+them here. Then wait for the owner's verdict. A redo asked for here goes back
+to Build and through the stages after it again: the review and the checks
+come after the change.
 
 ## Returned {on: returned}
 The owner returned the task to a stage of their choice: take_task shows it
@@ -307,9 +322,11 @@ with set_release.
 
 ## Реализация {id: build}
 Сделай работу по плану и по правилам проекта: код, тесты, документацию.
-Итог этапа — изменение сделано, покрыто тестами, и тесты изменённого
-зелёные. Полные проверки проекта здесь не гоняют: они идут последними,
-после пробы и ревью. Упавшие тесты после правки гоняй поимённо; все тесты
+Итог этапа — изменение сделано и работает, тесты изменённого зелёные.
+Здесь покрой тестами поведение; то, что владелец будет смотреть на пробе
+и может попросить переделать (вид, расположение, тексты), покрывай тестами
+в конце пробы. Полные проверки проекта здесь не гоняют: они идут
+последними, после пробы и ревью. Упавшие тесты после правки гоняй поимённо; все тесты
 изменённого — один раз, когда они зелёные.
 
 Находку по ходу работы в коде, который задача трогает или изменила,
@@ -318,7 +335,8 @@ with set_release.
 её тремя строками и отдай судье на этапе «Ревью» вместе с находками
 ревьюера.
 
-Дальше идёт проба, и входить ли на неё, решается здесь. Если смотреть
+Показ владельцу — дело пробы, а не реализации: готово к показу — переходи
+на пробу. Дальше идёт проба, и входить ли на неё, решается здесь. Если смотреть
 нечего, например изменились только документы, пропусти её отсюда и назови
 причину. Вошедшую пробу уже не пропустить: в интерактивном режиме она ждёт
 слова владельца. Исключение — проба, которую владелец уже принял на этом
@@ -339,15 +357,20 @@ with set_release.
 по правилам проекта. Телефон или симулятор бери через take_device
 и возвращай через drop_device. Смотри, как работает само изменение, а не
 только тесты. Положи увиденное в задачу через put_file: снимок экрана,
-журнал, несколько строк. Не работает — вернись к реализации.
+журнал, несколько строк.
+
+Найденное на пробе исправляй здесь же, не возвращаясь к реализации: то, что
+не работает, расхождение с макетом, просьбу владельца переделать. После
+правки прогони тесты изменённого и попробуй снова. К реализации возвращайся,
+только когда переделка меняет подход (то, что решили проектирование или
+план) или вырастает в новую работу.
 
 Если у задачи есть макет с Проектирования, до показа владельцу сверь с ним
 сделанное: сними те же состояния с готовой работы, тем же способом, каким
 рисовал макет, если проект так умеет, и положи через put_file лист
 «макет | сделано». Назови каждое расхождение по сути (что есть, где стоит,
 какой текст, как ведёт себя), а не по способу рисования, или скажи, что
-их нет. Расхождение, которое можно исправить, — возврат к реализации
-до показа. Неустранимое или то, что ты считаешь лучше макета, остаётся
+их нет. Расхождение, которое можно исправить, исправь до показа. Неустранимое или то, что ты считаешь лучше макета, остаётся
 на листе с причиной, и решает его владелец: в интерактивном режиме на этих
 воротах, в авто — на приёмке. Баг, исправление которого меняет то, что
 видит пользователь, показывай листом «было | стало» по состояниям, которые
@@ -355,12 +378,15 @@ with set_release.
 
 Проба, на которую вошли, в интерактивном режиме — ворота: покажи владельцу,
 что получилось, сдай и жди его слова; дальше — только после его принятия.
-Просьба переделать — не принятие: вернись к реализации, переделай, снова
-войди на пробу, покажи и снова жди. Если по правилам проекта показу нужно
+Просьба переделать — не принятие: переделай здесь же, покажи снова и снова
+жди. Сданную задачу возвращают в работу шагом set_stage на этот же этап. Если по правилам проекта показу нужно
 разрешение владельца, спроси его здесь же: это часть пробы, а не причина
 её пропустить. Пробу, на которой смотреть нечего, например при правке одних
 документов, пропускают с реализации, назвав причину; раз уж ты здесь, скажи
 это владельцу и жди его слова.
+
+Перед уходом с пробы покрой тестами то, что смотрел владелец и что ты
+правил здесь, и тесты изменённого должны быть зелёными.
 
 ## Ревью {id: review, rounds: 3, limit: 4h}
 Отдай работу на ревью по правилам проекта свежему агенту без истории
@@ -420,7 +446,9 @@ post_task, а если она в архиве — владельцу через 
 не решено, перечитай задачу через describe_tracker, а не бери список
 из прежнего ответа: владелец мог решить его кнопкой в окне. Назови
 и расхождения с макетом, которые проба оставила владельцу: в авто он решает их
-здесь. Дальше жди его вердикта.
+здесь. Дальше жди его вердикта. Переделка, о которой просят здесь, идёт назад
+на реализацию и снова через этапы после неё: ревью и проверки идут после
+правки.
 
 ## Вернули {on: returned}
 Владелец вернул задачу на этап, который выбрал сам: его и его текст покажет

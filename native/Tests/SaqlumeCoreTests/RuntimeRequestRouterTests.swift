@@ -292,6 +292,10 @@ final class RuntimeRequestRouterTests: XCTestCase {
                 "vendor": .string("claude"), "session_id": .string("0b6c1f0e-3a7d"),
                 "id": .string("5F0B2C3D-0000-4000-8000-000000000000"), "answers": .array([.string("Red, Blue")]),
             ], .answerPicker),
+            ("decline_picker", [
+                "vendor": .string("claude"), "session_id": .string("0b6c1f0e-3a7d"),
+                "id": .string("5F0B2C3D-0000-4000-8000-000000000000"),
+            ], .declinePicker),
             ("ask_permission", [
                 "vendor": .string("claude"), "session_id": .string("0b6c1f0e-3a7d"), "pid": .number(4242),
                 "tool": .string("Bash"), "what": .string("rtk git log --oneline -5"),
@@ -602,9 +606,22 @@ final class RuntimeRequestRouterTests: XCTestCase {
             ("answer_picker", [
                 "vendor": .string("claude"), "session_id": .string("s1"), "id": .string("p1"), "answers": .array([]),
             ]),
+            // A question unanswered is null, not a word of another kind.
             ("answer_picker", [
                 "vendor": .string("claude"), "session_id": .string("s1"), "id": .string("p1"),
-                "answers": .array([.string(String(repeating: "ж", count: PickerQuestion.longestText + 1))]),
+                "answers": .array([.null, .number(1)]),
+            ]),
+            // The owner's Esc names the picker and nothing else: answers with
+            // it would be a word half answered, half taken back.
+            ("decline_picker", ["vendor": .string("claude"), "session_id": .string("s1")]),
+            ("decline_picker", [
+                "vendor": .string("claude"), "session_id": .string("s1"), "id": .string("p1"),
+                "answers": .array([.string("Red")]),
+            ]),
+            ("decline_picker", ["vendor": .string("codex"), "session_id": .string("s1"), "id": .string("p1")]),
+            ("answer_picker", [
+                "vendor": .string("claude"), "session_id": .string("s1"), "id": .string("p1"),
+                "answers": .array([.string(String(repeating: "ж", count: PickerQuestion.longestAnswer + 1))]),
             ]),
             // A question of permission is Claude Code's, of a tool the
             // window answers, its line and its answers shown whole: yes

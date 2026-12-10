@@ -205,12 +205,22 @@ void main() {
     await settle(tester);
     expect(conductor.shown?.job, job, reason: "the holder's process");
 
-    // A process with no row has no console, and is not live: the row of
-    // the same conversation is another process's (task 179).
+    // A process with no row is gone: the holder is the session under its
+    // id, as the helper's `heldBy` reads it — a background session Claude
+    // Code started again in a new process (offer 2 of epic 186).
     const gone = TrackerProcess(pid: 77, startTime: 1);
-    expect(sessions.consoleOf('claude conv-a', gone), isNull);
-    expect(sessions.liveOf('claude conv-a', gone), isFalse);
+    sessions.consoleOf('claude conv-a', gone)!.open();
+    await settle(tester);
+    expect(conductor.shown?.job, resumedJob, reason: 'a gone process');
+    expect(sessions.liveOf('claude conv-a', gone), isTrue);
+    expect(sessions.rowIdOf('claude conv-a', gone), 'resumed');
     expect(sessions.liveOf('claude conv-a', held), isTrue);
+    // Nobody under the id: none.
+    expect(sessions.consoleOf('claude conv-z', gone), isNull);
+    expect(sessions.liveOf('claude conv-z', gone), isFalse);
+    sessions.consoleOf('claude conv-a', held)!.open();
+    await settle(tester);
+    expect(conductor.shown?.job, job, reason: "the holder's process again");
     expect(sessions.consoleOf('claude conv-a', null)?.canEnd, isTrue);
     sessions.consoleOf('claude conv-a', null)!.open();
     await settle(tester);

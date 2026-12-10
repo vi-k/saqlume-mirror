@@ -67,6 +67,11 @@ final class ConversationMark {
 /// Saqlume's guard holds the question, the answers the window may give
 /// ([permissionAnswers]), the window's own too: «список с ответом из
 /// Беседы, как у пикера» (the owner on the trial of task 195, 2026-12-09).
+/// And in place of the answer to a picker's question the owner sent no
+/// answer to ([unanswered]), the window's own as well, of the helper's
+/// entries ([pickerAnswersInPlace]): «сейчас в ленте во втором вопросе
+/// непонятно, что я не ответил. ответа нет, но это не сразу видно. нужно
+/// что-то явно написать» (the owner's task 209, 2026-12-10).
 enum ConversationEntryKind {
   prompt,
   answer,
@@ -76,11 +81,13 @@ enum ConversationEntryKind {
   suggestions,
   failure,
   permission,
-  permissionAnswers;
+  permissionAnswers,
+  unanswered;
 
-  /// Whether the window makes entries of this kind itself, from the row:
-  /// the helper's book never holds them.
-  bool get isWindows => this == permission || this == permissionAnswers;
+  /// Whether the window makes entries of this kind itself, from the row or
+  /// of the helper's entries: the helper's book never holds them.
+  bool get isWindows =>
+      this == permission || this == permissionAnswers || this == unanswered;
 }
 
 /// Which of a conversation's entries History shows: «добавить в Историю
@@ -103,9 +110,9 @@ enum HistoryFilter {
 
   /// The owner's prompts, and a picker's questions the answers to which
   /// they are: «нужно вопросы перенести и в фильтр промптов. без вопросов
-  /// ответы непонятны» (the owner's task 75, 2026-12-03). And the question
-  /// of permission he is asked now with the answers to it (the owner's
-  /// task 195).
+  /// ответы непонятны» (the owner's task 75, 2026-12-03), with the word
+  /// that one was sent with no answer. And the question of permission he
+  /// is asked now with the answers to it (the owner's task 195).
   prompts;
 
   /// Whether an entry of [kind] is shown.
@@ -211,22 +218,39 @@ List<ConversationEntry?> conversationEntriesInPlace(
 /// entry stands in the helper's conversation counts the entries as it
 /// keeps them.
 ///
+/// A question the answer names none for, sent unanswered, has in place of
+/// its answer the window's [ConversationEntryKind.unanswered]: «нужно
+/// что-то явно написать» (the owner's task 209, 2026-12-10). So has each
+/// of the questions the helper keeps with no prompt of their moment after
+/// them: the picker was sent with none answered (`answers` empty, «The user
+/// did not answer the questions.»). The helper keeps a picker's questions
+/// only once it is sent: one still asked is the card's under the page, and
+/// one taken back with Esc stands nowhere.
+///
 /// [entries] itself when there is nothing to place.
 List<ConversationEntry> pickerAnswersInPlace(List<ConversationEntry> entries) {
   List<ConversationEntry>? placed;
   for (var index = 0; index < entries.length; index++) {
     final entry = entries[index];
-    final parts =
-        entry.kind == ConversationEntryKind.question &&
-            index + 1 < entries.length
-        ? _answeredInPlace(entry, entries[index + 1])
-        : null;
+    final next = index + 1 < entries.length ? entries[index + 1] : null;
+    final List<ConversationEntry>? parts;
+    var taken = 1;
+    if (entry.kind != ConversationEntryKind.question) {
+      parts = null;
+    } else if (next != null &&
+        next.kind == ConversationEntryKind.prompt &&
+        next.at == entry.at) {
+      parts = _answeredInPlace(entry, next);
+      taken = 2;
+    } else {
+      parts = _questionsInPlace(entry, const []);
+    }
     if (parts == null) {
       placed?.add(entry);
       continue;
     }
     (placed ??= [...entries.take(index)]).addAll(parts);
-    index++;
+    index += taken - 1;
   }
   return placed == null ? entries : List.unmodifiable(placed);
 }
@@ -237,10 +261,9 @@ List<ConversationEntry>? _answeredInPlace(
   ConversationEntry asked,
   ConversationEntry picked,
 ) {
-  if (picked.kind != ConversationEntryKind.prompt) return null;
   final answers = pickerAnswers(picked.text);
   if (answers == null) return null;
-  final questions = asked.text.split('\n\n');
+  final questions = _questionsOf(asked);
   final names = [
     for (final question in questions)
       switch (_named.firstMatch(question)) {
@@ -271,14 +294,36 @@ List<ConversationEntry>? _answeredInPlace(
   if (answerOf.contains(null) && answers.last.answer.endsWith('…')) {
     return null;
   }
-  return [
-    for (final (index, question) in questions.indexed) ...[
-      ConversationEntry(kind: asked.kind, text: question, at: asked.at),
-      if (answerOf[index] case final answer?)
-        ConversationEntry(kind: picked.kind, text: answer, at: picked.at),
-    ],
-  ];
+  return _questionsInPlace(asked, answerOf);
 }
+
+/// The questions of [asked], each its own entry, and under each its answer
+/// of [answers], in their order, a prompt of the same moment; under one
+/// [answers] has none for, the window's [ConversationEntryKind.unanswered].
+List<ConversationEntry> _questionsInPlace(
+  ConversationEntry asked,
+  List<String?> answers,
+) => [
+  for (final (index, question) in _questionsOf(asked).indexed) ...[
+    ConversationEntry(kind: asked.kind, text: question, at: asked.at),
+    switch (answers.elementAtOrNull(index)) {
+      final answer? => ConversationEntry(
+        kind: ConversationEntryKind.prompt,
+        text: answer,
+        at: asked.at,
+      ),
+      null => ConversationEntry(
+        kind: ConversationEntryKind.unanswered,
+        text: '',
+        at: asked.at,
+      ),
+    },
+  ],
+];
+
+/// The questions of a picker's [asked], a paragraph each, as the helper
+/// writes them.
+List<String> _questionsOf(ConversationEntry asked) => asked.text.split('\n\n');
 
 /// A question's short name in bold, on its first line.
 final _named = RegExp(r'^\*\*(.+)\*\*(?:\n|$)');

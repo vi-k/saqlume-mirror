@@ -4,7 +4,8 @@ import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart' show HitTestResult;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
-import 'package:flutter/services.dart' show HardwareKeyboard;
+import 'package:flutter/services.dart'
+    show HardwareKeyboard, KeyDownEvent, LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import '../console/chosen_ways.dart' show agentAtWork;
@@ -12,6 +13,7 @@ import '../console/console_font.dart';
 import '../console/console_keys.dart' show FindInHistoryIntent;
 import '../console/console_link.dart';
 import '../console/console_palette.dart' show consoleTheme, panelGround;
+import '../console/conversation_offers.dart';
 import '../console/conversation_prompt.dart';
 import '../console/conversation_view.dart';
 import '../console/drawer_colour.dart';
@@ -19,6 +21,7 @@ import '../console/drawer_line.dart';
 import '../console/drawer_menu.dart';
 import '../console/held_view.dart';
 import '../console/history_slot.dart';
+import '../console/offers_place.dart';
 import '../console/picker_card.dart' show PickerCard, PickerKeys;
 import '../console/picker_drafts.dart';
 import '../console/prompt_drafts.dart';
@@ -75,7 +78,11 @@ class HistoryDrawer extends StatefulWidget {
     this.heldTasks,
     this.heldView = HeldView.full,
     this.onHeldView,
+    this.offers,
+    this.offersPlace = const OffersPlace(),
+    this.onOffersPlace,
     this.onAnswerPicker,
+    this.onDeclinePicker,
     this.pickerDrafts,
     this.promptDrafts,
     this.keys,
@@ -100,10 +107,15 @@ class HistoryDrawer extends StatefulWidget {
   final HistoryKeys? keys;
 
   /// Sends the owner's answers to the picker the session waits on, shown at
-  /// the foot of its page ([ConversationView.onAnswerPicker]); null when
-  /// they did not reach it.
-  final Future<bool?> Function(PendingPicker picker, List<String> answers)?
+  /// the foot of its page ([ConversationView.onAnswerPicker]), null for a
+  /// question left unanswered; null when they did not reach it.
+  final Future<bool?> Function(PendingPicker picker, List<String?> answers)?
   onAnswerPicker;
+
+  /// Takes that picker back from its session, the owner's Esc on its card
+  /// ([ConversationView.onDeclinePicker]); null when it did not reach the
+  /// helper.
+  final Future<bool?> Function(PendingPicker picker)? onDeclinePicker;
 
   /// Where that picker's card keeps its draft over a restart of the window
   /// ([ConversationView.pickerDrafts]).
@@ -132,6 +144,18 @@ class HistoryDrawer extends StatefulWidget {
 
   /// Told the view the summary's button turns [heldTasks] to.
   final ValueChanged<HeldView>? onHeldView;
+
+  /// The offers waiting for the owner on the tasks the session holds or
+  /// leads, listed under History's own prompt ([ConversationOffers], task
+  /// 219); none, none listed.
+  final SessionOffers? offers;
+
+  /// How the session left them, open or folded, and their tab
+  /// ([WindowLayout.offersOf]).
+  final OffersPlace offersPlace;
+
+  /// Told the owner opened, folded or turned them.
+  final ValueChanged<OffersPlace>? onOffersPlace;
 
   /// How History was left: its tab shown or not, its filter
   /// ([WindowLayout.historyDrawerOf]).
@@ -180,6 +204,20 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
   /// The keys of History's own prompt over the whole agent
   /// ([ConversationPrompt]).
   final _prompt = FocusNode(debugLabel: 'conversation-prompt');
+
+  /// The keys of the offers under History's own prompt, which come to
+  /// them with a press in them ([ConversationOffers.focusNode]).
+  final _offersKeys = FocusNode(
+    debugLabel: 'conversation-offers',
+    skipTraversal: true,
+  );
+
+  /// The offers' own render object, under all they show ([_onOffers]).
+  final _offersArea = GlobalKey(debugLabel: 'conversation-offers');
+
+  /// The picker the owner opened the offers under with a press on their
+  /// line: the picker's card folds them till then («П-Б», «Ч-А», task 219).
+  String? _offersUnder;
 
   /// Gives the keys to the picker's card on the page, where the prompt
   /// stands hidden under it ([_picking]).
@@ -442,6 +480,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
     sentPrompts.removeListener(_sentChanged);
     if (widget.keys?._give == _give) widget.keys?._give = null;
     _prompt.dispose();
+    _offersKeys.dispose();
     _drawerArea.dispose();
     _childArea.dispose();
     _findAsked.dispose();
@@ -470,9 +509,10 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
         // Escape come up from what holds the keys here, the prompt or the
         // picker's card, closes a menu open over the page first: the page
         // takes none (the fourth review of task 86, finding 1). With none
-        // open, the key goes on its way.
+        // open, from the card it takes the picker's question back from the
+        // session (the owner's task 209); else the key goes on its way.
         onKeyEvent: (_, event) =>
-            _chosen.dismissOn(event) ?? KeyEventResult.ignored,
+            _chosen.dismissOn(event) ?? _declinePicker(event),
         // The frame round the agent places the page, its filters and its
         // prompt ([HistorySlot]).
         child: HistorySlot(
@@ -499,11 +539,14 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
                     chosen: _chosen,
                     holds: _picking(widget),
                     drafts: widget.promptDrafts,
-                    keeps: _onPage,
+                    // A press on the offers under it moves the keys to
+                    // them, not nowhere (task 219).
+                    keeps: (press) => _onPage(press) || _onOffers(press),
                     colours: _colours(context),
                   ),
                 )
               : null,
+          offers: full ? _offers(context) : null,
           // As quiet as the filters' line: «у сводки цвет нижней черты
           // сделай, как сейчас линия фильтров» (the owner, 2026-11-28); in
           // History's line's colour from «разделитель между сводкой
@@ -528,6 +571,35 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
           child: widget.child,
         ),
       ),
+    );
+  }
+
+  /// The offers under History's own prompt ([HistorySlot.offers]): folded
+  /// while the picker's card stands over them, whatever the session kept
+  /// («П-Б»), till a press on their line opens them under this picker
+  /// («Ч-А»). Escape in them folds them, open, and gives the keys back to
+  /// the prompt, or to the card while it stands.
+  Widget? _offers(BuildContext context) {
+    final offers = widget.offers;
+    final onPlace = widget.onOffersPlace;
+    if (offers == null || onPlace == null) return null;
+    final picker = widget.session?.picker?.id;
+    return ConversationOffers(
+      key: _offersArea,
+      offers: offers,
+      links: widget.links,
+      place: widget.offersPlace,
+      onPlace: onPlace,
+      folded: _picking(widget) && _offersUnder != picker,
+      onUnfold: () {
+        setState(() => _offersUnder = picker);
+        final place = widget.offersPlace;
+        if (!place.open) {
+          onPlace(OffersPlace(open: true, shown: place.shown));
+        }
+      },
+      focusNode: _offersKeys,
+      onKeysBack: _keysToPrompt,
     );
   }
 
@@ -586,6 +658,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
             trackerTasks: widget.trackerTasks,
             heldTasks: widget.heldTasks,
             onAnswerPicker: widget.onAnswerPicker,
+            onDeclinePicker: widget.onDeclinePicker,
             pickerDrafts: widget.pickerDrafts,
             pickerKeys: _pickerKeys,
             // On the page, a press on them one on the page: History's own
@@ -610,12 +683,21 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
   /// By where it fell, not by the pointer the page heard: a tap from
   /// accessibility comes to the regions alone, with no pointer at all, and
   /// took the keys from the prompt (the second review of task 124).
-  bool _onPage(PointerDownEvent press) {
-    final page = _pageArea.currentContext?.findRenderObject();
-    if (page == null || !page.attached) return false;
+  bool _onPage(PointerDownEvent press) => _pressOn(_pageArea, press);
+
+  /// Whether [press] fell on the offers under the prompt: they take the
+  /// keys from it with the press, and the prompt letting them go after
+  /// that left them nowhere (task 219).
+  bool _onOffers(PointerDownEvent press) => _pressOn(_offersArea, press);
+
+  /// Whether [press] fell on what [area] keys, as the window's tap regions
+  /// tell it.
+  static bool _pressOn(GlobalKey area, PointerDownEvent press) {
+    final box = area.currentContext?.findRenderObject();
+    if (box == null || !box.attached) return false;
     final result = HitTestResult();
     WidgetsBinding.instance.hitTestInView(result, press.position, press.viewId);
-    return result.path.any((entry) => entry.target == page);
+    return result.path.any((entry) => entry.target == box);
   }
 
   /// A press on the page gives the keys back to History's own prompt,
@@ -655,6 +737,22 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
     null => false,
   };
 
+  /// Escape from the picker's card, wherever on it the keys are: the
+  /// question taken back from the session, as Esc in Claude Code's terminal
+  /// takes it ([PickerKeys.decline]). Not from elsewhere in the drawer: the
+  /// console under it has its own Esc for the session.
+  KeyEventResult _declinePicker(KeyEvent event) {
+    if (event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.escape ||
+        !_picking(widget) ||
+        !PickerCard.holdsKeys()) {
+      return KeyEventResult.ignored;
+    }
+    return _pickerKeys.decline()
+        ? KeyEventResult.handled
+        : KeyEventResult.ignored;
+  }
+
   /// The keys to History's own prompt, or, hidden under the picker's card,
   /// to the card: true where one took them.
   bool _keysToPrompt() {
@@ -677,6 +775,9 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
         return false;
       }
       if (node.ancestors.contains(_drawerArea)) return true;
+      if (node == _offersKeys || node.ancestors.contains(_offersKeys)) {
+        return full;
+      }
       return node == _prompt ? full && !_picking(widget) : !full;
     }
 
@@ -701,7 +802,13 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
   bool _underADialog() => !(ModalRoute.of(context)?.isCurrent ?? true);
 
   FocusNode? _console() => _childArea.traversalDescendants
-      .where((node) => node != _prompt && !node.ancestors.contains(_drawerArea))
+      .where(
+        (node) =>
+            node != _prompt &&
+            node != _offersKeys &&
+            !node.ancestors.contains(_drawerArea) &&
+            !node.ancestors.contains(_offersKeys),
+      )
       .firstOrNull;
 
   /// Shows on the page the entry the summary names ([HistorySlot.show]):

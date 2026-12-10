@@ -505,6 +505,39 @@ final class TrackerStageRulesTests: XCTestCase {
             status: nil
         ).get()
         XCTAssertNil(back.atGate)
+        // A step onto the stage it waits on withdraws the wait too, and the
+        // acceptance with it (the owner's word 2026-12-10): the item is at
+        // work there again.
+        let here = try TrackerStageRules.move(
+            from: accepted, to: "design", skip: nil, mode: .interactive, cycle: cycle,
+            status: .review
+        ).get()
+        XCTAssertEqual(here.stage, "design")
+        XCTAssertNil(here.accepted)
+        XCTAssertEqual(here.entered, ["design"])
+        let epicHere = try TrackerStageRules.move(
+            from: epic, to: "design", skip: nil, mode: .interactive, cycle: cycle, status: nil
+        ).get()
+        XCTAssertNil(epicHere.atGate)
+        XCTAssertNil(epicHere.accepted)
+        // Not on the last stage, nor a release: a redo there goes back, so
+        // the review and the checks (a release's build) come again after it
+        // (the review of 2026-12-10, round 2).
+        let last = state("acceptance", entered: ["build", "review", "verify", "acceptance"])
+        XCTAssertEqual(
+            refusal(
+                TrackerStageRules.move(
+                    from: last, to: "acceptance", skip: nil, mode: .interactive, cycle: cycle,
+                    status: .review)),
+            .gate("acceptance"))
+        var release = state("acceptance", entered: ["version", "acceptance"])
+        release.atGate = "acceptance"
+        XCTAssertEqual(
+            refusal(
+                TrackerStageRules.move(
+                    from: release, to: "acceptance", skip: nil, mode: .interactive, cycle: releaseCycle,
+                    status: nil, kind: .release)),
+            .gate("acceptance"))
         // Open and returned move after take_task.
         for status in [TrackerStatus.open, .returned] {
             XCTAssertEqual(

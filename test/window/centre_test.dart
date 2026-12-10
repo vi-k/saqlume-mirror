@@ -20,6 +20,7 @@ import 'package:saqlume/console/drawer_line.dart'
     show DrawerLine, drawerLineColours;
 import 'package:saqlume/console/held_header.dart' show HeldHeader;
 import 'package:saqlume/console/held_view.dart';
+import 'package:saqlume/console/offers_place.dart';
 import 'package:saqlume/console/sent_prompts.dart'
     show sentKeyOfJob, sentPrompts;
 import 'package:saqlume/core/ipc/helper_client.dart';
@@ -2197,6 +2198,149 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('tracker-tab-mode')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('tracker-tab-mode-auto')), findsOne);
+    });
+
+    // «нужен где-то в Беседе в одном месте список предложений, чтобы не
+    // искать их по задачам» (the owner's task 219, 2026-12-08).
+    testWidgets('the open offers of the task a session holds stand under '
+        'its prompt; a press decides with the owner\'s words and opens no '
+        'task; decided anywhere, the offer goes', (tester) async {
+      const project = '/Users/owner/dev/app';
+      const job = 'job:975e0f1b';
+      Map<String, Object?> item(List<Map<String, Object?>> offers, String at) =>
+          {
+            'number': 13,
+            'folder': '13-feed',
+            'is_epic': false,
+            'epic': null,
+            'title': 'The feed',
+            'status': 'working',
+            'order': 1024,
+            'created': '2026-11-19T15:40:00+05:00',
+            'closed': null,
+            'entries': 1,
+            'images': 0,
+            'header_broken': false,
+            'duplicate': false,
+            'stamp': at,
+            'offers': offers,
+          };
+      Map<String, Object?> list(int revision, Map<String, Object?> item) => {
+        'project': project,
+        'exists': true,
+        'revision': revision,
+        'items': [item],
+        'aliases': <String, Object?>{},
+        'notes': null,
+      };
+      final open = item([
+        {'number': 1, 'state': 'open'},
+        {'number': 2, 'state': 'open'},
+      ], 's1');
+      helper
+        ..reply('tracker_list', list(1, open))
+        ..reply('tracker_task', {
+          'item': open,
+          'folder': '$project/.tracker/13-feed',
+          'body': 'The feed.',
+          'entries': [
+            {
+              'at': '2026-12-06 10:10',
+              'author': 'note',
+              'text':
+                  'offer 1 by claude app: The parser drops tabs\n'
+                  'recommend: drop: Not ours.\n'
+                  '\n'
+                  'The header loses its tabs.',
+            },
+            {
+              'at': '2026-12-06 10:11',
+              'author': 'note',
+              'text': 'offer 2 by claude app: The pty leaks\n\nIt does.',
+            },
+          ],
+        });
+      late TrackerBook book;
+      await console(
+        tester,
+        tracker: (controller) => book = TrackerBook(controller),
+      );
+      await tester.runAsync(() => book.watch(project));
+      await _pressHistoryTab(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('history-intro-switch')));
+      await tester.pumpAndSettle();
+      final line = find.byKey(const ValueKey('conversation-offers-line'));
+      expect(line, findsNothing);
+
+      final path = trackerTabPath(project, 13);
+      window.holdTrackerTabs({
+        job: [path],
+      });
+      await tester.pumpAndSettle();
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(find.text(words.conversationOffers(2)), findsOneWidget);
+      await tester.tap(line);
+      await tester.pumpAndSettle();
+      expect(window.layout.offersOf(job), const OffersPlace(open: true));
+      expect(find.text('The parser drops tabs'), findsOneWidget);
+      expect(find.text('#13 The feed · by claude app'), findsOneWidget);
+
+      // Decided here: the helper answers with the list as it stands.
+      helper.reply(
+        'tracker_change',
+        list(
+          2,
+          item([
+            {'number': 1, 'state': 'drop'},
+            {'number': 2, 'state': 'open'},
+          ], 's2'),
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('conversation-offer-drop')));
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      final changes = [
+        for (final request in helper.requests)
+          if (request.type == 'tracker_change') request.payload,
+      ];
+      expect(changes.map((payload) => payload['change']), [
+        {
+          'kind': 'decide_offer',
+          'number': 13,
+          'offer': 1,
+          'decision': 'drop',
+          'delivered': false,
+        },
+      ]);
+      expect(find.text(words.conversationOffers(1)), findsOneWidget);
+      expect(find.text('The pty leaks'), findsOneWidget);
+      expect(window.layout.fileTabs[job]?.shown, isNot(path));
+
+      // Decided in the feed, or in another window: the list read anew.
+      helper.reply(
+        'tracker_list',
+        list(
+          3,
+          item([
+            {'number': 1, 'state': 'drop'},
+            {'number': 2, 'state': 'task'},
+          ], 's3'),
+        ),
+      );
+      helper.publish(
+        snapshotJson(
+            agents: [agentSessionJson(id: 'it', jobId: '975e0f1b')],
+          )
+          ..['trackers'] = [
+            {'project': project, 'revision': 3},
+          ],
+      );
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(line, findsNothing);
+      expect(window.layout.offersOf(job), const OffersPlace());
     });
 
     /// «кратко показать остальные задачи этой сессии — выполненные и

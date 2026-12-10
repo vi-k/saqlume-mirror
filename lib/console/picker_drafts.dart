@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../core/model/pending_picker.dart' show PendingPicker;
+
 /// What the owner marked and typed on a picker's card before sending it.
 final class PickerDraft {
   const PickerDraft({
@@ -11,6 +13,7 @@ final class PickerDraft {
     this.selection,
     this.tab,
     this.at,
+    this.since,
   });
 
   /// The texts of the picker's questions: a draft comes back only to the
@@ -46,6 +49,14 @@ final class PickerDraft {
   /// draft kept before task 209.
   final List<int>? at;
 
+  /// When the picker was asked ([PendingPicker.since]): the start of its
+  /// guard's process, the same when the guard asks a restarted helper
+  /// again under a new id, another for the next picker. A draft comes back
+  /// only to its own picker: the picker the terminal answered, its turn
+  /// ended or Esc took back left its marks on the next one of the same
+  /// questions (task 209, 2026-12-10). None in a draft kept before it.
+  final DateTime? since;
+
   /// Nothing to come back to: no mark, no word, the keys elsewhere, the
   /// first tab shown and the pointer on each first item. The keys in an
   /// empty field come back too (codex's review of 2026-12-03, finding 12).
@@ -65,6 +76,14 @@ final class PickerDraft {
       'selection': [base, extent],
     'picked': [for (final marks in picked) (marks.toList()..sort())],
     'own': own,
+    'since': ?since?.toUtc().toIso8601String(),
+  };
+
+  /// When the picker of the draft [json] was asked; null for none, as in
+  /// a draft kept before task 209, or one not read.
+  static DateTime? sinceOf(Object? json) => switch (json) {
+    {'since': final String since} => DateTime.tryParse(since),
+    _ => null,
   };
 
   /// Null when [json] is not a draft of [questions].
@@ -123,6 +142,7 @@ final class PickerDraft {
       },
       tab: tab,
       at: at,
+      since: sinceOf(json),
     );
   }
 }
@@ -134,8 +154,9 @@ final class PickerDraft {
 /// рестарте приложения он не сохранился. надо сделать сохранение
 /// и восстановление». The helper keeps the picker over the window's
 /// restart, and the guard asks it again over the helper's, under a new id:
-/// the draft goes by the session and the questions' texts. One outlives
-/// its picker only until the next draft is kept, a day at most, as long as
+/// the draft goes by the session, the questions' texts and when the
+/// picker was asked. One outlives its picker only until the session's next
+/// picker comes or the next draft is kept, a day at most, as long as
 /// Claude Code lets a picker wait; older, it is not read either.
 final class PickerDrafts {
   const PickerDrafts(this.directory);
@@ -167,17 +188,28 @@ final class PickerDrafts {
   /// Session [id]'s kept draft of [questions], or null; null for one kept
   /// more than [kept] before [now], whose picker is gone, and none was
   /// kept since to sweep it (codex's review of 2026-12-03, finding 10).
-  PickerDraft? of(String id, List<String> questions, {DateTime? now}) {
+  /// With [since], the picker's ([PendingPicker.since]), a draft of
+  /// another picker of the session is none, and goes: its picker is gone,
+  /// answered in the terminal, its turn ended or taken back by Esc.
+  PickerDraft? of(
+    String id,
+    List<String> questions, {
+    DateTime? since,
+    DateTime? now,
+  }) {
     final file = _file(id);
     if (file == null) return null;
     try {
       if ((now ?? DateTime.now()).difference(file.lastModifiedSync()) > kept) {
         return null;
       }
-      return PickerDraft.fromJson(
-        jsonDecode(file.readAsStringSync()),
-        questions,
-      );
+      final json = jsonDecode(file.readAsStringSync());
+      final asked = PickerDraft.sinceOf(json);
+      if (since != null && asked != null && !asked.isAtSameMomentAs(since)) {
+        drop(id);
+        return null;
+      }
+      return PickerDraft.fromJson(json, questions);
     } on FileSystemException {
       return null;
     } on FormatException {

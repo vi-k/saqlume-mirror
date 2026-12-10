@@ -25,8 +25,12 @@ protocol PickerGuardLine: Sendable {
 /// live beside it, the first answer wins, and Claude Code takes the hook
 /// away when the owner presses Esc. The answer is the shape Claude Code
 /// 2.1.334 reads: `allow` with the call's own input and `answers`, keyed by
-/// each question's text. Nothing here fails the hook: every doubt is
-/// silence, and silence leaves the picker to the terminal.
+/// each question's text. The owner's Esc on the card in the window is
+/// `deny` with `interrupt`, which Claude Code's documentation of
+/// `PermissionRequest` says stops Claude: the question taken back from the
+/// session as Esc in the terminal takes it (the owner's task 209). Nothing
+/// here fails the hook: every doubt is silence, and silence leaves the
+/// picker to the terminal.
 struct PickerGuard: Sendable {
     let line: any PickerGuardLine
 
@@ -55,9 +59,17 @@ struct PickerGuard: Sendable {
         call(vendor: vendor, input: input) != nil
     }
 
+    /// What the turn is told when the owner pressed Esc on the picker's card
+    /// in the window. Esc in the terminal tells the session it was rejected
+    /// and to stop and wait for the user (the owner's probe of 2026-12-10,
+    /// 13:43); this says the same in the window's words, for a Claude Code
+    /// that shows it with `interrupt`.
+    static let declinedMessage = "The owner dismissed this question in Saqlume's window without answering. "
+        + "STOP what you are doing and wait for the owner to tell you how to proceed."
+
     /// The answer for Claude Code, or `nil` for a payload that is not the
     /// picker of a session, a picker the window cannot show, or one the
-    /// owner did not answer in the window.
+    /// owner neither answered nor dismissed in the window.
     func answer(vendor: AgentVendor, input: Data) -> Data? {
         guard let call = Self.call(vendor: vendor, input: input),
               let picked = Self.questions(of: call.toolInput)
@@ -70,15 +82,22 @@ struct PickerGuard: Sendable {
             "questions": .array(picked.cleaned.map(Self.wire)),
         ]
         guard (try? HelperRouteRequest.decode(kind: .askPicker, payload: request)) != nil,
-              case let .object(reply)? = line.answers(request),
-              case let .array(said)? = reply["answers"], said.count == picked.texts.count
+              case let .object(reply)? = line.answers(request)
         else { return nil }
+        if reply["declined"] == .bool(true) { return Self.declined() }
+        guard case let .array(said)? = reply["answers"], said.count == picked.texts.count else { return nil }
+        // A question the owner left unanswered (`null`) is left out, as
+        // Claude Code's own picker leaves it when «Submit» is sent without
+        // it: none answered, the session reads «The user did not answer the
+        // questions.» (the owner's probe of 2026-12-10, 14:01).
         var answers: [String: JSONValue] = [:]
-        for (index, word) in said.enumerated() {
+        for (index, word) in said.enumerated() where word != .null {
             guard case let .string(word) = word,
                   !word.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             else { return nil }
-            answers[picked.texts[index]] = .string(Self.asked(word, options: picked.labels[index]))
+            answers[picked.texts[index]] = .string(Self.asked(
+                word, options: picked.labels[index], ownAfter: picked.cleaned[index].multiSelect
+            ))
         }
         var input = call.toolInput
         input["answers"] = .object(answers)
@@ -88,13 +107,24 @@ struct PickerGuard: Sendable {
     /// What Claude Code is told: the call allowed with [input] in place of
     /// its own, and a newline.
     static func allow(_ input: [String: JSONValue]) -> Data? {
+        output(["behavior": .string("allow"), "updatedInput": .object(input)])
+    }
+
+    /// What Claude Code is told for the owner's Esc in the window: the call
+    /// denied and the turn stopped, and a newline.
+    static func declined() -> Data? {
+        output([
+            "behavior": .string("deny"),
+            "message": .string(declinedMessage),
+            "interrupt": .bool(true),
+        ])
+    }
+
+    private static func output(_ decision: [String: JSONValue]) -> Data? {
         let output: JSONValue = .object([
             "hookSpecificOutput": .object([
                 "hookEventName": .string(event),
-                "decision": .object([
-                    "behavior": .string("allow"),
-                    "updatedInput": .object(input),
-                ]),
+                "decision": .object(decision),
             ]),
         ])
         let encoder = JSONEncoder()
@@ -177,18 +207,26 @@ struct PickerGuard: Sendable {
     /// The owner's [word] as Claude Code reads it: an option the card
     /// sent — one, or several in their order joined as the card joins them
     /// — goes back under the label Claude Code asked with, its lines and
-    /// spaces as they were; his own words go as he typed them.
-    static func asked(_ word: String, options: Labels) -> String {
+    /// spaces as they were; his own words go as he typed them. With
+    /// [ownAfter], a question of several choices, his own words may follow
+    /// the options marked, joined the same way: «в вопросе, где несколько
+    /// вариантов, все варианты стираются, когда я пишу свой вариант. так
+    /// не должно быть» (the owner, 2026-12-10). The longest run of options
+    /// that starts the word goes back as asked, the words after it as typed.
+    static func asked(_ word: String, options: Labels, ownAfter: Bool = false) -> String {
         if let one = options.first(where: { $0.shown == word }) { return one.asked }
-        guard options.count > 1, word.contains(", ") else { return word }
+        guard word.contains(", ") else { return word }
+        var lead: (shown: Int, asked: String)?
         for mask in 1..<(1 << options.count) {
             let picked = options.indices.filter { mask & (1 << $0) != 0 }
-            guard picked.count > 1 else { continue }
-            if picked.map({ options[$0].shown }).joined(separator: ", ") == word {
-                return picked.map { options[$0].asked }.joined(separator: ", ")
-            }
+            let shown = picked.map { options[$0].shown }.joined(separator: ", ")
+            let asked = picked.map { options[$0].asked }.joined(separator: ", ")
+            if picked.count > 1, shown == word { return asked }
+            guard ownAfter, word.hasPrefix(shown + ", "), shown.count > (lead?.shown ?? -1) else { continue }
+            lead = (shown.count, asked)
         }
-        return word
+        guard let lead else { return word }
+        return lead.asked + word.dropFirst(lead.shown)
     }
 
     private static func description(_ value: JSONValue?) -> String? {

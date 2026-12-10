@@ -831,6 +831,37 @@ final class SessionSummaryTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// A picker sent with no question answered leaves its questions in the
+    /// conversation alone, with no prompt after them: «сейчас в ленте во
+    /// втором вопросе непонятно, что я не ответил» (the owner's task 209,
+    /// 2026-12-10).
+    func testAPickerSentUnansweredLeavesItsQuestionsAlone() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        _ = try await running.daemon.handle(.hookEvent(HookEvent(
+            vendor: .claude, event: "UserPromptSubmit", sessionID: Self.sessionA,
+            cwdBasename: "project", timestamp: Self.now, prompt: "спроси меня"
+        )), context: .unknown)
+        _ = try await running.daemon.handle(.hookEvent(HookEvent(
+            vendor: .claude, event: "PostToolUse", sessionID: Self.sessionA,
+            cwdBasename: "project", timestamp: Self.now, question: "**Имя**\nКак назвать блок?\n- Worktree"
+        )), context: .unknown)
+
+        let key = "claude:\(Self.sessionA.lowercased())"
+        let answer = try await running.daemon.handle(.describeConversation(key: key))
+        guard case let .array(entries)? = answer.payload["entries"] else { return XCTFail("no entries") }
+        XCTAssertEqual(entries.map { entry -> [JSONValue] in
+            guard case let .object(entry) = entry else { return [] }
+            return [entry["kind"] ?? .null, entry["text"] ?? .null]
+        }, [
+            [.string("prompt"), .string("спроси меня")],
+            [.string("question"), .string("**Имя**\nКак назвать блок?\n- Worktree")],
+        ])
+        await running.runtime.shutdown()
+    }
+
     /// A command the owner ran with `!` in codex, whose turn calls no hook at
     /// all, stands in the conversation at the next cycle, the row's mark
     /// grown with it: «в codex !ls появляется только, когда после него я

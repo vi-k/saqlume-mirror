@@ -2802,20 +2802,40 @@ extension TrackerStagesTests {
         XCTAssertEqual(snapshot(), before)
     }
 
-    /// M7: set_stage to the stage the item waits on withdraws nothing: it is
-    /// refused, not a silent success. On the first stage, where there is no
-    /// stage to step back to, the refusal says that; the advice of
-    /// tracker_gate does not promise a step back there.
-    func testSetStageToTheStageItWaitsOnIsRefused() async throws {
+    /// The owner's word 2026-12-10: set_stage to the stage the item waits
+    /// on withdraws the handing over, as a step back does, and the item is
+    /// at work there again: what the owner asks to redo at a gate (the
+    /// trial above all) is redone on it, not by way of an earlier stage.
+    /// The acceptance goes with the wait, the wait number stays, and a
+    /// forward step from the first stage while it waits still has no way
+    /// back to offer.
+    func testSetStageToTheStageItWaitsOnWithdrawsTheHandingOver() async throws {
         let desk = try await taskDesk([
             "title": "z", "status": "review", "session": a.holder, "workflow": "1",
             "stage": "design", "entered": "design", "skipped": "requirements", "wait": "1",
+            "accepted": "requirements",
         ])
-        var before = snapshot()
-        var refused = await refusal { try await desk.apply(self.stage(1, "design")) }
-        XCTAssertEqual(refused, .gate(1, "design"))
+        _ = try await desk.apply(stage(1, "design"))
+        var task = doc("1-zadacha/task.md")
+        XCTAssertEqual(task.status, .working)
+        XCTAssertEqual(task.stage, "design")
+        XCTAssertEqual(task.entered, ["design"])
+        XCTAssertEqual(task.skipped, ["requirements"])
+        XCTAssertNil(task.accepted)
+        XCTAssertEqual(task.wait, 1)
+        XCTAssertEqual(notes(task).last, "review withdrawn by a")
+        // At work, the same step again is nothing, as before.
+        let before = snapshot()
+        _ = try await desk.apply(stage(1, "design"))
         XCTAssertEqual(snapshot(), before)
+        // Handed over again, it goes on only once the owner accepts.
+        _ = try await desk.apply(status(1, .review))
+        let refused = await refusal { try await desk.apply(self.stage(1, "plan", skip: "x")) }
+        XCTAssertEqual(refused, .gate(1, "design"))
+        task = doc("1-zadacha/task.md")
+        XCTAssertEqual(task.status, .review)
 
+        // On the first stage too.
         _ = try await desk.apply(.addTask(epic: nil, title: "Second", body: nil, after: nil))
         write(
             "2-second/task.md",
@@ -2824,21 +2844,38 @@ extension TrackerStagesTests {
                 "stage": "requirements", "entered": "requirements", "wait": "1",
             ]))
         await desk.rescan()
-        before = snapshot()
-        for key in ["requirements", "design"] {
-            refused = await refusal { try await desk.apply(self.stage(2, key)) }
-            XCTAssertEqual(refused, .noWayBack(2, "requirements"), key)
-            XCTAssertEqual(snapshot(), before, key)
-        }
-        let message = refused?.routeFailureMessage ?? ""
-        XCTAssertTrue(message.contains("no stage to step back to"), message)
+        let held = snapshot()
+        let ahead = await refusal { try await desk.apply(self.stage(2, "design")) }
+        XCTAssertEqual(ahead, .noWayBack(2, "requirements"))
+        XCTAssertEqual(snapshot(), held)
+        let message = ahead?.routeFailureMessage ?? ""
+        XCTAssertTrue(message.contains("set_stage to requirements"), message)
+        _ = try await desk.apply(stage(2, "requirements"))
+        XCTAssertEqual(doc("2-second/task.md").status, .working)
+        XCTAssertEqual(notes(doc("2-second/task.md")).last, "review withdrawn by a")
         let advice = SaqlumeTools.advice(for: "tracker_gate") ?? ""
-        XCTAssertTrue(advice.contains("where there is one"), advice)
+        XCTAssertTrue(advice.contains("set_stage to the gate a task or an epic waits on"), advice)
+
+        // Not on the last stage: a redo there goes back, so the review and
+        // the checks come again after it (the review of 2026-12-10, round 2).
+        _ = try await desk.apply(.addTask(epic: nil, title: "Third", body: nil, after: nil))
+        write(
+            "3-third/task.md",
+            item([
+                "title": "w", "status": "review", "session": a.holder, "workflow": "1",
+                "stage": "acceptance", "entered": "build, review, verify, acceptance",
+                "skipped": "requirements, design, plan, trial", "wait": "1",
+            ]))
+        await desk.rescan()
+        let last = snapshot()
+        let onLast = await refusal { try await desk.apply(self.stage(3, "acceptance")) }
+        XCTAssertEqual(onLast, .gate(3, "acceptance"))
+        XCTAssertEqual(snapshot(), last)
     }
 
-    /// M7 for the epic: its first stage (plan) is a gate; at it, set_stage
-    /// to it again or ahead has no way back to offer.
-    func testAnEpicAtItsFirstGateHasNoWayBack() async throws {
+    /// The same for the epic: at its first gate, set_stage to it withdraws
+    /// at_gate; ahead there is no way back to offer.
+    func testAnEpicAtItsGateTakesItBackBySetStageToIt() async throws {
         let desk = try await epicDesk(
             [
                 "title": "Эпик", "session": a.holder, "workflow": "1", "stage": "plan",
@@ -2846,11 +2883,14 @@ extension TrackerStagesTests {
             ],
             ["title": "a", "status": "open", "workflow": "1"])
         let before = snapshot()
-        for key in ["plan", "work"] {
-            let refused = await refusal { try await desk.apply(self.stage(1, key)) }
-            XCTAssertEqual(refused, .noWayBack(1, "plan", kind: .epic), key)
-            XCTAssertEqual(snapshot(), before, key)
-        }
+        let refused = await refusal { try await desk.apply(self.stage(1, "work")) }
+        XCTAssertEqual(refused, .noWayBack(1, "plan", kind: .epic))
+        XCTAssertEqual(snapshot(), before)
+        _ = try await desk.apply(stage(1, "plan"))
+        let epic = doc("1-epik/epic.md")
+        XCTAssertNil(epic.atGate)
+        XCTAssertEqual(epic.stage, "plan")
+        XCTAssertEqual(notes(epic).last, "review withdrawn by a")
     }
 
     /// M2: an at_gate on a key that is no longer a gate of the workflow

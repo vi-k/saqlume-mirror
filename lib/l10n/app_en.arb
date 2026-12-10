@@ -7559,9 +7559,28 @@
   "@pickerNoAnswer": {
     "description": "On the Submit tab of the conversation's picker card, in place of the answer of a question not answered yet."
   },
+  "pickerDeclineNotSent": "Not delivered: the helper did not answer. Esc again, or answer in the console",
+  "@pickerDeclineNotSent": {
+    "description": "In red at the foot of the conversation's picker card once Esc, which takes the question back from the session, did not reach Saqlume's helper: the card is back as it was."
+  },
   "conversationPrompt": "Prompt for the session: Enter sends, Shift-Enter starts a new line",
   "@conversationPrompt": {
     "description": "The hint of the Conversation tab's own prompt field at its foot, empty: what is written there goes to the session's console as the owner's prompt."
+  },
+  "conversationOffers": "Offers · {count}",
+  "@conversationOffers": {
+    "description": "The line under the Conversation's own prompt, in the colour that calls the owner, as the offers pill of a tracker task: {count} offers on the tasks the session holds or leads wait for the owner's decision. A press opens or folds the list of them, over the line.",
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "conversationOfferFrom": "{title} · by {by}",
+  "@conversationOfferFrom": {
+    "description": "On an offer's tab under the Conversation's prompt, after the number of the task it was made on (a link to the task): {title} the task's title, {by} the session that made the offer.",
+    "placeholders": {
+      "title": {"type": "String"},
+      "by": {"type": "String"}
+    }
   },
   "conversationPromptRefused": "Not sent: the session did not take it",
   "@conversationPromptRefused": {
@@ -7578,6 +7597,10 @@
   "conversationPromptLost": "not delivered",
   "@conversationPromptLost": {
     "description": "In place of the time of a prompt the window sent a session, on its conversation's page, when the session's hook never brought it though the agent has been quiet for half a minute."
+  },
+  "conversationPickerUnanswered": "no answer",
+  "@conversationPickerUnanswered": {
+    "description": "On a session's conversation page, in place of the owner's answer under a picker's question, behind ❯ in quiet italics, when the picker was sent with this question left unanswered."
   },
   "conversationFailureGoOn": "continue",
   "@conversationFailureGoOn": {

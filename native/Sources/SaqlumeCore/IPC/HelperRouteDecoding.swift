@@ -55,7 +55,7 @@ extension HelperRouteKind {
              // A question the owner answers for a session, and his answer
              // that the session goes on with: a field this build cannot name
              // is a question or an answer misread.
-             .askPicker, .answerPicker, .askPermission, .answerPermission,
+             .askPicker, .answerPicker, .declinePicker, .askPermission, .answerPermission,
              // A question with one field the window always sends.
              .describeConversation,
              // Paths, and writes into the owner's project: a field this build
@@ -570,6 +570,13 @@ extension HelperRouteRequest {
                 sessionID: try identifierValue(payload["session_id"]),
                 id: try identifierValue(payload["id"]),
                 answers: try values.map(pickerAnswer)
+            ))
+        case .declinePicker:
+            try requireKeys(payload, kind: kind, required: ["vendor", "session_id", "id"])
+            return .declinePicker(PickerDecline(
+                vendor: try pickerVendor(payload["vendor"]),
+                sessionID: try identifierValue(payload["session_id"]),
+                id: try identifierValue(payload["id"])
             ))
         case .askPermission:
             try requireKeys(
@@ -2054,13 +2061,16 @@ extension HelperRouteRequest {
     }
 
     /// The owner's answer to a question as he typed it: not blank, no
-    /// longer than `PickerQuestion.longestText`, and nothing taken out —
+    /// longer than `PickerQuestion.longestAnswer`, and nothing taken out —
     /// Claude Code reads it as written. Cleaned as the agent's words are,
     /// an emoji of several joined by U+200D was refused, and the card took
-    /// the refusal for the terminal's answer.
-    private static func pickerAnswer(_ value: JSONValue) throws -> String {
-        let text = try string(value, maximum: PickerQuestion.longestText * 16)
-        guard text.count <= PickerQuestion.longestText,
+    /// the refusal for the terminal's answer. `null` is a question he left
+    /// unanswered, sending «Submit» as the terminal's sends it (the owner,
+    /// 2026-12-10).
+    private static func pickerAnswer(_ value: JSONValue) throws -> String? {
+        if value == .null { return nil }
+        let text = try string(value, maximum: PickerQuestion.longestAnswer * 16)
+        guard text.count <= PickerQuestion.longestAnswer,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { throw HelperRouteValidationError.invalidPayload }
         return text

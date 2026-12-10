@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import '../markdown/md_grid_view.dart' show MdGridChosen;
 import 'console_font.dart';
 import 'console_metrics.dart' show consoleCell;
+import 'conversation_offers.dart' show ConversationOffers;
 import 'conversation_view.dart' show ConversationShow, WindowWays;
 import 'held_view.dart';
 import 'session_words.dart' show HeldTasks, SessionWordsField;
@@ -26,6 +27,7 @@ final class HistorySlot extends InheritedWidget {
     this.rule,
     this.show,
     this.prompt,
+    this.offers,
     this.held,
     this.heldView = HeldView.full,
     this.onHeldView,
@@ -64,6 +66,28 @@ final class HistorySlot extends InheritedWidget {
   /// «беседе нужно собственное поле для ввода промпта прям из Беседы» (the
   /// owner's task 74, 2026-12-03).
   final Widget? prompt;
+
+  /// The offers waiting for the owner on the tasks the session holds or
+  /// leads, under its prompt ([ConversationOffers], task 219): no higher
+  /// than [offersShare] of History's height ([footIn]).
+  final Widget? offers;
+
+  /// The most of History's height the offers under its prompt take: «Список
+  /// не выше трети высоты Беседы» (task 219, requirement 12).
+  static const offersShare = 1 / 3;
+
+  /// What stands at the foot of History's page, History [height] high: its
+  /// own [prompt], and the [offers] under it, no higher than
+  /// [offersShare] of it.
+  List<Widget> footIn(double height) => [
+    ?prompt,
+    if (offers case final offers?)
+      ConstrainedBox(
+        key: const ValueKey('history-offers'),
+        constraints: BoxConstraints(maxHeight: height * offersShare),
+        child: offers,
+      ),
+  ];
 
   /// The tracker's tasks the session holds, which its summary, History's
   /// header, names first ([SessionWordsField.held]); none, none named.
@@ -132,11 +156,13 @@ final class HistoryUnder extends StatelessWidget {
           Positioned.fill(
             child: HistoryOver(
               ground: slot.ground,
-              child: Column(
-                children: [
-                  Expanded(child: page),
-                  ?slot.prompt,
-                ],
+              child: LayoutBuilder(
+                builder: (context, box) => Column(
+                  children: [
+                    Expanded(child: page),
+                    ...slot.footIn(box.maxHeight),
+                  ],
+                ),
               ),
             ),
           ),

@@ -19,7 +19,7 @@ final class PickerDeskTests: XCTestCase {
         by pid: Int32? = nil,
         key: PickerDesk.Key = key,
         after: TimeInterval = 0
-    ) -> Task<[String]?, Never> {
+    ) -> Task<PickerReply?, Never> {
         let colour = colour, moment = moment.addingTimeInterval(after)
         return Task.detached { await desk.ask(key, questions: [colour], askedBy: pid, at: moment, id: id) }
     }
@@ -27,11 +27,11 @@ final class PickerDeskTests: XCTestCase {
     /// What [asked] gave when it should not wait: a picker that waits all
     /// the same fails the case and is let go, not left to hang the run.
     private func letGoAtOnce(
-        _ asked: Task<[String]?, Never>,
+        _ asked: Task<PickerReply?, Never>,
         _ desk: PickerDesk,
         file: StaticString = #filePath,
         line: UInt = #line
-    ) async -> [String]? {
+    ) async -> PickerReply? {
         let done = Flag()
         Task { _ = await asked.value; done.raise() }
         for _ in 0..<500 where !done.raised {
@@ -60,7 +60,17 @@ final class PickerDeskTests: XCTestCase {
         XCTAssertEqual(desk.picker(vendor: .claude, ids: [nil, "other", "s1"])?.id, "p1")
         XCTAssertTrue(desk.answer(Self.key, id: "p1", answers: ["Blue"]))
         let answers = await asked.value
-        XCTAssertEqual(answers, ["Blue"])
+        XCTAssertEqual(answers, .answers(["Blue"]))
+        XCTAssertNil(desk.picker(Self.key))
+    }
+
+    func testAnAnswerWithNoWordReachesTheGuard() async {
+        let desk = PickerDesk()
+        let asked = Self.asking(desk, id: "p1")
+        await waitFor(desk, count: 1)
+        XCTAssertTrue(desk.answer(Self.key, id: "p1", answers: [nil]))
+        let answers = await asked.value
+        XCTAssertEqual(answers, .answers([nil]))
         XCTAssertNil(desk.picker(Self.key))
     }
 
@@ -77,6 +87,46 @@ final class PickerDeskTests: XCTestCase {
         desk.release(Self.key, at: Self.moment)
         let answers = await asked.value
         XCTAssertNil(answers)
+    }
+
+    /// The owner's Esc in the window reaches the guard as a refusal, and
+    /// the picker leaves the desk with it (the owner's task 209).
+    func testTheWindowsEscReachesTheGuard() async {
+        let desk = PickerDesk()
+        let asked = Self.asking(desk, id: "p1")
+        await waitFor(desk, count: 1)
+        XCTAssertFalse(desk.decline(Self.key, id: "older"))
+        XCTAssertFalse(desk.decline(PickerDesk.Key(vendor: .claude, sessionID: "s2"), id: "p1"))
+        XCTAssertTrue(desk.decline(Self.key, id: "p1"))
+        let reply = await asked.value
+        XCTAssertEqual(reply, .declined)
+        XCTAssertNil(desk.picker(Self.key))
+    }
+
+    /// Esc and the answers, the terminal's answer and Esc: the first wins,
+    /// and the one after it is told it was late.
+    func testTheFirstOfEscAndAnAnswerWins() async {
+        let desk = PickerDesk()
+        let answered = Self.asking(desk, id: "p1")
+        await waitFor(desk, count: 1)
+        XCTAssertTrue(desk.answer(Self.key, id: "p1", answers: ["Red"]))
+        XCTAssertFalse(desk.decline(Self.key, id: "p1"))
+        let answers = await answered.value
+        XCTAssertEqual(answers, .answers(["Red"]))
+
+        let declined = Self.asking(desk, id: "p2")
+        await waitFor(desk, count: 1)
+        XCTAssertTrue(desk.decline(Self.key, id: "p2"))
+        XCTAssertFalse(desk.answer(Self.key, id: "p2", answers: ["Red"]))
+        let refusal = await declined.value
+        XCTAssertEqual(refusal, .declined)
+
+        let letGo = Self.asking(desk, id: "p3", after: 1)
+        await waitFor(desk, count: 1)
+        desk.release(Self.key, at: Self.moment.addingTimeInterval(1))
+        XCTAssertFalse(desk.decline(Self.key, id: "p3"))
+        let none = await letGo.value
+        XCTAssertNil(none)
     }
 
     func testTheFirstAnswerWins() async {
@@ -118,7 +168,7 @@ final class PickerDeskTests: XCTestCase {
         await waitFor(desk, count: 1)
         XCTAssertTrue(desk.answer(Self.key, id: "p2", answers: ["Red"]))
         let answers = await next.value
-        XCTAssertEqual(answers, ["Red"])
+        XCTAssertEqual(answers, .answers(["Red"]))
 
         // An older end does not move the one kept, and another session's
         // says nothing of this one.
@@ -154,7 +204,7 @@ final class PickerDeskTests: XCTestCase {
         XCTAssertEqual(desk.picker(Self.key)?.id, "p2")
         XCTAssertTrue(desk.answer(Self.key, id: "p2", answers: ["Red"]))
         let secondAnswers = await second.value
-        XCTAssertEqual(secondAnswers, ["Red"])
+        XCTAssertEqual(secondAnswers, .answers(["Red"]))
     }
 
     /// A guard whose question reached the helper late, after its picker was
@@ -171,7 +221,7 @@ final class PickerDeskTests: XCTestCase {
         XCTAssertEqual(desk.picker(Self.key)?.id, "p2")
         XCTAssertTrue(desk.answer(Self.key, id: "p2", answers: ["Red"]))
         let newerAnswers = await newer.value
-        XCTAssertEqual(newerAnswers, ["Red"])
+        XCTAssertEqual(newerAnswers, .answers(["Red"]))
     }
 
     func testACancelledGuardLetsThePickerGo() async {
@@ -220,12 +270,20 @@ final class PickerDeskTests: XCTestCase {
         XCTAssertEqual(told.keys, [Self.key, Self.key])
     }
 
+    /// One word a question, or none for a question left unanswered: the
+    /// owner's «Submit» sends with some or all of them so, as the
+    /// terminal's does (the owner, 2026-12-10).
     func testAPickerIsAnsweredOnlyByOneWordAQuestion() {
         let picker = PendingPicker(id: "p", sessionID: "s1", since: Self.moment, questions: [Self.colour, Self.colour])
         XCTAssertTrue(picker.isAnswered(by: ["Red", "Blue, Red"]))
+        XCTAssertTrue(picker.isAnswered(by: ["Red", nil]))
+        XCTAssertTrue(picker.isAnswered(by: [nil, nil]))
         XCTAssertFalse(picker.isAnswered(by: ["Red"]))
+        XCTAssertFalse(picker.isAnswered(by: [nil]))
         XCTAssertFalse(picker.isAnswered(by: ["Red", ""]))
-        XCTAssertFalse(picker.isAnswered(by: ["Red", String(repeating: "x", count: PickerQuestion.longestText + 1)]))
+        XCTAssertFalse(picker.isAnswered(by: [nil, " \n"]))
+        XCTAssertTrue(picker.isAnswered(by: ["Red", String(repeating: "x", count: PickerQuestion.longestAnswer)]))
+        XCTAssertFalse(picker.isAnswered(by: ["Red", String(repeating: "x", count: PickerQuestion.longestAnswer + 1)]))
     }
 
     func testTheRowCarriesThePickerInTheSnapshot() throws {

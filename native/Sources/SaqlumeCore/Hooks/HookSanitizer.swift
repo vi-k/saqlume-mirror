@@ -104,8 +104,9 @@ enum HookSanitizer {
         case (.claude, "PostToolUse"): pickedAnswer(object)
         default: nil
         }
-        // The picker's questions with the answer to them, and only with it.
-        let question = vendor == .claude && event == "PostToolUse" && prompt != nil
+        // The picker's questions with the answer to them, and only once it
+        // is sent: sent with none, they come alone (`answeredNothing`).
+        let question = vendor == .claude && event == "PostToolUse" && (prompt != nil || answeredNothing(object))
             ? pickerQuestions(object) : nil
         let scheduledPrompt = vendor == .claude && event == "PostToolUse" ? armedWords(object) : nil
         let tookStep = event == "PostToolUse" && takesStep(object) ? true : nil
@@ -280,6 +281,21 @@ enum HookSanitizer {
         return said.isEmpty
             ? nil
             : SessionSummary.askText(said.joined(separator: "; "), keepingQuestions: true)
+    }
+
+    /// Whether Claude Code's picker was sent with no question answered: its
+    /// `PostToolUse` with `answers` empty, as **Submit** with nothing chosen
+    /// sends it, and the session reads «The user did not answer the
+    /// questions.» (the owner's measure, 2026-12-10). The conversation keeps
+    /// its questions then with no answer after them, for the window to say
+    /// so: «сейчас в ленте во втором вопросе непонятно, что я не ответил»
+    /// (the owner's task 209, 2026-12-10). A question taken back with Esc
+    /// comes with no `answers` at all, and says nothing here.
+    static func answeredNothing(_ object: [String: Any]) -> Bool {
+        guard object["tool_name"] as? String == "AskUserQuestion",
+              let answers = (object["tool_response"] as? [String: Any])?["answers"] as? [String: Any]
+        else { return false }
+        return !answers.values.contains { $0 is String }
     }
 
     /// The questions of Claude Code's picker as the agent asked them, for

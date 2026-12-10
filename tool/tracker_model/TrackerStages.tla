@@ -397,9 +397,11 @@ PassesOnWord(s, i) ==
 (* the gates their words name (task 127), and an optional stage they name *)
 (* though the item entered it before (task 170). A step from a stage the   *)
 (* item's cycle lacks goes back, to any stage of it                        *)
-(* (TrackerStageRules.isBack).                                             *)
+(* (TrackerStageRules.isBack). A step to the stage the item waits on       *)
+(* withdraws the wait as a step back does (the owner's word 2026-12-10),   *)
+(* but on the last stage: a redo there goes back.                          *)
 StageOK(s, i, k) ==
-    /\ k \in KeysOf(i) /\ k # stage[i]
+    /\ k \in KeysOf(i) /\ (k # stage[i] \/ (OwnerWaits(i) /\ k # Last))
     /\ IF ~Off(i) /\ Idx(i, k) > Idx(i, stage[i])
        THEN /\ ~Missed(i, entered[i])
             /\ IF PassesOnWord(s, i)
@@ -517,12 +519,15 @@ HandOverRight(s, i) ==
 (* feed (task 213), and then passes over in interactive the gates the      *)
 (* owner's words since the handing over name (task 127), and the stages    *)
 (* entered before they name (task 170). A step back goes from work or      *)
-(* review. On a stage its type took out of its cycle the task goes on to a *)
+(* review, and so does one to the stage the item waits on but the last:    *)
+(* what the owner asks to redo at a gate is redone on it (the owner's word *)
+(* 2026-12-10), at the last the review and checks come again after it.    *)
+(* On a stage its type took out of its cycle the task goes on to a         *)
 (* stage of the cycle the session chooses, as on a step back (the design   *)
 (* of task 104, "Смена типа на ходу").                                     *)
 StepRight(s, i, k) ==
     /\ holder[i] = s \/ (EpicLead(s, i) /\ holder[i] = None)
-    /\ k \in KeysOf(i) /\ k # stage[i]
+    /\ k \in KeysOf(i) /\ (k # stage[i] \/ (OwnerWaits(i) /\ k # Last))
     /\ IF stage[i] \in KeysOf(i) \cup {"none"} /\ Idx(i, k) > Idx(i, stage[i])
        THEN /\ \A j \in PassedOver(i, stage[i], k) : j \in Optional
             /\ ~Missed(i, visited[i])

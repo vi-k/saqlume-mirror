@@ -92,8 +92,9 @@ final class PickerQuestion {
   /// joined by ", ", as the picker itself answers.
   final bool multiSelect;
 
-  /// The longest answer the helper takes, in characters: the helper's
-  /// `PickerQuestion.longestText`.
+  /// The longest of the owner's own words, in characters: the helper's
+  /// `PickerQuestion.longestText`. The helper takes them after every option
+  /// of a question of several choices (`PickerQuestion.longestAnswer`).
   static const longestAnswer = 2000;
 
   static PickerQuestion? fromJson(Object? json) {

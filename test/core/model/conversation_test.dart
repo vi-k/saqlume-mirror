@@ -318,7 +318,8 @@ void main() {
         said('Первый, Второй'),
       ]);
 
-      // A question the owner left with no answer stands alone.
+      // A question the owner left with no answer has the window's word
+      // in its answer's place.
       expect(
         pickerAnswersInPlace([question, said('\u001CСледующее →\u001D Да')]),
         [
@@ -328,12 +329,193 @@ void main() {
           ),
           said('Да'),
           asked('Какие журналы удалить?\n- Первый\n- Второй'),
+          ConversationEntry(
+            kind: ConversationEntryKind.unanswered,
+            text: '',
+            at: at,
+          ),
         ],
       );
 
       // Nothing to place: the very list.
-      final plain = [before, question];
+      final plain = [before, said('дальше')];
       expect(identical(pickerAnswersInPlace(plain), plain), isTrue);
+    });
+
+    // As Claude Code's record of 2026-12-10 has the trial of task 209:
+    // «Your questions have been answered: "Проба #209, вопрос 1: на этот
+    // ответьте — какой вариант выбираете?"="Первый".», and «The user did
+    // not answer the questions.», `answers` empty, the helper's book
+    // keeping the questions then with no prompt after them. «сейчас в
+    // ленте во втором вопросе непонятно, что я не ответил. ответа нет, но
+    // это не сразу видно. нужно что-то явно написать» (the owner,
+    // 2026-12-10).
+    group('a question sent with no answer', () {
+      final sent = DateTime.utc(2026, 12, 10, 13, 20);
+      // The questions as `HookSanitizer.pickerQuestions` writes those of
+      // the record.
+      final probe = ConversationEntry(
+        kind: ConversationEntryKind.question,
+        text:
+            '**Вопрос 1**\n'
+            'Проба #209, вопрос 1: на этот ответьте — какой вариант '
+            'выбираете?\n'
+            '- Первый — Пробный вариант А\n'
+            '- Второй — Пробный вариант Б\n\n'
+            '**Вопрос 2**\n'
+            'Проба #209, вопрос 2: этот оставьте без ответа и нажмите '
+            '«Отправить».\n'
+            '- Красный — Пробный вариант\n'
+            '- Синий — Пробный вариант',
+        at: sent,
+      );
+      ConversationEntry entry(ConversationEntryKind kind, String text) =>
+          ConversationEntry(kind: kind, text: text, at: sent);
+      final first = entry(
+        ConversationEntryKind.question,
+        '**Вопрос 1**\n'
+        'Проба #209, вопрос 1: на этот ответьте — какой вариант выбираете?\n'
+        '- Первый — Пробный вариант А\n'
+        '- Второй — Пробный вариант Б',
+      );
+      final second = entry(
+        ConversationEntryKind.question,
+        '**Вопрос 2**\n'
+        'Проба #209, вопрос 2: этот оставьте без ответа и нажмите '
+        '«Отправить».\n'
+        '- Красный — Пробный вариант\n'
+        '- Синий — Пробный вариант',
+      );
+      final none = entry(ConversationEntryKind.unanswered, '');
+      final agent = ConversationEntry(
+        kind: ConversationEntryKind.answer,
+        text: 'Ответа нет.',
+        at: DateTime.utc(2026, 12, 10, 13, 21),
+      );
+
+      test('answered in part, the one left has the word under it', () {
+        expect(
+          pickerAnswersInPlace([
+            probe,
+            entry(
+              ConversationEntryKind.prompt,
+              '\u001CВопрос 1 →\u001D Первый',
+            ),
+            agent,
+          ]),
+          [
+            first,
+            entry(ConversationEntryKind.prompt, 'Первый'),
+            second,
+            none,
+            agent,
+          ],
+        );
+      });
+
+      test('sent with none answered, each question has it', () {
+        expect(pickerAnswersInPlace([probe, agent]), [
+          first,
+          none,
+          second,
+          none,
+          agent,
+        ]);
+        // Sent just now, the agent not yet on.
+        expect(pickerAnswersInPlace([probe]), [first, none, second, none]);
+      });
+
+      test('answered whole, none has it', () {
+        expect(
+          pickerAnswersInPlace([
+            probe,
+            entry(
+              ConversationEntryKind.prompt,
+              '\u001CВопрос 1 →\u001D Первый; \u001CВопрос 2 →\u001D Синий',
+            ),
+          ]).map((each) => each.kind),
+          isNot(contains(ConversationEntryKind.unanswered)),
+        );
+      });
+
+      test('the page writes the word behind the answer\'s sign, quiet and '
+          'in italics, under its question with no time', () {
+        final page = conversationPage(
+          pickerAnswersInPlace([
+            probe,
+            entry(
+              ConversationEntryKind.prompt,
+              '\u001CВопрос 1 →\u001D Первый',
+            ),
+          ]),
+          time: (at) => '${at.minute}',
+          unanswered: 'нет ответа',
+        );
+        expect(page.frames.map((frame) => frame.mark), ['?', '❯', '?', '❯']);
+        expect(page.frames.map((frame) => frame.aside), [
+          '20',
+          null,
+          null,
+          null,
+        ]);
+        expect(page.frames.map((frame) => frame.close), [
+          false,
+          true,
+          false,
+          true,
+        ]);
+        final answered = page.frames[1];
+        expect((answered.ink, answered.ground), (MdInk.said, MdGround.said));
+        final unanswered = page.frames[3];
+        expect(
+          (unanswered.ink, unanswered.ground),
+          (MdInk.said | MdInk.quiet, MdGround.said),
+        );
+        final words = page.text.indexOf('нет ответа');
+        expect(words, unanswered.start);
+        expect(unanswered.spans, [
+          (start: words, end: words + 'нет ответа'.length, ink: MdInk.italic),
+        ]);
+
+        final layout = MdLayout(
+          MdDoc.parse(page.text, frames: page.frames),
+          look: MdLook.text,
+          columns: 40,
+        );
+        final lines = [
+          for (var i = 0; i < layout.lineCount; i++)
+            layout.line(i).text.trimRight(),
+        ];
+        // Right under the second question's last way, as the first's
+        // answer stands under its own.
+        expect(lines.where((line) => line.startsWith('❯')), [
+          '❯ Первый',
+          '❯ нет ответа',
+        ]);
+        expect(lines.sublist(lines.length - 2), [
+          '  - Синий — Пробный вариант',
+          '❯ нет ответа',
+        ]);
+      });
+
+      test('it is the window\'s, shown with the prompts, not the tasks', () {
+        expect(
+          [
+            for (final filter in HistoryFilter.values)
+              filter.shows(ConversationEntryKind.unanswered),
+          ],
+          [true, false, true],
+        );
+        expect(
+          conversationEntriesFromJson({
+            'key': 'claude:abc',
+            'entries': [
+              {'kind': 'unanswered', 'text': '', 'at': '2026-12-10T13:20:00Z'},
+            ],
+          }),
+          isEmpty,
+        );
+      });
     });
 
     test('an answer finding no question of its own, or cut, leaves the pair '
@@ -506,7 +688,8 @@ void main() {
     expect(cut.frames.map((frame) => frame.mark), ['?', '❯', '❯']);
     expect(cut.frames.map((frame) => frame.close), [false, true, false]);
 
-    // A question left with no answer gives the time to none after it.
+    // A question left with no answer, the word in its answer's place,
+    // gives the time to none after it.
     final unanswered = conversationPage(
       pickerAnswersInPlace([
         ConversationEntry(
@@ -522,7 +705,13 @@ void main() {
       ]),
       time: (at) => '${at.minute}',
     );
-    expect(unanswered.frames.map((frame) => frame.aside), ['1', null, null]);
+    expect(unanswered.frames.map((frame) => frame.mark), ['?', '❯', '?', '❯']);
+    expect(unanswered.frames.map((frame) => frame.aside), [
+      '1',
+      null,
+      null,
+      null,
+    ]);
 
     // With the prompts the questions keep no ways: «но тут без вариантов
     // ответов. только название, вопрос и мой ответ».

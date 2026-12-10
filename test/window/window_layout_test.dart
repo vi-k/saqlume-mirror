@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/app/dashboard_section.dart';
 import 'package:saqlume/console/held_view.dart';
+import 'package:saqlume/console/offers_place.dart';
 import 'package:saqlume/console/session_heading.dart';
 import 'package:saqlume/core/model/conversation.dart';
 import 'package:saqlume/core/model/settings.dart';
@@ -1443,6 +1444,90 @@ void main() {
         expect(kept.sessionPanes.keys, [b]);
         expect(kept.heldViewOf(a), HeldView.full);
         expect(kept.heldViewOf(b), HeldView.compact);
+      });
+    });
+
+    // Whether the offers under the prompt of a session's Conversation are
+    // open, and the offer whose tab they show, kept for each row as its
+    // History is (task 219): a new session starts folded.
+    group('each row keeps its offers open or folded, and their tab', () {
+      const a = 'job:975e0f1b';
+      const b = 'terminal:t0000abcd';
+      const shown = (project: '/Users/owner/dev/app', item: 209, offer: 2);
+
+      test('a new row, and one of a layout written before them, is folded '
+          'on the first tab', () {
+        expect(WindowLayout.initial.offersOf(a), const OffersPlace());
+        final before = WindowLayout.decode(
+          '{"session_panes": {"$a": {"history_full": true}}}',
+        )!;
+        expect(before.offersOf(a), const OffersPlace());
+        expect(before.offersOf(b), const OffersPlace());
+      });
+
+      test('open and the tab shown survive a write and a read; folded on '
+          'the first tab is not written', () {
+        final layout = WindowLayout.initial.withOffersOf(
+          a,
+          const OffersPlace(open: true, shown: shown),
+        );
+        final written = layout.encode();
+        expect(written, contains('"offers_open":true'));
+        expect(
+          written,
+          contains(
+            '"offers_shown":{"project":"/Users/owner/dev/app",'
+            '"item":209,"offer":2}',
+          ),
+        );
+        final read = WindowLayout.decode(written)!;
+        expect(read.offersOf(a), const OffersPlace(open: true, shown: shown));
+        expect(read.offersOf(b), const OffersPlace());
+        final back = read.withOffersOf(a, const OffersPlace());
+        expect(back.sessionPanes, isEmpty);
+        expect(back.encode(), isNot(contains('offers_')));
+      });
+
+      test('the offers, the view and History of a row keep each other', () {
+        final layout = WindowLayout.initial
+            .withOffersOf(a, const OffersPlace(open: true, shown: shown))
+            .withHeldViewOf(a, HeldView.line)
+            .withHistoryDrawerOf(
+              a,
+              const HistoryDrawerPlace(full: true, filter: HistoryFilter.tasks),
+            );
+        expect(layout.offersOf(a), const OffersPlace(open: true, shown: shown));
+        final again = layout.withOffersOf(a, const OffersPlace(open: true));
+        expect(again.heldViewOf(a), HeldView.line);
+        expect(again.historyDrawerOf(a).full, isTrue);
+        expect(
+          WindowLayout.decode(again.encode())!.sessionPanes[a],
+          const SessionPanes(
+            historyFull: true,
+            historyFilter: HistoryFilter.tasks,
+            heldView: HeldView.line,
+            offersOpen: true,
+          ),
+        );
+      });
+
+      test('a tab this build cannot read is none', () {
+        final read = WindowLayout.decode(
+          '{"session_panes": {"$a": {"offers_open": true, '
+          '"offers_shown": {"project": "/p", "item": "209"}}, '
+          '"$b": {"offers_shown": 3}}}',
+        )!;
+        expect(read.offersOf(a), const OffersPlace(open: true));
+        expect(read.sessionPanes.keys, [a]);
+      });
+
+      test('a row that is gone forgets its offers', () {
+        final layout = WindowLayout.initial
+            .withOffersOf(a, const OffersPlace(open: true))
+            .withOffersOf(b, const OffersPlace(shown: shown));
+        final kept = layout.withSessionPanesKept((key) => key == b);
+        expect(kept.offersOf(a), const OffersPlace());
+        expect(kept.offersOf(b), const OffersPlace(shown: shown));
       });
     });
 

@@ -4,8 +4,9 @@
 (*                                                                         *)
 (* Источник: `PickerGuard` и `UnixSocketPickerGuardLine` моста хуков,      *)
 (* `PickerDesk` и `LiveHelperDaemon+Picker` helper, маршрут                *)
-(* `answer_picker` окна; дизайн                                            *)
-(* `docs/records/2026-12-02-picker-in-conversation-design.md`.             *)
+(* `answer_picker` и `decline_picker` окна; дизайн                         *)
+(* `docs/records/2026-12-02-picker-in-conversation-design.md`, Esc —       *)
+(* проект задачи 209.                                                      *)
 (*                                                                         *)
 (* Одна сессия задаёт пикеры по одному: 1, 2, … N. Пикер живёт в           *)
 (* терминале, и рядом с ним Claude Code запускает сторожа (хук             *)
@@ -16,6 +17,9 @@
 (* Stop; событие снимает вопрос, заданный не позже его времени, и helper   *)
 (* помнит время снятия (`letGo`). Новый вопрос сессии вытесняет прежний.   *)
 (* Esc убивает сторожа, helper видит выход процесса и снимает вопрос.      *)
+(* Esc в окне отдаёт сторожу отказ: он печатает `deny` с `interrupt`,      *)
+(* и Claude Code, если пикер ещё ждёт, снимает его и обрывает ход без      *)
+(* событий.                                                                *)
 (*                                                                         *)
 (* Helper может лечь и подняться: стол и память `letGo` пропадают,         *)
 (* сторож без helper просит снова с тем же временем, событие без helper    *)
@@ -52,11 +56,12 @@ P == 1..N
 Times == 1..(2 * N + 2)
 
 (* Пикер в терминале. *)
-TermStates == {"none", "live", "terminal", "window", "esc"}
+(* declined — снят отказом окна (Esc в карточке).                          *)
+TermStates == {"none", "live", "terminal", "window", "esc", "declined"}
 (* Сторож пикера: started — процесс поднят, времени нет; asking — просит  *)
-(* helper; waiting — его вопрос на столе; answers и nil — ответ helper    *)
-(* в пути к нему; done — процесс вышел.                                    *)
-GuardStates == {"none", "started", "asking", "waiting", "answers", "nil", "done"}
+(* helper; waiting — его вопрос на столе; answers, declined и nil — ответ *)
+(* helper в пути к нему; done — процесс вышел.                             *)
+GuardStates == {"none", "started", "asking", "waiting", "answers", "declined", "nil", "done"}
 
 VARIABLES
     term,      \* [P -> TermStates]
@@ -176,6 +181,19 @@ GuardPrint(p) ==
          ELSE UNCHANGED <<term, inflight, clock>>
     /\ UNCHANGED <<turn, since, up, restarts, waiting, letGo>>
 
+(* Отказ окна дошёл до сторожа: он печатает `deny` с `interrupt`. Пикер    *)
+(* ещё ждёт — Claude Code снимает его и обрывает ход, событий не шлёт:     *)
+(* ход за helper обрывает он сам (`cutTheTurn`), стол уже пуст. Уже        *)
+(* решён — отказ пропущен.                                                 *)
+GuardDeny(p) ==
+    /\ g[p] = "declined"
+    /\ g' = [g EXCEPT ![p] = "done"]
+    /\ IF term[p] = "live"
+         THEN /\ term' = [term EXCEPT ![p] = "declined"]
+              /\ turn' = "ended"
+         ELSE UNCHANGED <<term, turn>>
+    /\ UNCHANGED <<since, clock, up, restarts, waiting, letGo, inflight>>
+
 (* Ответа нет: сторож молчит и выходит, пикер остаётся терминалу.          *)
 GuardSilent(p) ==
     /\ g[p] = "nil"
@@ -192,6 +210,15 @@ WindowAnswer(p) ==
     /\ waiting = p
     /\ waiting' = 0
     /\ g' = [g EXCEPT ![p] = "answers"]
+    /\ UNCHANGED <<term, turn, since, clock, up, restarts, letGo, inflight>>
+
+(* Владелец жмёт Esc на карточке (`decline_picker`): стол отдаёт сторожу   *)
+(* отказ, первый ответ выигрывает, как у `WindowAnswer`.                   *)
+WindowDecline(p) ==
+    /\ up
+    /\ waiting = p
+    /\ waiting' = 0
+    /\ g' = [g EXCEPT ![p] = "declined"]
     /\ UNCHANGED <<term, turn, since, clock, up, restarts, letGo, inflight>>
 
 (* Процесс сторожа, чей вопрос на столе, вышел (`PickerDesk.watch`).      *)
@@ -230,7 +257,7 @@ Down ==
     /\ restarts' = restarts + 1
     /\ waiting' = 0
     /\ letGo' = 0
-    /\ g' = [q \in P |-> IF g[q] \in {"waiting", "answers", "nil"} THEN "asking" ELSE g[q]]
+    /\ g' = [q \in P |-> IF g[q] \in {"waiting", "answers", "declined", "nil"} THEN "asking" ELSE g[q]]
     /\ UNCHANGED <<term, turn, since, clock, inflight>>
 
 Up ==
@@ -246,8 +273,10 @@ NextEarly ==
     \/ EndTurn
     \/ \E p \in P : GuardAsk(p)
     \/ \E p \in P : GuardPrint(p)
+    \/ \E p \in P : GuardDeny(p)
     \/ \E p \in P : GuardSilent(p)
     \/ \E p \in P : WindowAnswer(p)
+    \/ \E p \in P : WindowDecline(p)
     \/ \E p \in P : Watch(p)
     \/ \E t \in Times : Deliver(t)
     \/ \E t \in Times : Lose(t)
@@ -263,8 +292,10 @@ NextLate ==
     \/ \E p \in P : GuardStamp(p)
     \/ \E p \in P : GuardAsk(p)
     \/ \E p \in P : GuardPrint(p)
+    \/ \E p \in P : GuardDeny(p)
     \/ \E p \in P : GuardSilent(p)
     \/ \E p \in P : WindowAnswer(p)
+    \/ \E p \in P : WindowDecline(p)
     \/ \E p \in P : Watch(p)
     \/ \E t \in Times : Deliver(t)
     \/ \E t \in Times : Lose(t)
@@ -293,7 +324,7 @@ TypeOK ==
 (* Шаги системы: сторожа и helper, без владельца и сессии.                *)
 SystemStep ==
     \/ \E p \in P : GuardStamp(p) \/ GuardAsk(p) \/ GuardPrint(p)
-                     \/ GuardSilent(p) \/ Watch(p)
+                     \/ GuardDeny(p) \/ GuardSilent(p) \/ Watch(p)
     \/ \E t \in Times : Deliver(t)
 
 (* Всё улеглось: helper жив, события дошли или пропали, и системе больше  *)

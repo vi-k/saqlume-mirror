@@ -89,6 +89,7 @@ class ConversationView extends StatefulWidget {
     this.trackerTasks,
     this.heldTasks,
     this.onAnswerPicker,
+    this.onDeclinePicker,
     this.pickerDrafts,
     this.pickerKeys,
     this.sent,
@@ -135,10 +136,16 @@ class ConversationView extends StatefulWidget {
 
   /// Sends the owner's answers to the picker the session waits on
   /// ([AgentSession.picker]), shown at the foot of the page
-  /// ([PickerCard]); whether the picker took them, null when they did not
-  /// reach it. None, and the picker is not shown.
-  final Future<bool?> Function(PendingPicker picker, List<String> answers)?
+  /// ([PickerCard]), null for a question left unanswered; whether the
+  /// picker took them, null when they did not reach it. None, and the
+  /// picker is not shown.
+  final Future<bool?> Function(PendingPicker picker, List<String?> answers)?
   onAnswerPicker;
+
+  /// Takes the picker the session waits on back from it, the owner's Esc on
+  /// its card ([PickerCard.onDecline]); whether the picker took it, null
+  /// when it did not reach it. None, and Esc does nothing to the card.
+  final Future<bool?> Function(PendingPicker picker)? onDeclinePicker;
 
   /// Where the picker's card keeps what the owner marked and typed over a
   /// restart of the window ([PickerCard.drafts]).
@@ -531,6 +538,7 @@ class _ConversationViewState extends State<ConversationView> {
       switch (entry.kind) {
         case ConversationEntryKind.answer ||
             ConversationEntryKind.question ||
+            ConversationEntryKind.unanswered ||
             ConversationEntryKind.failure:
           since = true;
         case ConversationEntryKind.prompt:
@@ -1407,11 +1415,13 @@ class _ConversationViewState extends State<ConversationView> {
     final whole = all.indexWhere((each) => identical(each, entry));
     if (whole < 0) return;
     // Where an entry starts does not hang on its time, but does on the
-    // signs of the ways to go on before it, as the whole page writes them.
+    // signs of the ways to go on before it, as the whole page writes them,
+    // and on the words in place of a picker's answer not sent.
     final summary = widget.session.summary;
     final frames = conversationPage(
       all,
       time: (_) => '',
+      unanswered: AppLocalizations.of(context)!.conversationPickerUnanswered,
       recommended: summary?.recommended ?? const [],
       drafts: summary?.drafts ?? const [],
       windowWays: _given.windowWays,
@@ -1804,6 +1814,7 @@ class _ConversationViewState extends State<ConversationView> {
             sent: Set.identity()..addAll(sent.map((each) => each.entry)),
             lost: Set.identity()..addAll(lost),
             lostAside: words.conversationPromptLost,
+            unanswered: words.conversationPickerUnanswered,
             ways: widget.filter == HistoryFilter.all,
             chosen: chosen,
             working: working,
@@ -1871,9 +1882,11 @@ class _ConversationViewState extends State<ConversationView> {
         ConversationEntryKind.prompt ||
         ConversationEntryKind.failure => true,
         // Nor the question of permission and its answers: they stand at
-        // the page's end while it is asked, and go with the answer.
+        // the page's end while it is asked, and go with the answer. Nor
+        // the word that a picker's question went unanswered: no prompt.
         ConversationEntryKind.answer ||
         ConversationEntryKind.question ||
+        ConversationEntryKind.unanswered ||
         ConversationEntryKind.suggestions ||
         ConversationEntryKind.permission ||
         ConversationEntryKind.permissionAnswers => false,
@@ -1950,6 +1963,10 @@ class _ConversationViewState extends State<ConversationView> {
                 drafts: widget.pickerDrafts,
                 keys: widget.pickerKeys,
                 onAnswer: (answers) => answer(picker, answers),
+                onDecline: switch (widget.onDeclinePicker) {
+                  final decline? => () => decline(picker),
+                  null => null,
+                },
               ),
             ),
           ),
@@ -2285,6 +2302,7 @@ class _HistoryMap extends StatefulWidget {
     ConversationEntryKind.failure => true,
     ConversationEntryKind.answer ||
     ConversationEntryKind.question ||
+    ConversationEntryKind.unanswered ||
     ConversationEntryKind.suggestions ||
     ConversationEntryKind.permission ||
     ConversationEntryKind.permissionAnswers => false,
@@ -3106,7 +3124,11 @@ class ConversationToEnd extends StatelessWidget {
 /// task 75, 2026-12-03, of the Prompts). The owner's answer to it, a prompt
 /// of the same moment ([pickerAnswersInPlace]), stands right under it with
 /// no time, and a question after it, of the same picker, without one too:
-/// the picker's time once, by its first question.
+/// the picker's time once, by its first question. A question sent with no
+/// answer has in its answer's place [unanswered], the page's words for it
+/// (a dash on a page given none), behind the answer's `❯`, quiet, mark and
+/// all, its words in italics, as nobody types them: «нужно что-то явно
+/// написать» (the owner's task 209, 2026-12-10).
 ///
 /// The ways to go on the session gave stand behind `›`, a line each, with
 /// no time, as the field under the console has them: «добавь подсказки в
@@ -3129,6 +3151,7 @@ class ConversationToEnd extends StatelessWidget {
   Set<ConversationEntry> sent = const {},
   Set<ConversationEntry> lost = const {},
   String lostAside = '',
+  String unanswered = '—',
   Set<String> chosen = const {},
   bool working = false,
   List<String> recommended = const [],
@@ -3213,6 +3236,28 @@ class ConversationToEnd extends StatelessWidget {
                   end: start + question.end,
                   ink: MdInk.question,
                 ),
+            ],
+          ),
+        );
+      // In place of the answer to a picker's question sent unanswered, as
+      // the answer stands: right under its question, behind `❯`, on the
+      // prompt's ground, with no time. Quiet as the ways spent, mark and
+      // all, its words in italics, as no words of the owner's are: «ответа
+      // нет, но это не сразу видно. нужно что-то явно написать» (the
+      // owner's task 209, 2026-12-10).
+      case ConversationEntryKind.unanswered:
+        final written = _escaped(unanswered);
+        text.write(written);
+        frames.add(
+          MdFrame(
+            start: start,
+            mark: '❯',
+            ink: MdInk.said | MdInk.quiet,
+            ground: MdGround.said,
+            close: true,
+            // The words in italics, the mark upright as the answer's.
+            spans: [
+              (start: start, end: start + written.length, ink: MdInk.italic),
             ],
           ),
         );
@@ -3706,9 +3751,10 @@ bool _pickedAt(List<ConversationEntry> entries, int index) =>
         entries[index].text.startsWith(pickerQuestionStart);
 
 /// Whether the entry of [entries] at [index] is a picker's: a question,
-/// or the answer to one.
+/// the answer to one, or the word that it was sent with none.
 bool _pickerOf(List<ConversationEntry> entries, int index) =>
     entries[index].kind == ConversationEntryKind.question ||
+    entries[index].kind == ConversationEntryKind.unanswered ||
     _answersAt(entries, index);
 
 /// A picker's [questions], a paragraph each, without their ways: each its
@@ -4056,6 +4102,7 @@ Object _sessionWaysList(DateTime at) => (sessionWaysAt: at);
         return (prompt: entries[after]);
       case ConversationEntryKind.answer ||
           ConversationEntryKind.question ||
+          ConversationEntryKind.unanswered ||
           ConversationEntryKind.failure ||
           ConversationEntryKind.suggestions ||
           ConversationEntryKind.permission ||

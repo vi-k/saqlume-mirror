@@ -8,6 +8,7 @@ import '../console/console_launch.dart';
 import '../console/console_link.dart' show consoleLinkInTab;
 import '../console/drawer_colour.dart';
 import '../console/held_view.dart';
+import '../console/offers_place.dart';
 import '../console/session_heading.dart';
 import '../console/shell_place.dart' show isTerminalId;
 import '../core/model/conversation.dart' show HistoryFilter;
@@ -20,6 +21,7 @@ import '../panel/block_colour.dart';
 import '../tracker/tracker_filter.dart' show TrackerShelf;
 import '../tracker/tracker_model.dart'
     show TrackerTaskType, trackerPageKey, trackerPageOf, trackerTabOf;
+import '../tracker/tracker_session_offers.dart' show SessionOfferKey;
 import 'panel_tab.dart';
 import 'tab_blocks.dart';
 
@@ -925,6 +927,8 @@ final class WindowLayout {
             : drawer.filter,
         historyFull: drawer.full,
         heldView: sessionPanes[key]?.heldView,
+        offersOpen: sessionPanes[key]?.offersOpen ?? false,
+        offersShown: sessionPanes[key]?.offersShown,
       ),
     );
   }
@@ -946,6 +950,35 @@ final class WindowLayout {
         historyFilter: panes.historyFilter,
         historyFull: panes.historyFull,
         heldView: view == HeldView.full ? null : view,
+        offersOpen: panes.offersOpen,
+        offersShown: panes.offersShown,
+      ),
+    );
+  }
+
+  /// How the offers under the prompt of the Conversation of the row [key]
+  /// were left ([SessionPanes.offersOpen], [SessionPanes.offersShown], task
+  /// 219): folded, the first tab, for a row with none, a new session's.
+  OffersPlace offersOf(String key) => switch (sessionPanes[key]) {
+    final panes? => OffersPlace(
+      open: panes.offersOpen,
+      shown: panes.offersShown,
+    ),
+    null => const OffersPlace(),
+  };
+
+  /// [place] as the offers of the row [key]; folded with no tab shown is
+  /// as a row with none, not kept.
+  WindowLayout withOffersOf(String key, OffersPlace place) {
+    final panes = sessionPanes[key] ?? const SessionPanes();
+    return _withPanes(
+      key,
+      SessionPanes(
+        historyFilter: panes.historyFilter,
+        historyFull: panes.historyFull,
+        heldView: panes.heldView,
+        offersOpen: place.open,
+        offersShown: place.shown,
       ),
     );
   }
@@ -2319,12 +2352,19 @@ final class HistoryDrawerPlace {
 /// the row, over a restart too. None is the full view, which a new session
 /// starts with: «вид 1. с остальным согласен» (the owner, 2026-12-09); a
 /// row in it is not written, and `held_view: 'full'` reads as it.
+///
+/// And how the offers under its Conversation's prompt were left
+/// ([offersOpen], [offersShown], task 219): open or folded, and the offer
+/// whose tab was shown. A new session's are folded, and so is a layout
+/// written before them.
 @immutable
 final class SessionPanes {
   const SessionPanes({
     this.historyFilter,
     this.historyFull = false,
     this.heldView,
+    this.offersOpen = false,
+    this.offersShown,
   });
 
   final HistoryFilter? historyFilter;
@@ -2336,11 +2376,20 @@ final class SessionPanes {
   /// ([WindowLayout.heldViewOf]); none, or [HeldView.full], the full one.
   final HeldView? heldView;
 
+  /// Whether the offers under the Conversation's prompt are open
+  /// ([WindowLayout.offersOf]).
+  final bool offersOpen;
+
+  /// The offer whose tab they showed; none, the first.
+  final SessionOfferKey? offersShown;
+
   /// As a row with none of its own: nothing worth keeping.
   bool get isDefault =>
       historyFilter == null &&
       !historyFull &&
-      (heldView == null || heldView == HeldView.full);
+      (heldView == null || heldView == HeldView.full) &&
+      !offersOpen &&
+      offersShown == null;
 
   SessionPanes copyWith({
     HistoryFilter? historyFilter,
@@ -2350,6 +2399,8 @@ final class SessionPanes {
     historyFilter: historyFilter ?? this.historyFilter,
     historyFull: historyFull ?? this.historyFull,
     heldView: heldView ?? this.heldView,
+    offersOpen: offersOpen,
+    offersShown: offersShown,
   );
 
   Map<String, Object?> toJson() => {
@@ -2357,6 +2408,13 @@ final class SessionPanes {
     if (historyFull) 'history_full': true,
     if (heldView case final view? when view != HeldView.full)
       'held_view': view.name,
+    if (offersOpen) 'offers_open': true,
+    if (offersShown case final shown?)
+      'offers_shown': {
+        'project': shown.project,
+        'item': shown.item,
+        'offer': shown.offer,
+      },
   };
 
   /// What was written; a filter or a view this build does not know is
@@ -2372,6 +2430,16 @@ final class SessionPanes {
       heldView: HeldView.values
           .where((known) => known.name == view)
           .firstOrNull,
+      offersOpen: value['offers_open'] == true,
+      offersShown: switch (value['offers_shown']) {
+        {
+          'project': final String project,
+          'item': final int item,
+          'offer': final int offer,
+        } =>
+          (project: project, item: item, offer: offer),
+        _ => null,
+      },
     );
   }
 
@@ -2380,15 +2448,23 @@ final class SessionPanes {
       other is SessionPanes &&
       other.historyFilter == historyFilter &&
       other.historyFull == historyFull &&
-      other.heldView == heldView;
+      other.heldView == heldView &&
+      other.offersOpen == offersOpen &&
+      other.offersShown == offersShown;
 
   @override
-  int get hashCode => Object.hash(historyFilter, historyFull, heldView);
+  int get hashCode => Object.hash(
+    historyFilter,
+    historyFull,
+    heldView,
+    offersOpen,
+    offersShown,
+  );
 
   @override
   String toString() =>
       'SessionPanes(history: $historyFilter, full: $historyFull, '
-      'held: $heldView)';
+      'held: $heldView, offers open: $offersOpen, shown: $offersShown)';
 }
 
 /// The stored panes this build can read: a key of [isFileTabsKey]'s shape;

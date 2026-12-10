@@ -14,10 +14,12 @@ import '../console/console_font.dart';
 import '../console/console_link.dart';
 import '../console/console_session.dart';
 import '../console/console_view.dart';
+import '../console/conversation_offers.dart' show SessionOffers;
 import '../console/conversation_view.dart' show ConversationTasks;
 import '../console/drawer_colour.dart';
 import '../console/drawer_menu.dart';
 import '../console/held_view.dart';
+import '../console/offers_place.dart';
 import '../console/session_words.dart'
     show ClosedTask, HeldKind, HeldTask, HeldTasks;
 import '../console/shell_terminal.dart';
@@ -45,8 +47,10 @@ import '../tracker/tracker_book.dart';
 import '../tracker/tracker_model.dart';
 import '../tracker/tracker_new_view.dart';
 import '../tracker/tracker_numbers.dart' show trackerKnownNumbers;
+import '../tracker/tracker_offers.dart' show trackerRefusalSaid;
 import '../tracker/tracker_row_parts.dart' show trackerNextType;
 import '../tracker/tracker_rows.dart' show TrackerHeldCards;
+import '../tracker/tracker_session_offers.dart';
 import '../tracker/tracker_task_view.dart';
 import '../world/view/world_page.dart';
 import '../world/world_runner.dart';
@@ -270,8 +274,23 @@ class _CentrePagesState extends State<CentrePages> {
     widget.conductor.removeListener(_filesKeyMoved);
     _consoleArea.dispose();
     _reveals.dispose();
+    _offerNotes?.dispose();
     super.dispose();
   }
+
+  /// The notes of the offers the Conversations list, read from the feeds
+  /// of [book]'s items ([TrackerOfferNotes]): one for the window, made anew
+  /// with another book.
+  TrackerOfferNotes _offerNotesOf(TrackerBook book) {
+    final notes = _offerNotes;
+    if (notes != null && identical(_offerNotesBook, book)) return notes;
+    notes?.dispose();
+    _offerNotesBook = book;
+    return _offerNotes = TrackerOfferNotes(book.task);
+  }
+
+  TrackerOfferNotes? _offerNotes;
+  TrackerBook? _offerNotesBook;
 
   /// Other files in the centre, another page's or a console's the conductor
   /// has come to show: the Open Files block reads them, as nothing the panel
@@ -1061,6 +1080,7 @@ class _CentrePagesState extends State<CentrePages> {
                                       ),
                                 read: controller.conversation,
                                 onAnswerPicker: controller.answerPicker,
+                                onDeclinePicker: controller.declinePicker,
                                 onAnswerPermission: controller.answerPermission,
                                 pickerDrafts: conductor.pickerDrafts,
                                 promptDrafts: conductor.promptDrafts,
@@ -1104,6 +1124,26 @@ class _CentrePagesState extends State<CentrePages> {
                                     ),
                                   _ => null,
                                 },
+                                // The offers waiting on the items it holds
+                                // or leads, under its prompt (task 219).
+                                offers: switch (widget.tracker) {
+                                  final tracker? when key != null =>
+                                    _SessionOffers(
+                                      tracker,
+                                      _offerNotesOf(tracker),
+                                      _tabs.value[key]?.held ?? const [],
+                                      AppLocalizations.of(context)!,
+                                      _openItem,
+                                    ),
+                                  _ => null,
+                                },
+                                offersPlace: key == null
+                                    ? const OffersPlace()
+                                    : widget.window.layout.offersOf(key),
+                                onOffersPlace: key == null
+                                    ? null
+                                    : (place) =>
+                                          widget.window.setOffersOf(key, place),
                                 onKeep: _keep,
                                 onConsole: key == null
                                     ? null
@@ -2144,6 +2184,90 @@ final class _SessionHeld implements HeldTasks {
 
   @override
   int get hashCode => Object.hash(book, Object.hashAll(paths), words, key);
+}
+
+/// The open offers of the items a session holds or leads, the tabs
+/// [paths] of its tasks and epics ([trackerSessionOffers]), for its
+/// Conversation to list under its prompt (task 219), their notes read by
+/// [notes]. A decision goes as a press under an offer in its feed sends it
+/// ([TrackerBook.decideOffer]), in the owner's [words]; the task it makes
+/// is not opened: «Владелец разбирает список подряд и остаётся в Беседе».
+/// [onOpenItem] opens an item's tab, as `#12` on the page does.
+final class _SessionOffers implements SessionOffers {
+  _SessionOffers(
+    this.book,
+    this.notes,
+    this.paths,
+    this.words,
+    this.onOpenItem,
+  );
+
+  final TrackerBook book;
+  final TrackerOfferNotes notes;
+  final List<String> paths;
+  final AppLocalizations words;
+  final void Function(String project, int number) onOpenItem;
+
+  /// Asks [notes] for the feeds of those not read, or changed.
+  @override
+  List<SessionOffer> get offers {
+    final offers = trackerSessionOffers(
+      listOf: book.list,
+      held: paths,
+      notes: notes,
+    );
+    notes.want(offers, listOf: book.list);
+    return offers;
+  }
+
+  @override
+  Future<String?> decide(
+    SessionOffer offer,
+    TrackerOfferDecision decision,
+  ) async {
+    try {
+      await book.decideOffer(
+        offer.project,
+        TrackerDecideOffer(
+          number: offer.item,
+          offer: offer.offer,
+          decision: decision,
+        ),
+        words: words,
+      );
+    } on Object catch (error) {
+      return trackerRefusalSaid(words, error);
+    }
+    return null;
+  }
+
+  @override
+  void open(String project, int item) => onOpenItem(project, item);
+
+  @override
+  void addListener(VoidCallback listener) {
+    book.addListener(listener);
+    notes.addListener(listener);
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    book.removeListener(listener);
+    notes.removeListener(listener);
+  }
+
+  // Made anew with each build: the same book and tabs are the same offers,
+  // and the block keeps listening.
+  @override
+  bool operator ==(Object other) =>
+      other is _SessionOffers &&
+      identical(other.book, book) &&
+      identical(other.notes, notes) &&
+      listEquals(other.paths, paths) &&
+      other.words == words;
+
+  @override
+  int get hashCode => Object.hash(book, notes, Object.hashAll(paths), words);
 }
 
 /// The tasks of the tracker of a session's folder [cwd], for its

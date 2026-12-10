@@ -77,14 +77,19 @@ extension LiveHelperDaemon {
     /// Only while the row still says it waits for permission: a word of the
     /// session's since is the newer one, and a row standing in its file's
     /// `waitingInput` (a question lent after a restart, `PermissionAsk.shown`)
-    /// needs none. The row alone: what the turn owes the summary is
-    /// [endTheTurn(_:)]'s.
-    func cutTheTurn(_ key: PermissionDesk.Key) async {
+    /// needs none. [waits] says whether the row still waits on the question
+    /// taken back: for the picker's Esc in the window
+    /// (`declinePicker`), its card on the row as well. The row alone: what
+    /// the turn owes the summary is [endTheTurn(_:)]'s.
+    func cutTheTurn(
+        _ key: PermissionDesk.Key,
+        waits: (AgentSession) -> Bool = { $0.state == AgentSessionState.waitingPermission.rawValue }
+    ) async {
         let rows = shared.snapshot()?.agents ?? []
         guard let rowID = leaseHolderNamer(rows: rows)
             .view(.session(vendor: key.vendor, sessionID: key.sessionID)).rowId,
             let row = rows.first(where: { $0.id == rowID }),
-            row.state == AgentSessionState.waitingPermission.rawValue
+            waits(row)
         else { return }
         let event = HookEvent(
             vendor: key.vendor, event: "Interrupt", sessionID: key.sessionID, cwdBasename: row.cwdBasename,
@@ -107,7 +112,7 @@ extension LiveHelperDaemon {
     /// the terminal, which Claude Code says nothing else of, not even
     /// `Stop`; but another hook may have decided first, or the guard's
     /// patience run out and the terminal asked. So the row's turn is cut at
-    /// once ([cutTheTurn(_:)]), and the summary's turn ends lazily: the
+    /// once ([cutTheTurn(_:waits:)]), and the summary's turn ends lazily: the
     /// guess is kept (`turnsLikelyCut`), and the session's next word
     /// settles it ([settleTheCutGuess(_:)]). Kept at the moment the bridge's
     /// end is heard, before the helper's actor takes the rest: a call's

@@ -549,7 +549,7 @@ final class TrackerWorkflowTests: XCTestCase {
                 ],
                 trial: [
                     "When the task has a mockup from Design,", "\"mockup | made\"",
-                    "not in how the mockup was drawn", "A difference you can mend goes back to Build",
+                    "not in how the mockup was drawn", "A difference you can mend you mend before the showing",
                     "in interactive mode at this gate, in auto at acceptance", "\"before | after\"",
                     "the states the fix changes or touches", "taken from the old code",
                 ],
@@ -562,7 +562,7 @@ final class TrackerWorkflowTests: XCTestCase {
                 ],
                 trial: [
                     "Если у задачи есть макет с Проектирования,", "«макет | сделано»",
-                    "а не по способу рисования", "Расхождение, которое можно исправить, — возврат к реализации",
+                    "а не по способу рисования", "Расхождение, которое можно исправить, исправь до показа",
                     "в интерактивном режиме на этих воротах, в авто — на приёмке", "«было | стало»",
                     "по состояниям, которые правка меняет или задевает", "снимай со старого кода",
                 ],
@@ -677,6 +677,71 @@ final class TrackerWorkflowTests: XCTestCase {
             }
             let standard = flat(TrackerWorkflowStandard.text(language))
             for phrase in try XCTUnwrap(projectBar[language]) {
+                XCTAssertFalse(standard.contains(phrase), "\(language): \(phrase)")
+            }
+        }
+    }
+
+    // What the trial finds it mends in place, and what the owner looks at
+    // gets its tests at the end of the trial, in both languages, and a copy
+    // hears of it by the new version (the owner's word 2026-12-10): the owner
+    // often sent a shown change back, each redo went to Build and back, the
+    // tests written for the rejected look were lost, and sessions took to
+    // showing at Build to get round it.
+    func testTheTrialMendsWhatItFindsInPlace() throws {
+        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 16)
+        let says: [AppLanguage.Resolved: [String: [String]]] = [
+            .en: [
+                "build": [
+                    "The stage ends with the change made and working",
+                    "gets its tests at the end of the trial",
+                    "Showing the work to the owner is the trial's, not Build's",
+                ],
+                "trial": [
+                    "Mend what the trial finds here, without going back to Build",
+                    "Go back to Build only when the redo changes the approach",
+                    "A request to redo is no acceptance: redo it here",
+                    "A task handed over goes back to work by set_stage to this same stage",
+                    "Before you leave the trial, cover with tests",
+                ],
+                "acceptance": ["A redo asked for here goes back to Build"],
+            ],
+            .ru: [
+                "build": [
+                    "Итог этапа — изменение сделано и работает",
+                    "покрывай тестами в конце пробы",
+                    "Показ владельцу — дело пробы, а не реализации",
+                ],
+                "trial": [
+                    "Найденное на пробе исправляй здесь же, не возвращаясь к реализации",
+                    "К реализации возвращайся, только когда переделка меняет подход",
+                    "Просьба переделать — не принятие: переделай здесь же",
+                    "Сданную задачу возвращают в работу шагом set_stage на этот же этап",
+                    "Перед уходом с пробы покрой тестами",
+                ],
+                "acceptance": ["Переделка, о которой просят здесь, идёт назад на реализацию"],
+            ],
+        ]
+        // The old way back for every redo is gone.
+        let gone: [AppLanguage.Resolved: [String]] = [
+            .en: ["go back to Build, redo", "A failure goes back to Build", "goes back to Build before the showing"],
+            .ru: ["вернись к реализации, переделай", "Не работает — вернись к реализации", "возврат к реализации до показа"],
+        ]
+        // A stage's text breaks its lines where the file does.
+        func flat(_ text: String) -> String {
+            text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+        for language in AppLanguage.Resolved.allCases {
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            let task = try XCTUnwrap(workflow.cycles[.task])
+            for (stage, phrases) in try XCTUnwrap(says[language]) {
+                let text = flat(try XCTUnwrap(task.stages.first { $0.id == stage }).text)
+                for phrase in phrases {
+                    XCTAssertTrue(text.contains(phrase), "\(language) \(stage): \(phrase)")
+                }
+            }
+            let standard = flat(TrackerWorkflowStandard.text(language))
+            for phrase in try XCTUnwrap(gone[language]) {
                 XCTAssertFalse(standard.contains(phrase), "\(language): \(phrase)")
             }
         }

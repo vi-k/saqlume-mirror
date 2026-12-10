@@ -1838,12 +1838,13 @@ final class AppController extends ChangeNotifier {
     await _native.askForScreenRecording().onError((_, _) {});
   }
 
-  /// The owner's answers to [picker], one a question in its order: Saqlume's
-  /// picker guard hands them to Claude Code as the picker's own. `false`
+  /// The owner's answers to [picker], one a question in its order, null
+  /// for a question left unanswered: Saqlume's picker guard hands them to
+  /// Claude Code as the picker's own, leaving that question out. `false`
   /// when the picker no longer waits — the terminal answered first, the turn
   /// ended; null when the answers did not reach it — no helper, or the
   /// helper refused them — and the window says so.
-  Future<bool?> answerPicker(PendingPicker picker, List<String> answers) =>
+  Future<bool?> answerPicker(PendingPicker picker, List<String?> answers) =>
       _attempt<bool>(() async {
         final payload = await _client.request<Map<String, Object?>>(
           type: 'answer_picker',
@@ -1856,6 +1857,24 @@ final class AppController extends ChangeNotifier {
         );
         return payload['taken'] == true;
       });
+
+  /// The owner's Esc on [picker]'s card: Saqlume's picker guard takes the
+  /// question back from the session as Esc in the terminal does, the turn
+  /// stopped. `false` when the picker no longer waits — the terminal or
+  /// the turn's end was first; null when the Esc did not reach it — no
+  /// helper, or one that does not know it — and the card says so. The
+  /// owner's task 209: Esc in the picker «снимает вопрос в самой сессии».
+  Future<bool?> declinePicker(PendingPicker picker) => _attempt<bool>(() async {
+    final payload = await _client.request<Map<String, Object?>>(
+      type: 'decline_picker',
+      payload: {
+        'vendor': 'claude',
+        'session_id': picker.sessionId,
+        'id': picker.id,
+      },
+    );
+    return payload['taken'] == true;
+  });
 
   /// The owner's answer to the question of permission [ask], the one at
   /// [option] among its answers: Saqlume's permission guard hands it to

@@ -53,6 +53,103 @@ final class LiveHelperDaemonPickerTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// «Submit» with no answer, as the terminal's: the question unanswered
+    /// goes to the guard as `null`, for it to leave the question out of
+    /// Claude Code's `answers` (the owner, 2026-12-10).
+    func testTheWindowsAnswerWithNoWordGoesToTheGuard() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+
+        let asked = Self.ask(running.daemon)
+        let picker = try await Self.rowPicker(of: running, present: true)
+        let taken = try await running.daemon.handle(.answerPicker(Self.answer(picker, nil)), context: .inProcess)
+        XCTAssertEqual(taken.payload, ["taken": .bool(true)])
+        let answered = try await asked.value
+        XCTAssertEqual(answered.payload, ["answers": .array([.null])])
+        _ = try await Self.rowPicker(of: running, present: false)
+        await running.runtime.shutdown()
+    }
+
+    /// The owner's Esc on the card in the window (`decline_picker`): the
+    /// owner's alone, told to the waiting guard as `declined`, and the turn
+    /// its `deny` with `interrupt` stops ends here too, Claude Code saying
+    /// nothing more of it: the row waits for the owner's prompt, and the
+    /// cut turn's summary is owed no more (the owner's task 209).
+    func testTheWindowsEscDeclinesThePickerAndCutsTheTurn() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        // The picker's own question of permission, as the hooks say it.
+        try await Self.hook("PermissionRequest", prompt: nil, running: running)
+        await running.daemon.runSamplingCycle()
+        let waiting = try await Self.row(of: running)
+        XCTAssertEqual(waiting.state, AgentSessionState.waitingPermission.rawValue)
+        running.daemon.sessionSummaries.setAsk(vendor: .claude, sessionID: Self.sessionA, ask: "first", at: Self.now)
+        try await running.daemon.summaryDueBox?.put("due", vendor: .claude, sessionID: Self.sessionA)
+
+        let asked = Self.ask(running.daemon)
+        let picker = try await Self.rowPicker(of: running, present: true)
+        let decline = PickerDecline(vendor: .claude, sessionID: Self.sessionA, id: picker?.id ?? "")
+        for context in [RequestContext(callerIdentity: Self.agent.identity), .unknown] {
+            do {
+                _ = try await running.daemon.handle(.declinePicker(decline), context: context)
+                XCTFail("a session took its picker back for the owner")
+            } catch let failure as any HelperRouteFailure {
+                XCTAssertEqual(failure.routeFailureCode, "owner_only_setting")
+            }
+        }
+
+        fixture.clock.advance(by: 2)
+        let taken = try await running.daemon.handle(.declinePicker(decline), context: .inProcess)
+        XCTAssertEqual(taken.type, "picker_decline")
+        XCTAssertEqual(taken.payload, ["taken": .bool(true)])
+        let answered = try await asked.value
+        XCTAssertEqual(answered.type, "picker_answered")
+        XCTAssertEqual(answered.payload, ["answers": .null, "declined": .bool(true)])
+        _ = try await Self.rowPicker(of: running, present: false)
+        await running.daemon.runSamplingCycle()
+        let row = try await Self.row(of: running)
+        XCTAssertEqual(row.state, AgentSessionState.waitingInput.rawValue)
+        let due = await running.daemon.summaryDueBox?.read(vendor: .claude, sessionID: Self.sessionA)
+        XCTAssertNil(due, "the cut turn's summary is owed no more")
+
+        // Late: the picker no longer waits, and the turn is left alone.
+        let late = try await running.daemon.handle(.declinePicker(decline), context: .inProcess)
+        XCTAssertEqual(late.payload, ["taken": .bool(false)])
+        await running.runtime.shutdown()
+    }
+
+    /// Esc come after the terminal's answer finds no picker: the session's
+    /// turn goes on, and the helper says nothing of it.
+    func testTheWindowsEscAfterTheTerminalsAnswerLeavesTheTurn() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        try await Self.hook("PermissionRequest", prompt: nil, running: running)
+        let asked = Self.ask(running.daemon)
+        let picker = try await Self.rowPicker(of: running, present: true)
+        try await Self.hook("PostToolUse", prompt: "\u{1C}Colour →\u{1D} Red", running: running)
+        _ = try await asked.value
+        try await running.daemon.summaryDueBox?.put("due", vendor: .claude, sessionID: Self.sessionA)
+        await running.daemon.runSamplingCycle()
+        let before = try await Self.row(of: running).state
+
+        fixture.clock.advance(by: 2)
+        let decline = PickerDecline(vendor: .claude, sessionID: Self.sessionA, id: picker?.id ?? "")
+        let late = try await running.daemon.handle(.declinePicker(decline), context: .inProcess)
+        XCTAssertEqual(late.payload, ["taken": .bool(false)])
+        await running.daemon.runSamplingCycle()
+        let row = try await Self.row(of: running)
+        XCTAssertEqual(row.state, before, "no Interrupt of the helper's")
+        let due = await running.daemon.summaryDueBox?.read(vendor: .claude, sessionID: Self.sessionA)
+        XCTAssertEqual(due, "due")
+        await running.runtime.shutdown()
+    }
+
     func testTheTerminalsAnswerLetsThePickerGoUnanswered() async throws {
         let fixture = try Self.fixture()
         defer { fixture.remove() }
@@ -99,7 +196,7 @@ final class LiveHelperDaemonPickerTests: XCTestCase {
     /// words are, the first of them was refused. Codex's review of
     /// 2026-12-03, finding 4.
     func testTheOwnersWordsGoAsTyped() throws {
-        func decode(_ word: String) throws -> [String]? {
+        func decode(_ word: String) throws -> [String?]? {
             let request = try HelperRouteRequest.decode(kind: .answerPicker, payload: [
                 "vendor": .string("claude"), "session_id": .string(Self.sessionA), "id": .string("p1"),
                 "answers": .array([.string(word)]),
@@ -111,12 +208,35 @@ final class LiveHelperDaemonPickerTests: XCTestCase {
             "Спросить 👩‍💻, \"да\"", "строка\n\n  ещё\u{00AD}",
             String(repeating: "я", count: PickerQuestion.longestText),
             String(repeating: "👩‍💻", count: PickerQuestion.longestText),
+            // Every option of several choices, each as long as a label
+            // may be, and his own words after them (the owner, 2026-12-10).
+            (Array(repeating: String(repeating: "л", count: PickerQuestion.longestName), count: PickerQuestion.mostOptions)
+                + [String(repeating: "я", count: PickerQuestion.longestText)]).joined(separator: ", "),
         ] {
             XCTAssertEqual(try decode(word), [word])
         }
-        for word in [String(repeating: "я", count: PickerQuestion.longestText + 1), " \n "] {
+        for word in [String(repeating: "я", count: PickerQuestion.longestAnswer + 1), " \n "] {
             XCTAssertThrowsError(try decode(word))
         }
+    }
+
+    /// A question left unanswered by «Submit» is `null` in its place, as
+    /// the route's fixture, which the window reads too, says (the owner,
+    /// 2026-12-10).
+    func testAQuestionUnansweredIsNull() throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("protocol/fixtures/requests/answer_picker.jsonl")
+        var read: [[String?]] = []
+        for line in try String(contentsOf: url, encoding: .utf8).split(separator: "\n") {
+            guard case let .object(message) = try JSONDecoder().decode(JSONValue.self, from: Data(line.utf8)),
+                  case let .object(payload)? = message["payload"],
+                  case let .answerPicker(answer) = try HelperRouteRequest.decode(kind: .answerPicker, payload: payload)
+            else { return XCTFail(String(line)) }
+            read.append(answer.answers)
+        }
+        XCTAssertEqual(read, [["Blue"], ["Red", nil], [nil, nil]])
     }
 
     func testAPickerTheHelperStopsWaitingOnIsAskedAgain() async throws {
@@ -160,7 +280,7 @@ final class LiveHelperDaemonPickerTests: XCTestCase {
         return Task.detached { try await daemon.handle(.askPicker(ask), context: .unknown) }
     }
 
-    private static func answer(_ picker: PendingPicker?, _ word: String) -> PickerAnswer {
+    private static func answer(_ picker: PendingPicker?, _ word: String?) -> PickerAnswer {
         PickerAnswer(vendor: .claude, sessionID: sessionA, id: picker?.id ?? "", answers: [word])
     }
 

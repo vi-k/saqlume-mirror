@@ -9,20 +9,34 @@ import Foundation
 /// `docs/records/2026-12-02-picker-in-conversation-design.md`.
 extension LiveHelperDaemon {
     /// The guard's question, answered with the owner's answers, one a
-    /// question, or with none when the picker was let go unanswered: the
-    /// terminal answered, the turn ended, the bridge went away. `again`
-    /// says the helper stopped waiting for its own sake — it is stopping —
-    /// and the guard asks the next helper: the picker still waits in the
-    /// terminal, and its card would go from the window with this helper.
+    /// question, `null` for one he left unanswered — a guard of a build
+    /// before it reads no answers then and leaves the picker to the
+    /// terminal —, or with none when the picker was let go unanswered: the
+    /// terminal answered, the turn ended, the bridge went away. `declined`
+    /// says the owner pressed Esc on its card in the window: the guard
+    /// takes the question back from the session, and a guard of a build
+    /// before it, which knows no such word, reads no answers and leaves the
+    /// picker to the terminal. `again` says the helper stopped waiting for
+    /// its own sake — it is stopping — and the guard asks the next helper:
+    /// the picker still waits in the terminal, and its card would go from
+    /// the window with this helper.
     func askPicker(_ ask: PickerAsk) async -> HelperRouteResponse {
-        let answers = await pickerDesk.ask(
+        let reply = await pickerDesk.ask(
             PickerDesk.Key(vendor: ask.vendor, sessionID: ask.sessionID),
             questions: ask.questions,
             askedBy: ask.pid,
             at: ask.since ?? dependencies.clock()
         )
-        var payload: [String: JSONValue] = ["answers": answers.map { .array($0.map(JSONValue.string)) } ?? .null]
-        if answers == nil, Task.isCancelled { payload["again"] = .bool(true) }
+        var payload: [String: JSONValue]
+        switch reply {
+        case let .answers(answers)?:
+            payload = ["answers": .array(answers.map { $0.map(JSONValue.string) ?? .null })]
+        case .declined?:
+            payload = ["answers": .null, "declined": .bool(true)]
+        case nil:
+            payload = ["answers": .null]
+            if Task.isCancelled { payload["again"] = .bool(true) }
+        }
         return HelperRouteResponse(type: "picker_answered", payload: payload)
     }
 
@@ -40,6 +54,37 @@ extension LiveHelperDaemon {
             answers: answer.answers
         )
         return HelperRouteResponse(type: "picker_answer", payload: ["taken": .bool(taken)])
+    }
+
+    /// The owner's Esc on a session's picker in the window: the guard takes
+    /// the question back from the session with Claude Code's `deny` and
+    /// `interrupt`, which stops the turn as Esc in the terminal does, and
+    /// Claude Code says nothing more of it (the probe of 2026-12-09, on a
+    /// question of permission). So the helper ends the turn itself: the
+    /// row's, while it still waits on the picker ([cutTheTurn(_:waits:)]),
+    /// and the summary's ([endTheTurn(_:)]). `taken` is false when the
+    /// picker no longer waits — the terminal, the turn's end or the
+    /// window's answer was first —, and the turn is left as it is. A
+    /// session taking back its own picker is refused: the Esc is the
+    /// owner's.
+    func declinePicker(_ decline: PickerDecline, context: RequestContext) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else {
+            throw LiveHelperDaemonError.ownerOnlySetting
+        }
+        let taken = pickerDesk.decline(
+            PickerDesk.Key(vendor: decline.vendor, sessionID: decline.sessionID),
+            id: decline.id
+        )
+        if taken {
+            let key = PermissionDesk.Key(vendor: decline.vendor, sessionID: decline.sessionID)
+            // Read before the desk's change reaches the row: the row still
+            // carries the picker taken back.
+            await cutTheTurn(key) { row in
+                row.state == AgentSessionState.waitingPermission.rawValue || row.picker?.id == decline.id
+            }
+            endTheTurn(key)
+        }
+        return HelperRouteResponse(type: "picker_decline", payload: ["taken": .bool(taken)])
     }
 
     /// Puts the picker [key] waits on, or none, on its row at once rather

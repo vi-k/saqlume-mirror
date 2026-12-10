@@ -133,7 +133,12 @@ final class PickerGuardTests: XCTestCase {
             ("Stage «A», B, Other", "Stage\n«A»,  B, Other"),
             ("Red, Blue", "Red, Blue"),
             ("Other, Red, Blue", "Other, Red, Blue"),
-            ("Stage «A», B, Mine", "Stage «A», B, Mine"),
+            // The options marked and his own words after them, of several
+            // choices (the owner, 2026-12-10): the options as asked, the
+            // words as typed.
+            ("Stage «A», B, Mine", "Stage\n«A»,  B, Mine"),
+            ("Stage «A», B, Other, Mine, too", "Stage\n«A»,  B, Other, Mine, too"),
+            ("Mine, Stage «A», B", "Mine, Stage «A», B"),
             ("Mine", "Mine"),
         ] {
             let line = Line(answers: [said])
@@ -146,15 +151,98 @@ final class PickerGuardTests: XCTestCase {
         }
     }
 
+    /// Of one choice, his own words are his alone: an option's label at
+    /// their start is not taken for one.
+    func testOwnWordsOfOneChoiceGoAsTyped() throws {
+        let question: [String: Any] = [
+            "question": "Where?", "multiSelect": false,
+            "options": [["label": "Stage\n«A»,  B"], ["label": "Other"]],
+        ]
+        let line = Line(answers: ["Stage «A», B, Mine"])
+        let output = try XCTUnwrap(PickerGuard(line: line).answer(vendor: .claude, input: Self.request(questions: [question])))
+        let json = try JSONDecoder().decode(JSONValue.self, from: output)
+        guard case let .object(top) = json, case let .object(specific)? = top["hookSpecificOutput"],
+              case let .object(decision)? = specific["decision"], case let .object(input)? = decision["updatedInput"]
+        else { return XCTFail("\(json)") }
+        XCTAssertEqual(input["answers"], .object(["Where?": .string("Stage «A», B, Mine")]))
+    }
+
+    /// Sent with a question or all of them unanswered, as «Submit» in the
+    /// terminal sends: «кнопка отправки ... должна быть активна и должна
+    /// отправлять» (the owner, 2026-12-10). The questions answered go keyed
+    /// as asked, the others are left out of `answers`, as Claude Code's own
+    /// picker leaves them: with none, the session reads «The user did not
+    /// answer the questions.» (the owner's probe of 2026-12-10, 14:01).
+    func testAQuestionUnansweredIsLeftOut() throws {
+        let questions: [[String: Any]] = [
+            Self.colour,
+            ["question": "Why?", "options": [["label": "Because"]]],
+        ]
+        for (said, expected) in [
+            ([JSONValue.string("Blue"), .null], JSONValue.object(["Which colour?": .string("Blue")])),
+            ([.null, .string("Mine")], .object(["Why?": .string("Mine")])),
+            ([.null, .null], .object([:])),
+        ] {
+            let line = Line(reply: .object(["answers": .array(said)]))
+            let output = try XCTUnwrap(
+                PickerGuard(line: line).answer(vendor: .claude, input: Self.request(questions: questions)), "\(said)"
+            )
+            let json = try JSONDecoder().decode(JSONValue.self, from: output)
+            guard case let .object(top) = json, case let .object(specific)? = top["hookSpecificOutput"],
+                  case let .object(decision)? = specific["decision"], case let .object(input)? = decision["updatedInput"]
+            else { return XCTFail("\(json)") }
+            XCTAssertEqual(decision["behavior"], .string("allow"))
+            XCTAssertEqual(input["answers"], expected, "\(said)")
+            XCTAssertNotNil(input["questions"], "the call's own input kept")
+        }
+    }
+
     /// No answer from the window — the terminal answered, the turn ended,
     /// no helper — prints nothing: the picker is the terminal's.
     func testNoAnswerPrintsNothing() {
         for reply in [nil, JSONValue.object(["answers": .null]), .object(["answers": .array([])]),
                       .object(["answers": .array([.string("  ")])]),
-                      .object(["answers": .array([.string("Red"), .string("Blue")])])] {
+                      .object(["answers": .array([.number(1)])]),
+                      .object(["answers": .array([.string("Red"), .string("Blue")])]),
+                      .object(["answers": .array([.null, .null])])] {
             let line = Line(reply: reply)
             XCTAssertNil(PickerGuard(line: line).answer(vendor: .claude, input: Self.request()), "\(String(describing: reply))")
             XCTAssertEqual(line.asked.count, 1)
+        }
+    }
+
+    /// The owner's Esc on the card in the window takes the question back
+    /// from the session as Esc in the terminal does: Claude Code is told
+    /// `deny` with `interrupt`, which stops it, and why (the owner's task
+    /// 209). The word is the helper's `declined`, whatever the answers say.
+    func testTheOwnersEscInTheWindowDeniesAndStopsTheTurn() throws {
+        for reply: JSONValue in [
+            .object(["answers": .null, "declined": .bool(true)]),
+            .object(["answers": .array([.string("Blue")]), "declined": .bool(true)]),
+        ] {
+            let output = try XCTUnwrap(PickerGuard(line: Line(reply: reply)).answer(vendor: .claude, input: Self.request()))
+            XCTAssertEqual(output.last, 0x0A)
+            let json = try JSONDecoder().decode(JSONValue.self, from: output)
+            XCTAssertEqual(json, .object([
+                "hookSpecificOutput": .object([
+                    "hookEventName": .string("PermissionRequest"),
+                    "decision": .object([
+                        "behavior": .string("deny"),
+                        "message": .string(
+                            "The owner dismissed this question in Saqlume's window without answering. "
+                                + "STOP what you are doing and wait for the owner to tell you how to proceed."
+                        ),
+                        "interrupt": .bool(true),
+                    ]),
+                ]),
+            ]))
+        }
+        // Not declined: no answers are silence still.
+        for reply: JSONValue in [
+            .object(["answers": .null, "declined": .bool(false)]),
+            .object(["answers": .null, "declined": .string("true")]),
+        ] {
+            XCTAssertNil(PickerGuard(line: Line(reply: reply)).answer(vendor: .claude, input: Self.request()))
         }
     }
 

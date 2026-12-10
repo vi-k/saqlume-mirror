@@ -1,0 +1,616 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:saqlume/app/localization_delegates.dart';
+import 'package:saqlume/console/console_link.dart';
+import 'package:saqlume/console/console_palette.dart';
+import 'package:saqlume/console/conversation_offers.dart';
+import 'package:saqlume/console/drawer_colour.dart';
+import 'package:saqlume/console/drawer_line.dart';
+import 'package:saqlume/console/offers_place.dart';
+import 'package:saqlume/console/prompt_rule.dart';
+import 'package:saqlume/console/session_words.dart' show recommendedSign;
+import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/markdown/md_grid_view.dart';
+import 'package:saqlume/panel/blocks/agents_block.dart' show markCalling;
+import 'package:saqlume/tracker/tracker_feed.dart' show TrackerActionWord;
+import 'package:saqlume/tracker/tracker_grid.dart';
+import 'package:saqlume/tracker/tracker_model.dart' show TrackerOfferDecision;
+import 'package:saqlume/tracker/tracker_offers.dart';
+import 'package:saqlume/tracker/tracker_session_offers.dart';
+
+// The offers under the prompt of a session's Conversation (task 219): the
+// line, the tabs, the height, the presses and the keys.
+
+const _project = '/Users/owner/dev/app';
+
+final _links = ConsoleLinks(
+  opener: _Opener(),
+  home: '/tmp',
+  hostNames: const {},
+  note: (_) {},
+  beep: () {},
+);
+
+final class _Opener implements LinkOpener {
+  @override
+  Future<bool> open(Uri target) async => true;
+
+  @override
+  Future<bool> select(String path) async => true;
+}
+
+final class _Offers extends ChangeNotifier implements SessionOffers {
+  _Offers(this._offers);
+
+  List<SessionOffer> _offers;
+  final decided = <(SessionOfferKey, TrackerOfferDecision)>[];
+  final opened = <(String, int)>[];
+  Completer<String?>? answer;
+
+  @override
+  List<SessionOffer> get offers => _offers;
+
+  set offers(List<SessionOffer> offers) {
+    _offers = offers;
+    notifyListeners();
+  }
+
+  @override
+  Future<String?> decide(SessionOffer offer, TrackerOfferDecision decision) {
+    decided.add((offer.key, decision));
+    return answer?.future ?? Future.value();
+  }
+
+  @override
+  void open(String project, int item) => opened.add((project, item));
+}
+
+SessionOffer _offer(
+  int item,
+  int number, {
+  String text = 'One line of text.',
+  TrackerOfferAdvice? advice,
+  String? into,
+  bool read = true,
+}) => SessionOffer(
+  project: _project,
+  item: item,
+  itemTitle: 'Task $item',
+  offer: number,
+  note: read
+      ? TrackerOffer(
+          number: number,
+          by: 'saqlume#207',
+          title: 'Offer $item/$number',
+          text: text,
+          project: into,
+          advice: advice,
+        )
+      : null,
+);
+
+final _long = List.filled(14, 'A line of the long text.').join('\n\n');
+
+final _three = [
+  _offer(
+    209,
+    1,
+    text: 'Four lines.\n\nOf text.',
+    advice: const TrackerOfferAdvice(
+      TrackerOfferDecision.task,
+      reason: 'Its own task.',
+    ),
+  ),
+  _offer(213, 2),
+  _offer(237, 1, into: '/Users/owner/dev/vfs'),
+];
+
+Finder _key(String key) => find.byKey(ValueKey(key));
+
+void main() {
+  late _Offers offers;
+  late OffersPlace place;
+  late List<OffersPlace> told;
+  late int keysBack;
+
+  setUp(() {
+    told = [];
+    keysBack = 0;
+    place = const OffersPlace();
+  });
+
+  /// The block under a page and a prompt [height] high, [room] the most it
+  /// may take, as History's foot lays it.
+  Future<void> show(
+    WidgetTester tester,
+    List<SessionOffer> list, {
+    OffersPlace start = const OffersPlace(),
+    double room = 300,
+    double width = 700,
+    bool folded = false,
+    VoidCallback? onUnfold,
+    Locale locale = const Locale('ru'),
+  }) async {
+    offers = _Offers(list);
+    place = start;
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: locale,
+        localizationsDelegates: localizationDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Material(
+          child: Center(
+            child: SizedBox(
+              width: width,
+              height: 600,
+              child: StatefulBuilder(
+                builder: (context, setState) => Column(
+                  children: [
+                    const Expanded(child: TextField(key: ValueKey('prompt'))),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxHeight: room),
+                      child: ConversationOffers(
+                        offers: offers,
+                        links: _links,
+                        place: place,
+                        folded: folded,
+                        onUnfold: onUnfold,
+                        onKeysBack: () => keysBack++,
+                        onPlace: (to) {
+                          told.add(to);
+                          setState(() => place = to);
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+  }
+
+  double lineHeight() => TrackerGrid.of(consoleTextStyle).cell.height;
+
+  Rect line(WidgetTester tester) =>
+      tester.getRect(_key('conversation-offers-line'));
+
+  testWidgets('no offer: no line, no rule, no room taken', (tester) async {
+    await show(tester, const []);
+    expect(_key('conversation-offers-line'), findsNothing);
+    expect(find.byType(PromptRule), findsNothing);
+    expect(tester.getSize(find.byType(ConversationOffers)).height, 0);
+  });
+
+  testWidgets('folded: ▸ and «Предложения · 3» in the colour that calls the '
+      'owner, the prompt\'s rule under them, nothing else', (tester) async {
+    await show(tester, _three);
+    final sign = tester.widget<Text>(_key('conversation-offers-sign'));
+    expect(sign.data, '▸');
+    final brightness = Theme.of(tester.element(find.byType(ConversationOffers)))
+        .brightness;
+    expect(sign.style!.color, markCalling(brightness));
+    final words = tester.widget<Text>(find.text('Предложения · 3'));
+    expect(words.style!.color, markCalling(brightness));
+    final rule = tester.widget<PromptRule>(find.byType(PromptRule));
+    expect(rule.colour, drawerLineColours(brightness, historyPaint).line);
+    expect(_key('conversation-offers-open'), findsNothing);
+    expect(
+      tester.getSize(find.byType(ConversationOffers)).height,
+      2 * lineHeight(),
+    );
+    // The rule last, under the line.
+    expect(tester.getRect(find.byType(PromptRule)).top, line(tester).bottom);
+  });
+
+  testWidgets('a press opens them over the line, which stays where it was, '
+      '▴; the tabs #209/1 #213/2 #237/1, the one shown filled in the '
+      'colour that calls the owner', (tester) async {
+    await show(tester, _three);
+    final folded = line(tester);
+    await tester.tap(_key('conversation-offers-line'));
+    await tester.pump();
+    expect(told, [const OffersPlace(open: true)]);
+    expect(line(tester), folded);
+    expect(tester.widget<Text>(_key('conversation-offers-sign')).data, '▴');
+    expect(tester.getRect(_key('conversation-offers-open')).bottom, folded.top);
+    for (final label in ['#209/1', '#213/2', '#237/1']) {
+      expect(find.text(label), findsOneWidget);
+    }
+    final brightness = Theme.of(tester.element(find.byType(ConversationOffers)))
+        .brightness;
+    final shown = tester.widget<ColoredBox>(
+      find.descendant(
+        of: _key('conversation-offers-tab-209-1'),
+        matching: find.byType(ColoredBox),
+      ),
+    );
+    expect(shown.color, markCalling(brightness));
+    expect(find.text('Offer 209/1'), findsOneWidget);
+    expect(find.text('#209 Task 209 · от saqlume#207'), findsOneWidget);
+    // A press on it again folds them.
+    await tester.tap(_key('conversation-offers-line'));
+    await tester.pump();
+    expect(told.last, const OffersPlace());
+    expect(_key('conversation-offers-open'), findsNothing);
+  });
+
+  testWidgets('one offer stands with no tabs', (tester) async {
+    await show(tester, [_three[1]], start: const OffersPlace(open: true));
+    expect(find.text('#213/2'), findsNothing);
+    expect(find.text('Offer 213/2'), findsOneWidget);
+  });
+
+  testWidgets('another project is named on its tab', (tester) async {
+    final key = _three[2].key;
+    await show(tester, _three, start: OffersPlace(open: true, shown: key));
+    expect(find.text('В проект /Users/owner/dev/vfs'), findsOneWidget);
+  });
+
+  group('the height (Х-Б)', () {
+    final words = lookupAppLocalizations(const Locale('ru'));
+
+    test('is the longest tab\'s; a refusal is a line more of its own', () {
+      int height(
+        List<SessionOffer> offers, {
+        Map<SessionOfferKey, String>? no,
+      }) => offersHeight(
+        offers: offers,
+        columns: 80,
+        textColumns: 76,
+        words: words,
+        refused: no ?? const {},
+      );
+      // Title, from, one line of text, the presses.
+      expect(height([_three[1]]), 4);
+      // The tabs over each; the longest has three lines of text and
+      // another project's line.
+      expect(height(_three), 1 + 1 + 1 + 3 + 1);
+      expect(height([_three[0], _three[1]]), 1 + 1 + 1 + 3 + 1);
+      expect(
+        height(_three, no: {_three[1].key: 'Refused.'}),
+        1 + 1 + 1 + 3 + 1,
+        reason: 'the refused tab is not the longest',
+      );
+      expect(height(_three, no: {_three[0].key: 'Refused.'}), 8);
+      expect(height(const []), 0);
+      // Unread: «Предложение 1», and no text.
+      expect(height([_offer(5, 1, read: false)]), 3);
+    });
+
+    testWidgets('the block is as high as the longest tab; the tab shown '
+        'changes neither its height, the presses\' top nor the prompt\'s', (
+      tester,
+    ) async {
+      await show(tester, [
+        _three[0],
+        _three[1],
+      ], start: OffersPlace(open: true, shown: _three[1].key));
+      final cell = lineHeight();
+      final block = tester.getRect(find.byType(ConversationOffers));
+      expect(block.height, (1 + 1 + 1 + 3 + 1 + 2) * cell);
+      final presses = tester.getRect(_key('conversation-offer-presses'));
+      final prompt = tester.getRect(_key('prompt'));
+      // The short tab's presses at the foot, over the line.
+      expect(presses.bottom, line(tester).top);
+      await tester.tap(_key('conversation-offers-tab-209-1'));
+      await tester.pump();
+      expect(told.last, OffersPlace(open: true, shown: _three[0].key));
+      expect(find.text('Offer 209/1'), findsOneWidget);
+      expect(tester.getRect(find.byType(ConversationOffers)), block);
+      expect(tester.getRect(_key('conversation-offer-presses')), presses);
+      expect(tester.getRect(_key('prompt')), prompt);
+    });
+
+    testWidgets('no higher than the room under the page: the text scrolls '
+        'inside, the presses at the foot', (tester) async {
+      final cell = lineHeight();
+      await show(
+        tester,
+        [_offer(209, 1, text: _long), _three[1]],
+        start: const OffersPlace(open: true),
+        room: 12 * cell,
+      );
+      expect(tester.getSize(find.byType(ConversationOffers)).height, 12 * cell);
+      expect(
+        tester.getRect(_key('conversation-offer-presses')).bottom,
+        line(tester).top,
+      );
+      expect(find.byType(MdGridView), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a room too low for the title still shows the presses', (
+      tester,
+    ) async {
+      final cell = lineHeight();
+      await show(
+        tester,
+        _three,
+        start: const OffersPlace(open: true),
+        room: 4 * cell,
+      );
+      expect(tester.getSize(find.byType(ConversationOffers)).height, 4 * cell);
+      expect(
+        tester.getRect(_key('conversation-offer-presses')).bottom,
+        line(tester).top,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('deciding', () {
+    testWidgets('a press decides the offer shown; its presses are quiet and '
+        'take no second press till it went', (tester) async {
+      await show(tester, _three, start: const OffersPlace(open: true));
+      final answer = offers.answer = Completer<String?>();
+      await tester.tap(_key('conversation-offer-drop'));
+      await tester.pump();
+      expect(offers.decided, [(_three[0].key, TrackerOfferDecision.drop)]);
+      for (final decision in TrackerOfferDecision.values) {
+        final press = tester.widget<TrackerActionWord>(
+          _key('conversation-offer-${decision.name}'),
+        );
+        expect(press.enabled, isFalse);
+      }
+      await tester.tap(_key('conversation-offer-fix'));
+      await tester.pump();
+      expect(offers.decided, hasLength(1));
+      answer.complete(null);
+      await tester.pump();
+      await tester.pump();
+      expect(
+        tester
+            .widget<TrackerActionWord>(_key('conversation-offer-fix'))
+            .enabled,
+        isTrue,
+      );
+    });
+
+    testWidgets('a refusal stays in red under the presses, the tab with it', (
+      tester,
+    ) async {
+      await show(tester, _three, start: const OffersPlace(open: true));
+      offers.answer = Completer<String?>()..complete('Already decided.');
+      await tester.tap(_key('conversation-offer-task'));
+      await tester.pump();
+      final refusal = tester.widget<Text>(find.text('Already decided.'));
+      expect(refusal.style!.color, consoleTheme(Brightness.light).red);
+      expect(find.text('Offer 209/1'), findsOneWidget);
+      expect(
+        tester.getRect(find.text('Already decided.')).top,
+        tester.getRect(_key('conversation-offer-presses')).bottom,
+      );
+      // The next press lets it go.
+      offers.answer = Completer<String?>();
+      await tester.tap(_key('conversation-offer-drop'));
+      await tester.pump();
+      expect(find.text('Already decided.'), findsNothing);
+    });
+
+    testWidgets('«Завести задачу» opens no task; the task\'s number does', (
+      tester,
+    ) async {
+      await show(tester, _three, start: const OffersPlace(open: true));
+      await tester.tap(_key('conversation-offer-task'));
+      await tester.pump();
+      expect(offers.opened, isEmpty);
+      final from = tester.getRect(_key('conversation-offer-item'));
+      await tester.tapAt(from.topLeft + Offset(4, lineHeight() / 2));
+      await tester.pump();
+      expect(offers.opened, [(_project, 209)]);
+    });
+
+    testWidgets('the press recommended wears the star and its reason on '
+        'hover', (tester) async {
+      await show(tester, _three, start: const OffersPlace(open: true));
+      expect(find.text('$recommendedSign Завести задачу'), findsOneWidget);
+      expect(
+        find.ancestor(
+          of: _key('conversation-offer-task'),
+          matching: find.byType(Tooltip),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.ancestor(
+          of: _key('conversation-offer-drop'),
+          matching: find.byType(Tooltip),
+        ),
+        findsNothing,
+      );
+    });
+
+    testWidgets('an offer not read yet is «Предложение 1», its presses '
+        'work', (tester) async {
+      await show(tester, [
+        _offer(5, 1, read: false),
+      ], start: const OffersPlace(open: true));
+      expect(find.text('Предложение 1'), findsOneWidget);
+      expect(find.text('#5 Task 5'), findsOneWidget);
+      await tester.tap(_key('conversation-offer-fix'));
+      await tester.pump();
+      expect(offers.decided, [
+        ((project: _project, item: 5, offer: 1), TrackerOfferDecision.fix),
+      ]);
+    });
+  });
+
+  group('decided, the tab goes', () {
+    testWidgets('the one right of it is shown, the last\'s the one left; the '
+        'count goes down', (tester) async {
+      await show(
+        tester,
+        _three,
+        start: OffersPlace(open: true, shown: _three[1].key),
+      );
+      offers.offers = [_three[0], _three[2]];
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Offer 237/1'), findsOneWidget);
+      expect(find.text('Предложения · 2'), findsOneWidget);
+      expect(told.last, OffersPlace(open: true, shown: _three[2].key));
+      offers.offers = [_three[0]];
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Offer 209/1'), findsOneWidget);
+      expect(told.last, OffersPlace(open: true, shown: _three[0].key));
+    });
+
+    testWidgets('the last decided, the whole block goes and folds for the '
+        'next (Н-А)', (tester) async {
+      await show(tester, [
+        _three[0],
+      ], start: OffersPlace(open: true, shown: _three[0].key));
+      offers.offers = const [];
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(PromptRule), findsNothing);
+      expect(told.last, const OffersPlace());
+      offers.offers = [_three[1]];
+      await tester.pump();
+      expect(find.text('Предложения · 1'), findsOneWidget);
+      expect(_key('conversation-offers-open'), findsNothing);
+    });
+  });
+
+  testWidgets('folded under the picker whatever is kept; a press on the line '
+      'asks to unfold (П-Б, Ч-А)', (tester) async {
+    var unfold = 0;
+    await show(
+      tester,
+      _three,
+      start: const OffersPlace(open: true),
+      folded: true,
+      onUnfold: () => unfold++,
+    );
+    expect(_key('conversation-offers-open'), findsNothing);
+    expect(tester.widget<Text>(_key('conversation-offers-sign')).data, '▸');
+    await tester.tap(_key('conversation-offers-line'));
+    await tester.pump();
+    expect(unfold, 1);
+    expect(told, isEmpty);
+  });
+
+  group('the keys', () {
+    testWidgets('stay where they were till a press in the block', (
+      tester,
+    ) async {
+      await show(tester, _three, start: const OffersPlace(open: true));
+      await tester.tap(_key('prompt'));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(find.text('Offer 209/1'), findsOneWidget);
+    });
+
+    testWidgets('come with no hint of them: «убери их» (the owner, '
+        '2026-12-10)', (tester) async {
+      await show(tester, _three, start: const OffersPlace(open: true));
+      await tester.tap(find.text('Offer 209/1'));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(find.text('Offer 213/2'), findsOneWidget);
+      for (final hint in ['←', '↑', '↩', 'esc']) {
+        expect(find.textContaining(hint), findsNothing, reason: hint);
+      }
+    });
+
+    testWidgets('after a press in it: ←/→ go over the tabs, ↓/↑ over the '
+        'presses, Enter presses the one lit, Escape gives them back', (
+      tester,
+    ) async {
+      await show(tester, _three, start: const OffersPlace(open: true));
+      await tester.tap(find.text('Offer 209/1'));
+      await tester.pump();
+      // Nothing lit: Enter does nothing.
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(offers.decided, isEmpty);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(find.text('Offer 213/2'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(find.text('Offer 237/1'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(find.text('Offer 213/2'), findsOneWidget);
+      bool lit(TrackerOfferDecision decision) => tester
+          .widget<TrackerActionWord>(
+            _key('conversation-offer-${decision.name}'),
+          )
+          .lit;
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(lit(TrackerOfferDecision.task), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(lit(TrackerOfferDecision.drop), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      expect(lit(TrackerOfferDecision.fix), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(offers.decided, [(_three[1].key, TrackerOfferDecision.fix)]);
+      // A tab moved lets the press go.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(lit(TrackerOfferDecision.fix), isFalse);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(keysBack, 1);
+    });
+
+    // «пусть Esc сворачивает предложения» (the owner, 2026-12-10).
+    testWidgets('Escape in them open folds them, as a press on their line '
+        'does, and gives the keys back; folded, it only gives them back', (
+      tester,
+    ) async {
+      await show(tester, _three, start: const OffersPlace(open: true));
+      await tester.tap(find.text('Offer 209/1'));
+      await tester.pump();
+      told.clear();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(told, [const OffersPlace()]);
+      expect(_key('conversation-offers-open'), findsNothing);
+      expect(tester.widget<Text>(_key('conversation-offers-sign')).data, '▸');
+      expect(keysBack, 1);
+      // Folded, the keys still in them (the stand's [onKeysBack] only
+      // counts): the keys back, nothing told.
+      told.clear();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(told, isEmpty);
+      expect(keysBack, 2);
+    });
+
+    testWidgets('Escape in them folded under the picker tells nothing and '
+        'gives the keys back', (tester) async {
+      await show(
+        tester,
+        _three,
+        start: const OffersPlace(open: true),
+        folded: true,
+        onUnfold: () {},
+      );
+      await tester.tap(_key('conversation-offers-line'));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(told, isEmpty);
+      expect(keysBack, 1);
+    });
+  });
+}

@@ -60,16 +60,17 @@ enum SaqlumeTools {
     /// the answers of take_task and set_stage; this says only how the tools
     /// and the gates go (`docs/records/2026-11-30-tracker-stages-design.md`,
     /// "Helper and tools"). The holder's own set_task working on review is
-    /// refused (`tracker_gate`): the way back is set_stage to an earlier
-    /// stage.
+    /// refused (`tracker_gate`): the way back to work is set_stage to the
+    /// gate it waits on, to redo it there (a task's or an epic's before the
+    /// last stage; `tracker_gate` says so), or to an earlier stage.
     static let trackerInstructions = """
         Read the tracker with describe_tracker, write with take_task, \
         post_task, set_task, add_task, offer_task and put_file, never by opening or editing \
         its files. take_task first, then follow the text take_task and set_stage return. At a \
         gate in interactive mode (not auto) or on the last stage, set_task review and wait; \
         once the owner accepts the last, clean up as told and set_task done. To redo, \
-        set_stage back. Notes starting "Saqlume: the owner" or words typed \
-        in your console are the owner's: follow them. Started on an epic, call \
+        set_stage back or to the gate. Notes starting "Saqlume: the owner" or words typed \
+        in your console are the owner's: follow them. On an epic, call \
         describe_tracker {epic} first; a release, {release}.
         """
 
@@ -1062,7 +1063,8 @@ enum SaqlumeTools {
                 + "be on the screen, not minimised."
         case "tracker_gate":
             "Hand over with set_task review on a gate or on the last stage, then wait for the "
-                + "owner; to work on it again, go back a stage with set_stage, where there is one."
+                + "owner; to work on it again, set_stage to the gate a task or an epic waits on before the "
+                + "last stage, or back a stage."
         case "tracker_stage_skip":
             "Go through that stage, or give a reason in skip when it is optional and never entered, "
                 + "or a trial the owner accepted on this path."

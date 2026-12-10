@@ -43,7 +43,8 @@ import 'package:saqlume/tracker/tracker_model.dart'
     show TrackerItem, TrackerStageMark, TrackerStatus, TrackerTaskType;
 import 'package:saqlume/tracker/tracker_pill.dart';
 import 'package:saqlume/tracker/tracker_row_parts.dart' show TrackerTypeSign;
-import 'package:saqlume/tracker/tracker_stage_pills.dart' show trackerStageGap;
+import 'package:saqlume/tracker/tracker_stage_pills.dart'
+    show TrackerStageCells, TrackerStagePills, trackerStageGap;
 
 /// The field under a session's console, with what the agent said, and the
 /// session's line of state at the bottom of the centre: its name, then what
@@ -2515,6 +2516,21 @@ void main() {
       return box.color ?? (box.decoration as BoxDecoration?)?.color;
     }
 
+    /// The colour of the frame drawn over the plate [of] keys, none when it
+    /// has no frame over it (task 260).
+    Color? frame(WidgetTester tester, String of) {
+      final over = switch (tester.widget(key(of))) {
+        Container(:final foregroundDecoration) => foregroundDecoration,
+        DecoratedBox(
+          :final decoration,
+          position: DecorationPosition.foreground,
+        ) =>
+          decoration,
+        _ => null,
+      };
+      return ((over as BoxDecoration?)?.border as Border?)?.top.color;
+    }
+
     String words(WidgetTester tester, String of) {
       final text = tester.widget<Text>(key(of));
       return text.data ?? text.textSpan!.toPlainText();
@@ -3307,10 +3323,9 @@ void main() {
         step: 0,
         byOwner: true,
       ).colour(brightness);
-      expect(
-        fill(tester, 'held-80-plate'),
-        tintedGround(theme, violet, depth: 2),
-      );
+      // In its epic a contour of its block's colour (task 260).
+      expect(fill(tester, 'held-80-plate'), isNull);
+      expect(frame(tester, 'held-80-plate'), violet);
       expect(fill(tester, 'held-81-plate'), tintedGround(theme, violet));
       expect(fill(tester, 'held-207-band'), headingBand(theme, violet));
       expect(
@@ -3330,12 +3345,166 @@ void main() {
 
       await look(null);
       final grey = defaultSectionPaint.colour(brightness);
-      expect(
-        fill(tester, 'held-80-plate'),
-        tintedGround(theme, grey, depth: 2),
-      );
+      expect(fill(tester, 'held-80-plate'), isNull);
+      expect(frame(tester, 'held-80-plate'), grey);
       expect(fill(tester, 'held-207-band'), headingBand(theme, grey));
       expect(edge('session-words-closed-$project#89'), tintedOutline(grey));
+    });
+
+    // Task 260: a task the session holds in its epic is a contour of its
+    // block's colour with no fill, the epic's ground under it, in every
+    // view; one of no epic stays solid. The epic in the Releases' teal, its
+    // task in the Working violet, so that the two grounds differ.
+    group('a task in its epic is a contour', () {
+      final colours = {
+        CompactBlockKind.trackerWorking: const DrawerColour.hue(
+          SectionHue.violet,
+        ),
+        CompactBlockKind.trackerReleases: const DrawerColour.hue(
+          SectionHue.teal,
+        ),
+      };
+      _Held epicAndOne() => _Held([
+        held(
+          207,
+          'the epic',
+          kind: HeldKind.epic,
+          stage: 'work',
+          block: CompactBlockKind.trackerReleases,
+        ),
+        held(80, 'the plate', within: 207),
+        held(81, 'the plate'),
+      ]);
+      Color hue(SectionHue hue, Brightness brightness) =>
+          SectionPaint(hue: hue, step: 0, byOwner: true).colour(brightness);
+
+      for (final brightness in Brightness.values) {
+        for (final view in [HeldView.full, HeldView.compact]) {
+          testWidgets('in the ${view.name} view, ${brightness.name}', (
+            tester,
+          ) async {
+            await show(
+              tester,
+              epicAndOne(),
+              view: view,
+              brightness: brightness,
+              colours: colours,
+            );
+            final theme = Theme.of(tester.element(key('held-header')));
+            expect(theme.brightness, brightness);
+            final violet = hue(SectionHue.violet, brightness);
+            expect(fill(tester, 'held-80-plate'), isNull);
+            expect(frame(tester, 'held-80-plate'), violet);
+            expect(fill(tester, 'held-81-plate'), tintedGround(theme, violet));
+            expect(frame(tester, 'held-81-plate'), isNull);
+          });
+
+          // The stages read on what they stand on: the epic's ground in it,
+          // the plate of no epic.
+          testWidgets('its stages on the ground of its epic, in the '
+              '${view.name} view, ${brightness.name}', (tester) async {
+            await show(
+              tester,
+              epicAndOne(),
+              view: view,
+              brightness: brightness,
+              colours: colours,
+            );
+            final theme = Theme.of(tester.element(key('held-header')));
+            final violet = hue(SectionHue.violet, brightness);
+            final epicGround = tintedGround(
+              theme,
+              hue(SectionHue.teal, brightness),
+            );
+            Color plateOf(int n) => view == HeldView.full
+                ? tester.widget<TrackerStagePills>(key('held-$n-stages')).plate
+                : tester.widget<TrackerStageCells>(key('held-$n-cells')).plate;
+            expect(plateOf(80), epicGround);
+            expect(plateOf(81), tintedGround(theme, violet));
+            final prefix = view == HeldView.full ? 'stage' : 'cell';
+            expect(
+              fill(tester, 'held-80-$prefix-requirements'),
+              Color.alphaBlend(violet.withValues(alpha: 0.3), epicGround),
+            );
+          });
+        }
+
+        testWidgets('in a line, ${brightness.name}', (tester) async {
+          await show(
+            tester,
+            epicAndOne(),
+            view: HeldView.line,
+            brightness: brightness,
+            colours: colours,
+          );
+          final theme = Theme.of(tester.element(key('held-header')));
+          final violet = hue(SectionHue.violet, brightness);
+          Color? numberFill(int n) => tester
+              .widget<Container>(
+                find
+                    .ancestor(
+                      of: key('held-$n-number'),
+                      matching: find.byType(Container),
+                    )
+                    .first,
+              )
+              .color;
+          expect(numberFill(80), isNull);
+          expect(frame(tester, 'held-80-line-frame'), violet);
+          expect(numberFill(81), tintedGround(theme, violet));
+          expect(key('held-81-line-frame'), findsNothing);
+          // The stage stays solid in both.
+          final words = const SectionPaint(
+            hue: SectionHue.violet,
+            step: 0,
+            byOwner: true,
+          ).words(brightness);
+          expect(fill(tester, 'held-80-line-stage'), words);
+          expect(fill(tester, 'held-81-line-stage'), words);
+        });
+      }
+
+      // The frame stands inside the plate: a plate in its epic is as large
+      // as one of no epic with the same words, and holds them where it did.
+      testWidgets('as large as a solid plate, in every view', (tester) async {
+        for (final view in HeldView.values) {
+          await show(tester, epicAndOne(), view: view, colours: colours);
+          final line = view == HeldView.line;
+          Rect plate(int n) =>
+              tester.getRect(key(line ? 'held-$n-line' : 'held-$n-plate'));
+          final inside = plate(80);
+          final solid = plate(81);
+          if (line) {
+            expect(inside.size, solid.size, reason: '$view');
+          } else {
+            // A section's four points either side narrow the plate in it.
+            expect(inside.height, solid.height, reason: '$view');
+            expect(
+              inside.width,
+              solid.width - 2 * HeldHeader.gap,
+              reason: '$view',
+            );
+          }
+          // The number from the left, the state's pill from the right; the
+          // compact view shows no pill of a task plainly at work.
+          Rect at(String of) => tester.getRect(key(of));
+          expect(
+            at('held-80-number').topLeft - inside.topLeft,
+            at('held-81-number').topLeft - solid.topLeft,
+            reason: '$view',
+          );
+          if (view == HeldView.full) {
+            expect(
+              at('held-80-state').topRight - inside.topRight,
+              at('held-81-state').topRight - solid.topRight,
+            );
+            expect(
+              inside.bottom - at('held-80-stages').bottom,
+              solid.bottom - at('held-81-stages').bottom,
+            );
+          }
+        }
+      });
     });
 
     // Task 237, new case 15: «вид 1. с остальным согласен» (the owner,

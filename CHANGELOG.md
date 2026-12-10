@@ -10,6 +10,20 @@ and this project uses
 
 ### Added
 
+- **The offers in one list at the foot of the Conversation.** The offers
+  waiting on the tasks a session holds, and on every task of the epic it
+  leads, stand under its Conversation's prompt: **▸ Offers · 3**, in the
+  colour that calls you. A click opens them over that line, an offer to a
+  tab, with its title, the task it was made on, its text and the feed's
+  **Make a task**, **Fix it here** and **Drop**. The list is as tall as its
+  longest offer and no taller than a third of the Conversation, so the
+  prompt does not move as you go over the tabs. A decided offer leaves, the
+  next one shows, and the task made of it does not open; decided in the task
+  itself or in another Conversation, it leaves too. Each session keeps its
+  list open or folded, and the tab shown, over a restart. While Claude
+  Code's picker stands, the list stays folded under it. After a click in
+  it, ← and → go over the offers, ↑ and ↓ over the buttons, Enter presses
+  one, Esc gives the keys back.
 - **Answering a question of permission in the Conversation.** While a
   Claude Code session waits for your permission to run a command, touch a
   file or go to the web, the answers stand under its question as in the
@@ -312,20 +326,44 @@ and this project uses
 
 ### Changed
 
+- **A redo asked for at Trial is done at Trial.** In the standard workflow
+  (version 16) a session mends what the trial finds, and what you ask to redo,
+  on the trial itself and shows it again; it goes back to Build only when the
+  redo changes the approach. Build ends with the change working and its
+  behaviour tested, and does not show it to you: what you look at gets its
+  tests at the end of the trial, so the tests of a look you turned down are not
+  written in vain. A session takes a task it has handed over back to work with
+  `set_stage` to the gate it waits on, rather than stepping back; on the last
+  stage, where the review and the checks are behind, a redo still goes back.
 - **The prompt and the picker as Claude Code draws them.** The Conversation's
   prompt has no grey ground any more: it stands between two orange rules with
   `❯` at the left edge, and a long hint on a narrow window no longer leaves an
   empty line under one line of text. A task's comment field and **What needs
   doing** of a new task look the same, from one line up to eight; **Create**
   stands right under the lower rule. A picker's question stands between teal
-  rules, the question after `?` in teal and bold, its choices marked ○● or
-  ☐☑, **Your own answer** an item with a mark of its own, and the item under
-  `❯` lit as **Submit** is when it has the keys. The tab shown is filled;
-  **Submit** lists «question: answer» over its button, quieter while a
-  question has no answer. The keys go as in Claude Code: ↑/↓ move the
-  pointer, Enter and Space choose, ←/→ and Tab, Shift-Tab go over the tabs
-  (in your own answer ←/→ only while it is empty), Command-Enter sends. The
-  draft keeps the tab shown and where the pointer stood.
+  rules, the question after `?` in plain teal, its choices marked ○● or
+  ☐☑, **Your own answer** an item with a mark of its own (in a question of
+  several choices it goes beside the choices marked, after them), and the
+  item under `❯` lit as **Submit** is when it has the keys. The tab shown is
+  filled; **Submit** lists «question: answer» over its button and sends
+  with a question left unanswered too, or all of them, as Claude Code's own
+  **Submit** does: those questions go without an answer. The keys go as in
+  Claude Code: ↑/↓ move the pointer, Enter and Space choose, ←/→ and Tab,
+  Shift-Tab go over the tabs (in your own answer ←/→ only while it is
+  empty), Command-Enter sends. The draft keeps the tab shown and where the
+  pointer stood.
+- **Esc on a picker takes the question back.** Esc on a picker's card in the
+  Conversation does what Esc in Claude Code's terminal does: the question
+  goes, the turn stops and the session waits for your prompt. A menu open over
+  the page closes first, and while an input method composes in your own
+  answer, Esc is its own. If the helper does not answer, the card comes back
+  as it was, with a red line at its foot.
+- **A question sent without an answer says so in the Conversation.** Under a
+  picker's question that went unanswered, where its answer would stand, the
+  Conversation writes *no answer*, quiet and in italics, behind the answer's
+  `❯`. A picker sent with no question answered now stays in the Conversation
+  too, each of its questions with *no answer* under it; before, it left nothing
+  there. A question taken back with Esc is not shown.
 - **A picker's answer reads «question: answer; question: answer».** In the
   summary's prompt and on the Conversation's page, older answers too, in
   place of «question → answer / question → answer».
@@ -338,16 +376,16 @@ and this project uses
 - **The tasks at the top of the Conversation, as the panel draws them.** The
   tasks, epics and releases a session holds stand in the colours of their
   blocks: an epic or a release is a section with its band, an epic's progress
-  on it, and its tasks under it, a plate each; tasks of no epic stand under
-  the sections. Each stage is a pill of its own: passed with a green tick,
-  skipped with a red cross, the stage now solid, those ahead in a contour.
-  The pill of a task's state on its plate is solid in the state's colour, so
-  **IN PROGRESS** and **WAITS FOR YOU** read on any colour. A button at the
-  right of the first band goes round three views: **In full**, **Compact**,
-  with the stages as small cells, and **In a line**, a task's number and its
-  stage now. Each session keeps its view; a new one starts in full. The tasks
-  the session closed stand in a contour of the Archive's colour, those of an
-  epic in its section.
+  on it, and its tasks under it, each in a contour of its block's colour over
+  the epic's ground; tasks of no epic stand under the sections, a plate each.
+  Each stage is a pill of its own: passed with a green tick, skipped with a red
+  cross, the stage now solid, those ahead in a contour. The pill of a task's
+  state on its plate is solid in the state's colour, so **IN PROGRESS** and
+  **WAITS FOR YOU** read on any colour. A button at the right of the first band
+  goes round three views: **In full**, **Compact**, with the stages as small
+  cells, and **In a line**, a task's number and its stage now. Each session
+  keeps its view; a new one starts in full. The tasks the session closed stand
+  in a contour of the Archive's colour, those of an epic in its section.
 - **Each task a tab of its own.** Every task, epic and release open over the
   centre is a tab of its own with a close, named by its number alone:
   **#13**, **Epic #10**, **Release #5**; the pointer on it shows its title and
@@ -553,6 +591,12 @@ and this project uses
 
 ### Fixed
 
+- **The owner's comment reaches a session Claude Code started again.** A
+  background session goes on in a new process after Claude Code restarts it,
+  and the window looked for its console by the old one: a comment in the
+  feed of a task it holds was typed nowhere, and the session heard of it
+  only at its next call. Now a holder whose process is gone is the session
+  under its id, as the tracker itself reads it.
 - **A long suggestion in the Conversation is one button.** A suggestion that
   wraps onto several lines lit up only the line under the pointer, as if each
   line were a button of its own. Now the pointer on any of its lines lights

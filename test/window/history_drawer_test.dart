@@ -12,6 +12,7 @@ import 'package:saqlume/console/chosen_ways.dart' show chosenWays;
 import 'package:saqlume/console/console_keys.dart' show FindInHistoryIntent;
 import 'package:saqlume/console/console_link.dart';
 import 'package:saqlume/console/console_palette.dart';
+import 'package:saqlume/console/conversation_offers.dart';
 import 'package:saqlume/console/conversation_prompt.dart';
 import 'package:saqlume/console/conversation_view.dart'
     show
@@ -24,6 +25,7 @@ import 'package:saqlume/console/drawer_colour.dart'
     show historyPaint, tasksPaint;
 import 'package:saqlume/console/drawer_line.dart';
 import 'package:saqlume/console/history_slot.dart';
+import 'package:saqlume/console/offers_place.dart';
 import 'package:saqlume/console/picker_card.dart';
 import 'package:saqlume/console/prompt_drafts.dart';
 import 'package:saqlume/core/model/agent_session.dart';
@@ -32,6 +34,9 @@ import 'package:saqlume/core/model/pending_picker.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_find_bar.dart';
 import 'package:saqlume/markdown/md_grid_view.dart';
+import 'package:saqlume/tracker/tracker_model.dart' show TrackerOfferDecision;
+import 'package:saqlume/tracker/tracker_offers.dart' show TrackerOffer;
+import 'package:saqlume/tracker/tracker_session_offers.dart';
 import 'package:saqlume/window/history_drawer.dart';
 import 'package:saqlume/window/history_intro_dialog.dart';
 import 'package:saqlume/window/window_layout.dart';
@@ -79,12 +84,15 @@ void main() {
     bool? keepsOnDisk,
     List<bool>? kept,
     DateTime Function()? now,
-    Future<bool> Function(PendingPicker picker, List<String> answers)?
+    Future<bool> Function(PendingPicker picker, List<String?> answers)?
     onAnswerPicker,
+    Future<bool?> Function(PendingPicker picker)? onDeclinePicker,
     FocusNode? consoleKeys,
     VoidCallback? onPromptChose,
     PromptDrafts? promptDrafts,
     List<ConversationEntry>? page,
+    SessionOffers? offers,
+    ValueNotifier<OffersPlace>? offersPlace,
   }) async {
     tester.view
       ..physicalSize = const Size(800, 600 + DrawerLine.thickness)
@@ -121,7 +129,13 @@ void main() {
                   onKeep: kept?.add,
                   now: now,
                   onAnswerPicker: onAnswerPicker,
+                  onDeclinePicker: onDeclinePicker,
                   promptDrafts: promptDrafts,
+                  offers: offers,
+                  offersPlace: offersPlace?.value ?? const OffersPlace(),
+                  onOffersPlace: offersPlace == null
+                      ? null
+                      : (next) => setState(() => offersPlace.value = next),
                   // Over the console, the centre's tabs under it.
                   child: Builder(
                     builder: (context) => Column(
@@ -1056,7 +1070,7 @@ void main() {
     group('while the picker stands on its page', () {
       final card = find.byKey(const ValueKey('picker-card'));
       final prompt = find.byKey(const ValueKey('conversation-prompt'));
-      Future<bool> answer(PendingPicker picker, List<String> answers) async =>
+      Future<bool> answer(PendingPicker picker, List<String?> answers) async =>
           true;
       AgentSession picking() => AgentSession.fromJson({
         ...agentSessionJson(state: 'waitingInput'),
@@ -1170,8 +1184,10 @@ void main() {
       // nowhere.
       testWidgets('its answers refused, the card is gone and the prompt is '
           'back with the keys', (tester) async {
-        Future<bool> refuse(PendingPicker picker, List<String> answers) async =>
-            false;
+        Future<bool> refuse(
+          PendingPicker picker,
+          List<String?> answers,
+        ) async => false;
         await show(
           tester,
           place: over,
@@ -1193,6 +1209,321 @@ void main() {
         expect(keyed(tester), isTrue);
         expect(chosenWays.takes(session.id), isTrue);
       });
+
+      // «Esc в пикере снимает вопрос в самой сессии» (the owner's task
+      // 209): from wherever on the card the keys are, the picker goes to
+      // the helper to be taken back; the card stands quiet till it says,
+      // then goes, the prompt back with the keys.
+      group('Esc', () {
+        testWidgets('from the card takes the picker back; taken, the card '
+            'goes and the prompt is back with the keys', (tester) async {
+          final declined = <String>[];
+          final word = Completer<bool?>();
+          Future<bool?> decline(PendingPicker picker) {
+            declined.add(picker.id);
+            return word.future;
+          }
+
+          await show(
+            tester,
+            place: over,
+            consoleKeys: keys,
+            onAnswerPicker: answer,
+            onDeclinePicker: decline,
+            row: picking(),
+          );
+          await tester.pump();
+          expect(PickerCard.holdsKeys(), isTrue);
+
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pump();
+          expect(declined, ['p1']);
+          expect(card, findsOneWidget, reason: 'quiet till the helper says');
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pump();
+          expect(declined, ['p1'], reason: 'once');
+
+          word.complete(true);
+          await tester.pump();
+          await tester.pump();
+          expect(card, findsNothing);
+          expect(prompt, findsOneWidget);
+          expect(keyed(tester), isTrue);
+        });
+
+        testWidgets('from the card\'s own answer field takes it back too', (
+          tester,
+        ) async {
+          final declined = <String>[];
+          await show(
+            tester,
+            place: over,
+            consoleKeys: keys,
+            onAnswerPicker: answer,
+            onDeclinePicker: (picker) async {
+              declined.add(picker.id);
+              return true;
+            },
+            row: picking(),
+          );
+          await tester.pump();
+          await tester.tap(find.byKey(const ValueKey('picker-own-0')));
+          await tester.enterText(
+            find.byKey(const ValueKey('picker-own-0')),
+            'Синий',
+          );
+          await tester.pump();
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pump();
+          expect(declined, ['p1']);
+        });
+
+        testWidgets('with the keys in the console it is the console\'s', (
+          tester,
+        ) async {
+          final declined = <String>[];
+          await show(
+            tester,
+            place: over,
+            consoleKeys: keys,
+            onAnswerPicker: answer,
+            onDeclinePicker: (picker) async {
+              declined.add(picker.id);
+              return true;
+            },
+            row: picking(),
+          );
+          await tester.pump();
+          keys.requestFocus();
+          await tester.pump();
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pump();
+          expect(declined, isEmpty);
+          expect(card, findsOneWidget);
+        });
+
+        testWidgets("with a menu open over the page it closes the menu "
+            'alone', (tester) async {
+          final declined = <String>[];
+          final copy = find.text(words.markdownCopyText);
+          await show(
+            tester,
+            place: over,
+            consoleKeys: keys,
+            onAnswerPicker: answer,
+            onDeclinePicker: (picker) async {
+              declined.add(picker.id);
+              return true;
+            },
+            row: picking(),
+          );
+          await tester.pump();
+          final mouse = await choose(tester);
+          await mouse.up();
+          await mouse.removePointer();
+          await tester.pump();
+          await tester.tapAt(
+            tester.getCenter(find.byType(MdGridView)),
+            kind: PointerDeviceKind.mouse,
+            buttons: kSecondaryMouseButton,
+          );
+          await tester.pumpAndSettle();
+          expect(copy, findsOneWidget);
+          expect(PickerCard.holdsKeys(), isTrue);
+
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pumpAndSettle();
+          expect(copy, findsNothing);
+          expect(declined, isEmpty);
+          expect(card, findsOneWidget);
+
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pump();
+          expect(declined, ['p1']);
+        });
+      });
+    });
+
+    // The offers waiting on the items the session holds or leads, under
+    // its prompt (task 219).
+    group('the offers under it', () {
+      final line = find.byKey(const ValueKey('conversation-offers-line'));
+      final opened = find.byKey(const ValueKey('conversation-offers-open'));
+      final card = find.byKey(const ValueKey('picker-card'));
+      final prompt = find.byKey(const ValueKey('conversation-prompt'));
+      late _Offers offers;
+      late ValueNotifier<OffersPlace> place;
+      Future<bool> answer(PendingPicker picker, List<String?> answers) async =>
+          true;
+      AgentSession picking({String id = 'p1'}) => AgentSession.fromJson({
+        ...agentSessionJson(state: 'waitingInput'),
+        'conversation': {'key': 'claude:abc', 'length': 1},
+        'picker': {
+          'id': id,
+          'session_id': session.id,
+          'since': '2026-12-04T04:00:00Z',
+          'questions': [
+            {
+              'question': 'Какой цвет?',
+              'header': 'Цвет',
+              'options': [
+                {'label': 'Красный'},
+                {'label': 'Зелёный'},
+              ],
+            },
+          ],
+        },
+      });
+      SessionOffer offer(int item, String text) => SessionOffer(
+        project: '/Users/owner/dev/app',
+        item: item,
+        itemTitle: 'Task $item',
+        offer: 1,
+        note: TrackerOffer(
+          number: 1,
+          by: 'saqlume#207',
+          title: 'Offer $item',
+          text: text,
+        ),
+      );
+
+      setUp(() {
+        offers = _Offers([
+          offer(209, List.filled(40, 'A long line.').join('\n\n')),
+          offer(213, 'Short.'),
+        ]);
+        place = ValueNotifier(const OffersPlace());
+      });
+      tearDown(() => place.dispose());
+
+      Future<void> showOffers(WidgetTester tester, {AgentSession? row}) => show(
+        tester,
+        place: over,
+        consoleKeys: keys,
+        onAnswerPicker: answer,
+        row: row,
+        offers: offers,
+        offersPlace: place,
+      );
+
+      testWidgets('stand under the prompt at History\'s foot, open no higher '
+          'than a third of it; the prompt goes up over them', (tester) async {
+        await showOffers(tester);
+        await tester.pump();
+        final history = tester.getRect(find.byType(HistoryOver));
+        final folded = tester.getRect(find.byType(ConversationOffers));
+        expect(folded.bottom, history.bottom);
+        expect(tester.getRect(prompt).bottom, folded.top);
+        final promptWas = tester.getRect(prompt);
+        await tester.tap(line);
+        await tester.pump();
+        expect(place.value, const OffersPlace(open: true));
+        expect(opened, findsOneWidget);
+        final open = tester.getRect(find.byType(ConversationOffers));
+        expect(open.bottom, history.bottom);
+        expect(open.height, lessThanOrEqualTo(history.height / 3));
+        expect(open.height, greaterThan(history.height / 3 - 30));
+        expect(tester.getRect(prompt).bottom, open.top);
+        expect(tester.getRect(prompt).top, lessThan(promptWas.top));
+      });
+
+      testWidgets('a press in them takes the keys from the prompt, Escape '
+          'folds them and gives the keys back', (tester) async {
+        await showOffers(tester);
+        await tester.pump();
+        expect(keyed(tester), isTrue);
+        await tester.tap(line);
+        await tester.pump();
+        await tester.pump();
+        expect(keyed(tester), isFalse);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump();
+        expect(find.text('Offer 213'), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        expect(keyed(tester), isTrue);
+        expect(written(tester), isEmpty);
+        expect(opened, findsNothing);
+        expect(place.value, const OffersPlace());
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      // «пусть Esc сворачивает предложения» (the owner, 2026-12-10).
+      testWidgets('a press in them open, Escape folds them and the prompt '
+          'has the keys', (tester) async {
+        place.value = const OffersPlace(open: true);
+        await showOffers(tester);
+        await tester.pump();
+        expect(opened, findsOneWidget);
+        await tester.tap(find.text('Offer 209'));
+        await tester.pump();
+        expect(keyed(tester), isFalse);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        expect(opened, findsNothing);
+        expect(place.value, const OffersPlace());
+        expect(keyed(tester), isTrue);
+        expect(written(tester), isEmpty);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets('with the console\'s tab shown none stand', (tester) async {
+        await show(
+          tester,
+          place: under,
+          consoleKeys: keys,
+          offers: offers,
+          offersPlace: place,
+        );
+        expect(line, findsNothing);
+      });
+
+      testWidgets('under the picker\'s card they stand folded, kept open; '
+          'gone, they are open on the same tab (П-Б)', (tester) async {
+        place.value = OffersPlace(open: true, shown: offers.offers[1].key);
+        await showOffers(tester, row: picking());
+        await tester.pump();
+        expect(card, findsOneWidget);
+        expect(prompt, findsNothing);
+        expect(line, findsOneWidget);
+        expect(opened, findsNothing);
+        expect(
+          tester.getRect(card).bottom,
+          lessThanOrEqualTo(tester.getRect(line).top),
+        );
+        expect(PickerCard.holdsKeys(), isTrue);
+        expect(place.value.open, isTrue, reason: 'kept as it was');
+        await showOffers(tester);
+        await tester.pump();
+        expect(opened, findsOneWidget);
+        expect(find.text('Offer 213'), findsOneWidget);
+      });
+
+      testWidgets('a press on their line under the card opens them; Escape '
+          'folds them and gives the keys to the card; the next picker '
+          'folds them (Ч-А)', (tester) async {
+        await showOffers(tester, row: picking());
+        await tester.pump();
+        await tester.tap(line);
+        await tester.pump();
+        await tester.pump();
+        expect(place.value, const OffersPlace(open: true));
+        expect(opened, findsOneWidget);
+        expect(card, findsOneWidget);
+        expect(PickerCard.holdsKeys(), isFalse);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        expect(PickerCard.holdsKeys(), isTrue);
+        expect(opened, findsNothing);
+        expect(place.value, const OffersPlace());
+        // Opened again under it, then another picker: folded again, still
+        // kept open.
+        await tester.tap(line);
+        await tester.pump();
+        expect(opened, findsOneWidget);
+        await showOffers(tester, row: picking(id: 'p2'));
+        await tester.pump();
+        expect(opened, findsNothing);
+        expect(place.value.open, isTrue);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
     });
 
     testWidgets('what is not sent stays with its session', (tester) async {
@@ -2792,4 +3123,20 @@ class _Opener implements LinkOpener {
 
   @override
   Future<bool> select(String path) async => true;
+}
+
+final class _Offers extends ChangeNotifier implements SessionOffers {
+  _Offers(this.offers);
+
+  @override
+  final List<SessionOffer> offers;
+
+  @override
+  Future<String?> decide(
+    SessionOffer offer,
+    TrackerOfferDecision decision,
+  ) async => null;
+
+  @override
+  void open(String project, int item) {}
 }

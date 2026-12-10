@@ -189,6 +189,19 @@ of its offers waits: **Accept**, **DONE**, **DROPPED** and closing its epic
 first list the offers left with the same buttons, and **Fix it here** among
 them keeps the task open for its session.
 
+The offers waiting on the tasks a session holds, and on every task of the epic
+it leads, also stand in one list at the foot of its Conversation, under the
+prompt: **▸ Offers · 3**. A click opens them over that line, an offer to a tab,
+with its title, the task it was made on (a click on the number opens the
+task), its text and the same three buttons. The list is no taller than a third
+of the Conversation, and a long text scrolls inside it. Decide them one after
+another: a decided offer leaves the list, the task **Make a task** adds does
+not open, and once the last is decided the list goes. While Claude Code's
+picker stands in the Conversation, the list stays folded under it. After a
+click in the list, ← and → go over the offers, ↑ and ↓ over the buttons, Enter
+presses the one lit, and Esc folds the list and gives the keys back to the
+prompt.
+
 **Tasks waiting on others.** A task that cannot go on until other tasks of the
 tracker close waits on them: **WAITS #10** on its pill. **Waits on…** among the
 statuses its card offers asks for their numbers; a session sets the task it
@@ -260,36 +273,38 @@ there a mockup of every state the task touches, and at Trial it puts the
 finished work beside the mockup and names each difference; a bug whose fix
 changes what a user sees is shown before and after. Trial is a gate once the
 session enters it (`gate: entered` in the workflow file): it shows you what
-came out and waits for your word, and after a redo it shows it again. An epic
-goes through its Plan, Work and Summary the same way. A session working **With
-me** passes no gate on its own: it enters every gate, even one it would skip,
-puts there the proposal to skip it or the options for you, and waits; only
-Trial it skips with a reason when there is nothing to look at. One working **On
-its own** passes the gates in between and waits only at the last. In the panel
-a task's status comes with its stage after a dot, as IN PROGRESS · Build, an
-epic at a gate says WAITS FOR YOU, and a task's tab shows the row of its stages
-right under its title, in sky blue, its pill saying the status alone: passed
-with a tick, skipped with the reason in a tooltip, the current one in bold and
-those ahead dimmed. A task or epic waiting at a gate offers **Accept stage** in
-its card and its tab, which lets the session go on, and **Return ▾**, which
-sends it back to the current stage or an earlier one, in the tab with what you
-have typed in its comment field. A task's gate opens on your words too, as the
-quiet line under **Accept stage** says: end a line of your last words in the
-session's console or in the task's feed with "accept", or the word of your
-language, «принимаю» in Russian, and the session goes on. Each line is read by
-itself, so the next line may say something else, "take #143" for another task.
-Saqlume reads the word itself, not the session: a question, "looks fine" or
-words after it on its line accept nothing. Before the word, write the changes
-you want first, as in "option A, accept"; after it, the stages ahead to skip,
-as in "accept, skip design": gates, or an optional stage the task went to by
-mistake. The stage's name may be inflected, and its key will do too. On the
-last stage, **Accept** is your word that the work is done, and so are your
-words with a line ending with "accept": the session cleans up after itself and
-closes the task. No session closes a task before its last stage; you may, at
-any stage, after a question. When you close, drop or return a task, its session
-hears what the workflow says to do then. A task made before the tracker had
-stages keeps the old rules until a session moves it onto a stage. The standard
-workflow comes in English and Russian, in the app's language.
+came out and waits for your word. What you ask to redo it redoes right there
+and shows again; it goes back to Build only when the redo changes the approach.
+An epic goes through its Plan, Work and Summary the same way. A session working
+**With me** passes no gate on its own: it enters every gate, even one it would
+skip, puts there the proposal to skip it or the options for you, and waits;
+only Trial it skips with a reason when there is nothing to look at. One working
+**On its own** passes the gates in between and waits only at the last. In the
+panel a task's status comes with its stage after a dot, as IN PROGRESS · Build,
+an epic at a gate says WAITS FOR YOU, and a task's tab shows the row of its
+stages right under its title, in sky blue, its pill saying the status alone:
+passed with a tick, skipped with the reason in a tooltip, the current one in
+bold and those ahead dimmed. A task or epic waiting at a gate offers **Accept
+stage** in its card and its tab, which lets the session go on, and **Return
+▾**, which sends it back to the current stage or an earlier one, in the tab
+with what you have typed in its comment field. A task's gate opens on your
+words too, as the quiet line under **Accept stage** says: end a line of your
+last words in the session's console or in the task's feed with "accept", or the
+word of your language, «принимаю» in Russian, and the session goes on. Each
+line is read by itself, so the next line may say something else, "take #143"
+for another task. Saqlume reads the word itself, not the session: a question,
+"looks fine" or words after it on its line accept nothing. Before the word,
+write the changes you want first, as in "option A, accept"; after it, the
+stages ahead to skip, as in "accept, skip design": gates, or an optional stage
+the task went to by mistake. The stage's name may be inflected, and its key
+will do too. On the last stage, **Accept** is your word that the work is done,
+and so are your words with a line ending with "accept": the session cleans up
+after itself and closes the task. No session closes a task before its last
+stage; you may, at any stage, after a question. When you close, drop or return
+a task, its session hears what the workflow says to do then. A task made before
+the tracker had stages keeps the old rules until a session moves it onto a
+stage. The standard workflow comes in English and Russian, in the app's
+language.
 
 **Limits of a stage.** A stage may limit its rounds and its time: mark its
 heading `rounds: 3` and `limit: 4h` (or `45m`, `1h30m`), as the standard Review
@@ -533,9 +548,12 @@ window shows only its path, and the console shows the diff. Questions the
 session asks with options come as a card under the page, several of them on
 tabs, as in Claude Code: ↑ and ↓ move the pointer, Return and Space choose, ←,
 → and Tab go over the tabs, Return in your own answer goes on to the next
-question, and **Submit** on the last tab, or ⌘Return, answers. While the card
-stands, the prompt is hidden and keeps what you wrote, and the suggestions take
-no clicks. **All**, **Goals** and **Prompts**, in a row of their own under the
+question, and **Submit** on the last tab, or ⌘Return, answers. In a question
+of several choices your own answer goes beside the choices marked. Esc takes
+the question back from the session, as Esc in the terminal does: the turn stops
+and the session waits for your prompt. While the card stands, the prompt is
+hidden and keeps what you wrote, and the suggestions take no clicks. **All**,
+**Goals** and **Prompts**, in a row of their own under the
 summary, choose what the page shows, and a narrow map on its right marks the
 goals, the steps and your prompts: a click on a mark brings that place into
 sight. ⌘F finds words in it, in the console too, showing the Conversation with
@@ -553,44 +571,46 @@ session is doing: its goal, which the agent writes itself through saqlume's
 them stand the tracker's tasks, epics and releases the session holds, drawn as
 the panel draws them, in the colours of their blocks. An epic or a release is a
 section: its number and title on its band, an epic's progress at the band's
-right, its tasks under the band. A task stands on a plate: its kind sign, which
-a press turns to the next kind, its number and title, which a click opens the
-tab of, and on the right the pill of its state, solid in the state's colour.
-Under the title its stages stand a pill each: a stage passed with a green
-tick, one skipped with a red cross and the pointer on it saying why, the stage
-now solid, those ahead in a contour; a task that waits for you has its stage
-now in the calling colour. Tasks of no epic stand under the sections. A button
-at the right end of the first band, or right of the first line when there is
-no epic, goes round three views: **In full**, as above; **Compact**, the stages
-as small cells after the title with the stage now named, and a pill only when
-it says more than that the task is at work; and **In a line**, each task its
-number and its stage now, the pointer on it showing its title. Each session
-keeps its view, and a new one starts in full. The tasks the session held when
-they closed stand among them, each in a contour of the Archive's colour, in the
-order they closed: `✓ #89  ✓ #196  ✗ #118`, a tick before a task done and a
-cross before one dropped. Those of an epic shown stand in its section, before
-its tasks at work; the others stand over everything. The pointer on one shows
-its title, and a click opens its tab. A task the session let go of and another
-closed is not among them. A file the Conversation
-names by its name alone is looked for in the folders of the tasks the session
-holds, then of those it let go of and those it closed; when several have it, a
-Command-click on it offers a menu of them. From the second answer on,
-`answers: 3` stands under them, and a click takes the Conversation to the first
-answer since your last message. The summary is there whenever the Conversation
-is shown, even before the session has said anything. At the end of a turn the
-agent may leave suggestions, messages you might send it next. Under the console
-they stand on the **Terminal** strip: a click sends one as it is, and a
-Command-click puts it into the console's prompt for you to finish. In the
-Conversation they stand under the agent's answer: a click sends one at once,
-after what you have written in the Conversation's prompt, and a Command-click
-puts it into that prompt. A draft the session left for you to finish (marked ✎
-in the Conversation) a click only puts in. The earlier ones go grey there and
-take only a Command-click, and one you chose goes grey in both places. When a
-turn ended on an error and the agent left no suggestions after it, the window
-offers its own, **★ continue** and **try again**, under the error in the
-Conversation and on the **Terminal** strip, and they work the same way. An
-address or a path in a suggestion opens nothing: the click is the suggestion's.
-A session that keeps working is reminded to update its step.
+right, its tasks under the band. A task in an epic's section is a contour of
+its block's colour over the epic's ground; one of no epic stands on a plate of
+that colour. On it stand its kind sign, which a press turns to the next kind,
+its number and title, which a click opens the tab of, and on the right the pill
+of its state, solid in the state's colour. Under the title its stages stand a
+pill each: a stage passed with a green tick, one skipped with a red cross and
+the pointer on it saying why, the stage now solid, those ahead in a contour; a
+task that waits for you has its stage now in the calling colour. Tasks of no
+epic stand under the sections. A button at the right end of the first band, or
+right of the first line when there is no epic, goes round three views: **In
+full**, as above; **Compact**, the stages as small cells after the title with
+the stage now named, and a pill only when it says more than that the task is at
+work; and **In a line**, each task its number and its stage now, the pointer on
+it showing its title. Each session keeps its view, and a new one starts in
+full. The tasks the session held when they closed stand among them, each in a
+contour of the Archive's colour, in the order they closed:
+`✓ #89  ✓ #196  ✗ #118`, a tick before a task done and a cross before one
+dropped. Those of an epic shown stand in its section, before its tasks at work;
+the others stand over everything. The pointer on one shows its title, and a
+click opens its tab. A task the session let go of and another closed is not
+among them. A file the Conversation names by its name alone is looked for in
+the folders of the tasks the session holds, then of those it let go of and
+those it closed; when several have it, a Command-click on it offers a menu of
+them. From the second answer on, `answers: 3` stands under them, and a click
+takes the Conversation to the first answer since your last message. The summary
+is there whenever the Conversation is shown, even before the session has said
+anything. At the end of a turn the agent may leave suggestions, messages you
+might send it next. Under the console they stand on the **Terminal** strip: a
+click sends one as it is, and a Command-click puts it into the console's prompt
+for you to finish. In the Conversation they stand under the agent's answer: a
+click sends one at once, after what you have written in the Conversation's
+prompt, and a Command-click puts it into that prompt. A draft the session left
+for you to finish (marked ✎ in the Conversation) a click only puts in. The
+earlier ones go grey there and take only a Command-click, and one you chose
+goes grey in both places. When a turn ended on an error and the agent left no
+suggestions after it, the window offers its own, **★ continue** and **try
+again**, under the error in the Conversation and on the **Terminal** strip, and
+they work the same way. An address or a path in a suggestion opens nothing: the
+click is the suggestion's. A session that keeps working is reminded to update
+its step.
 
 To start a new Claude Code session, press **+** in the heading of the
 **Agents** block on the left, or ⌘N (**File → New Session…**), and pick a
