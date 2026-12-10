@@ -3590,6 +3590,161 @@ void main() {
       expect(lit, isNot(paints..rect()));
     });
 
+    // «при наведении указателя на многострочную подсказку её строки
+    // подсвечиваются независимо друг от друга … Ожидается: подсказка — одна
+    // кнопка, и наведение подсвечивает её целиком, все строки разом» (the
+    // owner's task 223, 2026-12-08).
+    testWidgets('a long way is one button: lit and pressed whole on any of '
+        'its lines, its neighbours apart', (tester) async {
+      final taken = <(String, bool)>[];
+      void take(String text, {required bool send, Object? list}) =>
+          taken.add((text, send));
+      chosenWays.offer(session.id, take);
+      addTearDown(() => chosenWays.withdraw(session.id, take));
+      const long =
+          'собери приложение, прогони все проверки и покажи окно, '
+          'когда сборка закончится';
+      final list = ['да, собери', long, 'почини тесты'];
+      final said = [
+        entry(ConversationEntryKind.answer, 'готово', 0),
+        entry(ConversationEntryKind.suggestions, list.join('\n'), 1),
+      ];
+      final starred = AgentSession.fromJson({
+        ...agentSessionJson(state: 'idleInferred'),
+        'conversation': {'key': 'claude:abc', 'length': 60},
+        'summary': {
+          'now': 'жду',
+          'suggestions': list,
+          'recommended': [long],
+          'at': '2026-11-13T06:40:00.000Z',
+        },
+      });
+      await show(tester, width: 320, said: said, of: starred);
+      final view = tester.state<MdGridViewState>(find.byType(MdGridView));
+      final grid = tester.getRect(find.byType(MdGridView));
+      final cell = mdGridUnder(tester, find.byType(MdGridView)).cellSize;
+      final page = conversationPage(said, time: (_) => '', recommended: [long]);
+      final ways = view.linesBetween(page.frames[1].start, null)!;
+      // The first and the last way a line each, the long one between them.
+      final count = ((ways.bottom - ways.top) / cell.height).round() - 2;
+      expect(count, greaterThan(1), reason: 'the long way wraps');
+      expect(
+        mdGridDrawn(tester, find.byType(MdGridView)),
+        contains(contains('★ собери')),
+        reason: 'the long way wears its star',
+      );
+      Offset at(int line) => Offset(
+        grid.left + 8 * cell.width,
+        grid.top + ways.top + (line + 0.5) * cell.height,
+      );
+
+      final lit = find.byKey(const ValueKey('conversation-way-lit'));
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      List<Rect> litRects() {
+        final rects = <Rect>[];
+        expect(
+          lit,
+          paints..everything((method, arguments) {
+            if (method == #drawRect) rects.add(arguments[0] as Rect);
+            return true;
+          }),
+        );
+        return rects;
+      }
+
+      // On any of its lines, all of them lit, and none of the others'.
+      for (var line = 1; line <= count; line++) {
+        await mouse.moveTo(at(line));
+        await tester.pump();
+        final rects = litRects();
+        expect(rects, hasLength(count), reason: 'over its line $line');
+        for (final (index, rect) in rects.indexed) {
+          expect(
+            rect.top,
+            moreOrLessEquals(ways.top + (index + 1) * cell.height),
+          );
+          expect(rect.height, moreOrLessEquals(cell.height));
+        }
+      }
+      // Its neighbours, a line each, lit alone.
+      for (final line in [0, count + 1]) {
+        await mouse.moveTo(at(line));
+        await tester.pump();
+        final rects = litRects();
+        expect(rects, hasLength(1), reason: 'over line $line');
+        expect(
+          rects.single.top,
+          moreOrLessEquals(ways.top + line * cell.height),
+        );
+      }
+
+      // A press on its second line or on its last hands it whole.
+      await tester.tapAt(at(2), kind: PointerDeviceKind.mouse);
+      await tester.tapAt(at(count), kind: PointerDeviceKind.mouse);
+      expect(taken, [(long, true), (long, true)]);
+      // With Command, into the prompt.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.tapAt(at(2), kind: PointerDeviceKind.mouse);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      expect(taken.last, ('$long\n', false));
+    });
+
+    // The same task: a long way's lines wrap under its first word, not
+    // under its star, as a long answer to a question of permission does
+    // (task 195); the ways beside it stay where they stood.
+    testWidgets('a long way wraps under its first word, starred or not, its '
+        'neighbours in their place', (tester) async {
+      const long =
+          'собери приложение, прогони все проверки и покажи окно, '
+          'когда сборка закончится';
+      final list = ['да, собери', long, 'почини тесты'];
+      final said = [
+        entry(ConversationEntryKind.answer, 'готово', 0),
+        entry(ConversationEntryKind.suggestions, list.join('\n'), 1),
+      ];
+      AgentSession of({List<String> recommended = const []}) =>
+          AgentSession.fromJson({
+            ...agentSessionJson(state: 'idleInferred'),
+            'conversation': {'key': 'claude:abc', 'length': 60},
+            'summary': {
+              'now': 'жду',
+              'suggestions': list,
+              'recommended': recommended,
+              'at': '2026-11-13T06:40:00.000Z',
+            },
+          });
+      for (final (recommended, first) in [
+        (<String>[long], '★ собери приложение'),
+        (<String>[], 'собери приложение'),
+      ]) {
+        await show(
+          tester,
+          width: 320,
+          said: said,
+          of: of(recommended: recommended),
+        );
+        final lines = [
+          for (final line in mdGridDrawn(tester, find.byType(MdGridView)))
+            line.replaceAll(' ', ' '),
+        ];
+        final start = lines.indexWhere((line) => line.contains(first));
+        expect(start, isNot(-1), reason: '$recommended');
+        final words = lines[start].indexOf('собери приложение');
+        final next = lines[start + 1];
+        expect(next.trim(), isNot(startsWith('почини')), reason: 'it wraps');
+        expect(
+          next.length - next.trimLeft().length,
+          words,
+          reason: '$recommended: «$next» under «${lines[start]}»',
+        );
+        // The ways beside it: their words in the column of its words.
+        expect(lines[start - 1].indexOf('да, собери'), words);
+        final after = lines.indexWhere((line) => line.contains('почини'));
+        expect(lines[after].indexOf('почини'), words);
+      }
+    });
+
     testWidgets('ways the owner went on from stay but take no press', (
       tester,
     ) async {
@@ -4315,6 +4470,8 @@ void main() {
           ],
           of: listed,
           prompt: keys,
+          // The prompt between its rules (task 209): the spent list in sight.
+          height: 360,
         );
         expect(frames(tester).map((frame) => frame.mark), [
           '❯',
@@ -4376,6 +4533,8 @@ void main() {
           ],
           of: listed,
           prompt: keys,
+          // The prompt between its rules (task 209): the spent list in sight.
+          height: 360,
         );
         expect(frames(tester)[2].ink & MdInk.quiet, isNot(0), reason: 'spent');
         expect(inksOf(tester, 5), [fresh, fresh]);
@@ -5122,13 +5281,14 @@ void main() {
           at: DateTime.utc(2026, 11, 12, 9),
         ),
       ], time: (_) => '');
-      expect(page.text, 'Фрукт → Яблоко  \nЦвет → Зелёный');
+      // «краткий вопрос: ответ» (the owner's task 209, 2026-12-08).
+      expect(page.text, 'Фрукт: Яблоко  \nЦвет: Зелёный');
       expect(
         [
           for (final span in page.frames.single.spans)
             (page.text.substring(span.start, span.end), span.ink),
         ],
-        [('Фрукт →', MdInk.question), ('Цвет →', MdInk.question)],
+        [('Фрукт:', MdInk.question), ('Цвет:', MdInk.question)],
       );
     });
 

@@ -9,6 +9,8 @@ final class PickerDraft {
     required this.own,
     this.focus,
     this.selection,
+    this.tab,
+    this.at,
   });
 
   /// The texts of the picker's questions: a draft comes back only to the
@@ -33,17 +35,32 @@ final class PickerDraft {
   /// owner, 2026-12-02).
   final ({int base, int extent})? selection;
 
-  /// Nothing to come back to: no mark, no word, and the keys elsewhere.
-  /// The keys in an empty field come back too (codex's review of
-  /// 2026-12-03, finding 12).
+  /// The tab shown: a question's index, or the questions' count for
+  /// «Submit»; none in a draft kept before task 209. «Карточка встаёт как
+  /// была: та же вкладка пикера, тот же текущий пункт» (the owner's task
+  /// 209, 2026-12-08).
+  final int? tab;
+
+  /// The item the pointer stands on, by question: an option's index, or
+  /// the options' count for the field of the owner's own words; none in a
+  /// draft kept before task 209.
+  final List<int>? at;
+
+  /// Nothing to come back to: no mark, no word, the keys elsewhere, the
+  /// first tab shown and the pointer on each first item. The keys in an
+  /// empty field come back too (codex's review of 2026-12-03, finding 12).
   bool get isEmpty =>
       focus == null &&
+      (tab ?? 0) == 0 &&
+      (at ?? const []).every((item) => item == 0) &&
       picked.every((marks) => marks.isEmpty) &&
       own.every((words) => words.isEmpty);
 
   Map<String, Object?> toJson() => {
     'questions': questions,
     'focus': ?focus,
+    'tab': ?tab,
+    'at': ?at,
     if (selection case (:final base, :final extent))
       'selection': [base, extent],
     'picked': [for (final marks in picked) (marks.toList()..sort())],
@@ -77,6 +94,18 @@ final class PickerDraft {
     }
     if (own.any((words) => words is! String)) return null;
     final words = own.cast<String>();
+    // Where the card stood, read only whole: a draft of before has none.
+    final tab = switch (json['tab']) {
+      final int tab when tab >= 0 && tab <= count => tab,
+      _ => null,
+    };
+    final at = switch (json['at']) {
+      final List<Object?> at
+          when at.length == count &&
+              at.every((item) => item is int && item >= 0) =>
+        at.cast<int>(),
+      _ => null,
+    };
     return PickerDraft(
       questions: questions,
       picked: marks,
@@ -92,6 +121,8 @@ final class PickerDraft {
           (base: base, extent: extent),
         _ => null,
       },
+      tab: tab,
+      at: at,
     );
   }
 }

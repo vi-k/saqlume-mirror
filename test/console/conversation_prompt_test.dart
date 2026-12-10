@@ -1,0 +1,146 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:saqlume/app/localization_delegates.dart';
+import 'package:saqlume/console/console_metrics.dart';
+import 'package:saqlume/console/console_palette.dart';
+import 'package:saqlume/console/conversation_prompt.dart';
+import 'package:saqlume/console/drawer_colour.dart';
+import 'package:saqlume/console/drawer_line.dart';
+import 'package:saqlume/console/prompt_rule.dart';
+import 'package:saqlume/core/model/agent_session.dart';
+import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/markdown/md_glyphs.dart' show timeColour;
+
+import '../support/snapshot_fixtures.dart';
+
+// «серого фона нет ни у строки промпта, ни у карточки пикера … над и под
+// каждым — по строке с горизонтальной чертой … ❯ стоит у самого левого
+// края» (the owner's task 209, 2026-12-08).
+void main() {
+  final session = AgentSession.fromJson({
+    ...agentSessionJson(id: 'p1', vendor: 'claude', conversationId: 'abc'),
+    'conversation': {'key': 'claude:abc', 'length': 1},
+  });
+  final prompt = find.byKey(const ValueKey('conversation-prompt'));
+  final field = find.byKey(const ValueKey('conversation-prompt-field'));
+  final sign = find.byKey(const ValueKey('conversation-prompt-sign'));
+  final rules = find.byType(PromptRule);
+  late FocusNode keys;
+
+  setUp(() => keys = FocusNode());
+  tearDown(() {
+    keys.dispose();
+    conversationPromptDrafts.clear();
+  });
+
+  Future<void> pump(WidgetTester tester, {double width = 600}) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: localizationDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Material(
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: width,
+              child: ConversationPrompt(session: session, focusNode: keys),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+  }
+
+  testWidgets('no grey ground: a rule in the prompts\' orange over and '
+      'under it, the whole width, a line of the console high', (tester) async {
+    await pump(tester);
+    final cell = consoleCell();
+    final line = drawerLineColours(Brightness.light, historyPaint).line;
+
+    expect(
+      find.descendant(
+        of: prompt,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              (widget is DecoratedBox &&
+                  widget.decoration is BoxDecoration &&
+                  (widget.decoration as BoxDecoration).color ==
+                      promptGround(Brightness.light)) ||
+              (widget is ColoredBox &&
+                  widget.color == promptGround(Brightness.light)),
+        ),
+      ),
+      findsNothing,
+    );
+    expect(rules, findsNWidgets(2));
+    final frame = tester.getRect(prompt);
+    for (final rule in tester.widgetList<PromptRule>(rules)) {
+      expect(rule.colour, line);
+    }
+    final top = tester.getRect(rules.first);
+    final bottom = tester.getRect(rules.last);
+    expect(top.width, frame.width);
+    expect(top.height, closeTo(cell.height, 0.01));
+    expect(top.top, frame.top);
+    expect(bottom.bottom, frame.bottom);
+    // One line of words between them.
+    await tester.enterText(field, 'go');
+    await tester.pump();
+    expect(tester.getSize(prompt).height, closeTo(3 * cell.height, 0.01));
+  });
+
+  testWidgets('❯ at the very edge in the colour of the ways to go on, the '
+      'words two cells in', (tester) async {
+    await pump(tester);
+    final cell = consoleCell();
+    final line = drawerLineColours(Brightness.light, historyPaint).line;
+
+    final mark = tester.widget<Text>(sign);
+    expect(mark.data, '❯');
+    expect(mark.style!.color, timeColour(Brightness.light, line));
+    expect(tester.getTopLeft(sign).dx, tester.getTopLeft(prompt).dx);
+    expect(
+      tester.getTopLeft(field).dx,
+      closeTo(tester.getTopLeft(prompt).dx + 2 * cell.width, 0.01),
+    );
+    expect(
+      tester.widget<TextField>(field).decoration!.maintainHintSize,
+      isFalse,
+    );
+  });
+
+  testWidgets('the refusal stands between the rules, over the field', (
+    tester,
+  ) async {
+    await pump(tester);
+    // No console takes it: refused.
+    await tester.enterText(field, 'run the tests');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+
+    final refused = find.byKey(const ValueKey('conversation-prompt-refused'));
+    expect(refused, findsOneWidget);
+    final line = tester.getRect(refused);
+    expect(line.top, greaterThanOrEqualTo(tester.getRect(rules.first).bottom));
+    expect(line.bottom, lessThanOrEqualTo(tester.getRect(field).top + 0.01));
+    expect(
+      line.left,
+      closeTo(tester.getTopLeft(field).dx, 0.01),
+      reason: 'two cells in, as the words',
+    );
+  });
+
+  testWidgets('a narrow page wraps the hint, a line of words stands one '
+      'line high', (tester) async {
+    await pump(tester, width: 200);
+    final cell = consoleCell();
+    expect(tester.getSize(field).height, greaterThan(1.5 * cell.height));
+
+    await tester.enterText(field, 'go');
+    await tester.pump();
+    expect(tester.getSize(field).height, closeTo(cell.height, 0.01));
+  });
+}

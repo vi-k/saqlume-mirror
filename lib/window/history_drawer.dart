@@ -500,6 +500,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
                     holds: _picking(widget),
                     drafts: widget.promptDrafts,
                     keeps: _onPage,
+                    colours: _colours(context),
                   ),
                 )
               : null,

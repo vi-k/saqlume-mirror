@@ -385,6 +385,24 @@ struct TrackerDocument: Equatable, Sendable {
         return pairs
     }
 
+    /// The owner's entries, by their place in the feed, written as comments
+    /// in this task's own feed in the window, not typed into a session's
+    /// console: said to the task whole, though a line names another task, a
+    /// number in them being a reference (task 156). In order, each once; a
+    /// value that is no place is passed over. An entry written before the
+    /// key is not named, and reads as console words do.
+    var commented: [Int] {
+        let places = (nonEmpty("commented") ?? "").split(separator: ",").compactMap {
+            Int($0.trimmingCharacters(in: .whitespaces))
+        }
+        return Array(Set(places.filter { $0 >= 0 && $0 < entries.count })).sorted()
+    }
+
+    /// Names `places` in `commented`; none takes the key away.
+    mutating func setCommented(_ places: [Int]) {
+        setPlaces("commented", places)
+    }
+
     /// Names `pairs` in `addressed`; none takes the key away.
     mutating func setAddressed(_ pairs: [Int: Int]) {
         if pairs.isEmpty {

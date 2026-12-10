@@ -460,8 +460,11 @@ extension LiveHelperDaemon {
     /// owner's words said to another task.
     static func ownEntries(of number: Int, feed: TrackerDocument) -> [TrackerEntry] {
         let addressed = feed.addressed
+        let commented = Set(feed.commented)
         return feed.entries.enumerated().filter { place, entry in
             guard entry.author == "owner" else { return true }
+            // A comment in the task's own feed is its own whole (task 156).
+            if commented.contains(place) { return true }
             // Line by line (task 170): a line naming no task is said to
             // the entry's addressee, though another names one.
             return TrackerDesk.saidTo(entry.text, addressee: addressed[place] ?? number).contains(number)

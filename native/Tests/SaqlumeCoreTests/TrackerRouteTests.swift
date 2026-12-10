@@ -6301,6 +6301,27 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertEqual(LiveHelperDaemon.ownEntries(of: 143, feed: task).count, 1)
     }
 
+    /// Task 156: a comment in the task's own feed is its own whole, though
+    /// every line names another task; console words naming another task
+    /// are not.
+    func testTheStageFiguresHearACommentNamingAnotherTask() {
+        let task = TrackerFormat.parse("""
+            ---
+            title: Задача
+            commented: 0
+            ---
+            Body.
+
+            ## 2026-12-05 10:00 · owner
+            оставь это #83
+
+            ## 2026-12-05 10:01 · owner
+            #83 бери
+
+            """)
+        XCTAssertEqual(LiveHelperDaemon.ownEntries(of: 2, feed: task).map(\.text), ["оставь это #83\n"])
+    }
+
     /// Codex review of task 165, round 5, finding 1: git failing one file of
     /// a commit the history has leaves the commit's other files read.
     func testOneFileGitFailedLeavesItsCommitsOthersRead() async throws {

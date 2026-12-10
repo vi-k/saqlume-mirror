@@ -60,4 +60,27 @@ void main() {
     expect(pickerAnswers('$openИмя →$close Копия; $openЦвет →'), isNull);
     expect(pickerAnswers('$openИмя$close Копия'), isNull);
   });
+
+  // «в Промпте сводки ответ пикера записан так: «краткий вопрос: ответ»»
+  // (the owner's task 209, 2026-12-08); the helper keeps the arrow.
+  test('pickerColons names each question «name:», where the helper names '
+      'it «name →»', () {
+    expect(
+      pickerColons('$openЦвет →$close Серый; $openВес →$close Обычный'),
+      '$openЦвет:$close Серый; $openВес:$close Обычный',
+    );
+    // Its arrow cut with its start, still a name.
+    expect(pickerColons('…ет →$close Серый'), '…ет:$close Серый');
+    // No marks: the message is itself, its arrows too.
+    expect(pickerColons('Настройки → Хуки'), 'Настройки → Хуки');
+    // An arrow in the answer, outside the marks, stays.
+    expect(
+      pickerColons('$openКлавиши →$close ← → вкладки'),
+      '$openКлавиши:$close ← → вкладки',
+    );
+    // What pickerAnswers reads is the helper's, not the shown.
+    expect(pickerAnswers('$openЦвет →$close Серый'), [
+      (name: 'Цвет', answer: 'Серый'),
+    ]);
+  });
 }

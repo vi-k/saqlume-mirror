@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:xterm2/xterm.dart' show TerminalStyle;
 
 import '../core/model/agent_session.dart';
+import '../tracker/tracker_drafts.dart';
+import '../tracker/tracker_task_view.dart' show trackerPasteFolder;
 import 'bottom_terminal.dart';
 import 'codex_draft.dart';
 import 'console_launch.dart';
@@ -136,6 +138,13 @@ final class ConsoleConductor extends ChangeNotifier {
   /// The pickers' drafts kept over a restart: `<root>/picker-drafts/`.
   PickerDrafts get pickerDrafts =>
       PickerDrafts('${_runtime.shells.root}/picker-drafts');
+
+  /// The tasks' tabs' drafts kept over a closed tab and a restart:
+  /// `<root>/tracker-drafts/`, sweeping the pictures pasted for none.
+  TrackerDrafts get trackerDrafts => TrackerDrafts(
+    '${_runtime.shells.root}/tracker-drafts',
+    pasteFolder: trackerPasteFolder(),
+  );
 
   /// History's prompts' drafts kept over a restart: `<root>/prompt-drafts/`.
   PromptDrafts get promptDrafts =>

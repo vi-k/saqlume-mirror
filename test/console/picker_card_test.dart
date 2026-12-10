@@ -7,12 +7,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/console/console_caret.dart';
+import 'package:saqlume/console/console_palette.dart';
+import 'package:saqlume/console/drawer_colour.dart';
+import 'package:saqlume/console/drawer_line.dart';
 import 'package:saqlume/console/picker_card.dart';
 import 'package:saqlume/console/picker_drafts.dart';
+import 'package:saqlume/console/prompt_rule.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/pending_picker.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
-import 'package:saqlume/tracker/tracker_feed.dart' show TrackerActionWord;
+import 'package:saqlume/tracker/tracker_feed.dart'
+    show TrackerActionWord, trackerLitGround;
 import 'package:saqlume/window/saqlume_window.dart' show SaqlumeWindow;
 
 import '../support/snapshot_fixtures.dart';
@@ -44,6 +49,7 @@ void main() {
     PickerDrafts? drafts,
     String id = 'p1',
     Widget? beside,
+    PickerKeys? keys,
   }) async {
     final sent = <List<String>>[];
     // Keyed by the picker, as the Conversation keys it.
@@ -56,6 +62,7 @@ void main() {
         questions: questions,
       ),
       drafts: drafts,
+      keys: keys,
       onAnswer: (answers) async {
         sent.add(answers);
         if (answered != null) return answered;
@@ -118,7 +125,7 @@ void main() {
         .join();
     expect(words(0), '☐ Colour');
     expect(words(1), '☐ Вопрос 2', reason: 'no header, its number');
-    expect(words('send'), 'Отправить');
+    expect(words('send'), '✔ Отправить');
     expect(option(0, 0), findsOneWidget);
     expect(option(1, 0), findsNothing, reason: 'one question at a time');
     expect(answer, findsNothing);
@@ -134,14 +141,19 @@ void main() {
     await tester.tap(tab('send'));
     await tester.pump();
     expect(answerable(tester), isFalse, reason: 'the size has no answer');
-    expect(find.text('Green'), findsOneWidget);
+    // «краткий вопрос: ответ» a line each (task 209).
+    expect(find.text('Colour: Green', findRichText: true), findsOneWidget);
+    expect(
+      find.text('Which size?: ответа пока нет', findRichText: true),
+      findsOneWidget,
+    );
 
     await tester.tap(tab(1));
     await tester.pump();
     await tester.tap(option(1, 1));
     await tester.pump();
     expect(answer, findsOneWidget, reason: 'on to Send, the last');
-    expect(find.text('L'), findsOneWidget);
+    expect(find.text('Which size?: L', findRichText: true), findsOneWidget);
     expect(sent, isEmpty);
     await tester.tap(answer);
     await tester.pump();
@@ -163,9 +175,12 @@ void main() {
     await tester.pump();
     expect(option(1, 0), findsOneWidget);
     expect(own(0), findsNothing);
-    expect(keys(1), isTrue, reason: "the keys in the next one's field");
+    // The keys on the next one's item the pointer is on: its first option.
+    expect(_keysOn(), 'picker-list', reason: "the keys on the next one's");
 
-    // Enter with no words stays.
+    // Enter with no words in a field stays.
+    await tester.tap(own(1));
+    await tester.pump();
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pump();
     expect(option(1, 0), findsOneWidget);
@@ -195,21 +210,24 @@ void main() {
     expect(keys(0), isTrue);
     await tester.tap(tab(1));
     await tester.pump();
-    expect(keys(1), isTrue, reason: 'the keys with the tab chosen');
+    // On the item its pointer is on: its first option.
+    expect(_keysOn(), 'picker-list', reason: 'the keys with the tab chosen');
 
     await tester.tap(tab('send'));
     await tester.pump();
+    expect(_keysOn(), 'picker-send');
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pump();
     expect(sent, isEmpty, reason: 'no answer to either yet');
     expect(option(0, 0), findsOneWidget, reason: 'the first unanswered');
+    // Its pointer stayed on its field.
     expect(keys(0), isTrue);
 
     // An option chosen goes on, the keys with it.
     await tester.tap(option(0, 2));
     await tester.pump();
     expect(option(1, 0), findsOneWidget);
-    expect(keys(1), isTrue);
+    expect(_keysOn(), 'picker-list');
   });
 
   testWidgets('shown again, it opens at the first question with no answer, '
@@ -691,6 +709,340 @@ void main() {
     expect(find.byKey(const ValueKey('picker-card')), findsNothing);
   });
 
+  // «пикером можно будет пользоваться с клавиатуры, как пикером Claude
+  // Code» (the owner's task 209, 2026-12-08), by the keys' table of its
+  // design.
+  group('the keys, as Claude Code\'s picker', () {
+    const colours = PickerQuestion(
+      question: 'Which colours?',
+      header: 'Colours',
+      options: [
+        PickerOption(label: 'Red'),
+        PickerOption(label: 'Green'),
+      ],
+      multiSelect: true,
+    );
+    Finder own(int at) => find.byKey(ValueKey('picker-own-$at'));
+    Finder pointerOn(Finder item) =>
+        find.descendant(of: item, matching: find.text('❯'));
+    Future<void> press(
+      WidgetTester tester,
+      LogicalKeyboardKey key, {
+      bool shift = false,
+      bool meta = false,
+    }) async {
+      if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      if (meta) await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(key);
+      if (meta) await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pump();
+      await tester.pump();
+    }
+
+    Future<List<List<String>>> keyed(
+      WidgetTester tester,
+      List<PickerQuestion> questions,
+    ) async {
+      final keys = PickerKeys();
+      final sent = await show(tester, questions, keys: keys);
+      expect(keys.take(), isTrue);
+      await tester.pump();
+      return sent;
+    }
+
+    testWidgets('↓ goes down the options and on into the field, ↑ back to '
+        'the last option; no further than the ends', (tester) async {
+      await keyed(tester, [colour, size]);
+      expect(_keysOn(), 'picker-list');
+      expect(pointerOn(option(0, 0)), findsOneWidget);
+      await press(tester, LogicalKeyboardKey.arrowUp);
+      expect(pointerOn(option(0, 0)), findsOneWidget, reason: 'the first');
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      expect(pointerOn(option(0, 1)), findsOneWidget);
+      expect(pointerOn(option(0, 0)), findsNothing);
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      final field = tester.widget<TextField>(own(0)).focusNode!;
+      expect(field.hasPrimaryFocus, isTrue, reason: 'the last option, then');
+      expect(
+        pointerOn(find.byKey(const ValueKey('picker-own-row-0'))),
+        findsOneWidget,
+      );
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      expect(field.hasPrimaryFocus, isTrue, reason: 'the last item');
+      await press(tester, LogicalKeyboardKey.arrowUp);
+      expect(_keysOn(), 'picker-list');
+      expect(pointerOn(option(0, 2)), findsOneWidget);
+    });
+
+    testWidgets('←/→ and Tab go over the tabs; in the field only while it '
+        'is empty, its words taking them else', (tester) async {
+      await keyed(tester, [colour, size]);
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      expect(option(1, 0), findsOneWidget);
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      expect(option(0, 0), findsOneWidget);
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      expect(option(0, 0), findsOneWidget, reason: 'the first stays');
+      await press(tester, LogicalKeyboardKey.tab);
+      expect(option(1, 0), findsOneWidget);
+      await press(tester, LogicalKeyboardKey.tab, shift: true);
+      expect(option(0, 0), findsOneWidget);
+
+      // The field, empty: the arrows still go over the tabs.
+      for (var i = 0; i < 3; i++) {
+        await press(tester, LogicalKeyboardKey.arrowDown);
+      }
+      expect(tester.widget<TextField>(own(0)).focusNode!.hasFocus, isTrue);
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      expect(option(1, 0), findsOneWidget);
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      expect(option(0, 0), findsOneWidget);
+      // Back on its field, the pointer kept there.
+      expect(tester.widget<TextField>(own(0)).focusNode!.hasFocus, isTrue);
+
+      // With words, the arrows move the cursor, and the tab stays.
+      await tester.enterText(own(0), 'Teal');
+      await tester.pump();
+      final text = tester.widget<TextField>(own(0)).controller!;
+      text.selection = const TextSelection.collapsed(offset: 4);
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      expect(option(0, 0), findsOneWidget);
+      expect(text.selection, const TextSelection.collapsed(offset: 3));
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      expect(option(0, 0), findsOneWidget);
+      expect(text.selection, const TextSelection.collapsed(offset: 4));
+      // Tab leaves it for the next.
+      await press(tester, LogicalKeyboardKey.tab);
+      expect(option(1, 0), findsOneWidget);
+    });
+
+    testWidgets('Enter on an option of one choice marks it and opens the '
+        'next tab; on the last, Submit, the keys on it, lit', (tester) async {
+      final sent = await keyed(tester, [colour, size]);
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(option(1, 0), findsOneWidget, reason: 'the next tab');
+      expect(_keysOn(), 'picker-list');
+      await press(tester, LogicalKeyboardKey.space);
+      expect(answer, findsOneWidget, reason: 'Space as Enter, to Submit');
+      expect(_keysOn(), 'picker-send');
+      final button = tester.widget<TrackerActionWord>(answer);
+      expect(button.lit, isTrue);
+      expect(button.enabled, isTrue);
+      expect(find.text('↩'), findsOneWidget);
+      expect(sent, isEmpty);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(sent, [
+        ['Green', 'S'],
+      ]);
+    });
+
+    testWidgets('Space and Enter turn a mark of several; ↓ from the field '
+        'of one such question to Submit under it', (tester) async {
+      final sent = await keyed(tester, [colours]);
+      Finder marked(int at, String mark) =>
+          find.descendant(of: option(0, at), matching: find.text(mark));
+      await press(tester, LogicalKeyboardKey.space);
+      expect(marked(0, '☑'), findsOneWidget);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(marked(0, '☐'), findsOneWidget);
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(marked(1, '☑'), findsOneWidget);
+      expect(_keysOn(), 'picker-list', reason: 'it stays on the question');
+      // Submit under the field, not lit till the keys come.
+      expect(tester.widget<TrackerActionWord>(answer).lit, isFalse);
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      expect(_keysOn(), 'picker-send');
+      expect(find.text('❯'), findsNothing, reason: 'no pointer then');
+      await press(tester, LogicalKeyboardKey.arrowUp);
+      expect(tester.widget<TextField>(own(0)).focusNode!.hasFocus, isTrue);
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(sent, [
+        ['Green'],
+      ]);
+    });
+
+    testWidgets('Enter answers one question of one choice at once; '
+        'Command-Enter sends with all answered', (tester) async {
+      final once = await keyed(tester, [colour]);
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(once, [
+        ['Green'],
+      ]);
+
+      await tester.pumpWidget(const SizedBox());
+      final sent = await keyed(tester, [colour, size]);
+      await press(tester, LogicalKeyboardKey.enter, meta: true);
+      expect(sent, isEmpty, reason: 'the size has no answer');
+      await press(tester, LogicalKeyboardKey.enter);
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      await press(tester, LogicalKeyboardKey.enter);
+      // On Submit, all answered: Command-Enter from its tab too.
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      await press(tester, LogicalKeyboardKey.enter, meta: true);
+      expect(sent, [
+        ['Red', 'L'],
+      ]);
+    });
+  });
+
+  group('its look, as Claude Code\'s picker (task 209)', () {
+    Color lit(WidgetTester tester) => trackerLitGround(
+      Theme.of(tester.element(find.byType(PickerCard))).brightness,
+    );
+    bool litLabel(WidgetTester tester, Finder item) => tester
+        .widgetList<ColoredBox>(
+          find.descendant(of: item, matching: find.byType(ColoredBox)),
+        )
+        .any((box) => box.color == lit(tester));
+
+    testWidgets('no grey ground: rules in the questions\' teal, the '
+        'question after ? in teal and bold, the tab shown filled', (
+      tester,
+    ) async {
+      await show(tester, [colour, size]);
+      final card = find.byKey(const ValueKey('picker-card'));
+      final teal = drawerLineColours(Brightness.light, questionPaint).line;
+      final rules = find.descendant(
+        of: card,
+        matching: find.byType(PromptRule),
+      );
+      expect(rules, findsNWidgets(2));
+      for (final rule in tester.widgetList<PromptRule>(rules)) {
+        expect(rule.colour, teal);
+      }
+      expect(
+        find.descendant(
+          of: card,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is DecoratedBox &&
+                widget.decoration is BoxDecoration &&
+                (widget.decoration as BoxDecoration).color ==
+                    promptGround(Brightness.light),
+          ),
+        ),
+        findsNothing,
+      );
+      final question = tester.widget<Text>(find.text('Which colour?'));
+      expect(question.style!.color, teal);
+      expect(question.style!.fontWeight, FontWeight.bold);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('picker-question-0')),
+          matching: find.text('?'),
+        ),
+        findsOneWidget,
+      );
+      final shown = tester.widget<ColoredBox>(
+        find.descendant(of: tab(0), matching: find.byType(ColoredBox)),
+      );
+      expect(shown.color, teal);
+      final other = tester.widget<ColoredBox>(
+        find.descendant(of: tab(1), matching: find.byType(ColoredBox)),
+      );
+      expect(other.color.a, 0);
+    });
+
+    testWidgets('the item under the pointer lit as Submit with the keys, '
+        'the lit going with the pointer; ○ for one choice of one question', (
+      tester,
+    ) async {
+      final keys = PickerKeys();
+      await show(tester, [colour], keys: keys);
+      keys.take();
+      await tester.pump();
+      for (var at = 0; at < 3; at++) {
+        expect(
+          find.descendant(of: option(0, at), matching: find.text('○')),
+          findsOneWidget,
+        );
+      }
+      expect(litLabel(tester, option(0, 0)), isTrue);
+      expect(litLabel(tester, option(0, 1)), isFalse);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(litLabel(tester, option(0, 0)), isFalse);
+      expect(litLabel(tester, option(0, 1)), isTrue);
+      // The field under the pointer: its words lit, its mark on with them.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      final row = find.byKey(const ValueKey('picker-own-row-0'));
+      expect(litLabel(tester, row), isTrue);
+      expect(find.descendant(of: row, matching: find.text('○')), findsOne);
+      await tester.enterText(find.byKey(const ValueKey('picker-own-0')), 'Te');
+      await tester.pump();
+      expect(find.descendant(of: row, matching: find.text('●')), findsOne);
+    });
+
+    testWidgets('Submit stands under «question: answer», quieter while one '
+        'has none', (tester) async {
+      await show(tester, [colour, size]);
+      await tester.tap(tab('send'));
+      await tester.pump();
+      final button = tester.widget<TrackerActionWord>(answer);
+      expect(button.word, 'Отправить');
+      expect(button.enabled, isFalse);
+      expect(
+        tester.getTopLeft(answer).dy,
+        greaterThan(
+          tester
+              .getBottomLeft(find.byKey(const ValueKey('picker-together-1')))
+              .dy,
+        ),
+      );
+      expect(
+        tester.getTopLeft(answer).dx,
+        tester
+            .getTopLeft(
+              find.descendant(
+                of: find.byKey(const ValueKey('picker-together-0')),
+                matching: find.byType(RichText),
+              ),
+            )
+            .dx,
+        reason: 'at the left of the words, not on the right',
+      );
+    });
+  });
+
+  testWidgets('the tab and the pointer come back on the card shown again', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync('picker-drafts');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final drafts = PickerDrafts(directory.path);
+    final keys = PickerKeys();
+    await show(tester, [colour, size], drafts: drafts, keys: keys);
+    keys.take();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+
+    await tester.pumpWidget(const SizedBox());
+    await show(tester, [colour, size], drafts: drafts, id: 'p2');
+    await tester.pump();
+    expect(option(1, 0), findsOneWidget, reason: 'the tab it showed');
+    expect(
+      find.descendant(of: option(1, 1), matching: find.text('❯')),
+      findsOneWidget,
+    );
+    final kept = drafts.of('s1', ['Which colour?', 'Which size?'])!;
+    expect(kept.tab, 1);
+    expect(kept.at, [0, 1]);
+  });
+
   test('the helper\'s picker is read whole or not at all', () {
     Map<String, Object?> picker({
       Object? questions,
@@ -764,6 +1116,10 @@ void main() {
     );
   });
 }
+
+/// Where the keys are: `picker-list` on a question's options,
+/// `picker-send` on «Submit», else the node's label.
+String? _keysOn() => FocusManager.instance.primaryFocus?.debugLabel;
 
 /// A console that takes the keys once it is up, as `ConsoleView` with
 /// `takesKeys`; [yields] leaves them in a picker card's field.

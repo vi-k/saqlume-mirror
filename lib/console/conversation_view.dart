@@ -1074,8 +1074,8 @@ class _ConversationViewState extends State<ConversationView> {
   Offset? _wayFrom;
 
   /// The way to go on at [global], a point on the screen, trimmed, its
-  /// entry's index on the page and where its words stand across the line
-  /// under [global], on the screen; null off them. Only over its words, not
+  /// entry's index on the page and its source offsets on the page, [from]
+  /// up to [to]; null off them. Only over its words, not
   /// the rest of the line: «сделай подсказки кнопками не на всю ширину. я
   /// часто нажимаю на пустое пространство, чтобы вернуть консоли фокус, и
   /// случайно нажимаю на них» (the owner, 2026-11-29). And only the latest,
@@ -1083,7 +1083,7 @@ class _ConversationViewState extends State<ConversationView> {
   /// но не будут кнопками» (the same day), unless [spent] lets them: with
   /// Command held they go into the prompt, «нажимать старые подсказки
   /// через Cmd-click» (the owner, 2026-12-01).
-  ({String way, int entry, double left, double right})? _wayAt(
+  ({String way, int entry, int from, int to})? _wayAt(
     Offset global, {
     bool spent = false,
   }) {
@@ -1127,8 +1127,8 @@ class _ConversationViewState extends State<ConversationView> {
         return (
           way: way.trim(),
           entry: index,
-          left: words.left,
-          right: words.right,
+          from: at,
+          to: at + written.length,
         );
       }
       // Broken with two spaces ([conversationPage]).
@@ -1137,38 +1137,17 @@ class _ConversationViewState extends State<ConversationView> {
     return null;
   }
 
-  /// The words of the way to go on under the pointer, on the line under
-  /// it, in points from the grid's top left, or of the answer to the
-  /// question of permission under it ([_answerLit]); none off them.
+  /// The words of the way to go on under the pointer, on each of its
+  /// lines, a long one's wrapped lines too: one button, lit whole (the
+  /// owner's task 223), in points from the grid's top left; or of the
+  /// answer to the question of permission under it ([_answerLit]); none off
+  /// them.
   List<_LitLine> _wayLit() {
     final over = _overWay.value;
-    final grid = _grid.currentState;
-    final page = _made;
-    final pitch = grid?.linePitch;
-    if (over == null || grid == null || page == null || pitch == null) {
-      return const [];
-    }
+    if (over == null) return const [];
     final way = _wayUnder(over.global);
     if (way == null) return _answerLit(over.global);
-    if (pitch <= 0) return const [];
-    final index = way.entry;
-    final span = grid.linesBetween(
-      page.frames[index].start,
-      index + 1 < page.frames.length ? page.frames[index + 1].start : null,
-    );
-    if (span == null) return const [];
-    final top = span.top + ((over.local.dy - span.top) / pitch).floor() * pitch;
-    if (top < span.top || top + pitch > span.bottom + 0.5) return const [];
-    // The box's left on the screen, which the pointer's two places tell.
-    final origin = over.global.dx - over.local.dx;
-    return [
-      (
-        top: top,
-        bottom: top + pitch,
-        left: way.left - origin,
-        right: way.right - origin,
-      ),
-    ];
+    return _wordsLit(over.global, way.from, way.to);
   }
 
   static bool get _metaHeld => HardwareKeyboard.instance.isMetaPressed;
@@ -1176,9 +1155,8 @@ class _ConversationViewState extends State<ConversationView> {
   /// The way a press at [global] takes, as the keys held now say: a spent
   /// one too with Command held. Over a link or a path in its words too:
   /// they are no links there ([MdFrame.links]).
-  ({String way, int entry, double left, double right})? _wayUnder(
-    Offset global,
-  ) => _wayAt(global, spent: _metaHeld);
+  ({String way, int entry, int from, int to})? _wayUnder(Offset global) =>
+      _wayAt(global, spent: _metaHeld);
 
   void _overWayAt(Offset global, Offset local) {
     _hovered = (global: global, local: local);
@@ -1247,15 +1225,22 @@ class _ConversationViewState extends State<ConversationView> {
   /// mock of task 195), in points from the grid's top left; none off them.
   List<_LitLine> _answerLit(Offset global) {
     final answer = _answerAt(global);
+    if (answer == null) return const [];
+    return _wordsLit(global, answer.from, answer.to);
+  }
+
+  /// The words of source offsets [from] up to [to] on the page, on each of
+  /// the lines that draw any of them, in points from the grid's top left;
+  /// [global] is a point on the screen over the grid, which tells where
+  /// its box stands. None before the page is laid out.
+  List<_LitLine> _wordsLit(Offset global, int from, int to) {
     final grid = _grid.currentState;
     final box = _grid.currentContext?.findRenderObject();
-    if (answer == null || grid == null || box is! RenderBox || !box.hasSize) {
-      return const [];
-    }
+    if (grid == null || box is! RenderBox || !box.hasSize) return const [];
     // The box's left on the screen.
     final origin = global.dx - box.globalToLocal(global).dx;
     return [
-      for (final line in grid.wordsDown(answer.from, answer.to))
+      for (final line in grid.wordsDown(from, to))
         (
           top: line.top,
           bottom: line.bottom,
@@ -3179,7 +3164,9 @@ class ConversationToEnd extends StatelessWidget {
                 questions: const <({int start, int end})>[],
               )
             : pickerLines(
-                unmarkQuestions(conversationLinesBroken(entry.text)),
+                unmarkQuestions(
+                  conversationLinesBroken(pickerColons(entry.text)),
+                ),
                 lineBreak: '  \n',
               );
         text.write(said.text);
@@ -3454,6 +3441,11 @@ class ConversationToEnd extends StatelessWidget {
             // «в подсказках не открывать ссылки и файлы» (the owner's task
             // 66, 2026-12-02). Before, a Command-click on a link opened it.
             links: false,
+            // A long way's lines wrap under its words, past its sign or
+            // the two cells of one with none, as a long answer to a
+            // question of permission's do: one button (the owner's task
+            // 223).
+            hang: signed ? _wayIndent.length : 0,
             spans: [
               for (final range in quiet)
                 (start: range.start, end: range.end, ink: MdInk.quiet),

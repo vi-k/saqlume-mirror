@@ -1485,7 +1485,7 @@ void main() {
     final bold = MdPaint.of(
       tester.element(find.byKey(const ValueKey('session-words-ask'))),
     ).bold.fontWeight;
-    for (final piece in ['Цвет →', 'Вес →']) {
+    for (final piece in ['Цвет:', 'Вес:']) {
       expect(colours[piece], question, reason: piece);
       expect(weights[piece], isNot(bold), reason: piece);
     }
@@ -1501,24 +1501,25 @@ void main() {
   testWidgets("a picker answer's questions bold, all in the message's "
       'colour', (tester) async {
     final (:text, :colours, :weights) = await pickerAnswer(tester);
-    // A ` / ` between two, where the helper glues them with «; »: «этот же
-    // знак можно использовать и при склеивании данных от пикера» (the
-    // owner, 2026-11-28).
-    expect(text, 'Цвет → Серый / Вес → Обычный');
+    // «question: answer», a quiet «; » between two, as the helper glues
+    // them: «стрелки «→» и тихого « / » между вопросами больше нет» (the
+    // owner's task 209, 2026-12-08); the answers kept with the arrow
+    // shown so too.
+    expect(text, 'Цвет: Серый; Вес: Обычный');
     final words = consoleTheme(Brightness.dark).foreground;
-    for (final piece in ['Цвет →', 'Вес →', 'Серый', 'Обычный']) {
+    for (final piece in ['Цвет:', 'Вес:', 'Серый', 'Обычный']) {
       expect(colours[piece], words, reason: piece);
     }
     final paint = MdPaint.of(
       tester.element(find.byKey(const ValueKey('session-words-ask'))),
     );
-    expect(colours['/'], paint.marker.color, reason: 'quiet');
+    expect(colours[';'], paint.marker.color, reason: 'quiet');
     final bold = paint.bold.fontWeight;
-    expect(weights['Цвет →'], bold);
-    expect(weights['Вес →'], bold);
+    expect(weights['Цвет:'], bold);
+    expect(weights['Вес:'], bold);
     expect(weights['Серый'], isNot(bold));
     expect(weights['Обычный'], isNot(bold));
-    expect(weights['/'], isNot(bold));
+    expect(weights[';'], isNot(bold));
   });
 
   /// «дай отдельный цвет "Сейчас"», and then «пусть Сейчас будет цветом

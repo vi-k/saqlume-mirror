@@ -10,6 +10,26 @@ const pickerQuestionStart = '\u001C';
 /// `SessionSummary.questionEnd`.
 const pickerQuestionEnd = '\u001D';
 
+/// [marked] with each question of a picker answer named «question:» where
+/// the helper names it «question →»: «в Промпте сводки ответ пикера записан
+/// так: «краткий вопрос: ответ», пары разделены «; »» (the owner's task
+/// 209, 2026-12-08). The helper and the book of summaries keep the arrow,
+/// and [pickerAnswers] reads it there: only what the window shows changes,
+/// the answers of before with it. An arrow in an answer, outside the
+/// marks, stays.
+String pickerColons(String marked) {
+  if (!marked.contains(pickerQuestionEnd)) return marked;
+  return marked.replaceAllMapped(
+    _arrowedName,
+    (match) => '${match[1]}:$pickerQuestionEnd',
+  );
+}
+
+/// A question's name with the helper's arrow at its end, up to its close.
+final _arrowedName = RegExp(
+  '([^$pickerQuestionStart$pickerQuestionEnd]*) →$pickerQuestionEnd',
+);
+
 /// [marked] without the marks of its picker questions, and where each
 /// question with its arrow stands in what is left, [start, end) in UTF-16
 /// units.

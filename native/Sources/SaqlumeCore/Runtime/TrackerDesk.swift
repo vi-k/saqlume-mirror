@@ -2861,9 +2861,20 @@ actor TrackerDesk {
                 let body = quote + Self.said(text, pictures: pictures, files: attached)
                 // Read last, so an edit made while the images were copied is kept.
                 let source = try read(file)
-                let written = Self.addressing(
+                var written = Self.addressing(
                     TrackerFormat.appending(entry(author: "owner", text: body), to: source),
                     after: source, to: addressee)
+                // A comment on a task is said to it whole (task 156): its
+                // feed keeps that it was one. An epic's comment names the
+                // task of the epic it is said to, as before.
+                if !item.isEpic {
+                    let doc = TrackerFormat.parse(source)
+                    var after = TrackerFormat.parse(written)
+                    if !doc.headerBroken, !after.headerBroken {
+                        after.setCommented(doc.commented + [doc.entries.count])
+                        written = TrackerFormat.replacingHeader(in: written, with: after)
+                    }
+                }
                 try commit(written, file: file, folder: item.folder)
             } catch {
                 for name in copied { unlink(absolute(item.folder + "/" + name)) }
@@ -3315,6 +3326,7 @@ actor TrackerDesk {
             places.compactMap { $0 == index ? nil : $0 > index ? $0 - 1 : $0 }
         }
         counted.setEdited(moved(doc.edited))
+        counted.setCommented(moved(doc.commented))
         counted.setAddressed(Dictionary(uniqueKeysWithValues: doc.addressed.compactMap { place, task in
             place == index ? nil : (place > index ? place - 1 : place, task)
         }))
@@ -3808,6 +3820,10 @@ actor TrackerDesk {
             of feed: TrackerDocument, waitsOn: Set<Int> = [], where keep: (Int, TrackerEntry) -> Bool
         ) -> [OwnersEntry] {
             let addressed = feed.addressed
+            // Only a task's own feed has comments said to it whole (task
+            // 156): `comment` names none on an epic, whose feed names its
+            // tasks.
+            let commented = Set(feed.commented)
             return feed.entries.enumerated().compactMap { place, entry in
                 guard entry.author == "owner", keep(place, entry) else { return nil }
                 let words = TrackerFormat.withoutPictures(Self.unquoted(entry.text))
@@ -3815,11 +3831,15 @@ actor TrackerDesk {
                 // the lines that name the task, and those naming none when
                 // the entry was said to it. Words a waiting task waits on
                 // count when all the entry names is among them, as before
-                // (the codex review of task 170, round 4).
+                // (the codex review of task 170, round 4). A comment in the
+                // task's own feed is its own whole: a number in it is a
+                // reference (task 156).
                 let all = Self.namedTasks(in: words)
                 let unnamed = addressed[place] == task.number
+                let whole = commented.contains(place)
                 let lines = Self.ownersLines(words).filter { line in
-                    line.named.isEmpty
+                    if whole { return true }
+                    return line.named.isEmpty
                         ? unnamed
                         : line.named.contains(task.number) || (!waitsOn.isEmpty && all.isSubset(of: waitsOn))
                 }

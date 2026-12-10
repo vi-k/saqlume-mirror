@@ -340,13 +340,13 @@ final class TrackerOffersTests: XCTestCase {
     }
 
     /// The standard workflow asks a session to name its recommendation, in
-    /// both languages, and a copy hears of it by the new version: Build
-    /// names it, and Review gives the judge's to an offer and to a question
-    /// about a kind of finding (task 251).
+    /// both languages, and a copy hears of it by the new version: in Review
+    /// the judge gives one, which goes to an offer and to a question about a
+    /// kind of finding and is followed until the owner answers (task 251).
     func testTheStandardWorkflowAsksForTheRecommendation() {
         XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 9)
-        XCTAssertEqual(TrackerWorkflowStandard.text(.en).components(separatedBy: "recommend").count - 1, 3)
-        XCTAssertEqual(TrackerWorkflowStandard.text(.ru).components(separatedBy: "рекомендаци").count - 1, 3)
+        XCTAssertEqual(TrackerWorkflowStandard.text(.en).components(separatedBy: "recommend").count - 1, 4)
+        XCTAssertEqual(TrackerWorkflowStandard.text(.ru).components(separatedBy: "рекомендаци").count - 1, 4)
     }
 
     // MARK: No close with an open offer

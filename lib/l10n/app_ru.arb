@@ -1621,7 +1621,6 @@
   "trackerFolderHint": "имя папки",
   "trackerFolderOffer": "папка {from} → {to}",
   "trackerToTop": "Перейти наверх",
-  "pickerAnswer": "Ответить",
   "pickerOwnAnswer": "Свой ответ…",
   "pickerQuestionTab": "Вопрос {number}",
   "pickerSendTab": "Отправить",

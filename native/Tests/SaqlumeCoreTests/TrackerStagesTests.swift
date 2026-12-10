@@ -1108,6 +1108,48 @@ final class TrackerStagesTests: XCTestCase {
         ])
     }
 
+    // Task 156: a comment the owner writes in the task's own feed is said
+    // to it whole. Another task's number in it is a reference, not an
+    // address: «… оставь это задаче #83» accepted nothing on task 130.
+    func testACommentInTheTasksFeedNamingAnotherTaskIsItsOwn() async throws {
+        let desk = try await taskDesk([
+            "title": "z", "status": "working", "session": a.holder, "workflow": "1",
+            "stage": "design", "entered": "design", "skipped": "requirements",
+        ])
+        _ = try await desk.apply(status(1, .review))
+        _ = try await desk.apply(.comment(number: 1, text: "разберись сам или оставь это задаче #83, принимаю", images: []))
+        _ = try await desk.apply(stage(1, "plan"))
+        XCTAssertEqual(doc("1-zadacha/task.md").stage, "plan")
+    }
+
+    // Task 156: a comment in task 3's feed naming task 2 accepts nothing on
+    // task 2, which hears its own feed and its epic's.
+    func testACommentNamingAnotherTaskAcceptsNothingThere() async throws {
+        let desk = try await epicDesk(
+            ["title": "Эпик", "session": a.holder, "workflow": "1", "stage": "work", "entered": "work"],
+            ["title": "a", "status": "working", "session": b.holder, "mode": "interactive", "workflow": "1",
+             "stage": "design", "entered": "design"],
+            ["title": "b", "status": "working", "session": a.holder, "mode": "interactive", "workflow": "1",
+             "stage": "design", "entered": "design"])
+        _ = try await desk.apply(status(2, .review, by: b))
+        _ = try await desk.apply(.comment(number: 3, text: "#2 принимаю", images: []))
+        let refused = await refusal { try await desk.apply(self.stage(2, "plan", by: self.b)) }
+        XCTAssertEqual(refused?.routeFailureCode, "tracker_gate")
+    }
+
+    // Task 156: the same words typed into the session's console are said
+    // to the task they name: a console serves every task the session holds.
+    func testConsoleWordsNamingAnotherTaskStayItsOwn() async throws {
+        let desk = try await taskDesk([
+            "title": "z", "status": "working", "session": a.holder, "workflow": "1",
+            "stage": "design", "entered": "design", "skipped": "requirements",
+        ])
+        _ = try await desk.apply(status(1, .review))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#83 принимаю"))
+        let refused = await refusal { try await desk.apply(self.stage(1, "plan")) }
+        XCTAssertEqual(refused?.routeFailureCode, "tracker_gate")
+    }
+
     // The codex review of task 170, round 4: a line of nothing but Claude
     // Code's mark of a picture is said to no one, and takes no acceptance
     // back.

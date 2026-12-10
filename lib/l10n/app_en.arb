@@ -7538,10 +7538,6 @@
   "@trackerToTop": {
     "description": "The button over the head of a tracker task's feed scrolled down that takes it to its first entry, as «Jump to bottom» takes it to its last."
   },
-  "pickerAnswer": "Answer",
-  "@pickerAnswer": {
-    "description": "The button of a Claude Code picker shown at the foot of a session's conversation that sends the answers marked, once every question has one."
-  },
   "pickerOwnAnswer": "Your own answer…",
   "@pickerOwnAnswer": {
     "description": "The hint of the field under a picker question's options in the conversation, for an answer of the owner's own words, as the picker's «Type something»."

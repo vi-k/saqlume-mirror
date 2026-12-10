@@ -9,7 +9,7 @@
 enum TrackerWorkflowStandard {
     /// The version a copy records in its first line. Raise it when the texts
     /// change in a way a copy should hear about.
-    static let version = 11
+    static let version = 15
 
     static func text(_ language: AppLanguage.Resolved) -> String {
         switch language {
@@ -75,11 +75,9 @@ green.
 
 A finding on the way, in the code the task touches or in what it changed,
 you fix here. One beyond the task (another part of the system, its own
-requirements or design, much larger than the task) you first hold to the
-bar of Review: below it, it is neither fixed nor offered. For a defect,
-look for a task about it, and if there is none, offer it to the owner with
-offer_task, naming the decision you recommend and why, and go on: the
-owner decides it, and no file keeps it for later.
+requirements or design, much larger than the task) you do not weigh
+yourself: put it in three lines and give it to the judge at Review with
+the reviewer's findings.
 
 The trial comes next, and whether to enter it is decided here. When there is
 nothing to look at, such as a change to documents only, skip it from here
@@ -126,86 +124,60 @@ documents only, is skipped from Build with the reason; once you are here,
 say so to the owner and wait for their word.
 
 ## Review {id: review, rounds: 3, limit: 4h}
-Have the work reviewed by the project's rules by someone who did not write
-it: a fresh agent without the history of your work, given the diff, the
-requirements and the design. If no such reviewer can be had, review it
-yourself and say so in the report. The review holds the work against the
-requirements and the design and looks for bugs and for what is missing.
-The reviewer puts each finding in three lines, with no words that weigh it:
-what has to happen, step by step, and who does each step; how often that
-happens, and what the guess rests on; what the user sees and loses, and
-how they get out of it. Put the review report into the task with put_file.
+Give the work for review, by the project's rules, to a fresh agent without
+the history of your work, with the diff, the requirements and the design.
+The reviewer holds the work against them and looks for bugs and for what
+is missing. It puts each finding in three lines, with no weighing words:
+what has to happen, step by step, and who does it; how often, and why so;
+what the user sees and loses and how they get out of it.
 
-A third one judges the findings, neither you nor the reviewer: a fresh
-agent given the findings, the code and the bar below. The author judges
-their own work, a reviewer tends to weigh a finding too heavily, and a
-finding that sounds grave is often a very rare one. The judge first
-decides by the bar and the three lines whether it is a defect: a finding
-below the bar is not checked against the code. The rest it checks against
-the code or with a test: whether it is true. Put the judge's report into
-the task too.
+A fresh agent judges the findings, neither you nor the reviewer, given
+the findings, the code and the project's bar. For each finding it first
+decides by the three lines whether it is a defect, checks only defects
+against the code or with a test, and gives a verdict and a
+recommendation. Put the reviewer's and the judge's reports into the task
+with put_file.
 
-The bar. Not a defect:
-- going back to an older version of the app;
-- the user's own changes to the app's files by hand, unless the code itself
-  could have spoiled them;
-- an unusual way of working: it is not supported, and if it spoils data, a
-  cheap ban is offered;
-- a failure of the environment (a process died, no access, no room) after
-  which nothing is lost without a trace, and the way out is by itself, a
-  restart, or one step by hand after a failure shown plainly;
-- a rare slip in what is shown, the data whole, that mends itself, with a
-  restart or by opening it again;
-- a feature that is in one place and missing in the next, with nothing
-  broken: a wish, offered as a new feature;
-- a development tool that works right but wastes time or is awkward: an
-  improvement;
-- a case that happens only in the reviewer's experiment: system limits cut
-  down, delays made up, a window of microseconds between independent
-  events.
+The project's rules set the bar. Where there is none or it says nothing,
+ask the owner about the kind of finding: "Is it a defect when …?", with
+the three lines and the judge's recommendation, and do not wait: until
+they answer, follow the judge's recommendation. Write their answer into
+the project's rules as a point of the bar.
 
-A defect:
-- users run into it in ordinary work, even when it is only how it looks;
-- the user's data or words are lost without a trace;
-- the code itself spoils the user's or the app's files;
-- a feature is stuck and does not come out of it by itself;
-- the development checks are wrong: a test fails for nothing, or a check
-  misses an error.
+The stage ends with the defects in the task's work fixed. A fix cheaper
+than talking about it you make at once, beyond the task too. Below the
+bar a finding is neither fixed nor offered, unless the point of the bar
+says otherwise: the report gives it a line, "not a defect", with the
+point of the bar. For a defect beyond the task, look for its task
+(describe_tracker: open, deferred, archive): if it is open or deferred,
+add what is new to it with post_task; if it is archived or there is
+none, offer_task with the judge's recommendation, naming the archived
+one. Nothing is left as a known limit or put off into a
+report, notes or a backlog.
 
-The project's rules may add points of their own to the bar.
-
-The stage ends with every defect in the task's work fixed here. A fix
-cheaper than talking about it you make at once, beyond the task too. A
-finding below the bar is neither fixed nor offered: the report gives it a
-line, "not a defect", with the point of the bar. For a defect beyond the
-task, first look for a task about it with describe_tracker: the open
-tasks, the deferred and the archive. If there is one, add to it with
-post_task what the finding brought that is new, and nothing if nothing is.
-If there is none, offer it to the owner with offer_task, with the judge's
-recommendation. Where the bar says nothing, ask the owner about the kind,
-not about the one finding: "Is it a defect when …?", with the three lines
-and the judge's recommendation; their answer goes into the project's rules
-as a point of the bar. No finding is kept as a known limit or put off in a
-report, a file of notes or a backlog.
-
-The stage counts its rounds and its time. Begin each new round with
-set_stage onto this same stage, and begin one only when a fix of a defect
-above the bar or a change of approach needs it: a minor fix is checked by
-a test that fails on the old code. When the limit refuses a round or the
-time runs out, finish what is running, start nothing new and wait for the
-owner. When you call them, give a table of the rounds: how many findings
-above and below the bar each had.
+A new round is set_stage onto this same stage, and only after a change of
+approach or a large fix of a defect (one that changes the design, not a
+few lines); a fix of a few lines is checked by a test that fails on the
+old code. Rounds after the first go on the delta: only the fix and what
+it touched. A finding of the last round the limit allows you fix and
+cover with such a test, with no new round; a grave defect there (data
+lost, files spoiled, a feature stuck) means the approach is wrong: call
+the owner before you fix it. When the limit refuses a round, finish what
+is running and wait for the owner's word; when the stage's time runs
+out, finish what is running and start no new round. When you call the
+owner, give a table of the rounds: findings above and below the bar.
 
 ## Verify {id: verify}
 Run the project's checks the way its rules say, in full and once, when the
 code no longer changes: whatever could change it (the owner's choice, the
-trial, the review) is behind. The stage ends with all of them green. A
-failure gets fixed, not explained away; go back to Build if it takes that,
-and go through the stages after it again. A failure in what the task does
-not touch you first hold against the main branch: if it fails there the
-same way, find the work that brought it (the branch's history, the
-tracker's tasks), tell its task with post_task and count it no longer
-yours, with no offer to the owner.
+trial, the review) is behind. The stage ends with all of them green but
+for failures not yours. A failure gets fixed, not explained away; go back to Build if it takes that,
+and go through the stages after it again. A failure in code the task does
+not touch you hold against the main branch: if it fails there the same
+way, it is not yours. Find the work that brought it (the branch's
+history, the tracker's tasks) and tell its task with post_task, or the
+owner with offer_task if that task is archived. Name the failures not
+yours at Acceptance.
 
 ## Acceptance {id: acceptance, gate}
 Hand the work to the owner: a few plain lines on what was done and how it was
@@ -342,11 +314,9 @@ with set_release.
 
 Находку по ходу работы в коде, который задача трогает или изменила,
 исправь здесь. Находку вне рамок задачи (другая часть системы, свои
-требования или проект, заметно больше самой задачи) сначала измерь
-планкой этапа «Ревью»: ниже планки её не чинят и не предлагают. На дефект
-поищи задачу, а если её нет, предложи владельцу через offer_task, назвав
-рекомендацию и почему, и иди дальше: решает владелец, и никакой файл её
-на потом не хранит.
+требования или проект, заметно больше самой задачи) сам не меряй: опиши
+её тремя строками и отдай судье на этапе «Ревью» вместе с находками
+ревьюера.
 
 Дальше идёт проба, и входить ли на неё, решается здесь. Если смотреть
 нечего, например изменились только документы, пропусти её отсюда и назови
@@ -393,81 +363,55 @@ with set_release.
 это владельцу и жди его слова.
 
 ## Ревью {id: review, rounds: 3, limit: 4h}
-Отдай работу на ревью по правилам проекта тому, кто её не писал: свежему
-агенту без истории твоей работы — с диффом, требованиями и проектным
-решением. Если такого ревьюера взять негде, сделай ревью сам и скажи об этом
-в отчёте. Ревью сверяет работу с требованиями и проектным решением, ищет
-ошибки и упущенное. Каждую находку ревьюер описывает тремя строками без
-оценочных слов: что по шагам должно случиться и кто делает каждый шаг; как
-часто это бывает и на чём основана оценка; что увидит и потеряет
-пользователь и как из этого выйти. Положи отчёт ревью в задачу через
-put_file.
+Отдай работу на ревью по правилам проекта свежему агенту без истории
+твоей работы — с диффом, требованиями и проектным решением. Ревьюер сверяет
+работу с ними, ищет ошибки и упущенное. Каждую находку он описывает тремя
+строками, без оценок: что по шагам должно случиться и кто это делает; как
+часто и почему так; что увидит и потеряет пользователь и как из этого
+выходит.
 
-Находки судит третий — не ты и не ревьюер: свежий агент, которому дают
-находки, код и планку ниже. Автор судит о своей работе, ревьюер склонен
-завышать тяжесть, а находка, которая звучит страшно, на деле часто крайне
-редка. Судья сначала решает по планке и трём строкам, дефект ли это:
-находку ниже планки по коду не проверяют. Остальные он проверяет по коду
-или тестом: правда ли это. Отчёт судьи тоже положи в задачу.
+Находки судит свежий агент — не ты и не ревьюер. Ему дают находки, код
+и планку проекта. По каждой находке он сначала по трём строкам решает,
+дефект ли это, только дефекты проверяет по коду или тестом и даёт вердикт
+и рекомендацию. Отчёты ревьюера и судьи положи в задачу через put_file.
 
-Планка. Не дефект:
-- откат на старую версию приложения;
-- ручное вмешательство пользователя в файлы приложения, если их не мог
-  испортить сам код;
-- необычный способ работы: его не поддерживают, а если он портит данные,
-  предлагают дешёвый запрет;
-- сбой среды (процесс упал, нет доступа, нет места), после которого ничего
-  не пропало без следа, а выход — само, перезапуском или одним ручным
-  действием после явно показанного отказа;
-- редкая неточность показа при целых данных, которая выправляется сама,
-  перезапуском или повторным открытием;
-- функция есть в одном месте и нет в соседнем, а ничего не сломано: это
-  пожелание, его предлагают как новую функцию;
-- инструмент разработки работает верно, но расточителен или неудобен: это
-  улучшение;
-- сценарий, который бывает только в опыте ревьюера: урезанные системные
-  лимиты, искусственные задержки, окно в микросекунды между независимыми
-  событиями.
+Планку задают правила проекта. Если её нет или она молчит, спроси
+владельца о классе находок: «Считать ли дефектом, когда …?», с тремя
+строками и рекомендацией судьи, и ответа не жди: до него поступай
+по рекомендации судьи. Ответ запиши пунктом планки в правила проекта.
 
-Дефект:
-- на это натыкаются в обычной работе, даже если это только внешний вид;
-- данные или слова пользователя пропадают без следа;
-- код сам портит файлы пользователя или приложения;
-- функция встала и сама из этого не выходит;
-- проверки разработки ошибаются: тест падает зря или проверка не ловит
-  ошибку.
+Итог этапа — дефекты в работе задачи исправлены. Правку дешевле разговора
+о ней делай сразу, даже вне задачи. Ниже планки не чинят и не предлагают,
+если пункт планки не велит иного: в отчёте строка «не дефект» с пунктом
+планки. Дефекту вне задачи поищи задачу (describe_tracker: открытые,
+отложенные, архив): открытая или отложенная — допиши в неё новое через
+post_task; в архиве или нет её — offer_task с рекомендацией судьи,
+назвав архивную.
+Известным ограничением ничего не оставляют и в отчёт, заметки или бэклог
+не откладывают.
 
-Правила проекта могут дописать к планке свои пункты.
-
-Итог этапа — каждый дефект в работе задачи исправлен здесь. Правку дешевле
-разговора о ней делай сразу, даже вне задачи. Находку ниже планки
-не чинят и не предлагают: в отчёте о ней строка «не дефект» с пунктом
-планки. Для дефекта вне рамок задачи сначала поищи задачу на него через
-describe_tracker: среди открытых, отложенных и в архиве. Если она есть,
-допиши в неё через post_task то новое, что дала находка, а если нового нет,
-ничего не пиши. Если задачи нет, предложи её владельцу через offer_task
-с рекомендацией судьи. Если планка молчит, спроси владельца о классе,
-а не об одной находке: «Считать ли дефектом, когда …?», с тремя строками
-и рекомендацией судьи; его ответ записывают пунктом планки в правила
-проекта. Известным ограничением находку не оставляют и в отчёт, файл
-заметок или бэклог на потом не откладывают.
-
-Этап считает свои круги и время. Каждый новый круг начинай шагом set_stage
-на этот же этап, и начинай его, только когда его требует правка дефекта,
-прошедшего планку, или смена подхода: мелкую правку проверяет тест,
-который падает на старом коде. Когда предел отказал в круге или время
-вышло, доведи начатое, нового не начинай и жди владельца. Зовя его, дай
-таблицу кругов: сколько находок выше и ниже планки было на каждом.
+Новый круг — set_stage на этот же этап, и только после смены подхода или
+крупной правки дефекта (меняет устройство, а не строки); правку
+в несколько строк проверяет тест, падающий на старом коде. Круги после
+первого — по дельте: только правка и то, что она задела. Находку
+последнего разрешённого круга исправь и закрой таким тестом, без нового
+круга; тяжёлый дефект на нём (потеря данных, порча файлов, вставшая
+функция) значит, что подход неверен: зови владельца до правки. Предел
+отказал в круге — доведи начатое и жди слова владельца; время этапа
+вышло — доведи начатое и нового круга не начинай. Зовя владельца, дай
+таблицу кругов: находки выше и ниже планки.
 
 ## Проверка {id: verify}
 Прогони проверки проекта так, как велят его правила, — целиком и один раз,
 когда код больше не меняется: всё, что может его поменять (выбор владельца,
-проба, ревью), уже позади. Итог этапа — все они зелёные. Падение чинят,
+проба, ревью), уже позади. Итог этапа — все они зелёные, кроме чужих
+падений. Падение чинят,
 а не объясняют; если для этого нужно, вернись к реализации и пройди
-следующие этапы заново. Падение в том, чего задача не трогает, сначала
-сверь с основной веткой: если она падает так же, найди работу, которая его
-внесла (история ветки, задачи трекера), сообщи её задаче через post_task
-и больше не считай его своим, без предложения владельцу.
+следующие этапы заново. Падение в коде, которого задача не трогает, сверь
+с основной веткой: падает там так же — оно чужое. Найди по истории ветки
+и задачам трекера работу, которая его внесла, и сообщи её задаче через
+post_task, а если она в архиве — владельцу через offer_task. Чужие
+падения назови на Приёмке.
 
 ## Приёмка {id: acceptance, gate}
 Сдай работу владельцу: в нескольких простых строках — что сделано, как

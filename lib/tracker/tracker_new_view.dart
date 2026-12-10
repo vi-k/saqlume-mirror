@@ -9,6 +9,7 @@ import '../console/console_font.dart';
 import '../console/console_palette.dart';
 import '../console/drawer_colour.dart' show historyPaint;
 import '../console/drawer_line.dart';
+import '../console/prompt_rule.dart';
 import '../console/session_words.dart' show heldTaskWords;
 import '../core/ipc/helper_client.dart';
 import '../l10n/app_localizations.dart';
@@ -407,10 +408,14 @@ class _TrackerNewViewState extends State<TrackerNewView> {
     _ => '$error',
   };
 
-  /// How many lines what needs doing stands in while it holds fewer:
-  /// «размер поля при создании - три строки минимум» (the owner,
-  /// 2026-12-01).
-  static const _bodyLines = 3;
+  /// How many lines what needs doing stands in while it holds fewer: as
+  /// high as its words, «растут от одной строки до восьми, как промпт»
+  /// (the owner's task 209, 2026-12-10), in place of «три строки минимум»
+  /// (2026-12-01).
+  static const _bodyLines = 1;
+
+  /// How many lines it grows to before it scrolls inside, as the prompt.
+  static const _bodyMost = 8;
 
   @override
   Widget build(BuildContext context) {
@@ -432,9 +437,8 @@ class _TrackerNewViewState extends State<TrackerNewView> {
     final quiet = grid.text.copyWith(color: timeColour(brightness, ink));
     // The owner's words as a task's feed draws its request: in History's
     // line's colour (`conversationInks`) on the side panels' ground.
-    final said = grid.text.copyWith(
-      color: drawerLineColours(brightness, historyPaint).line,
-    );
+    final owner = drawerLineColours(brightness, historyPaint).line;
+    final said = grid.text.copyWith(color: owner);
     final hint = grid.text.copyWith(color: timeColour(brightness, foreground));
     final ground = panelGround(brightness);
     final lead = grid.across(MdFrame.lead);
@@ -573,10 +577,11 @@ class _TrackerNewViewState extends State<TrackerNewView> {
           child: ColoredBox(color: rule),
         ),
         // Under the line, the feed's ground, and on it what needs doing
-        // as the feed shows a task's request: a line down, ❯ and the
-        // words in the owner's colour on their ground. «Поле «Что надо
-        // сделать» стоит под разделительной полосой и выглядит как
-        // промпт» (task 160).
+        // as History's own prompt stands ([PromptFrame]): between rules in
+        // the owner's colour, ❯ at the edge, the words in the owner's
+        // colour. «Поле «Что надо сделать» стоит под разделительной полосой
+        // и выглядит как промпт» (task 160); its upper rule stands where
+        // the blank line over it stood (task 209).
         Expanded(
           child: ColoredBox(
             key: const ValueKey('tracker-new-under'),
@@ -584,60 +589,48 @@ class _TrackerNewViewState extends State<TrackerNewView> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                SizedBox(height: grid.down(1)),
                 Flexible(
-                  child: ColoredBox(
-                    key: const ValueKey('tracker-new-prompt'),
-                    color: ground,
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        SizedBox(
-                          width: lead,
-                          child: Text(
-                            '❯',
-                            key: const ValueKey('tracker-new-mark'),
-                            style: grid.sign(said),
-                            strutStyle: grid.strut,
-                            maxLines: 1,
-                            softWrap: false,
-                          ),
+                  // Whole lines, a line to eight as the tab has room for
+                  // them between the rules, then it scrolls inside.
+                  child: LayoutBuilder(
+                    builder: (context, box) {
+                      final room = box.hasBoundedHeight
+                          ? (box.maxHeight / grid.cell.height + 1e-6).floor() -
+                                2
+                          : _bodyMost;
+                      final most = math.max(2, math.min(_bodyMost, room));
+                      return PromptFrame(
+                        key: const ValueKey('tracker-new-prompt'),
+                        grid: grid,
+                        rule: owner,
+                        sign: '❯',
+                        signColour: timeColour(brightness, owner),
+                        signKey: const ValueKey('tracker-new-mark'),
+                        yields: true,
+                        field: trackerGridField(
+                          key: const ValueKey('tracker-new-body'),
+                          controller: _body,
+                          focusNode: _bodyFocus,
+                          grid: grid,
+                          readOnly: sending,
+                          minLines: _bodyLines,
+                          maxLines: most,
+                          keyboardType: TextInputType.multiline,
+                          style: said,
+                          hint: words.trackerNewBodyHint,
+                          hintStyle: hint,
+                          ground: consoleTheme(brightness).background,
+                          maintainHintSize: false,
                         ),
-                        // Whole lines, as many as the tab has room for,
-                        // then it scrolls inside.
-                        Expanded(
-                          child: LayoutBuilder(
-                            builder: (context, box) {
-                              final room = box.hasBoundedHeight
-                                  ? (box.maxHeight / grid.cell.height + 1e-6)
-                                        .floor()
-                                  : _bodyLines;
-                              final most = math.max(2, room);
-                              return trackerGridField(
-                                key: const ValueKey('tracker-new-body'),
-                                controller: _body,
-                                focusNode: _bodyFocus,
-                                grid: grid,
-                                readOnly: sending,
-                                minLines: math.min(_bodyLines, most),
-                                maxLines: most,
-                                keyboardType: TextInputType.multiline,
-                                style: said,
-                                hint: words.trackerNewBodyHint,
-                                hintStyle: hint,
-                                ground: ground,
-                              );
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
+                      );
+                    },
                   ),
                 ),
                 // «кнопку "Завести" … с отступом … в 1 строку» (the
-                // owner, 2026-12-01); Return presses it.
+                // owner, 2026-12-01): the lower rule is that line now;
+                // Return presses it.
                 Padding(
-                  padding: EdgeInsets.fromLTRB(lead, grid.down(1), 0, 0),
+                  padding: EdgeInsets.only(left: lead),
                   child: Row(
                     children: [
                       TrackerActionWord(

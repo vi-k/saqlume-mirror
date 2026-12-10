@@ -8,9 +8,13 @@ import '../console/project_history.dart';
 import '../core/ipc/helper_client.dart';
 import '../core/native/native_control.dart';
 import '../l10n/app_localizations.dart';
+import 'tracker_drafts.dart';
 import 'tracker_filter.dart' show TrackerShelf;
 import 'tracker_model.dart';
 import 'tracker_sessions.dart';
+
+export 'tracker_drafts.dart'
+    show TrackerDraft, TrackerDraftEdit, TrackerDraftReply, TrackerDrafts;
 
 /// Where a tracker tab is read: the feed entry at its top, by its index in
 /// the file, and how far the tab is scrolled past that entry's top; with no
@@ -26,15 +30,6 @@ typedef TrackerSpot = ({int? entry, double offset, int lines});
 /// `LiveHelperDaemon+TrackerPrompt.swift`), and the session's instructions
 /// name it as the owner's word told by Saqlume.
 const trackerToldMark = 'Saqlume: ';
-
-/// A comment left unsent in a tracker tab: its words, the pictures pasted
-/// for it (copies the window made, deleted with it) and the files (the
-/// owner's own, by their paths, never deleted).
-typedef TrackerDraft = ({
-  String text,
-  List<String> pictures,
-  List<String> files,
-});
 
 /// A new task or epic written in its tab and not yet made: its title, what
 /// needs doing, the name of its folder after the number as the owner wrote
@@ -62,11 +57,17 @@ typedef TrackerNewDraft = ({
 /// A project is told by its main checkout, whichever worktree the caller
 /// stands in, as the helper tells it.
 final class TrackerBook extends ChangeNotifier {
-  TrackerBook(this._controller) : _wasConnected = _controller.isConnected {
+  TrackerBook(this._controller, {TrackerDrafts? drafts})
+    : _store = drafts,
+      _wasConnected = _controller.isConnected {
     _controller.addListener(_onController);
   }
 
   final AppController _controller;
+
+  /// Where the tasks' drafts wait over a closed tab and a restart; none in
+  /// a book that keeps them for the run only.
+  final TrackerDrafts? _store;
 
   final Map<String, TrackerList> _lists = {};
   final Map<String, String> _problems = {};
@@ -96,6 +97,13 @@ final class TrackerBook extends ChangeNotifier {
 
   /// The comments left unsent, by tab: see [draft].
   final Map<String, TrackerDraft> _drafts = {};
+
+  /// The tabs whose draft is known this run, from the disk or put here:
+  /// none, if so, is no reason to ask the disk.
+  final Set<String> _draftsKnown = {};
+
+  /// The tabs whose draft changed since it was last written to the disk.
+  final Set<String> _draftsChanged = {};
 
   /// The new tasks and epics written and not yet made, by tab: see
   /// [newDraft].
@@ -338,40 +346,84 @@ final class TrackerBook extends ChangeNotifier {
       ? path.substring(0, path.length - 1)
       : path;
 
-  /// The comment left unsent in the tracker tab [tab] (`trackerTabPath`),
-  /// the pasted pictures waiting for it, in the order pasted, and the files,
-  /// or null when there is none.
+  /// What the tracker tab [tab] (`trackerTabPath`) left unsent: the
+  /// comment, the pictures waiting for it, in the order pasted, and the
+  /// files, the entry it answers or the one edited; null when there is
+  /// none.
   ///
-  /// A tab's view is let go whenever another tab is shown; the words, the
-  /// pictures and the files stay here, and come back with the tab.
-  TrackerDraft? draft(String tab) => _drafts[tab];
+  /// A tab's view is let go whenever another tab is shown; the draft stays
+  /// here, and comes back with the tab. Closed, or the window quit, it
+  /// waits on the disk ([saveDrafts]) and comes back from there: «должны
+  /// сохраняться… при переключении вкладок и перезагрузке» (the owner's
+  /// task 209).
+  TrackerDraft? draft(String tab) {
+    if (_draftsKnown.add(tab)) {
+      final store = _store, task = trackerTabOf(tab);
+      if (store != null && task != null && !_disposed) {
+        final kept = store.of(_keyOf(task.project), task.number);
+        if (kept != null) _drafts[tab] = kept;
+      }
+    }
+    return _drafts[tab];
+  }
 
-  /// Keeps [text], [pictures] and [files] as [tab]'s draft; with none there
-  /// is none. The view keeps it current as it changes, and deletes a picture
-  /// it lets go of itself; the book deletes those whose tab is closed
-  /// ([keepDraftsOf]). A file is the owner's own and is never deleted.
+  /// Keeps [draft] as [tab]'s; an empty one, or none, is none. The view
+  /// keeps it current as it changes, and deletes a picture it lets go of
+  /// itself. A file is the owner's own and is never deleted.
+  void putDraft(String tab, TrackerDraft? draft) {
+    if (_disposed) return;
+    _draftsKnown.add(tab);
+    final kept = draft == null || draft.isEmpty ? null : draft;
+    if (_drafts[tab] == kept) return;
+    if (kept == null) {
+      _drafts.remove(tab);
+    } else {
+      _drafts[tab] = kept;
+    }
+    _draftsChanged.add(tab);
+  }
+
+  /// Keeps [text], [pictures] and [files] as [tab]'s comment, no entry
+  /// answered or edited; with none there is none ([putDraft]).
   void keepDraft(
     String tab, {
     required String text,
     List<String> pictures = const [],
     List<String> files = const [],
-  }) {
-    if (_disposed) return;
-    if (text.isEmpty && pictures.isEmpty && files.isEmpty) {
-      _drafts.remove(tab);
-    } else {
-      _drafts[tab] = (
-        text: text,
-        pictures: List.unmodifiable(pictures),
-        files: List.unmodifiable(files),
-      );
+  }) => putDraft(
+    tab,
+    TrackerDraft(
+      text: text,
+      pictures: List.unmodifiable(pictures),
+      files: List.unmodifiable(files),
+    ),
+  );
+
+  /// Writes [tab]'s draft to the disk, if it changed since it was last
+  /// written: its tab closed, or showing another task.
+  void saveDraft(String tab) {
+    final store = _store;
+    final task = trackerTabOf(tab);
+    // Gone, the book holds no draft: none would drop the disk's.
+    if (_disposed || store == null || task == null) return;
+    if (!_draftsChanged.remove(tab)) return;
+    final project = _keyOf(task.project);
+    switch (_drafts[tab]) {
+      case final draft?:
+        store.keep(project, task.number, draft);
+      case null:
+        store.drop(project, task.number);
     }
   }
 
+  /// Writes every draft changed since it was last written: the window
+  /// quits, and nothing goes by itself: «недописанное само не уходит: ни
+  /// при уходе с вкладки, ни по ⌘Q» (the owner's task 209).
+  void saveDrafts() => [..._draftsChanged].forEach(saveDraft);
+
   /// Whether [tab]'s view is sending its comment, or making its new task
-  /// or epic: [sendDrafts] leaves the tab's draft be meanwhile, or the
-  /// words would go twice, and a new item's view shown again meanwhile
-  /// does not make it twice ([sendingDraftOf]).
+  /// or epic: a new item's view shown again meanwhile does not make it
+  /// twice ([sendingDraftOf]).
   void sendingDraft(String tab, {required bool sending}) {
     if (sending) {
       _sending.add(tab);
@@ -463,46 +515,6 @@ final class TrackerBook extends ChangeNotifier {
     for (final path in _newDrafts.keys)
       if (hasNewDraftText(path)) path,
   ];
-
-  /// Sends every comment left unsent as its task's comment, with the
-  /// pictures waiting for it, one after another: the app quits and keeps
-  /// no draft (the owner's word of 2026-11-20 on a comment typed and not
-  /// sent at Cmd-Q: «отправляй»). One sent leaves the drafts with its
-  /// pictures; one refused stays, for [dispose] to let go.
-  Future<void> sendDrafts() async {
-    for (final MapEntry(key: tab, value: draft) in [..._drafts.entries]) {
-      if (_disposed) return;
-      if (_sending.contains(tab)) continue;
-      final task = trackerTabOf(tab);
-      final text = draft.text.trim();
-      final pictures = <String>[
-        for (final picture in draft.pictures)
-          if (File(picture).existsSync()) picture,
-      ];
-      final files = <String>[
-        for (final file in draft.files)
-          if (FileSystemEntity.isFileSync(file)) file,
-      ];
-      if (task == null || (text.isEmpty && pictures.isEmpty && files.isEmpty)) {
-        continue;
-      }
-      try {
-        await change(
-          task.project,
-          TrackerComment(
-            number: task.number,
-            text: text,
-            images: pictures,
-            files: files,
-          ),
-        );
-      } on Object {
-        continue;
-      }
-      if (identical(_drafts[tab], draft)) _drafts.remove(tab);
-      pictures.forEach(_deletePicture);
-    }
-  }
 
   /// The tags ticked in the filter of [shelf]'s block of [project]'s
   /// tracker (tasks 82 and 125): it shows the tasks that carry any of them,
@@ -612,18 +624,14 @@ final class TrackerBook extends ChangeNotifier {
   /// [tab] showed its first open offer, as it was asked.
   void offersShown(String tab) => _offersAsked.remove(tab);
 
-  /// Drops the draft of every tab [open] does not name, with its pictures,
-  /// and where it was read; a new task's or epic's too.
+  /// Forgets where every tab [open] does not name was read, and the draft
+  /// of a new task or epic there. A task's draft is not thrown away: it
+  /// goes to the disk and waits for its tab (the owner's task 209).
   void keepDraftsOf(bool Function(String tab) open) {
     _spots.removeWhere((tab, _) => !open(tab));
     _newDrafts.removeWhere((tab, _) => !open(tab));
-    if (_drafts.isEmpty) return;
-    final closed = [
-      for (final tab in _drafts.keys)
-        if (!open(tab)) tab,
-    ];
-    for (final tab in closed) {
-      _drafts.remove(tab)?.pictures.forEach(_deletePicture);
+    for (final tab in [..._draftsChanged]) {
+      if (!open(tab)) saveDraft(tab);
     }
   }
 
@@ -1947,9 +1955,13 @@ final class TrackerBook extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    // The window is going: no tab comes back to its draft.
-    for (final draft in _drafts.values) {
-      draft.pictures.forEach(_deletePicture);
+    // The window is going: with no disk to wait on, no tab comes back to
+    // its draft. Kept there ([saveDrafts]), the pictures wait with it.
+    if (_store == null) {
+      for (final draft in _drafts.values) {
+        draft.pictures.forEach(_deletePicture);
+        draft.edit?.pictures.forEach(_deletePicture);
+      }
     }
     _drafts.clear();
     for (final started in _starting.values) {

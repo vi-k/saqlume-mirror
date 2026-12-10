@@ -182,14 +182,15 @@ void main() {
 
     // A line a question: «в обычной истории данные пикера как и в Истории 2
     // - несколько строк» (the owner, 2026-11-23).
-    expect(page.text, 'Спрошу.\n\nЦвет → Серый  \nВес → Обычный');
+    // «краткий вопрос: ответ» (the owner's task 209, 2026-12-08).
+    expect(page.text, 'Спрошу.\n\nЦвет: Серый  \nВес: Обычный');
     final start = page.text.indexOf('Цвет');
     final frame = page.frames.last;
     expect(frame.spans, [
-      (start: start, end: start + 'Цвет →'.length, ink: MdInk.question),
+      (start: start, end: start + 'Цвет:'.length, ink: MdInk.question),
       (
         start: page.text.indexOf('Вес'),
-        end: page.text.indexOf('Вес') + 'Вес →'.length,
+        end: page.text.indexOf('Вес') + 'Вес:'.length,
         ink: MdInk.question,
       ),
     ]);
@@ -211,7 +212,7 @@ void main() {
       greaterThan(lines.indexWhere((line) => line.text.contains('Цвет'))),
     );
     expect(inkOf('Цвет') & MdInk.question, MdInk.question);
-    expect(inkOf('→') & MdInk.question, MdInk.question);
+    expect(inkOf(':') & MdInk.question, MdInk.question);
     expect(inkOf('Серый') & MdInk.question, 0);
     expect(inkOf('Обычный') & MdInk.question, 0);
   });

@@ -1268,6 +1268,14 @@ class TrackerFeedState extends State<TrackerFeed> {
   }
 }
 
+/// The ground of what the pointer or the keys are on: a word that does
+/// what it says ([TrackerActionWord]) under the pointer or with the keys,
+/// and the item the keys stand on in a picker's card (`PickerRow`), «такой
+/// же фон, как у кнопки Submit на вкладке Submit» (the owner's task 209,
+/// 2026-12-10). One for both, so that they do not part.
+Color trackerLitGround(Brightness brightness) =>
+    consoleTheme(brightness).foreground.withValues(alpha: conversationLitAlpha);
+
 /// A word on the console's grid that does what it says when pressed, as
 /// a way to go on on the Conversation's page: in History's colour quieted,
 /// lit by a ground and its words bright under the pointer. «давай придумаем вариант более
@@ -1277,15 +1285,23 @@ class TrackerFeedState extends State<TrackerFeed> {
 /// сделай идентичными подсказкам, т.е. выделяй при наведении фоном, а не
 /// зеленым», «и сделай их все приглушёнными» (2026-11-29). With no
 /// [onPressed] it stays quiet under the pointer and does nothing.
+///
+/// [lit] lights it as the pointer does: the keys are on it, as on a
+/// picker's «Submit». Not [enabled], it is quieter still, lit by neither,
+/// and does nothing: a picker's «Submit» while a question has no answer.
 class TrackerActionWord extends StatefulWidget {
   const TrackerActionWord({
     super.key,
     required this.word,
     required this.onPressed,
+    this.lit = false,
+    this.enabled = true,
   });
 
   final String word;
   final VoidCallback? onPressed;
+  final bool lit;
+  final bool enabled;
 
   @override
   State<TrackerActionWord> createState() => _ActionWordState();
@@ -1299,25 +1315,28 @@ class _ActionWordState extends State<TrackerActionWord> {
     final brightness = Theme.of(context).brightness;
     final grid = TrackerGrid.of(ConsoleFont.of(context));
     final line = drawerLineColours(brightness, historyPaint).line;
+    final pressable = widget.enabled && widget.onPressed != null;
     // Bright again under the pointer: «при наведении на кнопку меняй
     // не только фон, но и возвращай яркость тексту» (the owner,
     // 2026-11-29).
-    final on = _on && widget.onPressed != null;
-    final colour = on ? line : timeColour(brightness, line);
+    final on = (_on || widget.lit) && pressable;
+    final colour = !widget.enabled
+        ? timeColour(
+            brightness,
+            timeColour(brightness, consoleTheme(brightness).foreground),
+          )
+        : on
+        ? line
+        : timeColour(brightness, line);
     return MouseRegion(
-      cursor: widget.onPressed == null
-          ? MouseCursor.defer
-          : SystemMouseCursors.click,
+      cursor: pressable ? SystemMouseCursors.click : MouseCursor.defer,
       onEnter: (_) => setState(() => _on = true),
       onExit: (_) => setState(() => _on = false),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: widget.onPressed,
+        onTap: pressable ? widget.onPressed : null,
         child: ColoredBox(
-          color: on
-              ? consoleTheme(brightness).foreground
-                    .withValues(alpha: conversationLitAlpha)
-              : const Color(0x00000000),
+          color: on ? trackerLitGround(brightness) : const Color(0x00000000),
           child: Text(
             widget.word,
             style: grid.text.copyWith(color: colour),

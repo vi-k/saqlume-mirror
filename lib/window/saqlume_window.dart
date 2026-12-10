@@ -216,7 +216,10 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
 
   /// The task trackers of the window's projects, which the To Do block
   /// shows and the To Do count is read from for a project that has one.
-  late final TrackerBook _tracker = TrackerBook(widget.controller);
+  late final TrackerBook _tracker = TrackerBook(
+    widget.controller,
+    drafts: widget.consoles.trackerDrafts,
+  );
 
   /// The file tabs under a tracker folder the helper renamed, moved after it.
   late final TrackerTabsFollower _trackerTabs;
@@ -2521,6 +2524,10 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       // 2).
       final prompts = widget.consoles.promptDrafts;
       conversationPromptDrafts.saveTo(prompts);
+      // What a task's tab left unsent waits on the disk, nothing goes:
+      // «недописанное само не уходит: ни при уходе с вкладки, ни по ⌘Q»
+      // (the owner's task 209), where «отправляй» (2026-11-20) sent it.
+      _tracker.saveDrafts();
       // The keys leave the fields of the To Do rows: what they hold goes to
       // the files before they are written, «New task» too (the owner's word
       // of 2026-11-01, «сохраняй сразу при выходе»). The focus moves in a
@@ -2535,9 +2542,6 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         widget.world.save().onError((_, _) {}),
         // A conflict is written too, both sides between markers.
         widget.todo.flushAll().onError((_, _) {}),
-        // A comment left unsent in a tracker tab goes as it is: «1 -
-        // отправляй» (2026-11-20).
-        _tracker.sendDrafts().onError((_, _) {}),
       ).wait;
       // And a prompt a shell gave back later, if the host waits for it.
       conversationPromptDrafts.saveTo(prompts);

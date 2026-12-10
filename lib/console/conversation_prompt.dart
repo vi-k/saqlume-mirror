@@ -3,12 +3,17 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/model/agent_session.dart';
 import '../l10n/app_localizations.dart';
+import '../markdown/md_glyphs.dart' show timeColour;
 import '../markdown/md_grid_view.dart' show MdGridChosen;
+import '../tracker/tracker_grid.dart';
 import 'chosen_ways.dart';
 import 'console_caret.dart';
 import 'console_font.dart';
 import 'console_palette.dart';
+import 'drawer_colour.dart';
+import 'drawer_line.dart';
 import 'prompt_drafts.dart';
+import 'prompt_rule.dart';
 
 /// What was written in History's own prompt and not sent, with where its
 /// cursor stood, by [promptDraftKey], for as long as the window lives;
@@ -58,7 +63,13 @@ final class ConversationPrompt extends StatefulWidget {
     this.holds = false,
     this.drafts,
     this.keeps,
+    this.colours,
   });
+
+  /// The colours of the owner's prompts on the page: its rules wear their
+  /// line, its sign the quieter colour of the ways to go on. History's own
+  /// ([historyPaint]) when none.
+  final DrawerLineColours? colours;
 
   /// Whether a press outside the field leaves it its keys: one on History's
   /// page, which takes none of its own. A mouse's press anywhere else lets
@@ -355,103 +366,77 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     final words = AppLocalizations.of(context)!;
     final brightness = Theme.of(context).brightness;
     final console = consoleTheme(brightness);
-    // Each letter in its cell, as the page's: the theme's 0.25 off.
-    final type = ConsoleFont.of(context)
-        .toTextStyle(color: console.foreground)
-        .copyWith(letterSpacing: 0);
-    final quiet = type.copyWith(
-      color: console.foreground.withValues(alpha: 0.6),
+    final grid = TrackerGrid.of(ConsoleFont.of(context));
+    final type = grid.text.copyWith(color: console.foreground);
+    final quiet = grid.text.copyWith(
+      color: timeColour(brightness, console.foreground),
     );
-    final ground = promptGround(brightness);
-    return DecoratedBox(
+    final line =
+        (widget.colours ?? drawerLineColours(brightness, historyPaint)).line;
+    // The page's own ground: «серого фона нет ни у строки промпта, ни
+    // у карточки пикера» (the owner's task 209, 2026-12-08).
+    final ground = console.background;
+    return PromptFrame(
       key: const ValueKey('conversation-prompt'),
-      decoration: BoxDecoration(
-        color: ground,
-        border: Border(
-          top: BorderSide(color: console.foreground.withValues(alpha: 0.2)),
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (_refused != null)
-              Text(
-                words.conversationPromptRefused,
-                key: const ValueKey('conversation-prompt-refused'),
-                style: quiet.copyWith(color: console.red),
+      grid: grid,
+      rule: line,
+      // In the colour of the ways to go on the page offers.
+      sign: '❯',
+      signColour: timeColour(brightness, line),
+      signKey: const ValueKey('conversation-prompt-sign'),
+      over: [
+        if (_refused != null)
+          Padding(
+            padding: EdgeInsets.only(left: grid.across(PromptFrame.lead)),
+            child: Text(
+              words.conversationPromptRefused,
+              key: const ValueKey('conversation-prompt-refused'),
+              style: type.copyWith(color: console.red),
+              strutStyle: grid.strut,
+            ),
+          ),
+      ],
+      field: ConsoleCaret(
+        focusNode: widget.focusNode,
+        ground: ground,
+        hint: words.conversationPrompt,
+        hintStyle: quiet,
+        field: Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          onKeyEvent: _key,
+          child: Actions(
+            actions: {
+              EditableTextTapOutsideIntent: _PressOutside(
+                (press) => widget.keeps?.call(press) ?? false,
               ),
-            _field(words, type, quiet, ground),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// The sign of the owner's prompts and the field after it.
-  Widget _field(
-    AppLocalizations words,
-    TextStyle type,
-    TextStyle quiet,
-    Color ground,
-  ) => Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      // The sign of the owner's prompts on the page.
-      Text('❯ ', style: quiet),
-      Expanded(
-        child: ConsoleCaret(
-          focusNode: widget.focusNode,
-          ground: ground,
-          hint: words.conversationPrompt,
-          hintStyle: quiet,
-          field: Focus(
-            canRequestFocus: false,
-            skipTraversal: true,
-            onKeyEvent: _key,
-            child: Actions(
-              actions: {
-                EditableTextTapOutsideIntent: _PressOutside(
-                  (press) => widget.keeps?.call(press) ?? false,
-                ),
-              },
-              child: TextField(
-                key: const ValueKey('conversation-prompt-field'),
-                controller: _text,
-                focusNode: widget.focusNode,
-                style: type,
-                minLines: 1,
-                maxLines: 8,
-                keyboardType: TextInputType.multiline,
-                selectAllOnFocus: false,
-                showCursor: false,
-                // Not drawn: the room past the last letter for the
-                // block.
-                cursorWidth: _cell(type),
-                decoration: InputDecoration.collapsed(
-                  hintText: words.conversationPrompt,
-                  hintStyle: quiet,
-                ),
+            },
+            child: TextField(
+              key: const ValueKey('conversation-prompt-field'),
+              controller: _text,
+              focusNode: widget.focusNode,
+              style: type,
+              strutStyle: grid.strut,
+              minLines: 1,
+              maxLines: 8,
+              keyboardType: TextInputType.multiline,
+              selectAllOnFocus: false,
+              showCursor: false,
+              // Not drawn: the room past the last letter for the block.
+              cursorWidth: grid.cell.width,
+              decoration: InputDecoration.collapsed(
+                hintText: words.conversationPrompt,
+                hintStyle: quiet,
+                // An empty field as high as its hint, one with words as
+                // high as they: a hint wrapped on a narrow page left a
+                // blank line under a line of words.
+                maintainHintSize: false,
               ),
             ),
           ),
         ),
       ),
-    ],
-  );
-
-  /// A cell of the console's grid in [type]: the width of a space.
-  static double _cell(TextStyle type) {
-    final probe = TextPainter(
-      text: TextSpan(text: ' ', style: type),
-      textDirection: TextDirection.ltr,
-      maxLines: 1,
-    )..layout();
-    final width = probe.width;
-    probe.dispose();
-    return width;
+    );
   }
 }
 

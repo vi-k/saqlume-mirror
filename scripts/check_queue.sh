@@ -10,11 +10,12 @@
 # that time themselves stop failing under load, and nobody runs them again.
 #
 # A run takes one of CHECK_SLOTS places (two by default) before its first step
-# and holds it until it exits. Two, because one run leaves most of the machine
-# idle while its single-threaded `swift test` goes, and a second fills it; a
+# and holds it until it exits. Two, because one run's steps leave much of the
+# machine idle, its build and its waiting cases, and a second fills it; a
 # third only splits the cores again, since `flutter test` alone starts a tester
-# on every core but two. The number is a ratio of runs, not of cores, so it
-# holds on any Mac.
+# on every core but two. `swift test` goes in shards on the place's share of
+# the cores (task 145), as TLC does. The number is a ratio of runs, not of
+# cores, so it holds on any Mac.
 #
 # The models' TLC stood outside it and took every core: on 2026-12-07 two
 # sessions' TLCs and the checks put the load at 55-66 on 14 cores. Since task

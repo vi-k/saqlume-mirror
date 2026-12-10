@@ -599,36 +599,68 @@ final class TrackerWorkflowTests: XCTestCase {
     // A third agent judges the findings by a bar before the code is checked,
     // in both languages, and a copy hears of it by the new version (the
     // owner's word 2026-12-09, task 251): a finding that sounds grave is
-    // often a very rare one, and the owner could not tell which.
-    func testTheStandardJudgesFindingsByTheBar() throws {
-        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 11)
+    // often a very rare one, and the owner could not tell which. The bar is
+    // the project's own and the standard carries none (the owner's word
+    // 2026-12-10): an app's bar would wave away the races a library of
+    // cancellation lives by.
+    func testTheStandardJudgesFindingsByTheProjectsBar() throws {
+        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 15)
         let words: [AppLanguage.Resolved: [String: [String]]] = [
             .en: [
                 "review": [
-                    "in three lines, with no words that weigh it",
-                    "A third one judges the findings, neither you nor the reviewer",
-                    "a finding below the bar is not checked against the code",
-                    "Not a defect:", "A defect:", "is neither fixed nor offered",
-                    "ask the owner about the kind, not about the one finding",
-                    "a fix of a defect above the bar",
-                    "how many findings above and below the bar",
+                    "It puts each finding in three lines, with no weighing words",
+                    "neither you nor the reviewer",
+                    "checks only defects against the code",
+                    "The project's rules set the bar",
+                    "ask the owner about the kind of finding",
+                    "Write their answer into the project's rules as a point of the bar",
+                    "neither fixed nor offered",
+                    "Rounds after the first go on the delta: only the fix and what it touched",
+                    "with no new round",
+                    "call the owner before you fix it",
+                    "findings above and below the bar",
+                    "what the user sees and loses",
+                    "do not wait: until they answer, follow the judge's recommendation",
+                    "unless the point of the bar says otherwise",
+                    "if it is archived or there is none, offer_task",
+                    "finish what is running and start no new round",
                 ],
-                "build": ["the bar of Review"],
-                "verify": ["count it no longer yours"],
+                "build": ["you do not weigh yourself", "give it to the judge at Review"],
+                "verify": ["all of them green but for failures not yours", "it is not yours",
+                           "or the owner with offer_task if that task is archived"],
             ],
             .ru: [
                 "review": [
-                    "тремя строками без оценочных слов",
-                    "Находки судит третий — не ты и не ревьюер",
-                    "находку ниже планки по коду не проверяют",
-                    "Не дефект:", "Дефект:", "не чинят и не предлагают",
-                    "спроси владельца о классе, а не об одной находке",
-                    "правка дефекта, прошедшего планку",
-                    "сколько находок выше и ниже планки",
+                    "Каждую находку он описывает тремя строками, без оценок",
+                    "не ты и не ревьюер",
+                    "только дефекты проверяет по коду",
+                    "Планку задают правила проекта",
+                    "спроси владельца о классе находок",
+                    "Ответ запиши пунктом планки в правила проекта",
+                    "не чинят и не предлагают",
+                    "Круги после первого — по дельте: только правка и то, что она задела",
+                    "без нового круга",
+                    "зови владельца до правки",
+                    "находки выше и ниже планки",
+                    "что увидит и потеряет пользователь",
+                    "ответа не жди: до него поступай по рекомендации судьи",
+                    "если пункт планки не велит иного",
+                    "в архиве или нет её — offer_task",
+                    "доведи начатое и нового круга не начинай",
                 ],
-                "build": ["планкой этапа «Ревью»"],
-                "verify": ["больше не считай его своим"],
+                "build": ["сам не меряй", "отдай судье на этапе «Ревью»"],
+                "verify": ["все они зелёные, кроме чужих падений", "оно чужое",
+                           "а если она в архиве — владельцу через offer_task"],
             ],
+        ]
+        // What only one project's bar says, the author reviewing their own
+        // work (the owner's word 2026-12-10: with no other agent to run, the
+        // app is of no use either), and a rule of rounds past the limit that
+        // the tracker's stop already keeps, wrongly too: the owner may give
+        // one more round or count the stage anew.
+        let projectBar: [AppLanguage.Resolved: [String]] = [
+            .en: ["Not a defect:", "microseconds", "how it looks", "very rare", "review it yourself", "one word for one round"],
+            .ru: ["Не дефект:", "микросекунд", "внешний вид", "крайне редка", "сделай ревью сам", "одно слово — один круг"],
         ]
         // A stage's text breaks its lines where the file does.
         func flat(_ text: String) -> String {
@@ -642,6 +674,10 @@ final class TrackerWorkflowTests: XCTestCase {
                 for phrase in phrases {
                     XCTAssertTrue(text.contains(phrase), "\(language) \(stage): \(phrase)")
                 }
+            }
+            let standard = flat(TrackerWorkflowStandard.text(language))
+            for phrase in try XCTUnwrap(projectBar[language]) {
+                XCTAssertFalse(standard.contains(phrase), "\(language): \(phrase)")
             }
         }
     }

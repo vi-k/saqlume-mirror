@@ -350,11 +350,16 @@ void main() {
     expect(notified, 1);
   });
 
-  // A comment typed in a tracker tab and not sent when the app quits:
-  // «отправляй» (2026-11-20).
-  group('sendDrafts', () {
+  // A comment typed in a tracker tab and not sent when the app quits
+  // waits on the disk, nothing goes: «недописанное само не уходит: ни при
+  // уходе с вкладки, ни по ⌘Q» (the owner's task 209), where «отправляй»
+  // (2026-11-20) sent it.
+  group('drafts on the disk', () {
     late Directory dir;
-    setUp(() => dir = Directory.systemTemp.createTempSync('tracker-drafts-'));
+    setUp(() {
+      dir = Directory.systemTemp.createTempSync('tracker-drafts-');
+      TrackerDrafts.forgetSwept();
+    });
     tearDown(() => dir.deleteSync(recursive: true));
 
     List<Object?> sent() => [
@@ -362,57 +367,142 @@ void main() {
         if (request.type == 'tracker_change') request.payload['change'],
     ];
 
-    test('a draft goes as its comment, one on its way waits', () async {
-      helper.reply('tracker_change', listJson(project, revision: 3));
-      final (_, book) = await connected();
+    const entry = TrackerEntryName(
+      entry: 2,
+      at: '2026-11-19 17:00',
+      author: 'owner',
+    );
+
+    test('saved as the window quits, they come back whole in the next, '
+        'and none goes', () async {
+      final store = TrackerDrafts('${dir.path}/tracker-drafts');
+      final (controller, book) = await connected();
       final picture = '${dir.path}/paste-1.png';
       File(picture).writeAsBytesSync([1]);
-      final sent13 = trackerTabPath(project, 13);
-      final going14 = trackerTabPath(project, 14);
-      book.keepDraft(
-        sent13,
-        text: ' see \n',
-        pictures: [picture, '${dir.path}/gone.png'],
+      final commented = trackerTabPath(project, 13);
+      final edited = trackerTabPath(project, 14);
+      final draft = TrackerDraft(
+        text: 'see this',
+        pictures: [picture],
+        files: const ['/notes.txt'],
+        base: 4,
+        extent: 8,
+        replying: const TrackerDraftReply(entry: entry, line: 'Which?'),
       );
-      book.keepDraft(going14, text: 'on its way');
-      book.sendingDraft(going14, sending: true);
-      book.keepDraft(trackerTabPath(project, 15), text: '   ');
+      final editing = TrackerDraft(
+        text: 'the comment waits',
+        edit: TrackerDraftEdit(
+          entry: entry,
+          base: 'Old words.',
+          kept: const ['img-1.png'],
+          title: 'Edit',
+          line: 'Old words.',
+          text: 'New words.',
+          selectionBase: 3,
+          selectionExtent: 3,
+        ),
+      );
+      final kept = TrackerBook(controller, drafts: store);
+      kept.putDraft(commented, draft);
+      kept.putDraft(edited, editing);
+      kept.keepDraft(trackerTabPath(project, 15), text: '');
 
-      await book.sendDrafts();
+      kept.saveDrafts();
+      kept.dispose();
 
-      // No console types a draft: the holder hears of it by the helper's
-      // note.
-      expect(sent(), [
-        {
-          'kind': 'comment',
-          'number': 13,
-          'text': 'see',
-          'images': [picture],
-          'delivered': false,
-        },
-      ]);
-      expect(book.draft(sent13), isNull);
-      expect(File(picture).existsSync(), isFalse);
-      expect(book.draft(going14)?.text, 'on its way');
+      expect(sent(), isEmpty);
+      expect(File(picture).existsSync(), isTrue, reason: 'it waits too');
+      final again = TrackerBook(controller, drafts: store);
+      addTearDown(again.dispose);
+      expect(again.draft(commented), draft);
+      expect(again.draft(edited), editing);
+      expect(again.draft(trackerTabPath(project, 15)), isNull);
+      // A book with no disk is the run's alone.
+      expect(book.draft(commented), isNull);
     });
 
-    test('a refused draft stays with its picture', () async {
-      helper.refuse(
-        'tracker_change',
-        code: 'tracker_header_broken',
-        message: 'The header of item 13 cannot be read.',
-      );
-      final (_, book) = await connected();
+    test('a closed tab\'s draft goes to the disk, not away; emptied, it '
+        'leaves the disk', () async {
+      final store = TrackerDrafts('${dir.path}/tracker-drafts');
+      final (controller, _) = await connected();
+      final book = TrackerBook(controller, drafts: store);
+      addTearDown(book.dispose);
       final picture = '${dir.path}/paste-1.png';
       File(picture).writeAsBytesSync([1]);
       final tab = trackerTabPath(project, 13);
-      book.keepDraft(tab, text: 'see', pictures: [picture]);
+      book.keepDraft(tab, text: 'half', pictures: [picture]);
 
-      await book.sendDrafts();
+      book.keepDraftsOf((_) => false);
 
-      expect(sent(), hasLength(1));
-      expect(book.draft(tab)?.pictures, [picture]);
       expect(File(picture).existsSync(), isTrue);
+      expect(book.draft(tab)?.text, 'half');
+      expect(TrackerBook(controller, drafts: store).draft(tab)?.text, 'half');
+
+      book.keepDraft(tab, text: '');
+      book.saveDraft(tab);
+      expect(TrackerBook(controller, drafts: store).draft(tab), isNull);
+      expect(Directory('${dir.path}/tracker-drafts').listSync(), isEmpty);
+    });
+
+    test('the file names the project, and holds it: a draft read is its '
+        'own', () {
+      final store = TrackerDrafts(dir.path);
+      store.keep('/Users/me/my project', 7, const TrackerDraft(text: 'a'));
+      store.keep(
+        '/Users/me/other/my project',
+        7,
+        const TrackerDraft(text: 'b'),
+      );
+      final names = [
+        for (final file in dir.listSync()) file.uri.pathSegments.last,
+      ]..sort();
+      expect(names, hasLength(2));
+      for (final name in names) {
+        expect(name, matches(RegExp(r'^my_project-[0-9a-f]{8}-7\.json$')));
+      }
+      expect(store.of('/Users/me/my project', 7)?.text, 'a');
+      expect(store.of('/Users/me/other/my project', 7)?.text, 'b');
+      expect(store.of('/Users/me/my project', 8), isNull);
+      // A file of another form is none.
+      File('${dir.path}/${names.first}').writeAsStringSync('[1]');
+      expect(store.of('/Users/me/my project', 7), isNull);
+    });
+
+    test('a draft and a pasted picture a month untouched are swept as the '
+        'first draft of a run is kept; one a draft names stays', () {
+      final paste = Directory('${dir.path}/tracker-paste')..createSync();
+      final store = TrackerDrafts(
+        '${dir.path}/tracker-drafts',
+        pasteFolder: paste.path,
+      );
+      final now = DateTime(2026, 12, 10);
+      final old = now.subtract(const Duration(days: 31));
+      final named = File('${paste.path}/paste-named.png')
+        ..writeAsBytesSync([1]);
+      final orphan = File('${paste.path}/paste-orphan.png')
+        ..writeAsBytesSync([1]);
+      final fresh = File('${paste.path}/paste-fresh.png')
+        ..writeAsBytesSync([1]);
+      // Written by a run before, read by none since.
+      store
+        ..keep('/p', 1, TrackerDraft(text: 'kept', pictures: [named.path]))
+        ..keep('/p', 2, const TrackerDraft(text: 'gone'));
+      final stale = Directory(store.directory)
+          .listSync()
+          .whereType<File>()
+          .firstWhere((file) => file.path.endsWith('-2.json'));
+      for (final file in [named, orphan, stale]) {
+        file.setLastModifiedSync(old);
+      }
+      TrackerDrafts.forgetSwept();
+
+      store.keep('/p', 3, const TrackerDraft(text: 'new'), now: now);
+
+      expect(store.of('/p', 1)?.text, 'kept');
+      expect(store.of('/p', 2), isNull);
+      expect(named.existsSync(), isTrue);
+      expect(orphan.existsSync(), isFalse);
+      expect(fresh.existsSync(), isTrue);
     });
   });
 

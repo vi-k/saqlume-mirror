@@ -2482,13 +2482,13 @@ typedef _Marked = ({
 _Marked _markdown(String source, int columns) {
   // A picker answer's questions in their own colour: «в истории и сводке
   // в строке после пикера сделай вопрос со стрелкой другим цветом» (the
-  // owner, 2026-11-13). Each after the first a quiet ` / ` after the one
-  // before, as the lines of a message put on one line ([_oneLine]): «этот
-  // же знак можно использовать и при склеивании данных от пикера» (the
-  // owner, 2026-11-28), where the helper glues them with «; ».
+  // owner, 2026-11-13). Each «question: answer», the pairs a quiet «; »
+  // apart, as the helper glues them: «стрелки «→» и тихого « / » между
+  // вопросами больше нет» (the owner's task 209, 2026-12-08). A message
+  // of lines keeps its ` / ` ([_oneLine]).
   final said = pickerLines(
-    unmarkQuestions(source.replaceAll(_lineBreak, '  \n')),
-    lineBreak: _lineJoint,
+    unmarkQuestions(pickerColons(source.replaceAll(_lineBreak, '  \n'))),
+    lineBreak: _pickerJoint,
   );
   final doc = MdDoc.parse(said.text);
   final layout = MdLayout(doc, look: MdLook.text, columns: columns);
@@ -2497,14 +2497,17 @@ _Marked _markdown(String source, int columns) {
   );
   final joints = [
     for (final question in said.questions.skip(1))
-      if (question.start >= _lineJoint.length &&
-          said.text.startsWith(_lineJoint, question.start - _lineJoint.length))
-        question.start - _lineJoint.length,
+      if (question.start >= _pickerJoint.length &&
+          said.text.startsWith(
+            _pickerJoint,
+            question.start - _pickerJoint.length,
+          ))
+        question.start - _pickerJoint.length,
   ];
   int markOf(int source) => asked(source)
       ? MdInk.question
       : joints.any(
-          (joint) => source >= joint && source < joint + _lineJoint.length,
+          (joint) => source >= joint && source < joint + _pickerJoint.length,
         )
       ? MdInk.quiet
       : 0;
@@ -2606,10 +2609,13 @@ int _linesOf(_Marked text) =>
 /// stand apart.
 const _wide = 1 << 14;
 
-/// What stands between two lines put on one ([_oneLine]) and between two
-/// questions of a picker answer ([_markdown]): «склеивай строки
+/// What stands between two lines put on one ([_oneLine]): «склеивай строки
 /// предварительно в одну строку через /» (the owner, 2026-11-28).
 const _lineJoint = ' / ';
+
+/// What stands between two questions of a picker answer ([_markdown]), as
+/// the helper glues them: «пары разделены «; »» (the owner's task 209).
+const _pickerJoint = '; ';
 
 /// [text], laid out [_wide], on one line: its lines and its paragraphs a
 /// quiet [_lineJoint] apart, each without the spaces at its ends, a rule's

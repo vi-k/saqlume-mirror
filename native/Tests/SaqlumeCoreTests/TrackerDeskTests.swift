@@ -638,6 +638,20 @@ final class TrackerDeskTests: XCTestCase {
         XCTAssertFalse(read(file).contains("edited"))
     }
 
+    /// Task 156: a comment on a task is named in `commented`, and a deleted
+    /// entry moves the names after it a place up.
+    func testACommentOnATaskIsNamedAndMovesWithADeletion() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "Сдвиг")
+        let file = "1-sdvig/task.md"
+        _ = try await desk.apply(.comment(number: 1, text: "Первый", images: []))
+        _ = try await desk.apply(.comment(number: 1, text: "Второй #83", images: []))
+        XCTAssertEqual(TrackerFormat.parse(read(file)).commented, [1, 2])
+        let entry = TrackerFormat.parse(read(file)).entries[1]
+        _ = try await desk.apply(.deleteEntry(number: 1, entry: 1, at: entry.at, author: entry.author))
+        XCTAssertEqual(TrackerFormat.parse(read(file)).commented, [1])
+    }
+
     /// A deleted entry takes the pictures only it showed, and the count of
     /// read entries loses it when it was among them.
     func testDeleteEntryTakesItsOwnPictures() async throws {

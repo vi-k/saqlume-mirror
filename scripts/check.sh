@@ -182,7 +182,16 @@ native_tests() {
   swift build --package-path native --build-tests "${flags[@]+"${flags[@]}"}" || return 1
   # The same script CI runs, so the two cannot drift apart again.
   "${ROOT}/scripts/prewarm_hook.sh"
-  swift test --package-path native "${flags[@]+"${flags[@]}"}"
+  # In shards, one xctest each (task 145): the place's share of the machine,
+  # as TLC's, so the run holding the other place keeps its half; every core
+  # when the run goes past the queue. SWIFT_TEST_SHARDS set by hand wins.
+  local cores shards
+  cores="$(sysctl -n hw.ncpu 2>/dev/null || echo 1)"
+  shards="${cores}"
+  [[ -n "${CHECK_SLOTS_IN_USE:-}" ]] && shards=$((cores / CHECK_SLOTS_IN_USE))
+  ((shards < 1)) && shards=1
+  SWIFT_TEST_SHARDS="${SWIFT_TEST_SHARDS:-${shards}}" \
+    "${ROOT}/scripts/swift_test_shards.sh" "${flags[@]+"${flags[@]}"}"
 }
 
 # Least-covered files first: a branch nobody reaches is the signal worth reading,
@@ -324,7 +333,7 @@ if ((RUN_swift || RUN_app)); then
 fi
 
 if ((RUN_swift)); then
-  part_step swift "swift test --package-path native" native_tests
+  part_step swift "swift test --package-path native (in shards)" native_tests
   if [[ "${RUN_COVERAGE}" == 1 ]]; then
     part_step swift "native coverage (least covered first)" native_coverage_report
   else

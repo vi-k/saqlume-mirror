@@ -20,6 +20,7 @@ import 'package:saqlume/console/drawer_colour.dart';
 import 'package:saqlume/console/drawer_line.dart';
 import 'package:saqlume/console/held_header.dart' show HeldHeader;
 import 'package:saqlume/console/held_view.dart';
+import 'package:saqlume/console/prompt_rule.dart';
 import 'package:saqlume/console/session_words.dart'
     show HeldKind, HeldTask, heldTaskWords;
 import 'package:saqlume/core/ipc/helper_client.dart';
@@ -391,6 +392,7 @@ void main() {
     ValueListenable<int>? covered,
     TrackerCardsOf? cards,
     ConsoleLinks? links,
+    TrackerDrafts? drafts,
   }) async {
     helper.reply('tracker_list', list ?? _list());
     helper.reply('tracker_task', answer ?? task());
@@ -404,7 +406,7 @@ void main() {
       ticker: noTicker,
     );
     addTearDown(controller.dispose);
-    final book = TrackerBook(controller);
+    final book = TrackerBook(controller, drafts: drafts);
     addTearDown(book.dispose);
     await tester.runAsync(() async {
       await controller.start();
@@ -1058,14 +1060,20 @@ void main() {
     });
   }
 
-  testWidgets('the comment field stands three lines, grows to eight', (
+  // «поле комментария, ответа на запись и правки … растут от одной строки
+  // до восьми, как промпт» (the owner's task 209, 2026-12-10), in place of
+  // «в три строки» (2026-11-30).
+  testWidgets('the comment field stands one line, grows to eight', (
     tester,
   ) async {
     await pumpTab(tester);
     final pitch = pitchOf(tester);
     double field() => tester.getSize(_key('tracker-comment')).height;
 
-    expect(field(), closeTo(3 * pitch, 0.01));
+    expect(field(), closeTo(pitch, 0.01));
+    await tester.enterText(_key('tracker-comment'), 'one');
+    await tester.pump();
+    expect(field(), closeTo(pitch, 0.01));
     await tester.enterText(_key('tracker-comment'), 'one\ntwo\nthree\nfour');
     await tester.pump();
     expect(field(), closeTo(4 * pitch, 0.01));
@@ -1075,6 +1083,22 @@ void main() {
     );
     await tester.pump();
     expect(field(), closeTo(8 * pitch, 0.01));
+  });
+
+  // A hint wrapped on a narrow tab held its height under a line of words:
+  // the field holds it only while empty (`maintainHintSize: false`).
+  testWidgets('on a narrow tab the hint wraps, a line of words stands one '
+      'line high', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(420, 600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await pumpTab(tester);
+    final cell = consoleCell();
+    double field() => tester.getSize(_key('tracker-comment')).height;
+
+    expect(field(), greaterThan(1.5 * cell.height));
+    await tester.enterText(_key('tracker-comment'), 'one');
+    await tester.pump();
+    expect(field(), closeTo(cell.height, 0.01));
   });
 
   testWidgets('a comment sent takes a feed scrolled up to its bottom', (
@@ -1183,14 +1207,41 @@ void main() {
         tester.getSize(_key('tracker-comment')).height,
         closeTo(lines * cell.height, 0.01),
       );
-      // Nothing round it: the field is as high as its lines.
+      // A rule over and under it, a line each, in the owner's colour, and
+      // no grey ground (task 209): the field is as high as its lines.
       expect(
         tester.getSize(_key('tracker-field')).height,
-        closeTo(lines * cell.height, 0.01),
+        closeTo((lines + 2) * cell.height, 0.01),
+      );
+      final frame = find.byKey(const ValueKey('tracker-field'));
+      final owner = drawerLineColours(Brightness.light, historyPaint).line;
+      final rules = find.descendant(
+        of: frame,
+        matching: find.byType(PromptRule),
+      );
+      expect(rules, findsNWidgets(2));
+      for (final rule in tester.widgetList<PromptRule>(rules)) {
+        expect(rule.colour, owner);
+      }
+      expect(
+        tester.getRect(rules.first).width,
+        tester.getRect(frame).width,
+        reason: 'the whole width',
       );
       expect(
-        tester.widget<ColoredBox>(_key('tracker-field')).color,
-        promptGround(Brightness.light),
+        find.descendant(
+          of: frame,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is ColoredBox &&
+                widget.color == promptGround(Brightness.light),
+          ),
+        ),
+        findsNothing,
+      );
+      expect(
+        tester.widget<Text>(_key('tracker-field-mark')).style!.color,
+        timeColour(Brightness.light, owner),
       );
       final comment = tester.widget<TextField>(_key('tracker-comment'));
       expect(comment.decoration!.border, InputBorder.none);
@@ -1206,10 +1257,14 @@ void main() {
         tester.getTopLeft(_key('tracker-comment')).dx,
         moreOrLessEquals(feed.left + 2 * cell.width, epsilon: 0.01),
       );
-      // Right under the feed.
+      // Right under the feed, its rule first.
       expect(
         tester.getTopLeft(_key('tracker-field')).dy,
         moreOrLessEquals(feed.bottom, epsilon: 0.01),
+      );
+      expect(
+        tester.getTopLeft(_key('tracker-comment')).dy,
+        moreOrLessEquals(feed.bottom + cell.height, epsilon: 0.01),
       );
     });
   }
@@ -1486,9 +1541,9 @@ void main() {
     expect(FileDrop.drop([shot], const Offset(-10, -10)), isFalse);
   });
 
-  // The comment field stands three lines (2026-11-30), and in a low tab
-  // fifteen lines of pictures over it pushed it past the tab's bottom: the
-  // pictures waiting stand a third of the tab high at most.
+  // In a low tab fifteen lines of pictures over the comment field pushed
+  // it past the tab's bottom: the pictures waiting stand a third of the
+  // tab high at most, and the field its line (task 209).
   testWidgets('pictures waiting stand a third of a low tab', (tester) async {
     await tester.binding.setSurfaceSize(const Size(800, 400));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -1526,7 +1581,7 @@ void main() {
     expect(thumbs / cell.height, closeTo((thumbs / cell.height).round(), 0.01));
     expect(
       tester.getSize(_key('tracker-comment')).height,
-      closeTo(3 * cell.height, 0.01),
+      closeTo(cell.height, 0.01),
     );
     expect(
       tester.getRect(_key('tracker-field')).bottom,
@@ -2517,18 +2572,60 @@ void main() {
     expect(_key('tracker-field-bar'), findsNothing);
   });
 
-  // The request changed in the field goes when the tab is let go, as the
-  // heading's field sent it (codex review of task 115, finding 3).
-  testWidgets('a request changed and left goes as the tab is let go', (
+  // The request changed in the field and left waits as the tab's draft,
+  // edited, the comment put aside with it: «недописанное само не уходит:
+  // ни при уходе с вкладки, ни по ⌘Q» (the owner's task 209), where it
+  // went (codex review of task 115, finding 3). Esc lets the edit go and
+  // brings the comment back.
+  testWidgets('a request changed and left waits, edited, for the tab', (
     tester,
   ) async {
-    await pumpTab(tester);
+    final tab = await pumpTab(tester);
+    final path = trackerTabPath(_project, 13);
+    await tester.enterText(_key('tracker-comment'), 'Half a comment');
     await act(tester, trackerRequestEntry, 'edit');
     await tester.enterText(_key('tracker-comment'), 'More pictures.');
     await leaveTab(tester);
-    expect(changes(), [
-      {'kind': 'edit', 'number': 13, 'body': 'More pictures.'},
-    ]);
+    expect(changes(), isEmpty);
+
+    await showTab(tester, tab.book);
+    await answered(tester, () async {});
+    expect(fieldText(tester, 'tracker-comment'), 'More pictures.');
+    expect(_key('tracker-field-bar'), findsOneWidget);
+    expect(tab.book.draft(path)?.text, 'Half a comment');
+
+    await tester.tap(_key('tracker-comment'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(fieldText(tester, 'tracker-comment'), 'Half a comment');
+    expect(_key('tracker-field-bar'), findsNothing);
+    expect(tab.book.draft(path)?.edit, isNull);
+    expect(changes(), isEmpty);
+  });
+
+  // «Для ответа — на какую запись он пишется», and the cursor where it
+  // stood (the owner's task 209).
+  testWidgets('a reply comes back with the tab, its words selected as left', (
+    tester,
+  ) async {
+    final tab = await pumpTab(tester);
+    await act(tester, trackerRequestEntry, 'reply');
+    await tester.enterText(_key('tracker-comment'), 'Which ones?');
+    tester.widget<TextField>(_key('tracker-comment')).controller!.selection =
+        const TextSelection(baseOffset: 6, extentOffset: 10);
+    await tester.pump();
+    await leaveTab(tester);
+    expect(changes(), isEmpty);
+
+    await showTab(tester, tab.book);
+    await answered(tester, () async {});
+    expect(find.text('Reply to ❯'), findsOneWidget);
+    final field = tester.widget<TextField>(_key('tracker-comment')).controller!;
+    expect(field.text, 'Which ones?');
+    expect(
+      field.selection,
+      const TextSelection(baseOffset: 6, extentOffset: 10),
+    );
   });
 
   testWidgets('a request taken into the field and left as it was stays', (
@@ -4128,15 +4225,18 @@ void main() {
     expect(tester.getRect(picture).top, moreOrLessEquals(at, epsilon: 1));
   });
 
-  testWidgets('closing the tab drops its comment and its picture', (
-    tester,
-  ) async {
+  // «Сохранять… при переключении вкладок и перезагрузке» (the owner's
+  // task 209): a closed tab's comment waits on the disk, its picture with
+  // it, for the tab opened again, in a window started anew too.
+  testWidgets('closing the tab keeps its comment and its picture on the '
+      'disk', (tester) async {
     final window = WindowController(memory: ListMemory());
     addTearDown(window.dispose);
     const key = 'job:x';
     final path = trackerTabPath(_project, 13);
     window.openFileTab(key, path);
-    final tab = await pumpTab(tester);
+    final drafts = TrackerDrafts('${scratch.path}/tracker-drafts');
+    final tab = await pumpTab(tester, drafts: drafts);
     final follower = TrackerTabsFollower(book: tab.book, window: window);
     addTearDown(follower.dispose);
     final pasted = await pastePicture(tester);
@@ -4149,10 +4249,27 @@ void main() {
 
     window.closeFileTab(key, path);
 
-    expect(File(pasted).existsSync(), isFalse);
-    expect(tab.book.draft(path), isNull);
+    expect(File(pasted).existsSync(), isTrue);
+    expect(tab.book.draft(path)?.text, 'half a thought');
+    expect(changes(), isEmpty);
+
+    // A window started anew reads it from the disk.
+    final controller = AppController(
+      client: HelperClient(
+        transport: helper,
+        delay: helper.waitBeforeReconnect,
+      ),
+      clock: () => DateTime.parse(fixedCapturedAt),
+      ticker: noTicker,
+    );
+    addTearDown(controller.dispose);
+    final again = TrackerBook(controller, drafts: drafts);
+    addTearDown(again.dispose);
+    expect(again.draft(path)?.text, 'half a thought');
+    expect(again.draft(path)?.pictures, [pasted]);
+
     await showTab(tester, tab.book);
-    expect(fieldText(tester, 'tracker-comment'), isEmpty);
+    expect(fieldText(tester, 'tracker-comment'), 'half a thought');
   });
 
   testWidgets("a file tab follows its folder's rename", (tester) async {

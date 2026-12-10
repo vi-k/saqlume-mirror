@@ -105,49 +105,51 @@ of a to-do file: each task is a folder with a `task.md` that holds the request
 and the conversation about it, an epic is a folder with its tasks inside, and
 pictures pasted into a comment with ⌘V lie beside it. saqlume is the only one
 that writes there, and a file you change in an editor is picked up as it is.
-Where a project has no tracker, the To Do block offers **Start a tracker**, and
-where it has a to-do file, **Move to a tracker** makes the tracker from the
-file's open tasks, its sections becoming epics. A project with a `.tracker/`
-folder shows the tracker in blocks of their own instead of the file; a task
-opens on its page (**Five blocks**, below). A click on a task's status mark, or
-**Mark as done** in its ⋯, marks it done, asking first while a session works on
-it or it waits to be shown, and **Drop the task** closes it as not done. A
-closed task or epic goes into the tracker's archive: the **Archive** block
-shows it, its tab opens read-only, and **Reopen** brings it back under its
-number. **Delete the task…** and **Delete the epic…** in their ⋯ take an item
-away with its folder, after asking; an epic with tasks asks whether they go
-with it or stay where it stood, out of any epic. The window asks a session
-working on the item to stop. The item's number is not given out again. The
-tracker needs git: every change is a commit in its own history inside
-`.tracker/`, where a deleted or archived item stays. The folder is yours to
-keep out of a public git repository: the window offers to add it to
-`.gitignore`, and **Untrack** where the project's git has it. Agents read the
-tracker with the `describe_tracker` tool and write to it through saqlume with
-thirteen more: `post_task` answers in a task's conversation, `take_task` and
-`set_task` take a task up and say it is ready for you to look at, `set_stage`
-moves it from stage to stage, `offer_task` offers you a task for a finding
-beyond the task the agent holds, `add_task` adds a task (one put off for
-later, or one in another project, only on your words, which the agent
-quotes), `add_epic` adds an epic, `move_task` moves a task into an epic or out of one,
-`set_type` sets a task's kind, `set_request` corrects the request of a task or
-an epic, with a note in its conversation of who changed it, why and which words
-went and came, `put_file` puts a design, plan or report into a task's folder,
-and `take_release` and `set_release` lead a release (**Releases**, below). A
-task's tab reads like a session's Conversation, on the console's grid: the
-title stays on top as the summary does, with the task's folder under it to
-rename in place, and a title you change offers the folder its name right under
-the folder. The title's line is the one the summary over a session's
-Conversation draws of the task: its kind's sign, its number and title, and on
-the right the pill of its state, which a press opens the statuses you can give
-it from. Under the folder stand **Mode: … ▾**, in the colour of **Epic ▾**,
-which switches its mode of work, and the buttons of its card: ▶ to run it in a
-session and delete. The request is the feed's first entry, yours, which you
-answer and change as you do an entry of yours but never delete, its words going
-into the field at the bottom to be changed, and the folder's files stand under
-it. Your entries come with ❯, a session's with ⏺ and the tracker's own notes
-with ◇, read as Markdown with links to files, and the pointer over an entry
-shows reply, edit and delete in the blank line under it. A task's number, such
-as #12, stands before its title in the panel; here and in a session's
+What you type into a task's comment field and do not send, a comment, a reply
+or an edit, never goes by itself: it waits when you leave the tab, close it or
+quit, and comes back with the tab. Where a project has no tracker, the To Do
+block offers **Start a tracker**, and where it has a to-do file, **Move to a
+tracker** makes the tracker from the file's open tasks, its sections becoming
+epics. A project with a `.tracker/` folder shows the tracker in blocks of their
+own instead of the file; a task opens on its page (**Five blocks**, below). A
+click on a task's status mark, or **Mark as done** in its ⋯, marks it done,
+asking first while a session works on it or it waits to be shown, and **Drop
+the task** closes it as not done. A closed task or epic goes into the tracker's
+archive: the **Archive** block shows it, its tab opens read-only, and
+**Reopen** brings it back under its number. **Delete the task…** and **Delete
+the epic…** in their ⋯ take an item away with its folder, after asking; an epic
+with tasks asks whether they go with it or stay where it stood, out of any
+epic. The window asks a session working on the item to stop. The item's number
+is not given out again. The tracker needs git: every change is a commit in its
+own history inside `.tracker/`, where a deleted or archived item stays. The
+folder is yours to keep out of a public git repository: the window offers to
+add it to `.gitignore`, and **Untrack** where the project's git has it. Agents
+read the tracker with the `describe_tracker` tool and write to it through
+saqlume with thirteen more: `post_task` answers in a task's conversation,
+`take_task` and `set_task` take a task up and say it is ready for you to look
+at, `set_stage` moves it from stage to stage, `offer_task` offers you a task
+for a finding beyond the task the agent holds, `add_task` adds a task (one put
+off for later, or one in another project, only on your words, which the agent
+quotes), `add_epic` adds an epic, `move_task` moves a task into an epic or out
+of one, `set_type` sets a task's kind, `set_request` corrects the request of a
+task or an epic, with a note in its conversation of who changed it, why and
+which words went and came, `put_file` puts a design, plan or report into a
+task's folder, and `take_release` and `set_release` lead a release
+(**Releases**, below). A task's tab reads like a session's Conversation, on the
+console's grid: the title stays on top as the summary does, with the task's
+folder under it to rename in place, and a title you change offers the folder
+its name right under the folder. The title's line is the one the summary over a
+session's Conversation draws of the task: its kind's sign, its number and
+title, and on the right the pill of its state, which a press opens the statuses
+you can give it from. Under the folder stand **Mode: … ▾**, in the colour of
+**Epic ▾**, which switches its mode of work, and the buttons of its card: ▶ to
+run it in a session and delete. The request is the feed's first entry, yours,
+which you answer and change as you do an entry of yours but never delete, its
+words going into the field at the bottom to be changed, and the folder's files
+stand under it. Your entries come with ❯, a session's with ⏺ and the tracker's
+own notes with ◇, read as Markdown with links to files, and the pointer over an
+entry shows reply, edit and delete in the blank line under it. A task's number,
+such as #12, stands before its title in the panel; here and in a session's
 Conversation it is a link to the task, the number alone, and ⌘-click opens it
 at its place. A task that another live session works on is not taken a second
 time, and `dropped` stays yours. So does `done`, except that a task on review
@@ -502,47 +504,48 @@ picked holds for every session of the window; a task's tab takes its colour
 from its block's. The Conversation's colour is worn by its filters and the line
 under them too, a task's by the line under its page's heading. A little room
 parts the Conversation from the tasks' tabs, and those from the files. A click
-on it, or ⌘Y (**View → Conversation**), shows the Conversation
-over the whole console; a click on **Console**, or ⌘Y again, brings the console
-back with the keyboard, and nothing else switches between the two. Over a file
-shown, ⌘Y shows the Conversation. The right button on the tab opens its menu.
-At the foot of the Conversation stands a prompt of its own: Return sends what
-you write there to the session, Shift-Return starts a new line. What the
-session does not take comes back into the prompt with a note under it.
-A prompt you send from the window, by the prompt or a suggestion, stands at
-the end of the page at once, dimmed until the session's hook brings it; if the
-agent has been quiet for half a minute and it still has not come, its mark
-turns red and **not delivered** stands in place of its time. A command (`/…`
-or `!…`) stands there too, but one that has not come goes quietly instead:
-Claude Code's own commands never reach the Conversation.
-While the session waits for your permission, the question stands last on the
-page: **Waiting for permission:** and the tool's name, and under it what the
-tool is about to do, a command or a file; a click on it shows the console.
-For Claude Code's own tools (commands, files, the web) the answers stand
-under it as in the terminal: **1. Yes**, **2. Yes, and don't ask again: …**,
-**3. No**, and a click on one answers; the one you chose is marked with ✓.
-When the terminal answers first, the answers go; a click that comes after it
-is told the question was answered in the terminal. A question it cannot show
-whole, with more than its line says among them (a command to run out of the
-sandbox), and one of Codex, of an MCP tool or of a subagent, you answer in
-the console. So is the edit of a file that gives the session new powers or
-runs code by itself, such as an agent's settings, hooks and skills, git's
-folder and config, a shell's profile, a launch agent or `.ssh`: the window
-shows only its path, and the console shows the diff.
-Questions the session asks with options come as a card under the page, several
-of them on tabs, as in Claude Code: Return in your own answer goes on to the
-next question, and on **Submit** it answers. While the card stands, the prompt
-is hidden and keeps what you wrote, and the suggestions take no clicks.
-**All**, **Goals** and **Prompts**, in a row of their own under the summary,
-choose what the page shows, and a narrow map on its right marks the goals, the
-steps and your prompts: a click on a mark brings that place into sight. ⌘F
-finds words in it, in the console too, showing the Conversation with all its
-entries; it finds in a markdown file opened in a tab as well: every match is
-marked, Return and ⌘G go to the next one, Shift-Return and ⇧⌘G to the one
-before, and Esc closes the search with the match selected. In the Conversation
-and in a task the search goes from the bottom up: the first match is the lowest
-one, and the next is above it. The first time it opens, the Conversation asks
-whether conversations are kept in memory only or on disk ([Privacy](#privacy)).
+on it, or ⌘Y (**View → Conversation**), shows the Conversation over the whole
+console; a click on **Console**, or ⌘Y again, brings the console back with the
+keyboard, and nothing else switches between the two. Over a file shown, ⌘Y
+shows the Conversation. The right button on the tab opens its menu. At the foot
+of the Conversation stands a prompt of its own: Return sends what you write
+there to the session, Shift-Return starts a new line. What the session does not
+take comes back into the prompt with a note under it. A prompt you send from
+the window, by the prompt or a suggestion, stands at the end of the page at
+once, dimmed until the session's hook brings it; if the agent has been quiet
+for half a minute and it still has not come, its mark turns red and **not
+delivered** stands in place of its time. A command (`/…` or `!…`) stands there
+too, but one that has not come goes quietly instead: Claude Code's own commands
+never reach the Conversation. While the session waits for your permission, the
+question stands last on the page: **Waiting for permission:** and the tool's
+name, and under it what the tool is about to do, a command or a file; a click
+on it shows the console. For Claude Code's own tools (commands, files, the web)
+the answers stand under it as in the terminal: **1. Yes**, **2. Yes, and don't
+ask again: …**, **3. No**, and a click on one answers; the one you chose is
+marked with ✓. When the terminal answers first, the answers go; a click that
+comes after it is told the question was answered in the terminal. A question it
+cannot show whole, with more than its line says among them (a command to run
+out of the sandbox), and one of Codex, of an MCP tool or of a subagent, you
+answer in the console. So is the edit of a file that gives the session new
+powers or runs code by itself, such as an agent's settings, hooks and skills,
+git's folder and config, a shell's profile, a launch agent or `.ssh`: the
+window shows only its path, and the console shows the diff. Questions the
+session asks with options come as a card under the page, several of them on
+tabs, as in Claude Code: ↑ and ↓ move the pointer, Return and Space choose, ←,
+→ and Tab go over the tabs, Return in your own answer goes on to the next
+question, and **Submit** on the last tab, or ⌘Return, answers. While the card
+stands, the prompt is hidden and keeps what you wrote, and the suggestions take
+no clicks. **All**, **Goals** and **Prompts**, in a row of their own under the
+summary, choose what the page shows, and a narrow map on its right marks the
+goals, the steps and your prompts: a click on a mark brings that place into
+sight. ⌘F finds words in it, in the console too, showing the Conversation with
+all its entries; it finds in a markdown file opened in a tab as well: every
+match is marked, Return and ⌘G go to the next one, Shift-Return and ⇧⌘G to the
+one before, and Esc closes the search with the match selected. In the
+Conversation and in a task the search goes from the bottom up: the first match
+is the lowest one, and the next is above it. The first time it opens, the
+Conversation asks whether conversations are kept in memory only or on disk
+([Privacy](#privacy)).
 
 At the top of the Conversation, over its page, the summary says what the
 session is doing: its goal, which the agent writes itself through saqlume's

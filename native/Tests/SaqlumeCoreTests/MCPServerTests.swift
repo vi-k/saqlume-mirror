@@ -982,7 +982,7 @@ final class MCPServerTests: XCTestCase {
         let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
         let tool = try XCTUnwrap(tools.first { $0["name"] as? String == "set_task" })
         let description = try XCTUnwrap(tool["description"] as? String)
-        XCTAssertTrue(description.contains("in a comment in its own feed, always"), description)
+        XCTAssertTrue(description.contains("a comment in its own feed counts for it whole"), description)
     }
 
     /// set_task review on an epic says accept_word carries the epic's

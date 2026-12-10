@@ -312,6 +312,29 @@ and this project uses
 
 ### Changed
 
+- **The prompt and the picker as Claude Code draws them.** The Conversation's
+  prompt has no grey ground any more: it stands between two orange rules with
+  `❯` at the left edge, and a long hint on a narrow window no longer leaves an
+  empty line under one line of text. A task's comment field and **What needs
+  doing** of a new task look the same, from one line up to eight; **Create**
+  stands right under the lower rule. A picker's question stands between teal
+  rules, the question after `?` in teal and bold, its choices marked ○● or
+  ☐☑, **Your own answer** an item with a mark of its own, and the item under
+  `❯` lit as **Submit** is when it has the keys. The tab shown is filled;
+  **Submit** lists «question: answer» over its button, quieter while a
+  question has no answer. The keys go as in Claude Code: ↑/↓ move the
+  pointer, Enter and Space choose, ←/→ and Tab, Shift-Tab go over the tabs
+  (in your own answer ←/→ only while it is empty), Command-Enter sends. The
+  draft keeps the tab shown and where the pointer stood.
+- **A picker's answer reads «question: answer; question: answer».** In the
+  summary's prompt and on the Conversation's page, older answers too, in
+  place of «question → answer / question → answer».
+- **What a task's tab left unsent waits for you.** A comment with its pictures,
+  files and cursor, a reply, an edit of a comment or of the request: none of
+  them goes by itself any more, neither as you leave the tab nor at
+  Command-Q. They wait on the disk, a closed tab's too, and come back with the
+  tab after a restart of the window. Esc lets an edit or a reply go, and an
+  edit gives back the comment put aside for it.
 - **The tasks at the top of the Conversation, as the panel draws them.** The
   tasks, epics and releases a session holds stand in the colours of their
   blocks: an epic or a release is a section with its band, an epic's progress
@@ -530,6 +553,18 @@ and this project uses
 
 ### Fixed
 
+- **A long suggestion in the Conversation is one button.** A suggestion that
+  wraps onto several lines lit up only the line under the pointer, as if each
+  line were a button of its own. Now the pointer on any of its lines lights
+  all of them at once, and a click there, with Command too, takes the whole
+  suggestion. Its lines wrap under its first word, not back under its ★.
+- **A comment in a task's feed is that task's, whatever number it names.**
+  «Accept, and leave the rest to #83», written in the feed of a task at a
+  gate, went to task 83 and opened nothing: the gate waited for a second
+  word. A comment written in a task's own feed now counts for that task
+  whole, another task's number in it being a reference. Words typed into a
+  session's console and comments in an epic's feed still go to the task
+  they name, as one console and one epic serve several tasks.
 - **A login's limits stay its own when a session moves to another login.** A
   background job moved from one login to another sent its next numbers before
   saqlume had seen the move, and they went to the old login: its week at 100%

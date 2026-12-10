@@ -190,8 +190,10 @@ final class TrackerStageLimitDeskTests: XCTestCase {
         XCTAssertEqual(back, .stageLimit(1, "review", .rounds, counted: 2, allowed: 2))
         XCTAssertEqual(read(), stopped)
         // Words that are not "continue" by their form hold: another word,
-        // the word not last, a question, the word of another task.
-        for words in ["посмотрю позже", "продолжай, но сначала покажи", "продолжай?", "#2 продолжай"] {
+        // the word not last, a question. Another task's number in a comment
+        // of the task's own feed is a reference (task 156): typed into the
+        // console it holds, `testAContinueSaidToNoTaskLetsNoneGo`.
+        for words in ["посмотрю позже", "продолжай, но сначала покажи", "продолжай?"] {
             try await say(desk, words)
             let held = await refusal(desk, step("review"))
             XCTAssertEqual(held?.routeFailureCode, "tracker_stage_limit", words)
@@ -919,7 +921,25 @@ final class TrackerStageLimitDeskTests: XCTestCase {
         _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "продолжай", addressee: 0))
         let held = await refusal(desk, step("review"))
         XCTAssertEqual(held?.routeFailureCode, "tracker_stage_limit")
+        // The word of another task, typed into the console, holds too.
+        clock.advance(1)
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#2 продолжай"))
+        let other = await refusal(desk, step("review"))
+        XCTAssertEqual(other?.routeFailureCode, "tracker_stage_limit")
+        clock.advance(1)
         _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#1 продолжай", addressee: 0))
+        _ = try await desk.apply(step("review"))
+        XCTAssertNil(value("over"))
+    }
+
+    // Task 156: a comment in the task's own feed is its own whole: «#2
+    // продолжай» there lets the stopped task go, another task's number
+    // being a reference.
+    func testAContinueCommentedInTheTasksFeedLetsItGoWhateverItNames() async throws {
+        let desk = try await working("review")
+        _ = try await desk.apply(step("review"))
+        _ = await refusal(desk, step("review"))
+        try await say(desk, "#2 продолжай")
         _ = try await desk.apply(step("review"))
         XCTAssertNil(value("over"))
     }

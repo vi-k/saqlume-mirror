@@ -10,8 +10,10 @@ import 'package:saqlume/console/console_palette.dart'
 import 'package:saqlume/console/drawer_colour.dart'
     show DrawerColour, historyPaint;
 import 'package:saqlume/console/drawer_line.dart' show drawerLineColours;
+import 'package:saqlume/console/prompt_rule.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/markdown/md_glyphs.dart' show timeColour;
 import 'package:saqlume/panel/block_arrangement.dart' show CompactBlockKind;
 import 'package:saqlume/panel/block_colour.dart' show BlockColoursScope;
 import 'package:saqlume/panel/blocks/agent_marks.dart' show AgentMark;
@@ -619,9 +621,9 @@ void main() {
   // при создании - три строки минимум» (the owner, 2026-12-01, task 50);
   // «Поле «Что надо сделать» стоит под разделительной полосой и выглядит
   // как промпт — так, как это поле (запрос задачи) выглядит сейчас в ленте
-  // Задачи» (task 160): a blank line under the rule, as the feed's first
-  // entry stands, ❯ and the words in the colour of the owner's words on
-  // their ground, the ground all the tab's width; «Create» a line under it.
+  // Задачи» (task 160), and as History's own prompt after task 209: its
+  // rules over and under it, ❯ and the words in the colour of the owner's
+  // words; «Create» right under the lower rule.
   testWidgets('what needs doing stands under the rule as the request in a '
       'task\'s feed, «Create» a line under it', (tester) async {
     final book = await bookOf(tester);
@@ -650,8 +652,10 @@ void main() {
     final rule = at('tracker-new-rule');
     expect(rule.top, closeTo(heading.bottom, 0.01));
     final body = at('tracker-new-body');
+    // Its upper rule where the blank line stood, a line of the field
+    // (task 209: «от одной строки до восьми»).
     expect(body.top, closeTo(rule.bottom + line, 0.01));
-    expect(body.height, closeTo(3 * line, 0.01));
+    expect(body.height, closeTo(line, 0.01));
     // In the column of words, as the folder's name over it.
     expect(body.left, closeTo(at('tracker-new-folder').left, 0.01));
     // ❯ in the column of signs, on its first line.
@@ -659,13 +663,14 @@ void main() {
     expect(mark.left, closeTo(heading.left, 0.01));
     expect(mark.top, closeTo(body.top, 0.01));
     expect(tester.widget<Text>(_key('tracker-new-mark')).data, '❯');
-    // The ground, all the tab's width, round the field.
+    // The rules, all the tab's width, a line over and under the field.
     final prompt = at('tracker-new-prompt');
     expect(prompt.left, closeTo(heading.left, 0.01));
     expect(prompt.right, closeTo(heading.right, 0.01));
-    expect(prompt.top, closeTo(body.top, 0.01));
-    expect(prompt.bottom, closeTo(body.bottom, 0.01));
-    expect(at('tracker-new-create').top, closeTo(prompt.bottom + line, 0.01));
+    expect(prompt.top, closeTo(rule.bottom, 0.01));
+    expect(prompt.bottom, closeTo(body.bottom + line, 0.01));
+    // «Create» right under the lower rule: the rule is its line down.
+    expect(at('tracker-new-create').top, closeTo(prompt.bottom, 0.01));
     expect(find.text(words.trackerTagsAdd), findsOneWidget);
   });
 
@@ -680,15 +685,32 @@ void main() {
       // on the side panels' ground (`conversationInks`,
       // `conversationPageInks`).
       final said = drawerLineColours(brightness, historyPaint).line;
-      expect(tester.widget<Text>(_key('tracker-new-mark')).style!.color, said);
+      // ❯ in the quieter colour, as History's own prompt has it (task 209).
+      expect(
+        tester.widget<Text>(_key('tracker-new-mark')).style!.color,
+        timeColour(brightness, said),
+      );
       expect(
         tester.widget<TextField>(_key('tracker-new-body')).style!.color,
         said,
       );
+      // No ground of its own: rules in the owner's colour.
+      final prompt = _key('tracker-new-prompt');
       expect(
-        tester.widget<ColoredBox>(_key('tracker-new-prompt')).color,
-        panelGround(brightness),
+        find.descendant(
+          of: prompt,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is ColoredBox && widget.color == panelGround(brightness),
+          ),
+        ),
+        findsNothing,
       );
+      for (final rule in tester.widgetList<PromptRule>(
+        find.descendant(of: prompt, matching: find.byType(PromptRule)),
+      )) {
+        expect(rule.colour, said);
+      }
       // Round it, the feed's ground.
       expect(
         tester.widget<ColoredBox>(_key('tracker-new-under')).color,
@@ -1055,12 +1077,14 @@ void main() {
       final path = trackerNewTabPath(_project, book.newDraftId());
       await tester.pumpWidget(app(book, path));
       await tester.pumpAndSettle();
+      await tester.enterText(_key('tracker-new-body'), 'one\ntwo\nthree');
+      await tester.pumpAndSettle();
       final line = tester.getSize(_key('tracker-new-title')).height;
       final body = tester.getRect(_key('tracker-new-body'));
       final under =
           tester.getRect(_key('tracker-new-create')).bottom - body.bottom;
 
-      // Room for a line and a half of it.
+      // Room for a line and a half of it, over its lower rule.
       await tester.binding.setSurfaceSize(
         Size(800, body.top + 1.5 * line + under),
       );
@@ -1068,8 +1092,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(
-        tester.getRect(_key('tracker-new-prompt')).bottom,
+        tester.getRect(_key('tracker-new-body')).bottom,
         closeTo(body.top + 1.5 * line, 0.5),
+      );
+      expect(
+        tester.getRect(_key('tracker-new-prompt')).bottom,
+        closeTo(body.top + 2.5 * line, 0.5),
       );
       expect(_key('tracker-new-create'), findsOneWidget);
     },

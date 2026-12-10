@@ -203,11 +203,13 @@ jobs:
       # linked binary also pays macOS for validating its signature: this step ran
       # bare for months and finally measured that instead, at 0.67 s, turning a
       # property of the operating system into a red build.
+      # In shards, one xctest process each, on every core of the runner: the
+      # same script scripts/check.sh runs (task 145).
       - name: Swift tests
         run: |
           swift build --package-path native --build-tests
           ./scripts/prewarm_hook.sh
-          swift test --package-path native
+          ./scripts/swift_test_shards.sh
 
       # The localisations are generated rather than stored, and this is what
       # writes them: the tests and the build below need them.

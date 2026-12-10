@@ -22,6 +22,7 @@ import '../console/conversation_view.dart' show historyStepWords;
 import '../console/drawer_colour.dart';
 import '../console/drawer_line.dart';
 import '../console/held_header.dart' show HeldHeader;
+import '../console/prompt_rule.dart';
 import '../console/session_words.dart' show HeldKind, HeldStages, heldTaskWords;
 import '../core/ipc/helper_client.dart';
 import '../core/native/native_control.dart';
@@ -517,7 +518,9 @@ Widget trackerHeadingField({
 /// A field on the console's grid, standing on [ground]: [style] on
 /// [grid]'s rows, [hint] in [hintStyle] while empty, no box around it, and
 /// the console's steady block for a cursor ([ConsoleCaret]). [key] is the
-/// [TextField]'s.
+/// [TextField]'s. With [maintainHintSize] false only an empty field is as
+/// high as its hint: one with words is as high as they, though the hint
+/// wraps on more lines.
 Widget trackerGridField({
   Key? key,
   required TextEditingController controller,
@@ -538,6 +541,7 @@ Widget trackerGridField({
   TextInputAction? textInputAction,
   ValueChanged<String>? onChanged,
   ValueChanged<String>? onSubmitted,
+  bool maintainHintSize = true,
 }) => ConsoleCaret(
   focusNode: focusNode,
   ground: ground,
@@ -565,7 +569,11 @@ Widget trackerGridField({
     onSubmitted: onSubmitted,
     style: style,
     strutStyle: grid.strut,
-    decoration: InputDecoration.collapsed(hintText: hint, hintStyle: hintStyle),
+    decoration: InputDecoration.collapsed(
+      hintText: hint,
+      hintStyle: hintStyle,
+      maintainHintSize: maintainHintSize,
+    ),
   ),
 );
 
@@ -608,7 +616,7 @@ String trackerPasteFolder({Map<String, String>? environment}) {
 /// ([followTrackerItems]). An item's own tab closes only once its number is
 /// in neither the list nor the archive read whole at the list's version
 /// ([closeGoneTrackerTabs]): one gone into the archive keeps its tab. A
-/// tracker tab closed takes its unsent comment along
+/// tracker tab closed leaves its unsent comment on the disk
 /// ([TrackerBook.keepDraftsOf]).
 final class TrackerTabsFollower {
   TrackerTabsFollower({required this.book, required this.window}) {
@@ -812,9 +820,10 @@ void followTrackerRenames(WindowController window, TrackerList list) {
 /// Another tab shown lets the view go without the fields losing the keys:
 /// a title changed goes then, and a request changed in the comment field,
 /// and a refusal is said by the book ([TrackerBook.noteRefusal]). The
-/// comment and its picture wait in the book ([TrackerBook.draft]) until the
-/// tab is shown again or closed, and go as they are when the app quits
-/// ([TrackerBook.sendDrafts]).
+/// comment and its picture, a reply and an edit, wait in the book
+/// ([TrackerBook.draft]) and, the tab closed or the app quit, on the disk,
+/// till the tab is shown again: nothing goes by itself (the owner's task
+/// 209).
 ///
 /// Files dragged from the Finder onto the tab are taken as Command-V takes
 /// them: a picture waits under the field, copied beside the pasted ones,
@@ -1105,14 +1114,48 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// The path of this tab, which its draft is kept under.
   String get _tab => trackerTabPath(widget.project, widget.number);
 
+  /// Keeps what the field holds in the book as the tab's draft, whole: the
+  /// comment, the entry it answers, or the entry edited beside the comment
+  /// waiting, and the cursor (the owner's task 209).
   void _keepDraft() {
-    // The words of an entry edited are not a draft.
-    if (_editing != null) return;
-    widget.book.keepDraft(
+    final book = widget.book;
+    final selection = _comment.selection;
+    final (from, to) = selection.isValid
+        ? (selection.baseOffset, selection.extentOffset)
+        : (null, null);
+    if (_editing case final editing?) {
+      book.putDraft(
+        _tab,
+        (book.draft(_tab) ?? const TrackerDraft()).withMode(
+          edit: TrackerDraftEdit(
+            entry: editing,
+            base: _editBase,
+            kept: _kept,
+            title: _barTitle,
+            line: _barText,
+            text: _comment.text,
+            pictures: _pictures,
+            files: _attachedFiles,
+            selectionBase: from,
+            selectionExtent: to,
+          ),
+        ),
+      );
+      return;
+    }
+    book.putDraft(
       _tab,
-      text: _comment.text,
-      pictures: _pictures,
-      files: _attachedFiles,
+      TrackerDraft(
+        text: _comment.text,
+        pictures: _pictures,
+        files: _attachedFiles,
+        base: from,
+        extent: to,
+        replying: switch (_replying) {
+          final entry? => TrackerDraftReply(entry: entry, line: _barText),
+          null => null,
+        },
+      ),
     );
   }
 
@@ -1140,6 +1183,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       _barText = _firstLine(caption);
     });
     _comment.text = _editBase = caption;
+    _keepDraft();
     _commentFocus.requestFocus();
   }
 
@@ -1152,10 +1196,12 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       _replying = name;
       _barText = _firstLine(text);
     });
+    _keepDraft();
     _commentFocus.requestFocus();
   }
 
-  /// The field back to the draft: an edit or a reply let go.
+  /// The field back to the comment: an edit or a reply let go, its draft
+  /// with it.
   void _stopEdit() {
     final editing = _editing != null;
     final pasted = _pictures;
@@ -1164,25 +1210,68 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       _replying = null;
       _kept = const [];
     });
-    if (!editing) return;
+    if (!editing) return _keepDraft();
     pasted.forEach(_delete);
+    widget.book.putDraft(_tab, widget.book.draft(_tab)?.withMode());
     setState(_takeDraft);
+  }
+
+  /// An edit sent after the tab was let go, and gone: the draft of [tab]
+  /// edits [entry] no more.
+  void _editLeft(String tab, TrackerEntryName entry) {
+    final book = widget.book;
+    final draft = book.draft(tab);
+    final edited = draft?.edit?.entry;
+    if (draft == null ||
+        edited == null ||
+        edited.entry != entry.entry ||
+        edited.at != entry.at) {
+      return;
+    }
+    book.putDraft(tab, draft.withMode(replying: draft.replying));
   }
 
   static String _firstLine(String text) => text.trim().split('\n').first.trim();
 
-  /// The draft the book kept for this tab, back in the field.
+  /// The draft the book kept for this tab, back in the field: the comment,
+  /// the entry it answers, or the entry edited, with the cursor where it
+  /// stood.
   void _takeDraft() {
     final draft = widget.book.draft(_tab);
-    _pictures = List.unmodifiable([
-      for (final picture in draft?.pictures ?? const <String>[])
+    List<String> pictures(List<String> paths) => List.unmodifiable([
+      for (final picture in paths)
         if (File(picture).existsSync()) picture,
     ]);
-    _attachedFiles = List.unmodifiable([
-      for (final file in draft?.files ?? const <String>[])
+    List<String> files(List<String> paths) => List.unmodifiable([
+      for (final file in paths)
         if (FileSystemEntity.isFileSync(file)) file,
     ]);
-    _comment.text = draft?.text ?? '';
+    void field(String text, int? base, int? extent) =>
+        _comment.value = TextEditingValue(
+          text: text,
+          selection: base == null || extent == null
+              ? const TextSelection.collapsed(offset: -1)
+              : TextSelection(baseOffset: base, extentOffset: extent),
+        );
+    if (draft?.edit case final edit?) {
+      _editing = edit.entry;
+      _replying = null;
+      _editBase = edit.base;
+      _kept = edit.kept;
+      _barTitle = edit.title;
+      _barText = edit.line;
+      _pictures = pictures(edit.pictures);
+      _attachedFiles = files(edit.files);
+      field(edit.text, edit.selectionBase, edit.selectionExtent);
+      return;
+    }
+    _editing = null;
+    _kept = const [];
+    _replying = draft?.replying?.entry;
+    if (draft?.replying case final reply?) _barText = reply.line;
+    _pictures = pictures(draft?.pictures ?? const []);
+    _attachedFiles = files(draft?.files ?? const []);
+    field(draft?.text ?? '', draft?.base, draft?.extent);
   }
 
   /// The last picture pasted was too large for the tracker: said under the
@@ -1264,15 +1353,14 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     }
     _tagsShown = _shownTags();
     if (old.project != widget.project || old.number != widget.number) {
-      // The request edited for the task shown till now goes as it is.
-      _sendRequestLeft(old.number);
+      // What the task shown till now left unsent, an edit of its request
+      // too, waits for it on the disk: nothing goes by itself (the owner's
+      // task 209), where the request edited went (codex review of task
+      // 115, finding 3).
+      old.book.saveDraft(trackerTabPath(old.project, old.number));
       _task = null;
       _pressedType = null;
       _where = _whereNow();
-      if (_editing != null) _pictures.forEach(_delete);
-      _editing = null;
-      _replying = null;
-      _kept = const [];
       // The other task's draft stays under its tab.
       _takeDraft();
       _tooLarge = false;
@@ -1294,12 +1382,12 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     // The tab closed before it showed the offers asked of it: no later
     // opening of it goes there (codex review of task 167, round 3, P2-2).
     widget.book.offersShown(_tab);
-    // Another tab shown does not take the keys from the fields: what they
-    // hold goes now, before they are gone. The comment is the book's draft.
+    // Another tab shown does not take the keys from the fields: the title
+    // goes now, before they are gone. What the comment's field holds is
+    // the book's draft, and waits on the disk; an edit of the request
+    // does not go by itself (the owner's task 209).
     unawaited(_sendTitle());
-    _sendRequestLeft(widget.number);
-    // Pasted into an edit, they are not the draft's.
-    if (_editing != null) _pictures.forEach(_delete);
+    widget.book.saveDraft(_tab);
     _title.dispose();
     _folder.dispose();
     _tags.dispose();
@@ -2007,17 +2095,6 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     if (mounted && offer != _offer) setState(() => _offer = offer);
   }
 
-  /// The request changed in the field and left unsent, as the tab is let
-  /// go: it goes, as the request's field in the heading sent it once
-  /// (codex review of task 115, finding 3). Task [number]'s, the tab's
-  /// before it shows another.
-  void _sendRequestLeft(int number) {
-    if (!_editsRequest || _requestLocked || !_writable) return;
-    final body = _requestOf(_comment.text);
-    if (body == _requestOf(_editBase)) return;
-    unawaited(_change(TrackerEdit(number: number, body: body)));
-  }
-
   void _folderFocusChanged() {
     if (!_folderFocus.hasFocus) _folder.text = _folderSending ?? _folderHeld;
   }
@@ -2421,6 +2498,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       // Words typed while it went stay.
       if (went && _comment.text.trim() == text) _comment.clear();
     });
+    _keepDraft();
   }
 
   /// Sends the entry edited: its new words, the pictures it keeps and the
@@ -2439,10 +2517,14 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       // Left as it was, nothing goes, though the request changed elsewhere.
       if (body == _requestOf(_editBase)) return _stopEdit();
       setState(() => _sending = true);
+      final tab = _tab;
       final went = await _change(
         TrackerEdit(number: widget.number, body: body),
       );
-      if (!mounted) return;
+      if (!mounted) {
+        if (went) _editLeft(tab, editing);
+        return;
+      }
       setState(() => _sending = false);
       if (went && identical(_editing, editing)) _stopEdit();
       return;
@@ -2452,6 +2534,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       return;
     }
     setState(() => _sending = true);
+    final tab = _tab;
     final went = await _change(
       TrackerEditEntry(
         number: widget.number,
@@ -2465,7 +2548,10 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       ),
     );
     if (!mounted) {
-      if (went) pasted.forEach(_delete);
+      if (went) {
+        pasted.forEach(_delete);
+        _editLeft(tab, editing);
+      }
       return;
     }
     setState(() => _sending = false);
@@ -2487,19 +2573,28 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     if (went) {
       pasted.forEach(_delete);
       if (draft != null && draft.text.trim() == text) {
-        book.keepDraft(
+        // Answered, the entry it answered is no more the draft's.
+        book.putDraft(
           tab,
-          text: '',
-          pictures: draft.pictures,
-          files: draft.files,
+          draft
+              .withComment(
+                text: '',
+                pictures: draft.pictures,
+                files: draft.files,
+              )
+              .withMode(edit: draft.edit),
         );
       }
     } else if (pasted.isNotEmpty || attached.isNotEmpty) {
-      book.keepDraft(
+      book.putDraft(
         tab,
-        text: draft?.text ?? text,
-        pictures: [...pasted, ...?draft?.pictures],
-        files: [...attached, ...?draft?.files],
+        (draft ?? const TrackerDraft()).withComment(
+          text: draft?.text ?? text,
+          pictures: [...pasted, ...?draft?.pictures],
+          files: [...attached, ...?draft?.files],
+          base: draft?.base,
+          extent: draft?.extent,
+        ),
       );
     }
   }
@@ -4205,13 +4300,15 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     ),
   );
 
-  /// The comment field, as the console's line of input: on the ground of
-  /// the owner's words ([promptGround]), ❯ in the column of signs, in the
-  /// owner's colour as the feed has it, the words in the console's text,
-  /// with no frame, one line to eight. «внизу сделай поле ввода комментария
-  /// тоже в стиле Беседы/Консоли» (the owner, 2026-11-28). Over it, in the
-  /// same font, the bar of a reply or an edit, the pictures waiting and
-  /// what is said of them.
+  /// The comment field, as the console's line of input and History's own
+  /// prompt ([PromptFrame]): on the page's ground, between rules in the
+  /// owner's colour as the feed has it, ❯ at the edge in its quieter
+  /// colour, the words in the console's text, one line to eight. «внизу
+  /// сделай поле ввода комментария тоже в стиле Беседы/Консоли» (the owner,
+  /// 2026-11-28), and of task 209 «поле комментария во вкладке задачи
+  /// выглядит так же, как промпт Беседы». Between the rules, over it, in
+  /// the same font, the bar of a reply or an edit, the pictures waiting
+  /// and what is said of them.
   Widget _commentField(
     BuildContext context,
     AppLocalizations words,
@@ -4285,251 +4382,244 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     // focus: on a Mac a press outside it took the focus, and Enter after a
     // picture's × sent nothing.
     return TextFieldTapRegion(
-      child: ColoredBox(
+      child: PromptFrame(
         key: const ValueKey('tracker-field'),
-        color: promptGround(brightness),
-        child: _OnGrid(
-          grid: grid,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (_editing != null || _replying != null)
-                _fieldBar(context, words, grid, inks),
-              // The pictures waiting stand over the field, as they go out:
-              // over the words; an entry edited shows its own first.
-              // However many wait, they scroll in two rows and a half: 64
-              // of them pushed the feed away and past the tab's bottom.
-              if (_kept.isNotEmpty || pasted.isNotEmpty)
-                Padding(
-                  padding: EdgeInsets.only(left: lead),
-                  child: ConstrainedBox(
-                    key: const ValueKey('tracker-thumbs'),
-                    constraints: BoxConstraints(
-                      maxHeight: grid.down(thumbsRows),
-                    ),
-                    child: Scrollbar(
-                      controller: _thumbScroll,
-                      child: SingleChildScrollView(
+        grid: grid,
+        rule: inks.owner,
+        sign: '❯',
+        signColour: timeColour(brightness, inks.owner),
+        signKey: const ValueKey('tracker-field-mark'),
+        over: [
+          _OnGrid(
+            grid: grid,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_editing != null || _replying != null)
+                  _fieldBar(context, words, grid, inks),
+                // The pictures waiting stand over the field, as they go out:
+                // over the words; an entry edited shows its own first.
+                // However many wait, they scroll in two rows and a half: 64
+                // of them pushed the feed away and past the tab's bottom.
+                if (_kept.isNotEmpty || pasted.isNotEmpty)
+                  Padding(
+                    padding: EdgeInsets.only(left: lead),
+                    child: ConstrainedBox(
+                      key: const ValueKey('tracker-thumbs'),
+                      constraints: BoxConstraints(
+                        maxHeight: grid.down(thumbsRows),
+                      ),
+                      child: Scrollbar(
                         controller: _thumbScroll,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (_kept.isNotEmpty)
-                              thumbs(const ValueKey('tracker-kept'), [
-                                for (final (index, name) in _kept.indexed)
-                                  waiting(
-                                    key: ValueKey('tracker-kept-$index'),
-                                    remove: ValueKey(
-                                      'tracker-kept-remove-$index',
+                        child: SingleChildScrollView(
+                          controller: _thumbScroll,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (_kept.isNotEmpty)
+                                thumbs(const ValueKey('tracker-kept'), [
+                                  for (final (index, name) in _kept.indexed)
+                                    waiting(
+                                      key: ValueKey('tracker-kept-$index'),
+                                      remove: ValueKey(
+                                        'tracker-kept-remove-$index',
+                                      ),
+                                      path: '${task.folder}/$name',
+                                      name: name,
+                                      onRemove: () => setState(() {
+                                        _kept = [
+                                          for (final kept in _kept)
+                                            if (kept != name) kept,
+                                        ];
+                                        _tooMany = false;
+                                      }),
                                     ),
-                                    path: '${task.folder}/$name',
-                                    name: name,
-                                    onRemove: () => setState(() {
-                                      _kept = [
-                                        for (final kept in _kept)
-                                          if (kept != name) kept,
-                                      ];
-                                      _tooMany = false;
-                                    }),
-                                  ),
-                              ]),
-                            if (pasted.isNotEmpty)
-                              thumbs(const ValueKey('tracker-pasted'), [
-                                for (final (index, path) in pasted.indexed)
-                                  waiting(
-                                    key: ValueKey('tracker-pasted-$index'),
-                                    remove: ValueKey(
-                                      'tracker-pasted-remove-$index',
+                                ]),
+                              if (pasted.isNotEmpty)
+                                thumbs(const ValueKey('tracker-pasted'), [
+                                  for (final (index, path) in pasted.indexed)
+                                    waiting(
+                                      key: ValueKey('tracker-pasted-$index'),
+                                      remove: ValueKey(
+                                        'tracker-pasted-remove-$index',
+                                      ),
+                                      path: path,
+                                      name: path.split('/').last,
+                                      onRemove: () => setState(() {
+                                        _letPictureGo(path);
+                                        _tooLarge = false;
+                                        _tooMany = false;
+                                      }),
                                     ),
-                                    path: path,
-                                    name: path.split('/').last,
-                                    onRemove: () => setState(() {
-                                      _letPictureGo(path);
-                                      _tooLarge = false;
-                                      _tooMany = false;
-                                    }),
-                                  ),
-                              ]),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              // The files waiting, by their names, under the pictures, as
-              // their links go out under them; a press opens one, its ×
-              // lets it go.
-              if (_attached.isNotEmpty)
-                Padding(
-                  padding: EdgeInsets.only(
-                    left: lead,
-                    bottom: grid.cell.height,
-                  ),
-                  child: Wrap(
-                    key: const ValueKey('tracker-files-waiting'),
-                    spacing: grid.cell.width,
-                    children: [
-                      for (final (index, path) in _attached.indexed)
-                        Row(
-                          key: ValueKey('tracker-file-waiting-$index'),
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            MouseRegion(
-                              cursor: SystemMouseCursors.click,
-                              child: GestureDetector(
-                                onTap: () => widget.onOpenFile?.call(path),
-                                child: Text(
-                                  path.split('/').last,
-                                  style: grid.text.copyWith(
-                                    color: claudeTheme(brightness).link,
-                                  ),
-                                  strutStyle: grid.strut,
-                                ),
-                              ),
-                            ),
-                            _cross(
-                              grid,
-                              key: ValueKey(
-                                'tracker-file-waiting-remove-$index',
-                              ),
-                              tooltip: words.todoTrackerRemoveWaitingFile,
-                              colour: foreground,
-                              onTap: () => setState(() {
-                                _attached = [
-                                  for (final waiting in _attached)
-                                    if (waiting != path) waiting,
-                                ];
-                                _filesTooLarge = const [];
-                                _tooManyFiles = false;
-                              }),
-                            ),
-                          ],
-                        ),
-                    ],
-                  ),
-                ),
-              if (_filesTooLarge.isNotEmpty)
-                Padding(
-                  padding: EdgeInsets.only(left: lead),
-                  child: Text(
-                    words.todoTrackerFileTooLarge(_filesTooLarge.join(', ')),
-                    key: const ValueKey('tracker-file-too-large'),
-                    style: error,
-                    strutStyle: grid.strut,
-                  ),
-                ),
-              if (_tooManyFiles)
-                Padding(
-                  padding: EdgeInsets.only(left: lead),
-                  child: Text(
-                    words.todoTrackerTooManyFiles(trackerMostFiles),
-                    key: const ValueKey('tracker-file-too-many'),
-                    style: error,
-                    strutStyle: grid.strut,
-                  ),
-                ),
-              if (_tooLarge)
-                Padding(
-                  padding: EdgeInsets.only(left: lead),
-                  child: Wrap(
-                    spacing: grid.cell.width,
-                    children: [
-                      Text(
-                        _shrinkFailed
-                            ? words.todoTrackerImageShrinkFailed
-                            : words.todoTrackerImageTooLarge,
-                        key: const ValueKey('tracker-image-too-large'),
-                        style: error,
-                        strutStyle: grid.strut,
-                      ),
-                      if (!_shrinkFailed && _tooLargeSources.isNotEmpty)
-                        MouseRegion(
-                          cursor: _shrinking
-                              ? MouseCursor.defer
-                              : SystemMouseCursors.click,
-                          child: GestureDetector(
-                            key: const ValueKey('tracker-image-shrink'),
-                            onTap: _shrinking
-                                ? null
-                                : () => unawaited(_shrink()),
-                            child: Text(
-                              words.todoTrackerImageShrink,
-                              style: grid.text.copyWith(
-                                color: _shrinking
-                                    ? quiet.color
-                                    : consoleAccent(brightness),
-                                decoration: TextDecoration.underline,
-                              ),
-                              strutStyle: grid.strut,
-                            ),
+                                ]),
+                            ],
                           ),
                         ),
-                    ],
-                  ),
-                ),
-              if (_tooMany)
-                Padding(
-                  padding: EdgeInsets.only(left: lead),
-                  child: Text(
-                    words.todoTrackerTooManyPictures(trackerMostPictures),
-                    key: const ValueKey('tracker-image-too-many'),
-                    style: error,
-                    strutStyle: grid.strut,
-                  ),
-                ),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(
-                    width: lead,
-                    child: Text(
-                      '❯',
-                      key: const ValueKey('tracker-field-mark'),
-                      style: grid.sign(grid.text.copyWith(color: inks.owner)),
-                      strutStyle: grid.strut,
-                      maxLines: 1,
-                      softWrap: false,
-                    ),
-                  ),
-                  Expanded(
-                    // «Edit → Paste» pastes as Command-V does: see
-                    // [MenuPasteIntent].
-                    child: Actions(
-                      actions: {
-                        MenuPasteIntent: CallbackAction<MenuPasteIntent>(
-                          onInvoke: (_) => unawaited(_paste()),
-                        ),
-                      },
-                      child: trackerGridField(
-                        key: const ValueKey('tracker-comment'),
-                        controller: _comment,
-                        focusNode: _commentFocus,
-                        grid: grid,
-                        enabled: open,
-                        minLines: _commentStands,
-                        maxLines: _commentLines,
-                        keyboardType: TextInputType.multiline,
-                        style: grid.text.copyWith(color: foreground),
-                        hint: words.todoTrackerCommentHint,
-                        hintStyle: quiet,
-                        ground: promptGround(brightness),
                       ),
                     ),
                   ),
-                ],
+                // The files waiting, by their names, under the pictures, as
+                // their links go out under them; a press opens one, its ×
+                // lets it go.
+                if (_attached.isNotEmpty)
+                  Padding(
+                    padding: EdgeInsets.only(
+                      left: lead,
+                      bottom: grid.cell.height,
+                    ),
+                    child: Wrap(
+                      key: const ValueKey('tracker-files-waiting'),
+                      spacing: grid.cell.width,
+                      children: [
+                        for (final (index, path) in _attached.indexed)
+                          Row(
+                            key: ValueKey('tracker-file-waiting-$index'),
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              MouseRegion(
+                                cursor: SystemMouseCursors.click,
+                                child: GestureDetector(
+                                  onTap: () => widget.onOpenFile?.call(path),
+                                  child: Text(
+                                    path.split('/').last,
+                                    style: grid.text.copyWith(
+                                      color: claudeTheme(brightness).link,
+                                    ),
+                                    strutStyle: grid.strut,
+                                  ),
+                                ),
+                              ),
+                              _cross(
+                                grid,
+                                key: ValueKey(
+                                  'tracker-file-waiting-remove-$index',
+                                ),
+                                tooltip: words.todoTrackerRemoveWaitingFile,
+                                colour: foreground,
+                                onTap: () => setState(() {
+                                  _attached = [
+                                    for (final waiting in _attached)
+                                      if (waiting != path) waiting,
+                                  ];
+                                  _filesTooLarge = const [];
+                                  _tooManyFiles = false;
+                                }),
+                              ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  ),
+                if (_filesTooLarge.isNotEmpty)
+                  Padding(
+                    padding: EdgeInsets.only(left: lead),
+                    child: Text(
+                      words.todoTrackerFileTooLarge(_filesTooLarge.join(', ')),
+                      key: const ValueKey('tracker-file-too-large'),
+                      style: error,
+                      strutStyle: grid.strut,
+                    ),
+                  ),
+                if (_tooManyFiles)
+                  Padding(
+                    padding: EdgeInsets.only(left: lead),
+                    child: Text(
+                      words.todoTrackerTooManyFiles(trackerMostFiles),
+                      key: const ValueKey('tracker-file-too-many'),
+                      style: error,
+                      strutStyle: grid.strut,
+                    ),
+                  ),
+                if (_tooLarge)
+                  Padding(
+                    padding: EdgeInsets.only(left: lead),
+                    child: Wrap(
+                      spacing: grid.cell.width,
+                      children: [
+                        Text(
+                          _shrinkFailed
+                              ? words.todoTrackerImageShrinkFailed
+                              : words.todoTrackerImageTooLarge,
+                          key: const ValueKey('tracker-image-too-large'),
+                          style: error,
+                          strutStyle: grid.strut,
+                        ),
+                        if (!_shrinkFailed && _tooLargeSources.isNotEmpty)
+                          MouseRegion(
+                            cursor: _shrinking
+                                ? MouseCursor.defer
+                                : SystemMouseCursors.click,
+                            child: GestureDetector(
+                              key: const ValueKey('tracker-image-shrink'),
+                              onTap: _shrinking
+                                  ? null
+                                  : () => unawaited(_shrink()),
+                              child: Text(
+                                words.todoTrackerImageShrink,
+                                style: grid.text.copyWith(
+                                  color: _shrinking
+                                      ? quiet.color
+                                      : consoleAccent(brightness),
+                                  decoration: TextDecoration.underline,
+                                ),
+                                strutStyle: grid.strut,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                if (_tooMany)
+                  Padding(
+                    padding: EdgeInsets.only(left: lead),
+                    child: Text(
+                      words.todoTrackerTooManyPictures(trackerMostPictures),
+                      key: const ValueKey('tracker-image-too-many'),
+                      style: error,
+                      strutStyle: grid.strut,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+        field: _OnGrid(
+          grid: grid,
+          // «Edit → Paste» pastes as Command-V does: see
+          // [MenuPasteIntent].
+          child: Actions(
+            actions: {
+              MenuPasteIntent: CallbackAction<MenuPasteIntent>(
+                onInvoke: (_) => unawaited(_paste()),
               ),
-            ],
+            },
+            child: trackerGridField(
+              key: const ValueKey('tracker-comment'),
+              controller: _comment,
+              focusNode: _commentFocus,
+              grid: grid,
+              enabled: open,
+              minLines: _commentStands,
+              maxLines: _commentLines,
+              keyboardType: TextInputType.multiline,
+              style: grid.text.copyWith(color: foreground),
+              hint: words.todoTrackerCommentHint,
+              hintStyle: quiet,
+              ground: consoleTheme(brightness).background,
+              maintainHintSize: false,
+            ),
           ),
         ),
       ),
     );
   }
 
-  /// How many lines the comment field stands in while it holds fewer:
-  /// «поле комментария в задаче сделай в три строки» (the owner,
-  /// 2026-11-30).
-  static const _commentStands = 3;
+  /// How many lines the comment field stands in while it holds fewer: as
+  /// high as its words, «растут от одной строки до восьми, как промпт»
+  /// (the owner's task 209, 2026-12-10), in place of «в три строки»
+  /// (2026-11-30).
+  static const _commentStands = 1;
 
   /// How many lines the comment field grows to before it scrolls inside.
   static const _commentLines = 8;
