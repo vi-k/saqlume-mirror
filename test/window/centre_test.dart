@@ -2343,6 +2343,198 @@ void main() {
       expect(window.layout.offersOf(job), const OffersPlace());
     });
 
+    // «Н-А»: the last decided while History is not shown, the block is not
+    // there to see it go (the review of task 219, round 1, finding 3).
+    group('the last offer decided while the console is shown', () {
+      const project = '/Users/owner/dev/app';
+      const job = 'job:975e0f1b';
+      final line = find.byKey(const ValueKey('conversation-offers-line'));
+      final opened = find.byKey(const ValueKey('conversation-offers-open'));
+      final path = trackerTabPath(project, 13);
+
+      void listed(int revision, Map<int, String> offers) {
+        helper
+          ..reply('tracker_list', _offersList(project, revision, offers))
+          ..reply('tracker_task', _offersTask(project, revision, offers));
+      }
+
+      void published(int revision) => helper.publish(
+        snapshotJson(
+            agents: [
+              agentSessionJson(id: 'it', jobId: '975e0f1b'),
+              agentSessionJson(id: 'other', jobId: 'aaaaaaaa'),
+            ],
+          )
+          ..['trackers'] = [
+            {'project': project, 'revision': revision},
+          ],
+      );
+
+      testWidgets('History shown again, they are forgotten open; the next '
+          'comes folded', (tester) async {
+        window.setHistoryDrawer(const HistoryDrawerPlace(askNoMore: true));
+        listed(1, {1: 'open'});
+        late TrackerBook book;
+        await console(
+          tester,
+          tracker: (controller) => book = TrackerBook(controller),
+        );
+        await tester.runAsync(() => book.watch(project));
+        window.holdTrackerTabs({
+          job: [path],
+        });
+        await _pressHistoryTab(tester);
+        await tester.pumpAndSettle();
+        await tester.runAsync(pumpEventQueue);
+        await tester.pumpAndSettle();
+        await tester.tap(line);
+        await tester.pumpAndSettle();
+        expect(opened, findsOneWidget);
+        expect(window.layout.offersOf(job), const OffersPlace(open: true));
+
+        await tester.tap(find.byKey(const ValueKey('file-tab-console')));
+        await tester.pumpAndSettle();
+        expect(line, findsNothing);
+        // Decided in the feed, or in another session's Conversation.
+        listed(2, {1: 'drop'});
+        published(2);
+        await tester.runAsync(pumpEventQueue);
+        await tester.pumpAndSettle();
+        await _pressHistoryTab(tester);
+        await tester.pumpAndSettle();
+        expect(line, findsNothing);
+        expect(window.layout.offersOf(job), const OffersPlace());
+
+        listed(3, {1: 'drop', 2: 'open'});
+        published(3);
+        await tester.runAsync(pumpEventQueue);
+        await tester.pumpAndSettle();
+        expect(line, findsOneWidget);
+        expect(opened, findsNothing, reason: 'Н-А: comes folded');
+      });
+
+      /// Opens the offers of the session of [job] in its History, then
+      /// shows what [away] shows instead: its Conversation's block is gone.
+      Future<(AppController, WindowConsoles, TrackerBook)> openThenAway(
+        WidgetTester tester,
+        Future<void> Function(AppController, WindowConsoles) away,
+      ) async {
+        window.setHistoryDrawer(const HistoryDrawerPlace(askNoMore: true));
+        listed(1, {1: 'open'});
+        late TrackerBook book;
+        final (controller, consoles) = await console(
+          tester,
+          tracker: (controller) => book = TrackerBook(controller),
+        );
+        await tester.runAsync(() => book.watch(project));
+        window.holdTrackerTabs({
+          job: [path],
+        });
+        await _pressHistoryTab(tester);
+        await tester.pumpAndSettle();
+        await tester.runAsync(pumpEventQueue);
+        await tester.pumpAndSettle();
+        await tester.tap(line);
+        await tester.pumpAndSettle();
+        expect(opened, findsOneWidget);
+        expect(window.layout.offersOf(job), const OffersPlace(open: true));
+        await away(controller, consoles);
+        expect(line, findsNothing);
+        return (controller, consoles, book);
+      }
+
+      /// The last offer decided and a new one made, History of [job] shown
+      /// neither time: the new one comes folded.
+      Future<void> decidedThenNew(
+        WidgetTester tester,
+        Future<void> Function() back,
+      ) async {
+        listed(2, {1: 'drop'});
+        published(2);
+        await tester.runAsync(pumpEventQueue);
+        await tester.pumpAndSettle();
+        listed(3, {1: 'drop', 2: 'open'});
+        published(3);
+        await tester.runAsync(pumpEventQueue);
+        await tester.pumpAndSettle();
+        expect(
+          window.layout.offersOf(job),
+          const OffersPlace(),
+          reason: 'Н-А: comes folded',
+        );
+
+        await back();
+        await tester.pumpAndSettle();
+        await tester.runAsync(pumpEventQueue);
+        await tester.pumpAndSettle();
+        expect(line, findsOneWidget);
+        expect(opened, findsNothing, reason: 'Н-А: comes folded');
+      }
+
+      // The review's second round of task 219: the last decided and a new
+      // one made while the console is shown, History not shown between.
+      testWidgets('decided and a new one made, the console shown all the '
+          'while: the new one comes folded', (tester) async {
+        await openThenAway(tester, (_, _) async {
+          await tester.tap(find.byKey(const ValueKey('file-tab-console')));
+          await tester.pumpAndSettle();
+        });
+        await decidedThenNew(tester, () => _pressHistoryTab(tester));
+      });
+
+      testWidgets("decided and a new one made, another session's "
+          'Conversation shown all the while: the new one comes folded', (
+        tester,
+      ) async {
+        late AppController shownBy;
+        late WindowConsoles shownIn;
+        await openThenAway(tester, (controller, consoles) async {
+          shownBy = controller;
+          shownIn = consoles;
+          await show(tester, controller, consoles, 'aaaaaaaa');
+          await _pressHistoryTab(tester);
+          await tester.pumpAndSettle();
+          expect(find.byType(ConversationView), findsOneWidget);
+        });
+        await decidedThenNew(tester, () async {
+          await show(tester, shownBy, shownIn, '975e0f1b');
+          if (find.byType(ConversationView).evaluate().isEmpty) {
+            await _pressHistoryTab(tester);
+          }
+        });
+      });
+
+      // Requirement 13: kept open over a restart, before the tracker is
+      // read there are no offers, and none were decided.
+      testWidgets('kept open, they stay so till the list is read, and come '
+          'open', (tester) async {
+        window
+          ..setHistoryDrawer(const HistoryDrawerPlace(askNoMore: true))
+          ..holdTrackerTabs({
+            job: [path],
+          })
+          ..setOffersOf(job, const OffersPlace(open: true));
+        listed(1, {1: 'open'});
+        helper.hold('tracker_list');
+        late TrackerBook book;
+        await console(
+          tester,
+          tracker: (controller) => book = TrackerBook(controller),
+        );
+        await _pressHistoryTab(tester);
+        await tester.pumpAndSettle();
+        expect(line, findsNothing);
+        expect(window.layout.offersOf(job), const OffersPlace(open: true));
+
+        helper.letGo('tracker_list');
+        await tester.runAsync(() => book.watch(project));
+        await tester.runAsync(pumpEventQueue);
+        await tester.pumpAndSettle();
+        expect(opened, findsOneWidget);
+        expect(window.layout.offersOf(job), const OffersPlace(open: true));
+      });
+    });
+
     /// «кратко показать остальные задачи этой сессии — выполненные и
     /// снятые ... Задачу, которую сессия отпустила, а закрыла другая,
     /// не показывать» and the offer 1 of task 86: its page reads a file
@@ -4287,3 +4479,60 @@ Finder _closeOfTab(String label) => find.descendant(
 /// A press on History's tab over the console: it shows History.
 Future<void> _pressHistoryTab(WidgetTester tester) =>
     tester.tap(find.byKey(const ValueKey('file-tab-history')));
+
+/// The list of [project] with task 13 alone, its [offers] by number in the
+/// states given (`open`, `task`, `fix`, `drop`), at [revision].
+Map<String, Object?> _offersList(
+  String project,
+  int revision,
+  Map<int, String> offers,
+) => {
+  'project': project,
+  'exists': true,
+  'revision': revision,
+  'items': [_offersItem(revision, offers)],
+  'aliases': <String, Object?>{},
+  'notes': null,
+};
+
+/// Task 13 in a list at [revision], its [offers] as [_offersList] has them.
+Map<String, Object?> _offersItem(int revision, Map<int, String> offers) => {
+  'number': 13,
+  'folder': '13-feed',
+  'is_epic': false,
+  'epic': null,
+  'title': 'The feed',
+  'status': 'working',
+  'order': 1024,
+  'created': '2026-11-19T15:40:00+05:00',
+  'closed': null,
+  'entries': offers.length,
+  'images': 0,
+  'header_broken': false,
+  'duplicate': false,
+  'stamp': 's$revision',
+  'offers': [
+    for (final MapEntry(key: number, value: state) in offers.entries)
+      {'number': number, 'state': state},
+  ],
+};
+
+/// Task 13 of [project] read at [revision], its feed saying each of
+/// [offers].
+Map<String, Object?> _offersTask(
+  String project,
+  int revision,
+  Map<int, String> offers,
+) => {
+  'item': _offersItem(revision, offers),
+  'folder': '$project/.tracker/13-feed',
+  'body': 'The feed.',
+  'entries': [
+    for (final number in offers.keys)
+      {
+        'at': '2026-12-06 10:1$number',
+        'author': 'note',
+        'text': 'offer $number by claude app: Offer $number\n\nIt is.',
+      },
+  ],
+};

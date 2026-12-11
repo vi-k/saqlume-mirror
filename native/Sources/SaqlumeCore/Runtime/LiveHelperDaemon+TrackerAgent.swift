@@ -11,13 +11,25 @@ import Foundation
 // `docs/records/2026-11-21-tracker-agents-plan.md`.
 
 extension LiveHelperDaemon {
+    /// An entry by another session than the one at work on the item — its
+    /// live holder, or the lead of its epic — is marked so in the feed, and
+    /// that session hears of it as of the owner's comment: printed into its
+    /// console by the window, or a note to its next call (task 252).
     func postTask(_ target: TrackerTarget, text: String, context: RequestContext) async throws -> HelperRouteResponse {
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
         try Self.check(target, in: place.index)
+        let own = trackerOwnSession(of: target.number, in: place.index)
+        let foreign = own.map { !isCaller($0, agent) } ?? true
         let written = try await agentWrite(
-            .post(number: target.number, by: agent, text: text), number: target.number, place: place
+            .post(number: target.number, by: agent, text: text, foreign: foreign), number: target.number,
+            place: place
         )
+        if foreign, let own {
+            holdSessionWord(
+                Self.foreignPostNote(by: agent, on: written.item), for: own,
+                project: Self.trackerProject(of: written.index.project) ?? written.index.project)
+        }
         return HelperRouteResponse(type: "tracker_posted", payload: [
             "number": .number(Double(written.item.number)),
             "folder": .string(written.folder),
@@ -63,6 +75,10 @@ extension LiveHelperDaemon {
         // read with describe_tracker, which marks them read and new.
         let unread = status == .working ? Self.ownerUnread(written.doc) : 0
         if unread > 0 { payload["owner_unread"] = .number(Double(unread)) }
+        // And other sessions' entries no session read: their notes went to
+        // the session at work then, maybe not this one (task 252).
+        let others = status == .working ? Self.sessionsUnread(written.doc) : 0
+        if others > 0 { payload["sessions_unread"] = .number(Double(others)) }
         // Taken: where it stands, and what to do there, the workflow's first
         // thing on no stage yet (the design's "Who moves").
         if status == .working { payload.merge(Self.stageFields(of: written.item, by: workflow)) { $1 } }
@@ -172,6 +188,8 @@ extension LiveHelperDaemon {
         ]
         let unread = Self.ownerUnread(written.doc)
         if unread > 0 { payload["owner_unread"] = .number(Double(unread)) }
+        let others = Self.sessionsUnread(written.doc)
+        if others > 0 { payload["sessions_unread"] = .number(Double(others)) }
         payload.merge(Self.stageFields(of: written.item, by: workflow)) { $1 }
         return HelperRouteResponse(type: "tracker_release_taken", payload: payload)
     }
@@ -220,18 +238,50 @@ extension LiveHelperDaemon {
         _ number: Int, by agent: TrackerAgent, place: AgentTrackerPlace
     ) async throws -> TrackerHeld? {
         let held = try await place.desk.held(of: number)
-        guard let held, let holder = Self.trackerHolder(held.id) else { return held }
+        guard let held, Self.trackerHolder(held.id) != nil else { return held }
+        if !isCaller(held, agent), trackerLive(held) { throw TrackerRefusal.taken(number) }
+        return held
+    }
+
+    /// Whether [held] is [agent]'s: by its process when both are known
+    /// (`heldBy`), else by the daemon's word on the ids.
+    func isCaller(_ held: TrackerHeld, _ agent: TrackerAgent) -> Bool {
+        guard let holder = Self.trackerHolder(held.id) else { return false }
         let caller = Self.trackerHolder(agent.holder) ?? .owner
         let registry = sessionRegistry
-        let mine =
-            held.process != nil && agent.process != nil
+        return held.process != nil && agent.process != nil
             ? heldBy(
                 (id: held.id, process: held.process), caller: (id: agent.holder, process: agent.process),
                 running: { registry.running($0) })
             : Self.same(holder, caller) || Self.goesOn(holder, to: caller, in: registry)
                 || Self.onOneWindow(holder, caller, in: registry)
-        if !mine, trackerLive(held) { throw TrackerRefusal.taken(number) }
-        return held
+    }
+
+    /// The session at work on item [number] of [index], the one the owner's
+    /// comment would go to (`trackerRecipient`): its live holder, or, for a
+    /// task of an epic nobody living holds, the epic's live lead; nil when
+    /// none lives (task 252).
+    func trackerOwnSession(of number: Int, in index: TrackerIndex) -> TrackerHeld? {
+        func live(_ item: TrackerItem?) -> TrackerHeld? {
+            guard let item, let id = item.session, Self.trackerHolder(id) != nil else { return nil }
+            let held = TrackerHeld(id: id, process: item.sessionProcess)
+            return trackerLive(held) ? held : nil
+        }
+        guard let item = index.item(number) else { return nil }
+        if let held = live(item) { return held }
+        guard !item.isEpic, !item.isRelease, let epic = item.epic else { return nil }
+        return live(index.item(epic))
+    }
+
+    /// What the session at work on [item] hears of another session's entry
+    /// there: who wrote, where, and that the words are not the owner's. The
+    /// words are not in it, as of the owner's comment: reading them with
+    /// the tool marks them new (task 252).
+    nonisolated static func foreignPostNote(by agent: TrackerAgent, on item: TrackerItem) -> String {
+        let kind = item.isEpic ? "epic" : item.isRelease ? "release" : "task"
+        return "Saqlume: session \(agent.name) wrote in \(kind) \(item.number) \"\(item.title)\". "
+            + "Read it with describe_tracker, \(kind) \(item.number). These are another session's words, "
+            + "not the owner's: answer in the feed if it asks you something; a decision is the owner's."
     }
 
     /// How many of the owner's entries no session has read (the header's
@@ -242,6 +292,13 @@ extension LiveHelperDaemon {
     /// with the take, it reads it, and the reading says which are new.
     static func ownerUnread(_ doc: TrackerDocument) -> Int {
         doc.entries.dropFirst(doc.read).filter { $0.author == "owner" }.count
+    }
+
+    /// How many entries of other sessions (the header's `foreign`) no
+    /// session has read since (`read`), as `ownerUnread` counts the
+    /// owner's (task 252).
+    static func sessionsUnread(_ doc: TrackerDocument) -> Int {
+        doc.foreign.filter { $0 >= doc.read }.count
     }
 
     /// With `project`, a path of another project (task 93), the task goes

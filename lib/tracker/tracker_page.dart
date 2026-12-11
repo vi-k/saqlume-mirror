@@ -215,6 +215,17 @@ String trackerRequestQuote(String body) {
   return '$quote\n\n';
 }
 
+/// The sign of an entry by another session than the one at work on the
+/// item (task 252): a small square, «маленький квадрат, желтый из
+/// палитры, текст тоже желтым» (the owner, 2026-12-10).
+const trackerForeignSign = '▪';
+
+/// The name of the session [author] names, `session <name>` as the helper
+/// signs a session's entry; [author] itself otherwise.
+String trackerSessionName(String author) => author.startsWith('session ')
+    ? author.substring('session '.length)
+    : author;
+
 /// The sign of an entry by [author], as the feed draws it: ❯ the owner's,
 /// ◇ the tracker's and a verdict's, ⏺ a session's. «ответы агента как
 /// в истории через большую точку теми же цветами. мои промпты - как
@@ -329,8 +340,14 @@ TrackerPage trackerPage(
       'verdict returned' => words.todoTrackerAuthorReturned,
       _ => null,
     };
+    // Another session's words (task 252): its name before the time.
+    final foreign = entry.foreign && !note && !mine && verdict == null;
     // The request's time is the task's, when it says one.
-    final aside = asked && entry.at.isEmpty ? '' : '${when(entry.at)} ';
+    final aside = asked && entry.at.isEmpty
+        ? ''
+        : foreign
+        ? '${trackerSessionName(entry.author)} · ${when(entry.at)} '
+        : '${when(entry.at)} ';
     final pictureLines = pictures.isEmpty
         ? 0
         : pictureRows([
@@ -457,8 +474,9 @@ TrackerPage trackerPage(
     frames.add(
       MdFrame(
         start: start,
-        mark: trackerSignOf(entry.author),
-        ink: trackerInkOf(entry.author),
+        mark: foreign ? trackerForeignSign : trackerSignOf(entry.author),
+        ink: foreign ? MdInk.otherSession : trackerInkOf(entry.author),
+        markInk: foreign ? MdInk.bold : 0,
         // The owner's words on the summary's ground, as the
         // Conversation's prompts: «промптам добавь фон как у сводки» (the
         // owner, 2026-11-29).

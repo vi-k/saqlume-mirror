@@ -11,10 +11,13 @@ import '../core/ipc/helper_client.dart';
 import '../core/model/agent_session.dart' show AgentVendor;
 import '../l10n/app_localizations.dart';
 import '../launch/new_session_rules.dart';
+import '../panel/block_arrangement.dart' show CompactBlockKind;
+import '../panel/block_colour.dart' show blockPaint;
 import '../panel/block_menu.dart';
 import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/agents_block.dart' show markCalling, markMoving;
-import '../panel/blocks/section_colours.dart' show defaultSectionPaint;
+import '../panel/blocks/section_colours.dart'
+    show SectionPaint, defaultSectionPaint, paintSections;
 import '../panel/compact_block.dart';
 import '../panel/hover_card.dart' show HoverCardSurface;
 import '../panel/side_fit.dart' show FitRows;
@@ -26,6 +29,7 @@ import '../window/window_layout.dart' show WindowLayout;
 import 'tracker_book.dart';
 import 'tracker_card.dart';
 import 'tracker_filter.dart';
+import 'tracker_item_block.dart' show trackerItemBlock;
 import 'tracker_model.dart';
 import 'tracker_offers.dart';
 import 'tracker_pill.dart';
@@ -65,6 +69,16 @@ enum TrackerRowsView {
     deferred => TrackerShelf.deferred,
     archive => TrackerShelf.archive,
     working || releases => null,
+  };
+
+  /// The block of the panel the rows stand in, on whose ground in its
+  /// colour those of no section stand ([TrackerRows]).
+  CompactBlockKind get block => switch (this) {
+    backlog => CompactBlockKind.todo,
+    deferred => CompactBlockKind.trackerDeferred,
+    archive => CompactBlockKind.trackerArchive,
+    working => CompactBlockKind.trackerWorking,
+    releases => CompactBlockKind.trackerReleases,
   };
 
   /// The view of [shelf]'s block.
@@ -2192,12 +2206,20 @@ class _TrackerRowsState extends State<TrackerRows>
       for (final piece in _pieces(entries))
         switch (piece) {
           _RowPiece(:final entry) => _entryRow(context, words, list, entry),
-          _SectionPiece(:final key, :final entries) => _section(
+          _SectionPiece(:final key, :final epic, :final entries) => _section(
             context,
             key: key,
+            tint: _epicTint(context, list.project, epic),
+            nestedLast: _nestedLast(entries),
             children: [
               for (final entry in entries)
-                _entryRow(context, words, list, entry),
+                _entryRow(
+                  context,
+                  words,
+                  list,
+                  entry,
+                  section: _epicPaint(context, list.project, epic),
+                ),
             ],
           ),
         },
@@ -2239,17 +2261,28 @@ class _TrackerRowsState extends State<TrackerRows>
     final shown = _closedShown.value[block] ?? const <int>{};
     _seekWorking(list, places, folds);
     final added = widget.book.justAdded(widget.project);
-    Widget task(TrackerItem item) => item.number == added
-        ? KeyedSubtree(key: _addedRow, child: _task(context, words, list, item))
-        : _task(context, words, list, item);
+    final ground = _groundTint(context);
+    Widget task(TrackerItem item, Color tint, {bool inEpic = false}) {
+      final row = _task(context, words, list, item, tint: tint, inEpic: inEpic);
+      return item.number == added
+          ? KeyedSubtree(key: _addedRow, child: row)
+          : row;
+    }
+
     return [
       for (final (:item, :tasks, :closed) in places)
         if (item.isRelease)
-          _releaseRow(context, words, list, item)
+          _releaseRow(context, words, list, item, tint: ground)
         else if (item.isEpic)
           _section(
             context,
             key: 'tracker-epic-${item.folder}',
+            tint: _epicTint(context, list.project, item.number),
+            nestedLast:
+                !folds.contains(item.number) &&
+                (closed.isEmpty
+                    ? tasks.isNotEmpty
+                    : shown.contains(item.number) && _nestedLast(closed)),
             children: [
               _epicRow(
                 context,
@@ -2257,9 +2290,15 @@ class _TrackerRowsState extends State<TrackerRows>
                 list,
                 item,
                 folded: folds.contains(item.number),
+                tint: _epicTint(context, list.project, item.number),
               ),
               if (!folds.contains(item.number)) ...[
-                for (final each in tasks) task(each),
+                for (final each in tasks)
+                  task(
+                    each,
+                    _nestedTint(context, list.project, item.number),
+                    inEpic: true,
+                  ),
                 if (closed.isNotEmpty) ...[
                   _closedFold(
                     context,
@@ -2268,16 +2307,23 @@ class _TrackerRowsState extends State<TrackerRows>
                     item,
                     count: closed.length,
                     open: shown.contains(item.number),
+                    tint: _epicTint(context, list.project, item.number),
                   ),
                   if (shown.contains(item.number))
                     for (final entry in closed)
-                      _entryRow(context, words, list, entry),
+                      _entryRow(
+                        context,
+                        words,
+                        list,
+                        entry,
+                        section: _epicPaint(context, list.project, item.number),
+                      ),
                 ],
               ],
             ],
           )
         else
-          task(item),
+          task(item, ground),
     ];
   }
 
@@ -2299,7 +2345,7 @@ class _TrackerRowsState extends State<TrackerRows>
                 const <TrackerArchiveRow>[])
           if (row.isRelease) row,
       ]))
-        _archivedRelease(context, words, row),
+        _archivedRelease(context, words, row, tint: _groundTint(context)),
   ];
 
   /// [_trackerRows] in the block's lazy window: a sliver list of each run of
@@ -2313,15 +2359,22 @@ class _TrackerRowsState extends State<TrackerRows>
     final (:entries, :none) = _trackerEntries(words, list);
     if (none != null) return [SliverToBoxAdapter(child: none)];
     _seekNew(list, entries);
-    Widget built(List<TrackerRowEntry> entries) => SliverList.builder(
-      itemCount: entries.length,
-      itemBuilder: (context, at) => _BuiltRow(
-        entry: entries[at],
-        onBuilt: _rowBuilt,
-        onGone: _rowGone,
-        child: _entryRow(context, words, list, entries[at]),
-      ),
-    );
+    Widget built(List<TrackerRowEntry> entries, {SectionPaint? section}) =>
+        SliverList.builder(
+          itemCount: entries.length,
+          itemBuilder: (context, at) => _BuiltRow(
+            entry: entries[at],
+            onBuilt: _rowBuilt,
+            onGone: _rowGone,
+            child: _entryRow(
+              context,
+              words,
+              list,
+              entries[at],
+              section: section,
+            ),
+          ),
+        );
     final slivers = <Widget>[];
     var loose = <TrackerRowEntry>[];
     void closeLoose() {
@@ -2334,10 +2387,17 @@ class _TrackerRowsState extends State<TrackerRows>
       switch (piece) {
         case _RowPiece(:final entry):
           loose.add(entry);
-        case _SectionPiece(:final key, :final entries):
+        case _SectionPiece(:final key, :final epic, :final entries):
           closeLoose();
+          final paint = _epicPaint(context, list.project, epic);
           slivers.add(
-            _sectionSliver(context, key: key, sliver: built(entries)),
+            _sectionSliver(
+              context,
+              key: key,
+              tint: paint.colour(Theme.of(context).brightness),
+              nestedLast: _nestedLast(entries),
+              sliver: built(entries, section: paint),
+            ),
           );
       }
     }
@@ -2415,13 +2475,19 @@ class _TrackerRowsState extends State<TrackerRows>
           pieces.add(_RowPiece(entry));
         case TrackerEpicEntry(:final epic):
           pieces.add(
-            section = _SectionPiece('tracker-epic-${epic.folder}', [entry]),
+            section = _SectionPiece(
+              'tracker-epic-${epic.folder}',
+              epic.number,
+              [entry],
+            ),
           );
         case TrackerArchivedEpicEntry(:final row):
           pieces.add(
-            section = _SectionPiece('tracker-archived-epic-${row.number}', [
-              entry,
-            ]),
+            section = _SectionPiece(
+              'tracker-archived-epic-${row.number}',
+              row.number,
+              [entry],
+            ),
           );
       }
     }
@@ -2429,31 +2495,110 @@ class _TrackerRowsState extends State<TrackerRows>
   }
 
   /// The row of [entry]: a task's, an archived task's, an epic's heading or
-  /// an archived epic's.
+  /// an archived epic's. [section], the paint of the epic's section it
+  /// stands in ([_epicPaint]); none for a row of no section, on the block's
+  /// ground.
   Widget _entryRow(
     BuildContext context,
     AppLocalizations words,
     TrackerList list,
-    TrackerRowEntry entry,
-  ) => switch (entry) {
-    TrackerLooseTaskEntry(:final item) ||
-    TrackerEpicTaskEntry(:final item) => _task(context, words, list, item),
-    TrackerArchivedTaskEntry(:final row) => _archivedTask(context, words, row),
-    TrackerEpicEntry(:final epic, :final folded) => _epicRow(
-      context,
-      words,
-      list,
-      epic,
-      folded: folded,
-    ),
-    TrackerArchivedEpicEntry(:final row) => _archivedEpicHead(
-      context,
-      words,
-      row,
-    ),
-    TrackerClosedFoldEntry(:final epic, :final count, :final open) =>
-      _closedFold(context, words, list, epic, count: count, open: open),
-  };
+    TrackerRowEntry entry, {
+    SectionPaint? section,
+  }) {
+    // On its epic's section in its colour, or on the block's ground; a task
+    // in its epic in its own section inside it, a step on ([_nestedTint]).
+    final brightness = Theme.of(context).brightness;
+    final tint = section?.colour(brightness) ?? _groundTint(context);
+    final inside = section?.nested.colour(brightness) ?? tint;
+    return switch (entry) {
+      TrackerLooseTaskEntry(:final item) => _task(
+        context,
+        words,
+        list,
+        item,
+        tint: tint,
+      ),
+      TrackerEpicTaskEntry(:final item) => _task(
+        context,
+        words,
+        list,
+        item,
+        tint: inside,
+        inEpic: true,
+      ),
+      TrackerArchivedTaskEntry(:final row, :final inEpic) => _archivedTask(
+        context,
+        words,
+        row,
+        tint: inEpic ? inside : tint,
+        inEpic: inEpic,
+      ),
+      TrackerEpicEntry(:final epic, :final folded) => _epicRow(
+        context,
+        words,
+        list,
+        epic,
+        folded: folded,
+        tint: tint,
+      ),
+      TrackerArchivedEpicEntry(:final row) => _archivedEpicHead(
+        context,
+        words,
+        row,
+        tint: tint,
+      ),
+      TrackerClosedFoldEntry(:final epic, :final count, :final open) =>
+        _closedFold(
+          context,
+          words,
+          list,
+          epic,
+          count: count,
+          open: open,
+          tint: tint,
+        ),
+    };
+  }
+
+  /// The colour of the ground the rows of no section stand on: their
+  /// block's ([TrackerRowsView.block], [blockPaint]). The words on it are
+  /// written as a row's in a section of that colour on the Agents block
+  /// ([trackerName], [trackerQuiet]): «цвета текста нужно везде поправить
+  /// по тому же принципу, как в агентах», «везде! не только в плашках
+  /// задач» (the owner, 2026-12-10 17:00, task 260).
+  Color _groundTint(BuildContext context) => blockPaint(
+    context,
+    widget.view.block,
+  ).colour(Theme.of(context).brightness);
+
+  /// The colour of the section of epic [number] of [project], live or
+  /// archived: that of the block it stands in, as its plate's at the top of
+  /// the Conversation ([trackerItemBlock], [blockPaint]); grey with no
+  /// colour chosen for the block or no block known. Its words, and those of
+  /// its tasks, are written in it as [_groundTint]'s: «в панели трекера в
+  /// блоках сделай тоже самое. сейчас эпик там всегда серый» (the owner,
+  /// 2026-12-10 18:02, task 260).
+  Color _epicTint(BuildContext context, String project, int number) =>
+      _epicPaint(context, project, number).colour(Theme.of(context).brightness);
+
+  /// The paint of the section of epic [number] of [project] ([_epicTint]).
+  SectionPaint _epicPaint(BuildContext context, String project, int number) =>
+      blockPaint(
+        context,
+        trackerItemBlock(widget.book, trackerTabPath(project, number)),
+      );
+
+  /// The colour of a task in the section of epic [number] of [project],
+  /// live or archived, a section inside it ([_inEpic]): the epic's a step
+  /// on, as the Agents block paints a section inside another with no colour
+  /// of its own ([SectionPaint.nested], [paintSections]). Its ground, its
+  /// line and its words are worked out from it (task 260).
+  Color _nestedTint(BuildContext context, String project, int number) =>
+      _epicPaint(
+        context,
+        project,
+        number,
+      ).nested.colour(Theme.of(context).brightness);
 
   /// The row of [epic]'s section that folds its [count] closed tasks
   /// ([TrackerClosedFoldEntry], task 168): «Closed · N» and the fold mark
@@ -2466,9 +2611,10 @@ class _TrackerRowsState extends State<TrackerRows>
     TrackerItem epic, {
     required int count,
     required bool open,
+    required Color tint,
   }) {
     final theme = Theme.of(context);
-    final quiet = theme.colorScheme.onSurfaceVariant;
+    final quiet = trackerQuiet(theme, tint);
     return GestureDetector(
       key: ValueKey('tracker-closed-fold-${epic.folder}'),
       behavior: HitTestBehavior.opaque,
@@ -2513,23 +2659,24 @@ class _TrackerRowsState extends State<TrackerRows>
     );
   }
 
-  /// A section of the block keyed [key], on its tinted ground with its
-  /// outline, as the mock the owner approved shows (2026-11-30): an epic's
-  /// heading, then, unless it is folded, its tasks. The hover that lights
-  /// the heading and hands its card belongs to the heading alone: a task
-  /// inside is its own.
+  /// An epic's section of the block keyed [key], on its ground in its
+  /// colour [tint] ([_sectionGround]): its heading, then, unless it is
+  /// folded, its tasks. The hover that lights the heading and hands its
+  /// card belongs to the heading alone: a task inside is its own.
   Widget _section(
     BuildContext context, {
     required String key,
+    required Color tint,
+    required bool nestedLast,
     required List<Widget> children,
   }) => Padding(
     key: ValueKey('$key-slot'),
     padding: const EdgeInsets.only(top: 6),
     child: DecoratedBox(
       key: ValueKey(key),
-      decoration: _sectionGround(Theme.of(context)),
+      decoration: _sectionGround(Theme.of(context), tint),
       child: Padding(
-        padding: _sectionInside,
+        padding: _sectionInside(nestedLast: nestedLast),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: children,
@@ -2543,28 +2690,89 @@ class _TrackerRowsState extends State<TrackerRows>
   Widget _sectionSliver(
     BuildContext context, {
     required String key,
+    required Color tint,
+    required bool nestedLast,
     required Widget sliver,
   }) => SliverPadding(
     key: ValueKey('$key-slot'),
     padding: const EdgeInsets.only(top: 6),
     sliver: DecoratedSliver(
       key: ValueKey(key),
-      decoration: _sectionGround(Theme.of(context)),
-      sliver: SliverPadding(padding: _sectionInside, sliver: sliver),
+      decoration: _sectionGround(Theme.of(context), tint),
+      sliver: SliverPadding(
+        padding: _sectionInside(nestedLast: nestedLast),
+        sliver: sliver,
+      ),
     ),
   );
 
-  static const _sectionInside = EdgeInsets.fromLTRB(4, 3, 4, 2);
+  /// The room inside an epic's section round its rows. A task in its own
+  /// section last on it ([nestedLast], [_inEpic]) stands as far from the
+  /// bottom as from the sides, as a section inside another last in its
+  /// section of the Agents block ([sectionInset]); a row, two.
+  static EdgeInsets _sectionInside({required bool nestedLast}) =>
+      EdgeInsets.fromLTRB(4, 3, 4, nestedLast ? sectionInset : 2);
 
-  /// The tinted ground and the outline of a section.
-  static BoxDecoration _sectionGround(ThemeData theme) {
-    final grey = defaultSectionPaint.colour(theme.brightness);
-    return BoxDecoration(
-      color: tintedGround(theme, grey, depth: 1),
-      border: Border.all(color: tintedOutline(grey)),
-      borderRadius: BorderRadius.circular(6),
-    );
-  }
+  /// Whether the last of an epic's section's [entries] is a task in its own
+  /// section inside it ([_inEpic]), not the epic's heading or the fold of
+  /// its closed tasks.
+  static bool _nestedLast(List<TrackerRowEntry> entries) =>
+      switch (entries.lastOrNull) {
+        TrackerEpicTaskEntry() => true,
+        TrackerArchivedTaskEntry(:final inEpic) => inEpic,
+        _ => false,
+      };
+
+  /// A section's corners, as the Agents block rounds its own.
+  static const _sectionCorners = BorderRadius.all(Radius.circular(6));
+
+  /// The ground of an epic's section in its colour [tint], as the Agents
+  /// block lays a section at the top of a block and the Conversation's
+  /// header an epic's plate: no line round it ([tintedGround], depth 0).
+  /// Its tasks stand in it as sections inside another ([_inEpic]). Grey,
+  /// one step in with a line round it, till task 260.
+  static BoxDecoration _sectionGround(ThemeData theme, Color tint) =>
+      BoxDecoration(
+        color: tintedGround(theme, tint, depth: 0),
+        borderRadius: _sectionCorners,
+      );
+
+  /// [row], a task's in its epic's section, keyed [key], as a section
+  /// inside another on the Agents block and a task's plate in its epic at
+  /// the top of the Conversation: [tint], the epic's colour a step on
+  /// ([SectionPaint.nested], [_nestedTint]); a ground of its own a step
+  /// stronger ([tintedGround], depth 1), a line round it
+  /// ([tintedOutline]); [sectionGap] over it, from the epic's heading and
+  /// the task before, as between two sections there. The row stands in the
+  /// line, its words [sectionInset] in from it at the sides
+  /// ([_inEpicRoom]); lit under the pointer, a faint ground over its own
+  /// lets the line show ([trackerLitRow]).
+  static Widget _inEpic(ThemeData theme, Color tint, String key, Widget row) =>
+      Padding(
+        padding: const EdgeInsets.only(top: sectionGap),
+        child: DecoratedBox(
+          key: ValueKey(key),
+          decoration: BoxDecoration(
+            color: tintedGround(theme, tint, depth: 1),
+            border: Border.all(color: tintedOutline(tint)),
+            borderRadius: _sectionCorners,
+          ),
+          child: row,
+        ),
+      );
+
+  /// The room of a row's words in its epic's section ([_inEpic]): a
+  /// section's inset in from the line at the sides, as the Agents block
+  /// stands a row in a section; two under them, as a row of no section.
+  static const _inEpicRoom = EdgeInsets.fromLTRB(
+    sectionInset,
+    0,
+    sectionInset,
+    2,
+  );
+
+  /// The corners of a row lit, of no epic's section.
+  static const _rowCorners = BorderRadius.all(Radius.circular(todoTabRadius));
 
   /// The heading of [epic], laid out as a task's row: its number, its title
   /// with the state on a pill beside the first line and the lead session under
@@ -2582,6 +2790,7 @@ class _TrackerRowsState extends State<TrackerRows>
     TrackerList list,
     TrackerItem epic, {
     required bool folded,
+    required Color tint,
   }) {
     final theme = Theme.of(context);
     final (:done, :total) = list.epicCount(epic.number);
@@ -2593,10 +2802,11 @@ class _TrackerRowsState extends State<TrackerRows>
     final project = list.project;
     // A closed one is a row as any other, its pill dimmed («Панель» of
     // `docs/records/2026-11-30-tracker-archive-design.md`).
-    final title = theme.textTheme.bodySmall?.copyWith(
-      fontWeight: FontWeight.w600,
-    );
-    final quiet = trackerQuiet(theme);
+    final title = trackerName(
+      theme,
+      tint,
+    )?.copyWith(fontWeight: FontWeight.w600);
+    final quiet = trackerQuiet(theme, tint);
     return _here(
       theme,
       list.project,
@@ -2619,11 +2829,7 @@ class _TrackerRowsState extends State<TrackerRows>
             _left(hover);
           },
           child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: shown ? trackerLit(theme) : null,
-              border: shown ? Border.all(color: trackerOutline(theme)) : null,
-              borderRadius: BorderRadius.circular(todoTabRadius),
-            ),
+            decoration: trackerLitRow(theme, lit: shown),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -2639,7 +2845,14 @@ class _TrackerRowsState extends State<TrackerRows>
                           child: TrackerNumbered(
                             number: epic.number,
                             style: title,
-                            child: _epicBody(context, words, epic, title),
+                            tint: tint,
+                            child: _epicBody(
+                              context,
+                              words,
+                              epic,
+                              title,
+                              tint: tint,
+                            ),
                           ),
                         ),
                       ),
@@ -2660,7 +2873,7 @@ class _TrackerRowsState extends State<TrackerRows>
                           child: Center(
                             child: BlockFoldMark(
                               folded: folded,
-                              color: theme.colorScheme.onSurfaceVariant,
+                              color: quiet,
                               centred: true,
                             ),
                           ),
@@ -2712,8 +2925,9 @@ class _TrackerRowsState extends State<TrackerRows>
     BuildContext context,
     AppLocalizations words,
     TrackerItem epic,
-    TextStyle? title,
-  ) {
+    TextStyle? title, {
+    required Color tint,
+  }) {
     final theme = Theme.of(context);
     final says = trackerEpicPillText(words, epic);
     // A closed epic says no stage, as a closed task.
@@ -2721,11 +2935,13 @@ class _TrackerRowsState extends State<TrackerRows>
         ? null
         : trackerStageName(epic, widget.book.list(widget.project)?.workflow);
     final auto = epic.mode == TrackerMode.auto
-        ? _autoMark(context, words, epic)
+        ? _autoMark(context, words, epic, tint: tint)
         : null;
     // The stage, then «on its own»: after the lead, or alone.
     Widget? after({required bool led}) => _stageThenAuto(
-      stage == null ? null : _stageWord(context, epic, stage, led: led),
+      stage == null
+          ? null
+          : _stageWord(context, epic, stage, led: led, tint: tint),
       auto,
     );
 
@@ -2807,7 +3023,7 @@ class _TrackerRowsState extends State<TrackerRows>
         ),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(4, 3, 4, 2),
-          child: _releaseRow(context, words, list, release),
+          child: _releaseRow(context, words, list, release, tint: grey),
         ),
       ),
     );
@@ -2824,17 +3040,19 @@ class _TrackerRowsState extends State<TrackerRows>
     BuildContext context,
     AppLocalizations words,
     TrackerList list,
-    TrackerItem release,
-  ) {
+    TrackerItem release, {
+    required Color tint,
+  }) {
     final theme = Theme.of(context);
     _drawnReleases.add(release.folder);
     final shown = _isLit(
       TrackerRows.releaseId(release.folder, widget.view),
       hoveredHere: _epicHovered == release.folder,
     );
-    final title = theme.textTheme.bodySmall?.copyWith(
-      fontWeight: FontWeight.w600,
-    );
+    final title = trackerName(
+      theme,
+      tint,
+    )?.copyWith(fontWeight: FontWeight.w600);
     return _here(
       theme,
       list.project,
@@ -2859,11 +3077,7 @@ class _TrackerRowsState extends State<TrackerRows>
             _left(hover);
           },
           child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: shown ? trackerLit(theme) : null,
-              border: shown ? Border.all(color: trackerOutline(theme)) : null,
-              borderRadius: BorderRadius.circular(todoTabRadius),
-            ),
+            decoration: trackerLitRow(theme, lit: shown),
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () => widget.onOpen(release.number),
@@ -2872,7 +3086,15 @@ class _TrackerRowsState extends State<TrackerRows>
                 child: TrackerNumbered(
                   number: release.number,
                   style: title,
-                  child: _releaseBody(context, words, list, release, title),
+                  tint: tint,
+                  child: _releaseBody(
+                    context,
+                    words,
+                    list,
+                    release,
+                    title,
+                    tint: tint,
+                  ),
                 ),
               ),
             ),
@@ -2890,14 +3112,15 @@ class _TrackerRowsState extends State<TrackerRows>
     AppLocalizations words,
     TrackerList list,
     TrackerItem release,
-    TextStyle? title,
-  ) {
+    TextStyle? title, {
+    required Color tint,
+  }) {
     final theme = Theme.of(context);
     final on = list.workflow?.releasesOn ?? false;
     final quiet = smaller(
       theme,
       theme.textTheme.bodySmall,
-    )?.copyWith(color: trackerQuiet(theme));
+    )?.copyWith(color: trackerQuiet(theme, tint));
     final stage = trackerStageName(release, list.workflow);
     final (:done, :total) = list.releaseCount(release.number);
     // The count, then the stage or «releases off»: the count keeps its
@@ -2914,7 +3137,7 @@ class _TrackerRowsState extends State<TrackerRows>
             )
           : stage == null
           ? null
-          : _stageWord(context, release, stage, led: true);
+          : _stageWord(context, release, stage, led: true, tint: tint);
       return Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -2972,13 +3195,16 @@ class _TrackerRowsState extends State<TrackerRows>
 
   /// The row of [item]: its number and its words, which a press opens. No
   /// button stands on it: under the pointer it hands the panel its card
-  /// ([_handCard]) and is lit while the card is open.
+  /// ([_handCard]) and is lit while the card is open. [inEpic], it stands
+  /// in its epic's section in [tint], a section inside it ([_inEpic]).
   Widget _task(
     BuildContext context,
     AppLocalizations words,
     TrackerList list,
-    TrackerItem item,
-  ) {
+    TrackerItem item, {
+    required Color tint,
+    bool inEpic = false,
+  }) {
     _drawn.add(item.folder);
     final theme = Theme.of(context);
     final lit = _isLit(
@@ -2987,15 +3213,15 @@ class _TrackerRowsState extends State<TrackerRows>
     );
     // A closed one is a row as any other, its pill dimmed («Панель» of
     // `docs/records/2026-11-30-tracker-archive-design.md`).
-    final title = theme.textTheme.bodySmall;
+    final title = trackerName(theme, tint);
     final row = DecoratedBox(
-      decoration: BoxDecoration(
-        color: lit ? trackerLit(theme) : null,
-        border: lit ? Border.all(color: trackerOutline(theme)) : null,
-        borderRadius: BorderRadius.circular(todoTabRadius),
+      decoration: trackerLitRow(
+        theme,
+        lit: lit,
+        radius: inEpic ? _sectionCorners : _rowCorners,
       ),
       child: Padding(
-        padding: const EdgeInsets.only(bottom: 2),
+        padding: inEpic ? _inEpicRoom : const EdgeInsets.only(bottom: 2),
         child: GestureDetector(
           key: ValueKey('tracker-words-${item.number}'),
           behavior: HitTestBehavior.opaque,
@@ -3007,13 +3233,14 @@ class _TrackerRowsState extends State<TrackerRows>
               style: title,
               typed: _typed,
               type: item.type,
-              child: _taskBody(context, words, item, title),
+              tint: tint,
+              child: _taskBody(context, words, item, title, tint: tint),
             ),
           ),
         ),
       ),
     );
-    return _here(
+    final placed = _here(
       theme,
       list.project,
       item.number,
@@ -3040,6 +3267,9 @@ class _TrackerRowsState extends State<TrackerRows>
         ),
       ),
     );
+    return inEpic
+        ? _inEpic(theme, tint, 'tracker-in-epic-${item.folder}', placed)
+        : placed;
   }
 
   /// The title of [item] with its status pill on the title's first line, and
@@ -3051,8 +3281,9 @@ class _TrackerRowsState extends State<TrackerRows>
     BuildContext context,
     AppLocalizations words,
     TrackerItem item,
-    TextStyle? title,
-  ) {
+    TextStyle? title, {
+    required Color tint,
+  }) {
     final theme = Theme.of(context);
     final status = item.shownStatus;
     final closed = trackerIsClosed(item);
@@ -3068,10 +3299,12 @@ class _TrackerRowsState extends State<TrackerRows>
     // works in the epic's mode, which the epic's row says (task 78 of the
     // tracker). A closed one says no mode: none holds it any more.
     final auto = !closed && item.epic == null && item.mode == TrackerMode.auto
-        ? _autoMark(context, words, item)
+        ? _autoMark(context, words, item, tint: tint)
         : null;
     Widget? after({required bool led}) => _stageThenAuto(
-      stage == null ? null : _stageWord(context, item, stage, led: led),
+      stage == null
+          ? null
+          : _stageWord(context, item, stage, led: led, tint: tint),
       auto,
     );
     final holder = closed
@@ -3133,7 +3366,7 @@ class _TrackerRowsState extends State<TrackerRows>
                   : () => _openOffers(item.number),
             ),
           ),
-        ?_tags(context, item.number, item.tags, _shelfOf(item)),
+        ?_tags(context, item.number, item.tags, _shelfOf(item), tint: tint),
         if (item.duplicate)
           _flagLine(
             context,
@@ -3158,6 +3391,7 @@ class _TrackerRowsState extends State<TrackerRows>
     TrackerItem item,
     String stage, {
     required bool led,
+    required Color tint,
   }) {
     final theme = Theme.of(context);
     return Text(
@@ -3175,7 +3409,7 @@ class _TrackerRowsState extends State<TrackerRows>
       style: smaller(
         theme,
         theme.textTheme.bodySmall,
-      )?.copyWith(color: trackerQuiet(theme)),
+      )?.copyWith(color: trackerQuiet(theme, tint)),
     );
   }
 
@@ -3184,8 +3418,9 @@ class _TrackerRowsState extends State<TrackerRows>
   Widget _autoMark(
     BuildContext context,
     AppLocalizations words,
-    TrackerItem item,
-  ) {
+    TrackerItem item, {
+    required Color tint,
+  }) {
     final theme = Theme.of(context);
     return Tooltip(
       message: words.trackerModeAutoTip,
@@ -3203,7 +3438,7 @@ class _TrackerRowsState extends State<TrackerRows>
         style: smaller(
           theme,
           theme.textTheme.bodySmall,
-        )?.copyWith(color: trackerQuiet(theme)),
+        )?.copyWith(color: trackerQuiet(theme, tint)),
       ),
     );
   }
@@ -3336,8 +3571,9 @@ class _TrackerRowsState extends State<TrackerRows>
     BuildContext context,
     int number,
     List<String> tags,
-    TrackerShelf shelf,
-  ) {
+    TrackerShelf shelf, {
+    required Color tint,
+  }) {
     if (tags.isEmpty) return null;
     final theme = Theme.of(context);
     return Padding(
@@ -3346,7 +3582,7 @@ class _TrackerRowsState extends State<TrackerRows>
       child: TrackerTags(
         tags: tags,
         style: smaller(theme, theme.textTheme.bodySmall),
-        colour: trackerQuiet(theme),
+        colour: trackerQuiet(theme, tint),
         shownColour: theme.colorScheme.primary,
         shown: widget.book.tags(widget.project, shelf: shelf),
         onTag: (tag) => _showTag(tag, shelf),
@@ -3362,54 +3598,68 @@ class _TrackerRowsState extends State<TrackerRows>
   Widget _archivedTask(
     BuildContext context,
     AppLocalizations words,
-    TrackerArchiveRow row,
-  ) {
+    TrackerArchiveRow row, {
+    required Color tint,
+    bool inEpic = false,
+  }) {
     final theme = Theme.of(context);
-    final title = theme.textTheme.bodySmall;
+    final title = trackerName(theme, tint);
     final status = row.status;
-    return _here(
-      theme,
-      widget.book.list(widget.project)?.project ?? widget.project,
-      row.number,
-      _TrackerArchivedRow(
-        key: ValueKey('tracker-archived-row-${row.number}'),
-        onTap: () => widget.onOpen(row.number),
-        child: Padding(
-          padding: trackerWordsPadding(context, title),
-          child: TrackerNumbered(
-            number: row.number,
-            style: title,
-            typed: _typed,
-            type: row.type,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (status == null)
-                  Text(row.title, style: title)
-                else
-                  Builder(
-                    builder: (context) => TrackerFirstLineBeside(
-                      text: row.title,
-                      style: title,
-                      besideWidth: trackerPillWidth(
-                        context,
-                        trackerPillWords(words, status),
-                      ),
-                      beside: TrackerPill.status(
-                        theme,
-                        words,
-                        status,
-                        key: ValueKey('tracker-pill-${row.number}'),
-                      ),
+    final archived = _TrackerArchivedRow(
+      key: ValueKey('tracker-archived-row-${row.number}'),
+      onTap: () => widget.onOpen(row.number),
+      inEpic: inEpic,
+      child: Padding(
+        padding: trackerWordsPadding(context, title),
+        child: TrackerNumbered(
+          number: row.number,
+          style: title,
+          typed: _typed,
+          type: row.type,
+          tint: tint,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (status == null)
+                Text(row.title, style: title)
+              else
+                Builder(
+                  builder: (context) => TrackerFirstLineBeside(
+                    text: row.title,
+                    style: title,
+                    besideWidth: trackerPillWidth(
+                      context,
+                      trackerPillWords(words, status),
+                    ),
+                    beside: TrackerPill.status(
+                      theme,
+                      words,
+                      status,
+                      key: ValueKey('tracker-pill-${row.number}'),
                     ),
                   ),
-                ?_tags(context, row.number, row.tags, TrackerShelf.archive),
-              ],
-            ),
+                ),
+              ?_tags(
+                context,
+                row.number,
+                row.tags,
+                TrackerShelf.archive,
+                tint: tint,
+              ),
+            ],
           ),
         ),
       ),
     );
+    final placed = _here(
+      theme,
+      widget.book.list(widget.project)?.project ?? widget.project,
+      row.number,
+      archived,
+    );
+    return inEpic
+        ? _inEpic(theme, tint, 'tracker-in-epic-archived-${row.number}', placed)
+        : placed;
   }
 
   /// The heading of closed release [row] (task 82): its number and its
@@ -3418,12 +3668,13 @@ class _TrackerRowsState extends State<TrackerRows>
   Widget _archivedRelease(
     BuildContext context,
     AppLocalizations words,
-    TrackerArchiveRow row,
-  ) {
+    TrackerArchiveRow row, {
+    required Color tint,
+  }) {
     final theme = Theme.of(context);
     final title = theme.textTheme.bodySmall?.copyWith(
       fontWeight: FontWeight.w600,
-      color: trackerQuiet(theme),
+      color: trackerQuiet(theme, tint),
     );
     final says = trackerEpicPillWords(words, TrackerEpicState.closed);
     return Padding(
@@ -3436,6 +3687,7 @@ class _TrackerRowsState extends State<TrackerRows>
           child: TrackerNumbered(
             number: row.number,
             style: title,
+            tint: tint,
             child: Builder(
               builder: (context) => TrackerFirstLineBeside(
                 text: trackerReleaseName(words, row.toItem()),
@@ -3461,12 +3713,13 @@ class _TrackerRowsState extends State<TrackerRows>
   Widget _archivedEpicHead(
     BuildContext context,
     AppLocalizations words,
-    TrackerArchiveRow row,
-  ) {
+    TrackerArchiveRow row, {
+    required Color tint,
+  }) {
     final theme = Theme.of(context);
     final title = theme.textTheme.bodySmall?.copyWith(
       fontWeight: FontWeight.w600,
-      color: trackerQuiet(theme),
+      color: trackerQuiet(theme, tint),
     );
     final says = trackerEpicPillWords(words, TrackerEpicState.closed);
     return _TrackerArchivedRow(
@@ -3477,6 +3730,7 @@ class _TrackerRowsState extends State<TrackerRows>
         child: TrackerNumbered(
           number: row.number,
           style: title,
+          tint: tint,
           child: Builder(
             builder: (context) => TrackerFirstLineBeside(
               text: row.title,
@@ -3503,10 +3757,16 @@ class _TrackerArchivedRow extends StatefulWidget {
   const _TrackerArchivedRow({
     super.key,
     required this.onTap,
+    this.inEpic = false,
     required this.child,
   });
 
   final VoidCallback onTap;
+
+  /// Whether it is an archived task's in its epic's section, a section
+  /// inside it ([_TrackerRowsState._inEpic]): lit to the section's corners,
+  /// its words a section's inset in.
+  final bool inEpic;
   final Widget child;
 
   @override
@@ -3526,13 +3786,17 @@ class _TrackerArchivedRowState extends State<_TrackerArchivedRow> {
         behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
         child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: _lit ? trackerLit(theme) : null,
-            border: _lit ? Border.all(color: trackerOutline(theme)) : null,
-            borderRadius: BorderRadius.circular(todoTabRadius),
+          decoration: trackerLitRow(
+            theme,
+            lit: _lit,
+            radius: widget.inEpic
+                ? _TrackerRowsState._sectionCorners
+                : _TrackerRowsState._rowCorners,
           ),
           child: Padding(
-            padding: const EdgeInsets.only(bottom: 2),
+            padding: widget.inEpic
+                ? _TrackerRowsState._inEpicRoom
+                : const EdgeInsets.only(bottom: 2),
             child: widget.child,
           ),
         ),
@@ -3555,11 +3819,13 @@ final class _RowPiece extends _Piece {
   final TrackerRowEntry entry;
 }
 
-/// An epic's section keyed [key]: its heading, then its rows.
+/// An epic's section keyed [key], of the epic numbered [epic], live or
+/// archived: its heading, then its rows.
 final class _SectionPiece extends _Piece {
-  _SectionPiece(this.key, this.entries);
+  _SectionPiece(this.key, this.epic, this.entries);
 
   final String key;
+  final int epic;
   final List<TrackerRowEntry> entries;
 }
 

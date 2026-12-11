@@ -21,6 +21,7 @@ import 'package:saqlume/console/session_heading.dart';
 import 'package:saqlume/console/session_words.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/context_window.dart';
+import 'package:saqlume/core/model/settings.dart' show SectionColourEntry;
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_glyphs.dart' show MdFrameInks, MdPaint;
 import 'package:saqlume/markdown/md_grid_view.dart' show MdTaskFolder;
@@ -3323,9 +3324,18 @@ void main() {
         step: 0,
         byOwner: true,
       ).colour(brightness);
-      // In its epic a contour of its block's colour (task 260).
-      expect(fill(tester, 'held-80-plate'), isNull);
-      expect(frame(tester, 'held-80-plate'), violet);
+      // In its epic of the same block a section inside another, in the
+      // epic's colour a step on (task 260).
+      final inside = const SectionPaint(
+        hue: SectionHue.violet,
+        step: 0,
+        byOwner: true,
+      ).nested.colour(brightness);
+      expect(
+        fill(tester, 'held-80-plate'),
+        tintedGround(theme, inside, depth: 1),
+      );
+      expect(frame(tester, 'held-80-plate'), tintedOutline(inside));
       expect(fill(tester, 'held-81-plate'), tintedGround(theme, violet));
       expect(fill(tester, 'held-207-band'), headingBand(theme, violet));
       expect(
@@ -3345,17 +3355,26 @@ void main() {
 
       await look(null);
       final grey = defaultSectionPaint.colour(brightness);
-      expect(fill(tester, 'held-80-plate'), isNull);
-      expect(frame(tester, 'held-80-plate'), grey);
+      final greyInside = defaultSectionPaint.nested.colour(brightness);
+      expect(
+        fill(tester, 'held-80-plate'),
+        tintedGround(theme, greyInside, depth: 1),
+      );
+      expect(frame(tester, 'held-80-plate'), tintedOutline(greyInside));
       expect(fill(tester, 'held-207-band'), headingBand(theme, grey));
       expect(edge('session-words-closed-$project#89'), tintedOutline(grey));
     });
 
-    // Task 260: a task the session holds in its epic is a contour of its
-    // block's colour with no fill, the epic's ground under it, in every
-    // view; one of no epic stays solid. The epic in the Releases' teal, its
-    // task in the Working violet, so that the two grounds differ.
-    group('a task in its epic is a contour', () {
+    // Task 260: a task the session holds in its epic is drawn as the Agents
+    // block draws a section inside another — «сделай фон задач как у
+    // вложенных разделов в агентах», «и цвет контура тоже» (the owner,
+    // 2026-12-10 16:59): its own ground a step stronger, a line at half its
+    // colour, a section's corners; one of no epic as a section at the top.
+    // Its words as a row's on a section's ground there, «цвета текста нужно
+    // везде поправить по тому же принципу, как в агентах» (17:00). The epic
+    // in the Releases' teal, its task in the Working violet, so that the two
+    // differ.
+    group('a task in its epic is a section inside another', () {
       final colours = {
         CompactBlockKind.trackerWorking: const DrawerColour.hue(
           SectionHue.violet,
@@ -3374,9 +3393,28 @@ void main() {
         ),
         held(80, 'the plate', within: 207),
         held(81, 'the plate'),
-      ]);
+      ])..closed = [closed(89, epic: 207), closed(100)];
       Color hue(SectionHue hue, Brightness brightness) =>
           SectionPaint(hue: hue, step: 0, byOwner: true).colour(brightness);
+
+      /// The line round the box [of] keys: over a plate, or round the
+      /// line's ground.
+      BoxDecoration? lineOf(WidgetTester tester, String of) =>
+          switch (tester.widget(key(of))) {
+            Container(:final foregroundDecoration) => foregroundDecoration,
+            DecoratedBox(:final decoration) => decoration,
+            _ => null,
+          } as BoxDecoration?;
+
+      /// The line round a section inside another in the Agents block, in
+      /// [tint], as [CompactBlock] draws it.
+      Border sectionLine(Color tint) => Border.all(color: tintedOutline(tint));
+      // The corners of a section in the Agents block.
+      const sectionCorners = BorderRadius.all(Radius.circular(6));
+
+      /// The colour of the words [of] keys.
+      Color? wordsColour(WidgetTester tester, String of) =>
+          tester.widget<Text>(key(of)).style?.color;
 
       for (final brightness in Brightness.values) {
         for (final view in [HeldView.full, HeldView.compact]) {
@@ -3393,15 +3431,33 @@ void main() {
             final theme = Theme.of(tester.element(key('held-header')));
             expect(theme.brightness, brightness);
             final violet = hue(SectionHue.violet, brightness);
-            expect(fill(tester, 'held-80-plate'), isNull);
-            expect(frame(tester, 'held-80-plate'), violet);
+            // In its epic, a section one in.
+            expect(
+              fill(tester, 'held-80-plate'),
+              tintedGround(theme, violet, depth: 1),
+            );
+            final line = lineOf(tester, 'held-80-plate')!;
+            expect(line.border, sectionLine(violet));
+            expect(line.borderRadius, sectionCorners);
+            // Of no epic, a section at the top, as it was.
             expect(fill(tester, 'held-81-plate'), tintedGround(theme, violet));
-            expect(frame(tester, 'held-81-plate'), isNull);
+            expect(lineOf(tester, 'held-81-plate'), isNull);
+            // Their titles as the name of a row on the ground of a section
+            // of their colour; their numbers as its heading.
+            final name = loudIn(theme, theme.textTheme.bodySmall, violet)!;
+            final words = const SectionPaint(
+              hue: SectionHue.violet,
+              step: 0,
+              byOwner: true,
+            ).words(brightness);
+            for (final n in [80, 81]) {
+              expect(wordsColour(tester, 'held-$n'), name.color);
+              expect(wordsColour(tester, 'held-$n-number'), words);
+            }
           });
 
-          // The stages read on what they stand on: the epic's ground in it,
-          // the plate of no epic.
-          testWidgets('its stages on the ground of its epic, in the '
+          // The stages read on the plate they stand on.
+          testWidgets('its stages on its own ground, in the '
               '${view.name} view, ${brightness.name}', (tester) async {
             await show(
               tester,
@@ -3412,19 +3468,16 @@ void main() {
             );
             final theme = Theme.of(tester.element(key('held-header')));
             final violet = hue(SectionHue.violet, brightness);
-            final epicGround = tintedGround(
-              theme,
-              hue(SectionHue.teal, brightness),
-            );
+            final inside = tintedGround(theme, violet, depth: 1);
             Color plateOf(int n) => view == HeldView.full
                 ? tester.widget<TrackerStagePills>(key('held-$n-stages')).plate
                 : tester.widget<TrackerStageCells>(key('held-$n-cells')).plate;
-            expect(plateOf(80), epicGround);
+            expect(plateOf(80), inside);
             expect(plateOf(81), tintedGround(theme, violet));
             final prefix = view == HeldView.full ? 'stage' : 'cell';
             expect(
               fill(tester, 'held-80-$prefix-requirements'),
-              Color.alphaBlend(violet.withValues(alpha: 0.3), epicGround),
+              Color.alphaBlend(violet.withValues(alpha: 0.3), inside),
             );
           });
         }
@@ -3439,6 +3492,15 @@ void main() {
           );
           final theme = Theme.of(tester.element(key('held-header')));
           final violet = hue(SectionHue.violet, brightness);
+          final inside = lineOf(tester, 'held-80-line-plate')!;
+          expect(inside.color, tintedGround(theme, violet, depth: 1));
+          expect(inside.border, sectionLine(violet));
+          expect(inside.borderRadius, sectionCorners);
+          final outside = lineOf(tester, 'held-81-line-plate')!;
+          expect(outside.color, tintedGround(theme, violet));
+          expect(outside.border, isNull);
+          // The number has no fill over the plate's; the stage stays solid
+          // in both.
           Color? numberFill(int n) => tester
               .widget<Container>(
                 find
@@ -3449,19 +3511,125 @@ void main() {
                     .first,
               )
               .color;
-          expect(numberFill(80), isNull);
-          expect(frame(tester, 'held-80-line-frame'), violet);
-          expect(numberFill(81), tintedGround(theme, violet));
-          expect(key('held-81-line-frame'), findsNothing);
-          // The stage stays solid in both.
           final words = const SectionPaint(
             hue: SectionHue.violet,
             step: 0,
             byOwner: true,
           ).words(brightness);
-          expect(fill(tester, 'held-80-line-stage'), words);
-          expect(fill(tester, 'held-81-line-stage'), words);
+          for (final n in [80, 81]) {
+            expect(numberFill(n), isNull);
+            expect(fill(tester, 'held-$n-line-stage'), words);
+            expect(wordsColour(tester, 'held-$n-number'), words);
+          }
         });
+
+        // The number of a task closed in the quiet words of a row on the
+        // ground it stands on: the epic's, or none.
+        for (final view in HeldView.values) {
+          testWidgets('the tasks closed in the ${view.name} view, '
+              '${brightness.name}', (tester) async {
+            await show(
+              tester,
+              epicAndOne(),
+              view: view,
+              brightness: brightness,
+              colours: colours,
+            );
+            final theme = Theme.of(tester.element(key('held-header')));
+            final teal = hue(SectionHue.teal, brightness);
+            Color? numberOf(int n) {
+              final text = tester.widget<Text>(
+                key('session-words-closed-$project#$n-words'),
+              );
+              return (text.textSpan! as TextSpan).children![1].style?.color;
+            }
+
+            expect(
+              numberOf(89),
+              quietIn(theme, theme.textTheme.bodySmall, teal)!.color,
+            );
+            expect(
+              numberOf(100),
+              quietIn(theme, theme.textTheme.bodySmall, null)!.color,
+            );
+          });
+        }
+      }
+
+      // Finding 1 of the first review of task 260: a task in an epic of the
+      // same block's colour is a section inside the epic's with no colour of
+      // its own, and wears the epic's a step on, as the Agents block paints
+      // one ([SectionPaint.nested], [paintSections]): its ground, its line,
+      // its title, its number and its stages are worked out from it. One of
+      // a block of its own colour keeps it, as above.
+      for (final brightness in Brightness.values) {
+        for (final view in HeldView.values) {
+          testWidgets('in an epic of its own colour a step on, in the '
+              '${view.name} view, ${brightness.name}', (tester) async {
+            await show(
+              tester,
+              _Held([
+                held(207, 'the epic', kind: HeldKind.epic, stage: 'work'),
+                held(80, 'the plate', within: 207),
+                held(81, 'the plate'),
+              ]),
+              view: view,
+              brightness: brightness,
+              colours: colours,
+            );
+            final theme = Theme.of(tester.element(key('held-header')));
+            expect(theme.brightness, brightness);
+            const epic = SectionPaint(
+              hue: SectionHue.violet,
+              step: 0,
+              byOwner: true,
+            );
+            final paint = paintSections(
+              top: const ['epic'],
+              parentOf: const {'task': 'epic'},
+              stored: const [
+                SectionColourEntry(name: 'epic', colour: 'violet'),
+              ],
+            )['task']!;
+            expect(paint, epic.nested);
+            final inside = paint.colour(brightness);
+            final violet = epic.colour(brightness);
+            expect(inside, isNot(violet));
+            final line = view == HeldView.line;
+            final plate = lineOf(
+              tester,
+              line ? 'held-80-line-plate' : 'held-80-plate',
+            );
+            final ground = tintedGround(theme, inside, depth: 1);
+            expect(line ? plate!.color : fill(tester, 'held-80-plate'), ground);
+            expect(plate!.border, sectionLine(inside));
+            expect(
+              wordsColour(tester, 'held-80-number'),
+              paint.words(brightness),
+            );
+            // Of no epic, its block's own, as it was.
+            expect(
+              wordsColour(tester, 'held-81-number'),
+              epic.words(brightness),
+            );
+            if (!line) {
+              expect(
+                wordsColour(tester, 'held-80'),
+                loudIn(theme, theme.textTheme.bodySmall, inside)!.color,
+              );
+              expect(
+                view == HeldView.full
+                    ? tester
+                          .widget<TrackerStagePills>(key('held-80-stages'))
+                          .paint
+                    : tester
+                          .widget<TrackerStageCells>(key('held-80-cells'))
+                          .paint,
+                paint,
+              );
+            }
+          });
+        }
       }
 
       // The frame stands inside the plate: a plate in its epic is as large
@@ -4024,9 +4192,10 @@ void main() {
                 .children!)
           span.style?.color,
       ];
-      final quiet = Theme.of(tester.element(task(89)))
-          .colorScheme
-          .onSurfaceVariant;
+      // Its number in the quiet words of a row on no section's ground, as
+      // the Agents block writes them (task 260).
+      final theme = Theme.of(tester.element(task(89)));
+      final quiet = quietIn(theme, theme.textTheme.bodySmall, null)!.color;
       expect(colours(89), [
         sectionHueColour(SectionHue.green, brightness),
         quiet,

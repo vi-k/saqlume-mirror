@@ -108,6 +108,20 @@ List<SessionOffer> trackerSessionOffers({
   return offers;
 }
 
+/// Whether [listOf] has read the list of the project of each of the tabs
+/// [held]: no offer of [trackerSessionOffers] then is none left, not none
+/// read yet. The rule that folds them for the next («Н-А») waits for it
+/// (requirement 13).
+bool trackerSessionOffersKnown({
+  required TrackerList? Function(String project) listOf,
+  required List<String> held,
+}) => held.every(
+  (path) => switch (trackerTabOf(path)) {
+    final tab? => listOf(tab.project) != null,
+    null => true,
+  },
+);
+
 /// The notes of the offers a Conversation lists, read from their items'
 /// feeds ([read], `TrackerBook.task`): the list says only an offer's
 /// number and where it stands, its title, session, project, advice and

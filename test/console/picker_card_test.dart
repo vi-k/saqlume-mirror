@@ -1061,6 +1061,211 @@ void main() {
       ]);
     });
 
+    // One question has no tabs: a draft's «Submit» tab is none of its, and
+    // the keys stay on the options (review of task 209, finding 2).
+    for (final (how, json) in [
+      (
+        'a draft of the build before tabs',
+        '{"questions":["Which colours?"],"picked":[["Red"]],"own":[""]}',
+      ),
+      (
+        'a draft kept on «Submit»',
+        '{"questions":["Which colours?"],"picked":[["Red"]],"own":[""],'
+            '"tab":1,"at":[0]}',
+      ),
+    ]) {
+      testWidgets('$how leaves the keys on the options of one question', (
+        tester,
+      ) async {
+        final directory = Directory.systemTemp.createTempSync('picker-drafts');
+        addTearDown(() => directory.deleteSync(recursive: true));
+        File('${directory.path}/s1.json').writeAsStringSync(json);
+        final keys = PickerKeys();
+        await show(
+          tester,
+          [colours],
+          drafts: PickerDrafts(directory.path),
+          keys: keys,
+        );
+        expect(keys.take(), isTrue);
+        await tester.pump();
+        expect(_keysOn(), 'picker-list');
+        expect(pointerOn(option(0, 0)), findsOneWidget);
+        await press(tester, LogicalKeyboardKey.arrowDown);
+        expect(pointerOn(option(0, 1)), findsOneWidget);
+        await press(tester, LogicalKeyboardKey.space);
+        expect(
+          find.descendant(of: option(0, 1), matching: find.text('☑')),
+          findsOneWidget,
+        );
+      });
+    }
+
+    // The card stands in a scroll no higher than most of the Conversation:
+    // the keys take it along to the pointer and to «Submit» (review of task
+    // 209, finding 3).
+    testWidgets('the card scrolls along with the pointer and to Submit', (
+      tester,
+    ) async {
+      final tall = PickerQuestion(
+        question: 'Which letters?',
+        options: [
+          for (final label in ['A', 'B', 'C', 'D'])
+            PickerOption(label: label, description: 'one\ntwo\nthree'),
+        ],
+        multiSelect: true,
+      );
+      final keys = PickerKeys();
+      // 150 points of the screen's 600 for the card.
+      await show(
+        tester,
+        [tall],
+        keys: keys,
+        beside: const SizedBox(height: 450),
+      );
+      expect(keys.take(), isTrue);
+      await tester.pump();
+      final card = tester.getRect(find.byType(SingleChildScrollView));
+      expect(card.height, 150);
+      void inSight(Finder item, String how) {
+        final rect = tester.getRect(item);
+        expect(
+          rect.top >= card.top - 0.5 && rect.bottom <= card.bottom + 0.5,
+          isTrue,
+          reason: '$how at $rect, the card at $card',
+        );
+      }
+
+      final field = find.byKey(const ValueKey('picker-own-row-0'));
+      for (var at = 1; at < 4; at++) {
+        await press(tester, LogicalKeyboardKey.arrowDown);
+        expect(pointerOn(option(0, at)), findsOneWidget);
+        inSight(option(0, at), 'option $at');
+      }
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      expect(pointerOn(field), findsOneWidget);
+      inSight(field, 'the field');
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      expect(_keysOn(), 'picker-send');
+      inSight(answer, 'Submit');
+
+      await press(tester, LogicalKeyboardKey.arrowUp);
+      expect(pointerOn(field), findsOneWidget);
+      inSight(field, 'the field');
+      for (var at = 3; at >= 0; at--) {
+        await press(tester, LogicalKeyboardKey.arrowUp);
+        expect(pointerOn(option(0, at)), findsOneWidget);
+        inSight(option(0, at), 'option $at');
+      }
+
+      // Of several, a tab shown with the keys: its pointer, or «Submit».
+      await tester.pumpWidget(const SizedBox());
+      final again = PickerKeys();
+      await show(
+        tester,
+        [tall, size],
+        keys: again,
+        id: 'p2',
+        beside: const SizedBox(height: 450),
+      );
+      expect(again.take(), isTrue);
+      await tester.pump();
+      for (var at = 1; at < 4; at++) {
+        await press(tester, LogicalKeyboardKey.arrowDown);
+      }
+      inSight(option(0, 3), 'option 3');
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      expect(pointerOn(option(1, 0)), findsOneWidget);
+      inSight(option(1, 0), 'the next tab\'s option');
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      expect(pointerOn(option(0, 3)), findsOneWidget);
+      inSight(option(0, 3), 'option 3 come back to');
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      expect(_keysOn(), 'picker-send');
+      inSight(answer, 'Submit');
+    });
+
+    // The card shown again, the Conversation left and come back to: its
+    // scroll starts at the top, and the pointer its draft kept stands past
+    // the edge but for the card taking it along (review 2 of task 209,
+    // finding 1).
+    const down = LogicalKeyboardKey.arrowDown;
+    const right = LogicalKeyboardKey.arrowRight;
+    for (final (where, several, moves, item) in [
+      ('an option', false, [down, down, down], option(0, 3)),
+      (
+        'the field',
+        false,
+        [down, down, down, down],
+        find.byKey(const ValueKey('picker-own-row-0')),
+      ),
+      // «Submit» below their answers, a line each.
+      (
+        '«Submit» of several questions',
+        true,
+        [for (var i = 0; i < 7; i++) right],
+        answer,
+      ),
+    ]) {
+      testWidgets('the card shown again scrolls to the pointer on $where '
+          'its draft kept', (tester) async {
+        final directory = Directory.systemTemp.createTempSync('picker-drafts');
+        addTearDown(() => directory.deleteSync(recursive: true));
+        final drafts = PickerDrafts(directory.path);
+        final tall = PickerQuestion(
+          question: 'Which letters?',
+          options: [
+            for (final label in ['A', 'B', 'C', 'D'])
+              PickerOption(label: label, description: 'one\ntwo\nthree'),
+          ],
+          multiSelect: true,
+        );
+        final questions = [
+          tall,
+          if (several)
+            for (var i = 0; i < 6; i++)
+              PickerQuestion(question: 'Which size $i?', options: size.options),
+        ];
+        // 150 points of the screen's 600 for the card.
+        Future<void> shown() async {
+          final keys = PickerKeys();
+          await show(
+            tester,
+            questions,
+            drafts: drafts,
+            keys: keys,
+            beside: const SizedBox(height: 450),
+          );
+          expect(keys.take(), isTrue);
+          await tester.pump();
+        }
+
+        // Where the keys are: the pointer's item, or «Submit».
+        void keysOn() => item == answer
+            ? expect(_keysOn(), 'picker-send')
+            : expect(pointerOn(item), findsOneWidget);
+
+        await shown();
+        for (final key in moves) {
+          await press(tester, key);
+        }
+        keysOn();
+
+        await tester.pumpWidget(const SizedBox());
+        await shown();
+        keysOn();
+        final card = tester.getRect(find.byType(SingleChildScrollView));
+        expect(card.height, 150);
+        final rect = tester.getRect(item);
+        expect(
+          rect.top >= card.top - 0.5 && rect.bottom <= card.bottom + 0.5,
+          isTrue,
+          reason: '$where at $rect, the card at $card',
+        );
+      });
+    }
+
     // «вот здесь я ошибся: "кнопка отправки активна всегда, даже когда
     // ничего не выбрано" — сейчас она НЕ активна, а должна быть активна
     // и должна отправлять» (the owner, 2026-12-10, 15:51): as the

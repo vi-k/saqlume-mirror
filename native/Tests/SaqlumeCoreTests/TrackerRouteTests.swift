@@ -12950,3 +12950,217 @@ extension TrackerRouteTests {
         await running.runtime.shutdown()
     }
 }
+
+// MARK: - Another session's entry (task 252)
+
+extension TrackerRouteTests {
+    /// The places the header of item [number] names as another session's.
+    private static func foreignPlaces(
+        _ number: Int, _ project: String, _ running: RunningDaemon
+    ) async throws -> [Int] {
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        await desk.rescan()
+        let index = await desk.index()
+        let item = try XCTUnwrap(index.item(number))
+        let file = project + "/.tracker/" + item.folder + (item.isEpic ? "/epic.md" : "/task.md")
+        return TrackerFormat.parse(try String(contentsOfFile: file, encoding: .utf8)).foreign
+    }
+
+    /// [value] as a count.
+    private static func count(_ value: JSONValue?) throws -> Int {
+        guard case let .number(number)? = value else {
+            return try XCTUnwrap(nil, "no number: \(String(describing: value))")
+        }
+        return Int(number)
+    }
+
+    /// The last entry of an answer about one item.
+    private static func lastEntry(_ answer: HelperRouteResponse) throws -> [String: JSONValue] {
+        guard case let .array(list)? = answer.payload["entries"], case let .object(last)? = list.last else {
+            return try XCTUnwrap(nil, "no entries in \(answer.payload)")
+        }
+        return last
+    }
+
+    /// The holder's own entry is its own; another session's in the same
+    /// task is marked another's, and the holder is told of it as of the
+    /// owner's comment, the writer not (task 252).
+    func testAnotherSessionsPostIsMarkedAndItsHolderTold() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, second: true)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await Self.ask(running, .takeTask, ["task": .number(1)])
+        _ = await Self.notice(running)
+
+        let own = try await Self.ask(running, .postTask, ["task": .number(1), "text": .string("On it.")])
+        XCTAssertEqual(own.type, "tracker_posted")
+        let afterOwn = try await Self.foreignPlaces(1, project, running)
+        XCTAssertEqual(afterOwn, [])
+        let ownNote = await Self.notice(running)
+        XCTAssertNil(ownNote)
+
+        let theirs = try await Self.ask(
+            running, .postTask, ["task": .number(1), "text": .string("The login form is mine too.")],
+            as: Self.secondCaller)
+        let entries = try Self.count(theirs.payload["entries"])
+        let afterTheirs = try await Self.foreignPlaces(1, project, running)
+        XCTAssertEqual(afterTheirs, [entries - 1])
+        let toldNote = await Self.notice(running)
+        let told = try XCTUnwrap(toldNote)
+        XCTAssertTrue(told.contains("Saqlume: session second wrote in task 1 \"Fix the login\""), told)
+        XCTAssertTrue(told.contains("not the owner's"), told)
+        XCTAssertFalse(told.hasPrefix("Saqlume: the owner"), told)
+        let writer = await Self.notice(running, session: Self.secondSession)
+        XCTAssertNil(writer)
+
+        // The holder reads them as new, as the owner's comment; the answer
+        // says they are another session's.
+        let read = try Self.lastEntry(try await Self.ask(running, .describeTracker, ["task": .number(1)]))
+        XCTAssertEqual(read["foreign"], .bool(true))
+        XCTAssertEqual(read["new"], .bool(true))
+        let again = try Self.lastEntry(try await Self.ask(running, .describeTracker, ["task": .number(1)]))
+        XCTAssertEqual(again["foreign"], .bool(true))
+        XCTAssertNil(again["new"])
+        await running.runtime.shutdown()
+    }
+
+    /// A task nobody living holds has no session of its own: an entry there
+    /// is another's, and no one is told (task 252).
+    func testAPostInATaskNobodyHoldsIsAnothers() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+
+        let posted = try await Self.ask(running, .postTask, ["task": .number(1), "text": .string("A thought.")])
+
+        let entries = try Self.count(posted.payload["entries"])
+        let places = try await Self.foreignPlaces(1, project, running)
+        XCTAssertEqual(places, [entries - 1])
+        let told = await Self.notice(running)
+        XCTAssertNil(told)
+        let held = await running.daemon.trackerState.unseenEvents
+        XCTAssertTrue(held.isEmpty, "\(held)")
+        await running.runtime.shutdown()
+    }
+
+    /// The lead of an epic is at work on its tasks nobody holds: its entry
+    /// there is its own, another session's is another's, told to the lead;
+    /// in a task of the epic another session holds, the lead's is another's
+    /// too, told to that holder (task 252).
+    func testTheLeadOfAnEpicIsAtWorkOnItsTasks() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, second: true)
+        defer { fixture.remove() }
+        _ = try await Self.epicWithATask(project, running)
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("add_task"), "title": .string("Receipts"), "epic": .number(1)]),
+            context: Self.windowCaller)
+        await running.daemon.runSamplingCycle()
+        _ = try await Self.ask(running, .takeTask, ["epic": .number(1)])
+        _ = await Self.notice(running)
+
+        _ = try await Self.ask(running, .postTask, ["task": .number(2), "text": .string("Split it.")])
+        let leads = try await Self.foreignPlaces(2, project, running)
+        XCTAssertEqual(leads, [])
+        _ = try await Self.ask(running, .postTask, ["epic": .number(1), "text": .string("Planned.")])
+        let epics = try await Self.foreignPlaces(1, project, running)
+        XCTAssertEqual(epics, [])
+
+        _ = try await Self.ask(
+            running, .postTask, ["task": .number(2), "text": .string("Seen a bug.")], as: Self.secondCaller)
+        let others = try await Self.foreignPlaces(2, project, running)
+        XCTAssertEqual(others.count, 1)
+        let toLeadNote = await Self.notice(running)
+        let toLead = try XCTUnwrap(toLeadNote)
+        XCTAssertTrue(toLead.contains("session second wrote in task 2 \"Refunds\""), toLead)
+
+        _ = try await Self.ask(running, .takeTask, ["task": .number(3)], as: Self.secondCaller)
+        _ = await Self.notice(running, session: Self.secondSession)
+        _ = try await Self.ask(running, .postTask, ["task": .number(3), "text": .string("Look here.")])
+        let theirs = try await Self.foreignPlaces(3, project, running)
+        XCTAssertEqual(theirs.count, 1)
+        let toHolderNote = await Self.notice(running, session: Self.secondSession)
+        let toHolder = try XCTUnwrap(toHolderNote)
+        XCTAssertTrue(toHolder.contains("session tracker wrote in task 3 \"Receipts\""), toHolder)
+        await running.runtime.shutdown()
+    }
+
+    /// With patience, the note waits for the window: the list it reads
+    /// after the entry carries it in `words`, until the window says it
+    /// printed it; a word that it could not leaves it as a note at once
+    /// (task 252).
+    func testTheNoteOfAnotherSessionsPostGoesThroughTheWindow() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(
+            agentCwd: project, second: true, eventPatience: .seconds(600))
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await Self.ask(running, .takeTask, ["task": .number(1)])
+        _ = await Self.notice(running)
+
+        func post() async throws -> [String: JSONValue] {
+            _ = try await Self.ask(
+                running, .postTask, ["task": .number(1), "text": .string("Hi.")], as: Self.secondCaller)
+            let listed = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+            guard case let .array(words)? = listed.payload["words"], words.count == 1,
+                  case let .object(word) = words[0]
+            else { return try XCTUnwrap(nil, "no word in \(listed.payload)") }
+            return word
+        }
+
+        let word = try await post()
+        XCTAssertEqual(word["session"], .string("claude \(Self.claudeSession)"))
+        XCTAssertEqual(word["process"], LiveHelperDaemon.processObject(Self.agent.identity))
+        XCTAssertTrue(word["text"]?.text?.contains("session second wrote in task 1") ?? false, "\(word)")
+        let early = await Self.notice(running)
+        XCTAssertNil(early)
+        // Until it is printed, every list carries it.
+        let again = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+        XCTAssertNotNil(again.payload["words"])
+        _ = try await running.daemon.handle(
+            try Self.seenWord(project, [try XCTUnwrap(word["id"]?.text)]), context: Self.windowCaller)
+        let seen = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+        XCTAssertNil(seen.payload["words"])
+        let printed = await Self.notice(running)
+        XCTAssertNil(printed)
+
+        let missed = try await post()
+        _ = try await running.daemon.handle(
+            try Self.missedWord(project, [try XCTUnwrap(missed["id"]?.text)]), context: Self.windowCaller)
+        let toldNote = await Self.notice(running)
+        let told = try XCTUnwrap(toldNote)
+        XCTAssertTrue(told.contains("session second wrote in task 1"), told)
+        let after = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+        XCTAssertNil(after.payload["words"])
+        await running.runtime.shutdown()
+    }
+
+    /// Another session's «принимаю» is no owner's word: the stage at the
+    /// gate stays waiting (task 252).
+    func testAnotherSessionsWordAcceptsNothing() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, second: true)
+        defer { fixture.remove() }
+        let wait = try await Self.waitingAtTheFirstGate(project, running)
+
+        _ = try await Self.ask(
+            running, .postTask, ["task": .number(1), "text": .string("принимаю")], as: Self.secondCaller)
+
+        let doc = TrackerFormat.parse(try Self.taskFile(project))
+        XCTAssertEqual(doc.waitSince, wait)
+        XCTAssertNil(doc.accepted)
+        XCTAssertEqual(doc.foreign, [doc.entries.count - 1])
+        await running.runtime.shutdown()
+    }
+}

@@ -1465,6 +1465,57 @@ void main() {
         expect(written(tester), isEmpty);
       }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+      // The review of task 219, round 1, finding 2.
+      testWidgets('a press on their line folds them open and gives the '
+          'prompt the keys, as Escape does', (tester) async {
+        await showOffers(tester);
+        await tester.pump();
+        await tester.tap(line);
+        await tester.pump();
+        await tester.pump();
+        expect(opened, findsOneWidget);
+        expect(keyed(tester), isFalse);
+        await tester.tap(line);
+        await tester.pump();
+        await tester.pump();
+        expect(opened, findsNothing);
+        expect(place.value, const OffersPlace());
+        expect(keyed(tester), isTrue, reason: 'keys at the prompt');
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      // The review of task 219, round 1, finding 1: requirement 21.
+      testWidgets('a picker come while the keys are in them gives them to its '
+          'card; so does the next one over them opened under the card', (
+        tester,
+      ) async {
+        await showOffers(tester);
+        await tester.pump();
+        await tester.tap(line);
+        await tester.pump();
+        await tester.pump();
+        expect(keyed(tester), isFalse);
+        await showOffers(tester, row: picking());
+        await tester.pump();
+        await tester.pump();
+        expect(opened, findsNothing);
+        expect(PickerCard.holdsKeys(), isTrue, reason: 'keys at the picker');
+        // Opened under the card (Ч-А), the keys in them.
+        await tester.tap(line);
+        await tester.pump();
+        await tester.pump();
+        expect(opened, findsOneWidget);
+        expect(PickerCard.holdsKeys(), isFalse);
+        await showOffers(tester, row: picking(id: 'p2'));
+        await tester.pump();
+        await tester.pump();
+        expect(opened, findsNothing);
+        expect(
+          PickerCard.holdsKeys(),
+          isTrue,
+          reason: 'keys at the next picker',
+        );
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
       testWidgets('with the console\'s tab shown none stand', (tester) async {
         await show(
           tester,
@@ -3130,6 +3181,9 @@ final class _Offers extends ChangeNotifier implements SessionOffers {
 
   @override
   final List<SessionOffer> offers;
+
+  @override
+  bool get known => true;
 
   @override
   Future<String?> decide(

@@ -194,6 +194,50 @@ class _PickerCardState extends State<PickerCard> {
   /// the options' count for the field of the owner's own words.
   late final List<int> _at = [for (final _ in _questions) 0];
 
+  /// The rows of each question, its options' and its field's last, by the
+  /// item's index: brought into sight as the pointer comes to one.
+  late final List<List<GlobalKey>> _rows = [
+    for (final question in _questions)
+      [for (var at = 0; at <= question.options.length; at++) GlobalKey()],
+  ];
+
+  /// What the keys came to brought into sight in the frame to come: the
+  /// card stands in a scroll no higher than most of the Conversation, and
+  /// the pointer went past its edge (review of task 209, finding 3).
+  /// [down], the way they went; null, either.
+  void _reveal(BuildContext? Function() target, {bool? down}) {
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (mounted) _show(target(), down: down);
+      })
+      ..ensureVisualUpdate();
+  }
+
+  static void _show(BuildContext? target, {bool? down}) {
+    if (target == null || !target.mounted) return;
+    for (final policy in [
+      if (down ?? true) ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+      if (!(down ?? false)) ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+    ]) {
+      unawaited(
+        Scrollable.ensureVisible(
+          target,
+          alignmentPolicy: policy,
+          duration: Duration.zero,
+        ),
+      );
+    }
+  }
+
+  /// The row of item [at] of question [index].
+  BuildContext? _rowOf(int index, int at) => _rows[index][at].currentContext;
+
+  /// Where the keys are on tab [at]: «Submit», or its question's row the
+  /// pointer is on.
+  BuildContext? _placeOf(int at) => at >= _questions.length
+      ? _sendKeys.context
+      : _rowOf(at, _at[at].clamp(0, _questions[at].options.length));
+
   /// The texts of the picker's questions, which its draft is kept with.
   List<String> get _texts => [
     for (final question in _questions) question.question,
@@ -213,7 +257,15 @@ class _PickerCardState extends State<PickerCard> {
       since: widget.picker.since,
     );
     if (draft != null) _restore(draft);
-    _tab = draft?.tab ?? _keys ?? _firstUnanswered();
+    // One question has no tabs, «Submit» none: a draft of the build before
+    // them, or one kept on «Submit», would lock the keys out of its options
+    // (review of task 209, finding 2).
+    _tab = _tabbed ? draft?.tab ?? _keys ?? _firstUnanswered() : 0;
+    // Shown again, the card's scroll starts at the top, and the pointer
+    // its draft kept may stand past the edge, Enter choosing an item out
+    // of sight (review 2 of task 209, finding 1). Not on [_take]: the keys
+    // come back to the card from under a file too.
+    if (draft != null) _reveal(() => _placeOf(_tab));
     _values = [for (final own in _own) own.value];
     for (final (index, own) in _own.indexed) {
       own.addListener(() => _ownMoved(index));
@@ -534,7 +586,7 @@ class _PickerCardState extends State<PickerCard> {
       return;
     }
     if (_questions[index].multiSelect) {
-      _sendKeys.requestFocus();
+      _toSend();
       return;
     }
     _send(_answers);
@@ -556,16 +608,25 @@ class _PickerCardState extends State<PickerCard> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _tab != at) return;
       _nodeOf(at).requestFocus();
+      _show(_placeOf(at));
     });
   }
 
   /// The pointer of question [index] to item [to], the keys with it: the
   /// field's for the field, the options' else.
   void _point(int index, int to) {
+    final down = to > _at[index];
     setState(() => _at[index] = to);
     _keep();
     (to == _questions[index].options.length ? _focus[index] : _listKeys)
         .requestFocus();
+    _reveal(() => _rowOf(index, to), down: down);
+  }
+
+  /// The keys on «Submit» under the one question, in sight.
+  void _toSend() {
+    _sendKeys.requestFocus();
+    _reveal(() => _sendKeys.context, down: true);
   }
 
   /// Command-Enter, wherever the keys are on the card: sent as «Submit»
@@ -650,7 +711,7 @@ class _PickerCardState extends State<PickerCard> {
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowDown) {
-      if (!_tabbed && _questions[index].multiSelect) _sendKeys.requestFocus();
+      if (!_tabbed && _questions[index].multiSelect) _toSend();
       return KeyEventResult.handled;
     }
     if (empty && key == LogicalKeyboardKey.arrowLeft) {
@@ -846,21 +907,27 @@ class _PickerCardState extends State<PickerCard> {
         ],
       ),
       for (final (option, item) in question.options.indexed)
-        PickerRow(
-          key: ValueKey('picker-option-$index-$option'),
-          grid: ink.grid,
-          pointer: pointing && at == option,
-          mark: mark(_picked[index].contains(option)),
-          label: item.label,
-          description: item.description,
-          onTap: () => _click(index, option),
+        KeyedSubtree(
+          key: _rows[index][option],
+          child: PickerRow(
+            key: ValueKey('picker-option-$index-$option'),
+            grid: ink.grid,
+            pointer: pointing && at == option,
+            mark: mark(_picked[index].contains(option)),
+            label: item.label,
+            description: item.description,
+            onTap: () => _click(index, option),
+          ),
         ),
-      PickerRow(
-        key: ValueKey('picker-own-row-$index'),
-        grid: ink.grid,
-        pointer: pointing && at == count,
-        mark: mark(own.text.trim().isNotEmpty),
-        field: _ownField(index, ink, words, lit: pointing && at == count),
+      KeyedSubtree(
+        key: _rows[index][count],
+        child: PickerRow(
+          key: ValueKey('picker-own-row-$index'),
+          grid: ink.grid,
+          pointer: pointing && at == count,
+          mark: mark(own.text.trim().isNotEmpty),
+          field: _ownField(index, ink, words, lit: pointing && at == count),
+        ),
       ),
     ];
   }

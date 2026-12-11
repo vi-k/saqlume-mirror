@@ -45,6 +45,7 @@ void main() {
           'author': entry.author,
           'text': entry.text,
           'edited': entry.edited,
+          'foreign': entry.foreign,
         },
     ],
     'files': files,
@@ -195,6 +196,40 @@ void main() {
       '',
       '${'◇ ${words.todoTrackerNoteCreated}'.padRight(34)}15:12',
     ]);
+  });
+
+  // Task 252: «маленький квадрат, желтый из палитры, текст тоже желтым»,
+  // «время и имя тоже жёлтым» (the owner, 2026-12-10).
+  test("another session's entry has a small square, its name aside, all "
+      'in its ink', () {
+    final shown = page(
+      task([
+        said('session app', 'Mine.'),
+        TrackerEntry(
+          at: '2026-11-19 15:11',
+          author: 'session other',
+          text: 'Theirs.',
+          foreign: true,
+        ),
+        // Only a session's entry is drawn another's: the mark on the
+        // owner's is passed over.
+        TrackerEntry(
+          at: '2026-11-19 15:12',
+          author: 'owner',
+          text: 'fix it',
+          foreign: true,
+        ),
+      ]),
+      columns: 60,
+    );
+    expect([for (final f in shown.frames) f.mark], ['⏺', '▪', '❯']);
+    expect(
+      [for (final f in shown.frames) f.ink],
+      [0, MdInk.otherSession, MdInk.said],
+    );
+    expect([for (final f in shown.frames) f.markInk], [0, MdInk.bold, 0]);
+    expect(shown.frames[1].aside, 'other · 15:11 ');
+    expect(drawn(shown)[2], '${'▪ Theirs.'.padRight(26)}other · 15:11');
   });
 
   test("the owner's words are markdown, a note's are plain", () {

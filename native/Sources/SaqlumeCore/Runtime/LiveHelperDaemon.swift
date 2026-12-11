@@ -687,6 +687,11 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// said. Read from its file when the paths are known and written back
     /// by the cycle after a change. See `takeRateLimits(_:)`.
     var sessionContextBook = SessionContextBook()
+    /// What each session's status line last said of its login's limits, to
+    /// tell a new answer from an idle repeat. Read from its file when the
+    /// paths are known and written back by the cycle after a change. See
+    /// `takeRateLimits(_:)`.
+    var sessionLimitsBook = SessionLimitsBook()
     /// The hook configurations' stamp Codex's server state was last read
     /// at, and whether it gave Codex's sessions the lease tools. See
     /// `readCodexLeaseTools()`.
@@ -1003,6 +1008,12 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         baseDirectory.appendingPathComponent("session-context.json")
     }
 
+    /// Where `SessionLimitsBook` keeps the sessions' last limits, beside the
+    /// settings.
+    static func sessionLimitsURL(in baseDirectory: URL) -> URL {
+        baseDirectory.appendingPathComponent("session-limits.json")
+    }
+
     func requireStopCoordinator() throws -> StopCoordinator {
         guard let stopCoordinator else { throw LiveHelperDaemonError.stageUnavailable }
         return stopCoordinator
@@ -1041,6 +1052,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         sessionContextBook.forget(outrunBy: { [writes = dependencies.conversationWrites] in
             writes.lastWritten(ofClaude: $0)
         })
+        sessionLimitsBook = SessionLimitsBook.load(from: Self.sessionLimitsURL(in: paths.baseDirectory))
         let source = dependencies.embeddedHookURL
             ?? bundle.bundleURL.appendingPathComponent("Contents/Resources/bin/saqlume-hook")
         foundation = RuntimeFoundation(

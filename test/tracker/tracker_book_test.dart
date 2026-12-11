@@ -2934,6 +2934,63 @@ void main() {
         expect(idsOf('tracker_events_missed'), [project, '1-1']);
         expect(idsOf('tracker_events_seen'), isEmpty);
       });
+
+      // Task 252: the note of another session's entry comes in the list the
+      // window reads after it, not in an answer of a change of its own.
+      test('a note of another session\'s entry in a list is printed once '
+          'into the console of the session at work', () async {
+        final console = FakeSessionInput();
+        final items = [itemJson(2, title: 'Pay', session: 'claude a1')];
+        await over(items, fakeSessions(inputs: {'claude a1': console}));
+        final word = {
+          'id': '0-9',
+          'number': 0,
+          'session': 'claude a1',
+          'text': 'Saqlume: session b wrote in task 2 "Pay".',
+        };
+        helper.reply('tracker_list', {
+          ...listJson(project, revision: 3, items: items),
+          'words': [word],
+        });
+        helper.publish(snapshotWith({project: 3}));
+        await pumpEventQueue();
+
+        expect(console.sent, ['Saqlume: session b wrote in task 2 "Pay".']);
+        expect(idsOf('tracker_events_seen'), [project, '0-9']);
+
+        // A list read before the helper took the word carries it again:
+        // it is not printed twice.
+        helper.reply('tracker_list', {
+          ...listJson(project, revision: 4, items: items),
+          'words': [word],
+        });
+        helper.publish(snapshotWith({project: 4}));
+        await pumpEventQueue();
+        expect(console.sent, hasLength(1));
+      });
+
+      test('a note of another session\'s entry for a console not taking '
+          'words is said missed', () async {
+        final console = FakeSessionInput(ready: false);
+        final items = [itemJson(2, title: 'Pay', session: 'claude a1')];
+        await over(items, fakeSessions(inputs: {'claude a1': console}));
+        helper.reply('tracker_list', {
+          ...listJson(project, revision: 3, items: items),
+          'words': [
+            {
+              'id': '0-9',
+              'number': 0,
+              'session': 'claude a1',
+              'text': 'Saqlume: session b wrote in task 2 "Pay".',
+            },
+          ],
+        });
+        helper.publish(snapshotWith({project: 3}));
+        await pumpEventQueue();
+
+        expect(console.sent, isEmpty);
+        expect(idsOf('tracker_events_missed'), [project, '0-9']);
+      });
     });
   });
 

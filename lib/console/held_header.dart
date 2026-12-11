@@ -5,7 +5,7 @@ import '../panel/block_arrangement.dart' show CompactBlockKind;
 import '../panel/block_colour.dart' show blockPaint;
 import '../panel/blocks/section_colours.dart';
 import '../panel/compact_block.dart'
-    show headingBand, tintedGround, tintedOutline;
+    show headingBand, loudIn, quietIn, tintedGround, tintedOutline;
 import '../todo/todo_row_parts.dart' show todoMarkWidth;
 import '../tracker/tracker_model.dart' show TrackerStatus;
 import '../tracker/tracker_row_parts.dart' show TrackerTypeSign, trackerGlyph;
@@ -232,13 +232,14 @@ class _HeldHeaderState extends State<HeldHeader> {
 }
 
 /// The tasks closed of [closed], a chip each, wrapping, [HeldHeader.gap]
-/// apart both ways.
-Widget _closedRow(List<ClosedTask> closed, {required Key key}) => Wrap(
-  key: key,
-  spacing: HeldHeader.gap,
-  runSpacing: HeldHeader.gap,
-  children: [for (final task in closed) _ClosedChip(task)],
-);
+/// apart both ways; on the ground of a section in [tint], none outside one.
+Widget _closedRow(List<ClosedTask> closed, {required Key key, Color? tint}) =>
+    Wrap(
+      key: key,
+      spacing: HeldHeader.gap,
+      runSpacing: HeldHeader.gap,
+      children: [for (final task in closed) _ClosedChip(task, tint: tint)],
+    );
 
 /// What [stages] builds ([HeldStages.read]), under [key], which the item
 /// keeps in every view: a turn of the view moves its reading, read once,
@@ -367,14 +368,14 @@ class _EpicSection extends StatelessWidget {
           spacing: HeldHeader.gap,
           runSpacing: HeldHeader.gap,
           children: [
-            for (final task in closed) _ClosedChip(task),
-            for (final keyed in tasks) _LinePlate(keyed, on: ground),
+            for (final task in closed) _ClosedChip(task, tint: colour),
+            for (final keyed in tasks) _LinePlate(keyed, epic: paint),
           ],
         ),
       if (view != HeldView.line) ...[
         if (closed.isNotEmpty)
-          _closedRow(closed, key: ValueKey('held-$n-closed')),
-        for (final keyed in tasks) _TaskPlate(keyed, view: view, on: ground),
+          _closedRow(closed, key: ValueKey('held-$n-closed'), tint: colour),
+        for (final keyed in tasks) _TaskPlate(keyed, view: view, epic: paint),
       ],
     ];
     final progress = section.progress;
@@ -517,50 +518,89 @@ class _EpicSection extends StatelessWidget {
   }
 }
 
-/// The corners of a task's plate, in every view.
+/// The paint of [task]'s plate, standing in the section of an epic in
+/// [epic], none of no epic: its block's ([blockPaint]); in its epic, when
+/// its block wears the epic's paint, that paint a step on, as the Agents
+/// block paints a section inside another with no colour of its own
+/// ([SectionPaint.nested], [paintSections]). A block of a colour of its
+/// own, other than the epic's, keeps it, as a section the owner coloured
+/// does (task 260).
+SectionPaint _platePaint(
+  BuildContext context,
+  HeldTask task,
+  SectionPaint? epic,
+) {
+  final own = blockPaint(context, task.block);
+  return epic != null && own == epic ? epic.nested : own;
+}
+
+/// The corners of the plate of a task of no epic, in every view.
 const _plateRadius = BorderRadius.all(Radius.circular(4));
 
-/// The frame of a task's plate standing on its epic's ground: a line of its
-/// block's colour, with no fill, drawn over the plate inside its edges, so
-/// that the plate is as large as a solid one and what it holds stands where
-/// it stood (task 260). The block's colour itself, not the step on of the
-/// stages ahead ([TrackerStageInks.ahead]), so that the plate's frame is not
-/// taken for a stage's: it stands at 3.09:1 or more on an epic's ground of
-/// its colour in the dark theme, 3.61:1 in the light one.
-BoxDecoration _plateFrame(Color colour) => BoxDecoration(
-  border: Border.all(color: colour),
-  borderRadius: _plateRadius,
-);
+/// The corners of a task's plate [depth] sections in: those of no epic its
+/// own, in its epic a section's ([_EpicSection.radius]).
+BorderRadius _plateCorners(int depth) => depth == 0
+    ? _plateRadius
+    : const BorderRadius.all(Radius.circular(_EpicSection.radius));
 
-/// A task the session holds, in the full view or the compact one: of no
-/// epic on a plate of its block's colour; standing on its epic's ground
-/// [on], a contour of that colour with no fill of its own, the epic's ground
-/// under it (task 260). On it the sign of its kind, which a press turns;
-/// its number and title, which a press opens it by; its state's pill on the
-/// right, on no more than [HeldHeader.stateShare] of the line, in the
-/// compact view only when it says more than that it is at work. Under them
-/// its stages as pills in the full view; in the compact one its stages as
-/// cells after the title, under it when they do not fit. The stages take
-/// their colours from what they stand on: the plate, or the epic's ground.
+/// The ground of a task's plate in its block's colour [colour], [depth]
+/// sections in — 0 of no epic, 1 in its epic — as the Agents block lays a
+/// section that deep ([tintedGround]): «сделай фон задач как у вложенных
+/// разделов в агентах» (the owner, 2026-12-10 16:59).
+Color _plateGround(ThemeData theme, Color colour, int depth) =>
+    tintedGround(theme, colour, depth: depth);
+
+/// The line round a task's plate in its epic, as round a section inside
+/// another on the Agents block: its colour [colour] at half
+/// ([tintedOutline]), one point wide, a section's corners — «и цвет контура
+/// тоже. и в целом сверь цвета. должно быть также у агентов» (the owner,
+/// 2026-12-10 16:59). None of no epic.
+BoxDecoration? _plateLine(Color colour, int depth) => depth == 0
+    ? null
+    : BoxDecoration(
+        border: Border.all(color: tintedOutline(colour)),
+        borderRadius: _plateCorners(depth),
+      );
+
+/// The colour of a task's title on its plate in its block's colour
+/// [colour]: the name of a row on a section's ground in the Agents block
+/// ([loudIn]) — «цвета текста нужно везде поправить по тому же принципу,
+/// как в агентах» (the owner, 2026-12-10 17:00).
+Color? _titleColour(ThemeData theme, Color colour) =>
+    loudIn(theme, theme.textTheme.bodySmall, colour)?.color;
+
+/// A task the session holds, in the full view or the compact one, on a
+/// plate as the Agents block draws a section [depth] in: of no epic on its
+/// block's colour as one at the top; in its epic in the epic's colour a
+/// step on ([_platePaint]), its ground a step stronger, a line round it, as
+/// a section inside another (task 260). On
+/// it the sign of its kind, which a press turns; its number and title,
+/// which a press opens it by; its state's pill on the right, on no more
+/// than [HeldHeader.stateShare] of the line, in the compact view only when
+/// it says more than that it is at work. Under them its stages as pills in
+/// the full view; in the compact one its stages as cells after the title,
+/// under it when they do not fit. The stages take their colours from the
+/// plate.
 class _TaskPlate extends StatelessWidget {
-  const _TaskPlate(this.keyed, {required this.view, this.on});
+  const _TaskPlate(this.keyed, {required this.view, this.epic});
 
   final _Keyed keyed;
   final HeldView view;
 
-  /// The ground of the epic the plate stands in, none for a task of no
-  /// epic.
-  final Color? on;
+  /// The paint of the epic's section the plate stands in, none of no epic.
+  final SectionPaint? epic;
+
+  /// How many sections the plate stands in: 1 in its epic, 0 of none.
+  int get depth => epic == null ? 0 : 1;
 
   @override
   Widget build(BuildContext context) {
     final task = keyed.task;
     final theme = Theme.of(context);
     final brightness = theme.brightness;
-    final paint = blockPaint(context, task.block);
+    final paint = _platePaint(context, task, epic);
     final colour = paint.colour(brightness);
-    final on = this.on;
-    final plate = on ?? tintedGround(theme, colour);
+    final plate = _plateGround(theme, colour, depth);
     final title = _titleStyle(theme);
     final n = task.number;
     final stages = task.stages;
@@ -571,7 +611,7 @@ class _TaskPlate extends StatelessWidget {
         task,
         style: title,
         words: paint.words(brightness),
-        text: theme.colorScheme.onSurface,
+        text: _titleColour(theme, colour) ?? theme.colorScheme.onSurface,
       ),
     );
     final first = LayoutBuilder(
@@ -648,12 +688,13 @@ class _TaskPlate extends StatelessWidget {
     return Container(
       key: ValueKey('held-$n-plate'),
       padding: HeldHeader.platePadding(view),
-      decoration: on == null
-          ? BoxDecoration(color: plate, borderRadius: _plateRadius)
-          : null,
-      // Over the plate, not round it: a frame in [Container.decoration]
+      decoration: BoxDecoration(
+        color: plate,
+        borderRadius: _plateCorners(depth),
+      ),
+      // Over the plate, not round it: a line in [Container.decoration]
       // would add its width to the room the plate leaves.
-      foregroundDecoration: on == null ? null : _plateFrame(colour),
+      foregroundDecoration: _plateLine(colour, depth),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -688,30 +729,31 @@ class _TaskPlate extends StatelessWidget {
 /// right after it its stage now, solid, flush with the plate at the top,
 /// the bottom and the right, the corners the plate's: «в виде 3 у плашек
 /// задач между плашкой этапа и плашкой самой задачи убери паддинг» (the
-/// owner, 2026-12-09 20:50). Of no epic the plate is of its block's colour;
-/// standing on its epic's ground [on], its number has no fill of its own,
-/// and one frame of the block's colour goes round the number and the stage
-/// ([_plateFrame], task 260). Over it `#237 Title · Stage`; a press opens
-/// it. Its stages are read here too, though it shows no reason: the
-/// reading stays for the views that do ([HeldHeader]).
+/// owner, 2026-12-09 20:50). The plate is drawn as [_TaskPlate]'s, [depth]
+/// sections in: in its epic the line round it goes round the number and
+/// under the stage, which stays solid (task 260). Over it `#237 Title ·
+/// Stage`; a press opens it. Its stages are read here too, though it shows
+/// no reason: the reading stays for the views that do ([HeldHeader]).
 class _LinePlate extends StatelessWidget {
-  const _LinePlate(this.keyed, {this.on});
+  const _LinePlate(this.keyed, {this.epic});
 
   final _Keyed keyed;
 
-  /// The ground of the epic the plate stands in, none for a task of no
-  /// epic.
-  final Color? on;
+  /// The paint of the epic's section the plate stands in, none of no epic.
+  final SectionPaint? epic;
+
+  /// How many sections the plate stands in: 1 in its epic, 0 of none.
+  int get depth => epic == null ? 0 : 1;
 
   @override
   Widget build(BuildContext context) {
     final task = keyed.task;
     final theme = Theme.of(context);
     final brightness = theme.brightness;
-    final paint = blockPaint(context, task.block);
+    final paint = _platePaint(context, task, epic);
     final colour = paint.colour(brightness);
-    final on = this.on;
-    final plate = on ?? tintedGround(theme, colour);
+    final plate = _plateGround(theme, colour, depth);
+    final corners = _plateCorners(depth);
     final stages = task.stages;
     final now = stages == null
         ? null
@@ -721,16 +763,18 @@ class _LinePlate extends StatelessWidget {
     Widget read(Widget plate) => stages == null
         ? plate
         : _readStages(stages, keyed.stages, (_) => plate);
-    // One frame round the number and the stage, over them: as large as a
-    // plate with none.
-    Widget framed(Widget line) => on == null
-        ? line
-        : DecoratedBox(
-            key: ValueKey('held-$n-line-frame'),
-            position: DecorationPosition.foreground,
-            decoration: _plateFrame(colour),
-            child: line,
-          );
+    // The ground and the line under the number and the stage, as a section
+    // lays them under what it holds: the stage, clipped to the corners,
+    // covers its part of the line. No larger than a plate with no line.
+    Widget framed(Widget line) => DecoratedBox(
+      key: ValueKey('held-$n-line-plate'),
+      decoration: BoxDecoration(
+        color: plate,
+        border: _plateLine(colour, depth)?.border,
+        borderRadius: corners,
+      ),
+      child: line,
+    );
     return Tooltip(
       message: now == null
           ? '#$n ${task.title}'
@@ -743,14 +787,13 @@ class _LinePlate extends StatelessWidget {
             framed(
               ClipRRect(
                 key: ValueKey('held-$n-line'),
-                borderRadius: _plateRadius,
+                borderRadius: corners,
                 child: IntrinsicHeight(
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Container(
-                        color: on == null ? plate : null,
                         padding: const EdgeInsets.fromLTRB(6, 2, 5, 2),
                         alignment: Alignment.center,
                         child: Text(
@@ -808,11 +851,18 @@ class _LinePlate extends StatelessWidget {
 /// A task the session closed: the sign of how, a tick for done in the
 /// palette's green, a cross for dropped in its red, and its number, in a
 /// contour of the Archive block's colour with no fill, the same in every
-/// view. Over it its title; a press opens it (task 182).
+/// view. Over it its title; a press opens it (task 182). Its number in the
+/// quiet words of a row on the ground it stands on, of a section in [tint]
+/// or of none ([quietIn]), as the Agents block writes them: «цвета текста
+/// нужно везде поправить по тому же принципу, как в агентах» (the owner,
+/// 2026-12-10 17:00).
 class _ClosedChip extends StatelessWidget {
-  const _ClosedChip(this.task);
+  const _ClosedChip(this.task, {this.tint});
 
   final ClosedTask task;
+
+  /// The colour of the section the chip stands in, none outside one.
+  final Color? tint;
 
   @override
   Widget build(BuildContext context) {
@@ -853,7 +903,13 @@ class _ClosedChip extends StatelessWidget {
                   TextSpan(
                     text: ' #${task.number}',
                     style: style.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+                      color:
+                          quietIn(
+                            theme,
+                            theme.textTheme.bodySmall,
+                            tint,
+                          )?.color ??
+                          theme.colorScheme.onSurfaceVariant,
                     ),
                   ),
                 ],

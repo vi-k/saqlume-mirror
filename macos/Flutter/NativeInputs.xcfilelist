@@ -49,6 +49,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RuleThreshold.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RussianGrammar.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/SessionContext.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/SessionConversation.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/SessionLimits.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/SessionSummary.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/Settings.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/Snapshot.swift

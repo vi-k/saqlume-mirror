@@ -84,12 +84,26 @@ extension LiveHelperDaemon {
     /// cycle and the last pass of a shutdown all run; it stood in
     /// `runSamplingCycle()` at first, which the loop does not call, and the
     /// helper on the owner's screen wrote no file.
+    ///
+    /// The sessions' last limits go to their file the same way
+    /// (`SessionLimitsBook`): a session whose last word the file lacks says
+    /// it again after a restart as a session never heard of, merged by the
+    /// larger number.
     func saveSessionContext() {
-        guard sessionContextBook.unsaved, let base = foundation?.paths.baseDirectory else { return }
-        do {
-            try sessionContextBook.save(to: Self.sessionContextURL(in: base))
-        } catch {
-            logFailure(component: "sampling", operation: "session_context", error: error)
+        guard let base = foundation?.paths.baseDirectory else { return }
+        if sessionContextBook.unsaved {
+            do {
+                try sessionContextBook.save(to: Self.sessionContextURL(in: base))
+            } catch {
+                logFailure(component: "sampling", operation: "session_context", error: error)
+            }
+        }
+        if sessionLimitsBook.unsaved {
+            do {
+                try sessionLimitsBook.save(to: Self.sessionLimitsURL(in: base))
+            } catch {
+                logFailure(component: "sampling", operation: "session_limits", error: error)
+            }
         }
     }
 

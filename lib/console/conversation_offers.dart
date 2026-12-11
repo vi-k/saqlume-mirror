@@ -33,6 +33,12 @@ import 'prompt_rule.dart';
 abstract interface class SessionOffers implements Listenable {
   List<SessionOffer> get offers;
 
+  /// Whether the lists [offers] come from are read: no offer then is none
+  /// left, not none read yet. The rule that folds them for the next
+  /// («Н-А») waits for it: a window started with them kept open keeps them
+  /// so till they come (requirement 13).
+  bool get known;
+
   /// Sends the owner's [decision] on [offer], as a press under it in its
   /// feed does: the refusal in the owner's words, or none once it went.
   Future<String?> decide(SessionOffer offer, TrackerOfferDecision decision);
@@ -225,8 +231,8 @@ int offerTextLines(String? text, int columns) {
 ///
 /// The keys come to it with a press in it ([focusNode]): ←/→ and Tab over
 /// the tabs, ↓/↑ over the presses, Enter or Space presses the one lit,
-/// Escape folds them, open, as a press on their line does, and gives the
-/// keys back ([onKeysBack]), Command-C copies what the text has chosen. Nothing hints at them: «убери их» (the owner, 2026-12-10).
+/// Escape folds them, open, and gives the keys back ([onKeysBack]), as a
+/// press on their line that folds them does, Command-C copies what the text has chosen. Nothing hints at them: «убери их» (the owner, 2026-12-10).
 class ConversationOffers extends StatefulWidget {
   const ConversationOffers({
     super.key,
@@ -302,6 +308,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
     widget.offers.addListener(_changed);
     _focus.addListener(_keysMoved);
     _order = [for (final offer in widget.offers.offers) offer.key];
+    _forgetDone(building: true);
   }
 
   @override
@@ -317,6 +324,9 @@ class _ConversationOffersState extends State<ConversationOffers> {
       _focus.addListener(_keysMoved);
     }
     if (old.place.shown != widget.place.shown) _shownNow = null;
+    // Another session's, as History's drawer hands them on, or another
+    // place: whatever stood before.
+    _forgetDone(building: true);
   }
 
   @override
@@ -336,8 +346,8 @@ class _ConversationOffersState extends State<ConversationOffers> {
   }
 
   /// The offers changed: a refusal of one gone goes with it; the tab shown
-  /// gone, the one right of it is shown, or the last; the last gone, they
-  /// are folded again for the next («Н-А»).
+  /// gone, the one right of it is shown, or the last; none left, they are
+  /// folded again for the next ([_forgetDone]).
   void _changed({bool building = false}) {
     if (!mounted) return;
     final keys = [for (final offer in widget.offers.offers) offer.key];
@@ -348,9 +358,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
     final place = widget.place;
     if (keys.isEmpty) {
       _lit = null;
-      if (was.isNotEmpty && !place.isDefault) {
-        _tell(const OffersPlace(), building: building);
-      }
+      _forgetDone(building: building);
     } else if (place.shown case final shown?
         when !keys.contains(shown) && !keys.contains(_shownNow)) {
       final at = was.indexOf(shown);
@@ -365,6 +373,41 @@ class _ConversationOffersState extends State<ConversationOffers> {
       );
     }
     if (!building) setState(() {});
+  }
+
+  /// Whether none is left of the lists read while the session keeps them
+  /// open or on a tab: «Н-А», «после последнего решения запомненное
+  /// "раскрыто" сбрасывается, новые предложения придут свёрнутой строкой»
+  /// (the owner, 2026-12-10). By what stands, not by what went: the last
+  /// may go while they are not there to see it — the console's tab shown,
+  /// or this block another session's ([ConversationOffers.offers] handed
+  /// on) —, and a window started before the lists are read has none yet
+  /// ([SessionOffers.known], requirement 13).
+  bool get _done =>
+      !widget.place.isDefault &&
+      widget.offers.known &&
+      widget.offers.offers.isEmpty;
+
+  /// The tell of [_forgetDone] waits for the frame.
+  var _forgetting = false;
+
+  /// Forgets what the session kept, [_done]: after the frame while one is
+  /// built, if it is still so then — the block may be another session's by
+  /// that time.
+  void _forgetDone({bool building = false}) {
+    if (!_done) return;
+    if (!building &&
+        SchedulerBinding.instance.schedulerPhase !=
+            SchedulerPhase.persistentCallbacks) {
+      widget.onPlace(const OffersPlace());
+      return;
+    }
+    if (_forgetting) return;
+    _forgetting = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _forgetting = false;
+      if (mounted && _done) widget.onPlace(const OffersPlace());
+    });
   }
 
   /// Tells [ConversationOffers.onPlace] of [place]: after the frame while
@@ -404,11 +447,26 @@ class _ConversationOffersState extends State<ConversationOffers> {
       return;
     }
     _lit = null;
-    _tell(
-      widget.place.open
-          ? const OffersPlace()
-          : OffersPlace(open: true, shown: widget.place.shown),
-    );
+    if (!widget.place.open) {
+      // Opened with a press, they keep the keys it gave them (requirement
+      // 14).
+      _tell(OffersPlace(open: true, shown: widget.place.shown));
+      return;
+    }
+    // Folded with a press, the keys go back as with Escape: the folded line
+    // has nothing to do with them (the review of task 219, round 1,
+    // finding 2).
+    _tell(const OffersPlace());
+    _keysBack();
+  }
+
+  /// The keys back where they came from ([ConversationOffers.onKeysBack]).
+  void _keysBack() {
+    if (widget.onKeysBack case final back?) {
+      back();
+    } else {
+      _focus.unfocus();
+    }
   }
 
   void _show(SessionOffer offer) {
@@ -478,11 +536,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
       // сворачивает предложения» (the owner, 2026-12-10).
       if (_open) _tell(const OffersPlace());
       setState(() => _lit = null);
-      if (widget.onKeysBack case final back?) {
-        back();
-      } else {
-        _focus.unfocus();
-      }
+      _keysBack();
     } else {
       return _chosen.copyOn(event) ?? KeyEventResult.ignored;
     }

@@ -827,6 +827,14 @@ const double _rowAfterSectionGap = 1;
 /// агента сейчас имеет внешние паддинги - убери их».
 const double _sectionInset = 4;
 
+/// [_sectionGap] and [_sectionInset] for a section of another block laid
+/// as the Agents block lays one inside another: a task in its epic on the
+/// tracker's blocks (task 260).
+const double sectionGap = _sectionGap;
+
+/// See [sectionGap].
+const double sectionInset = _sectionInset;
+
 /// How round a section's corners are.
 const double _sectionRadius = 6;
 
@@ -3441,8 +3449,8 @@ Widget _onTheGroundOfTheRow({
 /// under the row the same day ([hereTint]), the row in its own colours.
 ///
 /// A row with no air of its own at its sides, as a tracker's, has the frame
-/// [around] it: on its very edges, where its outline under the pointer
-/// stands, its sign inside. Drawn in from them, the frame ran through the
+/// [around] it: on its very edges, where its ground lit under the pointer
+/// ends — and its outline stood till task 260 — its sign inside. Drawn in from them, the frame ran through the
 /// sign: «есть ощущение, что рамка уже, чем надо. значок выходит за границы
 /// рамки… и с боков, и снизу» (the owner, task 125). Past them it stood
 /// wider than the outline: «почему не можешь сделать рамку выделения

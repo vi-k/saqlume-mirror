@@ -648,12 +648,15 @@ final class MdLayout {
     if (aside == null || !_heads(index, first: first, room: room)) return;
     line
       ..pad(math.max(1, columns - aside.length - line.column))
-      // In its words' colour on a ground of their own, as «История 2»'s.
+      // In its words' colour on a ground of their own, as «История 2»'s;
+      // another session's name and time in its yellow, «время и имя тоже
+      // жёлтым» (the owner's task 252, 2026-12-10).
       ..add(
         aside,
         -1,
         MdInk.quiet |
-            (_frameAt(index)!.ink & (MdInk.accent | MdInk.step | MdInk.said)),
+            (_frameAt(index)!.ink &
+                (MdInk.accent | MdInk.step | MdInk.said | MdInk.otherSession)),
       );
   }
 

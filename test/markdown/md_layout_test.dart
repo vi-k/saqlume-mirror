@@ -585,6 +585,28 @@ void main() {
       expect(line.inks[label] & MdInk.accent, MdInk.accent);
     });
 
+    // «время и имя тоже жёлтым» (the owner, 2026-12-10, task 252): the
+    // aside of another session's entry is quiet in its yellow; another
+    // frame's aside keeps its own.
+    test("another session's aside wears its yellow, quiet", () {
+      final drawn = framed('чиню\n\nдело', const [
+        MdFrame(
+          start: 0,
+          mark: '▪',
+          ink: MdInk.otherSession,
+          aside: 'b · 10:00',
+        ),
+        MdFrame(start: 6, mark: '⏺', ink: MdInk.accent, aside: '10:01'),
+      ], columns: 30);
+      final theirs = drawn.line(0);
+      final name = theirs.text.indexOf('b ·');
+      expect(theirs.inks[name], MdInk.quiet | MdInk.otherSession);
+      final word = theirs.text.indexOf('ч');
+      expect(theirs.inks[word] & MdInk.otherSession, MdInk.otherSession);
+      final ours = drawn.line(2);
+      expect(ours.inks[ours.text.indexOf('10:01')], MdInk.quiet | MdInk.accent);
+    });
+
     test("a frame's mark wears its ink", () {
       final drawn = framed('чиню', const [
         MdFrame(start: 0, mark: '◆', ink: MdInk.accent | MdInk.bold),

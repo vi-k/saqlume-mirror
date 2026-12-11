@@ -108,6 +108,46 @@ struct RateLimitBook: Equatable, Sendable {
     /// One entry per login, in the order of `accountSlot` with `nil` first.
     var entries: [LoginRateLimits] = []
 
+    /// The session whose new numbers set each login's windows last, and when,
+    /// by the login's slot (`""` for the shared login), the session's id in
+    /// lower case; none when the numbers on file are of no known session —
+    /// read from the base at the start, or merged from a first word. Memory
+    /// of this helper alone: not written, and not part of what the book
+    /// says, so two books with the same entries are equal.
+    private var setBy: [String: Setter] = [:]
+
+    private struct Setter: Sendable {
+        let session: String
+        let at: Date
+    }
+
+    /// How long another session's new numbers hold off a word whose context
+    /// alone changed (`Source.newContext`): longer than two answers of two
+    /// sessions overlap, as one model request lasts seconds to a minute.
+    /// Past it the word is taken, so late numbers that set the windows hold
+    /// no longer than this. The second review round of task 262: without
+    /// it, an older answer's numbers come late held the number back for
+    /// minutes, and for hours on a login whose week stays at 0%.
+    static let newNumbersHold: TimeInterval = 120
+
+    static func == (lhs: RateLimitBook, rhs: RateLimitBook) -> Bool {
+        lhs.entries == rhs.entries
+    }
+
+    /// What a report is to the book (`SessionLimitsBook.Hearing`).
+    enum Source: Equatable, Sendable {
+        /// A first word of a session: merged by the larger number, a window
+        /// it leaves out kept.
+        case firstWord
+        /// The session's windows changed since its last word: its new
+        /// answer's numbers, taken as they are.
+        case newNumbers(session: String)
+        /// Only the session's context changed: an answer went on. Its
+        /// numbers are the ones of the answer's start, and another session's
+        /// new numbers since may be newer.
+        case newContext(session: String)
+    }
+
     enum Outcome: Equatable, Sendable {
         /// The windows of the login became other ones, or the login is new;
         /// the entry's moment is the report's.
@@ -139,18 +179,54 @@ struct RateLimitBook: Equatable, Sendable {
     /// `receivedAt` becomes the entry's moment only when the windows change,
     /// and never one before the moment on file: of two sessions racing, the
     /// one that read the clock first may arrive second.
+    ///
+    /// A session's new answer (`SessionLimitsBook`) is not merged: its
+    /// windows are the login's now, taken as they are, a lower number of the
+    /// same window too, and a window it does not say is one the login no
+    /// longer has. A change of plan put c2's week from 98% to 0%, its reset
+    /// where it was, and took its five-hour window away (task 262). The
+    /// rule of the larger number and of the kept window is for what is not
+    /// known to be new: the first word of a session (`Source.firstWord`).
+    ///
+    /// Claude Code takes the numbers from the headers at the start of an
+    /// answer, and runs the status line on each message of it. So a word
+    /// whose context alone changed (`Source.newContext`) says the numbers of
+    /// its answer's start, and another session's answer started later may
+    /// have said more since: two sessions at work would roll the number back
+    /// and forth. Such a word sets the windows only when no other session's
+    /// new numbers set them within `newNumbersHold` (`setBy`): its own did,
+    /// or numbers of no known session stand, as the base's after a restart,
+    /// whose week stays at 0% for hours while every answer only grows its
+    /// context, or the other session's are older than the hold.
     mutating func apply(
         accountSlot: String?,
         windows: [RateLimitWindowKind: RateLimitWindow],
-        receivedAt: Date
+        receivedAt: Date,
+        source: Source = .firstWord
     ) -> Outcome {
+        let key = accountSlot ?? ""
+        let taken: Bool
+        switch source {
+        case .firstWord:
+            taken = false
+        case let .newNumbers(session):
+            taken = true
+            setBy[key] = Setter(session: session.lowercased(), at: receivedAt)
+        case let .newContext(session):
+            if let owner = setBy[key], owner.session != session.lowercased(),
+               receivedAt.timeIntervalSince(owner.at) <= Self.newNumbersHold {
+                return .confirmed
+            }
+            taken = true
+        }
         if let index = entries.firstIndex(where: { $0.accountSlot == accountSlot }) {
             let stored = entries[index].windows
             var merged: [RateLimitWindowKind: RateLimitWindow] = [:]
             for kind in RateLimitWindowKind.allCases {
-                merged[kind] = Self.merged(stored[kind], windows[kind])
+                merged[kind] = taken ? windows[kind] : Self.merged(stored[kind], windows[kind])
             }
             guard merged != stored else { return .confirmed }
+            if !taken { setBy[key] = nil }
             entries[index].windows = merged
             entries[index].receivedAt = max(entries[index].receivedAt, receivedAt)
             return .changed

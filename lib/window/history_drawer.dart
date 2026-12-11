@@ -412,8 +412,15 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !_underADialog()) _console()?.requestFocus();
       });
-    } else if (full && picking && !wasPicking && _prompt.hasFocus) {
+    } else if (full &&
+        picking &&
+        (!wasPicking ||
+            old.session?.picker?.id != widget.session?.picker?.id) &&
+        (_prompt.hasFocus || _offersKeys.hasFocus)) {
       // The picker come on the page hides the prompt: its keys to the card.
+      // So from the offers under it, which it folds («П-Б»), opened under
+      // the picker before it too («Ч-А»): requirement 21 (the review of
+      // task 219, round 1, finding 1).
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && widget.place.full) _keysToPrompt();
       });

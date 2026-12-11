@@ -239,7 +239,9 @@ enum TrackerChange: Equatable, Sendable {
     /// wire.
     case rekeyHolders([TrackerRekey])
     /// A comment of a session's.
-    case post(number: Int, by: TrackerAgent, text: String)
+    /// A session's entry; [foreign] when another session than the one at
+    /// work on the item wrote it (task 252).
+    case post(number: Int, by: TrackerAgent, text: String, foreign: Bool = false)
     /// The owner's words to the session `holder`, typed into its console:
     /// an entry of the owner's in the feed of the item it holds, read at
     /// once when no other of theirs waits there, for the session has them.
@@ -484,7 +486,7 @@ extension TrackerChange {
         case let .reopen(number): "Reopen task \(number)"
         case let .forget(number, _): "Forget task \(number)"
         case .rekeyHolder, .rekeyHolders: "Hand #… to another session"
-        case let .post(number, _, _): "Session post on #\(number)"
+        case let .post(number, _, _, _): "Session post on #\(number)"
         case let .ownerSaid(number, _, _, _, _, _): "Owner's words in #\(number)"
         case let .agentStatus(number, _, status, _, _, _, _, _, _): "#\(number) is \(status.rawValue) by a session"
         case let .agentStage(number, _, stage, _, _, _): "#\(number) on stage \(stage) by a session"
@@ -2042,8 +2044,8 @@ actor TrackerDesk {
             return try rekeyHolders([TrackerRekey(from: from, to: to, process: process, bare: bare)])
         case let .rekeyHolders(moves):
             return try rekeyHolders(moves)
-        case let .post(number, by, text):
-            try post(number: number, by: by, text: text)
+        case let .post(number, by, text, foreign):
+            try post(number: number, by: by, text: text, foreign: foreign)
             return true
         case let .ownerSaid(number, holder, text, addressee, process, workflow):
             return try ownerSaid(
@@ -3328,6 +3330,7 @@ actor TrackerDesk {
         }
         counted.setEdited(moved(doc.edited))
         counted.setCommented(moved(doc.commented))
+        counted.setForeign(moved(doc.foreign))
         counted.setAddressed(Dictionary(uniqueKeysWithValues: doc.addressed.compactMap { place, task in
             place == index ? nil : (place > index ? place - 1 : place, task)
         }))
@@ -3354,9 +3357,11 @@ actor TrackerDesk {
         let doc = TrackerFormat.parse(text)
         guard !doc.headerBroken else { return false }
         let upTo = min(entries, doc.entries.count)
+        // Another session's entries are read as the owner's are (task 252).
+        let foreign = Set(doc.foreign)
         let fresh =
             upTo > doc.read
-            && doc.entries[doc.read..<upTo].contains(where: { $0.author == "owner" })
+            && (doc.read..<upTo).contains(where: { doc.entries[$0].author == "owner" || foreign.contains($0) })
         guard fresh || !doc.edited.isEmpty else { return false }
         var changed = doc
         if fresh { changed.set("read", String(upTo)) }
@@ -3419,14 +3424,24 @@ actor TrackerDesk {
         return by.holder
     }
 
-    private func post(number: Int, by: TrackerAgent, text: String) throws {
+    private func post(number: Int, by: TrackerAgent, text: String, foreign: Bool = false) throws {
         let item = try item(number)
         let file = fileOf(item)
         try writing(into: item.folder) {
             let source = try read(file)
-            try commit(
-                TrackerFormat.appending(entry(author: by.author, text: text), to: source),
-                file: file, folder: item.folder)
+            var written = TrackerFormat.appending(entry(author: by.author, text: text), to: source)
+            // Another session's words: the feed keeps that they were, for the
+            // window to draw them so and the item's own session to read them
+            // as new (task 252).
+            if foreign {
+                let doc = TrackerFormat.parse(source)
+                var after = TrackerFormat.parse(written)
+                if !doc.headerBroken, !after.headerBroken {
+                    after.setForeign(doc.foreign + [doc.entries.count])
+                    written = TrackerFormat.replacingHeader(in: written, with: after)
+                }
+            }
+            try commit(written, file: file, folder: item.folder)
         }
     }
 

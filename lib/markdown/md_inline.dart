@@ -76,6 +76,12 @@ abstract final class MdInk {
 
   /// The number of the ANSI look of [ink].
   static int ansiOf(int ink) => (ink & ansi) >> ansiShift;
+
+  /// In the panels' yellow: another session's entry in a task's feed, its
+  /// sign and its words, «маленький квадрат, желтый из палитры, текст тоже
+  /// желтым», «желтый из нашей палитры панелей» (the owner's task 252,
+  /// 2026-12-10).
+  static const otherSession = 1 << 38;
 }
 
 /// A code block's text as drawn, its lines joined by `\n`, with each

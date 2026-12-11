@@ -379,7 +379,9 @@ enum SaqlumeTools {
             + "there, or to say what you did. Write it for the owner: a few plain lines in their words "
             + "of what you did and what comes next, with no commits, hashes, file paths or test "
             + "runs; those belong in a file you put with put_file. Name a task or an epic by its "
-            + "number alone, as #12: the window makes it a link to it. Give exactly one of task and "
+            + "number alone, as #12: the window makes it a link to it. You may write in another "
+            + "session's task or epic too: the session at work on it hears of it, told that the words "
+            + "are yours, not the owner's. Give exactly one of task and "
             + "epic, or release. The text is 1 to 20000 characters after trimming.",
         properties: [
             "task": taskNumber,
@@ -407,7 +409,8 @@ enum SaqlumeTools {
             + "makes this session the epic's lead; an epic another live session leads is refused "
             + "(tracker_taken), as a task is. The answer's owner_unread, when there, is how many of the "
             + "owner's entries no session has read: read them with describe_tracker and answer them "
-            + "before anything else. The answer says where the item stands: stage and stage_text, "
+            + "before anything else; sessions_unread, other sessions' entries, read the same way. "
+            + "The answer says where the item stands: stage and stage_text, "
             + "the text of its stage to follow, or, on no stage yet or one the workflow no longer has, "
             + "first_thing to read before you "
             + "choose the first stage with set_stage; stages lists them all. Your own task on review "

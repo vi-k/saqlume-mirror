@@ -2354,6 +2354,41 @@ void main() {
     expect(_key('tracker-field-bar'), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+  // The × of an entry's picture, the last thing before the tab was left:
+  // the edit came back with the picture taken away (review of task 209,
+  // finding 1).
+  testWidgets('a picture taken from an edit stays away when the tab comes '
+      'back', (tester) async {
+    final tab = await pumpTab(
+      tester,
+      answer: task(
+        entries: [
+          {
+            'at': '2026-11-19 15:52',
+            'author': 'owner',
+            'text': 'As it is\n\n![](img-1.png)',
+          },
+          {'at': '2026-11-19 16:10', 'author': 'session tracker', 'text': 'Ok'},
+        ],
+      ),
+    );
+    final mouse = await mouseOf(tester);
+    await mouse.moveTo(lineOf(tester, 1));
+    await tester.pumpAndSettle();
+    await act(tester, 0, 'edit');
+    expect(_key('tracker-kept-0'), findsOneWidget);
+
+    await tester.tap(_key('tracker-kept-remove-0'));
+    await tester.pumpAndSettle();
+    expect(_key('tracker-kept-0'), findsNothing);
+
+    await leaveTab(tester);
+    await showTab(tester, tab.book);
+    expect(find.text('Editing'), findsOneWidget);
+    expect(fieldText(tester, 'tracker-comment'), 'As it is');
+    expect(_key('tracker-kept-0'), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   testWidgets('Reply answers an entry, its quote shown over the words', (
     tester,
   ) async {

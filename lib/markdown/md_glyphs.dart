@@ -7,6 +7,7 @@ import '../console/claude_theme.dart';
 import '../console/console_font.dart';
 import '../console/console_palette.dart';
 import '../highlight/code_tones.dart';
+import '../panel/blocks/section_colours.dart' show SectionHue, sectionHueColour;
 import 'md_ansi.dart';
 import 'md_doc.dart' show MdGround;
 import 'md_inline.dart';
@@ -207,6 +208,11 @@ final class MdPaint {
   /// [frameInks] say it; the owner's words' with none.
   late final asking = frameInks?.asking ?? said;
 
+  /// The colour of [MdInk.otherSession]: the yellow of the panels'
+  /// palette, «желтый из нашей палитры панелей» (the owner's task 252,
+  /// 2026-12-10).
+  late final otherSession = sectionHueColour(SectionHue.yellow, brightness);
+
   /// The colour of [MdInk.step] over [MdInk.accent]: a step's words.
   late final step = frameInks?.step ?? accent;
 
@@ -342,6 +348,7 @@ final class MdGlyphs {
       _ when ink & MdInk.step != 0 => paint.step,
       _ when ink & MdInk.accent != 0 => paint.accent,
       _ when ink & MdInk.said != 0 => paint.said,
+      _ when ink & MdInk.otherSession != 0 => paint.otherSession,
       _ => null,
     };
     if (framed != null) {

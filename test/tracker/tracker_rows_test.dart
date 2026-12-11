@@ -6,15 +6,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/app_controller.dart';
 import 'package:saqlume/app/localization_delegates.dart';
+import 'package:saqlume/console/drawer_colour.dart' show DrawerColour;
 import 'package:saqlume/core/ipc/helper_client.dart';
+import 'package:saqlume/core/model/settings.dart' show SectionColourEntry;
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/launch/new_session_rules.dart';
+import 'package:saqlume/panel/block_arrangement.dart' show CompactBlockKind;
+import 'package:saqlume/panel/block_colour.dart' show BlockColoursScope;
 import 'package:saqlume/panel/blocks/agent_marks.dart'
     show AgentMark, AgentSign;
 import 'package:saqlume/panel/blocks/agents_block.dart'
     show markCalling, markMoving;
 import 'package:saqlume/panel/blocks/section_colours.dart'
-    show defaultSectionPaint;
+    show SectionHue, SectionPaint, defaultSectionPaint, paintSections;
 import 'package:saqlume/panel/blocks/vendor_mark.dart';
 import 'package:saqlume/panel/compact_block.dart'
     show
@@ -22,6 +26,10 @@ import 'package:saqlume/panel/compact_block.dart'
         HereRowGround,
         RowAction,
         RowCardActions,
+        loudIn,
+        quietIn,
+        sectionGap,
+        sectionInset,
         tintedGround,
         tintedOutline;
 import 'package:saqlume/panel/hover_card.dart'
@@ -34,7 +42,7 @@ import 'package:saqlume/tracker/tracker_filter.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_pill.dart';
 import 'package:saqlume/tracker/tracker_row_parts.dart'
-    show trackerLit, trackerQuiet, trackerTypeColour, trackerTypeColumn;
+    show TrackerTags, trackerQuiet, trackerTypeColour, trackerTypeColumn;
 import 'package:saqlume/tracker/tracker_rows.dart';
 import 'package:saqlume/tracker/tracker_sessions.dart';
 import 'package:saqlume/window/window_controller.dart';
@@ -303,6 +311,8 @@ void main() {
     double? side,
     ValueListenable<bool>? frozen,
     List<TrackerRowsView> above = const [],
+    Brightness? brightness,
+    Map<CompactBlockKind, DrawerColour>? colours,
   }) async {
     helper.reply(
       'tracker_list',
@@ -377,6 +387,16 @@ void main() {
         locale: const Locale('en'),
         localizationsDelegates: localizationDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
+        theme: brightness == null ? null : ThemeData(brightness: brightness),
+        // The blocks' colours the owner chose, as the panel hands them down.
+        builder: colours == null
+            ? null
+            : (context, child) => BlockColoursScope(
+                chosen: colours,
+                onChoose: (_, _) {},
+                session: null,
+                child: child!,
+              ),
         home: Material(
           child: ListenableBuilder(
             listenable: Listenable.merge([
@@ -666,12 +686,15 @@ void main() {
       _item(5),
     ]);
 
-    for (final (number, title) in [
-      (1, 'Storage'),
-      (3, 'Task 3'),
-      (5, 'Task 5'),
+    // Task 3 in its epic's section, a section inside it in the grey a step
+    // on (task 260).
+    for (final (number, title, paint) in [
+      (1, 'Storage', defaultSectionPaint),
+      (3, 'Task 3', defaultSectionPaint.nested),
+      (5, 'Task 5', defaultSectionPaint),
     ]) {
       final mark = _key('tracker-number-$number');
+      final theme = Theme.of(tester.element(mark));
       expect(tester.widget<Text>(mark).data, '#$number ', reason: title);
       expect(
         tester.getTopRight(mark).dx,
@@ -680,7 +703,7 @@ void main() {
       );
       expect(
         tester.widget<Text>(mark).style?.color,
-        trackerQuiet(Theme.of(tester.element(mark))),
+        trackerQuiet(theme, paint.colour(theme.brightness)),
         reason: title,
       );
     }
@@ -707,13 +730,705 @@ void main() {
       findsNothing,
       reason: 'a loose task is not in the epic',
     );
+    // With no colour chosen for its block, in grey: a section at the top of
+    // the block, its tasks sections inside it (task 260).
     final theme = Theme.of(tester.element(section));
     final grey = defaultSectionPaint.colour(theme.brightness);
     final box =
         tester.widget<DecoratedBox>(section).decoration as BoxDecoration;
-    expect(box.color, tintedGround(theme, grey, depth: 1));
-    expect(box.border, Border.all(color: tintedOutline(grey)));
+    expect(box.color, tintedGround(theme, grey, depth: 0));
+    expect(box.border, isNull);
     expect(box.borderRadius, BorderRadius.circular(6));
+    final task =
+        tester
+                .widget<DecoratedBox>(_key('tracker-in-epic-1-epic/2-task'))
+                .decoration
+            as BoxDecoration;
+    // In the grey a step on, as a section inside another of no colour.
+    final inside = defaultSectionPaint.nested.colour(theme.brightness);
+    expect(task.color, tintedGround(theme, inside, depth: 1));
+    expect(task.border, Border.all(color: tintedOutline(inside)));
+  });
+
+  // Task 260: the words of a row are written as the Agents block writes a
+  // row's in a section — its name toward the section's colour ([loudIn]),
+  // its quiet words too ([quietIn]) — in the colour of the ground it stands
+  // on: the block's own for a row of no section, its epic's in an epic's
+  // section, a step on in a task's section inside it ([SectionPaint.nested]),
+  // the grey of a release's. «цвета текста нужно везде поправить
+  // по тому же принципу, как в агентах», «везде! не только в плашках
+  // задач» (the owner, 2026-12-10 17:00); «в панели трекера в блоках
+  // сделай тоже самое. сейчас эпик там всегда серый» (18:02).
+  group('the words on the ground of their block or section', () {
+    const colours = {
+      CompactBlockKind.trackerWorking: DrawerColour.hue(SectionHue.violet),
+      CompactBlockKind.todo: DrawerColour.hue(SectionHue.teal),
+    };
+    Color hue(SectionHue hue, Brightness brightness) =>
+        SectionPaint(hue: hue, step: 0, byOwner: true).colour(brightness);
+    Color nested(SectionHue hue, Brightness brightness) => SectionPaint(
+      hue: hue,
+      step: 0,
+      byOwner: true,
+    ).nested.colour(brightness);
+
+    /// The colour of the title in [row]: the first line's.
+    Color? titleIn(WidgetTester tester, Finder row) => tester
+        .widget<TrackerFirstLineBeside>(
+          find
+              .descendant(
+                of: row,
+                matching: find.byType(TrackerFirstLineBeside),
+              )
+              .first,
+        )
+        .style
+        ?.color;
+    Color? textOf(WidgetTester tester, String key) =>
+        tester.widget<Text>(_key(key)).style?.color;
+
+    for (final brightness in Brightness.values) {
+      testWidgets('In progress, ${brightness.name}', (tester) async {
+        rowsView = TrackerRowsView.working;
+        // Led, the epic stands in In progress with its tasks (task 168).
+        await pumpRows(
+          tester,
+          [
+            _item(1, isEpic: true, title: 'Storage', session: 'claude abc'),
+            _item(
+              2,
+              epic: 1,
+              status: 'working',
+              stage: 'design',
+              entered: const ['design'],
+              tags: const ['ui'],
+            ),
+            _item(3, epic: 1, status: 'done', closed: '2026-11-20 10:00'),
+            _item(
+              5,
+              status: 'working',
+              stage: 'design',
+              entered: const ['design'],
+              tags: const ['ui'],
+              mode: 'auto',
+            ),
+          ],
+          sessions: fakeSessions(
+            live: {'claude abc'},
+            names: {'claude abc': 'saqlume-x'},
+          ),
+          brightness: brightness,
+          colours: colours,
+        );
+        final theme = Theme.of(tester.element(_key('tracker-row-5-task')));
+        expect(theme.brightness, brightness);
+        final style = theme.textTheme.bodySmall;
+        final violet = hue(SectionHue.violet, brightness);
+        Color? loud(Color tint) => loudIn(theme, style, tint)?.color;
+        Color? quiet(Color tint) => quietIn(theme, style, tint)?.color;
+
+        // Of no epic, on the block's violet ground.
+        expect(titleIn(tester, _key('tracker-row-5-task')), loud(violet));
+        expect(textOf(tester, 'tracker-number-5'), quiet(violet));
+        expect(textOf(tester, 'tracker-stage-5'), quiet(violet));
+        expect(textOf(tester, 'tracker-task-mode-5'), quiet(violet));
+        expect(
+          tester.widget<TrackerTags>(
+            find.descendant(
+              of: _key('tracker-tags-5'),
+              matching: find.byType(TrackerTags),
+            ),
+          ),
+          isA<TrackerTags>().having(
+            (tags) => tags.colour,
+            'colour',
+            quiet(violet),
+          ),
+        );
+        // In its epic, in its section inside the epic's violet — the
+        // block's, as the Conversation's header has it — a step on.
+        final inside = nested(SectionHue.violet, brightness);
+        expect(
+          titleIn(tester, _key('tracker-row-1-epic/2-task')),
+          loud(inside),
+        );
+        expect(textOf(tester, 'tracker-number-2'), quiet(inside));
+        expect(textOf(tester, 'tracker-stage-2'), quiet(inside));
+        // The epic's heading and its closed fold, on the same violet.
+        expect(titleIn(tester, _key('tracker-epic-head-1-epic')), loud(violet));
+        expect(textOf(tester, 'tracker-number-1'), quiet(violet));
+        expect(textOf(tester, 'tracker-epic-count-1-epic'), quiet(violet));
+        expect(
+          tester
+              .widget<Text>(
+                find.descendant(
+                  of: _key('tracker-closed-fold-1-epic'),
+                  matching: find.byType(Text),
+                ),
+              )
+              .style
+              ?.color,
+          quiet(violet),
+        );
+      });
+
+      testWidgets('the Backlog, ${brightness.name}', (tester) async {
+        await pumpRows(
+          tester,
+          [
+            _item(1, isEpic: true, title: 'Storage'),
+            _item(2, epic: 1),
+            _item(5),
+          ],
+          brightness: brightness,
+          colours: colours,
+        );
+        final theme = Theme.of(tester.element(_key('tracker-row-5-task')));
+        final style = theme.textTheme.bodySmall;
+        final teal = hue(SectionHue.teal, brightness);
+        expect(
+          titleIn(tester, _key('tracker-row-5-task')),
+          loudIn(theme, style, teal)?.color,
+        );
+        expect(
+          textOf(tester, 'tracker-number-5'),
+          quietIn(theme, style, teal)?.color,
+        );
+        expect(
+          titleIn(tester, _key('tracker-row-1-epic/2-task')),
+          loudIn(theme, style, nested(SectionHue.teal, brightness))?.color,
+        );
+        expect(
+          titleIn(tester, _key('tracker-epic-head-1-epic')),
+          loudIn(theme, style, teal)?.color,
+        );
+      });
+
+      testWidgets('the Releases, ${brightness.name}', (tester) async {
+        rowsView = TrackerRowsView.releases;
+        await pumpRows(
+          tester,
+          [_item(7, isRelease: true)],
+          workflow: _releases(),
+          brightness: brightness,
+          colours: colours,
+        );
+        final theme = Theme.of(
+          tester.element(_key('tracker-release-head-7-release')),
+        );
+        final style = theme.textTheme.bodySmall;
+        final grey = defaultSectionPaint.colour(brightness);
+        expect(
+          titleIn(tester, _key('tracker-release-head-7-release')),
+          loudIn(theme, style, grey)?.color,
+        );
+        expect(
+          textOf(tester, 'tracker-release-count-7'),
+          quietIn(theme, style, grey)?.color,
+        );
+      });
+    }
+  });
+
+  // Task 260: an epic in a block of the tracker stands as a section at the
+  // top of a block of the Agents stands, and as the Conversation's header
+  // draws its plate: its ground in its colour ([tintedGround], depth 0), no
+  // line round it; its tasks in it as sections inside another, their ground
+  // a step stronger (depth 1) with a line round it ([tintedOutline]), which
+  // moves nothing of the row. Its colour is that of the block it stands in,
+  // as its plate's in the header ([trackerItemBlock], [blockPaint]); grey
+  // with none chosen. «в панели трекера в блоках сделай тоже самое. сейчас
+  // эпик там всегда серый» (the owner, 2026-12-10 18:02).
+  group('an epic in its colour, its tasks sections inside it a step on', () {
+    const colours = {
+      CompactBlockKind.trackerWorking: DrawerColour.hue(SectionHue.violet),
+      CompactBlockKind.todo: DrawerColour.hue(SectionHue.teal),
+      CompactBlockKind.trackerArchive: DrawerColour.hue(SectionHue.orange),
+    };
+    Color hue(SectionHue hue, Brightness brightness) =>
+        SectionPaint(hue: hue, step: 0, byOwner: true).colour(brightness);
+
+    /// The colour of a section with no colour of its own inside one in
+    /// [hue], as the Agents block paints it ([paintSections]).
+    Color nested(SectionHue hue, Brightness brightness) {
+      final paints = paintSections(
+        top: const ['epic'],
+        parentOf: const {'task': 'epic'},
+        stored: [SectionColourEntry(name: 'epic', colour: hue.name)],
+      );
+      return paints['task']!.colour(brightness);
+    }
+
+    BoxDecoration boxOf(WidgetTester tester, String key) =>
+        tester.widget<DecoratedBox>(_key(key)).decoration as BoxDecoration;
+
+    /// The epic's section [section] at the top of its block in [tint].
+    void expectEpic(BoxDecoration section, ThemeData theme, Color tint) {
+      expect(section.color, tintedGround(theme, tint, depth: 0));
+      expect(section.border, isNull, reason: 'no line round it');
+      expect(section.borderRadius, BorderRadius.circular(6));
+    }
+
+    /// The ground of the task in its epic keyed [key], a section inside
+    /// the epic's in [tint], standing where its row stands, [row].
+    void expectTask(
+      WidgetTester tester,
+      String key,
+      ThemeData theme,
+      Color tint, {
+      required Finder row,
+    }) {
+      final box = boxOf(tester, key);
+      expect(box.color, tintedGround(theme, tint, depth: 1), reason: key);
+      expect(box.border, Border.all(color: tintedOutline(tint)), reason: key);
+      expect(box.borderRadius, BorderRadius.circular(6), reason: key);
+      expect(tester.getRect(_key(key)), tester.getRect(row), reason: key);
+    }
+
+    Color? titleOf(WidgetTester tester, Finder row) => tester
+        .widget<TrackerFirstLineBeside>(
+          find
+              .descendant(
+                of: row,
+                matching: find.byType(TrackerFirstLineBeside),
+              )
+              .first,
+        )
+        .style
+        ?.color;
+
+    for (final brightness in Brightness.values) {
+      testWidgets('In progress, ${brightness.name}', (tester) async {
+        rowsView = TrackerRowsView.working;
+        await pumpRows(
+          tester,
+          [
+            _item(1, isEpic: true, title: 'Storage', session: 'claude abc'),
+            _item(2, epic: 1, status: 'working'),
+            _item(3, epic: 1, status: 'working'),
+            _item(5, status: 'working'),
+          ],
+          sessions: fakeSessions(
+            live: {'claude abc'},
+            names: {'claude abc': 'saqlume-x'},
+          ),
+          brightness: brightness,
+          colours: colours,
+        );
+        final theme = Theme.of(tester.element(_key('tracker-row-5-task')));
+        expect(theme.brightness, brightness);
+        final violet = hue(SectionHue.violet, brightness);
+        expectEpic(boxOf(tester, 'tracker-epic-1-epic'), theme, violet);
+        final inside = nested(SectionHue.violet, brightness);
+        expect(inside, isNot(violet));
+        for (final task in ['1-epic/2-task', '1-epic/3-task']) {
+          expectTask(
+            tester,
+            'tracker-in-epic-$task',
+            theme,
+            inside,
+            row: _key('tracker-row-$task'),
+          );
+        }
+        expect(
+          _key('tracker-in-epic-5-task'),
+          findsNothing,
+          reason: 'a task of no epic stands on the block\'s ground',
+        );
+        expect(
+          titleOf(tester, _key('tracker-row-1-epic/2-task')),
+          loudIn(theme, theme.textTheme.bodySmall, inside)?.color,
+        );
+      });
+
+      for (final lazy in [false, true]) {
+        testWidgets(
+          'the Backlog${lazy ? ' in a side' : ''}, ${brightness.name}',
+          (tester) async {
+            await pumpRows(
+              tester,
+              [
+                _item(1, isEpic: true, title: 'Storage'),
+                _item(2, epic: 1),
+                _item(5),
+              ],
+              side: lazy ? 400 : null,
+              brightness: brightness,
+              colours: colours,
+            );
+            final theme = Theme.of(tester.element(_key('tracker-row-5-task')));
+            final teal = hue(SectionHue.teal, brightness);
+            expectEpic(
+              lazy
+                  ? tester
+                            .widget<DecoratedSliver>(
+                              _key('tracker-epic-1-epic'),
+                            )
+                            .decoration
+                        as BoxDecoration
+                  : boxOf(tester, 'tracker-epic-1-epic'),
+              theme,
+              teal,
+            );
+            expectTask(
+              tester,
+              'tracker-in-epic-1-epic/2-task',
+              theme,
+              nested(SectionHue.teal, brightness),
+              row: _key('tracker-row-1-epic/2-task'),
+            );
+            expect(_key('tracker-in-epic-5-task'), findsNothing);
+          },
+        );
+      }
+
+      testWidgets('the Archive, ${brightness.name}', (tester) async {
+        rowsView = TrackerRowsView.archive;
+        await pumpRows(
+          tester,
+          [_item(5)],
+          archive: _archive,
+          archived: [
+            _archived(6, epic: 3),
+            _archived(3, kind: 'epic', type: null),
+            _archived(4),
+          ],
+          brightness: brightness,
+          colours: colours,
+        );
+        final theme = Theme.of(tester.element(_key('tracker-archived-epic-3')));
+        final orange = hue(SectionHue.orange, brightness);
+        expectEpic(boxOf(tester, 'tracker-archived-epic-3'), theme, orange);
+        final inside = nested(SectionHue.orange, brightness);
+        expectTask(
+          tester,
+          'tracker-in-epic-archived-6',
+          theme,
+          inside,
+          row: _key('tracker-archived-row-6'),
+        );
+        expect(_key('tracker-in-epic-archived-4'), findsNothing);
+        expect(
+          titleOf(tester, _key('tracker-archived-row-6')),
+          loudIn(theme, theme.textTheme.bodySmall, inside)?.color,
+        );
+      });
+
+      testWidgets('no colour chosen, ${brightness.name}', (tester) async {
+        await pumpRows(tester, [
+          _item(1, isEpic: true, title: 'Storage'),
+          _item(2, epic: 1),
+        ], brightness: brightness);
+        final theme = Theme.of(tester.element(_key('tracker-epic-1-epic')));
+        final grey = defaultSectionPaint.colour(brightness);
+        expectEpic(boxOf(tester, 'tracker-epic-1-epic'), theme, grey);
+        expectTask(
+          tester,
+          'tracker-in-epic-1-epic/2-task',
+          theme,
+          nested(SectionHue.grey, brightness),
+          row: _key('tracker-row-1-epic/2-task'),
+        );
+      });
+    }
+  });
+
+  // Task 260, finding 2 of the first review: a row lit under the pointer, or
+  // while its card is open, is lit as the Agents block lights its row — the
+  // faint [ThemeData.hoverColor] over the row's own ground, no line round it
+  // — so that a task in a coloured epic, the epic's heading and an archived
+  // row keep the epic's colour, and the line round a task in its epic shows
+  // through. A grey ground with a grey line until then: the row went grey.
+  group('lit under the pointer as the Agents light a row', () {
+    const colours = {
+      CompactBlockKind.trackerWorking: DrawerColour.hue(SectionHue.violet),
+      CompactBlockKind.trackerArchive: DrawerColour.hue(SectionHue.orange),
+    };
+
+    /// The ground [row] is lit with: the first box under it that is not the
+    /// section of a task in its epic.
+    BoxDecoration litOf(WidgetTester tester, Finder row) =>
+        tester
+                .widget<DecoratedBox>(
+                  find
+                      .descendant(
+                        of: row,
+                        matching: find.byWidgetPredicate(
+                          (widget) =>
+                              widget is DecoratedBox && widget.key == null,
+                        ),
+                      )
+                      .first,
+                )
+                .decoration
+            as BoxDecoration;
+
+    void expectLit(
+      WidgetTester tester,
+      Finder row,
+      ThemeData theme,
+      String of,
+    ) {
+      final lit = litOf(tester, row);
+      expect(lit.color, theme.hoverColor, reason: of);
+      expect(lit.color!.a, lessThan(1), reason: '$of: the ground shows');
+      expect(lit.border, isNull, reason: '$of: no line of its own');
+    }
+
+    for (final brightness in Brightness.values) {
+      testWidgets('In progress, ${brightness.name}', (tester) async {
+        rowsView = TrackerRowsView.working;
+        await pumpRows(
+          tester,
+          [
+            _item(1, isEpic: true, title: 'Storage', session: 'claude abc'),
+            _item(2, epic: 1, status: 'working'),
+            _item(5, status: 'working'),
+          ],
+          sessions: fakeSessions(
+            live: {'claude abc'},
+            names: {'claude abc': 'saqlume-x'},
+          ),
+          brightness: brightness,
+          colours: colours,
+        );
+        final theme = Theme.of(tester.element(_key('tracker-row-5-task')));
+        expect(theme.brightness, brightness);
+        final task = _key('tracker-row-1-epic/2-task');
+        expect(litOf(tester, task).color, isNull, reason: 'not lit yet');
+
+        await mouseOver(tester, find.text('Task 2'));
+        expectLit(tester, task, theme, 'a task in its epic');
+        // The line round it stays, under the faint ground.
+        final inside = const SectionPaint(
+          hue: SectionHue.violet,
+          step: 0,
+          byOwner: true,
+        ).nested.colour(brightness);
+        expect(
+          (tester
+                      .widget<DecoratedBox>(
+                        _key('tracker-in-epic-1-epic/2-task'),
+                      )
+                      .decoration
+                  as BoxDecoration)
+              .border,
+          Border.all(color: tintedOutline(inside)),
+        );
+
+        await mouseOver(tester, find.text('Storage'));
+        expectLit(
+          tester,
+          _key('tracker-epic-head-1-epic'),
+          theme,
+          'the epic\'s heading',
+        );
+        expect(litOf(tester, task).color, isNull, reason: 'the task let go');
+
+        await mouseOver(tester, find.text('Task 5'));
+        expectLit(
+          tester,
+          _key('tracker-row-5-task'),
+          theme,
+          'a task of no epic',
+        );
+      });
+
+      testWidgets('the Archive, ${brightness.name}', (tester) async {
+        rowsView = TrackerRowsView.archive;
+        await pumpRows(
+          tester,
+          [_item(5)],
+          archive: _archive,
+          archived: [
+            _archived(6, epic: 3),
+            _archived(3, kind: 'epic', type: null),
+          ],
+          brightness: brightness,
+          colours: colours,
+        );
+        final theme = Theme.of(tester.element(_key('tracker-archived-epic-3')));
+        await mouseOver(tester, find.text('Old 6'));
+        expectLit(
+          tester,
+          _key('tracker-archived-row-6'),
+          theme,
+          'an archived task in its epic',
+        );
+        await mouseOver(tester, find.text('Old 3'));
+        expectLit(
+          tester,
+          _key('tracker-archived-epic-head-3'),
+          theme,
+          'an archived epic\'s heading',
+        );
+      });
+    }
+  });
+
+  // Task 260, findings 3 and 4 of the first review: a task in its epic is a
+  // section inside the epic's as the Agents block lays one — [sectionGap]
+  // over it, from the epic's heading and from the task before, so that two
+  // lines do not run together; the last [sectionInset] over the bottom of
+  // the epic's section, as far as from its sides; its words [sectionInset]
+  // in from its line at the sides, so that its number does not stand on it.
+  group('a task in its epic laid as a section inside another', () {
+    /// The rects of [keys], top first.
+    List<Rect> rectsOf(WidgetTester tester, Iterable<String> keys) =>
+        [for (final key in keys) tester.getRect(_key(key))]
+          ..sort((a, b) => a.top.compareTo(b.top));
+
+    /// The epic 1 led with its tasks 2 and 3 in In progress.
+    Future<void> working(WidgetTester tester) async {
+      rowsView = TrackerRowsView.working;
+      await pumpRows(
+        tester,
+        [
+          _item(1, isEpic: true, title: 'Storage', session: 'claude abc'),
+          _item(2, epic: 1, status: 'working'),
+          _item(3, epic: 1, status: 'working'),
+        ],
+        sessions: fakeSessions(
+          live: {'claude abc'},
+          names: {'claude abc': 'saqlume-x'},
+        ),
+      );
+    }
+
+    /// The epic 1 with its tasks 2 and 3 in the Backlog, in a side's lazy
+    /// window when [lazy].
+    Future<void> backlog(WidgetTester tester, {required bool lazy}) =>
+        pumpRows(tester, [
+          _item(1, isEpic: true, title: 'Storage'),
+          _item(2, epic: 1),
+          _item(3, epic: 1),
+          _item(5),
+        ], side: lazy ? 400 : null);
+
+    /// The archived epic 3 with its archived tasks 6 and 7, of no kind, so
+    /// that their numbers stand first in their rows.
+    Future<void> archived(WidgetTester tester) {
+      rowsView = TrackerRowsView.archive;
+      return pumpRows(
+        tester,
+        [_item(5)],
+        archive: _archive,
+        archived: [
+          _archived(6, epic: 3, type: null),
+          _archived(7, epic: 3, type: null),
+          _archived(3, kind: 'epic', type: null),
+        ],
+      );
+    }
+
+    /// [tasks], the sections of the tasks of an epic's section keyed
+    /// [section] under its heading keyed [head], stand [sectionGap] apart and
+    /// from the heading; the last [sectionInset] over the section's bottom,
+    /// unless the section is a sliver's, which has no box to measure.
+    void expectApart(
+      WidgetTester tester, {
+      required String head,
+      required List<String> tasks,
+      String? section,
+    }) {
+      final rects = rectsOf(tester, tasks);
+      expect(
+        rects.first.top - tester.getRect(_key(head)).bottom,
+        sectionGap,
+        reason: 'from the heading',
+      );
+      for (var at = 1; at < rects.length; at++) {
+        expect(
+          rects[at].top - rects[at - 1].bottom,
+          sectionGap,
+          reason: 'task $at from the one before',
+        );
+      }
+      if (section != null) {
+        expect(
+          tester.getRect(_key(section)).bottom - rects.last.bottom,
+          sectionInset,
+          reason: 'the last over the bottom of the epic\'s section',
+        );
+      }
+    }
+
+    /// The words keyed [words] stand [sectionInset] in from the line of the
+    /// section keyed [line] at both sides.
+    void expectInset(WidgetTester tester, String line, String words) {
+      final outer = tester.getRect(_key(line));
+      final inner = tester.getRect(_key(words));
+      expect(inner.left - outer.left, sectionInset, reason: '$words: left');
+      expect(outer.right - inner.right, sectionInset, reason: '$words: right');
+    }
+
+    testWidgets('apart, In progress', (tester) async {
+      await working(tester);
+      expectApart(
+        tester,
+        head: 'tracker-epic-head-1-epic',
+        tasks: [
+          'tracker-in-epic-1-epic/2-task',
+          'tracker-in-epic-1-epic/3-task',
+        ],
+        section: 'tracker-epic-1-epic',
+      );
+    });
+
+    testWidgets('inset, In progress', (tester) async {
+      await working(tester);
+      for (final n in [2, 3]) {
+        expectInset(
+          tester,
+          'tracker-in-epic-1-epic/$n-task',
+          'tracker-words-$n',
+        );
+      }
+    });
+
+    for (final lazy in [false, true]) {
+      final where = lazy ? 'the Backlog in a side' : 'the Backlog';
+      testWidgets('apart, $where', (tester) async {
+        await backlog(tester, lazy: lazy);
+        expectApart(
+          tester,
+          head: 'tracker-epic-head-1-epic',
+          tasks: [
+            'tracker-in-epic-1-epic/2-task',
+            'tracker-in-epic-1-epic/3-task',
+          ],
+          section: lazy ? null : 'tracker-epic-1-epic',
+        );
+      });
+
+      testWidgets('inset, $where', (tester) async {
+        await backlog(tester, lazy: lazy);
+        expectInset(tester, 'tracker-in-epic-1-epic/2-task', 'tracker-words-2');
+      });
+    }
+
+    testWidgets('apart, the Archive', (tester) async {
+      await archived(tester);
+      expectApart(
+        tester,
+        head: 'tracker-archived-epic-head-3',
+        tasks: ['tracker-in-epic-archived-6', 'tracker-in-epic-archived-7'],
+        section: 'tracker-archived-epic-3',
+      );
+    });
+
+    // The number first in the row, a section's inset in from the line.
+    testWidgets('inset, the Archive', (tester) async {
+      await archived(tester);
+      for (final n in [6, 7]) {
+        expect(
+          tester.getRect(_key('tracker-number-$n')).left -
+              tester.getRect(_key('tracker-in-epic-archived-$n')).left,
+          sectionInset,
+          reason: 'task $n',
+        );
+      }
+    });
   });
 
   testWidgets('an epic\'s heading: pill, lead, count by the bar', (
@@ -1797,7 +2512,7 @@ void main() {
       matching: find.byWidgetPredicate(
         (widget) =>
             widget is DecoratedBox &&
-            (widget.decoration as BoxDecoration).color == trackerLit(theme),
+            (widget.decoration as BoxDecoration).color == theme.hoverColor,
       ),
     );
 
@@ -2006,7 +2721,7 @@ void main() {
         (widget) =>
             widget is DecoratedBox &&
             widget.decoration is BoxDecoration &&
-            (widget.decoration as BoxDecoration).color == trackerLit(theme),
+            (widget.decoration as BoxDecoration).color == theme.hoverColor,
       ),
       findsNothing,
       reason: 'no row lit with the pointer away',
@@ -2747,7 +3462,7 @@ void main() {
         matching: find.byWidgetPredicate(
           (widget) =>
               widget is DecoratedBox &&
-              (widget.decoration as BoxDecoration).color == trackerLit(theme),
+              (widget.decoration as BoxDecoration).color == theme.hoverColor,
         ),
       );
 
@@ -4280,7 +4995,7 @@ void main() {
             (widget) =>
                 widget is DecoratedBox &&
                 widget.decoration is BoxDecoration &&
-                (widget.decoration as BoxDecoration).color == trackerLit(theme),
+                (widget.decoration as BoxDecoration).color == theme.hoverColor,
           )
           .evaluate()
           .length;

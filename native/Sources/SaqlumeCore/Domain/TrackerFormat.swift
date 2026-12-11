@@ -403,6 +403,23 @@ struct TrackerDocument: Equatable, Sendable {
         setPlaces("commented", places)
     }
 
+    /// The entries, by their place in the feed, another session wrote: not
+    /// the one at work on the item then — its holder, or the lead of the
+    /// epic it was, or of the epic of a task nobody living held (task
+    /// 252). In order, each once; a value that is no place is passed over.
+    /// An entry written before the key is not named: its writer's own.
+    var foreign: [Int] {
+        let places = (nonEmpty("foreign") ?? "").split(separator: ",").compactMap {
+            Int($0.trimmingCharacters(in: .whitespaces))
+        }
+        return Array(Set(places.filter { $0 >= 0 && $0 < entries.count })).sorted()
+    }
+
+    /// Names `places` in `foreign`; none takes the key away.
+    mutating func setForeign(_ places: [Int]) {
+        setPlaces("foreign", places)
+    }
+
     /// Names `pairs` in `addressed`; none takes the key away.
     mutating func setAddressed(_ pairs: [Int: Int]) {
         if pairs.isEmpty {

@@ -1338,9 +1338,13 @@ final class TrackerStageEvent {
   });
 
   /// The events of a change's [answer] the window can print: each with
-  /// its id, its holder and its text.
-  static List<TrackerStageEvent> listOf(Map<String, Object?> answer) => [
-    for (final event in (answer['events'] as List<Object?>? ?? const []))
+  /// its id, its holder and its text. [field] `words` reads the notes of
+  /// other sessions' entries a list carries instead (task 252).
+  static List<TrackerStageEvent> listOf(
+    Map<String, Object?> answer, {
+    String field = 'events',
+  }) => [
+    for (final event in (answer[field] as List<Object?>? ?? const []))
       if (event case {
         'id': final String id,
         'number': final num number,
@@ -1600,6 +1604,7 @@ final class TrackerEntry {
     required this.author,
     required this.text,
     this.edited = false,
+    this.foreign = false,
   });
 
   factory TrackerEntry.fromJson(Map<String, Object?> json) => TrackerEntry(
@@ -1607,6 +1612,7 @@ final class TrackerEntry {
     author: json['author']! as String,
     text: json['text']! as String,
     edited: json['edited'] == true,
+    foreign: json['foreign'] == true,
   );
 
   final String at;
@@ -1615,6 +1621,10 @@ final class TrackerEntry {
 
   /// Changed by the owner after a session read it, and not read again since.
   final bool edited;
+
+  /// Written by a session other than the one that held the item then: not
+  /// its holder, nor the lead of the epic it was (task 252).
+  final bool foreign;
 }
 
 /// One task or epic as its folder holds it now.

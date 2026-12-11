@@ -75,6 +75,10 @@ final class TrackerBook extends ChangeNotifier {
   /// The projects [watch] was called for.
   final Set<String> _watched = {};
 
+  /// By project, the ids of the notes of other sessions' entries the
+  /// window took to print (`_printWords`, task 252).
+  final Map<String, Set<String>> _wordsPrinted = {};
+
   /// What the snapshot said of each project the last time it was looked at.
   final Map<String, int> _seen = {};
 
@@ -1381,6 +1385,29 @@ final class TrackerBook extends ChangeNotifier {
     }
   }
 
+  /// Prints the notes of other sessions' entries a list of [key] carries
+  /// (`words`, task 252) into the consoles of the sessions at work on
+  /// their items, as the events of the owner's changes are printed
+  /// ([_printEvents]). The helper carries a note in every list until the
+  /// window says it printed it or could not; one printed already, maybe
+  /// still waiting for Enter, is not printed again.
+  void _printWords(String key, Map<String, Object?> answer) {
+    final words = TrackerStageEvent.listOf(answer, field: 'words');
+    final printed = _wordsPrinted[key] ?? const <String>{};
+    final fresh = [
+      for (final word in words)
+        if (!printed.contains(word.id)) word,
+    ];
+    // Only the ones the helper still holds are remembered.
+    final held = {for (final word in words) word.id};
+    if (held.isEmpty) {
+      _wordsPrinted.remove(key);
+    } else {
+      _wordsPrinted[key] = held;
+    }
+    if (fresh.isNotEmpty) unawaited(_printEvents(key, fresh));
+  }
+
   /// Tells the helper events or words [ids] of [key] were printed
   /// (`tracker_events_seen`): it leaves them no note.
   Future<void> _eventsSeen(String key, List<String> ids) async {
@@ -1753,6 +1780,7 @@ final class TrackerBook extends ChangeNotifier {
           final answer = await _controller.trackerList(key);
           _problems.remove(key);
           _accept(key, TrackerList.fromJson(answer));
+          _printWords(key, answer);
         } on Object catch (error) {
           _problems[key] = _said(error);
           _notify();

@@ -652,6 +652,46 @@ final class TrackerDeskTests: XCTestCase {
         XCTAssertEqual(TrackerFormat.parse(read(file)).commented, [1])
     }
 
+    /// Task 252: another session's entry is named in `foreign`, its own
+    /// session's not, and a deleted entry moves the names after it a place
+    /// up; the deleted one's name goes with it.
+    func testAnotherSessionsEntryIsNamedAndMovesWithADeletion() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "Сдвиг")
+        let file = "1-sdvig/task.md"
+        _ = try await desk.apply(.post(number: 1, by: agent, text: "Своя."))
+        _ = try await desk.apply(.comment(number: 1, text: "Владелец", images: []))
+        _ = try await desk.apply(.post(number: 1, by: agent, text: "Чужая.", foreign: true))
+        _ = try await desk.apply(.post(number: 1, by: agent, text: "Ещё чужая.", foreign: true))
+        XCTAssertEqual(TrackerFormat.parse(read(file)).foreign, [3, 4])
+        var entry = TrackerFormat.parse(read(file)).entries[2]
+        _ = try await desk.apply(.deleteEntry(number: 1, entry: 2, at: entry.at, author: entry.author))
+        XCTAssertEqual(TrackerFormat.parse(read(file)).foreign, [2, 3])
+        entry = TrackerFormat.parse(read(file)).entries[2]
+        _ = try await desk.apply(.deleteEntry(number: 1, entry: 2, at: entry.at, author: entry.author))
+        XCTAssertEqual(TrackerFormat.parse(read(file)).foreign, [2])
+        XCTAssertTrue(read(file).contains("\nforeign: 2\n"), read(file))
+    }
+
+    /// A session reading the feed reads another session's entries as the
+    /// owner's: the count of read entries moves past them (task 252).
+    func testReadingReadsAnotherSessionsEntries() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "Чтение")
+        let file = "1-chtenie/task.md"
+        _ = try await desk.apply(.post(number: 1, by: agent, text: "Своя."))
+        let own = TrackerFormat.parse(read(file))
+        _ = try await desk.apply(.markRead(number: 1, entries: own.entries.count))
+        XCTAssertEqual(TrackerFormat.parse(read(file)).read, own.read)
+        _ = try await desk.apply(.post(number: 1, by: agent, text: "Чужая.", foreign: true))
+        let theirs = TrackerFormat.parse(read(file))
+        XCTAssertEqual(LiveHelperDaemon.sessionsUnread(theirs), 1)
+        _ = try await desk.apply(.markRead(number: 1, entries: theirs.entries.count))
+        let after = TrackerFormat.parse(read(file))
+        XCTAssertEqual(after.read, theirs.entries.count)
+        XCTAssertEqual(LiveHelperDaemon.sessionsUnread(after), 0)
+    }
+
     /// A deleted entry takes the pictures only it showed, and the count of
     /// read entries loses it when it was among them.
     func testDeleteEntryTakesItsOwnPictures() async throws {

@@ -23,7 +23,7 @@ and this project uses
   list open or folded, and the tab shown, over a restart. While Claude
   Code's picker stands, the list stays folded under it. After a click in
   it, ← and → go over the offers, ↑ and ↓ over the buttons, Enter presses
-  one, Esc gives the keys back.
+  one, and Esc folds the list and gives the keys back.
 - **Answering a question of permission in the Conversation.** While a
   Claude Code session waits for your permission to run a command, touch a
   file or go to the web, the answers stand under its question as in the
@@ -376,8 +376,20 @@ and this project uses
 - **The tasks at the top of the Conversation, as the panel draws them.** The
   tasks, epics and releases a session holds stand in the colours of their
   blocks: an epic or a release is a section with its band, an epic's progress
-  on it, and its tasks under it, each in a contour of its block's colour over
-  the epic's ground; tasks of no epic stand under the sections, a plate each.
+  on it, and its tasks under it, each as a section inside another on the
+  Agents panel: in the epic's colour a step on, its ground a step stronger,
+  with a line of that colour round it; a task of a block of another colour
+  keeps its own. Tasks of no epic stand under the sections, a plate
+  each, as a section at the top. Their words lean toward the colour they stand
+  on, as a row's in a section of the Agents panel, and so do the words of the
+  tracker's rows on the panel: toward their block's colour, their epic's, or
+  the grey of a release's section. On the panel too an epic stands in its
+  block as a section at the top, on a ground of its block's colour, no longer
+  grey, and its tasks in it as sections inside another, in its colour a step
+  on with a line round each, apart from each other and from the epic's
+  heading, their words clear of the line. A row under the pointer, or whose
+  card is open, is lit as a row of the Agents panel is: a faint ground over
+  its own, no grey ground and line, so a task keeps its epic's colour.
   Each stage is a pill of its own: passed with a green tick, skipped with a red
   cross, the stage now solid, those ahead in a contour. The pill of a task's
   state on its plate is solid in the state's colour, so **IN PROGRESS** and

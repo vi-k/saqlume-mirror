@@ -70,7 +70,7 @@ final class LiveHelperDaemonRateLimitTests: XCTestCase {
     /// A status line with `refreshInterval: 1` says the same numbers every
     /// second: nothing moves, in memory or in the database, both keeping the
     /// moment the numbers last changed, and no snapshot goes out. New numbers
-    /// are written and published; a window the report leaves out is kept.
+    /// are written and published.
     func testTheSameNumbersAgainWriteNothingAndPublishNothing() async throws {
         let fixture = try DaemonFixture(settings: Self.monitoring)
         defer { fixture.remove() }
@@ -92,7 +92,7 @@ final class LiveHelperDaemonRateLimitTests: XCTestCase {
 
         let third = Self.now.addingTimeInterval(2)
         _ = try await running.daemon.handle(
-            Self.report(Self.session, fiveHour: 33, sevenDay: nil, at: third))
+            Self.report(Self.session, fiveHour: 33, sevenDay: 57, at: third))
 
         let changed = LoginRateLimits(
             accountSlot: "c2", windows: Self.windows(fiveHour: 33, sevenDay: 57), receivedAt: third)
@@ -227,6 +227,179 @@ final class LiveHelperDaemonRateLimitTests: XCTestCase {
         await after.runtime.shutdown()
     }
 
+    /// Anthropic resets a week early and leaves its reset where it was: the
+    /// working session's next answer says 0% of the same week, while an idle
+    /// one goes on saying its 98% every second. The new answer is the
+    /// login's number now, and the idle repeat does not bring the 98% back,
+    /// after a restart of the helper either. «сбросились лимиты c2, но в
+    /// статус баре так и висит 98%» (the owner, 2026-12-10, task 262).
+    func testAnEarlyResetLowersTheNumberAndAnIdleRepeatDoesNotRaiseIt() async throws {
+        let fixture = try DaemonFixture(settings: Self.monitoring)
+        defer { fixture.remove() }
+        let idle = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+        let rows = [
+            Self.row(conversation: Self.session, login: "c2"),
+            Self.row(id: "row-2", conversation: idle, login: "c2"),
+        ]
+        let before = try await fixture.start()
+        await Self.show(rows, in: before.daemon)
+        _ = try await before.daemon.handle(Self.report(Self.session, fiveHour: 40, sevenDay: 98))
+        _ = try await before.daemon.handle(
+            Self.report(idle, fiveHour: 40, sevenDay: 98, at: Self.now.addingTimeInterval(1)))
+
+        let reset = Self.now.addingTimeInterval(2)
+        _ = try await before.daemon.handle(Self.report(Self.session, fiveHour: 1, sevenDay: 0, at: reset))
+        _ = try await before.daemon.handle(
+            Self.report(idle, fiveHour: 40, sevenDay: 98, at: Self.now.addingTimeInterval(3)))
+
+        let lowered = LoginRateLimits(
+            accountSlot: "c2", windows: Self.windows(fiveHour: 1, sevenDay: 0), receivedAt: reset)
+        let book = await before.daemon.rateLimitBook
+        XCTAssertEqual(book.entries, [lowered], "the new answer's 0%, the idle 98% left out")
+        let stored = try await before.daemon.requireStore().persistence.rateLimits()
+        XCTAssertEqual(stored, [lowered])
+        await before.runtime.shutdown()
+
+        let after = try await fixture.start()
+        await Self.show(rows, in: after.daemon)
+        _ = try await after.daemon.handle(
+            Self.report(idle, fiveHour: 40, sevenDay: 98, at: Self.now.addingTimeInterval(10)))
+
+        let restarted = await after.daemon.rateLimitBook
+        XCTAssertEqual(restarted.entries, [lowered], "the idle session is known after the restart")
+        await after.runtime.shutdown()
+    }
+
+    /// The plan changed: the week went to 0% and the five-hour window is no
+    /// more. The session's new answer says the week alone, and the bar loses
+    /// the five hours. «я сменил тариф, и сейчас у меня нет 5-часового
+    /// лимита, а в статус баре он стоит» (the owner, 2026-12-10, task 262).
+    /// The helper restarted between: each session's first word after it is
+    /// merged by the larger number, and its next answer — its context grown,
+    /// its week still at 0% — is the one that is taken.
+    func testANewPlanWithoutTheFiveHoursTakesThemAway() async throws {
+        let fixture = try DaemonFixture(settings: Self.monitoring)
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        await Self.show([Self.row(conversation: Self.session, login: "c2")], in: running.daemon)
+        let persistence = try await running.daemon.requireStore().persistence
+        try await persistence.saveRateLimits(LoginRateLimits(
+            accountSlot: "c2", windows: Self.windows(fiveHour: 1, sevenDay: 98), receivedAt: Self.now))
+        await running.daemon.restoreRateLimits(from: persistence)
+
+        _ = try await running.daemon.handle(
+            Self.report(Self.session, fiveHour: nil, sevenDay: 0, context: 40_000, at: Self.now.addingTimeInterval(1)))
+        let first = await running.daemon.rateLimitBook.entries
+        XCTAssertEqual(
+            first.first?.windows, Self.windows(fiveHour: 1, sevenDay: 98),
+            "a first word is not known to be new")
+
+        let answer = Self.now.addingTimeInterval(2)
+        _ = try await running.daemon.handle(
+            Self.report(Self.session, fiveHour: nil, sevenDay: 0, context: 42_000, at: answer))
+
+        let taken = LoginRateLimits(
+            accountSlot: "c2", windows: Self.windows(fiveHour: nil, sevenDay: 0), receivedAt: answer)
+        let book = await running.daemon.rateLimitBook
+        XCTAssertEqual(book.entries, [taken])
+        let stored = try await running.daemon.requireStore().persistence.rateLimits()
+        XCTAssertEqual(stored, [taken])
+        await running.runtime.shutdown()
+    }
+
+    /// Claude Code takes the numbers at the start of an answer and the
+    /// context at its end. Two sessions at work: A's answer starts and says
+    /// 61%, B's starts later and says 63%, then A's ends — its context grown,
+    /// its numbers still those of its start. The number stays B's 63%, and
+    /// goes on with B's own end. The review's first finding of task 262: the
+    /// end of A's answer took the five hours back to 61%.
+    func testAnAnswerThatEndsDoesNotRollBackNewerNumbers() async throws {
+        let fixture = try DaemonFixture(settings: Self.monitoring)
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        let other = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+        await Self.show(
+            [Self.row(conversation: Self.session, login: "c2"), Self.row(id: "row-2", conversation: other, login: "c2")],
+            in: running.daemon
+        )
+        func say(_ session: String, _ fiveHour: Double, context: Int, at second: Double) async throws {
+            _ = try await running.daemon.handle(Self.report(
+                session, fiveHour: fiveHour, sevenDay: 50, context: context,
+                at: Self.now.addingTimeInterval(second)))
+        }
+        try await say(Self.session, 60, context: 10_000, at: 0)
+        try await say(other, 60, context: 10_000, at: 1)
+        try await say(Self.session, 61, context: 10_000, at: 5)
+        try await say(other, 63, context: 10_000, at: 20)
+        try await say(Self.session, 61, context: 30_000, at: 30)
+
+        var fiveHours = await running.daemon.rateLimitBook.entries.first?.windows[.fiveHour]?.usedPercentage
+        XCTAssertEqual(fiveHours, 63, "the end of an older answer is not newer numbers")
+
+        try await say(other, 63, context: 20_000, at: 40)
+        try await say(Self.session, 64, context: 30_000, at: 50)
+        fiveHours = await running.daemon.rateLimitBook.entries.first?.windows[.fiveHour]?.usedPercentage
+        XCTAssertEqual(fiveHours, 64, "A's next answer's numbers are taken")
+        await running.runtime.shutdown()
+    }
+
+    /// A login with a week alone, reset early. B's answer says 0%; A's answer,
+    /// begun before the reset, says its 98% after it, and is taken as new
+    /// numbers. B goes on at 0% with only its context growing: its words are
+    /// held off while A's numbers are newer than `newNumbersHold`, and taken
+    /// after it, so the 98% does not stand for hours. The second review
+    /// round of task 262.
+    func testLateOldNumbersHoldNoLongerThanTheHold() async throws {
+        let fixture = try DaemonFixture(settings: Self.monitoring)
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        let other = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+        await Self.show(
+            [Self.row(conversation: Self.session, login: "c2"), Self.row(id: "row-2", conversation: other, login: "c2")],
+            in: running.daemon
+        )
+        func say(_ session: String, _ week: Double, context: Int, at second: Double) async throws {
+            _ = try await running.daemon.handle(Self.report(
+                session, fiveHour: nil, sevenDay: week, context: context,
+                at: Self.now.addingTimeInterval(second)))
+        }
+        try await say(Self.session, 97, context: 10_000, at: 0)
+        try await say(other, 97, context: 10_000, at: 1)
+        try await say(other, 0, context: 10_000, at: 10)
+        try await say(Self.session, 98, context: 20_000, at: 20)
+        try await say(other, 0, context: 20_000, at: 30)
+
+        var week = await running.daemon.rateLimitBook.entries.first?.windows[.sevenDay]?.usedPercentage
+        XCTAssertEqual(week, 98, "within the hold another session's new numbers stand")
+
+        try await say(other, 0, context: 30_000, at: 20 + RateLimitBook.newNumbersHold + 1)
+        week = await running.daemon.rateLimitBook.entries.first?.windows[.sevenDay]?.usedPercentage
+        XCTAssertEqual(week, 0, "past the hold B's word is taken")
+        await running.runtime.shutdown()
+    }
+
+    /// A session before its first answer says no limits; the numbers of its
+    /// first answer are then new, and a lower one is taken over the book's.
+    func testTheFirstNumbersAfterNoneAreNew() async throws {
+        let fixture = try DaemonFixture(settings: Self.monitoring)
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        let fresh = "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b"
+        await Self.show(
+            [Self.row(conversation: Self.session, login: "c2"), Self.row(id: "row-2", conversation: fresh, login: "c2")],
+            in: running.daemon
+        )
+        _ = try await running.daemon.handle(Self.report(Self.session, fiveHour: 40, sevenDay: 98))
+        _ = try await running.daemon.handle(
+            Self.report(fresh, fiveHour: nil, sevenDay: nil, at: Self.now.addingTimeInterval(1)))
+        _ = try await running.daemon.handle(
+            Self.report(fresh, fiveHour: 1, sevenDay: 0, at: Self.now.addingTimeInterval(2)))
+
+        let windows = await running.daemon.rateLimitBook.entries.first?.windows
+        XCTAssertEqual(windows, Self.windows(fiveHour: 1, sevenDay: 0))
+        await running.runtime.shutdown()
+    }
+
     // MARK: - Support
 
     private static func windows(fiveHour: Double?, sevenDay: Double?) -> [RateLimitWindowKind: RateLimitWindow] {
@@ -243,11 +416,14 @@ final class LiveHelperDaemonRateLimitTests: XCTestCase {
     }
 
     private static func report(
-        _ sessionID: String, fiveHour: Double?, sevenDay: Double?, at moment: Date = now,
-        login: ClaudeLogin? = nil
+        _ sessionID: String, fiveHour: Double?, sevenDay: Double?, context tokens: Int? = nil,
+        at moment: Date = now, login: ClaudeLogin? = nil
     ) -> HelperRouteRequest {
         .rateLimits(RateLimitReport(
             sessionID: sessionID, windows: windows(fiveHour: fiveHour, sevenDay: sevenDay), timestamp: moment,
+            context: tokens.map {
+                ContextWindow(usedPercentage: 20, totalInputTokens: $0, contextWindowSize: 1_000_000)
+            },
             login: login))
     }
 

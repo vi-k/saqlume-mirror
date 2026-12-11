@@ -46,6 +46,10 @@ final class _Offers extends ChangeNotifier implements SessionOffers {
   _Offers(this._offers);
 
   List<SessionOffer> _offers;
+
+  @override
+  var known = true;
+
   final decided = <(SessionOfferKey, TrackerOfferDecision)>[];
   final opened = <(String, int)>[];
   Completer<String?>? answer;
@@ -133,8 +137,9 @@ void main() {
     bool folded = false,
     VoidCallback? onUnfold,
     Locale locale = const Locale('ru'),
+    bool known = true,
   }) async {
-    offers = _Offers(list);
+    offers = _Offers(list)..known = known;
     place = start;
     await tester.pumpWidget(
       MaterialApp(
@@ -480,6 +485,58 @@ void main() {
     });
   });
 
+  // «Н-А» wherever the last went: not seen going, as with the console's
+  // tab shown, or the block of another session's (the review of task 219,
+  // round 1, finding 3).
+  group('none left as they are read, kept open is forgotten', () {
+    testWidgets('as they mount', (tester) async {
+      await show(tester, const [], start: const OffersPlace(open: true));
+      await tester.pump();
+      expect(told, [const OffersPlace()]);
+    });
+
+    testWidgets('as they turn to another session\'s, none before', (
+      tester,
+    ) async {
+      await show(tester, const []);
+      await tester.pump();
+      await show(
+        tester,
+        const [],
+        start: OffersPlace(open: true, shown: _three[0].key),
+      );
+      await tester.pump();
+      expect(told, [const OffersPlace()]);
+      offers.offers = [_three[1]];
+      await tester.pump();
+      expect(_key('conversation-offers-open'), findsNothing);
+    });
+
+    // Requirement 13: a window started with them kept open, before the
+    // tracker is read.
+    testWidgets('not while the lists are not read: they come open', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        const [],
+        start: const OffersPlace(open: true),
+        known: false,
+      );
+      await tester.pump();
+      offers.offers = const [];
+      await tester.pump();
+      expect(told, isEmpty);
+      offers
+        ..known = true
+        ..offers = _three;
+      await tester.pump();
+      await tester.pump();
+      expect(told, isEmpty);
+      expect(_key('conversation-offers-open'), findsOneWidget);
+    });
+  });
+
   testWidgets('folded under the picker whatever is kept; a press on the line '
       'asks to unfold (П-Б, Ч-А)', (tester) async {
     var unfold = 0;
@@ -570,6 +627,21 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
       expect(keysBack, 1);
+    });
+
+    // The review of task 219, round 1, finding 2.
+    testWidgets('a press on their line opens them and leaves them the keys '
+        '(requirement 14); the next folds them and gives the keys back, as '
+        'Escape does', (tester) async {
+      await show(tester, _three);
+      await tester.tap(_key('conversation-offers-line'));
+      await tester.pump();
+      expect(told, [const OffersPlace(open: true)]);
+      expect(keysBack, 0);
+      await tester.tap(_key('conversation-offers-line'));
+      await tester.pump();
+      expect(told.last, const OffersPlace());
+      expect(keysBack, 1, reason: 'keys back');
     });
 
     // «пусть Esc сворачивает предложения» (the owner, 2026-12-10).

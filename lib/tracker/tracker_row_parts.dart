@@ -192,18 +192,50 @@ EdgeInsets trackerWordsPadding(BuildContext context, TextStyle? style) {
   return EdgeInsets.only(top: room, bottom: room, right: todoCaretRoom);
 }
 
-/// The ground, line and quiet signs of a lit row, as a task file's rows
-/// have them: those of a grey section of the Agents block.
+/// The colour of a grey section of the Agents block: the quiet words of a
+/// row on no colour ([trackerQuiet]) and the ground of a kind the filter
+/// shows ([trackerLit]) take it.
 Color trackerHue(ThemeData theme) =>
     sectionHueColour(SectionHue.grey, theme.brightness);
 
+/// The ground of a kind the filter of kinds shows ([TrackerTypeFilter]).
 Color trackerLit(ThemeData theme) => tintedGround(theme, trackerHue(theme));
 
-Color trackerOutline(ThemeData theme) => tintedBand(theme, trackerHue(theme));
+/// The ground of a row of the tracker's blocks lit under the pointer or
+/// while its card is open — a task's, an epic's or a release's heading, an
+/// archived one's: as the Agents block lights a row, the faint
+/// [ThemeData.hoverColor] laid over the row's own ground, no line round it.
+/// A row in an epic's section keeps the epic's colour under it, and the
+/// line round a task in its epic shows through: «должно быть также у
+/// агентов» (the owner, 2026-12-10 16:59, task 260). A grey ground with a
+/// grey line round it until then, which covered the colour.
+BoxDecoration trackerLitRow(
+  ThemeData theme, {
+  required bool lit,
+  BorderRadius radius = const BorderRadius.all(Radius.circular(todoTabRadius)),
+}) => BoxDecoration(color: lit ? theme.hoverColor : null, borderRadius: radius);
 
-Color trackerQuiet(ThemeData theme) =>
-    quietIn(theme, theme.textTheme.labelSmall, trackerHue(theme))?.color ??
+/// The quiet words of a row on the ground of a section in [tint], a grey
+/// one with none: as the Agents block writes a row's quiet words in its
+/// section ([quietIn]) — «цвета текста нужно везде поправить по тому же
+/// принципу, как в агентах», «везде! не только в плашках задач» (the owner,
+/// 2026-12-10 17:00, task 260).
+Color trackerQuiet(ThemeData theme, [Color? tint]) =>
+    quietIn(
+      theme,
+      theme.textTheme.bodySmall,
+      tint ?? trackerHue(theme),
+    )?.color ??
     theme.colorScheme.onSurfaceVariant;
+
+/// The name of a row on the ground of a section in [tint] — a task's title,
+/// an epic's, a release's — in [style]: as the Agents block writes a row's
+/// name in its section ([loudIn]), the same word of the owner's as
+/// [trackerQuiet]'s.
+TextStyle? trackerName(ThemeData theme, Color tint, [TextStyle? style]) =>
+    (style ?? theme.textTheme.bodySmall)?.copyWith(
+      color: loudIn(theme, theme.textTheme.bodySmall, tint)?.color,
+    );
 
 /// [child], a task's or an epic's title, after its number `#12` in [style]
 /// made quiet, the title's lines standing clear of it: «показывай номера
@@ -217,11 +249,16 @@ class TrackerNumbered extends StatelessWidget {
     this.dim = false,
     this.typed = false,
     this.type,
+    this.tint,
   });
 
   final int number;
   final TextStyle? style;
   final Widget child;
+
+  /// The colour of the section the row stands in: the number is in its
+  /// quiet words ([trackerQuiet]).
+  final Color? tint;
 
   /// The number of a closed task is dimmed with its title.
   final bool dim;
@@ -249,8 +286,10 @@ class TrackerNumbered extends StatelessWidget {
         '#$number ',
         key: ValueKey('tracker-number-$number'),
         style: (style ?? const TextStyle()).copyWith(
-          color: trackerQuiet(Theme.of(context))
-              .withValues(alpha: dim ? 0.5 : 1),
+          color: trackerQuiet(
+            Theme.of(context),
+            tint,
+          ).withValues(alpha: dim ? 0.5 : 1),
         ),
       ),
       Expanded(child: child),

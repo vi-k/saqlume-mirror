@@ -80,6 +80,11 @@ struct TrackerState {
     /// window types are held here too, as events of item 0 (tasks 178 and
     /// 180, `holdTrackerWord`).
     var unseenEvents: [String: [String: TrackerStageEvent]] = [:]
+    /// Of `unseenEvents`, by project, the ids of the notes of another
+    /// session's entry (`holdSessionWord`, task 252): born of no change of
+    /// the window's, they reach it in the list it reads after the entry
+    /// (`words`).
+    var sessionWords: [String: [String]] = [:]
     /// The last id given to a held word (`0-<serial>`), from the clock in
     /// milliseconds at the first: a window's late word on an id of an
     /// earlier run of the helper names none of this one.
@@ -193,7 +198,12 @@ extension LiveHelperDaemon {
                 }
             }
         }
-        return Self.trackerAnswer(index, revision: revision, workflow: workflow)
+        let answer = Self.trackerAnswer(index, revision: revision, workflow: workflow)
+        let words = heldSessionWords(project: project)
+        guard !words.isEmpty else { return answer }
+        var payload = answer.payload
+        payload["words"] = .array(words)
+        return HelperRouteResponse(type: answer.type, payload: payload)
     }
 
     /// The fill of [project]'s archive is over: a row archived later
@@ -563,7 +573,7 @@ extension LiveHelperDaemon {
         let view = try TrackerTaskView.read(archived: row, folder: folder)
         let unmarked = TrackerTaskView(
             item: view.item, folder: view.folder, body: view.body, entries: view.entries, read: 0, edited: [],
-            files: view.files)
+            foreign: view.foreign, files: view.files)
         var payload = try Self.taskAnswer(unmarked, mode: Self.workingMode(of: view.item, in: index)).payload
         payload["read"] = nil
         payload["archived"] = .bool(true)
@@ -599,7 +609,7 @@ extension LiveHelperDaemon {
             let view = try TrackerTaskView.read(archived: row, folder: folder)
             let unmarked = TrackerTaskView(
                 item: view.item, folder: view.folder, body: view.body, entries: view.entries, read: 0, edited: [],
-                files: view.files)
+                foreign: view.foreign, files: view.files)
             var payload = try Self.taskAnswer(unmarked).payload
             payload["read"] = nil
             payload["archived"] = .bool(true)
@@ -672,8 +682,11 @@ extension LiveHelperDaemon {
     /// The window's answer has no such mark.
     static func markingNew(_ entries: JSONValue?, of view: TrackerTaskView) -> JSONValue? {
         guard case let .array(list)? = entries else { return entries }
+        let foreign = Set(view.foreign)
         return .array(list.enumerated().map { place, entry in
-            guard place >= view.read, view.entries[place].author == "owner",
+            // Another session's words are new as the owner's are: the item's
+            // own session was told of them to read them (task 252).
+            guard place >= view.read, view.entries[place].author == "owner" || foreign.contains(place),
                   case var .object(fields) = entry else { return entry }
             fields["new"] = .bool(true)
             return .object(fields)
@@ -1075,6 +1088,8 @@ extension LiveHelperDaemon {
                 ]
                 // Only where it is so: an answer without edits stays as it was.
                 if task.edited.contains(place) { fields["edited"] = .bool(true) }
+                // Another session's words (task 252), drawn as theirs.
+                if task.foreign.contains(place) { fields["foreign"] = .bool(true) }
                 return .object(fields)
             }),
             "files": .array(task.files.map(JSONValue.string)),
@@ -1690,6 +1705,51 @@ extension LiveHelperDaemon {
         } ?? asked
     }
 
+    /// Holds the note [text] of another session's entry for [held], the
+    /// session at work on the item, as an event of the owner's change is
+    /// held (task 252): the window, reading the list after the entry, finds
+    /// it in `words`, prints it into that session's console and says so
+    /// (`tracker_events_seen`), or says it could not (`tracker_events_missed`)
+    /// and the helper leaves it as a note at once; said nothing of in the
+    /// patience, it is left as a note then. No patience leaves it at once.
+    func holdSessionWord(_ text: String, for held: TrackerHeld, project: String) {
+        guard let holder = Self.trackerHolder(held.id) else { return }
+        let patience = dependencies.trackerEventPatience
+        guard patience > .zero else {
+            tellTracker(holder, text, process: held.process)
+            return
+        }
+        let serial = max(trackerState.wordSerial + 1, Int(Date().timeIntervalSince1970 * 1_000))
+        trackerState.wordSerial = serial
+        let id = "0-\(serial)"
+        trackerState.unseenEvents[project, default: [:]][id] =
+            TrackerStageEvent(id: id, number: 0, session: held.id, text: text, process: held.process)
+        trackerState.sessionWords[project, default: []].append(id)
+        Task { [weak self] in
+            try? await Task.sleep(for: patience)
+            await self?.tellUnseenTrackerEvents(project: project, ids: [id])
+        }
+    }
+
+    /// The notes of other sessions' entries in [project] the helper holds
+    /// still, as the list carries them (`words`): each with its id, its
+    /// session, its text and the session's process. The ids of the ones
+    /// printed or told meanwhile are forgotten.
+    func heldSessionWords(project: String) -> [JSONValue] {
+        let key = Self.trackerProject(of: project) ?? project
+        let held = trackerState.unseenEvents[key] ?? [:]
+        let ids = (trackerState.sessionWords[key] ?? []).filter { held[$0] != nil }
+        trackerState.sessionWords[key] = ids.isEmpty ? nil : ids
+        return ids.compactMap { held[$0] }.map { event in
+            var fields: [String: JSONValue] = [
+                "id": .string(event.id), "number": .number(Double(event.number)),
+                "session": .string(event.session ?? ""), "text": .string(event.text),
+            ]
+            if let process = event.process { fields["process"] = Self.processObject(process) }
+            return .object(fields)
+        }
+    }
+
     /// A holder's process as the window's answers carry it: its pid and its
     /// start, in microseconds since the epoch, as the list's
     /// `session_process` does.
@@ -2031,6 +2091,7 @@ extension LiveHelperDaemon {
             tellUnseenTrackerEvents(project: project, ids: Array(events.keys))
         }
         trackerState.unseenEvents = [:]
+        trackerState.sessionWords = [:]
         trackerState.stopped = true
         for watch in trackerState.watches.values { watch.stop() }
         for feed in trackerState.feeds.values { feed.cancel() }
@@ -2161,6 +2222,8 @@ struct TrackerTaskView: Sendable {
     let read: Int
     /// Which of them the owner changed after: see `TrackerDocument.edited`.
     let edited: [Int]
+    /// Which of them another session wrote: see `TrackerDocument.foreign`.
+    var foreign: [Int] = []
     /// What else is in the folder, by name: pictures and documents.
     let files: [String]
 
@@ -2239,7 +2302,7 @@ extension TrackerTaskView {
     fileprivate init(item: TrackerItem, folder: String, doc: TrackerDocument, files: [String]) {
         self.init(
             item: item, folder: folder, body: doc.body, entries: doc.entries,
-            read: min(doc.read, doc.entries.count), edited: doc.edited, files: files
+            read: min(doc.read, doc.entries.count), edited: doc.edited, foreign: doc.foreign, files: files
         )
     }
 }

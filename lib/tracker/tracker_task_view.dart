@@ -4427,13 +4427,16 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                                       ),
                                       path: '${task.folder}/$name',
                                       name: name,
-                                      onRemove: () => setState(() {
-                                        _kept = [
-                                          for (final kept in _kept)
-                                            if (kept != name) kept,
-                                        ];
-                                        _tooMany = false;
-                                      }),
+                                      onRemove: () {
+                                        setState(() {
+                                          _kept = [
+                                            for (final kept in _kept)
+                                              if (kept != name) kept,
+                                          ];
+                                          _tooMany = false;
+                                        });
+                                        _keepDraft();
+                                      },
                                     ),
                                 ]),
                               if (pasted.isNotEmpty)

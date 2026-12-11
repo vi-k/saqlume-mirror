@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
+import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -234,6 +235,8 @@ class _CentrePagesState extends State<CentrePages> {
     super.initState();
     _holdLinks(widget.links);
     _watchTabs();
+    _offersBook = widget.tracker?..addListener(_forgetDoneOffers);
+    _forgetDoneOffers(building: true);
     _pageAsks = widget.controller.pageAsks;
     _filesKey = centreFilesKey(controller, conductor);
     widget.controller.addListener(_controllerSpoke);
@@ -250,6 +253,14 @@ class _CentrePagesState extends State<CentrePages> {
     if (!identical(old.window, widget.window)) {
       _tabs.removeListener(_tabsChanged);
       _watchTabs();
+    }
+    if (!identical(old.tracker, widget.tracker)) {
+      _offersBook?.removeListener(_forgetDoneOffers);
+      _offersBook = widget.tracker?..addListener(_forgetDoneOffers);
+    }
+    if (!identical(old.window, widget.window) ||
+        !identical(old.tracker, widget.tracker)) {
+      _forgetDoneOffers(building: true);
     }
     if (!identical(old.controller, widget.controller)) {
       old.controller.removeListener(_controllerSpoke);
@@ -270,6 +281,7 @@ class _CentrePagesState extends State<CentrePages> {
     _writePlaces();
     _letLinksGo(widget.links);
     _tabs.removeListener(_tabsChanged);
+    _offersBook?.removeListener(_forgetDoneOffers);
     widget.controller.removeListener(_controllerSpoke);
     widget.conductor.removeListener(_filesKeyMoved);
     _consoleArea.dispose();
@@ -291,6 +303,64 @@ class _CentrePagesState extends State<CentrePages> {
 
   TrackerOfferNotes? _offerNotes;
   TrackerBook? _offerNotesBook;
+
+  /// The book [_forgetDoneOffers] listens to.
+  TrackerBook? _offersBook;
+
+  /// The forgetting of [_forgetDoneOffers] waits for the frame.
+  var _forgettingOffers = false;
+
+  /// Forgets the offers kept open or on a tab of each session none of whose
+  /// are left in the lists read ([_doneOffers]): «Н-А», «после последнего
+  /// решения запомненное "раскрыто" сбрасывается, новые предложения придут
+  /// свёрнутой строкой» (the owner, 2026-12-10). Here, for every session,
+  /// and not only in the block under the prompt shown: the last may be
+  /// decided and the next made while the console or another session's
+  /// Conversation is shown (the second review of task 219). After the frame
+  /// while one is built, if it is still so then.
+  void _forgetDoneOffers({bool building = false}) {
+    if (_doneOffers().isEmpty) return;
+    if (!building &&
+        SchedulerBinding.instance.schedulerPhase !=
+            SchedulerPhase.persistentCallbacks) {
+      _forgetOffers();
+      return;
+    }
+    if (_forgettingOffers) return;
+    _forgettingOffers = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _forgettingOffers = false;
+      if (mounted) _forgetOffers();
+    });
+  }
+
+  void _forgetOffers() {
+    for (final key in _doneOffers()) {
+      widget.window.setOffersOf(key, const OffersPlace());
+    }
+  }
+
+  /// The rows whose sessions keep their offers open or on a tab, none of
+  /// them left in the lists read: by what stands, not by what went. A list
+  /// not read yet says nothing ([trackerSessionOffersKnown], requirement
+  /// 13): a window started with them kept open keeps them so till it comes.
+  /// The lists alone, no feed asked for.
+  List<String> _doneOffers() {
+    final book = widget.tracker;
+    if (book == null) return const [];
+    final layout = widget.window.layout;
+    bool done(String key) {
+      if (layout.offersOf(key).isDefault) return false;
+      final held = layout.fileTabs[key]?.held ?? const <String>[];
+      return trackerSessionOffersKnown(listOf: book.list, held: held) &&
+          trackerSessionOffers(listOf: book.list, held: held).isEmpty;
+    }
+
+    return [
+      for (final key in layout.sessionPanes.keys)
+        if (done(key)) key,
+    ];
+  }
 
   /// Other files in the centre, another page's or a console's the conductor
   /// has come to show: the Open Files block reads them, as nothing the panel
@@ -741,6 +811,8 @@ class _CentrePagesState extends State<CentrePages> {
   /// A file shown over the console takes the keys away from it, and the
   /// console back takes them again.
   void _tabsChanged() {
+    // The items a session holds changed: its offers may be none now.
+    _forgetDoneOffers();
     // A tab left, or closed, is fleeting no more.
     _cameFrom.removeWhere((at, _) => _tabs.value[at.$1]?.shown != at.$2);
     final shown = _shownFile();
@@ -2219,6 +2291,9 @@ final class _SessionOffers implements SessionOffers {
     notes.want(offers, listOf: book.list);
     return offers;
   }
+
+  @override
+  bool get known => trackerSessionOffersKnown(listOf: book.list, held: paths);
 
   @override
   Future<String?> decide(

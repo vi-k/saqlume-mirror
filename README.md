@@ -234,7 +234,13 @@ pressed on a row, in a card or in a tab keeps only that tag's tasks. The tasks
 are not dragged: the **Epic** line in a task's card and tab moves it into
 another epic or out of any. A task you create scrolls into view; if the filter
 hides it, a line under the heading says so and **Show** brings the usual filter
-back.
+back. An epic stands in its block as a section at the top of the Agents panel,
+on a ground of its block's colour, as at the top of the Conversation; each of
+its tasks stands in it as a section inside another, in that colour a step on,
+as a nested section of the Agents panel takes its parent's: a ground of it and
+a line of it round it, a little apart from the next. The words of a row lean toward the
+colour of what it stands on, as a row's in a section of the Agents panel: its
+block's colour, its epic's, or the grey of a release's section.
 
 **A task's page.** A click on a task, an epic or a release in any block, or on
 its banner, opens it at its one place in the centre. One a session in
@@ -571,9 +577,12 @@ session is doing: its goal, which the agent writes itself through saqlume's
 them stand the tracker's tasks, epics and releases the session holds, drawn as
 the panel draws them, in the colours of their blocks. An epic or a release is a
 section: its number and title on its band, an epic's progress at the band's
-right, its tasks under the band. A task in an epic's section is a contour of
-its block's colour over the epic's ground; one of no epic stands on a plate of
-that colour. On it stand its kind sign, which a press turns to the next kind,
+right, its tasks under the band. A task in an epic's section stands as a
+section inside another on the Agents panel: in its epic's colour a step on,
+as a nested section takes its parent's, with a line of that colour round it; one of
+no epic stands on a plate of that colour, as a section at the top. Their words
+lean toward the colour they stand on, as a row's in a section of the Agents
+panel. On it stand its kind sign, which a press turns to the next kind,
 its number and title, which a click opens the tab of, and on the right the pill
 of its state, solid in the state's colour. Under the title its stages stand a
 pill each: a stage passed with a green tick, one skipped with a red cross and

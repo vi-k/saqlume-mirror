@@ -802,7 +802,14 @@ extension LiveHelperDaemon {
     /// given at the handover.
     ///
     /// The book merges what the sessions of a login say, each the numbers of
-    /// its own last answer (`RateLimitBook.apply`). Only a change is written
+    /// its own last answer (`RateLimitBook.apply`). What a session says is
+    /// weighed against its own last word first (`SessionLimitsBook`): its
+    /// changed windows are a new answer's, taken as they are — a lower
+    /// number after a change of plan too, and a window it no longer says
+    /// gone (task 262); its changed context alone sets them only where no
+    /// other session's new numbers did (`RateLimitBook.Source.newContext`);
+    /// its repeat is left out; its first word is merged by the larger
+    /// number. Only a change is written
     /// and published: a status line says the same numbers after every
     /// answer, and with `refreshInterval: 1` every second, and an idle
     /// session repeats old ones. Hearing them again moves nothing, the
@@ -825,10 +832,20 @@ extension LiveHelperDaemon {
         })
         guard let row else { return }
         var limitsChanged = false
-        if !report.windows.isEmpty {
-            let accountSlot = if let login = report.login { login.accountSlot } else { row.accountSlot }
+        let accountSlot = if let login = report.login { login.accountSlot } else { row.accountSlot }
+        let hearing = sessionLimitsBook.hear(
+            report.windows, context: report.context, sessionID: report.sessionID,
+            accountSlot: accountSlot, at: report.timestamp)
+        let source: RateLimitBook.Source? = switch hearing {
+        case .first: .firstWord
+        case .fresh: .newNumbers(session: report.sessionID)
+        case .freshContext: .newContext(session: report.sessionID)
+        case .repeated: nil
+        }
+        if !report.windows.isEmpty, let source {
             let outcome = rateLimitBook.apply(
-                accountSlot: accountSlot, windows: report.windows, receivedAt: report.timestamp)
+                accountSlot: accountSlot, windows: report.windows, receivedAt: report.timestamp,
+                source: source)
             if outcome == .changed {
                 await writeRateLimits(of: accountSlot, to: persistence)
                 limitsChanged = true

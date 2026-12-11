@@ -190,6 +190,13 @@ class SectionPaint {
   /// heading shows filled.
   final bool byOwner;
 
+  /// The paint of a section inside this one that has no colour of its own:
+  /// this colour a step on ([paintSections]). A task in its epic on the
+  /// tracker's blocks and at the top of the Conversation wears it too, as a
+  /// section inside another (task 260).
+  SectionPaint get nested =>
+      SectionPaint(hue: hue, step: step + 1, byOwner: false);
+
   /// The colour drawn, a step lighter on the dark ground and darker on the
   /// light one for each level below its own, up to [_deepest] of the way to
   /// white or black. Six deep on the dark ground and seven on the light the
@@ -283,12 +290,7 @@ Map<String, SectionPaint> paintSections({
     if (owners[name] case final hue?) {
       paint = SectionPaint(hue: hue, step: 0, byOwner: true);
     } else if (parentOf[name] case final parent? when seen.add(parent)) {
-      final above = nested(parent, seen);
-      paint = SectionPaint(
-        hue: above.hue,
-        step: above.step + 1,
-        byOwner: false,
-      );
+      paint = nested(parent, seen).nested;
     } else {
       paint = grey;
     }

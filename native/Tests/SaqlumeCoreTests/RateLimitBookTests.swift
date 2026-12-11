@@ -211,4 +211,33 @@ final class RateLimitBookTests: XCTestCase {
         XCTAssertEqual(outcome, .confirmed)
         XCTAssertEqual(book.entries[2].windows[.fiveHour]?.usedPercentage, 20)
     }
+
+    /// A word whose context alone changed is held off by another session's
+    /// new numbers, its own session's are not, and past `newNumbersHold`
+    /// nobody's are: B's 63% stands over A's answer going on, A's late 61%
+    /// stands over B's for the hold, then B's word takes it back (task 262).
+    func testANewContextWordIsHeldOffByAnotherSessionsNewNumbersForTheHold() {
+        var book = RateLimitBook()
+        let hold = RateLimitBook.newNumbersHold
+        func at(_ second: TimeInterval) -> Date { start.addingTimeInterval(second) }
+        _ = book.apply(accountSlot: "c1", windows: [.fiveHour: window(63)], receivedAt: at(0), source: .newNumbers(session: "B"))
+        XCTAssertEqual(
+            book.apply(accountSlot: "c1", windows: [.fiveHour: window(61)], receivedAt: at(5), source: .newContext(session: "A")),
+            .confirmed)
+        XCTAssertEqual(
+            book.apply(accountSlot: "c1", windows: [.fiveHour: window(61)], receivedAt: at(10), source: .newNumbers(session: "A")),
+            .changed, "late numbers are numbers")
+        XCTAssertEqual(
+            book.apply(accountSlot: "c1", windows: [.fiveHour: window(63)], receivedAt: at(20), source: .newContext(session: "b")),
+            .confirmed, "within the hold, ids without case")
+        XCTAssertEqual(
+            book.apply(accountSlot: "c1", windows: [.fiveHour: window(62)], receivedAt: at(30), source: .newContext(session: "a")),
+            .changed, "the setter's own word")
+        XCTAssertEqual(
+            book.apply(
+                accountSlot: "c1", windows: [.fiveHour: window(63)], receivedAt: at(10 + hold + 1),
+                source: .newContext(session: "B")),
+            .changed, "past the hold")
+        XCTAssertEqual(book.entries.first?.windows[.fiveHour], window(63))
+    }
 }
