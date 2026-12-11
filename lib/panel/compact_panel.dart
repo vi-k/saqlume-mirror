@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io' show Platform;
+import 'dart:io' show FileStat, FileSystemEntityType, Platform;
 
 import 'package:clock/clock.dart';
 import 'package:flutter/gestures.dart';
@@ -1810,16 +1810,27 @@ class _CompactPanelState extends State<CompactPanel>
   static String? _wholeFolder(String folder) =>
       absoluteFolder(folder, home: Platform.environment['HOME'] ?? '');
 
-  /// Who keeps the repository in [folder] on the web, by its `origin`, read
-  /// once a folder (task 41).
-  RepoHost? _repoHostOf(String folder) => _repoHosts.putIfAbsent(
-    folder,
-    () => switch (_wholeFolder(folder)) {
-      final path? => repoPageOf(path)?.host,
-      null => null,
-    },
-  );
-  final _repoHosts = <String, RepoHost?>{};
+  /// Who keeps the repository in [folder] on the web, by its `origin`
+  /// (task 41). Read again when the repository's `.git/config` changes —
+  /// its time and size, one `stat` a build — so a project published after
+  /// the window opened wears its host's mark on the next build, not after
+  /// a restart (the review of task 41).
+  RepoHost? _repoHostOf(String folder) {
+    final path = _wholeFolder(folder);
+    if (path == null) return null;
+    final stat = FileStat.statSync('$path/.git/config');
+    final seen = (stat.modified, stat.size);
+    if (_repoHosts[folder] case (final at, final host) when at == seen) {
+      return host;
+    }
+    final host = stat.type == FileSystemEntityType.notFound
+        ? null
+        : repoPageOf(path)?.host;
+    _repoHosts[folder] = (seen, host);
+    return host;
+  }
+
+  final _repoHosts = <String, ((DateTime, int), RepoHost?)>{};
 
   /// Whether the window's trackers know one in [folder] (task 41).
   bool _keepsTracker(String folder) =>

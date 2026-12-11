@@ -5705,9 +5705,19 @@ void main() {
             'optional': true,
           },
           {'id': 'research', 'name': 'Research'},
-          {'id': 'design', 'name': 'Design', 'gate': true},
+          {
+            'id': 'design',
+            'name': 'Design',
+            'gate': true,
+            'accept': 'accept design',
+          },
           {'id': 'build', 'name': 'Build'},
-          {'id': 'acceptance', 'name': 'Acceptance', 'gate': true},
+          {
+            'id': 'acceptance',
+            'name': 'Acceptance',
+            'gate': true,
+            'accept': 'accept task',
+          },
         ],
         'epic': [
           {'id': 'plan', 'name': 'Plan', 'gate': true},
@@ -6701,14 +6711,16 @@ void main() {
     });
 
     testWidgets('at a gate, a quiet line under the buttons says the '
-        'owner may write the word instead (task 170)', (tester) async {
+        'owner may write the phrase instead (tasks 170 and 256)', (
+      tester,
+    ) async {
       await pumpStaged(tester, item: staged(stage: 'design'));
       final words = lookupAppLocalizations(const Locale('en'));
       final byWord = _key('tracker-tab-stage-accept-by-word');
       expect(
         find.descendant(
           of: byWord,
-          matching: find.text(words.trackerStageAcceptByWord),
+          matching: find.text('or write “accept design”'),
         ),
         findsOneWidget,
       );
@@ -7980,16 +7992,17 @@ void main() {
         ),
         findsOneWidget,
       );
-      // On the task's plate a step deeper: the line round it over what it
-      // holds, as large as it is.
+      // On the task's plate a step deeper: the line round it under what it
+      // holds (the owner turned it back from over them on the trial,
+      // 2026-12-11 16:11), as large as it is.
       for (final n in [20, 21]) {
-        final plate = tester.widget<Container>(_key('held-$n-line-plate'));
+        final plate = tester.widget<DecoratedBox>(_key('held-$n-line-plate'));
+        expect(plate.position, DecorationPosition.background);
         expect(
-          (plate.foregroundDecoration as BoxDecoration?)?.border,
+          (plate.decoration as BoxDecoration).border,
           isNotNull,
           reason: '#$n',
         );
-        expect((plate.decoration as BoxDecoration?)?.border, isNull);
         final flush = n == 20 ? 'held-20-line-stage' : 'held-21-line-state';
         expect(
           tester.getRect(_key(flush)).right,

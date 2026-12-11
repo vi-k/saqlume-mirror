@@ -434,11 +434,11 @@ final class TrackerStagesTests: XCTestCase {
     func testAnOldTaskWithoutTheMarkClosesAsBefore() async throws {
         let desk = try await taskDesk(["title": "z", "status": "working", "session": a.holder])
         _ = try await desk.apply(status(1, .review))
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Принимаю."))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Задачу принимаю."))
         var index = try await desk.apply(status(1, .done))
         XCTAssertNil(index.item(1))
         XCTAssertEqual(
-            notes(TrackerFormat.parse(archived(index, 1, "task.md"))).last, "done by a on the owner's word: Принимаю.")
+            notes(TrackerFormat.parse(archived(index, 1, "task.md"))).last, "done by a on the owner's word: Задачу принимаю.")
         let told = await desk.lastEvents
         XCTAssertEqual(told, [])
 
@@ -452,7 +452,7 @@ final class TrackerStagesTests: XCTestCase {
         // A second after the handing over: the epic's words of its very
         // second accept nothing (the codex review of task 170).
         clock.advance(1)
-        _ = try await desk.apply(.ownerSaid(number: 2, holder: a.holder, text: "Обе годятся, принимаю."))
+        _ = try await desk.apply(.ownerSaid(number: 2, holder: a.holder, text: "Обе годятся, задачу принимаю."))
         index = try await desk.apply(status(3, .done))
         XCTAssertNil(index.item(3))
         XCTAssertEqual(TrackerFormat.parse(archived(index, 3, "task.md")).status, .done)
@@ -701,7 +701,7 @@ final class TrackerStagesTests: XCTestCase {
             "title": "z", "status": "working", "session": a.holder, "workflow": "1",
             "stage": "design", "entered": "design", "skipped": "requirements",
         ])
-        _ = try await desk.apply(.comment(number: 1, text: "принимаю", images: []))
+        _ = try await desk.apply(.comment(number: 1, text: "design принимаю", images: []))
         let index = try await desk.apply(status(1, .review))
         let wait = try XCTUnwrap(index.item(1)?.waitSince)
         func step() async -> TrackerRefusal? {
@@ -709,7 +709,7 @@ final class TrackerStagesTests: XCTestCase {
         }
         var refused = await step()
         XCTAssertEqual(refused, .gate(1, "design"), "words before the handing over")
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#7 принимаю"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#7 design принимаю"))
         refused = await step()
         XCTAssertEqual(refused, .gate(1, "design"), "words naming another task")
 
@@ -717,14 +717,14 @@ final class TrackerStagesTests: XCTestCase {
             .ownerSaid(number: 1, holder: a.holder, text: "Дизайн #1 годится, план   не пиши."))
         let held = snapshot()
         refused = await step()
-        XCTAssertEqual(refused, .noAccept(1, "design", word: "принимаю"), "words that do not accept")
+        XCTAssertEqual(refused, .noAccept(1, "design", phrase: "#1 design принимаю"), "words that do not accept")
         XCTAssertEqual(snapshot(), held, "a refusal writes nothing")
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Дизайн #1 годится, принимаю"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Дизайн #1 годится, design принимаю"))
         _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#1 хотя подожди"))
         refused = await step()
-        XCTAssertEqual(refused, .noAccept(1, "design", word: "принимаю"), "an acceptance taken back")
+        XCTAssertEqual(refused, .noAccept(1, "design", phrase: "#1 design принимаю"), "an acceptance taken back")
 
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#1 вариант Б, принимаю"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#1 вариант Б, design принимаю"))
         _ = try await desk.apply(stage(1, "build", skip: "план не нужен"))
         let after = doc("1-zadacha/task.md")
         XCTAssertEqual(after.status, .working)
@@ -732,7 +732,7 @@ final class TrackerStagesTests: XCTestCase {
         XCTAssertNil(after.accepted)
         XCTAssertEqual(after.skipped, ["requirements", "plan"])
         XCTAssertEqual(notes(after).suffix(3), [
-            "stage design accepted by a on the owner's word: #1 вариант Б, принимаю",
+            "stage design accepted by a on the owner's word: #1 вариант Б, design принимаю",
             "stage plan skipped by a: план не нужен",
             "stage build by a",
         ])
@@ -753,24 +753,24 @@ final class TrackerStagesTests: XCTestCase {
             "stage": "requirements", "entered": "requirements",
         ])
         _ = try await desk.apply(status(1, .review))
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Requirements fine, accept."))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Requirements fine, accept requirements."))
         let held = snapshot()
         var refused = await refusal { try await desk.apply(self.stage(1, "build", skip: "no plan")) }
         XCTAssertEqual(refused, .gateSkip(1, "design"), "an acceptance naming no gate ahead")
         XCTAssertEqual(snapshot(), held, "a refusal writes nothing")
 
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Accept, skip the design"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Accept requirements, skip the design"))
         refused = await refusal { try await desk.apply(self.stage(1, "build", skip: "no plan")) }
-        XCTAssertEqual(refused, .noAccept(1, "requirements", word: "принимаю"), "«the» names no stage")
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Accept, skip design."))
+        XCTAssertEqual(refused, .noAccept(1, "requirements", phrase: "#1 requirements принимаю"), "«the» names no stage")
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Accept requirements, skip design."))
         _ = try await desk.apply(stage(1, "build", skip: "no plan"))
         let after = doc("1-zadacha/task.md")
         XCTAssertEqual(after.status, .working)
         XCTAssertEqual(after.stage, "build")
         XCTAssertEqual(after.skipped, ["design", "plan"])
         XCTAssertEqual(notes(after).suffix(4), [
-            "stage requirements accepted by a on the owner's word: Accept, skip design.",
-            "stage design skipped by a on the owner's word: Accept, skip design.",
+            "stage requirements accepted by a on the owner's word: Accept requirements, skip design.",
+            "stage design skipped by a on the owner's word: Accept requirements, skip design.",
             "stage plan skipped by a: no plan",
             "stage build by a",
         ])
@@ -785,13 +785,13 @@ final class TrackerStagesTests: XCTestCase {
             "stage": "requirements", "entered": "requirements",
         ])
         _ = try await desk.apply(status(1, .review))
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Accept, skip redesign"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Accept requirements, skip redesign"))
         let held = snapshot()
         let refused = await refusal { try await desk.apply(self.stage(1, "plan", skip: "no plan")) }
-        XCTAssertEqual(refused, .noAccept(1, "requirements", word: "принимаю"), "a word that is no name")
+        XCTAssertEqual(refused, .noAccept(1, "requirements", phrase: "#1 requirements принимаю"), "a word that is no name")
         XCTAssertEqual(snapshot(), held, "a refusal writes nothing")
 
-        let long = String(repeating: "Continue as discussed. ", count: 16) + "Accept, skip design."
+        let long = String(repeating: "Continue as discussed. ", count: 16) + "Accept requirements, skip design."
         _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: long))
         _ = try await desk.apply(stage(1, "plan", skip: "no plan"))
         let skip = try XCTUnwrap(notes(doc("1-zadacha/task.md")).first { $0.hasPrefix("stage design skipped") })
@@ -807,17 +807,17 @@ final class TrackerStagesTests: XCTestCase {
             "stage": "requirements", "entered": "requirements, design",
         ])
         _ = try await desk.apply(status(1, .review))
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "принимаю"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "requirements принимаю"))
         let refused = await refusal { try await desk.apply(self.stage(1, "build", skip: "no plan")) }
         XCTAssertEqual(refused, .stageSkip(1, "design"), "not named, entered before")
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "принимаю, пропусти design"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "requirements принимаю, пропусти design"))
         _ = try await desk.apply(stage(1, "build", skip: "no plan"))
         let after = doc("1-zadacha/task.md")
         XCTAssertEqual(after.stage, "build")
         XCTAssertEqual(after.skipped, ["design", "plan"])
         XCTAssertEqual(notes(after).suffix(4), [
-            "stage requirements accepted by a on the owner's word: принимаю, пропусти design",
-            "stage design skipped by a on the owner's word: принимаю, пропусти design",
+            "stage requirements accepted by a on the owner's word: requirements принимаю, пропусти design",
+            "stage design skipped by a on the owner's word: requirements принимаю, пропусти design",
             "stage plan skipped by a: no plan",
             "stage build by a",
         ])
@@ -842,7 +842,7 @@ final class TrackerStagesTests: XCTestCase {
             "stage": "trial", "entered": "requirements, design, build, trial", "skipped": "plan",
         ])
         _ = try await desk.apply(review())
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "принимаю"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "trial принимаю"))
         _ = try await desk.apply(stage("review"))
         XCTAssertEqual(doc("1-zadacha/task.md").value("cleared"), "trial")
         _ = try await desk.apply(stage("build"))
@@ -875,7 +875,7 @@ final class TrackerStagesTests: XCTestCase {
             "title": "z", "status": "working", "session": a.holder, "workflow": "1",
             "stage": "requirements", "entered": "requirements", "accepted": "requirements",
         ])
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Accept, skip design."))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Accept requirements, skip design."))
         let refused = await refusal { try await desk.apply(self.stage(1, "build", skip: "no plan")) }
         XCTAssertEqual(refused, .gateSkip(1, "design"))
     }
@@ -909,14 +909,14 @@ final class TrackerStagesTests: XCTestCase {
             ["title": "a", "status": "review", "workflow": "1", "stage": "design", "entered": "design"],
             feed: handed))
         await desk.rescan()
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "принимаю", addressee: 2))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "design принимаю", addressee: 2))
         XCTAssertEqual(doc("1-epik/epic.md").addressed.values.sorted(), [2])
         _ = try await desk.apply(stage(2, "plan"))
         let after = doc("1-epik/2-a/task.md")
         XCTAssertEqual(after.status, .working)
         XCTAssertEqual(after.stage, "plan")
         XCTAssertEqual(notes(after).suffix(2), [
-            "stage design accepted by a on the owner's word: принимаю", "stage plan by a",
+            "stage design accepted by a on the owner's word: design принимаю", "stage plan by a",
         ])
     }
 
@@ -934,12 +934,12 @@ final class TrackerStagesTests: XCTestCase {
              "entered": "design"],
             feed: handed))
         await desk.rescan()
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#2 дизайн годится, принимаю"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#2 дизайн годится, design принимаю"))
         _ = try await desk.apply(stage(2, "plan", by: b))
         let after = doc("1-epik/2-a/task.md")
         XCTAssertEqual(after.stage, "plan")
         XCTAssertEqual(notes(after).suffix(2), [
-            "stage design accepted by b on the owner's word: #2 дизайн годится, принимаю", "stage plan by b",
+            "stage design accepted by b on the owner's word: #2 дизайн годится, design принимаю", "stage plan by b",
         ])
     }
 
@@ -963,20 +963,20 @@ final class TrackerStagesTests: XCTestCase {
         // An acceptance in the task's feed, a word in the epic's a minute
         // later: taken back.
         clock.advance(60)
-        _ = try await desk.apply(.ownerSaid(number: 2, holder: b.holder, text: "принимаю"))
+        _ = try await desk.apply(.ownerSaid(number: 2, holder: b.holder, text: "design принимаю"))
         clock.advance(60)
         _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#2 нет, стоп"))
         var refused = await step()
-        XCTAssertEqual(refused, .noAccept(2, "design", word: "принимаю"), "taken back in the epic")
+        XCTAssertEqual(refused, .noAccept(2, "design", phrase: "#2 design принимаю"), "taken back in the epic")
         // The same second in both feeds: one accepts, one does not.
         clock.advance(60)
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#2 принимаю"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#2 design принимаю"))
         _ = try await desk.apply(.ownerSaid(number: 2, holder: b.holder, text: "погоди"))
         refused = await step()
-        XCTAssertEqual(refused, .noAccept(2, "design", word: "принимаю"), "one moment, one does not accept")
+        XCTAssertEqual(refused, .noAccept(2, "design", phrase: "#2 design принимаю"), "one moment, one does not accept")
         // A second later in the task's feed: it decides.
         clock.advance(1)
-        _ = try await desk.apply(.ownerSaid(number: 2, holder: b.holder, text: "принимаю"))
+        _ = try await desk.apply(.ownerSaid(number: 2, holder: b.holder, text: "design принимаю"))
         _ = try await desk.apply(stage(2, "plan", by: b))
         XCTAssertEqual(doc("1-epik/2-a/task.md").stage, "plan")
     }
@@ -1003,19 +1003,19 @@ final class TrackerStagesTests: XCTestCase {
              "entered": "requirements, design", "accepted": "requirements"],
             feed: handed))
         await desk.rescan()
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "принимаю", addressee: 2))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "design принимаю", addressee: 2))
         let refused = await refusal { try await desk.apply(stage(2, "plan")) }
         XCTAssertEqual(refused?.routeFailureCode, "tracker_gate")
         XCTAssertEqual(doc("1-epik/2-a/task.md").stage, "design")
 
         clock.advance(60)
         _ = try await desk.apply(
-            .ownerSaid(number: 1, holder: a.holder, text: "дизайн годится, принимаю", addressee: 2))
+            .ownerSaid(number: 1, holder: a.holder, text: "дизайн годится, design принимаю", addressee: 2))
         _ = try await desk.apply(stage(2, "plan"))
         let after = doc("1-epik/2-a/task.md")
         XCTAssertEqual(after.stage, "plan")
         XCTAssertEqual(notes(after).suffix(2), [
-            "stage design accepted by a on the owner's word: дизайн годится, принимаю", "stage plan by a",
+            "stage design accepted by a on the owner's word: дизайн годится, design принимаю", "stage plan by a",
         ])
     }
 
@@ -1041,11 +1041,11 @@ final class TrackerStagesTests: XCTestCase {
              "entered": "requirements, design", "accepted": "requirements"],
             feed: handed))
         await desk.rescan()
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "принимаю", addressee: 2))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "design принимаю", addressee: 2))
         let refused = await refusal { try await desk.apply(stage(2, "plan")) }
         XCTAssertEqual(refused?.routeFailureCode, "tracker_gate")
         clock.advance(60)
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "принимаю", addressee: 2))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "design принимаю", addressee: 2))
         _ = try await desk.apply(stage(2, "plan"))
         XCTAssertEqual(doc("1-epik/2-a/task.md").stage, "plan")
     }
@@ -1058,13 +1058,13 @@ final class TrackerStagesTests: XCTestCase {
             ["title": "Эпик", "session": a.holder, "workflow": "1", "stage": "work", "entered": "work"],
             ["title": "a", "status": "working", "session": b.holder, "mode": "interactive", "workflow": "1",
              "stage": "design", "entered": "design"])
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#2 принимаю"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#2 design принимаю"))
         _ = try await desk.apply(status(2, .review, by: b))
         let refused = await refusal { try await desk.apply(self.stage(2, "plan", by: self.b)) }
         XCTAssertEqual(refused?.routeFailureCode, "tracker_gate")
         XCTAssertEqual(doc("1-epik/2-a/task.md").stage, "design")
         clock.advance(1)
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#2 принимаю"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#2 design принимаю"))
         _ = try await desk.apply(stage(2, "plan", by: b))
         XCTAssertEqual(doc("1-epik/2-a/task.md").stage, "plan")
     }
@@ -1079,12 +1079,12 @@ final class TrackerStagesTests: XCTestCase {
             ["title": "a", "status": "working", "session": b.holder, "mode": "interactive", "workflow": "1",
              "stage": "design", "entered": "design"])
         _ = try await desk.apply(status(2, .review, by: b))
-        _ = try await desk.apply(.ownerSaid(number: 2, holder: b.holder, text: "принимаю"))
+        _ = try await desk.apply(.ownerSaid(number: 2, holder: b.holder, text: "design принимаю"))
         _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#2 подожди"))
         let refused = await refusal { try await desk.apply(self.stage(2, "plan", by: self.b)) }
-        XCTAssertEqual(refused, .noAccept(2, "design", word: "принимаю"))
+        XCTAssertEqual(refused, .noAccept(2, "design", phrase: "#2 design принимаю"))
         clock.advance(1)
-        _ = try await desk.apply(.ownerSaid(number: 2, holder: b.holder, text: "принимаю"))
+        _ = try await desk.apply(.ownerSaid(number: 2, holder: b.holder, text: "design принимаю"))
         _ = try await desk.apply(stage(2, "plan", by: b))
         XCTAssertEqual(doc("1-epik/2-a/task.md").stage, "plan")
     }
@@ -1098,13 +1098,13 @@ final class TrackerStagesTests: XCTestCase {
             "stage": "design", "entered": "design", "skipped": "requirements",
         ])
         _ = try await desk.apply(status(1, .review))
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "принимаю\nбери #143"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "design принимаю\nбери #143"))
         XCTAssertEqual(doc("1-zadacha/task.md").addressed.values.sorted(), [1])
         _ = try await desk.apply(stage(1, "plan"))
         let after = doc("1-zadacha/task.md")
         XCTAssertEqual(after.stage, "plan")
         XCTAssertEqual(notes(after).suffix(2), [
-            "stage design accepted by a on the owner's word: принимаю бери #143", "stage plan by a",
+            "stage design accepted by a on the owner's word: design принимаю бери #143", "stage plan by a",
         ])
     }
 
@@ -1117,7 +1117,7 @@ final class TrackerStagesTests: XCTestCase {
             "stage": "design", "entered": "design", "skipped": "requirements",
         ])
         _ = try await desk.apply(status(1, .review))
-        _ = try await desk.apply(.comment(number: 1, text: "разберись сам или оставь это задаче #83, принимаю", images: []))
+        _ = try await desk.apply(.comment(number: 1, text: "разберись сам или оставь это задаче #83, design принимаю", images: []))
         _ = try await desk.apply(stage(1, "plan"))
         XCTAssertEqual(doc("1-zadacha/task.md").stage, "plan")
     }
@@ -1132,7 +1132,7 @@ final class TrackerStagesTests: XCTestCase {
             ["title": "b", "status": "working", "session": a.holder, "mode": "interactive", "workflow": "1",
              "stage": "design", "entered": "design"])
         _ = try await desk.apply(status(2, .review, by: b))
-        _ = try await desk.apply(.comment(number: 3, text: "#2 принимаю", images: []))
+        _ = try await desk.apply(.comment(number: 3, text: "#2 design принимаю", images: []))
         let refused = await refusal { try await desk.apply(self.stage(2, "plan", by: self.b)) }
         XCTAssertEqual(refused?.routeFailureCode, "tracker_gate")
     }
@@ -1145,7 +1145,7 @@ final class TrackerStagesTests: XCTestCase {
             "stage": "design", "entered": "design", "skipped": "requirements",
         ])
         _ = try await desk.apply(status(1, .review))
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#83 принимаю"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#83 design принимаю"))
         let refused = await refusal { try await desk.apply(self.stage(1, "plan")) }
         XCTAssertEqual(refused?.routeFailureCode, "tracker_gate")
     }
@@ -1159,7 +1159,7 @@ final class TrackerStagesTests: XCTestCase {
             "stage": "design", "entered": "design", "skipped": "requirements",
         ])
         _ = try await desk.apply(status(1, .review))
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "принимаю"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "design принимаю"))
         clock.advance(1)
         _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "бери #143\n[Image #1]"))
         _ = try await desk.apply(stage(1, "plan"))
@@ -1176,12 +1176,12 @@ final class TrackerStagesTests: XCTestCase {
         ])
         _ = try await desk.apply(status(1, .review))
         _ = try await desk.apply(
-            .ownerSaid(number: 1, holder: a.holder, text: "#7 принимаю\nпогоди", addressee: 0))
+            .ownerSaid(number: 1, holder: a.holder, text: "#7 design принимаю\nпогоди", addressee: 0))
         let refused = await refusal { try await desk.apply(self.stage(1, "plan")) }
         XCTAssertEqual(refused?.routeFailureCode, "tracker_gate", "no line is said to task 1")
         clock.advance(1)
         _ = try await desk.apply(
-            .ownerSaid(number: 1, holder: a.holder, text: "погоди\n#1 принимаю", addressee: 0))
+            .ownerSaid(number: 1, holder: a.holder, text: "погоди\n#1 design принимаю", addressee: 0))
         _ = try await desk.apply(stage(1, "plan"))
         XCTAssertEqual(doc("1-zadacha/task.md").stage, "plan")
     }
@@ -1194,12 +1194,12 @@ final class TrackerStagesTests: XCTestCase {
             "stage": "design", "entered": "design", "skipped": "requirements",
         ])
         _ = try await desk.apply(status(1, .review))
-        let long = "Исправь заголовок. " + String(repeating: "очень длинная поправка ", count: 20) + "\nпринимаю"
+        let long = "Исправь заголовок. " + String(repeating: "очень длинная поправка ", count: 20) + "\ndesign принимаю"
         _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: long))
         _ = try await desk.apply(stage(1, "plan"))
         let note = try XCTUnwrap(notes(doc("1-zadacha/task.md")).dropLast().last)
         XCTAssertTrue(note.hasPrefix("stage design accepted by a on the owner's word: Исправь заголовок."), note)
-        XCTAssertTrue(note.hasSuffix(" принимаю"), note)
+        XCTAssertTrue(note.hasSuffix(" design принимаю"), note)
     }
 
     // StaleClickWritesNothing: a press on a wait that has ended writes
@@ -1480,7 +1480,7 @@ final class TrackerStagesTests: XCTestCase {
             ["title": "Эпик", "session": a.holder, "workflow": "1"],
             ["title": "a", "status": "open", "workflow": "1"])
         _ = try await desk.apply(stage(1, "plan"))
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "принимаю"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "plan принимаю"))
         let index = try await desk.apply(status(1, .review))
         let wait = try XCTUnwrap(index.item(1)?.waitSince)
         func step() async -> TrackerRefusal? {
@@ -1488,17 +1488,17 @@ final class TrackerStagesTests: XCTestCase {
         }
         var refused = await step()
         XCTAssertEqual(refused, .noWayBack(1, "plan", kind: .epic), "words before the handing over")
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#2 принимаю"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#2 plan принимаю"))
         refused = await step()
         XCTAssertEqual(refused, .noWayBack(1, "plan", kind: .epic), "words naming a task of the epic")
 
         _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "план годится"))
         let held = snapshot()
         refused = await step()
-        XCTAssertEqual(refused, .noAccept(1, "plan", word: "принимаю", kind: .epic), "words that do not accept")
+        XCTAssertEqual(refused, .noAccept(1, "plan", phrase: "#1 plan принимаю", kind: .epic), "words that do not accept")
         XCTAssertEqual(snapshot(), held, "a refusal writes nothing")
         // A later entry naming a task leaves the epic's last word as it is.
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "план годится, принимаю"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "план годится, plan принимаю"))
         _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#2 подожди"))
         _ = try await desk.apply(stage(1, "work"))
         let epic = doc("1-epik/epic.md")
@@ -1507,7 +1507,7 @@ final class TrackerStagesTests: XCTestCase {
         XCTAssertNil(epic.accepted)
         XCTAssertNil(epic.status, "an epic's status comes from its tasks")
         XCTAssertEqual(notes(epic).suffix(2), [
-            "stage plan accepted by a on the owner's word: план годится, принимаю", "stage work by a",
+            "stage plan accepted by a on the owner's word: план годится, plan принимаю", "stage work by a",
         ])
         // The owner's press on the wait that ended is stale.
         refused = await refusal {
@@ -1525,14 +1525,14 @@ final class TrackerStagesTests: XCTestCase {
             ["title": "a", "status": "open", "workflow": "1"])
         _ = try await desk.apply(stage(1, "plan"))
         _ = try await desk.apply(status(1, .review))
-        _ = try await desk.apply(.comment(number: 1, text: "Принимаю", images: []))
+        _ = try await desk.apply(.comment(number: 1, text: "plan Принимаю", images: []))
         XCTAssertEqual(doc("1-epik/epic.md").addressed.values.sorted(), [1])
         _ = try await desk.apply(stage(1, "work"))
         XCTAssertEqual(doc("1-epik/epic.md").stage, "work")
 
         _ = try await desk.apply(stage(1, "plan"))
         _ = try await desk.apply(status(1, .review))
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#1 план годится, принимаю", addressee: 0))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#1 план годится, plan принимаю", addressee: 0))
         _ = try await desk.apply(stage(1, "work"))
         XCTAssertEqual(doc("1-epik/epic.md").stage, "work")
     }
@@ -1552,15 +1552,15 @@ final class TrackerStagesTests: XCTestCase {
         await desk.rescan()
         _ = try await desk.apply(stage(1, "plan"))
         _ = try await desk.apply(status(1, .review))
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "принимаю"))
-        _ = try await desk.apply(.comment(number: 1, text: "принимаю", images: []))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "plan принимаю"))
+        _ = try await desk.apply(.comment(number: 1, text: "plan принимаю", images: []))
         XCTAssertEqual(doc("1-epik/epic.md").addressed.values.sorted(), [0, 0])
         var refused = await refusal { try await desk.apply(self.stage(1, "work")) }
         XCTAssertEqual(refused, .noWayBack(1, "plan", kind: .epic))
         refused = await refusal { try await desk.apply(self.stage(2, "plan")) }
         XCTAssertEqual(refused, .gate(2, "design"))
 
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#1 принимаю"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#1 plan принимаю"))
         _ = try await desk.apply(stage(1, "work"))
         XCTAssertEqual(doc("1-epik/epic.md").stage, "work")
         refused = await refusal { try await desk.apply(self.stage(2, "plan")) }
@@ -1601,8 +1601,8 @@ final class TrackerStagesTests: XCTestCase {
             task)
         write("1-epik/2-a/task.md", item(task, feed: handed))
         await desk.rescan()
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "принимаю"))
-        _ = try await desk.apply(.comment(number: 1, text: "Принимаю", images: []))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "задачу принимаю"))
+        _ = try await desk.apply(.comment(number: 1, text: "задачу Принимаю", images: []))
         XCTAssertEqual(doc("1-epik/epic.md").addressed.values.sorted(), [2, 2])
         let refused = await refusal { try await desk.apply(self.status(2, .done)) }
         XCTAssertNil(refused, "the lead closes the task on the owner's words")
@@ -1626,7 +1626,7 @@ final class TrackerStagesTests: XCTestCase {
         said = refused?.routeFailureMessage ?? ""
         XCTAssertTrue(said.hasPrefix("Epic 1 waits at the gate plan"), said)
 
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "принимаю"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "plan принимаю"))
         _ = try await desk.apply(stage(1, "work"))
         _ = try await desk.apply(stage(1, "summary"))
         _ = try await desk.apply(status(1, .review))
@@ -1679,17 +1679,17 @@ final class TrackerStagesTests: XCTestCase {
         _ = try await desk.apply(
             .agentStatus(
                 number: 1, by: a, status: .review, slug: nil, expecting: nil, workflow: flow, quote: nil))
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "принимаю"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "plan принимаю"))
         let refused = await refusal { try await desk.apply(stage("work", skip: "known")) }
         XCTAssertEqual(refused, .stageSkip(1, "research"), "not named, entered before")
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "принимаю, пропусти research"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "plan принимаю, пропусти research"))
         _ = try await desk.apply(stage("work", skip: "known"))
         let epic = doc("1-epik/epic.md")
         XCTAssertEqual(epic.stage, "work")
         XCTAssertEqual(epic.skipped, ["research"])
         XCTAssertEqual(notes(epic).suffix(3), [
-            "stage plan accepted by a on the owner's word: принимаю, пропусти research",
-            "stage research skipped by a on the owner's word: принимаю, пропусти research",
+            "stage plan accepted by a on the owner's word: plan принимаю, пропусти research",
+            "stage research skipped by a on the owner's word: plan принимаю, пропусти research",
             "stage work by a",
         ])
     }
@@ -1731,7 +1731,7 @@ final class TrackerStagesTests: XCTestCase {
                 "stage": "acceptance", "entered": "acceptance",
             ]))
         _ = try await desk.apply(status(3, .review))
-        _ = try await desk.apply(.ownerSaid(number: 3, holder: a.holder, text: "Принимаю."))
+        _ = try await desk.apply(.ownerSaid(number: 3, holder: a.holder, text: "Задачу принимаю."))
         let write = try await desk.applyingForAgent(status(3, .done), number: 3)
         XCTAssertTrue(write.archived)
         XCTAssertEqual(write.events.map(\.session), [a.holder])
@@ -1986,7 +1986,7 @@ final class TrackerStagesTests: XCTestCase {
         await desk.rescan()
         _ = try await desk.apply(.rekeyHolder(from: a.holder, to: b.holder))
         _ = try await desk.apply(status(1, .review, by: b))
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: b.holder, text: "Принимаю."))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: b.holder, text: "Задачу принимаю."))
         let write = try await desk.applyingForAgent(status(1, .done, by: b), number: 1)
         let event = try XCTUnwrap(write.events.first)
         XCTAssertEqual(event.session, b.holder)

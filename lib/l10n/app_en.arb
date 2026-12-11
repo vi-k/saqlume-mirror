@@ -1061,7 +1061,7 @@
   },
   "agentsProjectRow": "Project",
   "@agentsProjectRow": {
-    "description": "The first row of a project's section in the agents block: pressed, the centre shows the project's page. Its right edge counts the tracker's items waiting for the owner."
+    "description": "The first row of a project's section in the agents block: pressed, the centre shows the project's page."
   },
   "agentsMakeSection": "Make it a section",
   "@agentsMakeSection": {
@@ -8172,16 +8172,21 @@
   "@trackerStageAcceptStage": {
     "description": "A button of a tracker task's or epic's hover card and of its tab: the owner accepts the stage the item waits at, and its session goes on to the next stage."
   },
-  "trackerStageAcceptByWord": "or write “accept”",
-  "@trackerStageAcceptByWord": {
-    "description": "A quiet line under «Accept stage» of a tracker task or epic waiting at a gate before its last stage: the owner's words accept the stage too when a line of them ends with this word (tasks 170 and 213). The word in the quotes is the one the helper reads for this language (TrackerAcceptance in the helper); a test holds the two the same."
-  },
-  "trackerStageAcceptByNumber": "or write “#{number} accept”",
-  "@trackerStageAcceptByNumber": {
-    "description": "The quiet line under «Accept stage» in place of trackerStageAcceptByWord when the owner's words naming no task could be another item's as well: an epic waiting at a gate with a task of it on review, or such a task while its epic waits at a gate (the review of task 213). The helper then says bare words to neither, so the line asks for the word after the item's number. {number} is the number of the task or epic the line is under; the word is trackerStageAcceptByWord's.",
+  "trackerStageAcceptByPhrase": "or write “{phrase}”",
+  "@trackerStageAcceptByPhrase": {
+    "description": "A quiet line under «Accept stage» or «Accept» of a tracker task waiting at a gate, or of an epic waiting at a gate before its last stage: the owner's words accept the stage too when a line of them ends with this phrase (tasks 170, 213 and 256). {phrase} is the phrase the helper reads, in the user's language, naming the gate: «accept requirements», on a task's last stage «accept task»; after the item's number («#7 accept plan») when the owner's words naming no task could be another item's as well (the review of task 213). A test holds the quotes round the placeholder.",
     "placeholders": {
-      "number": {
-        "type": "int"
+      "phrase": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerAcceptNear": "Accept “{stage}”",
+  "@trackerAcceptNear": {
+    "description": "A press under the owner's own entry in a tracker task's or epic's feed whose words meant to accept the gate it waits at, and which the tracker did not count as acceptance: a bare «accept», another stage's name, an instruction after it (task 256). It accepts the stage as «Accept stage» does. {stage} is the gate's name in the workflow.",
+    "placeholders": {
+      "stage": {
+        "type": "String"
       }
     }
   },

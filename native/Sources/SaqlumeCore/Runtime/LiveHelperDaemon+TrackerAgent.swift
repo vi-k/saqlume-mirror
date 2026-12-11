@@ -82,29 +82,27 @@ extension LiveHelperDaemon {
         // Taken: where it stands, and what to do there, the workflow's first
         // thing on no stage yet (the design's "Who moves").
         if status == .working { payload.merge(Self.stageFields(of: written.item, by: workflow)) { $1 } }
-        // Handed over: the word the owner's entry accepts with, in the
-        // user's language, for the session to name to them (task 170).
-        // A task stopped there, the session's call among them, goes on with
-        // the word of going on instead (the codex review of task 170).
-        if status == .review, !written.item.isEpic, !written.item.isRelease, written.item.status == .review {
+        // Handed over: the phrase the owner's entry accepts with, whole, in
+        // the user's language, for the session to name to them (tasks 170
+        // and 256): the number after «#», the gate's name and the word,
+        // which the tracker reads as it says it. A task stopped there, the
+        // session's call among them, goes on with the phrase of going on
+        // instead (the codex review of task 170). An epic at a gate before
+        // its last stage goes on on the owner's words as a task does (task
+        // 213): the lead names the phrase too.
+        if status == .review, written.item.status == .review || TrackerDesk.waitsOnWords(written.item, in: workflow),
+           !written.item.isRelease
+        {
             let language = trackerLanguage()()
-            if written.doc.over != nil {
-                payload["continue_word"] = .string(TrackerAcceptance.words(language).goOn[0])
+            if !written.item.isEpic, written.doc.over != nil {
+                payload["continue_word"] = .string(
+                    TrackerAcceptance.continuePhrase(number: written.item.number, language: language))
             } else {
-                payload["accept_word"] = .string(TrackerAcceptance.acceptWord(language))
+                payload["accept_word"] = .string(
+                    TrackerDesk.acceptPhrase(
+                        written.item, stage: written.item.isEpic ? written.item.atGate : written.item.stage,
+                        workflow: workflow, language: language))
             }
-        }
-        // An epic at a gate before its last stage goes on on the owner's
-        // words as a task does (task 213): the lead names the word too. With
-        // a task of it on review as well, words naming none go to neither
-        // (`epicAddressee`): the word names the epic, as the window's line
-        // under «Accept stage» does (the review of task 213, round 2,
-        // Minor-2).
-        if status == .review, TrackerDesk.waitsOnWords(written.item, in: workflow) {
-            let word = TrackerAcceptance.acceptWord(trackerLanguage()())
-            let alone = TrackerDesk.epicAddressee(of: written.item, in: written.index.items, workflow: workflow)
-                == written.item.number
-            payload["accept_word"] = .string(alone ? word : "#\(written.item.number) \(word)")
         }
         // Set to wait: on what, as the desk took the list (task 135).
         if written.item.status == .waiting {
@@ -795,6 +793,139 @@ extension LiveHelperDaemon {
 }
 
 /// The desk a session's write goes through, and the index it read.
+extension LiveHelperDaemon {
+    /// set_summary's look at the ways a session shows the owner (task 256):
+    /// a way the owner would press to accept a gate, or to let a task
+    /// stopped at a stage's limit go on, that the tracker would not count is
+    /// refused, whole, before anything changes. A way with a word of
+    /// acceptance of any language the tracker reads names, after «#», items
+    /// of the caller's project waiting for the owner at a gate that it holds
+    /// or leads, and accepts each one's gate by its form
+    /// (`TrackerAcceptance.parse`). A way with a word of going on and none
+    /// of acceptance is looked at only beside a task of the caller's
+    /// stopped there: it names it after «#», as it names no task stopped
+    /// elsewhere, and goes on by its form (`TrackerAcceptance.continues`).
+    /// The drafts the owner corrects are passed over, and so is everything
+    /// for a session in a project with no tracker.
+    func checkSuggestedWords(_ suggestions: [String], drafts: [String], context: RequestContext) async throws {
+        let marked = suggestions.filter { said in
+            !drafts.contains(said)
+                && (TrackerAcceptance.mentions(said) || TrackerAcceptance.mentions(said, goingOn: true))
+        }
+        guard !marked.isEmpty, let agent = try? await trackerAgent(context),
+              let place = try? await agentTrackerDesk(context)
+        else { return }
+        let index = place.index
+        let workflow = trackerWorkflow(project: index.project)
+        let language = trackerLanguage()()
+        func holds(_ item: TrackerItem?) -> Bool {
+            guard let item else { return false }
+            return item.session == agent.holder || (agent.process != nil && item.sessionProcess == agent.process)
+        }
+        func mine(_ item: TrackerItem) -> Bool {
+            holds(item) || (!item.isEpic && holds(item.epic.flatMap(index.item)))
+        }
+        let task = { (item: TrackerItem) in !item.isEpic && !item.isRelease }
+        let waiting = index.items.filter { item in
+            mine(item) && item.closed == nil
+                && (item.isEpic
+                    ? TrackerDesk.waitsOnWords(item, in: workflow)
+                    : task(item) && item.status == .review && item.limits?.over == nil)
+        }
+        let stopped = index.items.filter { task($0) && mine($0) && $0.limits?.over != nil }
+        func stage(of item: TrackerItem) -> String? { item.isEpic ? item.atGate : item.stage }
+        func phrase(_ item: TrackerItem) -> String {
+            TrackerDesk.acceptPhrase(item, stage: stage(of: item), workflow: workflow, language: language)
+        }
+        for said in marked {
+            let named = TrackerDesk.namedTasks(in: said)
+            if TrackerAcceptance.mentions(said) {
+                let right = waiting.map(phrase)
+                guard !named.isEmpty else { throw SummaryWordsRefusal(said, .noNumber, right: right) }
+                for number in named.sorted() {
+                    guard let item = waiting.first(where: { $0.number == number }) else {
+                        throw SummaryWordsRefusal(said, .notWaiting(number), right: right)
+                    }
+                    let cycle = TrackerDesk.cycle(of: item, in: workflow)
+                    let key = stage(of: item)
+                    let gate = TrackerAcceptance.Gate(
+                        key, of: cycle, kind: TrackerDesk.kind(of: item), closing: !item.isEpic)
+                    let ahead = cycle.flatMap { cycle in
+                        key.flatMap(cycle.index(of:)).map { Array(cycle.stages[($0 + 1)...]) }
+                    } ?? []
+                    guard TrackerAcceptance.parse(said, language: language, gate: gate, ahead: ahead) != nil else {
+                        throw SummaryWordsRefusal(said, .notCounted(number), right: [phrase(item)])
+                    }
+                }
+            } else {
+                let right = stopped.map { TrackerAcceptance.continuePhrase(number: $0.number, language: language) }
+                if named.isEmpty {
+                    if !stopped.isEmpty { throw SummaryWordsRefusal(said, .noNumber, right: right) }
+                    continue
+                }
+                for number in named.sorted() where stopped.contains(where: { $0.number == number }) {
+                    guard TrackerAcceptance.continues(said, language: language) else {
+                        throw SummaryWordsRefusal(
+                            said, .notGoingOn(number),
+                            right: [TrackerAcceptance.continuePhrase(number: number, language: language)])
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Why set_summary refused a way the tracker would not count (task 256),
+/// and the phrases it would: `summary_words_not_counted`.
+struct SummaryWordsRefusal: Error, Equatable, Sendable {
+    enum Reason: Equatable, Sendable {
+        /// No item named after «#».
+        case noNumber
+        /// The item named is none of the caller's waiting at a gate.
+        case notWaiting(Int)
+        /// The words do not accept the gate the item waits at by their form.
+        case notCounted(Int)
+        /// The words do not let the stopped task go on by their form.
+        case notGoingOn(Int)
+    }
+
+    let suggestion: String
+    let reason: Reason
+    let right: [String]
+
+    init(_ suggestion: String, _ reason: Reason, right: [String]) {
+        self.suggestion = suggestion
+        self.reason = reason
+        self.right = right
+    }
+}
+
+extension SummaryWordsRefusal: HelperRouteFailure, DiagnosticallyNameable {
+    var routeFailureCode: String { "summary_words_not_counted" }
+
+    var routeFailureMessage: String {
+        let why: String = switch reason {
+        case .noNumber:
+            "it names no task or epic after «#», and the tracker counts only words that name the item"
+        case let .notWaiting(number):
+            "#\(number) is no task or epic of yours waiting for the owner at a gate"
+        case let .notCounted(number):
+            "the tracker would not read it as accepting the gate #\(number) waits at: the word of acceptance "
+                + "beside the gate's name is the last piece of a line, only a skip of stages after it"
+        case let .notGoingOn(number):
+            "the tracker would not read it as letting #\(number) go on: the word of going on stands last on "
+                + "the line"
+        }
+        let instead = right.isEmpty
+            ? "Leave the word out of it."
+            : "Suggest " + right.map { "«\($0)»" }.joined(separator: " or ")
+                + " instead, as set_task review answered it, or leave the word out."
+        return "The suggestion «\(suggestion)» would not count: \(why). \(instead) Nothing was changed."
+    }
+
+    var diagnosticReason: String { routeFailureCode }
+}
+
 private struct AgentTrackerPlace {
     let desk: TrackerDesk
     let index: TrackerIndex

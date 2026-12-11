@@ -329,7 +329,7 @@ final class TrackerWaitsTests: XCTestCase {
         try await task(desk, "Нужная", folder: "2-nuzhnaya", "status: working\nsession: claude L\n")
         _ = try await wait(desk, 1, on: [2])
         _ = try await desk.apply(.agentStatus(number: 2, by: lead, status: .review, slug: nil, expecting: nil))
-        _ = try await desk.apply(.ownerSaid(number: 2, holder: lead.holder, text: "Принимаю."))
+        _ = try await desk.apply(.ownerSaid(number: 2, holder: lead.holder, text: "Задачу принимаю."))
 
         let index = try await desk.apply(
             .agentStatus(number: 2, by: lead, status: .done, slug: nil, expecting: nil))

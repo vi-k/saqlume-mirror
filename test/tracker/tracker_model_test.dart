@@ -100,6 +100,7 @@ void main() {
               'name': 'Requirements',
               'gate': true,
               'optional': true,
+              'accept': 'accept requirements',
             },
             {'id': 'build', 'name': 'Build', 'gate': false, 'optional': false},
           ],
@@ -135,6 +136,9 @@ void main() {
     expect(workflow.cycles.task.first.gate, isTrue);
     expect(workflow.cycles.task.first.optional, isTrue);
     expect(workflow.cycles.task.last.gate, isFalse);
+    // The phrase that accepts a gate, as the helper says it (task 256).
+    expect(workflow.cycles.task.first.accept, 'accept requirements');
+    expect(workflow.cycles.task.last.accept, isNull);
     expect(workflow.cycles.epic.single.id, 'plan');
     expect(workflow.cycleOf(item)?.map((stage) => stage.id), [
       'requirements',

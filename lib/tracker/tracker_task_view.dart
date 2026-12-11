@@ -1949,6 +1949,38 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   TrackerWorkflowRef? get _workflow =>
       widget.book.list(widget.project)?.workflow;
 
+  /// Whether the press of «Accept» under the owner's words is on its way
+  /// (task 256).
+  var _acceptingNear = false;
+
+  /// The press of «Accept» under the owner's entry of [task] that meant to
+  /// accept the gate it waits at ([TrackerTask.nearAccept], task 256): the
+  /// change «Accept stage», or «Accept» on the last stage, makes, while
+  /// the item still waits at that gate for the owner. None otherwise.
+  VoidCallback? _acceptNear(TrackerTask task) {
+    final near = task.nearAccept;
+    if (near == null || !_writable) return null;
+    final item = task.item;
+    final list = widget.book.list(widget.project);
+    final actions = trackerStageActions(
+      item,
+      _workflow,
+      heardLive: trackerHeardLive(item, widget.book.sessions),
+      around: list?.items ?? const [],
+    );
+    final accepted = actions.accepted;
+    if (accepted == null || actions.stage != near.stage) return null;
+    return () async {
+      if (_acceptingNear) return;
+      setState(() => _acceptingNear = true);
+      try {
+        await _change(accepted);
+      } finally {
+        if (mounted) setState(() => _acceptingNear = false);
+      }
+    };
+  }
+
   /// The words of [item]'s title field: its title; none for a release with
   /// no name of its own ([trackerReleaseTitled]), whose name is the hint.
   static String _fieldTitleOf(TrackerItem item) =>
@@ -2798,6 +2830,10 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                   for (final (number, offer) in _decidingOffers)
                     if (number == task.item.number) offer,
                 },
+                // «Accept» under the owner's words the tracker did not
+                // count (task 256).
+                onAcceptNear: readOnly ? null : _acceptNear(task),
+                acceptingNear: _acceptingNear,
                 request: _requestShown(task),
                 requestEdits: _writable && !_requestLocked,
                 fileRows: task.files.isEmpty

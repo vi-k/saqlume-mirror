@@ -8444,6 +8444,46 @@ void main() {
         expect(tester.takeException(), isNull);
       });
 
+      // Task 41, review: a project published after the window opened —
+      // `origin` added to its repository — wears its host's mark on the next
+      // snapshot, as the Git block's button already does, not «i» until the
+      // window restarts.
+      testWidgets("a project's row takes its host's mark once origin is "
+          'added', (tester) async {
+        final room = Directory.systemTemp.createTempSync('saqlume-origin');
+        addTearDown(() => room.deleteSync(recursive: true));
+        final hub = '${room.path}/hub';
+        Directory('$hub/.git').createSync(recursive: true);
+        File('$hub/.git/config').writeAsStringSync('[core]\n\tbare = false\n');
+        await open(
+          tester,
+          snapshot: folders(
+            agents: [at('h', hub, name: 'hhh')],
+            pinned: [hub],
+          ),
+        );
+        expect(_signIn(tester, 'project-row-folder:$hub'), AgentSign.info);
+
+        File('$hub/.git/config').writeAsStringSync(
+          '[core]\n\tbare = false\n'
+          '[remote "origin"]\n\turl = git@github.com:owner/app.git\n',
+        );
+        helper.publish(
+          folders(
+            agents: [
+              at('h', hub, name: 'hhh'),
+              at('g', hub, name: 'ggg'),
+            ],
+            pinned: [hub],
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('ggg'), findsOneWidget);
+        expect(_signIn(tester, 'project-row-folder:$hub'), AgentSign.github);
+        expect(tester.takeException(), isNull);
+      });
+
       // Task 41: a folder with a tracker is a project's too. Its row counts
       // nothing: «число не нужно» (the owner's word of 2026-12-11).
       testWidgets("a tracker's section has its project's row, with no "

@@ -43,6 +43,7 @@ final class TrackerPageEntry {
     this.offer,
     this.offerOpen = false,
     this.offerAdvice,
+    this.acceptNear = false,
   });
 
   /// Its place in the task's entries.
@@ -94,6 +95,12 @@ final class TrackerPageEntry {
   /// The decision that offer's session recommends, which its press wears
   /// a star for (task 185); none when it named none.
   final TrackerOfferAdvice? offerAdvice;
+
+  /// Whether the owner's words of it meant to accept the gate the item
+  /// waits at, and the tracker did not count them (task 256): its last
+  /// line is left blank for the feed to put «Accept» over, as an open
+  /// offer's decisions.
+  final bool acceptNear;
 }
 
 /// A task's feed as a page: its [text] and [frames] for [MdGridView], and
@@ -266,6 +273,11 @@ const trackerPictureFill = '⠀';
 /// while it has none and [requestEdits]; and under it, [fileRows] lines for
 /// the folder's files, which the feed puts over the page there. A null
 /// [request] has no frame.
+///
+/// [acceptNear] is the place of the owner's entry under which the feed
+/// offers «Accept» (task 256, [TrackerTask.nearAccept]): a blank line is
+/// left under its words for it. None, and no entry has one; the request,
+/// which is no entry after a handing over, never does.
 TrackerPage trackerPage(
   TrackerTask task, {
   required AppLocalizations words,
@@ -278,6 +290,7 @@ TrackerPage trackerPage(
   String? request,
   bool requestEdits = false,
   int fileRows = 0,
+  int? acceptNear,
 }) {
   final open = !task.item.duplicate && !task.item.headerBroken && !readOnly;
   final replies = trackerRepliesOf(task);
@@ -387,6 +400,10 @@ TrackerPage trackerPage(
     // A request with no words, which the owner can give it, says what goes
     // there, quieter, as its field did.
     final hint = asked && said.isEmpty && pictures.isEmpty && requestEdits;
+    // The owner's words the tracker did not count as acceptance: a blank
+    // line under them for «Accept» (task 256).
+    final near =
+        open && !asked && entry.author == 'owner' && index == acceptNear;
     final edited = edit != null
         ? _requestEditBody(words, edit)
         : offer != null
@@ -438,6 +455,7 @@ TrackerPage trackerPage(
       text.write(body);
       // A fence left open closes, or it takes the entries after it.
       if (_fence.allMatches(body).length.isOdd) text.write('\n```');
+      if (near) text.write('\n\n$trackerPictureFill');
     } else if (quoteAt == null) {
       // Pictures alone: their last line is the filler's.
       text.write(trackerPictureFill);
@@ -510,6 +528,7 @@ TrackerPage trackerPage(
       offer: offer?.number,
       offerOpen: offerOpen,
       offerAdvice: offer?.advice,
+      acceptNear: near && body.isNotEmpty,
     );
     if (asked) {
       requestEntry = made;

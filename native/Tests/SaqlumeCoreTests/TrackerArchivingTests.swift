@@ -926,7 +926,7 @@ final class TrackerArchivingTests: XCTestCase {
             .agentStatus(number: 2, by: agent, status: .working, slug: nil, expecting: nil))
         _ = try await desk.apply(
             .agentStatus(number: 2, by: agent, status: .review, slug: nil, expecting: nil))
-        _ = try await desk.apply(.ownerSaid(number: 2, holder: agent.holder, text: "Принимаю."))
+        _ = try await desk.apply(.ownerSaid(number: 2, holder: agent.holder, text: "Задачу принимаю."))
 
         let index = try await desk.apply(
             .agentStatus(number: 2, by: agent, status: .done, slug: "finished", expecting: nil))
@@ -994,7 +994,7 @@ final class TrackerArchivingTests: XCTestCase {
             .agentStatus(number: 1, by: agent, status: .working, slug: nil, expecting: nil))
         _ = try await desk.apply(
             .agentStatus(number: 1, by: agent, status: .review, slug: nil, expecting: nil))
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: agent.holder, text: "Принимаю."))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: agent.holder, text: "Задачу принимаю."))
 
         let index = try await desk.apply(
             .agentStatus(number: 1, by: agent, status: .done, slug: nil, expecting: nil))

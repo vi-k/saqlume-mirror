@@ -621,10 +621,11 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     case ownerOnlyStatus(Int)
     /// done, or a step forward from gate `key` (nil for done), on the
     /// owner's words that do not accept by their form: the last of them
-    /// since the handing over is no acceptance (task 170). `word` is the
-    /// word of acceptance in the user's language; `kind`, what the item is,
-    /// the word the message names it by (the review of task 213, Minor-1).
-    case noAccept(Int, String?, word: String, kind: TrackerCycleKind = .task)
+    /// since the handing over is no acceptance (task 170). `phrase` is the
+    /// phrase that accepts the gate, its number and its stage named, in the
+    /// user's language (task 256); `kind`, what the item is, the word the
+    /// message names it by (the review of task 213, Minor-1).
+    case noAccept(Int, String?, phrase: String, kind: TrackerCycleKind = .task)
     /// A round of stage `key` past its limit, or one while the owner decides
     /// on the stage (task 72): the task waits for the owner, or its time ran
     /// out and the session finishes what runs. `rounds` and `limit` are what
@@ -901,16 +902,18 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                 + "Set review when the work is ready, and the owner decides: their words "
                 + "since then close it when they name #\(number), or name no task while it is "
                 + "your only one on review."
-        case let .noAccept(number, key, word, kind):
+        case let .noAccept(number, key, phrase, kind):
             (key.map { "\(Self.noun(kind)) \(number) waits at the gate \($0)" }
                 ?? "\(Self.noun(kind)) \(number) waits on its last stage")
                 + ", and the owner's last words for it since it was handed over do not accept "
                 + (key == nil ? "the task" : "the stage")
                 + ". The tracker reads acceptance by its form, not you: a line of the owner's entry ends "
-                + "with «\(word)» (or «accept»), their remarks may stand before it, "
+                + "with the word of acceptance and the stage's name beside it, «\(phrase)», their remarks "
+                + "may stand before it, "
                 + (key == nil ? "" : "after it only a word of skipping with the stages ahead it names, ")
-                + "and a later entry takes it back. Wait for the owner, and ask them for that word or "
-                + "Accept stage."
+                + "and a later entry takes it back; a bare «accept» accepts nothing. Wait for the owner: "
+                + "they may press Accept under their own words in the feed, or Accept stage, or write "
+                + "«\(phrase)». Do not judge their words yourself."
         case let .stageLimit(number, key, reason, counted, allowed):
             switch reason {
             case .rounds:
@@ -3565,7 +3568,8 @@ actor TrackerDesk {
             // The owner spoke and did not accept: the tracker says so, not
             // the session (task 170).
             if case .words(.notAccepted) = approval {
-                throw TrackerRefusal.noAccept(number, nil, word: TrackerAcceptance.acceptWord(language()))
+                throw TrackerRefusal.noAccept(
+                    number, nil, phrase: acceptPhrase(item, doc: try readHeader(of: item).doc, workflow: workflow))
             }
             let closes = approval != nil
             guard status == .working || status == .review || status == .open || closes else {
@@ -3937,7 +3941,8 @@ actor TrackerDesk {
             gate.flatMap(cycle.index(of:)).map { Array(cycle.stages[($0 + 1)...]) }
         } ?? []
         let language = language()
-        let read = last.map { TrackerAcceptance.parse($0.words, language: language, ahead: ahead) }
+        let at = TrackerAcceptance.Gate(gate, of: cycle, closing: true)
+        let read = last.map { TrackerAcceptance.parse($0.words, language: language, gate: at, ahead: ahead) }
         guard let first = read.first, let accepted = first, read.allSatisfy({ $0 == accepted }) else {
             return .notAccepted
         }
@@ -3975,10 +3980,65 @@ actor TrackerDesk {
         }
         guard let last = said.last else { return .silent }
         let ahead = cycle.index(of: gate).map { Array(cycle.stages[($0 + 1)...]) } ?? []
-        guard let accepted = TrackerAcceptance.parse(last.words, language: language(), ahead: ahead) else {
+        let at = TrackerAcceptance.Gate(gate, of: cycle, kind: .epic)
+        guard let accepted = TrackerAcceptance.parse(last.words, language: language(), gate: at, ahead: ahead)
+        else {
             return .notAccepted
         }
         return .accepted(entry: Self.oneLine(last.whole ?? last.words), accepted)
+    }
+
+    /// The owner's entry of [item]'s own feed [doc] that meant to accept
+    /// the gate it waits at, and did not (task 256): the owner's last entry
+    /// that counts for it since its handing over there, as [ownersEntries]
+    /// and [epicAcceptance] read them, when a line of it has a word of
+    /// acceptance and it does not accept the gate by its form. The window
+    /// offers «Accept» under it, which accepts as Accept stage. Nil when
+    /// the item waits at no gate its cycle in [workflow] has — a task
+    /// stopped at a stage's limit neither — or the last entry accepts or
+    /// says nothing of accepting; a later entry of the owner's takes it
+    /// away. Its place among [doc]'s entries, and the gate's key.
+    static func nearAcceptance(
+        _ item: TrackerItem, doc: TrackerDocument, workflow: TrackerWorkflowChoice, language: AppLanguage.Resolved
+    ) -> (entry: Int, stage: String)? {
+        guard let cycle = cycle(of: item, in: workflow) else { return nil }
+        let key: String
+        let handed: Int
+        if item.isEpic {
+            guard waitsOnWords(item, in: workflow), let gate = item.atGate,
+                  let at = doc.entries.lastIndex(where: { isEpicHandingOver($0, at: gate) })
+            else { return nil }
+            key = gate
+            handed = at
+        } else {
+            guard !item.isRelease, doc.status == .review, doc.over == nil, let stage = doc.stage,
+                  TrackerStageRules.isGate(stage, in: cycle),
+                  let at = doc.entries.lastIndex(where: {
+                      $0.author == "note" && $0.text.hasPrefix("ready for review by ")
+                  })
+            else { return nil }
+            key = stage
+            handed = at
+        }
+        let addressed = doc.addressed
+        let commented = item.isEpic ? [] : Set(doc.commented)
+        var last: (place: Int, words: String)?
+        for (place, entry) in doc.entries.enumerated() where place > handed && entry.author == "owner" {
+            let words = TrackerFormat.withoutPictures(unquoted(entry.text))
+            let unnamed = addressed[place] == item.number
+            let lines = ownersLines(words).filter { line in
+                commented.contains(place) || (line.named.isEmpty ? unnamed : line.named.contains(item.number))
+            }
+            guard lines.contains(where: { !$0.blank }) else { continue }
+            last = (place, lines.map(\.text).joined(separator: "\n"))
+        }
+        guard let last, TrackerAcceptance.mentionsAccepting(last.words, language: language) else { return nil }
+        let gate = TrackerAcceptance.Gate(key, of: cycle, kind: kind(of: item))
+        let ahead = cycle.index(of: key).map { Array(cycle.stages[($0 + 1)...]) } ?? []
+        guard TrackerAcceptance.parse(last.words, language: language, gate: gate, ahead: ahead) == nil else {
+            return nil
+        }
+        return (last.place, key)
     }
 
     /// Whether [entry] is the lead's handing over of an epic at gate [gate]:
@@ -4296,7 +4356,8 @@ actor TrackerDesk {
             case .silent:
                 break
             case .notAccepted:
-                throw TrackerRefusal.noAccept(number, gate, word: TrackerAcceptance.acceptWord(language()))
+                throw TrackerRefusal.noAccept(
+                    number, gate, phrase: acceptPhrase(item, doc: doc, workflow: workflow))
             case let .accepted(entry, accepted):
                 passed = (gate, entry)
                 from.accepted = gate
@@ -4318,7 +4379,7 @@ actor TrackerDesk {
                 break
             case .notAccepted:
                 throw TrackerRefusal.noAccept(
-                    number, gate, word: TrackerAcceptance.acceptWord(language()), kind: .epic)
+                    number, gate, phrase: acceptPhrase(item, doc: doc, workflow: workflow), kind: .epic)
             case let .accepted(entry, accepted):
                 passed = (gate, entry)
                 from.atGate = nil
@@ -5087,6 +5148,29 @@ actor TrackerDesk {
     /// gives none: the window's and the daemon's changes until they pass the
     /// workflow that applies.
     static let standardWorkflow = TrackerWorkflowChoice.standard(.en)
+
+    /// The phrase that accepts the gate [item] waits at, [doc] its header,
+    /// after its number, in the user's language (task 256): what a session
+    /// names to the owner, and what a refusal names.
+    private func acceptPhrase(
+        _ item: TrackerItem, doc: TrackerDocument, workflow: TrackerWorkflowChoice?
+    ) -> String {
+        Self.acceptPhrase(
+            item, stage: item.isEpic ? doc.atGate ?? doc.stage : doc.stage,
+            workflow: workflow ?? Self.standardWorkflow, language: language())
+    }
+
+    /// The phrase that accepts gate [key] of [item] by [workflow], after
+    /// its number, in [language] (task 256): «#256 требования принимаю»,
+    /// on a task's last stage, or one on no stage of its cycle, «#256
+    /// задачу принимаю».
+    static func acceptPhrase(
+        _ item: TrackerItem, stage key: String?, workflow: TrackerWorkflowChoice, language: AppLanguage.Resolved
+    ) -> String {
+        let kind = kind(of: item)
+        let gate = TrackerAcceptance.Gate(key, of: cycle(of: item, in: workflow), kind: kind, closing: kind == .task)
+        return TrackerAcceptance.phrase(number: item.number, gate: gate, language: language)
+    }
 
     /// The cycle [item] goes by in [workflow]: a release's, an epic's or a
     /// task's, a task's by its type (task 104).

@@ -771,6 +771,7 @@ void main() {
       List<Map<String, Object?>>? entries,
       ValueChanged<int>? onOpenTask,
       Locale locale = const Locale('en'),
+      Map<String, Object?>? nearAccept,
     }) async {
       final row = item ?? _task13();
       helper.reply('tracker_list', _list([row]));
@@ -780,6 +781,7 @@ void main() {
         'body': 'The request.',
         'entries': entries ?? [_note(_offer)],
         'files': <Object?>[],
+        'near_accept': ?nearAccept,
       });
       helper.reply('tracker_change', _list([row], rev: 2));
       final controller = AppController(
@@ -1382,6 +1384,80 @@ void main() {
       );
       expect(_key('tracker-offer-actions-1'), findsNothing);
       expect(_key('tracker-offer-task-1'), findsNothing);
+    });
+
+    // Task 256: the owner's words that meant to accept the gate the task
+    // waits at, and that the tracker did not count, offer «Accept» under
+    // them, where an open offer's decisions stand; the press is «Accept».
+    group('accept under the owner\'s words', () {
+      final words = [
+        _note('ready for review by claude app'),
+        {'at': '2026-12-06 10:20', 'author': 'owner', 'text': 'Fine, accept'},
+      ];
+      final noOffers = _task13(offers: const []);
+
+      testWidgets('the press under them sends what «Accept» sends', (
+        tester,
+      ) async {
+        await pumpTab(
+          tester,
+          item: noOffers,
+          entries: words,
+          nearAccept: {'entry': 1, 'stage': 'acceptance'},
+        );
+        final press = _key('tracker-accept-near-1');
+        expect(
+          find.descendant(
+            of: press,
+            matching: find.text('Accept “Acceptance”'),
+          ),
+          findsOneWidget,
+        );
+        expect(en.trackerAcceptNear('Acceptance'), 'Accept “Acceptance”');
+        expect(ru.trackerAcceptNear('Приёмка'), 'Принять «Приёмка»');
+        helper.reply('tracker_change', _list([noOffers], rev: 2));
+        await tester.tap(press);
+        await settle(tester);
+        expect(changes(), [
+          {
+            'kind': 'accept_stage',
+            'number': 13,
+            'stage': 'acceptance',
+            'since': 4,
+          },
+        ]);
+      });
+
+      testWidgets('no mark, or a mark of a stage the task left, offers '
+          'nothing', (tester) async {
+        await pumpTab(tester, item: noOffers, entries: words);
+        expect(_key('tracker-accept-near-1'), findsNothing);
+        await pumpTab(
+          tester,
+          item: noOffers,
+          entries: words,
+          nearAccept: {'entry': 1, 'stage': 'build'},
+        );
+        expect(_key('tracker-accept-near-1'), findsNothing);
+      });
+
+      test('the task reads the mark; a broken one is none', () {
+        TrackerTask read(Object? mark) => TrackerTask.fromJson({
+          'item': noOffers,
+          'folder': '/tmp/13-task',
+          'body': 'The request.',
+          'entries': words,
+          'files': <Object?>[],
+          'near_accept': mark,
+        });
+        expect(read({'entry': 1, 'stage': 'acceptance'}).nearAccept, (
+          entry: 1,
+          stage: 'acceptance',
+        ));
+        expect(read(null).nearAccept, isNull);
+        expect(read({'entry': -1, 'stage': 'acceptance'}).nearAccept, isNull);
+        expect(read({'entry': 1}).nearAccept, isNull);
+      });
     });
 
     testWidgets('accept on the last stage asks for the open offers first, '

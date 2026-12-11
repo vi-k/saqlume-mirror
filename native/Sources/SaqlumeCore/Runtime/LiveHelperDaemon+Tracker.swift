@@ -198,7 +198,8 @@ extension LiveHelperDaemon {
                 }
             }
         }
-        let answer = Self.trackerAnswer(index, revision: revision, workflow: workflow)
+        let answer = Self.trackerAnswer(
+            index, revision: revision, workflow: workflow, language: trackerLanguage()())
         let words = heldSessionWords(project: project)
         guard !words.isEmpty else { return answer }
         var payload = answer.payload
@@ -223,7 +224,17 @@ extension LiveHelperDaemon {
         let view = try await desk.task(number)
         let index = await desk.index()
         var payload = try Self.taskAnswer(view, mode: Self.workingMode(of: view.item, in: index)).payload
-        payload.merge(Self.windowStageFields(of: view, by: trackerWorkflow(project: index.project))) { $1 }
+        let workflow = trackerWorkflow(project: index.project)
+        payload.merge(Self.windowStageFields(of: view, by: workflow)) { $1 }
+        // The owner's entry that meant to accept the gate the item waits
+        // at, and did not: the window offers «Accept» under it (task 256).
+        if let doc = view.doc,
+           let near = TrackerDesk.nearAcceptance(view.item, doc: doc, workflow: workflow, language: trackerLanguage()())
+        {
+            payload["near_accept"] = .object([
+                "entry": .number(Double(near.entry)), "stage": .string(near.stage),
+            ])
+        }
         return HelperRouteResponse(type: "tracker_task", payload: payload)
     }
 
@@ -1292,7 +1303,8 @@ extension LiveHelperDaemon {
             break
         }
         var payload = Self.trackerAnswer(
-            index, revision: revision, workflow: trackerWorkflow(project: index.project)
+            index, revision: revision, workflow: trackerWorkflow(project: index.project),
+            language: trackerLanguage()()
         ).payload
         if !shown.isEmpty { payload["events"] = .array(shown) }
         if let word { payload["word"] = word }
@@ -2108,7 +2120,8 @@ extension LiveHelperDaemon {
     /// of an epic, the epic's) and where it stands in its cycle; the cycles
     /// themselves come once, in `workflow`, beside the rows.
     static func trackerAnswer(
-        _ index: TrackerIndex, revision: Int, workflow: TrackerWorkflowChoice?
+        _ index: TrackerIndex, revision: Int, workflow: TrackerWorkflowChoice?,
+        language: AppLanguage.Resolved = .en
     ) -> HelperRouteResponse {
         var payload: [String: JSONValue] = [
             "project": .string(index.project),
@@ -2130,7 +2143,7 @@ extension LiveHelperDaemon {
             "git": .string(index.git.rawValue),
             "archive": archiveSummary(index),
         ]
-        if let workflow { payload["workflow"] = workflowSummary(workflow) }
+        if let workflow { payload["workflow"] = workflowSummary(workflow, language: language) }
         return HelperRouteResponse(type: "tracker", payload: payload)
     }
 
@@ -2155,12 +2168,19 @@ extension LiveHelperDaemon {
     /// whether releases accumulate. Not the texts: those are the
     /// sessions' to read. The task cycle is the common one; a stage some
     /// types go without has `except`, the types' keys, and the window picks
-    /// a task's stages by its type (task 104).
-    static func workflowSummary(_ choice: TrackerWorkflowChoice) -> JSONValue {
+    /// a task's stages by its type (task 104). A gate has `accept`, the
+    /// phrase that accepts it in [language] without a number (task 256):
+    /// the window's line under «Accept stage» names it.
+    static func workflowSummary(_ choice: TrackerWorkflowChoice, language: AppLanguage.Resolved = .en) -> JSONValue {
         func stages(_ kind: TrackerCycleKind) -> JSONValue {
-            .array(
-                (choice.workflow.cycles[kind]?.stages ?? []).map { stage in
+            let cycle = choice.workflow.cycles[kind]
+            return .array(
+                (cycle?.stages ?? []).map { stage in
                     var marks = stageMarks(stage)
+                    if stage.gate {
+                        let gate = TrackerAcceptance.Gate(stage.id, of: cycle, kind: kind)
+                        marks["accept"] = .string(TrackerAcceptance.phrase(gate: gate, language: language))
+                    }
                     let except = TrackerTaskType.allCases.filter(stage.except.contains)
                     if kind == .task, !except.isEmpty {
                         marks["except"] = .array(except.map { .string($0.rawValue) })
@@ -2226,6 +2246,9 @@ struct TrackerTaskView: Sendable {
     var foreign: [Int] = []
     /// What else is in the folder, by name: pictures and documents.
     let files: [String]
+    /// The item's file as read, for what the window's answer reads of it
+    /// beyond the feed (task 256); nil for a view made by hand.
+    var doc: TrackerDocument? = nil
 
     /// The item `number` of `index` as its folder holds it now.
     static func read(index: TrackerIndex, number: Int) throws -> TrackerTaskView {
@@ -2302,7 +2325,8 @@ extension TrackerTaskView {
     fileprivate init(item: TrackerItem, folder: String, doc: TrackerDocument, files: [String]) {
         self.init(
             item: item, folder: folder, body: doc.body, entries: doc.entries,
-            read: min(doc.read, doc.entries.count), edited: doc.edited, foreign: doc.foreign, files: files
+            read: min(doc.read, doc.entries.count), edited: doc.edited, foreign: doc.foreign, files: files,
+            doc: doc
         )
     }
 }

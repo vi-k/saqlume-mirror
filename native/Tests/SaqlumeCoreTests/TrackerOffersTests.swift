@@ -107,12 +107,12 @@ final class TrackerOffersTests: XCTestCase {
     /// «принимаю»: what the session's done closes it on.
     private func handOverAndAccept(_ desk: TrackerDesk, _ number: Int) async throws {
         _ = try await desk.apply(.agentStatus(number: number, by: agent, status: .review, slug: nil, expecting: nil))
-        _ = try await desk.apply(.comment(number: number, text: "принимаю", images: []))
+        _ = try await desk.apply(.comment(number: number, text: "задачу принимаю", images: []))
     }
 
     private func done(_ desk: TrackerDesk, _ number: Int) async throws -> TrackerIndex {
         try await desk.apply(
-            .agentStatus(number: number, by: agent, status: .done, slug: nil, expecting: nil, quote: "принимаю"))
+            .agentStatus(number: number, by: agent, status: .done, slug: nil, expecting: nil, quote: "задачу принимаю"))
     }
 
     // MARK: Making an offer

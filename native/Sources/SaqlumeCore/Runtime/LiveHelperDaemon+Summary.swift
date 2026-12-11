@@ -30,6 +30,9 @@ extension LiveHelperDaemon {
             throw SessionSummaryRefusal(refusal) ?? refusal
         }
         guard case let .session(vendor, sessionID) = holder else { throw SessionSummaryRefusal.notInASession }
+        // A way the tracker would not count is refused before anything
+        // changes (task 256).
+        if let suggestions { try await checkSuggestedWords(suggestions, drafts: drafts ?? [], context: context) }
         if suggestions != nil { summaryDueBox?.remove(vendor: vendor, sessionID: sessionID) }
         let moment = dependencies.clock()
         var saved = true

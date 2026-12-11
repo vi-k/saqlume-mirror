@@ -474,13 +474,33 @@ void main() {
       origin: 'standard',
       cycles: (
         task: [
-          TrackerStageMark(id: 'design', name: 'Design', gate: true),
+          TrackerStageMark(
+            id: 'design',
+            name: 'Design',
+            gate: true,
+            accept: 'accept design',
+          ),
           TrackerStageMark(id: 'build', name: 'Build'),
-          TrackerStageMark(id: 'acceptance', name: 'Acceptance', gate: true),
+          TrackerStageMark(
+            id: 'acceptance',
+            name: 'Acceptance',
+            gate: true,
+            accept: 'accept task',
+          ),
         ],
         epic: [
-          TrackerStageMark(id: 'plan', name: 'Plan', gate: true),
-          TrackerStageMark(id: 'summary', name: 'Summary', gate: true),
+          TrackerStageMark(
+            id: 'plan',
+            name: 'Plan',
+            gate: true,
+            accept: 'план принимаю',
+          ),
+          TrackerStageMark(
+            id: 'summary',
+            name: 'Summary',
+            gate: true,
+            accept: 'accept epic',
+          ),
         ],
       ),
     );
@@ -715,7 +735,7 @@ void main() {
       expect(
         find.descendant(
           of: _key('tracker-card-stage-accept-by-word'),
-          matching: find.text(ru.trackerStageAcceptByWord),
+          matching: find.text('или напишите «план принимаю»'),
         ),
         findsOneWidget,
       );
@@ -820,16 +840,15 @@ void main() {
       ]) {
         expect(taskWords, isNot(contains(word)), reason: key);
       }
-      // A task at its gate: a quiet line says the owner's word accepts it
-      // too (task 170).
+      // A task at its gate: a quiet line says the owner's words accept it
+      // too, the phrase naming the gate (tasks 170 and 256).
       expect(
         find.descendant(
           of: _key('tracker-card-stage-accept-by-word'),
-          matching: find.text(words.trackerStageAcceptByWord),
+          matching: find.text('or write “accept design”'),
         ),
         findsOneWidget,
       );
-      expect(words.trackerStageAcceptByWord, 'or write “accept”');
       // The «Return ▾» menu goes along: its items are built under its button.
       await tester.tap(_key('tracker-card-stage-return'));
       await tester.pumpAndSettle();

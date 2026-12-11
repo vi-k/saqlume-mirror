@@ -16,17 +16,34 @@ const _task = [
     name: 'Requirements',
     gate: true,
     optional: true,
+    accept: 'accept requirements',
   ),
-  TrackerStageMark(id: 'design', name: 'Design', gate: true, optional: true),
+  TrackerStageMark(
+    id: 'design',
+    name: 'Design',
+    gate: true,
+    optional: true,
+    accept: 'accept design',
+  ),
   TrackerStageMark(id: 'build', name: 'Build'),
   TrackerStageMark(id: 'review', name: 'Review'),
-  TrackerStageMark(id: 'acceptance', name: 'Acceptance', gate: true),
+  TrackerStageMark(
+    id: 'acceptance',
+    name: 'Acceptance',
+    gate: true,
+    accept: 'accept task',
+  ),
 ];
 
 const _epic = [
-  TrackerStageMark(id: 'plan', name: 'Plan', gate: true),
+  TrackerStageMark(id: 'plan', name: 'Plan', gate: true, accept: 'accept plan'),
   TrackerStageMark(id: 'work', name: 'Work'),
-  TrackerStageMark(id: 'summary', name: 'Summary', gate: true),
+  TrackerStageMark(
+    id: 'summary',
+    name: 'Summary',
+    gate: true,
+    accept: 'accept epic',
+  ),
 ];
 
 const _ref = TrackerWorkflowRef(
@@ -102,7 +119,16 @@ void main() {
     );
     expect(actions.accept, isTrue);
     expect(actions.acceptStage, isFalse);
-    expect(actions.byWord, isFalse, reason: 'the hint is for «Accept stage»');
+    // Task 256: the owner's words close it too, the phrase naming the task.
+    expect(actions.byWord, isTrue, reason: 'the owner may write it too');
+    expect(actions.phrase, 'accept task');
+    expect(
+      trackerStageByWordLine(
+        lookupAppLocalizations(const Locale('en')),
+        actions,
+      ),
+      'or write “accept task”',
+    );
     expect(actions.returnTo, [
       'requirements',
       'design',
@@ -295,7 +321,7 @@ void main() {
       '«Accept stage» asks for them with the number', () {
     // The review of task 213, Minor-3: the helper says words naming none to
     // neither an epic at a gate before its last stage nor a task of it on
-    // review, and the bare word accepts nothing.
+    // review, and words naming none accept nothing then.
     final epic = _item(
       isEpic: true,
       stage: 'plan',
@@ -309,19 +335,24 @@ void main() {
     final atGate = trackerStageActions(epic, _ref, around: [epic, task]);
     expect(atGate.byWord, isTrue);
     expect(atGate.byNumber, isTrue);
-    expect(trackerStageByWordLine(en, atGate), 'or write “#7 accept”');
-    expect(trackerStageByWordLine(ru, atGate), 'или напишите «#7 принимаю»');
+    // The phrase names the gate, as the helper says it (task 256).
+    expect(trackerStageByWordLine(en, atGate), 'or write “#7 accept plan”');
+    expect(
+      trackerStageByWordLine(ru, atGate),
+      'или напишите «#7 accept plan»',
+      reason: 'the phrase is the helper\'s, the line the window\'s',
+    );
     final onReview = trackerStageActions(task, _ref, around: [epic, task]);
     expect(onReview.byWord, isTrue);
     expect(onReview.byNumber, isTrue);
-    expect(trackerStageByWordLine(en, onReview), 'or write “#8 accept”');
+    expect(trackerStageByWordLine(en, onReview), 'or write “#8 accept design”');
 
-    // Alone, the bare word does it.
+    // Alone, the phrase without the number does it.
     final alone = trackerStageActions(epic, _ref, around: [epic]);
     expect(alone.byNumber, isFalse);
-    expect(trackerStageByWordLine(en, alone), en.trackerStageAcceptByWord);
-    // The epic on its last stage takes no words: the task's bare word
-    // accepts, as the helper says them to it.
+    expect(trackerStageByWordLine(en, alone), 'or write “accept plan”');
+    // The epic on its last stage takes no words: the task's phrase without
+    // the number accepts, as the helper says them to it.
     final last = _item(
       isEpic: true,
       stage: 'summary',
@@ -331,7 +362,7 @@ void main() {
     );
     final beside = trackerStageActions(task, _ref, around: [last, task]);
     expect(beside.byNumber, isFalse);
-    expect(trackerStageByWordLine(en, beside), en.trackerStageAcceptByWord);
+    expect(trackerStageByWordLine(en, beside), 'or write “accept design”');
     // Another epic's task, or one closed, is no rival.
     final other = _item(number: 9, epic: 5);
     final closed = _item(number: 10, epic: 7, closed: '2026-12-09');

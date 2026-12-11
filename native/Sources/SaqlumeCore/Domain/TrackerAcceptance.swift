@@ -5,14 +5,17 @@ import Foundation
 ///
 /// The entry is cut into pieces at commas, full stops, semicolons, dashes
 /// (an em or en dash, or a hyphen with spaces around it) and line breaks.
-/// One piece is the word of acceptance alone, the last but for the skip
-/// that may follow it; the pieces before it are the owner's remarks; after
-/// it stands nothing, or only the skip: a word of skipping and the names of
-/// stages ahead, joined by commas or a conjunction, the word before the
-/// names or after them («пропусти проектирование и план», «проектирование
-/// пропускай»). A «?» in the piece makes it a question, and no acceptance.
-/// Case, spaces, a «!» or «…» at a piece's end and a task's number (#170)
-/// do not matter.
+/// One piece is the acceptance, the last but for the skip that may follow
+/// it: the word of acceptance and, before or after it, the name of the
+/// gate it accepts (task 256: «требования принимаю», «accept
+/// requirements»), on the last stage «задачу принимаю» («accept task») as
+/// well. A piece naming another stage, or none, accepts nothing. The
+/// pieces before it are the owner's remarks; after it stands nothing, or
+/// only the skip: a word of skipping and the names of stages ahead, joined
+/// by commas or a conjunction, the word before the names or after them
+/// («пропусти проектирование и план», «проектирование пропускай»). A «?»
+/// in the piece makes it a question, and no acceptance. Case, spaces, a
+/// «!» or «…» at a piece's end and a task's number (#170) do not matter.
 ///
 /// The words are those of the user's language and English, which every
 /// user may write in (the owner's word of 2026-12-07). A language written in
@@ -25,6 +28,31 @@ enum TrackerAcceptance {
         let skips: [String]
     }
 
+    /// The gate an entry is read at (task 256): its stage, nil for an item
+    /// on no stage of its cycle; whether it is the cycle's last, where the
+    /// word names the item itself («задачу принимаю»); and what the item is.
+    struct Gate: Equatable, Sendable {
+        let stage: TrackerStage?
+        let last: Bool
+        var kind: TrackerCycleKind = .task
+
+        /// The gate [key] of [cycle], [kind] an item of it: its stage, and
+        /// whether it is the last; an item on no stage of the cycle is on
+        /// its last when [closing].
+        init(_ key: String?, of cycle: TrackerCycle?, kind: TrackerCycleKind = .task, closing: Bool = false) {
+            let stage = key.flatMap { cycle?.stage($0) }
+            self.stage = stage
+            last = stage.map { $0.id == cycle?.last.id } ?? closing
+            self.kind = kind
+        }
+
+        init(stage: TrackerStage?, last: Bool, kind: TrackerCycleKind = .task) {
+            self.stage = stage
+            self.last = last
+            self.kind = kind
+        }
+    }
+
     /// The words of one language.
     struct Words: Equatable, Sendable {
         let accept: String
@@ -33,6 +61,15 @@ enum TrackerAcceptance {
         /// The words that tell a task stopped at a stage's limit to go on
         /// (task 72), the first the one a session names.
         let goOn: [String]
+        /// The word that names the task, and the epic, on its last stage,
+        /// as the phrase writes it (task 256): «задачу принимаю». Read by
+        /// its stem, as a stage's name.
+        let task: String
+        let epic: String
+        /// Whether the phrase writes the name before the word of acceptance
+        /// («требования принимаю») or after it («accept requirements»). The
+        /// owner may write either.
+        let nameFirst: Bool
         /// Written in Cyrillic: read in Latin letters too.
         let cyrillic: Bool
     }
@@ -44,8 +81,11 @@ enum TrackerAcceptance {
         case .ru:
             Words(
                 accept: "принимаю", skip: ["пропусти", "пропускай"], and: ["и"],
-                goOn: ["продолжай", "продолжи"], cyrillic: true)
-        case .en: Words(accept: "accept", skip: ["skip"], and: ["and"], goOn: ["continue"], cyrillic: false)
+                goOn: ["продолжай", "продолжи"], task: "задачу", epic: "эпик", nameFirst: true, cyrillic: true)
+        case .en:
+            Words(
+                accept: "accept", skip: ["skip"], and: ["and"], goOn: ["continue"], task: "task", epic: "epic",
+                nameFirst: false, cyrillic: false)
         }
     }
 
@@ -55,25 +95,47 @@ enum TrackerAcceptance {
         language == .en ? [.en] : [language, .en]
     }
 
-    /// The word of acceptance a session names to the owner: in the user's
-    /// language.
-    static func acceptWord(_ language: AppLanguage.Resolved) -> String { words(language).accept }
+    /// The phrase that accepts [gate], in the user's [language], after
+    /// item [number]'s `#` when given (task 256): «#256 требования
+    /// принимаю», «#256 accept requirements», on the last stage «#256
+    /// задачу принимаю». The name as the workflow writes it, in lower
+    /// case; one that would not read back («Ревью?») gives way to the
+    /// stage's key. The tracker reads the phrase as it says it, always.
+    static func phrase(number: Int? = nil, gate: Gate, language: AppLanguage.Resolved) -> String {
+        let words = words(language)
+        let item = gate.kind == .epic ? words.epic : words.task
+        var subjects: [String] = []
+        if gate.last { subjects.append(item) }
+        if let stage = gate.stage { subjects += [stage.name.lowercased(), stage.id] }
+        subjects.append(item)
+        func said(_ subject: String) -> String {
+            words.nameFirst ? "\(subject) \(words.accept)" : "\(words.accept) \(subject)"
+        }
+        let subject = subjects.first { parse(said($0), language: language, gate: gate, ahead: []) != nil } ?? item
+        return (number.map { "#\($0) " } ?? "") + said(subject)
+    }
+
+    /// The phrase that tells task [number], stopped at a stage's limit, to
+    /// go on, in the user's [language]: «#256 продолжай».
+    static func continuePhrase(number: Int, language: AppLanguage.Resolved) -> String {
+        "#\(number) \(words(language).goOn[0])"
+    }
 
     /// [entry], already without a reply's quote and pictures, read for the
-    /// user's [language] at a gate with [ahead] the stages after it: what
+    /// user's [language] at [gate] with [ahead] the stages after it: what
     /// it accepts, or nil when it is no acceptance. Each line is read by
     /// itself (the owner's word of 2026-12-08: «принимаю» on one line, «бери
     /// #143» on the next): the entry accepts when a line does, the other
     /// lines are remarks or words for other tasks, and two lines that
     /// accept with different skips hold the gate.
     static func parse(
-        _ entry: String, language: AppLanguage.Resolved, ahead: [TrackerStage]
+        _ entry: String, language: AppLanguage.Resolved, gate: Gate, ahead: [TrackerStage]
     ) -> Accepted? {
         let read = languages(for: language).map(words)
         var remarks: [String] = []
         var skips: [String]?
         for line in lines(of: entry) {
-            guard let accepted = parse(line: line, read: read, ahead: ahead) else {
+            guard let accepted = parse(line: line, read: read, gate: gate, ahead: ahead) else {
                 remarks += pieces(of: line)
                 continue
             }
@@ -85,6 +147,38 @@ enum TrackerAcceptance {
         }
         guard let skips else { return nil }
         return Accepted(remarks: remarks, skips: skips)
+    }
+
+    /// Whether a line of [entry], read as [parse] reads it for the user's
+    /// [language], has a word of acceptance as a word of its own, whatever
+    /// stands around it (task 256): the owner meant to accept, and the
+    /// window offers the press under such an entry [parse] did not count.
+    static func mentionsAccepting(_ entry: String, language: AppLanguage.Resolved) -> Bool {
+        let read = languages(for: language).map(words)
+        return lines(of: entry).contains { line in
+            pieces(of: line).contains { mentions($0, read.map { [$0.accept] }, read) }
+        }
+    }
+
+    /// Whether [text] has a word of acceptance, or with [goingOn] one of
+    /// going on, of any language the tracker reads, as a word of its own:
+    /// a suggestion a session would show the owner (task 256).
+    static func mentions(_ text: String, goingOn: Bool = false) -> Bool {
+        let read = AppLanguage.Resolved.allCases.map(words)
+        return lines(of: text).contains { line in
+            pieces(of: line).contains { mentions($0, read.map { goingOn ? $0.goOn : [$0.accept] }, read) }
+        }
+    }
+
+    /// Whether a word of [piece], trimmed of the signs around it, is one
+    /// of the words [said] gives for each language of [read], in its order.
+    private static func mentions(_ piece: String, _ said: [[String]], _ read: [Words]) -> Bool {
+        piece.split(separator: " ").contains { raw in
+            let word = raw.trimmingCharacters(in: CharacterSet.letters.union(.decimalDigits).inverted)
+            return zip(said, read).contains { words, language in
+                words.contains { same(word, $0, cyrillic: language.cyrillic) }
+            }
+        }
     }
 
     /// The lines of [entry] with words, as the owner wrote them, but for a
@@ -116,12 +210,13 @@ enum TrackerAcceptance {
     }
 
     /// [line], one line of an entry, read as [parse] reads an entry: what
-    /// it accepts, or nil.
-    private static func parse(line: String, read: [Words], ahead: [TrackerStage]) -> Accepted? {
+    /// it accepts, or nil. The acceptance is the last piece with a word of
+    /// acceptance in it: one that does not accept [gate] holds the line.
+    private static func parse(line: String, read: [Words], gate: Gate, ahead: [TrackerStage]) -> Accepted? {
         let pieces = Self.pieces(of: line)
-        guard let at = pieces.lastIndex(where: { piece in read.contains { accepts(piece, $0) } }) else {
-            return nil
-        }
+        guard let at = pieces.lastIndex(where: { mentions($0, read.map { [$0.accept] }, read) }),
+              accepts(pieces[at], read: read, gate: gate)
+        else { return nil }
         let remarks = Array(pieces[..<at])
         let tail = Array(pieces[(at + 1)...])
         if tail.isEmpty { return Accepted(remarks: remarks, skips: []) }
@@ -184,9 +279,33 @@ enum TrackerAcceptance {
     private static let dashPattern = try! NSRegularExpression(
         pattern: #"(?:^|(?<=\s))-(?=\s|$)"#, options: .anchorsMatchLines)
 
-    /// Whether [piece] is the word of acceptance of [words].
-    private static func accepts(_ piece: String, _ words: Words) -> Bool {
-        !piece.contains("?") && same(piece, words.accept, cyrillic: words.cyrillic)
+    /// Whether [piece] accepts [gate] (task 256): the word of acceptance
+    /// of a language of [read] first or last, and the other words, all of
+    /// them, the name of the gate's stage or its key, or on the last stage
+    /// the item's word («задачу», «task»). No «?» in it.
+    private static func accepts(_ piece: String, read: [Words], gate: Gate) -> Bool {
+        guard !piece.contains("?") else { return false }
+        let words = piece.split(separator: " ").map(String.init)
+        guard words.count >= 2, let first = words.first, let last = words.last else { return false }
+        func isWord(_ word: String) -> Bool {
+            read.contains { same(word, $0.accept, cyrillic: $0.cyrillic) }
+        }
+        let and = read.flatMap { language in language.and.map { (word: $0, cyrillic: language.cyrillic) } }
+        func isAnd(_ word: String) -> Bool { and.contains { same(word, $0.word, cyrillic: $0.cyrillic) } }
+        var named: [[String]] = []
+        if isWord(last) { named.append(Array(words.dropLast())) }
+        if isWord(first) { named.append(Array(words.dropFirst())) }
+        let items: [TrackerStage] = gate.last
+            ? read.map { language in
+                TrackerStage(
+                    id: gate.kind.rawValue, name: gate.kind == .epic ? language.epic : language.task, gate: true,
+                    optional: false, text: "", line: 0)
+            }
+            : []
+        return named.contains { phrase in
+            (gate.stage.map { names(phrase, $0, isAnd: isAnd) } ?? false)
+                || items.contains { names(phrase, $0, isAnd: isAnd) }
+        }
     }
 
     // MARK: Skip

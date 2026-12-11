@@ -484,7 +484,7 @@ final class TrackerRouteTests: XCTestCase {
         ])
         XCTAssertEqual(quoting.error?.code, "tracker_no_accept")
         let accepts = await owner([
-            "kind": .string("comment"), "number": .number(1), "text": .string("Требования годятся, accept"),
+            "kind": .string("comment"), "number": .number(1), "text": .string("Требования годятся, accept requirements"),
         ])
         XCTAssertNil(accepts.error)
         let passed = await session("set_stage", ["task": .number(1), "stage": .string("design")])
@@ -2371,7 +2371,9 @@ final class TrackerRouteTests: XCTestCase {
             context: Self.sessionCaller)
         // No task of it on review: the bare word is the epic's.
         let language = await running.daemon.trackerLanguage()()
-        XCTAssertEqual(handed.payload["accept_word"], .string(TrackerAcceptance.acceptWord(language)))
+        XCTAssertEqual(
+            handed.payload["accept_word"],
+            .string(language == .ru ? "#\(epic) план принимаю" : "#\(epic) accept plan"))
         let held = await Self.failureCode {
             try await running.daemon.handle(
                 try Self.agent(.setStage, ["epic": .number(Double(epic)), "stage": .string("work")]),
@@ -2381,7 +2383,7 @@ final class TrackerRouteTests: XCTestCase {
 
         _ = try await running.daemon.handle(.hookEvent(HookEvent(
             vendor: .claude, event: "UserPromptSubmit", sessionID: Self.claudeSession,
-            cwdBasename: "project", timestamp: Self.now, prompt: "Plan fine, accept"
+            cwdBasename: "project", timestamp: Self.now, prompt: "Plan fine, accept plan"
         )), context: .unknown)
         _ = try await running.daemon.handle(
             try Self.agent(.setStage, ["epic": .number(Double(epic)), "stage": .string("work")]),
@@ -2391,7 +2393,7 @@ final class TrackerRouteTests: XCTestCase {
             $0.text.trimmingCharacters(in: .newlines)
         }
         XCTAssertEqual(notes.suffix(2), [
-            "stage plan accepted by tracker on the owner's word: Plan fine, accept",
+            "stage plan accepted by tracker on the owner's word: Plan fine, accept plan",
             "stage work by tracker",
         ])
         await running.runtime.shutdown()
@@ -2439,7 +2441,7 @@ final class TrackerRouteTests: XCTestCase {
             try Self.agent(.setTask, ["epic": .number(1), "status": .string("review")]),
             context: Self.sessionCaller)
         let language = await running.daemon.trackerLanguage()()
-        XCTAssertEqual(handed.payload["accept_word"], .string("#1 " + TrackerAcceptance.acceptWord(language)))
+        XCTAssertEqual(handed.payload["accept_word"], .string(language == .ru ? "#1 план принимаю" : "#1 accept plan"))
         await running.runtime.shutdown()
     }
 
@@ -2504,7 +2506,7 @@ final class TrackerRouteTests: XCTestCase {
         ])
         var whom = try Self.lastAddressed(project, epic: await desk.index().item(1))
         XCTAssertEqual(whom, 2, "a comment on the epic")
-        try await Self.ownerAsked(running, "Fine, accept")
+        try await Self.ownerAsked(running, "Fine, accept task")
         whom = try Self.lastAddressed(project, epic: await desk.index().item(1))
         XCTAssertEqual(whom, 2, "the lead's console")
         let done = await RequestRouter(runtimeHandler: running.daemon).handle(
@@ -2602,9 +2604,9 @@ final class TrackerRouteTests: XCTestCase {
                 try Self.agent(.setTask, ["task": .number(Double(number)), "status": .string("review")]),
                 context: Self.sessionCaller)
         }
-        try await say("C#2 потом, а #1 и #3 видно на [Image #2], accept")
+        try await say("C#2 потом, а #1 и #3 видно на [Image #2], accept tasks")
 
-        let words = "C#2 потом, а #1 и #3 видно на [Image #2], accept\n"
+        let words = "C#2 потом, а #1 и #3 видно на [Image #2], accept tasks\n"
         for number in [1, 3, 4] {
             let said = try await owners(number)
             XCTAssertEqual(said, [look, words], "#\(number)")
@@ -3737,7 +3739,7 @@ final class TrackerRouteTests: XCTestCase {
         _ = try await desk.apply(.setWaits(number: 3, waits: [4]))
         _ = try await desk.apply(.agentStatus(number: 4, by: lead, status: .working, slug: nil, expecting: nil))
         _ = try await desk.apply(.agentStatus(number: 4, by: lead, status: .review, slug: nil, expecting: nil))
-        _ = try await desk.apply(.ownerSaid(number: 4, holder: lead.holder, text: "Accept."))
+        _ = try await desk.apply(.ownerSaid(number: 4, holder: lead.holder, text: "Accept task."))
 
         let done = await RequestRouter(runtimeHandler: running.daemon).handle(
             RequestEnvelope(
@@ -7494,7 +7496,7 @@ final class TrackerRouteTests: XCTestCase {
             try Self.agent(.setTask, ["task": .number(2), "status": .string("review")]), context: Self.sessionCaller)
         try await Self.owner(
             project, running,
-            ["kind": .string("comment"), "number": .number(2), "text": .string("Accept.")], delivered: true)
+            ["kind": .string("comment"), "number": .number(2), "text": .string("Accept task.")], delivered: true)
         let before = await desk.index()
         let folder = try XCTUnwrap(before.item(2)?.folder)
 
@@ -8605,7 +8607,7 @@ extension TrackerRouteTests {
         }
         _ = try await Self.ask(running, .setTask, ["task": .number(1), "status": .string("review")])
         try await Self.owner(
-            project, running, ["kind": .string("comment"), "number": .number(1), "text": .string("Accept.")],
+            project, running, ["kind": .string("comment"), "number": .number(1), "text": .string("Accept task.")],
             delivered: true)
         _ = await Self.notice(running)
 
@@ -8966,9 +8968,14 @@ extension TrackerRouteTests {
             guard case let .object(fields) = stage else { return nil }
             return fields["id"]?.text
         }, Self.taskStages)
+        // A gate says the phrase that accepts it (task 256).
+        let language = await running.daemon.trackerLanguage()()
+        func accept(_ name: String) -> JSONValue {
+            .string(language == .ru ? "\(name) принимаю" : "accept \(name)")
+        }
         XCTAssertEqual(task.first, .object([
             "id": .string("requirements"), "name": .string("Requirements"), "gate": .bool(true),
-            "optional": .bool(true),
+            "optional": .bool(true), "accept": accept("requirements"),
         ]))
         // The window's copy of the workflow marks the trial too (task 121's
         // review).
@@ -8977,7 +8984,7 @@ extension TrackerRouteTests {
             return false
         }, .object([
             "id": .string("trial"), "name": .string("Trial"), "gate": .bool(true),
-            "optional": .bool(true), "gate_entered": .bool(true),
+            "optional": .bool(true), "gate_entered": .bool(true), "accept": accept("trial"),
         ]))
         XCTAssertEqual(epic.count, Self.standard.cycles[.epic]?.stages.count)
         // Keys and names, never the texts the sessions read.
@@ -12879,10 +12886,48 @@ extension TrackerRouteTests {
         let desk = try XCTUnwrap(desks[project])
         let stopped = await desk.index().items.filter { $0.limits?.over != nil }.map(\.number)
         XCTAssertEqual(stopped, [2])
+        // Task 256: set_summary refuses a way the owner would press that the
+        // tracker would not count, naming the phrase it would; the drafts
+        // the owner corrects, and ways with no such word, pass.
+        let language = await running.daemon.trackerLanguage()()
+        let accept = language == .ru ? "#1 требования принимаю" : "#1 accept requirements"
+        let goOn = language == .ru ? "#2 продолжай" : "#2 continue"
+        func suggest(_ ways: [String], drafts: [String]? = nil) async -> SummaryWordsRefusal? {
+            do {
+                _ = try await running.daemon.handle(
+                    .setSummary(overall: nil, now: nil, suggestions: ways, drafts: drafts),
+                    context: Self.sessionCaller)
+                return nil
+            } catch let refusal as SummaryWordsRefusal {
+                return refusal
+            } catch {
+                XCTFail("\(error)")
+                return nil
+            }
+        }
+        var refused = await suggest([accept, goOn, "#1 accept requirements", "#2 continue", "look at the logs"])
+        XCTAssertNil(refused, "the phrases the tracker counts")
+        refused = await suggest(["#1 accept"])
+        XCTAssertEqual(refused, SummaryWordsRefusal("#1 accept", .notCounted(1), right: [accept]), "a bare word")
+        XCTAssertEqual(refused?.routeFailureCode, "summary_words_not_counted")
+        XCTAssertTrue(refused?.routeFailureMessage.contains("«#1 accept»") ?? false)
+        XCTAssertTrue(refused?.routeFailureMessage.contains("«\(accept)»") ?? false)
+        refused = await suggest(["accept requirements"])
+        XCTAssertEqual(refused, SummaryWordsRefusal("accept requirements", .noNumber, right: [accept]), "no number")
+        refused = await suggest(["#1 accept requirements, but check the logs"])
+        XCTAssertEqual(refused?.reason, .notCounted(1), "the word not last")
+        refused = await suggest(["#2 accept requirements"])
+        XCTAssertEqual(refused?.reason, .notWaiting(2), "a task not on review")
+        refused = await suggest(["#1 accept"], drafts: ["#1 accept"])
+        XCTAssertNil(refused, "a draft the owner corrects")
+        refused = await suggest(["continue"])
+        XCTAssertEqual(refused, SummaryWordsRefusal("continue", .noNumber, right: [goOn]), "a stopped task beside")
+        refused = await suggest(["#2 continue later"])
+        XCTAssertEqual(refused?.reason, .notGoingOn(2))
         // English, which reads in any language of the user's.
         // A «continue» naming another task chooses no addressee (the codex
         // review, round 4).
-        try await say("accept\n#143 continue")
+        try await say("accept requirements\n#143 continue")
         let passed = await agent(.setStage, ["task": .number(1), "stage": .string("design")])
         XCTAssertNil(passed, "the acceptance is said to the task on review")
         // A line naming a task the session holds leaves the addressee's
@@ -12890,6 +12935,83 @@ extension TrackerRouteTests {
         try await say("continue\n#1 look again")
         let went = await agent(.setStage, ["task": .number(2), "stage": .string("requirements")])
         XCTAssertNil(went, "the continue is said to the stopped task")
+        await running.runtime.shutdown()
+    }
+
+    /// Task 256: the handing over answers the phrase that accepts the gate,
+    /// the number before it; the owner's words that mean to accept it and
+    /// do not are marked for the window to offer «Accept» under them, until
+    /// later words of the owner's; with no stopped task, a bare «continue»
+    /// way passes set_summary; and the list says each gate's phrase.
+    func testTheHandingOverNamesThePhraseAndNearWordsAreMarked() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        func agent(_ kind: HelperRouteKind, _ payload: [String: JSONValue]) async throws -> HelperRouteResponse {
+            try await running.daemon.handle(try Self.agent(kind, payload), context: Self.sessionCaller)
+        }
+        func near() async throws -> JSONValue? {
+            let answer = try await running.daemon.handle(
+                try HelperRouteRequest.decode(
+                    kind: .trackerTask, payload: ["project": .string(project), "number": .number(1)]),
+                context: Self.windowCaller)
+            return answer.payload["near_accept"]
+        }
+        let language = await running.daemon.trackerLanguage()()
+        _ = try await agent(.takeTask, ["task": .number(1)])
+        _ = try await agent(.setStage, ["task": .number(1), "stage": .string("requirements")])
+        let handed = try await agent(.setTask, ["task": .number(1), "status": .string("review")])
+        XCTAssertEqual(
+            handed.payload["accept_word"],
+            .string(language == .ru ? "#1 требования принимаю" : "#1 accept requirements"))
+        XCTAssertNil(handed.payload["continue_word"])
+        let none = try await near()
+        XCTAssertNil(none, "no words of the owner's yet")
+
+        let ways = try await running.daemon.handle(
+            .setSummary(overall: nil, now: nil, suggestions: ["continue"]), context: Self.sessionCaller)
+        XCTAssertEqual(ways.type, "summary_set", "no stopped task: «continue» is no word of the tracker's")
+
+        try await Self.owner(
+            project, running, ["kind": .string("comment"), "number": .number(1), "text": .string("Fine, accept")])
+        let desks = await running.daemon.trackerState.desks
+        let view = try await XCTUnwrap(desks[project]).task(1)
+        let marked = try await near()
+        XCTAssertEqual(
+            marked,
+            .object(["entry": .number(Double(view.entries.count - 1)), "stage": .string("requirements")]))
+        // A gate the words do not count holds: the session cannot pass it,
+        // and hears of the press under the words and of the phrase.
+        do {
+            _ = try await agent(.setStage, ["task": .number(1), "stage": .string("design")])
+            XCTFail("the gate passed")
+        } catch let refusal as TrackerRefusal {
+            XCTAssertEqual(refusal.routeFailureCode, "tracker_no_accept")
+            let phrase = language == .ru ? "#1 требования принимаю" : "#1 accept requirements"
+            XCTAssertTrue(refusal.routeFailureMessage.contains("«\(phrase)»"), refusal.routeFailureMessage)
+            XCTAssertTrue(
+                refusal.routeFailureMessage.contains("press Accept under their own words"), refusal.routeFailureMessage)
+            XCTAssertTrue(refusal.routeFailureMessage.contains("a bare «accept» accepts nothing"))
+        }
+
+        try await Self.owner(
+            project, running, ["kind": .string("comment"), "number": .number(1), "text": .string("Wait")])
+        let gone = try await near()
+        XCTAssertNil(gone, "later words of the owner's")
+
+        // The list says each gate's phrase, without a number.
+        let list = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+        guard case let .object(workflow)? = list.payload["workflow"],
+              case let .object(cycles)? = workflow["cycles"],
+              case let .array(task)? = cycles["task"],
+              case let .object(first)? = task.first,
+              case let .object(last)? = task.last
+        else { return XCTFail("no cycle: \(list.payload)") }
+        XCTAssertEqual(first["accept"], .string(language == .ru ? "требования принимаю" : "accept requirements"))
+        XCTAssertEqual(last["accept"], .string(language == .ru ? "задачу принимаю" : "accept task"))
         await running.runtime.shutdown()
     }
 

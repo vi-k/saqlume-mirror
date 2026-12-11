@@ -2032,7 +2032,7 @@ final class TrackerDeskTests: XCTestCase {
             }
             XCTAssertEqual(refused, .ownerOnlyStatus(number), "words naming neither: \(number)")
         }
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: agent.holder, text: "#2 и #3 годятся, принимаю."))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: agent.holder, text: "#2 и #3 годятся, задачи принимаю."))
         let other = TrackerAgent(holder: "codex X", author: "session other")
         for (by, number, status) in [
             (other, 2, TrackerStatus.done), (agent, 2, .dropped), (agent, 4, .done),
@@ -2055,7 +2055,7 @@ final class TrackerDeskTests: XCTestCase {
             XCTAssertNil(doc.session, "\(number)")
             XCTAssertEqual(doc.entries.last?.author, "note", "\(number)")
             XCTAssertEqual(
-                doc.entries.last?.text, "done by app on the owner's word: #2 и #3 годятся, принимаю.\n", "\(number)")
+                doc.entries.last?.text, "done by app on the owner's word: #2 и #3 годятся, задачи принимаю.\n", "\(number)")
         }
     }
 
@@ -2075,7 +2075,7 @@ final class TrackerDeskTests: XCTestCase {
         _ = try await desk.apply(
             .agentStatus(number: 3, by: agent, status: .review, slug: nil, expecting: TrackerHeld(id: gone)))
         clock.advance(1)
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: agent.holder, text: "#2 и #3 годятся, принимаю."))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: agent.holder, text: "#2 и #3 годятся, задачи принимаю."))
 
         _ = try await desk.apply(
             .agentStatus(number: 2, by: agent, status: .done, slug: nil, expecting: nil))
@@ -2147,16 +2147,16 @@ final class TrackerDeskTests: XCTestCase {
                 try await desk.apply(
                     .agentStatus(number: 1, by: self.agent, status: .done, slug: nil, expecting: nil, quote: quote))
             }
-            XCTAssertEqual(refused, .noAccept(1, nil, word: "принимаю"), "\(String(describing: quote))")
+            XCTAssertEqual(refused, .noAccept(1, nil, phrase: "#1 задачу принимаю"), "\(String(describing: quote))")
         }
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: agent.holder, text: "Принимаю."))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: agent.holder, text: "Задачу принимаю."))
         let index = try await desk.apply(
             .agentStatus(number: 1, by: agent, status: .done, slug: nil, expecting: nil))
         XCTAssertNil(index.item(1))
         let doc = TrackerFormat.parse(archived(index, 1, "task.md"))
         XCTAssertEqual(doc.status, .done)
         XCTAssertNotNil(doc.closed)
-        XCTAssertEqual(doc.entries.last?.text, "done by app on the owner's word: Принимаю.\n")
+        XCTAssertEqual(doc.entries.last?.text, "done by app on the owner's word: Задачу принимаю.\n")
     }
 
     /// The owner's words count for the task they name; words that name no
@@ -2188,14 +2188,14 @@ final class TrackerDeskTests: XCTestCase {
         // Its number makes them its own; they accept by their form only.
         _ = try await desk.apply(.ownerSaid(number: 1, holder: agent.holder, text: "#1 тоже, как в #9."))
         refused = await done(1, "Посмотрел, принимаю")
-        XCTAssertEqual(refused, .noAccept(1, nil, word: "принимаю"))
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: agent.holder, text: "#1 тоже, принимаю"))
+        XCTAssertEqual(refused, .noAccept(1, nil, phrase: "#1 задачу принимаю"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: agent.holder, text: "#1 тоже, задачу принимаю"))
         var index = try await desk.apply(
             .agentStatus(number: 1, by: agent, status: .done, slug: nil, expecting: nil))
         XCTAssertNil(index.item(1))
         XCTAssertEqual(
             TrackerFormat.parse(archived(index, 1, "task.md")).entries.last?.text,
-            "done by app on the owner's word: #1 тоже, принимаю\n")
+            "done by app on the owner's word: #1 тоже, задачу принимаю\n")
 
         // The one left on review: words naming any other task, its own or
         // not, do not count; nor does a reply's quote of the session's words.
@@ -2209,14 +2209,14 @@ final class TrackerDeskTests: XCTestCase {
             number: 2, text: "> 2026-12-02 10:00 · app\n> Жду «#2 принимаю».\n\nСначала исправь ошибку.",
             images: []))
         refused = await done(2, "#2 принимаю")
-        XCTAssertEqual(refused, .noAccept(2, nil, word: "принимаю"), "the session's words quoted in a reply")
-        _ = try await desk.apply(.ownerSaid(number: 2, holder: agent.holder, text: "Принимаю"))
+        XCTAssertEqual(refused, .noAccept(2, nil, phrase: "#2 задачу принимаю"), "the session's words quoted in a reply")
+        _ = try await desk.apply(.ownerSaid(number: 2, holder: agent.holder, text: "Задачу принимаю"))
         index = try await desk.apply(
             .agentStatus(number: 2, by: agent, status: .done, slug: nil, expecting: nil))
         XCTAssertNil(index.item(2))
         XCTAssertEqual(
             TrackerFormat.parse(archived(index, 2, "task.md")).entries.last?.text,
-            "done by app on the owner's word: Принимаю\n")
+            "done by app on the owner's word: Задачу принимаю\n")
     }
 
     /// The desk reads the owner's words in the user's language of the
@@ -2241,19 +2241,19 @@ final class TrackerDeskTests: XCTestCase {
 
         _ = try await desk.apply(.ownerSaid(number: 1, holder: agent.holder, text: "Годится."))
         var refused = await refusal { try await done(quote: "Принимаю") }
-        XCTAssertEqual(refused, .noAccept(1, nil, word: "принимаю"), "a quote the entry does not hold")
+        XCTAssertEqual(refused, .noAccept(1, nil, phrase: "#1 задачу принимаю"), "a quote the entry does not hold")
 
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: agent.holder, text: "Принимаю."))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: agent.holder, text: "Задачу принимаю."))
         language.now = .en
         refused = await refusal { try await done() }
-        XCTAssertEqual(refused, .noAccept(1, nil, word: "accept"), "Russian words with English chosen")
+        XCTAssertEqual(refused, .noAccept(1, nil, phrase: "#1 accept task"), "Russian words with English chosen")
 
         language.now = .ru
         let index = try await done(quote: "Годится")
         XCTAssertNil(index.item(1))
         XCTAssertEqual(
             TrackerFormat.parse(archived(index, 1, "task.md")).entries.last?.text,
-            "done by app on the owner's word: Принимаю.\n")
+            "done by app on the owner's word: Задачу принимаю.\n")
     }
 
     /// Words naming no task count only for the task they were said to when
@@ -2292,12 +2292,12 @@ final class TrackerDeskTests: XCTestCase {
         XCTAssertEqual(answer, .ownerOnlyStatus(2), "words said to neither of two on review")
 
         // The owner's comment in the task's own feed is said to it.
-        _ = try await desk.apply(.comment(number: 2, text: "👍, принимаю", images: []))
+        _ = try await desk.apply(.comment(number: 2, text: "👍, задачу принимаю", images: []))
         let index = try await done(2, "👍")
         XCTAssertNil(index.item(2))
         XCTAssertEqual(
             TrackerFormat.parse(archived(index, 2, "task.md")).entries.last?.text,
-            "done by app on the owner's word: 👍, принимаю\n")
+            "done by app on the owner's word: 👍, задачу принимаю\n")
 
         // One left on review, the words said to neither still approve
         // nothing, also once an entry before them is deleted.
@@ -2335,7 +2335,7 @@ final class TrackerDeskTests: XCTestCase {
 
         // Words said to the task close it, and every addressee is kept.
         _ = try await desk.apply(.ownerSaid(number: 1, holder: agent.holder, text: "Посмотрю.", addressee: 0))
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: agent.holder, text: "Теперь эту, принимаю.", addressee: 1))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: agent.holder, text: "Теперь эту, задачу принимаю.", addressee: 1))
         let last = feed()
         XCTAssertEqual(last.addressed, [last.entries.count - 2: 0, last.entries.count - 1: 1])
         let closed = try await done(1, "теперь эту")
@@ -2380,7 +2380,7 @@ final class TrackerDeskTests: XCTestCase {
         // A second after the handing over: the epic's words of its very
         // second accept nothing (the codex review of task 170).
         clock.advance(1)
-        try await comment("#2 принимаю")
+        try await comment("#2 задачу принимаю")
         answer = await refused(2, "#2 принимаю")
         XCTAssertEqual(answer, .taken(2))
         let named = epic().entries.count - 1
@@ -2389,12 +2389,12 @@ final class TrackerDeskTests: XCTestCase {
             number: 1, entry: named, at: epic().entries[named].at, author: "owner"))
         answer = await refused(2, by: other, "#2 принимаю")
         XCTAssertEqual(answer, .ownerOnlyStatus(2), "a deleted word")
-        try await comment("#2 принимаю.")
+        try await comment("#2 задачу принимаю.")
         let closed = try await done(2, by: other, "#2 принимаю")
         XCTAssertNil(closed.item(2))
 
         // One of the epic on review: a comment naming none is said to it.
-        try await comment("Годится, принимаю.")
+        try await comment("Годится, задачу принимаю.")
         XCTAssertEqual(epic().addressed[epic().entries.count - 1], 3)
 
         // A task moved into the epic after the words is not the one they
@@ -2663,7 +2663,7 @@ final class TrackerDeskTests: XCTestCase {
         _ = try await desk.apply(
             .agentStatus(number: 1, by: agent(in: leftIn), status: .review, slug: nil, expecting: nil))
         _ = try await desk.apply(.rekeyHolder(from: agent.holder, to: "claude C", process: leftIn))
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: "claude C", text: "принимаю"))
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: "claude C", text: "задачу принимаю"))
 
         _ = try await desk.apply(
             .agentStatus(number: 1, by: agent(in: leftIn), status: .done, slug: nil, expecting: nil))
@@ -2701,7 +2701,7 @@ final class TrackerDeskTests: XCTestCase {
         let unheld = await desk.index()
         XCTAssertNil(unheld.item(1)?.session)
         _ = try await desk.apply(.rekeyHolder(from: agent.holder, to: "claude C", process: leftIn))
-        _ = try await desk.apply(.comment(number: 1, text: "принимаю", images: []))
+        _ = try await desk.apply(.comment(number: 1, text: "задачу принимаю", images: []))
 
         _ = try await desk.apply(
             .agentStatus(number: 1, by: agent(in: leftIn), status: .done, slug: nil, expecting: nil))

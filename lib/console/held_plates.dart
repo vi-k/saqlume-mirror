@@ -24,15 +24,6 @@ import 'session_words.dart';
 /// the task again (finding 2 of the review of task 237).
 typedef HeldKeyed = ({HeldTask task, GlobalKey stages});
 
-/// Whether the line round a plate in a line ([HeldLinePlate]) is drawn over
-/// what it holds, its number, its stage and its state, and so seen all
-/// round it: «сделай в задачах в режиме "В строку" контур поверх
-/// состояния» (the owner, 2026-12-11 14:01, task 261). False lays it under
-/// them, as before: the stage, solid, covers its part of the line. «надо на
-/// пробе потом посмотреть эти контуры. пока не понятно, как лучше» (the
-/// same, 14:21): the one place to turn it back.
-const heldLineContourOver = true;
-
 /// What [stages] builds ([HeldStages.read]), under [key], which the item
 /// keeps in every view: a turn of the view moves its reading, read once,
 /// and does not read the task again.
@@ -450,8 +441,11 @@ class HeldTaskPlate extends StatelessWidget {
 /// The plate is drawn [depth] sections in, on what is drawn in [on]: none
 /// on the field's ground, in no line; an epic's section; a task's plate,
 /// where «Ждёт» names the tasks it waits on a step deeper (task 261). Inside
-/// one the line round it goes over the number, the stage and the state
-/// ([heldLineContourOver]). Over it `#237 Title · Stage`; a press opens it.
+/// one the line round it goes under the number, the stage and the state:
+/// the stage, solid, covers its part of it. A line over them all round was
+/// tried on the trial of task 261 and turned back: «контуры верни как было»
+/// (the owner, 2026-12-11 16:11). Over it `#237 Title · Stage`; a press
+/// opens it.
 /// Its stages are read here too, though it shows no reason: the reading
 /// stays for the views that do (`HeldHeader`).
 class HeldLinePlate extends StatelessWidget {
@@ -486,19 +480,17 @@ class HeldLinePlate extends StatelessWidget {
         ? plate
         : heldReadStages(stages, keyed.stages, (_) => plate);
     final line = heldPlateLine(colour, depth);
-    // The ground under the number and the stage, as a section lays it under
-    // what it holds; the line over them all round ([heldLineContourOver]),
-    // or under them, the stage, clipped to the corners, covering its part
-    // of it. No larger than a plate with no line: a foreground decoration
-    // takes no room, and one under them is covered.
-    Widget framed(Widget held) => Container(
+    // The ground and the line under the number and the stage, as a section
+    // lays them under what it holds: the stage, clipped to the corners,
+    // covers its part of the line. No larger than a plate with no line: a
+    // DecoratedBox, unlike a Container, leaves no room for its border.
+    Widget framed(Widget held) => DecoratedBox(
       key: ValueKey('held-$n-line-plate'),
       decoration: BoxDecoration(
         color: plate,
-        border: heldLineContourOver ? null : line?.border,
+        border: line?.border,
         borderRadius: corners,
       ),
-      foregroundDecoration: heldLineContourOver ? line : null,
       child: held,
     );
     return Tooltip(

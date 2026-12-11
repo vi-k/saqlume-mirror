@@ -95,8 +95,8 @@ enum SaqlumeTools {
         You move the stages of a task of the epic no other live session holds. In either \
         mode a task is done only on the owner's word: once you have checked a task's work, \
         set_task review on it and ask the owner to look, one task at a time or several \
-        together, as suits the work, naming the word that accepts (set_task review's \
-        accept_word). When they accept, in your console or in a feed, clean up after those \
+        together, as suits the work, naming the phrase that accepts (set_task review's \
+        accept_word, word for word). When they accept, in your console or in a feed, clean up after those \
         tasks as the project's rules say and set_task done on each: the tracker itself reads \
         whether their last words accept it (tracker_no_accept); when they ask for changes, \
         set_stage the task back (one with no stage: set_task working) and go on. The lead \
@@ -451,11 +451,12 @@ enum SaqlumeTools {
             + "the one they mean. "
             + "Its answer's event_text says what is left to do. Before that done, like dropped and "
             + "returned, is the owner's: refused with owner_only. review on a task, or on an epic at "
-            + "a gate before its last stage, answers accept_word, the word the owner accepts with, "
-            + "on an epic with a task of it on review with the epic's number (\"#207 accept\"), "
-            + "since words naming none go to neither then: name it when you ask them to look; "
-            + "one stopped there (your call with reason, a stage's limit) answers continue_word "
-            + "instead, the word that lets it go on. "
+            + "a gate before its last stage, answers accept_word, the phrase the owner accepts with, "
+            + "the item's number and the gate's name in it (\"#207 accept plan\", on a task's last "
+            + "stage \"#48 accept task\"): a bare word accepts nothing; give it to them word for word "
+            + "when you ask them to look. "
+            + "One stopped there (your call with reason, a stage's limit) answers continue_word "
+            + "instead, the phrase that lets it go on (\"#48 continue\"). "
             + "waiting, with waits, lets go of a task that cannot go on until other tasks of this "
             + "tracker close: the task you hold at work, on any stage; one on review only on the "
             + "owner's words since you handed it over, which you quote; as an epic's lead, an open "
@@ -525,10 +526,12 @@ enum SaqlumeTools {
             + "over, in its feed (your console's words land there; for a task, its epic's feed "
             + "too), if they accept by their form, which the tracker reads itself "
             + "(tracker_no_accept), each line by itself: a line's last piece, between commas, "
-            + "full stops, semicolons or dashes, is the word set_task review answered as accept_word, in the user's "
-            + "language or English (\"accept\"), and before it come the changes you make first. "
+            + "full stops, semicolons or dashes, is the word of acceptance beside the gate's name, "
+            + "before or after it (on a task's last stage the word for a task serves too), as "
+            + "set_task review answered accept_word, in the user's language or English (\"accept "
+            + "design\"); a bare word accepts nothing; before it come the changes you make first. "
             + "After it, a skip may name stages ahead to pass over: gates, and optional stages "
-            + "the task entered before (\"вариант А, принимаю, пропусти проектирование\"). "
+            + "the task entered before (\"вариант А, требования принимаю, пропусти проектирование\"). "
             + "A comment in a task's own feed counts for it whole, another task's number there a "
             + "reference. Other words count for the task or epic they name (#48), words naming "
             + "none only when said to it: to an epic at a gate before its last stage while no task that could take "
@@ -873,7 +876,10 @@ enum SaqlumeTools {
             + "changes. Before "
             + "you end a turn, pass suggestions: what the owner might send you next, in the order you "
             + "think best, and by their numbers in recommended the ones you recommend and in drafts "
-            + "the ones the owner has to correct before sending.",
+            + "the ones the owner has to correct before sending. A suggestion with a word that accepts "
+            + "a gate, or lets a stopped task go on, the tracker would not count (no #N, a bare word, "
+            + "not the phrase set_task review answered) is refused, summary_words_not_counted, with "
+            + "the phrase that would, and nothing changes; drafts are not looked at.",
         properties: [
             "overall": .object([
                 "type": .string("string"),

@@ -801,6 +801,7 @@ final class TrackerStageMark {
     this.except = const {},
     this.rounds,
     this.limit,
+    this.accept,
   });
 
   /// Null for a stage with no key.
@@ -821,6 +822,10 @@ final class TrackerStageMark {
         final num seconds => Duration(seconds: seconds.toInt()),
         _ => null,
       },
+      accept: switch (json['accept']) {
+        final String phrase when phrase.isNotEmpty => phrase,
+        _ => null,
+      },
     );
   }
 
@@ -828,6 +833,12 @@ final class TrackerStageMark {
   final String name;
   final bool gate;
   final bool optional;
+
+  /// The phrase that accepts this gate, in the user's language, without a
+  /// number: «требования принимаю», on the last stage «задачу принимаю»
+  /// (task 256). The helper says it, and reads it as it says it; none for
+  /// a stage that is no gate.
+  final String? accept;
 
   /// The stage's limit of rounds and of time (task 72); none without one.
   final int? rounds;
@@ -1641,6 +1652,7 @@ final class TrackerTask {
     this.lost = false,
     this.tasks = const [],
     this.skipReasons = const {},
+    this.nearAccept,
   });
 
   factory TrackerTask.fromJson(Map<String, Object?> json) {
@@ -1679,6 +1691,12 @@ final class TrackerTask {
                 .entries)
           if (value is String) key: value,
       }),
+      nearAccept: switch (json['near_accept']) {
+        {'entry': final num entry, 'stage': final String stage}
+            when entry >= 0 =>
+          (entry: entry.toInt(), stage: stage),
+        _ => null,
+      },
     );
   }
 
@@ -1713,6 +1731,12 @@ final class TrackerTask {
   /// Why each stage the item passes over now was passed over, by key: the
   /// reason of the latest skip.
   final Map<String, String> skipReasons;
+
+  /// The owner's entry that meant to accept the gate [stage] the item
+  /// waits at, and did not (task 256): its place among [entries]. The
+  /// feed offers «Accept» under it; a later entry of the owner's takes it
+  /// away. None, the helper read no such entry.
+  final ({int entry, String stage})? nearAccept;
 }
 
 /// A change the window asks of the tracker. Absent values are left out of the

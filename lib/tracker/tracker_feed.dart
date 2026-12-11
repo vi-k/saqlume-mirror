@@ -116,6 +116,8 @@ class TrackerFeed extends StatefulWidget {
     this.files,
     this.onDecideOffer,
     this.decidingOffers = const {},
+    this.onAcceptNear,
+    this.acceptingNear = false,
   });
 
   final TrackerTask task;
@@ -128,6 +130,16 @@ class TrackerFeed extends StatefulWidget {
   /// The offers whose decision is on its way: their words stay, quiet, and
   /// take no second press.
   final Set<int> decidingOffers;
+
+  /// The owner's press of «Accept» under their entry that meant to accept
+  /// the gate the item waits at, and that the tracker did not count
+  /// ([TrackerTask.nearAccept], task 256): the same as «Accept stage».
+  /// None, and the entry offers nothing.
+  final VoidCallback? onAcceptNear;
+
+  /// Whether that press is on its way: «Accept» stays, quiet, and takes no
+  /// second press.
+  final bool acceptingNear;
 
   /// The task's request as the feed shows it first, the owner's first
   /// entry: answered as an entry is, changed while [requestEdits], never
@@ -445,6 +457,7 @@ class TrackerFeedState extends State<TrackerFeed> {
       DateTime(now.year, now.month, now.day),
       widget.readOnly,
       widget.stages,
+      widget.onAcceptNear != null,
     );
     if (_page case final page? when of == _pageOf) return page;
     _pageOf = of;
@@ -459,6 +472,9 @@ class TrackerFeedState extends State<TrackerFeed> {
       request: widget.request,
       requestEdits: widget.requestEdits,
       fileRows: fileRows,
+      acceptNear: widget.onAcceptNear == null
+          ? null
+          : widget.task.nearAccept?.entry,
       stageName: switch (widget.stages) {
         final stages? => (
           key,
@@ -883,11 +899,42 @@ class TrackerFeedState extends State<TrackerFeed> {
       }
     }
     final decide = widget.onDecideOffer;
+    final acceptNear = widget.onAcceptNear;
     for (final entry in [?page.request, ...page.entries]) {
       final offer = entry.offerOpen && decide != null ? entry.offer : null;
-      if (entry.pictures.isEmpty && !entry.read && offer == null) continue;
+      final near = entry.acceptNear && acceptNear != null;
+      if (entry.pictures.isEmpty && !entry.read && offer == null && !near) {
+        continue;
+      }
       final span = _spanOf(page, entry.frame);
       if (span == null || span.bottom < 0 || span.top > height) continue;
+      // «Accept» under the owner's words the tracker did not count as
+      // acceptance, on the blank last line of their frame, where an open
+      // offer's decisions stand (task 256).
+      if (near) {
+        final words = AppLocalizations.of(context)!;
+        final key = widget.task.nearAccept?.stage ?? '';
+        final name =
+            widget.stages
+                ?.where((stage) => stage.id == key)
+                .firstOrNull
+                ?.name ??
+            key;
+        children.add(
+          Positioned(
+            left: MdFrame.lead * _cell.width,
+            top: span.bottom - pitch,
+            height: pitch,
+            child: _passing(
+              TrackerActionWord(
+                key: ValueKey('tracker-accept-near-${entry.index}'),
+                word: words.trackerAcceptNear(name),
+                onPressed: widget.acceptingNear ? null : acceptNear,
+              ),
+            ),
+          ),
+        );
+      }
       // An open offer's decisions, on the blank last lines of its card
       // (task 167), each on its cells, the next line taking one that would
       // pass the edge ([trackerOfferPresses]); the one its session

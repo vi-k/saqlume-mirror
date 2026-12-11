@@ -302,16 +302,20 @@ stage** in its card and its tab, which lets the session go on, and **Return
 ▾**, which sends it back to the current stage or an earlier one, in the tab
 with what you have typed in its comment field. A task's gate opens on your
 words too, as the quiet line under **Accept stage** says: end a line of your
-last words in the session's console or in the task's feed with "accept", or the
-word of your language, «принимаю» in Russian, and the session goes on. Each
-line is read by itself, so the next line may say something else, "take #143"
-for another task. Saqlume reads the word itself, not the session: a question,
-"looks fine" or words after it on its line accept nothing. Before the word,
-write the changes you want first, as in "option A, accept"; after it, the
-stages ahead to skip, as in "accept, skip design": gates, or an optional stage
+last words in the session's console or in the task's feed with "accept" and
+the gate's name, as in "accept design", or the words of your language,
+«проектирование принимаю» in Russian, and the session goes on. A bare "accept"
+accepts nothing: the name says which gate you accept. Each line is read by
+itself, so the next line may say something else, "take #143" for another task.
+Saqlume reads the words itself, not the session: a question, "looks fine" or
+words after them on their line accept nothing. Before them, write the changes
+you want first, as in "option A, accept design"; after them, the stages ahead
+to skip, as in "accept requirements, skip design": gates, or an optional stage
 the task went to by mistake. The stage's name may be inflected, and its key
-will do too. On the last stage, **Accept** is your word that the work is done,
-and so are your words with a line ending with "accept": the session cleans up
+will do too. When your words speak of accepting but do not count, the feed
+offers **Accept “Design”** right under them, which does what **Accept stage**
+does. On the last stage, **Accept** is your word that the work is done, and so
+are your words with a line ending with "accept task": the session cleans up
 after itself and closes the task. No session closes a task before its last
 stage; you may, at any stage, after a question. When you close, drop or return
 a task, its session hears what the workflow says to do then. A task made before

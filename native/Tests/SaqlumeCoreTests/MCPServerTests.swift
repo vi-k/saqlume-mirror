@@ -1014,10 +1014,10 @@ final class MCPServerTests: XCTestCase {
         XCTAssertTrue(description.contains("a comment in its own feed counts for it whole"), description)
     }
 
-    /// set_task review on an epic says accept_word carries the epic's
-    /// number where words naming none would go to neither: a task of it is
-    /// on review too (the review of task 213, round 2, Minor-2).
-    func testSetTaskSaysAnEpicsAcceptWordNamesItWithATaskOnReview() async throws {
+    /// set_task review says accept_word is the whole phrase, the item's
+    /// number and the gate's name in it, and set_summary that a way the
+    /// tracker would not count is refused (task 256).
+    func testSetTaskSaysAcceptWordIsTheWholePhrase() async throws {
         let helper = FakeHelperLine()
         helper.answer("describe_caller", ownCaller)
         let server = MCPServer(helper: helper, clock: StillClock())
@@ -1028,7 +1028,11 @@ final class MCPServerTests: XCTestCase {
         let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
         let tool = try XCTUnwrap(tools.first { $0["name"] as? String == "set_task" })
         let description = try XCTUnwrap(tool["description"] as? String)
-        XCTAssertTrue(description.contains("with the epic's number (\"#207 accept\")"), description)
+        XCTAssertTrue(description.contains("(\"#207 accept plan\", on a task's last stage \"#48 accept task\")"), description)
+        XCTAssertTrue(description.contains("a bare word accepts nothing"), description)
+        let summary = try XCTUnwrap(tools.first { $0["name"] as? String == "set_summary" })
+        let said = try XCTUnwrap(summary["description"] as? String)
+        XCTAssertTrue(said.contains("summary_words_not_counted"), said)
     }
 
     /// The order of work is the workflow's, told by the tools' answers: the

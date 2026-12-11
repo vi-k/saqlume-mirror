@@ -340,6 +340,16 @@ and this project uses
 
 ### Changed
 
+- **Your words accept a gate by its name.** A bare "accept" accepts nothing
+  now: a line of your words ends with "accept" and the gate's name beside
+  it, "accept design" or «проектирование принимаю», and on a task's last
+  stage "accept task". The quiet line under **Accept stage** says the phrase,
+  on the last stage too, and a session asking you to look gives it to you
+  word for word, the task's number first. When your words speak of
+  accepting and do not count, the feed offers **Accept “Design”** right
+  under them, which does what **Accept stage** does. A session's suggestion
+  that would not count, with no number or a bare word, is refused before it
+  reaches the buttons under its console.
 - **A task's tab draws its heading as the Conversation does.** The heading
   of a task's tab is no longer lines of text on the console's grid: the task
   is a plate of its block's colour, its number and title in the window's
@@ -354,8 +364,7 @@ and this project uses
   the Conversation's views turns them **In full**, **Compact** or **In a
   line**; each epic keeps its view over a restart. An archived task only
   shows its bar, with no menus. **In a line** in the Conversation's header
-  now draws a task's contour over its stage, and a task with no stage shows
-  its state there.
+  a task with no stage now shows its state where the stage stands.
 - **A design is reviewed before you see it, and you get a sheet.** In the
   standard workflow (version 17) a session gives its design to a fresh
   reviewer and the findings to a fresh judge by the project's bar, as at

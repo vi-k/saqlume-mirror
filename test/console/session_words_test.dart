@@ -2512,6 +2512,9 @@ void main() {
 
     /// The fill of the box [of] keys, or of the first box in it.
     Color? fill(WidgetTester tester, String of) {
+      if (tester.widget(key(of)) case DecoratedBox(:final decoration)) {
+        return (decoration as BoxDecoration).color;
+      }
       final box = tester.widget<Container>(
         find
             .descendant(
@@ -3540,8 +3543,9 @@ void main() {
           );
           final theme = Theme.of(tester.element(key('held-header')));
           final violet = hue(SectionHue.violet, brightness);
-          // The line over the number and the stage, seen all round
-          // (task 261, the owner, 2026-12-11 14:01); the ground under them.
+          // The ground and the line under the number and the stage: the
+          // stage covers its part of the line (task 261, turned back from
+          // over them on the trial, the owner, 2026-12-11 16:11).
           final inside = lineOf(tester, 'held-80-line-plate')!;
           expect(
             fill(tester, 'held-80-line-plate'),
@@ -3553,7 +3557,7 @@ void main() {
             fill(tester, 'held-81-line-plate'),
             tintedGround(theme, violet),
           );
-          expect(lineOf(tester, 'held-81-line-plate'), isNull);
+          expect(lineOf(tester, 'held-81-line-plate')?.border, isNull);
           // The number has no fill over the plate's; the stage stays solid
           // in both.
           Color? numberFill(int n) => tester
@@ -3732,13 +3736,14 @@ void main() {
         }
       });
 
-      // Task 261: in a line the line round a plate in its epic goes over
-      // its number, its stage and its state, seen all round — «сделай
-      // в задачах в режиме "В строку" контур поверх состояния» (the owner,
-      // 2026-12-11 14:01) — and takes no room; a task with no stage now has
-      // its state where the stage stands, flush with the plate, «как
-      // работающие, т.е. без отступа между контуром и состоянием» (13:32).
-      testWidgets('in a line, its line goes over the stage and the state', (
+      // Task 261: in a line the line round a plate in its epic goes under
+      // its number, its stage and its state, as before the trial, where it
+      // was seen over them and turned back — «контуры верни как было» (the
+      // owner, 2026-12-11 16:11) — and takes no room; a task with no stage
+      // now has its state where the stage stands, flush with the plate,
+      // «как работающие, т.е. без отступа между контуром и состоянием»
+      // (13:32).
+      testWidgets('in a line, its line goes under the stage and the state', (
         tester,
       ) async {
         await show(
@@ -3763,14 +3768,14 @@ void main() {
           (80, 'held-80-line-stage'),
           (82, 'held-82-line-state'),
         ]) {
-          final plate = tester.widget<Container>(key('held-$n-line-plate'));
-          // Over what it holds, not under it.
+          final plate = tester.widget<DecoratedBox>(key('held-$n-line-plate'));
+          // Under what it holds, not over it.
+          expect(plate.position, DecorationPosition.background);
           expect(
-            (plate.foregroundDecoration as BoxDecoration?)?.border,
+            (plate.decoration as BoxDecoration).border,
             isNotNull,
             reason: '#$n',
           );
-          expect((plate.decoration as BoxDecoration?)?.border, isNull);
           final outer = at('held-$n-line-plate');
           final inner = at(flush);
           expect(inner.top, outer.top, reason: '#$n');
