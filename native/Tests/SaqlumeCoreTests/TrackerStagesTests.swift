@@ -761,7 +761,8 @@ final class TrackerStagesTests: XCTestCase {
 
         _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Accept requirements, skip the design"))
         refused = await refusal { try await desk.apply(self.stage(1, "build", skip: "no plan")) }
-        XCTAssertEqual(refused, .noAccept(1, "requirements", phrase: "#1 requirements принимаю"), "«the» names no stage")
+        XCTAssertEqual(
+            refused, .noAccept(1, "requirements", phrase: "#1 requirements принимаю", near: true), "«the» names no stage")
         _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Accept requirements, skip design."))
         _ = try await desk.apply(stage(1, "build", skip: "no plan"))
         let after = doc("1-zadacha/task.md")
@@ -788,7 +789,8 @@ final class TrackerStagesTests: XCTestCase {
         _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "Accept requirements, skip redesign"))
         let held = snapshot()
         let refused = await refusal { try await desk.apply(self.stage(1, "plan", skip: "no plan")) }
-        XCTAssertEqual(refused, .noAccept(1, "requirements", phrase: "#1 requirements принимаю"), "a word that is no name")
+        XCTAssertEqual(
+            refused, .noAccept(1, "requirements", phrase: "#1 requirements принимаю", near: true), "a word that is no name")
         XCTAssertEqual(snapshot(), held, "a refusal writes nothing")
 
         let long = String(repeating: "Continue as discussed. ", count: 16) + "Accept requirements, skip design."
@@ -918,6 +920,58 @@ final class TrackerStagesTests: XCTestCase {
         XCTAssertEqual(notes(after).suffix(2), [
             "stage design accepted by a on the owner's word: design принимаю", "stage plan by a",
         ])
+    }
+
+    // Task 256, review finding 1 and 2: the owner's words typed into the
+    // lead's console go to the epic's feed, and acceptance reads them
+    // there; words there that mean to accept the task's gate and do not
+    // are marked in the epic's feed, named by the task, and the refusal
+    // names the press under them only while there is one.
+    func testNearWordsInTheEpicAreMarkedThereForTheTask() async throws {
+        let handed = "\n## 2026-11-19 15:39 · note\nready for review by a\n"
+        let desk = try await epicDesk(
+            ["title": "Эпик", "session": a.holder, "workflow": "1", "stage": "work", "entered": "work"],
+            ["title": "a", "status": "review", "workflow": "1", "stage": "design", "entered": "design"])
+        write("1-epik/2-a/task.md", item(
+            ["title": "a", "status": "review", "workflow": "1", "stage": "design", "entered": "design"],
+            feed: handed))
+        await desk.rescan()
+        func marks(_ number: Int, _ file: String) async throws -> [TrackerNearAcceptance] {
+            let index = await desk.index()
+            let item = try XCTUnwrap(index.item(number))
+            return await desk.nearAcceptances(of: item, doc: doc(file), workflow: workflow)
+        }
+        func step() async -> TrackerRefusal? { await refusal { try await desk.apply(self.stage(2, "plan")) } }
+        clock.advance(60)
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#2 принимаю"))
+        let place = doc("1-epik/epic.md").entries.count - 1
+        var marked = try await marks(1, "1-epik/epic.md")
+        XCTAssertEqual(marked, [TrackerNearAcceptance(entry: place, stage: "design", item: 2)], "in the epic's feed")
+        marked = try await marks(2, "1-epik/2-a/task.md")
+        XCTAssertEqual(marked, [], "none in the task's own feed")
+        var refused = await step()
+        XCTAssertEqual(refused, .noAccept(2, "design", phrase: "#2 design принимаю", near: true))
+        XCTAssertTrue(refused?.routeFailureMessage.contains("press Accept under their own words") ?? false)
+        // Words of the owner's that do not mean to accept: no mark, and the
+        // refusal names Accept stage and the phrase alone.
+        for said in ["#2 ок, дальше", "#2 design не принимаю, переделай", "#2 что я тут принимаю?"] {
+            clock.advance(60)
+            _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: said))
+            marked = try await marks(1, "1-epik/epic.md")
+            XCTAssertEqual(marked, [], said)
+            refused = await step()
+            XCTAssertEqual(refused, .noAccept(2, "design", phrase: "#2 design принимаю"), said)
+            let message = refused?.routeFailureMessage ?? ""
+            XCTAssertFalse(message.contains("under their own words"), said)
+            XCTAssertTrue(message.contains("Accept stage, or write «#2 design принимаю»"), message)
+        }
+        // The phrase passes the gate, and the mark is gone.
+        clock.advance(60)
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#2 design принимаю"))
+        _ = try await desk.apply(stage(2, "plan"))
+        XCTAssertEqual(doc("1-epik/2-a/task.md").stage, "plan")
+        marked = try await marks(1, "1-epik/epic.md")
+        XCTAssertEqual(marked, [])
     }
 
     // Task 65, codex review finding 2: as for closing (task 63), the

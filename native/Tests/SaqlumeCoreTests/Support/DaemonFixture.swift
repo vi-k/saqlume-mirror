@@ -365,6 +365,12 @@ final class DaemonFixture: @unchecked Sendable {
             installsHooksOnFirstLaunch: installsHooksOnFirstLaunch,
             bridgeSettleDelay: .zero,
             trackerEventPatience: trackerEventPatience,
+            // The desk's watch looks ten times a second and hears no
+            // events: the cases wait on the tracker, not on `fseventsd`,
+            // which under load told a change after a case gave up (task
+            // 253). Its events are TrackerWatchEventsTests'.
+            trackerWatchEvents: false,
+            trackerWatchEvery: 0.1,
             credentialStore: credentials,
             makeTelegramSession: composesItsOwnTelegramSessions ? nil : telegram.make,
             makeIPCServer: makeIPCServer,

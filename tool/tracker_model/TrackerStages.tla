@@ -75,7 +75,8 @@
 (*      ClosedStaysClosed          closedAs                                *)
 (*      AcceptOnTheLastStage       seenOver, handedAt (HeldWaitOn)         *)
 (*      ReleaseLetsGoOfTheTask     released                                *)
-(*      SessionKeepsTheWait        chosen                                  *)
+(*      SessionKeepsTheWait        chosen, and the session's call          *)
+(*                                 (StepRight)                             *)
 (*      ModeAsChosen               chosen                                  *)
 (*      RightCallsGoThrough,       visited (HasSign), sinceEntry, word,    *)
 (*      RightStepTaken             wordEpic (HandOverRight, StepRight)     *)
@@ -1166,17 +1167,25 @@ NoForwardOnReview ==
        /\ atGate # "none" /\ ~OnOwnersWord(E) => ~Forward(E)]_vars
 
 (* A task's wait turns into working on its own stage only on the owner's   *)
-(* press ("Accept stage") or a change to auto. A session withdraws review  *)
-(* by a step back, lets the task go or closes it; its take_task (the       *)
-(* design's set_task working), its own refused and another's taking the    *)
-(* holder over, keeps review.                                              *)
+(* press ("Accept stage"), a change to auto, or the write of a session's   *)
+(* set_stage to the stage it waits on, which the design lets the session   *)
+(* make there (StepRight: a gate before the last stage, the owner's word   *)
+(* 2026-12-10). Otherwise a session withdraws review by a step back, lets  *)
+(* the task go or closes it; its take_task (the design's set_task          *)
+(* working), its own refused and another's taking the holder over, keeps   *)
+(* review.                                                                 *)
 SessionKeepsTheWait ==
     [][\A t \in Tasks :
          LET x == IF t = T THEN E ELSE L IN
          (/\ status[t] = "review" /\ status'[t] = "working"
           /\ stage'[t] = stage[t])
            => \/ clicked[t] \in Waits /\ clicked'[t] \in {NoClick, StaleClick}
-              \/ chosen'[x] # chosen[x]]_vars
+              \/ chosen'[x] # chosen[x]
+              \/ \E s \in Sessions :
+                   LET r == pending[s] IN
+                   /\ r # None /\ r.op = "stage" /\ pending'[s] = None
+                   /\ r.item = t /\ r.to = stage[t]
+                   /\ StepRight(s, t, stage[t])]_vars
 
 (* A press on a wait that has ended since the window saw it writes         *)
 (* nothing.                                                                *)

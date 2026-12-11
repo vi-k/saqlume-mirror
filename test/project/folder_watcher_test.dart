@@ -5,6 +5,8 @@ import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/project/folder_watcher.dart';
 
+import '../support/folder_watcher_harness.dart';
+
 void main() {
   late Directory root;
 
@@ -16,49 +18,6 @@ void main() {
   tearDown(() async {
     if (await root.exists()) await root.delete(recursive: true);
   });
-
-  /// The first event of [events] whose path ends with [name], written into
-  /// [folder] again until it comes: a watch just asked for starts in the
-  /// watcher's isolate a moment later.
-  Future<FolderEvent> heard(
-    Stream<FolderEvent> events,
-    Directory folder,
-    String name,
-  ) async {
-    final got = Completer<FolderEvent>();
-    final subscription = events.listen((event) {
-      if (event.path.endsWith('/$name') && !got.isCompleted) {
-        got.complete(event);
-      }
-    });
-    try {
-      var round = 0;
-      while (!got.isCompleted && round++ < 50) {
-        await File('${folder.path}/$name').writeAsString('$round');
-        await Future.any([got.future, Future.delayed(_step)]);
-      }
-      return await got.future.timeout(_wait);
-    } finally {
-      await subscription.cancel();
-    }
-  }
-
-  test('a file written in a watched folder is heard', () async {
-    final watcher = FolderWatcher();
-    final event = await heard(watcher.watch(root.path), root, 'a.txt');
-    expect(event.path, '${root.path}/a.txt');
-  });
-
-  test('a recursive watch hears a file under the folder', () async {
-    final watcher = FolderWatcher();
-    final inner = await Directory('${root.path}/inner').create();
-    final event = await heard(
-      watcher.watch(root.path, recursive: true),
-      inner,
-      'b.txt',
-    );
-    expect(event.path, '${inner.path}/b.txt');
-  }, tags: 'macos');
 
   test('two listeners of one folder share one watch', () async {
     final watcher = FolderWatcher();
@@ -73,7 +32,11 @@ void main() {
 
   test('a watch let go of is kept, and a listener takes it again without '
       'starting another', () async {
-    final watcher = FolderWatcher();
+    final watcher = FolderWatcher(
+      events: false,
+      every: watchLook,
+      treeEvery: watchLook,
+    );
     await heard(watcher.watch(root.path), root, 'a.txt');
     expect(watcher.started, 1);
     expect(watcher.quiet, 1);
@@ -84,7 +47,12 @@ void main() {
   });
 
   test('past the kept number the longest quiet watch is stopped', () async {
-    final watcher = FolderWatcher(kept: 1);
+    final watcher = FolderWatcher(
+      kept: 1,
+      events: false,
+      every: watchLook,
+      treeEvery: watchLook,
+    );
     final one = await Directory('${root.path}/one').create();
     final two = await Directory('${root.path}/two').create();
     await watcher.watch(one.path).listen((_) {}).cancel();
@@ -100,7 +68,12 @@ void main() {
       'watch', () async {
     var now = DateTime(2026, 11, 15, 22);
     await withClock(Clock(() => now), () async {
-      final watcher = FolderWatcher(keepFor: const Duration(minutes: 10));
+      final watcher = FolderWatcher(
+        keepFor: const Duration(minutes: 10),
+        events: false,
+        every: watchLook,
+        treeEvery: watchLook,
+      );
       final other = await Directory('${root.path}/other').create();
       await watcher.watch(root.path).listen((_) {}).cancel();
       now = now.add(const Duration(minutes: 9));
@@ -115,47 +88,19 @@ void main() {
     });
   });
 
-  test('ready completes once the watch hears', () async {
-    final watcher = FolderWatcher();
-    final events = <FolderEvent>[];
-    final subscription = watcher.watch(root.path).listen(events.add);
-    await watcher.ready(root.path).timeout(_wait);
-    await File('${root.path}/g.txt').writeAsString('g');
-    final deadline = DateTime.now().add(_wait);
-    while (!events.any((event) => event.path.endsWith('/g.txt')) &&
-        DateTime.now().isBefore(deadline)) {
-      await Future<void>.delayed(_step);
-    }
-    await subscription.cancel();
-    expect(events.map((event) => event.path), contains('${root.path}/g.txt'));
-    await watcher.ready('${root.path}/nobody').timeout(_wait);
-  });
-
-  test('a watch of a folder deleted ends', () async {
-    final watcher = FolderWatcher();
-    final gone = await Directory('${root.path}/gone').create();
-    final events = watcher.watch(gone.path).asBroadcastStream();
-    await heard(events, gone, 'f.txt');
-    final ended = Completer<void>();
-    events.listen((_) {}, onDone: ended.complete, onError: (Object _) {});
-    await gone.delete(recursive: true);
-    await ended.future.timeout(_wait);
-    expect(watcher.quiet, 0, reason: 'nothing to keep');
-  });
-
   group('the backstop, as if macOS lost every event (task 210)', () {
     /// A watcher that hears no event of the system's and looks often.
     FolderWatcher blind() =>
-        FolderWatcher(events: false, every: _look, treeEvery: _look);
+        FolderWatcher(events: false, every: watchLook, treeEvery: watchLook);
 
-    /// The events of [folder]'s watch until [test] holds of them, or [_wait].
+    /// The events of [folder]'s watch until [test] holds of them, or [watchWait].
     Future<List<FolderEvent>> until(
       List<FolderEvent> events,
       bool Function(List<FolderEvent>) test,
     ) async {
-      final deadline = DateTime.now().add(_wait);
+      final deadline = DateTime.now().add(watchWait);
       while (!test(events) && DateTime.now().isBefore(deadline)) {
-        await Future<void>.delayed(_step);
+        await Future<void>.delayed(watchStep);
       }
       return events;
     }
@@ -167,7 +112,7 @@ void main() {
       final watcher = blind();
       final events = <FolderEvent>[];
       final subscription = watcher.watch(root.path).listen(events.add);
-      await watcher.ready(root.path).timeout(_wait);
+      await watcher.ready(root.path).timeout(watchWait);
       final file = File('${root.path}/a.txt');
       await file.writeAsString('a');
       await until(events, (events) => tells(events, file.path));
@@ -182,7 +127,7 @@ void main() {
       final subscription = watcher
           .watch(root.path, recursive: true)
           .listen(events.add);
-      await watcher.ready(root.path, recursive: true).timeout(_wait);
+      await watcher.ready(root.path, recursive: true).timeout(watchWait);
       final file = File('${inner.path}/b.txt');
       await file.writeAsString('b');
       await until(events, (events) => tells(events, file.path));
@@ -198,7 +143,7 @@ void main() {
       final to = '${root.path}/to.txt';
       final events = <FolderEvent>[];
       final subscription = watcher.watch(root.path).listen(events.add);
-      await watcher.ready(root.path).timeout(_wait);
+      await watcher.ready(root.path).timeout(watchWait);
       await gone.delete();
       await from.rename(to);
       await until(
@@ -220,11 +165,11 @@ void main() {
       final file = File('${root.path}/once.txt');
       final events = <FolderEvent>[];
       final subscription = watcher.watch(root.path).listen(events.add);
-      await watcher.ready(root.path).timeout(_wait);
+      await watcher.ready(root.path).timeout(watchWait);
       await file.writeAsString('1');
       await until(events, (events) => tells(events, file.path));
       // Five looks more, and the change is not told again.
-      await Future<void>.delayed(_look * 5);
+      await Future<void>.delayed(watchLook * 5);
       expect(events.where((event) => event.path == file.path), hasLength(1));
       await file.writeAsString('22');
       await until(
@@ -242,9 +187,9 @@ void main() {
       final subscription = watcher
           .watch(gone.path)
           .listen((_) {}, onDone: ended.complete, onError: (Object _) {});
-      await watcher.ready(gone.path).timeout(_wait);
+      await watcher.ready(gone.path).timeout(watchWait);
       await gone.delete(recursive: true);
-      await ended.future.timeout(_wait);
+      await ended.future.timeout(watchWait);
       await subscription.cancel();
       expect(watcher.quiet, 0, reason: 'nothing to keep');
     });
@@ -258,7 +203,7 @@ void main() {
       await before.writeAsString('b');
       final events = <FolderEvent>[];
       final subscription = watcher.watch(root.path).listen(events.add);
-      await watcher.ready(root.path).timeout(_wait);
+      await watcher.ready(root.path).timeout(watchWait);
       final after = File('${root.path}/after.txt');
       await after.writeAsString('a');
       await until(events, (events) => tells(events, after.path));
@@ -266,25 +211,6 @@ void main() {
       expect(events.map((event) => event.path), [after.path]);
     });
   });
-
-  test('a change the system tells and the backstop sees is told once '
-      '(task 210)', () async {
-    final watcher = FolderWatcher(every: _look, treeEvery: _look);
-    final events = <FolderEvent>[];
-    final subscription = watcher.watch(root.path).listen(events.add);
-    await watcher.ready(root.path).timeout(_wait);
-    final file = File('${root.path}/both.txt');
-    await file.writeAsString('both');
-    final deadline = DateTime.now().add(_wait);
-    while (!events.any((event) => event.path == file.path) &&
-        DateTime.now().isBefore(deadline)) {
-      await Future<void>.delayed(_step);
-    }
-    // Long enough for the other of the two to come, had it been told.
-    await Future<void>.delayed(const Duration(seconds: 2));
-    await subscription.cancel();
-    expect(events.where((event) => event.path == file.path), hasLength(1));
-  }, tags: 'macos');
 
   group('an event that comes late (task 210, review round 1)', () {
     /// A watcher that hears only the events a case gives it, and looks only
@@ -304,8 +230,8 @@ void main() {
       await file.writeAsString('late');
       final events = <FolderEvent>[];
       final subscription = watcher.watch(root.path).listen(events.add);
-      await watcher.ready(root.path).timeout(_wait);
-      await watcher.hear(root.path, file.path).timeout(_wait);
+      await watcher.ready(root.path).timeout(watchWait);
+      await watcher.hear(root.path, file.path).timeout(watchWait);
       await pumpEventQueue();
       await subscription.cancel();
       expect(events.map((event) => event.path), [file.path]);
@@ -315,30 +241,30 @@ void main() {
         'the next change is', () async {
       final watcher = FolderWatcher(
         events: false,
-        every: _look,
-        treeEvery: _look,
+        every: watchLook,
+        treeEvery: watchLook,
       );
       final file = File('${root.path}/told.txt');
       final events = <FolderEvent>[];
       final subscription = watcher.watch(root.path).listen(events.add);
-      await watcher.ready(root.path).timeout(_wait);
+      await watcher.ready(root.path).timeout(watchWait);
       await file.writeAsString('1');
-      final deadline = DateTime.now().add(_wait);
+      final deadline = DateTime.now().add(watchWait);
       while (events.isEmpty && DateTime.now().isBefore(deadline)) {
-        await Future<void>.delayed(_step);
+        await Future<void>.delayed(watchStep);
       }
       expect(events.map((event) => event.path), [file.path]);
-      await watcher.hear(root.path, file.path).timeout(_wait);
-      await watcher.hear(root.path, file.path).timeout(_wait);
+      await watcher.hear(root.path, file.path).timeout(watchWait);
+      await watcher.hear(root.path, file.path).timeout(watchWait);
       await pumpEventQueue();
       expect(events, hasLength(1), reason: 'the backstop told it, each event');
       // Its next change, heard before any look sees it.
       final again = deaf();
       final more = <FolderEvent>[];
       final second = again.watch(root.path).listen(more.add);
-      await again.ready(root.path).timeout(_wait);
+      await again.ready(root.path).timeout(watchWait);
       await file.writeAsString('22');
-      await again.hear(root.path, file.path).timeout(_wait);
+      await again.hear(root.path, file.path).timeout(watchWait);
       await pumpEventQueue();
       await subscription.cancel();
       await second.cancel();
@@ -363,7 +289,7 @@ void main() {
       final subscription = watcher.watch(root.path).listen(events.add);
       // After the owner read the folder, before the first look.
       final file = File('${root.path}/new.txt')..writeAsStringSync('n');
-      await watcher.ready(root.path).timeout(_wait);
+      await watcher.ready(root.path).timeout(watchWait);
       await pumpEventQueue();
       await subscription.cancel();
       final paths = events.map((event) => event.path);
@@ -378,7 +304,7 @@ void main() {
       final subscription = watcher.watch(root.path).listen(events.add);
       final file = File('${root.path}/both.txt')..writeAsStringSync('b');
       // Its event, during the first look; the hear waits for the look.
-      await watcher.hear(root.path, file.path).timeout(_wait);
+      await watcher.hear(root.path, file.path).timeout(watchWait);
       await pumpEventQueue();
       await subscription.cancel();
       expect(events.where((event) => event.path == file.path), hasLength(1));
@@ -395,7 +321,7 @@ void main() {
       // The isolate up, so that it looks while the window is held.
       final other = Directory('${root.path}/other')..createSync();
       final warm = watcher.watch(other.path).listen((_) {});
-      await watcher.ready(other.path).timeout(_wait);
+      await watcher.ready(other.path).timeout(watchWait);
       final first = watcher.watch(root.path).listen((_) {});
       File('${root.path}/old.txt').writeAsStringSync('o');
       // The window held while the first look tells old.txt: its message
@@ -405,7 +331,7 @@ void main() {
       unawaited(first.cancel());
       final events = <FolderEvent>[];
       final second = watcher.watch(root.path).listen(events.add);
-      await watcher.ready(root.path).timeout(_wait);
+      await watcher.ready(root.path).timeout(watchWait);
       await pumpEventQueue();
       await second.cancel();
       await warm.cancel();
@@ -426,7 +352,7 @@ void main() {
             .watch(root.path, recursive: true)
             .listen(events.add);
         file.deleteSync();
-        await watcher.ready(root.path, recursive: true).timeout(_wait);
+        await watcher.ready(root.path, recursive: true).timeout(watchWait);
         await pumpEventQueue();
         await subscription.cancel();
         expect(events.map((event) => event.path), contains(inner.path));
@@ -438,22 +364,22 @@ void main() {
       '(task 210, review round 2)', () async {
     final watcher = FolderWatcher(
       events: false,
-      every: _look,
-      treeEvery: _look,
+      every: watchLook,
+      treeEvery: watchLook,
       toldFor: const Duration(milliseconds: 300),
     );
     final file = File('${root.path}/aged.txt');
     final events = <FolderEvent>[];
     final subscription = watcher.watch(root.path).listen(events.add);
-    await watcher.ready(root.path).timeout(_wait);
+    await watcher.ready(root.path).timeout(watchWait);
     await file.writeAsString('1');
-    final deadline = DateTime.now().add(_wait);
+    final deadline = DateTime.now().add(watchWait);
     while (events.isEmpty && DateTime.now().isBefore(deadline)) {
-      await Future<void>.delayed(_step);
+      await Future<void>.delayed(watchStep);
     }
     // Long enough for a look to find the mark older than toldFor.
     await Future<void>.delayed(const Duration(seconds: 1));
-    await watcher.hear(root.path, file.path).timeout(_wait);
+    await watcher.hear(root.path, file.path).timeout(watchWait);
     await pumpEventQueue();
     await subscription.cancel();
     expect(events.where((event) => event.path == file.path), hasLength(2));
@@ -480,14 +406,14 @@ void main() {
     // A tree: a folder's wait has a ceiling besides.
     final watcher = FolderWatcher(
       events: false,
-      treeEvery: _look,
+      treeEvery: watchLook,
       secondLookStalls: const Duration(seconds: 1),
     );
     final events = <FolderEvent>[];
     final subscription = watcher
         .watch(root.path, recursive: true)
         .listen(events.add);
-    await watcher.ready(root.path, recursive: true).timeout(_wait);
+    await watcher.ready(root.path, recursive: true).timeout(watchWait);
     // The second look stands still a second; the third would come a hundred
     // seconds later, were the wait the last look's.
     await Future<void>.delayed(const Duration(seconds: 2));
@@ -501,13 +427,3 @@ void main() {
     expect(events.map((event) => event.path), contains(file.path));
   });
 }
-
-/// How often the backstop looks in its cases.
-const _look = Duration(milliseconds: 100);
-
-const _step = Duration(milliseconds: 100);
-
-/// How long a case waits for what it expects; it goes on as soon as it
-/// comes. Under load macOS tells an event late or never, and the backstop
-/// looks at a tree at least ten seconds apart (task 211).
-const _wait = Duration(seconds: 60);

@@ -6,6 +6,7 @@ import '../console/console_palette.dart' show panelGround;
 import '../l10n/app_localizations.dart';
 import '../panel/blocks/agents_block.dart' show markCalling, markMoving;
 import 'tracker_model.dart';
+import 'tracker_row_parts.dart' show trackerQuiet;
 
 // The status of a tracker's task or epic as a pill: the status in words on a
 // tint of its colour, and the layout that gives room to the pill on the first
@@ -49,27 +50,41 @@ TrackerEpicState trackerEpicState(TrackerItem epic) {
 /// deferred is a tint of it without the contour, waiting a tint with it
 /// (task 135), working and done are green,
 /// a task waiting to be shown calls, a returned one is red. Done and dropped
-/// are dimmed by the pill itself ([TrackerPill.dim]).
-Color trackerStatusColour(ThemeData theme, TrackerStatus status) =>
-    switch (status) {
-      TrackerStatus.open ||
-      TrackerStatus.deferred ||
-      TrackerStatus.waiting ||
-      TrackerStatus.dropped => theme.colorScheme.onSurfaceVariant,
-      TrackerStatus.working ||
-      TrackerStatus.done => markMoving(theme.brightness),
-      TrackerStatus.review => markCalling(theme.brightness),
-      TrackerStatus.returned => theme.colorScheme.error,
-    };
+/// are dimmed by the pill itself ([TrackerPill.dim]). The grey ones lean to
+/// the colour [tint] of the plate they stand on ([trackerQuietState]).
+Color trackerStatusColour(
+  ThemeData theme,
+  TrackerStatus status, {
+  Color? tint,
+}) => switch (status) {
+  TrackerStatus.open ||
+  TrackerStatus.deferred ||
+  TrackerStatus.waiting ||
+  TrackerStatus.dropped => trackerQuietState(theme, tint),
+  TrackerStatus.working || TrackerStatus.done => markMoving(theme.brightness),
+  TrackerStatus.review => markCalling(theme.brightness),
+  TrackerStatus.returned => theme.colorScheme.error,
+};
 
 /// The colour of the word of an epic in [state]: the colours of a task that is
 /// open, in work, and done.
-Color trackerEpicColour(ThemeData theme, TrackerEpicState state) =>
-    trackerStatusColour(theme, switch (state) {
-      TrackerEpicState.open => TrackerStatus.open,
-      TrackerEpicState.working => TrackerStatus.working,
-      TrackerEpicState.closed => TrackerStatus.done,
-    });
+Color trackerEpicColour(
+  ThemeData theme,
+  TrackerEpicState state, {
+  Color? tint,
+}) => trackerStatusColour(theme, switch (state) {
+  TrackerEpicState.open => TrackerStatus.open,
+  TrackerEpicState.working => TrackerStatus.working,
+  TrackerEpicState.closed => TrackerStatus.done,
+}, tint: tint);
+
+/// The colour of a grey state — open, deferred, waiting, dropped — on a
+/// plate in [tint]: the plate's quiet colour ([trackerQuiet]) from
+/// `onSurfaceVariant`, which keeps its small words readable on the fill;
+/// `onSurfaceVariant` itself off a plate (task 265).
+Color trackerQuietState(ThemeData theme, Color? tint) => tint == null
+    ? theme.colorScheme.onSurfaceVariant
+    : trackerQuiet(theme, tint, from: theme.colorScheme.onSurfaceVariant);
 
 /// Whether [status] closes a task: done or dropped. A closed task is dimmed,
 /// not struck out (owner, 2026-11-30).
@@ -192,6 +207,8 @@ class TrackerPill extends StatelessWidget {
   /// the owner accepted on its last stage while its holder lives
   /// ([accepted], `trackerAcceptedLast`) waits for its session, not for
   /// the owner: «accepted», in the colour of work, not in the calling one.
+  /// On a plate or a section in [tint], a grey state leans to it
+  /// ([trackerQuietState], task 265).
   TrackerPill.status(
     ThemeData theme,
     AppLocalizations text,
@@ -202,10 +219,11 @@ class TrackerPill extends StatelessWidget {
     List<int> waits = const [],
     this.onPlate = false,
     this.flush = false,
+    Color? tint,
   }) : words = trackerPillWords(text, status, accepted: accepted, waits: waits),
        colour = _acceptedOn(status, accepted)
            ? markMoving(theme.brightness)
-           : trackerStatusColour(theme, status),
+           : trackerStatusColour(theme, status, tint: tint),
        outlined =
            status == TrackerStatus.open || status == TrackerStatus.waiting,
        tinted = status == TrackerStatus.waiting,
@@ -215,6 +233,7 @@ class TrackerPill extends StatelessWidget {
   /// you» in the colour of a task waiting to be shown while it waits at a
   /// gate ([trackerEpicWaits]), otherwise its state's words and colour,
   /// outlined while open, dimmed once closed; with its [stage] after them.
+  /// An open one leans to [tint] as [TrackerPill.status] does.
   TrackerPill.epic(
     ThemeData theme,
     AppLocalizations text,
@@ -223,10 +242,11 @@ class TrackerPill extends StatelessWidget {
     this.stage,
     this.onPlate = false,
     this.flush = false,
+    Color? tint,
   }) : words = trackerEpicPillText(text, epic),
        colour = trackerEpicWaits(epic)
            ? markCalling(theme.brightness)
-           : trackerEpicColour(theme, trackerEpicState(epic)),
+           : trackerEpicColour(theme, trackerEpicState(epic), tint: tint),
        outlined =
            !trackerEpicWaits(epic) &&
            trackerEpicState(epic) == TrackerEpicState.open,

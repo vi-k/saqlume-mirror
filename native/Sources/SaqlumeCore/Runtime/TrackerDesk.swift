@@ -557,6 +557,22 @@ struct OwnersEntry: Equatable {
     /// nothing go on, but a word of the same moment does not outweigh it
     /// (the codex review of task 170, rounds 1 and 2).
     var doubtful = false
+    /// Its place among the entries of the feed it is in, and whether that
+    /// is the epic's feed: where the window offers «Accept» under it (task
+    /// 256).
+    var place = 0
+    var inEpic = false
+}
+
+/// The owner's entry that meant to accept the gate item [item] waits at,
+/// and that the tracker did not count (task 256): its place [entry] among
+/// the entries of the feed the window shows, and the gate's key [stage].
+/// The window offers «Accept» under it; in an epic's feed it may be a
+/// task's of the epic, which the press names.
+struct TrackerNearAcceptance: Equatable, Sendable {
+    let entry: Int
+    let stage: String
+    let item: Int
 }
 
 /// Why the desk did not make a change. The texts are fixed: nothing a caller
@@ -624,8 +640,11 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     /// since the handing over is no acceptance (task 170). `phrase` is the
     /// phrase that accepts the gate, its number and its stage named, in the
     /// user's language (task 256); `kind`, what the item is, the word the
-    /// message names it by (the review of task 213, Minor-1).
-    case noAccept(Int, String?, phrase: String, kind: TrackerCycleKind = .task)
+    /// message names it by (the review of task 213, Minor-1); `near`,
+    /// whether the window offers «Accept» under the owner's words
+    /// (`nearAcceptances`), which the message names only then (the review
+    /// of task 256, finding 2).
+    case noAccept(Int, String?, phrase: String, kind: TrackerCycleKind = .task, near: Bool = false)
     /// A round of stage `key` past its limit, or one while the owner decides
     /// on the stage (task 72): the task waits for the owner, or its time ran
     /// out and the session finishes what runs. `rounds` and `limit` are what
@@ -902,7 +921,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                 + "Set review when the work is ready, and the owner decides: their words "
                 + "since then close it when they name #\(number), or name no task while it is "
                 + "your only one on review."
-        case let .noAccept(number, key, phrase, kind):
+        case let .noAccept(number, key, phrase, kind, near):
             (key.map { "\(Self.noun(kind)) \(number) waits at the gate \($0)" }
                 ?? "\(Self.noun(kind)) \(number) waits on its last stage")
                 + ", and the owner's last words for it since it was handed over do not accept "
@@ -912,7 +931,9 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                 + "may stand before it, "
                 + (key == nil ? "" : "after it only a word of skipping with the stages ahead it names, ")
                 + "and a later entry takes it back; a bare «accept» accepts nothing. Wait for the owner: "
-                + "they may press Accept under their own words in the feed, or Accept stage, or write "
+                + (near
+                    ? "they may press Accept under their own words in the feed, or Accept stage, or write "
+                    : "they may press Accept stage, or write ")
                 + "«\(phrase)». Do not judge their words yourself."
         case let .stageLimit(number, key, reason, counted, allowed):
             switch reason {
@@ -3568,8 +3589,10 @@ actor TrackerDesk {
             // The owner spoke and did not accept: the tracker says so, not
             // the session (task 170).
             if case .words(.notAccepted) = approval {
+                let doc = try readHeader(of: item).doc
                 throw TrackerRefusal.noAccept(
-                    number, nil, phrase: acceptPhrase(item, doc: try readHeader(of: item).doc, workflow: workflow))
+                    number, nil, phrase: acceptPhrase(item, doc: doc, workflow: workflow),
+                    near: nearAcceptance(task: item, doc: doc, workflow: workflow ?? Self.standardWorkflow) != nil)
             }
             let closes = approval != nil
             guard status == .working || status == .review || status == .open || closes else {
@@ -3831,13 +3854,14 @@ actor TrackerDesk {
     /// them; whether [by] may read them is the caller's to check.
     private func ownersEntries(
         task: TrackerItem, doc: TrackerDocument, after handed: Int, waitsOn: Set<Int> = [],
-        by: TrackerAgent, strict: Bool
+        by: TrackerAgent?, strict: Bool
     ) throws -> (task: [OwnersEntry], epic: [OwnersEntry]) {
         let lead = try task.epic.flatMap { try readHeader(of: try item($0)).doc }
         // A reply's quote of the session's words and the pictures are not
         // the owner's words: only what they wrote themselves counts.
         func owners(
-            of feed: TrackerDocument, waitsOn: Set<Int> = [], where keep: (Int, TrackerEntry) -> Bool
+            of feed: TrackerDocument, epic: Bool = false, waitsOn: Set<Int> = [],
+            where keep: (Int, TrackerEntry) -> Bool
         ) -> [OwnersEntry] {
             let addressed = feed.addressed
             // Only a task's own feed has comments said to it whole (task
@@ -3864,13 +3888,19 @@ actor TrackerDesk {
                         : line.named.contains(task.number) || (!waitsOn.isEmpty && all.isSubset(of: waitsOn))
                 }
                 guard lines.contains(where: { !$0.blank }) else { return nil }
-                return OwnersEntry(at: entry.at, words: lines.map(\.text).joined(separator: "\n"), whole: words)
+                return OwnersEntry(
+                    at: entry.at, words: lines.map(\.text).joined(separator: "\n"), whole: words, place: place,
+                    inEpic: epic)
             }
         }
-        let alone = !current.items.contains { other in
-            other.number != task.number && !other.isEpic && !other.isRelease && other.status == .review
-                && (isHeld(other.held, by: by) || isHeld(other.epic.flatMap { current.item($0)?.held }, by: by))
-        }
+        // Words a waiting task waits on count only while it is the one task
+        // [by] may close; with none asked about, no one needs to be.
+        let alone = !waitsOn.isEmpty && by.map { by in
+            !current.items.contains { other in
+                other.number != task.number && !other.isEpic && !other.isRelease && other.status == .review
+                    && (isHeld(other.held, by: by) || isHeld(other.epic.flatMap { current.item($0)?.held }, by: by))
+            }
+        } ?? false
         let said = owners(of: doc, waitsOn: alone ? waitsOn : []) { place, _ in place > handed }
         // The epic's feed keeps its own order: an entry stamped after the
         // moment of the handing over came after it. Of that moment, where
@@ -3902,7 +3932,7 @@ actor TrackerDesk {
             }
             let epic: [OwnersEntry] =
                 lead.map { lead in
-                    owners(of: lead) { _, entry in
+                    owners(of: lead, epic: true) { _, entry in
                         (TrackerFormat.span(entry.at, zone: zone)?.upperBound ?? .distantPast)
                             > handedSpan.lowerBound
                     }.map(doubtful)
@@ -3912,7 +3942,7 @@ actor TrackerDesk {
         let ofThatMoment = first + place > handed
         let epic =
             lead.map { lead in
-                owners(of: lead) { _, entry in
+                owners(of: lead, epic: true) { _, entry in
                     ofThatMoment ? moment(entry) >= since : moment(entry) > since
                 }
             } ?? []
@@ -3988,52 +4018,100 @@ actor TrackerDesk {
         return .accepted(entry: Self.oneLine(last.whole ?? last.words), accepted)
     }
 
-    /// The owner's entry of [item]'s own feed [doc] that meant to accept
-    /// the gate it waits at, and did not (task 256): the owner's last entry
-    /// that counts for it since its handing over there, as [ownersEntries]
-    /// and [epicAcceptance] read them, when a line of it has a word of
-    /// acceptance and it does not accept the gate by its form. The window
-    /// offers «Accept» under it, which accepts as Accept stage. Nil when
-    /// the item waits at no gate its cycle in [workflow] has — a task
-    /// stopped at a stage's limit neither — or the last entry accepts or
-    /// says nothing of accepting; a later entry of the owner's takes it
-    /// away. Its place among [doc]'s entries, and the gate's key.
-    static func nearAcceptance(
-        _ item: TrackerItem, doc: TrackerDocument, workflow: TrackerWorkflowChoice, language: AppLanguage.Resolved
-    ) -> (entry: Int, stage: String)? {
-        guard let cycle = cycle(of: item, in: workflow) else { return nil }
-        let key: String
-        let handed: Int
-        if item.isEpic {
-            guard waitsOnWords(item, in: workflow), let gate = item.atGate,
-                  let at = doc.entries.lastIndex(where: { isEpicHandingOver($0, at: gate) })
-            else { return nil }
-            key = gate
-            handed = at
-        } else {
-            guard !item.isRelease, doc.status == .review, doc.over == nil, let stage = doc.stage,
-                  TrackerStageRules.isGate(stage, in: cycle),
-                  let at = doc.entries.lastIndex(where: {
-                      $0.author == "note" && $0.text.hasPrefix("ready for review by ")
-                  })
-            else { return nil }
-            key = stage
-            handed = at
+    /// The owner's entries of [item]'s own feed [doc] that meant to accept
+    /// a gate, and did not (task 256), in their order: under each the
+    /// window offers «Accept», which accepts as Accept stage of the item it
+    /// names. In a task's feed, its own ([nearAcceptance(task:doc:workflow:)]);
+    /// in an epic's, its own ([epicNearAcceptance]) and those of its tasks
+    /// on review whose owner's last words are there: the words typed into
+    /// the lead's console go to the epic's feed (`feeds(of:heldBy:)`), and
+    /// acceptance reads them there (the review of task 256, finding 1).
+    func nearAcceptances(
+        of item: TrackerItem, doc: TrackerDocument, workflow: TrackerWorkflowChoice
+    ) -> [TrackerNearAcceptance] {
+        guard !item.isRelease else { return [] }
+        guard item.isEpic else {
+            guard let near = nearAcceptance(task: item, doc: doc, workflow: workflow), !near.inEpic else { return [] }
+            return [TrackerNearAcceptance(entry: near.place, stage: near.stage, item: item.number)]
         }
+        var found: [TrackerNearAcceptance] = []
+        if let near = Self.epicNearAcceptance(item, doc: doc, workflow: workflow, language: language()) {
+            found.append(TrackerNearAcceptance(entry: near.entry, stage: near.stage, item: item.number))
+        }
+        for task in current.items
+        where task.epic == item.number && !task.isEpic && !task.isRelease && !task.duplicate && task.closed == nil
+            && task.status == .review
+        {
+            guard let taskDoc = try? readHeader(of: task).doc,
+                  let near = nearAcceptance(task: task, doc: taskDoc, workflow: workflow), near.inEpic
+            else { continue }
+            found.append(TrackerNearAcceptance(entry: near.place, stage: near.stage, item: task.number))
+        }
+        return found.sorted { ($0.entry, $0.item) < ($1.entry, $1.item) }
+    }
+
+    /// The owner's entry that meant to accept the gate task [task] waits
+    /// at, [doc] its file, and did not (task 256): of the entries
+    /// [ownersAcceptance] reads ([ownersEntries], strict), the last, when a
+    /// line of it has a word of acceptance (`mentionsAccepting`) and it
+    /// does not accept the gate by its form. Nil when the task waits at no
+    /// gate its cycle in [workflow] has, or is stopped at a stage's limit;
+    /// when the last words accept, say nothing of accepting, or may be of
+    /// the moment of the handing over, which holds the gate whatever they
+    /// say. Its place in the feed it is in, whether that is the epic's,
+    /// and the gate's key.
+    private func nearAcceptance(
+        task: TrackerItem, doc: TrackerDocument, workflow: TrackerWorkflowChoice
+    ) -> (place: Int, inEpic: Bool, stage: String)? {
+        guard !task.isEpic, !task.isRelease, doc.status == .review, doc.over == nil, let stage = doc.stage,
+              let cycle = Self.cycle(of: task, in: workflow), TrackerStageRules.isGate(stage, in: cycle),
+              let handed = doc.entries.lastIndex(where: {
+                  $0.author == "note" && $0.text.hasPrefix("ready for review by ")
+              }),
+              let (own, epic) = try? ownersEntries(task: task, doc: doc, after: handed, by: nil, strict: true)
+        else { return nil }
+        let last = lastOfTheOwners(own, epic)
+        guard !last.isEmpty, !last.contains(where: \.doubtful) else { return nil }
+        let language = language()
+        let ahead = cycle.index(of: stage).map { Array(cycle.stages[($0 + 1)...]) } ?? []
+        let gate = TrackerAcceptance.Gate(stage, of: cycle, closing: true)
+        let read = last.map { TrackerAcceptance.parse($0.words, language: language, gate: gate, ahead: ahead) }
+        if let first = read.first, let accepted = first, read.allSatisfy({ $0 == accepted }) { return nil }
+        guard let near = zip(last, read).first(where: { entry, accepted in
+            accepted == nil && TrackerAcceptance.mentionsAccepting(entry.words, language: language)
+        })?.0 else { return nil }
+        return (near.place, near.inEpic, stage)
+    }
+
+    /// The owner's entry of epic [epic]'s feed [doc] that meant to accept
+    /// the gate it waits at, and did not (task 256): the owner's last entry
+    /// that counts for it since its handing over there, as
+    /// [epicAcceptance] reads them, when a line of it has a word of
+    /// acceptance and it does not accept the gate by its form. Nil when the
+    /// epic waits at no gate the owner's words pass (`waitsOnWords`: its
+    /// last stage the owner closes by a press), or the last entry accepts
+    /// or says nothing of accepting. Its place among [doc]'s entries, and
+    /// the gate's key.
+    static func epicNearAcceptance(
+        _ epic: TrackerItem, doc: TrackerDocument, workflow: TrackerWorkflowChoice, language: AppLanguage.Resolved
+    ) -> (entry: Int, stage: String)? {
+        guard epic.isEpic, let cycle = cycle(of: epic, in: workflow), waitsOnWords(epic, in: workflow),
+              let key = epic.atGate,
+              let handed = doc.entries.lastIndex(where: { isEpicHandingOver($0, at: key) })
+        else { return nil }
         let addressed = doc.addressed
-        let commented = item.isEpic ? [] : Set(doc.commented)
         var last: (place: Int, words: String)?
         for (place, entry) in doc.entries.enumerated() where place > handed && entry.author == "owner" {
             let words = TrackerFormat.withoutPictures(unquoted(entry.text))
-            let unnamed = addressed[place] == item.number
+            let unnamed = addressed[place] == epic.number
             let lines = ownersLines(words).filter { line in
-                commented.contains(place) || (line.named.isEmpty ? unnamed : line.named.contains(item.number))
+                line.named.isEmpty ? unnamed : line.named.contains(epic.number)
             }
             guard lines.contains(where: { !$0.blank }) else { continue }
             last = (place, lines.map(\.text).joined(separator: "\n"))
         }
         guard let last, TrackerAcceptance.mentionsAccepting(last.words, language: language) else { return nil }
-        let gate = TrackerAcceptance.Gate(key, of: cycle, kind: kind(of: item))
+        let gate = TrackerAcceptance.Gate(key, of: cycle, kind: .epic)
         let ahead = cycle.index(of: key).map { Array(cycle.stages[($0 + 1)...]) } ?? []
         guard TrackerAcceptance.parse(last.words, language: language, gate: gate, ahead: ahead) == nil else {
             return nil
@@ -4357,7 +4435,8 @@ actor TrackerDesk {
                 break
             case .notAccepted:
                 throw TrackerRefusal.noAccept(
-                    number, gate, phrase: acceptPhrase(item, doc: doc, workflow: workflow))
+                    number, gate, phrase: acceptPhrase(item, doc: doc, workflow: workflow),
+                    near: nearAcceptance(task: item, doc: doc, workflow: workflow) != nil)
             case let .accepted(entry, accepted):
                 passed = (gate, entry)
                 from.accepted = gate
@@ -4379,7 +4458,9 @@ actor TrackerDesk {
                 break
             case .notAccepted:
                 throw TrackerRefusal.noAccept(
-                    number, gate, phrase: acceptPhrase(item, doc: doc, workflow: workflow), kind: .epic)
+                    number, gate, phrase: acceptPhrase(item, doc: doc, workflow: workflow), kind: .epic,
+                    near: Self.epicNearAcceptance(
+                        item, doc: doc, workflow: workflow, language: language()) != nil)
             case let .accepted(entry, accepted):
                 passed = (gate, entry)
                 from.atGate = nil

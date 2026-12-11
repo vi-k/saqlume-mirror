@@ -85,7 +85,7 @@ HeldTask _held(
     title: title,
     label: '#$number $title',
     state: calling ? 'waits for you' : 'in progress',
-    pill: calling
+    pill: (_) => calling
         ? const TrackerPill(
             words: 'WAITS FOR YOU',
             colour: Color(0xFFFF8C1A),
@@ -96,7 +96,7 @@ HeldTask _held(
             colour: Color(0xFF51906D),
             onPlate: true,
           ),
-    lineState: const SizedBox.shrink(),
+    lineState: (_) => const SizedBox.shrink(),
     calling: calling,
     plainWork: !calling,
     block: CompactBlockKind.trackerWorking,

@@ -15,6 +15,12 @@ import Foundation
 ///
 /// `limits` (`rounds: 3, limit: 2h`) are the stage's limits, of the task
 /// cycle alone too (task 72).
+///
+/// `acceptName` (`accept: ручную проверку`) is a gate's name as the
+/// owner's word of acceptance says it, which the tracker's phrase takes
+/// first and reads back as the name (task 256, the owner's word of
+/// 2026-12-11): a name the tracker would put wrong into the phrase gets the
+/// form written out. Only a gate has one.
 struct TrackerStage: Equatable, Sendable {
     let id: String
     let name: String
@@ -26,11 +32,13 @@ struct TrackerStage: Equatable, Sendable {
     let except: Set<TrackerTaskType>
     let typeTexts: [TrackerTaskType: String]
     let limits: TrackerStageLimit
+    let acceptName: String?
 
     init(
         id: String, name: String, gate: Bool, optional: Bool, gateOnEntry: Bool = false,
         text: String, line: Int, except: Set<TrackerTaskType> = [],
-        typeTexts: [TrackerTaskType: String] = [:], limits: TrackerStageLimit = .none
+        typeTexts: [TrackerTaskType: String] = [:], limits: TrackerStageLimit = .none,
+        acceptName: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -42,6 +50,7 @@ struct TrackerStage: Equatable, Sendable {
         self.except = except
         self.typeTexts = typeTexts
         self.limits = limits
+        self.acceptName = gate ? acceptName : nil
     }
 }
 
@@ -145,7 +154,8 @@ struct TrackerCycle: Equatable, Sendable {
                 id: stage.id, name: stage.name, gate: stage.gate, optional: stage.optional,
                 gateOnEntry: stage.gateOnEntry,
                 text: stage.text.isEmpty ? more : stage.text + "\n\n" + more, line: stage.line,
-                except: stage.except, typeTexts: stage.typeTexts, limits: stage.limits)
+                except: stage.except, typeTexts: stage.typeTexts, limits: stage.limits,
+                acceptName: stage.acceptName)
         }
         return TrackerCycle(stages: kept, events: events, order: order)
     }
@@ -729,7 +739,36 @@ enum TrackerWorkflowReading {
         var limit: TrackerLimitTag?
 
         var limits: Bool { rounds != nil || limit != nil }
+        /// The form of `accept`, nil without the tag or with an empty or
+        /// too long one (task 256).
+        var accept: String?
     }
+
+    /// The form an `accept` tag names, its spaces collapsed: the gate's
+    /// name as the word of acceptance says it, at most as long as a name.
+    /// An empty or too long one warns and is nil.
+    static func accept(_ value: String?, line: Int, warn: Warn) -> String? {
+        let form = (value ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        if form.isEmpty {
+            warn(line, "The accept tag needs the gate's name as the word of acceptance says it; ignored.")
+            return nil
+        }
+        guard form.count <= TrackerWorkflow.longestName else {
+            warn(line, "The accept tag takes at most \(TrackerWorkflow.longestName) characters; ignored.")
+            return nil
+        }
+        return form
+    }
+
+    /// [form], a stage's `accept`, as a stage keeps it: only a [gate] has
+    /// one, another warns and goes without.
+    static func accept(_ form: String?, gate: Bool, line: Int, warn: Warn) -> String? {
+        guard let form, !gate else { return form }
+        warn(line, acceptOutsideGates)
+        return nil
+    }
+
+    static let acceptOutsideGates = "accept is read at a gate alone; ignored."
 
     /// The limit a `rounds` tag names: 1 to 99 rounds, or `none`; anything
     /// else warns and is nil.
@@ -900,6 +939,7 @@ enum TrackerWorkflowReading {
                 if let tagged = limit(tag.value, line: heading.line, warn: warn) {
                     result.limit = tagged
                 }
+            case "accept": result.accept = accept(tag.value, line: heading.line, warn: warn)
             case "on":
                 result.isEvent = true
                 result.event = tag.value.flatMap(TrackerEvent.init(rawValue:))
@@ -912,7 +952,9 @@ enum TrackerWorkflowReading {
     /// The event of an event section, or nil with a warning when it names
     /// none; stage tags on it warn and are ignored.
     static func event(_ tags: SectionTags, line: Int, warn: Warn) -> TrackerEvent? {
-        if tags.gate || tags.optional || tags.id != nil || tags.except != nil || tags.limits {
+        if tags.gate || tags.optional || tags.id != nil || tags.except != nil || tags.limits
+            || tags.accept != nil
+        {
             warn(line, "Stage tags on an event section are ignored.")
         }
         guard let event = tags.event else {
@@ -1089,7 +1131,9 @@ private struct Parser {
                     except: typed ? tags.except ?? [] : [], typeTexts: texts.types,
                     limits: typed
                         ? TrackerStageLimit.none.over(rounds: tags.rounds, limit: tags.limit)
-                        : .none))
+                        : .none,
+                    acceptName: TrackerWorkflowReading.accept(
+                        tags.accept, gate: tags.gate, line: heading.line, warn: { warn($0, $1) })))
             draft = current
         }
         if let done = draft {

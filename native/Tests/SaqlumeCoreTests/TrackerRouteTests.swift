@@ -12958,7 +12958,7 @@ extension TrackerRouteTests {
                 try HelperRouteRequest.decode(
                     kind: .trackerTask, payload: ["project": .string(project), "number": .number(1)]),
                 context: Self.windowCaller)
-            return answer.payload["near_accept"]
+            return answer.payload["near_accepts"]
         }
         let language = await running.daemon.trackerLanguage()()
         _ = try await agent(.takeTask, ["task": .number(1)])
@@ -12982,7 +12982,12 @@ extension TrackerRouteTests {
         let marked = try await near()
         XCTAssertEqual(
             marked,
-            .object(["entry": .number(Double(view.entries.count - 1)), "stage": .string("requirements")]))
+            .array([
+                .object([
+                    "entry": .number(Double(view.entries.count - 1)), "stage": .string("requirements"),
+                    "item": .number(1),
+                ]),
+            ]))
         // A gate the words do not count holds: the session cannot pass it,
         // and hears of the press under the words and of the phrase.
         do {
@@ -13001,6 +13006,16 @@ extension TrackerRouteTests {
             project, running, ["kind": .string("comment"), "number": .number(1), "text": .string("Wait")])
         let gone = try await near()
         XCTAssertNil(gone, "later words of the owner's")
+        // With nothing to press under the words, the refusal names none
+        // (the review of task 256, finding 2).
+        do {
+            _ = try await agent(.setStage, ["task": .number(1), "stage": .string("design")])
+            XCTFail("the gate passed")
+        } catch let refusal as TrackerRefusal {
+            XCTAssertEqual(refusal.routeFailureCode, "tracker_no_accept")
+            XCTAssertFalse(refusal.routeFailureMessage.contains("under their own words"), refusal.routeFailureMessage)
+            XCTAssertTrue(refusal.routeFailureMessage.contains("press Accept stage, or write"))
+        }
 
         // The list says each gate's phrase, without a number.
         let list = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)

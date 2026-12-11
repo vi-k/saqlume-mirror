@@ -22,7 +22,7 @@ final class TrackerWorkflowMarkdownTests: XCTestCase {
                     $0.id, $0.name, "\($0.gate)", "\($0.gateOnEntry)", "\($0.optional)", $0.text,
                     "\($0.except.map(\.rawValue).sorted())",
                     "\($0.typeTexts.map { "\($0.key.rawValue): \($0.value)" }.sorted())",
-                    "\($0.limits)",
+                    "\($0.limits)", $0.acceptName ?? "",
                 ]
             }
         }
@@ -48,6 +48,24 @@ final class TrackerWorkflowMarkdownTests: XCTestCase {
                 try standard(language), language: language, note: nil)
             XCTAssertTrue(text.contains(" {id: review, rounds: 3, limit: 4h}\n"), "\(language)")
         }
+    }
+
+    // Task 256: a gate's `accept` is written back and read as it was.
+    func testTheFormOfAcceptIsWrittenBack() throws {
+        let workflow = try TrackerWorkflow.parse(
+            """
+            # Задача
+            ## Ревью кода {id: code, gate, optional, accept: Кодревью, rounds: 2}
+            ## Приёмка {id: acceptance, gate}
+            """
+        ).get()
+        let text = TrackerWorkflowMarkdown.render(workflow, language: .ru, note: nil)
+        XCTAssertTrue(text.contains("## Ревью кода {id: code, gate, optional, accept: Кодревью, rounds: 2}\n"), text)
+        let read = try TrackerWorkflow.parse(text).get()
+        XCTAssertEqual(read.warnings, workflow.warnings)
+        XCTAssertEqual(
+            TrackerAcceptance.phrase(number: 9, gate: .init("code", of: read.cycles[.task]), language: .ru),
+            "#9 кодревью принимаю")
     }
 
     func testAComposedWorkflowRendersBackToItself() throws {

@@ -11,3 +11,10 @@ tags:
   # CI runs these on its macOS runner and the rest on Linux, which costs a
   # tenth as much; scripts/check.sh runs them all. See docs/conventions.md.
   macos:
+  # A file whose cases hear macOS's own folder events, tagged as a whole
+  # (`@Tags(['fsevents'])`). scripts/check.sh leaves these files out of the
+  # suite and runs them after it, alone and one at a time: `fseventsd` is one
+  # for the whole Mac, and beside the suite's own waits an event came after a
+  # case gave up (task 253). The rest of the suite looks at folders instead
+  # (`test/flutter_test_config.dart`). CI does not split them out.
+  fsevents:

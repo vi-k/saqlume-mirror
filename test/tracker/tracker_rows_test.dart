@@ -27,7 +27,6 @@ import 'package:saqlume/panel/compact_block.dart'
         RowAction,
         RowCardActions,
         loudIn,
-        quietIn,
         sectionGap,
         sectionInset,
         tintedGround,
@@ -203,6 +202,11 @@ const _archive = <String, Object?>{
 };
 
 Finder _key(String key) => find.byKey(ValueKey(key));
+
+/// «To the current session» of a session shown that takes every task: ▶
+/// of a loose task opens its menu only with a session shown (task 157).
+bool _sendsAll(String task, {required bool send, void Function()? onDropped}) =>
+    true;
 
 /// The panel as the rows see it: the card a row hands it on the pointer
 /// ([TrackerRows.onHover]), gone as the pointer leaves the row unless a menu
@@ -756,17 +760,19 @@ void main() {
 
   // Task 260: the words of a row are written as the Agents block writes a
   // row's in a section — its name toward the section's colour ([loudIn]),
-  // its quiet words too ([quietIn]) — in the colour of the ground it stands
-  // on: the block's own for a row of no section, its epic's in an epic's
-  // section, a step on in a task's section inside it ([SectionPaint.nested]),
-  // the grey of a release's. «цвета текста нужно везде поправить
-  // по тому же принципу, как в агентах», «везде! не только в плашках
-  // задач» (the owner, 2026-12-10 17:00); «в панели трекера в блоках
-  // сделай тоже самое. сейчас эпик там всегда серый» (18:02).
+  // its quiet words too, by the tracker's fraction since task 265
+  // ([trackerQuiet]) — in the colour of the ground it stands on: the
+  // block's own for a row of no section, its epic's in an epic's section, a
+  // step on in a task's section inside it ([SectionPaint.nested]), the
+  // block's for a release's, grey till task 265. «цвета текста нужно везде
+  // поправить по тому же принципу, как в агентах», «везде! не только в
+  // плашках задач» (the owner, 2026-12-10 17:00); «в панели трекера в
+  // блоках сделай тоже самое. сейчас эпик там всегда серый» (18:02).
   group('the words on the ground of their block or section', () {
     const colours = {
       CompactBlockKind.trackerWorking: DrawerColour.hue(SectionHue.violet),
       CompactBlockKind.todo: DrawerColour.hue(SectionHue.teal),
+      CompactBlockKind.trackerReleases: DrawerColour.hue(SectionHue.orange),
     };
     Color hue(SectionHue hue, Brightness brightness) =>
         SectionPaint(hue: hue, step: 0, byOwner: true).colour(brightness);
@@ -829,7 +835,7 @@ void main() {
         final style = theme.textTheme.bodySmall;
         final violet = hue(SectionHue.violet, brightness);
         Color? loud(Color tint) => loudIn(theme, style, tint)?.color;
-        Color? quiet(Color tint) => quietIn(theme, style, tint)?.color;
+        Color quiet(Color tint) => trackerQuiet(theme, tint);
 
         // Of no epic, on the block's violet ground.
         expect(titleIn(tester, _key('tracker-row-5-task')), loud(violet));
@@ -894,10 +900,7 @@ void main() {
           titleIn(tester, _key('tracker-row-5-task')),
           loudIn(theme, style, teal)?.color,
         );
-        expect(
-          textOf(tester, 'tracker-number-5'),
-          quietIn(theme, style, teal)?.color,
-        );
+        expect(textOf(tester, 'tracker-number-5'), trackerQuiet(theme, teal));
         expect(
           titleIn(tester, _key('tracker-row-1-epic/2-task')),
           loudIn(theme, style, nested(SectionHue.teal, brightness))?.color,
@@ -921,14 +924,26 @@ void main() {
           tester.element(_key('tracker-release-head-7-release')),
         );
         final style = theme.textTheme.bodySmall;
-        final grey = defaultSectionPaint.colour(brightness);
+        // The block's colour, as an epic's section takes it (task 265).
+        final orange = hue(SectionHue.orange, brightness);
+        final section =
+            tester
+                    .widget<DecoratedBox>(_key('tracker-release-7-release'))
+                    .decoration
+                as BoxDecoration;
+        expect(section.color, tintedGround(theme, orange, depth: 1));
+        expect(section.border, Border.all(color: tintedOutline(orange)));
         expect(
           titleIn(tester, _key('tracker-release-head-7-release')),
-          loudIn(theme, style, grey)?.color,
+          loudIn(theme, style, orange)?.color,
         );
         expect(
           textOf(tester, 'tracker-release-count-7'),
-          quietIn(theme, style, grey)?.color,
+          trackerQuiet(theme, orange),
+        );
+        expect(
+          tester.widget<TrackerPill>(_key('tracker-release-pill-7')).colour,
+          trackerQuietState(theme, orange),
         );
       });
     }
@@ -3049,6 +3064,7 @@ void main() {
           inputs: {'claude a1': resumed},
           byProcessOnly: true,
         ),
+        onSend: _sendsAll,
       );
       await mouseOver(tester, find.text('Pay'));
       await tester.tap(_key('tracker-play-5'));
@@ -3059,9 +3075,12 @@ void main() {
     });
 
     testWidgets('the menu of ▶ keeps the card open', (tester) async {
-      final shown = await pumpRows(tester, [
-        _item(5, title: 'Pay'),
-      ], sessions: fakeSessions());
+      final shown = await pumpRows(
+        tester,
+        [_item(5, title: 'Pay')],
+        sessions: fakeSessions(),
+        onSend: _sendsAll,
+      );
 
       await mouseOver(tester, find.text('Pay'));
       final actions = shown.panel.actions!;
@@ -3079,9 +3098,12 @@ void main() {
     // changes is closed without its onClose.
     testWidgets('a menu whose button goes with a change keeps the card no '
         'more', (tester) async {
-      final shown = await pumpRows(tester, [
-        _item(5, title: 'Pay'),
-      ], sessions: fakeSessions());
+      final shown = await pumpRows(
+        tester,
+        [_item(5, title: 'Pay')],
+        sessions: fakeSessions(),
+        onSend: _sendsAll,
+      );
       final panel = shown.panel;
 
       await mouseOver(tester, find.text('Pay'));
@@ -3115,10 +3137,12 @@ void main() {
       tester,
     ) async {
       final started = <NewSessionStart>[];
-      final shown = await pumpRows(tester, [
-        _item(5, title: 'Pay'),
-        _item(6, title: 'Ship'),
-      ], sessions: fakeSessions(started: started));
+      final shown = await pumpRows(
+        tester,
+        [_item(5, title: 'Pay'), _item(6, title: 'Ship')],
+        sessions: fakeSessions(started: started),
+        onSend: _sendsAll,
+      );
       final panel = shown.panel;
 
       await mouseOver(tester, find.text('Pay'));
@@ -3175,9 +3199,12 @@ void main() {
     testWidgets('«To a new session» of a task a session was launched for is '
         'grey and says so', (tester) async {
       final started = <NewSessionStart>[];
-      await pumpRows(tester, [
-        _item(5, title: 'Pay'),
-      ], sessions: fakeSessions(started: started));
+      await pumpRows(
+        tester,
+        [_item(5, title: 'Pay')],
+        sessions: fakeSessions(started: started),
+        onSend: _sendsAll,
+      );
       Future<void> openMenu() async {
         await mouseOver(tester, find.text('Pay'));
         await tester.tap(_key('tracker-play-5'));
@@ -3212,21 +3239,73 @@ void main() {
       await tester.pumpAndSettle();
     });
 
-    testWidgets('«To the current session» is grey with no session shown', (
-      tester,
-    ) async {
-      await pumpRows(tester, [_item(5)], sessions: fakeSessions());
+    // «Пункт «В текущую сессию» здесь всегда был бы серым» — with no
+    // session shown ▶ opens the new session's dialog at once, on the panel
+    // as in a task's tab (task 157, requirement 2 and the design's question
+    // 2, variant A).
+    testWidgets('with no session shown, ▶ starts a new session at once, '
+        'once until it takes the task', (tester) async {
+      final started = <NewSessionStart>[];
+      await pumpRows(tester, [
+        _item(5, title: 'Pay', mode: 'auto'),
+      ], sessions: fakeSessions(started: started));
 
-      await mouseOver(tester, find.text('Task 5'));
+      await mouseOver(tester, find.text('Pay'));
       await tester.tap(_key('tracker-play-5'));
       await tester.pumpAndSettle();
+      expect(find.text(words.trackerToCurrentSession), findsNothing);
+      expect(find.text(words.trackerToNewSession), findsNothing);
+      final start = started.single as NewSessionForTracker;
+      expect(start.folder, _project);
+      expect(start.prompt, words.trackerDoTaskPrompt(5, 'Pay'));
+      expect(start.mode, TrackerMode.auto);
+      expect(start.kind, TrackerCycleKind.task);
+
+      // Launched, not taken yet: ▶ is grey, says so, and starts no second.
+      start.onLaunched!();
+      await tester.pump();
+      await mouseOver(tester, find.text('Pay'));
       expect(
-        tester.widget<MenuItemButton>(_key('tracker-play-current-5')).onPressed,
-        isNull,
+        tester.widget<AgentMark>(_key('tracker-play-5')).color,
+        Theme.of(tester.element(_key('tracker-play-5'))).disabledColor,
       );
       expect(
-        tester.widget<MenuItemButton>(_key('tracker-play-new-5')).onPressed,
-        isNotNull,
+        find.byTooltip(words.trackerSessionStarting('task')),
+        findsOneWidget,
+      );
+      await tester.tap(_key('tracker-play-5'));
+      await tester.pumpAndSettle();
+      expect(started, hasLength(1));
+
+      await tester.pump(TrackerBook.startingFor);
+      await mouseOver(tester, find.text('Pay'));
+      await tester.tap(_key('tracker-play-5'));
+      await tester.pumpAndSettle();
+      expect(started, hasLength(2));
+    });
+
+    // «такая кнопка есть, когда задача уже в работе, но она делает не то,
+    // что ожидаешь от значка - показывает сессию, но ничего не запускает»
+    // (the owner's task 157): the holder's sign, not ▶, the working
+    // agent's of the Agents block (the design's question 1, variant Б).
+    testWidgets('of a task a live session holds wears the holder\'s sign, '
+        'not ▶', (tester) async {
+      rowsView = TrackerRowsView.working;
+      await pumpRows(tester, [
+        _item(5, status: 'working', session: 'codex t1'),
+        _item(6, status: 'working', session: 'claude gone'),
+      ], sessions: fakeSessions(inputs: {'codex t1': FakeSessionInput()}));
+
+      await mouseOver(tester, find.text('Task 5'));
+      expect(
+        tester.widget<AgentMark>(_key('tracker-play-5')).sign,
+        AgentSign.cup,
+      );
+      // Its holder gone, nobody holds it live: ▶ again.
+      await mouseOver(tester, find.text('Task 6'));
+      expect(
+        tester.widget<AgentMark>(_key('tracker-play-6')).sign,
+        AgentSign.play,
       );
     });
 
@@ -5055,10 +5134,9 @@ void main() {
         _item(5, folder: '1-epic/5-task', mode: 'interactive'),
       ], sessions: fakeSessions(started: started));
 
+      // No session shown: ▶ starts one at once (task 157).
       await mouseOver(tester, find.text('Task 5'));
       await tester.tap(_key('tracker-play-5'));
-      await tester.pumpAndSettle();
-      await tester.tap(_key('tracker-play-new-5'));
       await tester.pumpAndSettle();
 
       final start = started.single as NewSessionForTracker;

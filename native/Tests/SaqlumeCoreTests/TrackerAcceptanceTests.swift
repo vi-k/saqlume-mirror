@@ -370,6 +370,20 @@ final class TrackerAcceptanceTests: XCTestCase {
                 number: 256, gate: .init(stage: stage("requirements", "Requirements"), last: false), language: .en),
             "#256 accept requirements")
         XCTAssertEqual(TrackerAcceptance.phrase(gate: requirements, language: .ru), "требования принимаю")
+        // The name is the word's object: «пробу принимаю», not «проба
+        // принимаю» (the owner's word of 2026-12-11).
+        for (name, said) in [
+            ("Проба", "пробу"), ("Приёмка", "приёмку"), ("Реализация", "реализацию"), ("Проверка", "проверку"),
+            ("Проектирование", "проектирование"), ("План", "план"), ("Ревью", "ревью"), ("Итог", "итог"),
+            ("Ручная проверка кода", "ручную проверку кода"), ("Синяя линия", "синюю линию"),
+            ("Изменения", "изменения"), ("Design", "design"),
+        ] {
+            let gate = TrackerAcceptance.Gate(stage: stage("x", name), last: false)
+            XCTAssertEqual(TrackerAcceptance.phrase(number: 9, gate: gate, language: .ru), "#9 \(said) принимаю")
+        }
+        XCTAssertEqual(
+            TrackerAcceptance.phrase(number: 9, gate: .init(stage: stage("trial", "Trial"), last: false), language: .en),
+            "#9 accept trial")
         let last = TrackerAcceptance.Gate(stage: stage("acceptance", "Приёмка"), last: true)
         XCTAssertEqual(TrackerAcceptance.phrase(number: 256, gate: last, language: .ru), "#256 задачу принимаю")
         XCTAssertEqual(TrackerAcceptance.phrase(number: 256, gate: last, language: .en), "#256 accept task")
@@ -401,6 +415,44 @@ final class TrackerAcceptanceTests: XCTestCase {
         }
     }
 
+    /// A gate's `accept` form names it as its name does, by stems, all its
+    /// words, in Latin letters too (task 256): the phrase made of it reads
+    /// back however unlike the name it is, and a skip names the stage by
+    /// it as well.
+    func testTheAcceptFormNamesTheGate() throws {
+        let workflow = try TrackerWorkflow.parse(
+            """
+            # Задача
+            ## Требования {id: requirements, gate}
+            ## Ревью кода {id: code, gate, accept: Кодревью}
+            ## Ручная проверка {id: manual, gate, optional, accept: ручную проверку}
+            ## Приёмка {id: acceptance, gate}
+            """
+        ).get()
+        let cycle = try XCTUnwrap(workflow.cycles[.task])
+        let code = try XCTUnwrap(cycle.stage("code"))
+        for said in ["кодревью принимаю", "Кодревью принимаю!", "accept кодревью", "kodrevyu prinimayu",
+                     "ревью кода принимаю", "code принимаю"] {
+            XCTAssertNotNil(parse(said, at: code), said)
+        }
+        for said in ["кодревью и ревью принимаю", "кодревью кода принимаю", "ревью принимаю"] {
+            XCTAssertNil(parse(said, at: code), said)
+        }
+        for language in AppLanguage.Resolved.allCases {
+            let gate = TrackerAcceptance.Gate("code", of: cycle)
+            let phrase = TrackerAcceptance.phrase(number: 9, gate: gate, language: language)
+            XCTAssertEqual(phrase, language == .ru ? "#9 кодревью принимаю" : "#9 accept кодревью")
+            XCTAssertNotNil(TrackerAcceptance.parse(phrase, language: language, gate: gate, ahead: []), phrase)
+        }
+        let requirements = TrackerAcceptance.Gate("requirements", of: cycle)
+        let ahead = Array(cycle.stages.dropFirst())
+        XCTAssertEqual(
+            TrackerAcceptance.parse(
+                "требования принимаю, пропусти кодревью и ручную проверку", language: .ru, gate: requirements,
+                ahead: ahead)?.skips,
+            ["code", "manual"])
+    }
+
     /// The word of acceptance or of going on as a word of its own, in any
     /// language the tracker reads: what the window and set_summary weigh
     /// (task 256).
@@ -414,6 +466,26 @@ final class TrackerAcceptanceTests: XCTestCase {
         XCTAssertTrue(TrackerAcceptance.mentions("ну продолжай", goingOn: true))
         XCTAssertTrue(TrackerAcceptance.mentionsAccepting("принимаю требования, переходи", language: .ru))
         XCTAssertFalse(TrackerAcceptance.mentionsAccepting("принимаю", language: .en))
+    }
+
+    /// A word of acceptance after a word of denial in its piece, or in a
+    /// piece that asks, means no acceptance: the window offers no «Accept»
+    /// under it (the review of task 256, finding 3). A denial in another
+    /// piece, or after the word, leaves it meant.
+    func testADeniedOrAskedWordIsNotMeantToAccept() {
+        for said in [
+            "требования не принимаю: переделай X", "пока не принимаю", "что я тут принимаю?",
+            "Пока не [Image #1] принимаю", "ne prinimayu", "I do not accept requirements", "don't accept yet",
+            "can’t accept this", "accept requirements?",
+        ] {
+            XCTAssertFalse(TrackerAcceptance.mentionsAccepting(said, language: .ru), said)
+        }
+        for said in [
+            "не всё, но принимаю", "принимаю, не спорю", "принимаю не всё", "что дальше?\nпринимаю",
+            "#256 принимаю", "accept, not the plan",
+        ] {
+            XCTAssertTrue(TrackerAcceptance.mentionsAccepting(said, language: .ru), said)
+        }
     }
 
     /// The window's quiet line under «Continue» names the very word the

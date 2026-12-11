@@ -43,7 +43,8 @@ import 'package:saqlume/todo/todo_row_parts.dart' show todoMarkWidth;
 import 'package:saqlume/tracker/tracker_model.dart'
     show TrackerItem, TrackerStageMark, TrackerStatus, TrackerTaskType;
 import 'package:saqlume/tracker/tracker_pill.dart';
-import 'package:saqlume/tracker/tracker_row_parts.dart' show TrackerTypeSign;
+import 'package:saqlume/tracker/tracker_row_parts.dart'
+    show TrackerTypeSign, trackerQuiet;
 import 'package:saqlume/tracker/tracker_stage_pills.dart'
     show TrackerStageCells, TrackerStagePills, trackerStageGap;
 
@@ -1210,8 +1211,8 @@ void main() {
         title: title,
         label: '#80 $title',
         state: 'in progress',
-        pill: const SizedBox.shrink(),
-        lineState: const SizedBox.shrink(),
+        pill: (_) => const SizedBox.shrink(),
+        lineState: (_) => const SizedBox.shrink(),
         calling: false,
         plainWork: true,
         block: null,
@@ -2469,9 +2470,9 @@ void main() {
       title: title,
       label: '#$number $title',
       state: state.toLowerCase(),
-      pill:
+      pill: (_) =>
           pill ?? TrackerPill(words: state, colour: pillColour, onPlate: true),
-      lineState: TrackerPill(
+      lineState: (_) => TrackerPill(
         words: state,
         colour: pillColour,
         onPlate: true,
@@ -3583,7 +3584,8 @@ void main() {
         });
 
         // The number of a task closed in the quiet words of a row on the
-        // ground it stands on: the epic's, or none.
+        // ground it stands on: the epic's, by the tracker's fraction since
+        // task 265 ([trackerQuiet]), or none.
         for (final view in HeldView.values) {
           testWidgets('the tasks closed in the ${view.name} view, '
               '${brightness.name}', (tester) async {
@@ -3603,10 +3605,7 @@ void main() {
               return (text.textSpan! as TextSpan).children![1].style?.color;
             }
 
-            expect(
-              numberOf(89),
-              quietIn(theme, theme.textTheme.bodySmall, teal)!.color,
-            );
+            expect(numberOf(89), trackerQuiet(theme, teal));
             expect(
               numberOf(100),
               quietIn(theme, theme.textTheme.bodySmall, null)!.color,
@@ -4245,8 +4244,8 @@ void main() {
       title: 'the ${epic ? 'epic' : 'task'} $number',
       label: '#$number the ${epic ? 'epic' : 'task'} $number',
       state: 'in progress',
-      pill: const SizedBox(width: 10, height: 10),
-      lineState: const SizedBox(width: 10, height: 10),
+      pill: (_) => const SizedBox(width: 10, height: 10),
+      lineState: (_) => const SizedBox(width: 10, height: 10),
       calling: false,
       plainWork: true,
       block: null,
@@ -4374,8 +4373,8 @@ void main() {
               title: 'the task 208',
               label: '#208 the task 208',
               state: 'in progress',
-              pill: const SizedBox(width: 10, height: 10),
-              lineState: const SizedBox(width: 10, height: 10),
+              pill: (_) => const SizedBox(width: 10, height: 10),
+              lineState: (_) => const SizedBox(width: 10, height: 10),
               calling: false,
               plainWork: true,
               block: null,

@@ -43,6 +43,10 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
         /// without `replace`: a limit is the stage's setting, not its shape.
         let rounds: TrackerLimitTag?
         let limit: TrackerLimitTag?
+        /// `accept`, nil without the tag (task 256). Like a limit, a
+        /// section sets it without `replace`: how the name is said is the
+        /// stage's setting too.
+        let accept: String?
 
         /// What the section is called in a message.
         var label: String { id ?? name }
@@ -52,7 +56,7 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
         var isEmpty: Bool {
             text.isEmpty && !gate && !optional && !replace && !drop && after == nil
                 && before == nil && except == nil && typeTexts.isEmpty && rounds == nil
-                && limit == nil
+                && limit == nil && accept == nil
         }
 
         /// The limits the section gives a stage of its own.
@@ -185,7 +189,7 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
                     optional: tags.optional, replace: replace, drop: drop, after: after,
                     before: before, text: text, except: typed ? tags.except : nil,
                     typeTexts: texts.types, rounds: typed ? tags.rounds : nil,
-                    limit: typed ? tags.limit : nil))
+                    limit: typed ? tags.limit : nil, accept: tags.accept))
             current = open
         }
         if let done = current { cycles[done.kind] = done.cycle }
@@ -316,13 +320,23 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
             return nil
         }
 
-        private func newStage(_ section: Section) -> TrackerStage {
+        /// The stage [section] makes on its own, as a new one or in place
+        /// of one by `replace`, with [key] its key.
+        private func newStage(_ section: Section, key: String, warn: TrackerWorkflowReading.Warn)
+            -> TrackerStage
+        {
             TrackerStage(
-                id: section.id ?? TrackerSlug.make(section.name), name: section.name,
+                id: key, name: section.name,
                 gate: section.gate, optional: section.optional,
                 gateOnEntry: section.gateOnEntry, text: section.text, line: section.line,
                 except: section.except ?? [], typeTexts: section.typeTexts,
-                limits: section.limits)
+                limits: section.limits,
+                acceptName: TrackerWorkflowReading.accept(
+                    section.accept, gate: section.gate, line: section.line, warn: warn))
+        }
+
+        private func newStage(_ section: Section, warn: TrackerWorkflowReading.Warn) -> TrackerStage {
+            newStage(section, key: section.id ?? TrackerSlug.make(section.name), warn: warn)
         }
 
         mutating func applyExisting(
@@ -356,15 +370,9 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
                     if section.drop {
                         stages.remove(at: index)
                     } else {
-                        let old = stages[index]
                         // replace takes every tag and every text: an except
                         // of the base goes unless the section says it again.
-                        stages[index] = TrackerStage(
-                            id: old.id, name: section.name, gate: section.gate,
-                            optional: section.optional, gateOnEntry: section.gateOnEntry,
-                            text: section.text, line: section.line,
-                            except: section.except ?? [], typeTexts: section.typeTexts,
-                            limits: section.limits)
+                        stages[index] = newStage(section, key: stages[index].id, warn: warn)
                     }
                 } else if anchored {
                     let side = section.after != nil
@@ -378,7 +386,7 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
                             "The base has no stage \(anchor); \(label) is not added.")
                         continue
                     }
-                    if let issue = insert(newStage(section), at: side ? at + 1 : at) {
+                    if let issue = insert(newStage(section, warn: warn), at: side ? at + 1 : at) {
                         return issue
                     }
                 } else {
@@ -407,7 +415,10 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
                         text: TrackerWorkflowOverlay.append(old.text, section.text),
                         line: section.line, except: old.except.union(section.except ?? []),
                         typeTexts: typeTexts,
-                        limits: old.limits.over(rounds: section.rounds, limit: section.limit))
+                        limits: old.limits.over(rounds: section.rounds, limit: section.limit),
+                        acceptName: TrackerWorkflowReading.accept(
+                            section.accept, gate: old.gate, line: section.line, warn: warn)
+                            ?? old.acceptName)
                 }
             }
             for event in over.events where !event.isEmpty {
@@ -455,7 +466,12 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
                 {
                     return issue
                 }
-                if let issue = insert(newStage(section), at: stages.count) { return issue }
+                if let issue = insert(
+                    newStage(section) { warnings.append(TrackerWorkflowIssue(line: $0, message: $1)) },
+                    at: stages.count)
+                {
+                    return issue
+                }
             }
             for event in over.events where !event.isEmpty {
                 ignoredTags(
@@ -472,7 +488,8 @@ private extension TrackerStage {
     func moved(to line: Int) -> TrackerStage {
         TrackerStage(
             id: id, name: name, gate: gate, optional: optional, gateOnEntry: gateOnEntry,
-            text: text, line: line, except: except, typeTexts: typeTexts, limits: limits)
+            text: text, line: line, except: except, typeTexts: typeTexts, limits: limits,
+            acceptName: acceptName)
     }
 }
 

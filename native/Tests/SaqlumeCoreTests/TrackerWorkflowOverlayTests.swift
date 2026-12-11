@@ -26,7 +26,7 @@ final class TrackerWorkflowOverlayTests: XCTestCase {
                 $0.id, $0.name, "\($0.gate)", "\($0.gateOnEntry)", "\($0.optional)", $0.text,
                 "\($0.except.map(\.rawValue).sorted())",
                 "\($0.typeTexts.map { "\($0.key.rawValue): \($0.value)" }.sorted())",
-                "\($0.limits)",
+                "\($0.limits)", $0.acceptName ?? "",
             ]
         }
     }
@@ -106,6 +106,40 @@ final class TrackerWorkflowOverlayTests: XCTestCase {
             TrackerStageLimit(rounds: 3, seconds: nil))
         let replaced = try compose("# Задача\n## Ревью {id: review, replace}\n", over: base).get()
         XCTAssertEqual(replaced.cycles[.task]?.stage("review")?.limits, TrackerStageLimit.none)
+    }
+
+    // Task 256: `accept` goes as a limit does: a section sets it without
+    // replace, replace takes it or drops it, a new stage has its own, and on
+    // a stage that is no gate it warns and does nothing.
+    func testASectionSetsTheFormOfAccept() throws {
+        let base = try standard(.ru)
+        let body = """
+            # Задача
+            ## Приёмка {id: acceptance, accept: приёмочку}
+            ## Проба {id: trial, replace, gate, accept: пробу руками}
+            ## Демо {id: demo, after: verify, gate, accept: показ демо}
+            ## Реализация {id: build, accept: сборку}
+            ## Разведка {id: scout, before: requirements, accept: разведку}
+            """
+        let composed = try compose(body, over: base).get()
+        func phrase(_ workflow: TrackerWorkflow, _ key: String) -> String {
+            TrackerAcceptance.phrase(
+                number: 9, gate: .init(key, of: workflow.cycles[.task]), language: .ru)
+        }
+        XCTAssertEqual(phrase(composed, "trial"), "#9 пробу руками принимаю")
+        XCTAssertEqual(phrase(composed, "demo"), "#9 показ демо принимаю")
+        let acceptance = TrackerAcceptance.Gate("acceptance", of: composed.cycles[.task])
+        XCTAssertNotNil(TrackerAcceptance.parse("приёмочку принимаю", language: .ru, gate: acceptance, ahead: []))
+        XCTAssertEqual(
+            composed.warnings.map { "\($0.line): \($0.message)" },
+            ["6: accept is read at a gate alone; ignored.", "7: accept is read at a gate alone; ignored."])
+        // Over that, a section without the tag keeps it, replace without it
+        // drops it.
+        let again = try compose(
+            "# Задача\n## Проба {id: trial}\nЕщё.\n## Демо {id: demo, replace, gate}\n", over: composed
+        ).get()
+        XCTAssertEqual(phrase(again, "trial"), "#9 пробу руками принимаю")
+        XCTAssertEqual(phrase(again, "demo"), "#9 демо принимаю")
     }
 
     func testReplaceDropAndNewStages() throws {

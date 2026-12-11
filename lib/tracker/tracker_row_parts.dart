@@ -216,18 +216,63 @@ BoxDecoration trackerLitRow(
   BorderRadius radius = const BorderRadius.all(Radius.circular(todoTabRadius)),
 }) => BoxDecoration(color: lit ? theme.hoverColor : null, borderRadius: radius);
 
-/// The quiet words of a row on the ground of a section in [tint], a grey
-/// one with none: as the Agents block writes a row's quiet words in its
-/// section ([quietIn]) — «цвета текста нужно везде поправить по тому же
-/// принципу, как в агентах», «везде! не только в плашках задач» (the owner,
-/// 2026-12-10 17:00, task 260).
-Color trackerQuiet(ThemeData theme, [Color? tint]) =>
-    quietIn(
-      theme,
-      theme.textTheme.bodySmall,
-      tint ?? trackerHue(theme),
-    )?.color ??
-    theme.colorScheme.onSurfaceVariant;
+/// How far every quiet colour inside a tracker's coloured plate goes toward
+/// the plate's colour ([trackerQuiet]) — its quiet words, signs and buttons,
+/// the pills of a grey state, the words of the archive's band, a skipped
+/// stage's struck name: «во многих местах, кажется, ещё остался серый»
+/// (the owner, 2026-12-11 20:54), «сделай 0.1. на пробе надо будет ещё раз
+/// посмотреть» (21:42, task 265). As far as the Agents block's quiet words
+/// go ([quietIn]); one number, so that the owner's next word on it is one
+/// line. The Agents block keeps its own.
+const double trackerQuietLean = 0.1;
+
+/// The quiet colour inside a plate or a section in [tint], a grey one with
+/// none: a grey taken [trackerQuietLean] of the way to [tint]. The one
+/// colour of everything quiet a tracker's plate holds — words, numbers,
+/// signs, buttons, separators, the pills of a grey state — so that none of
+/// it reads as the theme's grey on a coloured plate (task 265).
+///
+/// [from] is the grey it starts from: the quiet words' ([quieted]) unless
+/// said. A grey state's pill starts from `onSurfaceVariant`, which holds
+/// the contrast of its small words on its fill in the light theme
+/// ([trackerQuietState]); a skipped stage's struck name from its time
+/// colour, on the fill of a passed stage.
+Color trackerQuiet(ThemeData theme, Color? tint, {Color? from}) => Color.lerp(
+  from ??
+      quieted(theme, theme.textTheme.bodySmall)?.color ??
+      theme.colorScheme.onSurfaceVariant,
+  tint ?? trackerHue(theme),
+  trackerQuietLean,
+)!;
+
+/// The theme of what stands on a plate in [tint] and reads the colours of
+/// its context — a card's paths, buttons and rules, the buttons of the bar
+/// of a tab:
+///
+/// - its `onSurfaceVariant` is [trackerQuiet]'s;
+/// - its `disabledColor`, a grey ▶ whose holder is elsewhere, is the
+///   theme's [ThemeData.disabledColor] taken [trackerQuietLean] of the way
+///   to [tint], let through as much as before (0.38): about as visible as
+///   the theme's, told from the quiet ▶ better (task 265);
+/// - its `outline` and `outlineVariant` are [tintedOutline]: the line
+///   between a card's buttons and its facts ([panelRule]) and the ground of
+///   an epic card's bar are the plate's with no word of [HoverCardSurface]'s.
+///
+/// The Agents block's cards keep [cardTheme].
+ThemeData trackerCardTheme(ThemeData theme, Color? tint) => tint == null
+    ? theme
+    : theme.copyWith(
+        disabledColor: Color.lerp(
+          theme.disabledColor.withValues(alpha: 1),
+          tint,
+          trackerQuietLean,
+        )!.withValues(alpha: theme.disabledColor.a),
+        colorScheme: theme.colorScheme.copyWith(
+          onSurfaceVariant: trackerQuiet(theme, tint),
+          outline: tintedOutline(tint),
+          outlineVariant: tintedOutline(tint),
+        ),
+      );
 
 /// The name of a row on the ground of a section in [tint] — a task's title,
 /// an epic's, a release's — in [style]: as the Agents block writes a row's
@@ -315,12 +360,20 @@ class TrackerHolderLine extends StatelessWidget {
     required this.style,
     this.onPressed,
     this.after,
+    this.tint,
   });
 
   final AgentVendor vendor;
   final String name;
   final String? rowId;
   final TextStyle? style;
+
+  /// The colour of the section or plate it stands in: the sign of codex or
+  /// agy then lies halfway between the section's loud words and its quiet
+  /// ones ([trackerQuiet]), as the Agents block draws it on a session's row;
+  /// none, between the style's words and the card's quiet colour
+  /// ([programMarkColour]). Claude's sign keeps its own colour (task 265).
+  final Color? tint;
 
   /// What a press on the name does, as a press on the session's row; none,
   /// the name is no link.
@@ -338,7 +391,14 @@ class TrackerHolderLine extends StatelessWidget {
       name: name,
       mark: VendorMark(
         vendor,
-        color: programMarkColour(theme, vendor, text: this.style?.color),
+        color: switch (tint) {
+          final tint? when vendor != AgentVendor.claude => Color.lerp(
+            loudIn(theme, theme.textTheme.bodySmall, tint)!.color,
+            trackerQuiet(theme, tint),
+            0.5,
+          )!,
+          _ => programMarkColour(theme, vendor, text: this.style?.color),
+        },
       ),
       style: style,
       onPressed: onPressed,

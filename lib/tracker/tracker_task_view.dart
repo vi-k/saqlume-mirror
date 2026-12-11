@@ -73,6 +73,7 @@ import 'tracker_pill.dart'
         trackerEpicState,
         trackerEpicWaits,
         trackerPillWords,
+        trackerQuietState,
         trackerReleaseName,
         trackerReleaseTitled;
 import 'tracker_release_parts.dart';
@@ -83,6 +84,7 @@ import 'tracker_row_parts.dart'
         TrackerTypeMenu,
         TrackerTypeSign,
         trackerCloseAtStage,
+        trackerCardTheme,
         trackerCloseUnderWay,
         trackerOpenEpics;
 import 'tracker_rows.dart' show TrackerCardsScope;
@@ -208,8 +210,8 @@ String trackerTabTip(AppLocalizations words, TrackerBook? book, String path) {
   String title,
   String label,
   String state,
-  Widget pill,
-  Widget lineState,
+  Widget Function(Color tint) pill,
+  Widget Function(Color tint) lineState,
   bool calling,
   bool plainWork,
   CompactBlockKind? block,
@@ -258,12 +260,18 @@ trackerTabHeld(AppLocalizations words, TrackerBook? book, String path) {
     title: item.isRelease ? trackerReleaseName(words, item) : item.title,
     label: trackerTabLabel(words, book, path),
     state: state.toLowerCase(),
-    pill: TrackerHeldPill(item: item, accepted: accepted, onPlate: true),
-    lineState: TrackerHeldPill(
+    pill: (tint) => TrackerHeldPill(
+      item: item,
+      accepted: accepted,
+      onPlate: true,
+      tint: tint,
+    ),
+    lineState: (tint) => TrackerHeldPill(
       item: item,
       accepted: accepted,
       onPlate: true,
       flush: true,
+      tint: tint,
     ),
     calling: task
         ? status == TrackerStatus.review && !accepted ||
@@ -391,6 +399,7 @@ class TrackerHeldPill extends StatelessWidget {
     this.onPlate = false,
     this.flush = false,
     this.namesWaits = true,
+    this.tint,
   });
 
   final TrackerItem item;
@@ -399,6 +408,10 @@ class TrackerHeldPill extends StatelessWidget {
   final bool onPlate;
   final bool flush;
   final bool namesWaits;
+
+  /// The colour of the plate it stands on: a grey state's pill leans to it
+  /// ([trackerQuietState], task 265); the theme's grey with none.
+  final Color? tint;
 
   @override
   Widget build(BuildContext context) {
@@ -412,6 +425,7 @@ class TrackerHeldPill extends StatelessWidget {
         stage: stage,
         onPlate: onPlate,
         flush: flush,
+        tint: tint,
       );
     }
     return switch (item.shownStatus) {
@@ -424,6 +438,7 @@ class TrackerHeldPill extends StatelessWidget {
         waits: namesWaits ? item.waits : const [],
         onPlate: onPlate,
         flush: flush,
+        tint: tint,
       ),
       null => const SizedBox.shrink(),
     };
@@ -1102,6 +1117,11 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     debugLabel: 'tracker-task-folder',
     onKeyEvent: _folderKey,
   )..addListener(_folderFocusChanged);
+
+  /// The folder's name is a field on the bar from a press on it till it
+  /// lets the keys go ([_openFolder]); else words cut with an ellipsis,
+  /// which a field does not draw (the review of task 261, finding 4).
+  var _folderEditing = false;
   late final _commentFocus = FocusNode(
     debugLabel: 'tracker-comment',
     onKeyEvent: _commentKey,
@@ -1847,6 +1867,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     AppLocalizations words,
     TrackerTask task, {
     bool namesWaits = true,
+    Color? tint,
   }) {
     // Of the item the page shows, as [trackerTabHeld] makes the summary's
     // of the list's: the page reads its task on its own.
@@ -1856,6 +1877,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final pill = TrackerHeldPill(
       item: item,
       onPlate: true,
+      tint: tint,
       namesWaits: namesWaits,
       accepted:
           !epicLike &&
@@ -1953,32 +1975,49 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// (task 256).
   var _acceptingNear = false;
 
-  /// The press of «Accept» under the owner's entry of [task] that meant to
-  /// accept the gate it waits at ([TrackerTask.nearAccept], task 256): the
-  /// change «Accept stage», or «Accept» on the last stage, makes, while
-  /// the item still waits at that gate for the owner. None otherwise.
-  VoidCallback? _acceptNear(TrackerTask task) {
-    final near = task.nearAccept;
-    if (near == null || !_writable) return null;
-    final item = task.item;
+  /// The presses of «Accept» under the owner's entries of [task]'s feed
+  /// that meant to accept a gate ([TrackerTask.nearAccepts], task 256), by
+  /// the entry's place: each the change «Accept stage», or «Accept» on
+  /// the last stage, of the item it names — the task itself, or in an
+  /// epic's feed a task of the epic — makes, while that item still waits
+  /// at that gate for the owner. None for an entry whose item does not.
+  Map<int, TrackerNearPress> _acceptNears(TrackerTask task) {
+    if (task.nearAccepts.isEmpty || !_writable) return const {};
     final list = widget.book.list(widget.project);
-    final actions = trackerStageActions(
-      item,
-      _workflow,
-      heardLive: trackerHeardLive(item, widget.book.sessions),
-      around: list?.items ?? const [],
-    );
-    final accepted = actions.accepted;
-    if (accepted == null || actions.stage != near.stage) return null;
-    return () async {
-      if (_acceptingNear) return;
-      setState(() => _acceptingNear = true);
-      try {
-        await _change(accepted);
-      } finally {
-        if (mounted) setState(() => _acceptingNear = false);
-      }
-    };
+    final around = list?.items ?? const <TrackerItem>[];
+    final presses = <int, TrackerNearPress>{};
+    for (final near in task.nearAccepts) {
+      final own = near.item == task.item.number;
+      final item = own
+          ? task.item
+          : around.where((item) => item.number == near.item).firstOrNull;
+      if (item == null) continue;
+      final actions = trackerStageActions(
+        item,
+        _workflow,
+        heardLive: trackerHeardLive(item, widget.book.sessions),
+        around: around,
+      );
+      final accepted = actions.accepted;
+      if (accepted == null || actions.stage != near.stage) continue;
+      final cycle = own ? _cycleOf(task) : _workflow?.cycleOf(item);
+      presses[near.entry] = (
+        item: near.item,
+        stage:
+            cycle?.where((stage) => stage.id == near.stage).firstOrNull?.name ??
+            near.stage,
+        onPressed: () async {
+          if (_acceptingNear) return;
+          setState(() => _acceptingNear = true);
+          try {
+            await _change(accepted);
+          } finally {
+            if (mounted) setState(() => _acceptingNear = false);
+          }
+        },
+      );
+    }
+    return presses;
   }
 
   /// The words of [item]'s title field: its title; none for a release with
@@ -2149,6 +2188,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       _pictures = List.unmodifiable(pictures);
       _attachedFiles = List.unmodifiable(files);
       _tagging = false;
+      _folderEditing = false;
     });
     _comment.text = words;
     widget.book.keepDraft(_tab, text: words, pictures: pictures, files: files);
@@ -2199,9 +2239,22 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   }
 
   void _folderFocusChanged() {
-    if (!_folderFocus.hasFocus) _folder.text = _folderSending ?? _folderHeld;
+    if (!_folderFocus.hasFocus) {
+      _folder.text = _folderSending ?? _folderHeld;
+      _folderEditing = false;
+    }
     // Its button turns into a framed field and back (task 261).
     if (mounted) setState(() {});
+  }
+
+  /// Opens the field of the folder's name in place of its button, and
+  /// gives it the keys once it stands.
+  void _openFolder() {
+    if (!_writable) return;
+    setState(() => _folderEditing = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _folderEditing) _folderFocus.requestFocus();
+    });
   }
 
   /// Esc lets the folder's name go, as it was.
@@ -2831,8 +2884,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                     if (number == task.item.number) offer,
                 },
                 // «Accept» under the owner's words the tracker did not
-                // count (task 256).
-                onAcceptNear: readOnly ? null : _acceptNear(task),
+                // count, a task's in its epic's feed too (task 256).
+                acceptNear: readOnly ? const {} : _acceptNears(task),
                 acceptingNear: _acceptingNear,
                 request: _requestShown(task),
                 requestEdits: _writable && !_requestLocked,
@@ -2950,8 +3003,11 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                   Flexible(
                     child: Text(
                       said,
+                      // The colour of a grey state on the block's plate
+                      // (task 265): the words lie on the band, where the
+                      // quiet words' grey reads too faint.
                       style: look.value.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
+                        color: trackerQuietState(theme, look.colour),
                       ),
                     ),
                   ),
@@ -3428,7 +3484,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       trackerTabPath(widget.project, item.number),
     );
     final paint = epic != null && own == epic ? epic.nested : own;
-    final look = TrackerBarLook.of(theme, paint);
+    final look = TrackerBarLook.of(theme, paint, depth: depth);
     final ground = heldPlateGround(theme, look.colour, depth);
     final waits = item.status == TrackerStatus.waiting && item.waits.isNotEmpty;
     final cycle = _cycleOf(task);
@@ -3536,7 +3592,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
         ),
       ),
     );
-    final pills = _pills(theme, words, task, waits: waits);
+    final pills = _pills(theme, words, task, waits: waits, tint: look.colour);
     if (narrow) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3584,6 +3640,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     AppLocalizations words,
     TrackerTask task, {
     bool waits = false,
+    Color? tint,
   }) {
     final item = task.item;
     return Wrap(
@@ -3600,7 +3657,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
           ),
         KeyedSubtree(
           key: const ValueKey('tracker-heading-state'),
-          child: _status(theme, words, task, namesWaits: !waits),
+          child: _status(theme, words, task, namesWaits: !waits, tint: tint),
         ),
       ],
     );
@@ -3831,15 +3888,11 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   }) {
     final item = task.item;
     final closed = task.archived || trackerIsClosedItem(item);
-    final buttons =
-        TrackerCardsScope.of(context)
-            ?.pageButtons(context, widget.project, widget.number) ??
-        const <Widget>[];
     final ofTask = !item.isEpic && !item.isRelease;
     final groups = <Widget>[
       _folderButton(words, item, look, narrow: narrow),
       if (ofTask) ?_tagsGroup(words, item, look, narrow: narrow),
-      if (ofTask) _propertiesGroup(context, words, item, look),
+      if (ofTask) _propertiesGroup(context, words, item, look, narrow: narrow),
       // A release works in no mode: its quiet word «Mode: with me» said
       // nothing one could change.
       if (!closed && _writable && !item.isRelease)
@@ -3858,24 +3911,38 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
         ),
         // The buttons of its card, but the one that opens this page, which
         // the window's cards of the session's project hand it
-        // (`TrackerCardsOf.pageButtons`, the owner's task 115).
-        if (buttons.isNotEmpty)
-          Row(
-            key: const ValueKey('tracker-heading-work'),
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final button in buttons)
-                SizedBox(
-                  height: trackerBarHeight,
-                  child: OverflowBox(
-                    fit: OverflowBoxFit.deferToChild,
-                    minHeight: 0,
-                    maxHeight: rowActionHeight,
-                    child: button,
-                  ),
-                ),
-            ],
+        // (`TrackerCardsOf.pageButtons`, the owner's task 115). Made in the
+        // theme of a card on the plate ([trackerCardTheme]), as its card
+        // in the panel draws them: their signs in the plate's quiet colour,
+        // not the theme's grey (task 265).
+        Theme(
+          data: trackerCardTheme(Theme.of(context), look.colour),
+          child: Builder(
+            builder: (context) {
+              final buttons =
+                  TrackerCardsScope.of(context)
+                      ?.pageButtons(context, widget.project, widget.number) ??
+                  const <Widget>[];
+              if (buttons.isEmpty) return const SizedBox.shrink();
+              return Row(
+                key: const ValueKey('tracker-heading-work'),
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final button in buttons)
+                    SizedBox(
+                      height: trackerBarHeight,
+                      child: OverflowBox(
+                        fit: OverflowBoxFit.deferToChild,
+                        minHeight: 0,
+                        maxHeight: rowActionHeight,
+                        child: button,
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
+        ),
       ],
     );
   }
@@ -3883,38 +3950,40 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// The folder on the bar: its sign and its name, its number fixed and
   /// quiet before the rest, which the owner edits in place: «выведи
   /// название папки и сделай сразу возможность редактирования» (the owner,
-  /// 2026-11-28). While edited, a field framed in the block's words.
+  /// 2026-11-28). A press on the name opens a field framed in the block's
+  /// words ([_openFolder]), keyed `tracker-task-folder`; the button with
+  /// the name is `tracker-task-folder-button`, the name
+  /// `tracker-task-folder-name`.
   Widget _folderButton(
     AppLocalizations words,
     TrackerItem item,
     TrackerBarLook look, {
     required bool narrow,
   }) {
-    final editing = _folderFocus.hasFocus;
+    // A task the tab does not change has no field of its folder: its name
+    // only shows (the review of task 261, finding 2).
+    final editing = _writable && _folderEditing;
     final number = Text(
       '${item.number}-',
       style: look.value.copyWith(color: look.quiet),
     );
-    final field = trackerPlateField(
-      key: const ValueKey('tracker-task-folder'),
-      controller: _folder,
-      focusNode: _folderFocus,
-      readOnly: !_writable,
-      style: look.value.copyWith(color: editing ? look.loud : look.quiet),
-      // The hint while edited alone: a field is as wide as its hint, and
-      // the button as wide as the name.
-      hint: editing ? words.trackerFolderHint : '',
-      hintStyle: look.value.copyWith(color: look.quiet),
-      cursor: look.loud,
-      onSubmitted: (name) => unawaited(_rename(name)),
-    );
     if (editing) {
+      final field = trackerPlateField(
+        key: const ValueKey('tracker-task-folder'),
+        controller: _folder,
+        focusNode: _folderFocus,
+        style: look.value.copyWith(color: look.loud),
+        hint: words.trackerFolderHint,
+        hintStyle: look.value.copyWith(color: look.quiet),
+        cursor: look.loud,
+        onSubmitted: (name) => unawaited(_rename(name)),
+      );
       return Container(
         width: narrow ? 160 : 220,
         height: trackerBarHeight,
         padding: const EdgeInsets.symmetric(horizontal: 5),
         decoration: BoxDecoration(
-          color: panelGround(Theme.of(context).brightness),
+          color: look.field,
           border: Border.all(color: look.words),
           borderRadius: BorderRadius.circular(4),
         ),
@@ -3926,21 +3995,36 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
         ),
       );
     }
-    final name = _named(item.number, _folder.text);
-    return TrackerBarButton(
-      tip: _writable
-          ? words.trackerBarFolder(name)
-          : words.trackerBarFolderShown(name),
-      onTap: _writable ? _folderFocus.requestFocus : null,
-      children: [
-        AgentMark(AgentSign.folder, size: 12, color: look.quiet),
-        const SizedBox(width: 4),
-        number,
-        ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: narrow ? 130 : 200),
-          child: IntrinsicWidth(child: field),
-        ),
-      ],
+    // The name follows the field's words: a rename sets them before the
+    // task read next brings its folder.
+    return ListenableBuilder(
+      listenable: _folder,
+      builder: (context, _) {
+        final name = _named(item.number, _folder.text);
+        return TrackerBarButton(
+          key: const ValueKey('tracker-task-folder-button'),
+          tip: _writable
+              ? words.trackerBarFolder(name)
+              : words.trackerBarFolderShown(name),
+          onTap: _writable ? _openFolder : null,
+          children: [
+            AgentMark(AgentSign.folder, size: 12, color: look.quiet),
+            const SizedBox(width: 4),
+            number,
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: narrow ? 130 : 200),
+              child: Text(
+                _folder.text,
+                key: const ValueKey('tracker-task-folder-name'),
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
+                style: look.value.copyWith(color: look.quiet),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -3966,7 +4050,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
             height: trackerBarHeight,
             padding: const EdgeInsets.symmetric(horizontal: 5),
             decoration: BoxDecoration(
-              color: panelGround(Theme.of(context).brightness),
+              color: look.field,
               border: Border.all(color: look.words),
               borderRadius: BorderRadius.circular(4),
             ),
@@ -4071,14 +4155,16 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   }
 
   /// A task's kind, epic, release and «found in» on the bar, together: they
-  /// wrap to the next line as one. Each opens its menu while the tab takes
-  /// changes; else shows what is set, none of an empty one.
+  /// wrap to the next line as one, and wrap among themselves only when the
+  /// line is too narrow for them all. Each opens its menu while the tab
+  /// takes changes; else shows what is set, none of an empty one.
   Widget _propertiesGroup(
     BuildContext context,
     AppLocalizations words,
     TrackerItem item,
-    TrackerBarLook look,
-  ) {
+    TrackerBarLook look, {
+    required bool narrow,
+  }) {
     final list = widget.book.list(widget.project);
     final closed = trackerIsClosedItem(item);
     final epic = item.epic;
@@ -4117,8 +4203,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final releases = list == null
         ? null
         : TrackerTaskReleases.of(list, widget.book.archive(widget.project));
-    return Row(
-      mainAxisSize: MainAxisSize.min,
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         trackerBarSeparator(look.quiet),
         KeyedSubtree(
@@ -4146,6 +4232,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               keyPrefix: 'tracker-tab',
               bar: look,
               readOnly: !_writable,
+              narrow: narrow,
             ),
           ),
       ],
@@ -4407,7 +4494,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               constraints: BoxConstraints(
                 maxWidth: constraints.maxWidth * HeldHeader.stateShare,
               ),
-              child: _pills(theme, words, task),
+              child: _pills(theme, words, task, tint: colours.colour),
             ),
             if (progress != null && progress.total > 0) ...[
               const SizedBox(width: 8),
@@ -4442,7 +4529,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
           ..._underBar(context, words, item, look),
           if (item.isEpic)
             ...?_epicTasks(words, task, paint, look, view, grid, tab),
-          if (item.isRelease) ?_releaseTasks(context, words, task, grid, tab),
+          if (item.isRelease)
+            ?_releaseTasks(context, words, task, grid, tab, look),
         ],
       ),
     );
@@ -4681,6 +4769,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     TrackerTask task,
     TrackerGrid grid,
     double tab,
+    TrackerBarLook look,
   ) {
     final theme = Theme.of(context);
     final item = task.item;
@@ -4718,12 +4807,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
         for (final release in list.releases())
           if (release.number != item.number) release,
     ];
-    final label = grid.text.copyWith(
-      color: timeColour(
-        theme.brightness,
-        consoleTheme(theme.brightness).foreground,
-      ),
-    );
+    // Task 265: on the release's plate, in its quiet colour.
+    final label = grid.text.copyWith(color: look.quiet);
     final link = grid.text.copyWith(color: claudeTheme(theme.brightness).link);
     final gap = SizedBox(width: grid.across(2));
     Widget row(TrackerReleaseTask member) {
@@ -4755,6 +4840,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               words,
               status,
               key: ValueKey('tracker-release-pill-$number'),
+              tint: look.colour,
               stage: trackerStageName(shown, _workflow),
               waits: shown.waits,
               accepted: trackerAcceptedLast(
@@ -4769,6 +4855,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
             TrackerActionWord(
               key: ValueKey('tracker-release-take-out-$number'),
               word: words.trackerReleaseTakeOut,
+              quiet: look.quiet,
+              loud: look.loud,
               onPressed: () => unawaited(
                 _change(TrackerMoveToRelease(number: number, release: null)),
               ),
@@ -4798,6 +4886,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                 builder: (context, menu, _) => TrackerActionWord(
                   key: ValueKey('tracker-release-move-$number'),
                   word: words.trackerReleaseMoveTo,
+                  quiet: look.quiet,
+                  loud: look.loud,
                   onPressed: () => menu.isOpen ? menu.close() : menu.open(),
                 ),
               ),

@@ -12,11 +12,17 @@
 # 143 s) no longer bounds the run. The design and its measurements:
 # docs/records/2026-12-10-swift-test-shards-design.md.
 #
+# The cases that wait on macOS's own folder events (TrackerWatchEventsTests)
+# run after the shards, alone: `fseventsd` is one for the whole Mac, and
+# beside the shards an event came after a case gave up (task 253,
+# docs/records/2026-12-11-file-wait-tests-design.md).
+#
 # Usage: scripts/swift_test_shards.sh [--enable-code-coverage]
 #   SWIFT_TEST_SHARDS  how many shards (default: every core); 1 runs the old
 #                      serial `swift test`, for reading a failure in order.
 # Expects the tests built with the same flags (swift build --build-tests).
-# Exits non-zero when a shard fails, or runs fewer cases than it was dealt.
+# Exits non-zero when a shard or TrackerWatchEventsTests fails, when no case
+# of that class is listed, or when fewer cases run than were dealt.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -64,8 +70,13 @@ LLVM_PROFILE_FILE="${quiet_profile}" \
 grep -v '(' "${work}/all.list" >"${work}/xctest.list"
 cases=$(wc -l <"${work}/xctest.list" | tr -d ' ')
 ((cases > 0)) || { echo "no XCTest cases listed" >&2; exit 1; }
-((shards > cases)) && shards=${cases}
-awk -v n="${shards}" -v d="${work}" '{ print > (d "/shard-" (NR - 1) % n ".list") }' "${work}/xctest.list"
+alone=TrackerWatchEventsTests
+grep -F ".${alone}/" "${work}/xctest.list" >"${work}/alone.list"
+grep -vF ".${alone}/" "${work}/xctest.list" >"${work}/shared.list"
+[[ -s "${work}/alone.list" ]] || { echo "no case of ${alone} listed" >&2; exit 1; }
+dealt=$(wc -l <"${work}/shared.list" | tr -d ' ')
+((shards > dealt)) && shards=${dealt}
+awk -v n="${shards}" -v d="${work}" '{ print > (d "/shard-" (NR - 1) % n ".list") }' "${work}/shared.list"
 
 # A run's coverage is its own: what an earlier run left would count too.
 ((${#coverage[@]})) && rm -f "${bin}"/codecov/*.profraw
@@ -97,7 +108,7 @@ stop_shards() {
 trap 'stop_shards; exit 143' TERM
 trap 'stop_shards; exit 130' INT
 
-echo "${cases} XCTest cases in ${shards} shards, $(grep -c '(' "${work}/all.list") Swift Testing beside"
+echo "${cases} XCTest cases: ${dealt} in ${shards} shards, then $((cases - dealt)) of ${alone}; $(grep -c '(' "${work}/all.list") Swift Testing beside"
 for ((k = 0; k < shards; k++)); do
   LLVM_PROFILE_FILE="${profile}" xcrun xctest -XCTest "$(paste -sd, "${work}/shard-${k}.list")" "${bundle}" \
     >"${work}/shard-${k}.log" 2>&1 &
@@ -108,6 +119,13 @@ failed=()
 for ((k = 0; k < shards; k++)); do
   wait "${pids[k]}" || failed+=("$((k + 1))")
 done
+pids=()
+
+# The machine is quiet of the shards now.
+LLVM_PROFILE_FILE="${profile}" xcrun xctest -XCTest "$(paste -sd, "${work}/alone.list")" "${bundle}" \
+  >"${work}/alone.log" 2>&1 &
+pids=($!)
+wait "${pids[0]}" || failed+=("${alone}")
 pids=()
 trap - TERM INT
 
@@ -120,17 +138,21 @@ for ((k = 0; k < shards; k++)); do
   executed=$(grep -E 'Executed [0-9]+ tests?' "${work}/shard-${k}.log" | tail -1 | sed -E 's/.*Executed ([0-9]+) tests?.*/\1/')
   ran=$((ran + ${executed:-0}))
 done
+echo "── ${alone}, alone"
+cat "${work}/alone.log"
+executed=$(grep -E 'Executed [0-9]+ tests?' "${work}/alone.log" | tail -1 | sed -E 's/.*Executed ([0-9]+) tests?.*/\1/')
+ran=$((ran + ${executed:-0}))
 echo "── Swift Testing"
 cat "${work}/swift-testing.log"
 
 code=0
 if ((${#failed[@]})); then
-  echo "failed shards: ${failed[*]} of ${shards}"
+  echo "failed: ${failed[*]} (shards of ${shards}, or ${alone})"
   code=1
 fi
 if ((ran != cases)); then
-  echo "the shards ran ${ran} XCTest cases of ${cases}"
+  echo "the shards and ${alone} ran ${ran} XCTest cases of ${cases}"
   code=1
 fi
-((code == 0)) && echo "${cases} XCTest cases passed in ${shards} shards"
+((code == 0)) && echo "${cases} XCTest cases passed in ${shards} shards and ${alone}"
 exit "${code}"

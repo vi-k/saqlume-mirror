@@ -8190,6 +8190,18 @@
       }
     }
   },
+  "trackerAcceptNearOf": "Accept “{stage}” #{task}",
+  "@trackerAcceptNearOf": {
+    "description": "The press of trackerAcceptNear under the owner's entry in an epic's feed whose words meant to accept the gate one of the epic's tasks waits at (task 256): the owner's words typed into the console of the epic's lead go to the epic's feed. It accepts that task's stage as its «Accept stage» does. {stage} is the gate's name in the task's workflow, {task} the task's number after «#».",
+    "placeholders": {
+      "stage": {
+        "type": "String"
+      },
+      "task": {
+        "type": "int"
+      }
+    }
+  },
   "trackerLimitContinueByWord": "or write “continue”",
   "@trackerLimitContinueByWord": {
     "description": "A quiet line under «Continue» of a tracker task stopped at a stage's limit: the owner's words go on too when a line of them ends with this word (tasks 72 and 170). The word in the quotes is the first the helper reads for this language (TrackerAcceptance in the helper); a test holds the two the same."

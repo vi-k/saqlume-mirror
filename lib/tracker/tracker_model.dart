@@ -1652,7 +1652,7 @@ final class TrackerTask {
     this.lost = false,
     this.tasks = const [],
     this.skipReasons = const {},
-    this.nearAccept,
+    this.nearAccepts = const [],
   });
 
   factory TrackerTask.fromJson(Map<String, Object?> json) {
@@ -1691,12 +1691,20 @@ final class TrackerTask {
                 .entries)
           if (value is String) key: value,
       }),
-      nearAccept: switch (json['near_accept']) {
-        {'entry': final num entry, 'stage': final String stage}
-            when entry >= 0 =>
-          (entry: entry.toInt(), stage: stage),
-        _ => null,
-      },
+      nearAccepts: List.unmodifiable([
+        for (final near in switch (json['near_accepts']) {
+          final List<Object?> marks => marks,
+          _ => const <Object?>[],
+        })
+          if (near
+              case {
+                'entry': final num entry,
+                'stage': final String stage,
+                'item': final num item,
+              }
+              when entry >= 0 && item > 0)
+            (entry: entry.toInt(), stage: stage, item: item.toInt()),
+      ]),
     );
   }
 
@@ -1732,12 +1740,18 @@ final class TrackerTask {
   /// reason of the latest skip.
   final Map<String, String> skipReasons;
 
-  /// The owner's entry that meant to accept the gate [stage] the item
-  /// waits at, and did not (task 256): its place among [entries]. The
-  /// feed offers «Accept» under it; a later entry of the owner's takes it
-  /// away. None, the helper read no such entry.
-  final ({int entry, String stage})? nearAccept;
+  /// The owner's entries of [entries] that meant to accept a gate, and
+  /// did not (task 256), in their order. The feed offers «Accept» under
+  /// each; a later entry of the owner's takes it away. In an epic's feed
+  /// one may be a task's of the epic: the words typed into the lead's
+  /// console go there. Empty, the helper read no such entry.
+  final List<TrackerNearAccept> nearAccepts;
 }
+
+/// The owner's entry of a feed that meant to accept gate [stage] item
+/// [item] waits at, and that the tracker did not count (task 256): its
+/// place [entry] among the feed's entries.
+typedef TrackerNearAccept = ({int entry, String stage, int item});
 
 /// A change the window asks of the tracker. Absent values are left out of the
 /// wire form, except where [TrackerPlace] says otherwise.

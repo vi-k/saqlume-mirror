@@ -247,7 +247,11 @@ its tasks stands in it as a section inside another, in that colour a step on,
 as a nested section of the Agents panel takes its parent's: a ground of it and
 a line of it round it, a little apart from the next. The words of a row lean toward the
 colour of what it stands on, as a row's in a section of the Agents panel: its
-block's colour, its epic's, or the grey of a release's section.
+block's colour, its epic's, or, in a release's section, that of the
+**Releases** block. Nothing quiet on a coloured plate keeps the grey: the pills
+**OPEN**, **WAITS**, **DEFERRED** and **CANCELLED**, the cards and their
+buttons lean to the plate's colour too, here, in a task's tab and at the top of
+the Conversation.
 
 **A task's page.** A click on a task, an epic or a release in any block, or on
 its banner, opens it at its one place in the centre. One a session in
@@ -354,28 +358,32 @@ heading `replace` to put your own text in its place, `drop` to remove the
 stage, or `after: key` or `before: key` to put a stage of your own beside
 another. Mark it `except: bug` to leave the stage out of bugs (or `feature`,
 `debt`), and write a `### Bug {type: bug}` heading under it for text that only
-bugs get. In an addition, name a stage by its `id`, as the starting file does:
-the workflow beneath may be in the other language, and a name will not be found
-there. The comment at the top of the file shows each of these as a heading to
-copy. What the file says nothing about comes from the workflow beneath it,
-which is yours under a project's addition, if you have one, and the standard
-otherwise, so what you change there reaches the addition by itself. The
-comments in a workflow file, in an addition and in a full copy, are not seen by
-agents. **Make a full copy**, shown while you have no file of your own, writes
-a whole file instead, which replaces the workflow beneath it and which you keep
-up yourself. **Edit**, **Make an addition** and **Make a full copy** open the
-file in the code editor. **View the standard** shows the standard in a tab of
-the window, and **Restore the standard…** deletes your file. **View what
-applies** writes out the workflow as the sessions get it, additions put
-together, each project's to a file of its own, and shows it in a tab as well;
-editing that file changes nothing. When the project's dialog shows a file in a
-tab, the dialog closes so that the tab can be seen. A file that does not read,
-or an addition that breaks a rule of the workflow, such as leaving a task
-without a gate at its last stage, is not used: the workflow beneath it applies,
-and the window says which of its lines is wrong. When saqlume brings a newer
-standard, the window offers to show it and to replace your full copy with it;
-an addition has nothing to replace, since the new standard reaches it by
-itself.
+bugs get. Mark a gate `accept:` with its name as the words that accept it say
+it: `## Ручная проверка {id: manual, gate, accept: ручную проверку}` gives
+«ручную проверку принимаю». The quiet line and the sessions name the gate so,
+and your words may use either this form or the name; in an addition the mark
+works without `replace` too. In an addition, name a stage by its `id`, as the
+starting file does: the workflow beneath may be in the other language, and a
+name will not be found there. The comment at the top of the file shows each of
+these but `accept:` as a heading to copy. What the file says nothing about comes from the
+workflow beneath it, which is yours under a project's addition, if you have
+one, and the standard otherwise, so what you change there reaches the addition
+by itself. The comments in a workflow file, in an addition and in a full copy,
+are not seen by agents. **Make a full copy**, shown while you have no file of
+your own, writes a whole file instead, which replaces the workflow beneath it
+and which you keep up yourself. **Edit**, **Make an addition** and **Make a
+full copy** open the file in the code editor. **View the standard** shows the
+standard in a tab of the window, and **Restore the standard…** deletes your
+file. **View what applies** writes out the workflow as the sessions get it,
+additions put together, each project's to a file of its own, and shows it in a
+tab as well; editing that file changes nothing. When the project's dialog shows
+a file in a tab, the dialog closes so that the tab can be seen. A file that
+does not read, or an addition that breaks a rule of the workflow, such as
+leaving a task without a gate at its last stage, is not used: the workflow
+beneath it applies, and the window says which of its lines is wrong. When
+saqlume brings a newer standard, the window offers to show it and to replace
+your full copy with it; an addition has nothing to replace, since the new
+standard reaches it by itself.
 
 **How stages go.** Under its buttons, **Project workflow…** counts how each
 stage of the task cycle went over the newest tasks, 10, 20, 50 or all, of one

@@ -141,7 +141,9 @@ final class TrackerTaskReleases {
 /// of a tab's heading (task 261) a rocket and a magnifier with their values
 /// ([trackerBarReleaseButton], [trackerBarFoundInButton]), side by side.
 /// There [readOnly] shows them with no menu, the release only when the task
-/// is in one and «found in» only when it is set. [releaseMenu]
+/// is in one and «found in» only when it is set, and [narrow] cuts their
+/// names shorter, for a narrow tab; the two wrap when they do not fit on a
+/// line, and a name too long for one is cut with an ellipsis. [releaseMenu]
 /// and [foundInMenu] are the menus' controllers, for one who must know
 /// whether they are open; none, their own.
 class TrackerTaskReleaseButtons extends StatefulWidget {
@@ -155,6 +157,7 @@ class TrackerTaskReleaseButtons extends StatefulWidget {
     this.onGrid = false,
     this.bar,
     this.readOnly = false,
+    this.narrow = false,
     this.releaseMenu,
     this.foundInMenu,
   });
@@ -167,6 +170,7 @@ class TrackerTaskReleaseButtons extends StatefulWidget {
   final bool onGrid;
   final TrackerBarLook? bar;
   final bool readOnly;
+  final bool narrow;
   final MenuController? releaseMenu;
   final MenuController? foundInMenu;
 
@@ -243,6 +247,7 @@ class _TrackerTaskReleaseButtonsState extends State<TrackerTaskReleaseButtons> {
                 : words.trackerBarChoose(releases.releaseTip(words, task)),
             lit: menu?.isOpen ?? false,
             onTap: menu == null ? null : () => toggle(menu),
+            narrow: widget.narrow,
           )
         : _button(
             '$prefix-release',
@@ -259,6 +264,7 @@ class _TrackerTaskReleaseButtonsState extends State<TrackerTaskReleaseButtons> {
                 : words.trackerBarChoose(releases.foundInTip(words, found)),
             lit: menu?.isOpen ?? false,
             onTap: menu == null ? null : () => toggle(menu),
+            narrow: widget.narrow,
           )
         : _button(
             '$prefix-found-in',
@@ -266,8 +272,8 @@ class _TrackerTaskReleaseButtonsState extends State<TrackerTaskReleaseButtons> {
             () => toggle(menu!),
           );
     if (bar != null && widget.readOnly) {
-      return Row(
-        mainAxisSize: MainAxisSize.min,
+      return Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           if (current != null) releaseButton(null),
           if (found != null) foundInButton(null),
@@ -334,7 +340,10 @@ class _TrackerTaskReleaseButtonsState extends State<TrackerTaskReleaseButtons> {
         ),
     ];
     if (bar != null) {
-      return Row(mainAxisSize: MainAxisSize.min, children: buttons);
+      return Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: buttons,
+      );
     }
     final gap = widget.onGrid
         ? TrackerGrid.of(ConsoleFont.of(context)).across(2)

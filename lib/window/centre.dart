@@ -1258,26 +1258,32 @@ class _CentrePagesState extends State<CentrePages> {
                             const SizedBox.shrink()
                           else if (trackerTabOf(shown) case final task?)
                             switch (widget.tracker) {
-                              final tracker? => TrackerTaskView(
-                                key: ValueKey(shown),
+                              final tracker? => _taskCards(
+                                tracker,
                                 project: task.project,
-                                number: task.number,
-                                book: tracker,
-                                links: widget.links,
-                                onOpenFile: (path) => _openBeside(files!, path),
-                                onOpenTask: (number) =>
-                                    _openItem(task.project, number),
-                                epicView: widget.window.layout
-                                    .trackerEpicViewOf(
-                                      task.project,
-                                      task.number,
-                                    ),
-                                onEpicView: (view) =>
-                                    widget.window.setTrackerEpicView(
-                                      task.project,
-                                      task.number,
-                                      view,
-                                    ),
+                                tabs: files!,
+                                page: TrackerTaskView(
+                                  key: ValueKey(shown),
+                                  project: task.project,
+                                  number: task.number,
+                                  book: tracker,
+                                  links: widget.links,
+                                  onOpenFile: (path) =>
+                                      _openBeside(files, path),
+                                  onOpenTask: (number) =>
+                                      _openItem(task.project, number),
+                                  epicView: widget.window.layout
+                                      .trackerEpicViewOf(
+                                        task.project,
+                                        task.number,
+                                      ),
+                                  onEpicView: (view) =>
+                                      widget.window.setTrackerEpicView(
+                                        task.project,
+                                        task.number,
+                                        view,
+                                      ),
+                                ),
                               ),
                               null => const SizedBox.shrink(),
                             }
@@ -1364,22 +1370,64 @@ class _CentrePagesState extends State<CentrePages> {
       // The cards of the tracker's tasks, made here, the tracker's block in
       // sight or not, for all the centre: their buttons stand on the task's
       // page (the owner's task 115, 2026-12-05).
-      return TrackerHeldCards(
-        book: widget.tracker,
-        project: folder,
-        onSend: widget.todo.shownSend,
-        onOpenItem: _openItem,
-        onAdd: key == null
-            ? null
-            : (project, epic) => _open(
-                key,
-                trackerNewTabPath(
-                  project,
-                  widget.tracker!.newDraftId(),
-                  epic: epic,
+      // Built anew as the To Do book hears of the console shown: its
+      // «To the current session» is told after the console's first frame,
+      // and the centre hears nothing of it otherwise (task 157, review).
+      return ListenableBuilder(
+        listenable: widget.todo,
+        builder: (context, _) => TrackerHeldCards(
+          book: widget.tracker,
+          project: folder,
+          onSend: widget.todo.shownSend,
+          onOpenItem: _openItem,
+          onAdd: key == null
+              ? null
+              : (project, epic) => _open(
+                  key,
+                  trackerNewTabPath(
+                    project,
+                    widget.tracker!.newDraftId(),
+                    epic: epic,
+                  ),
                 ),
-              ),
-        builder: (context, cards) => column,
+          builder: (context, cards) => column,
+        ),
+      );
+    },
+  );
+
+  /// [page], the tab of an item of [project], under the cards of
+  /// [project]'s own tracker: its card's buttons stand on it whether a
+  /// session's console is beside it or not, and whatever that session's
+  /// folder (task 157: «нет кнопки запуска задачи в самостоятельном окне
+  /// задачи»). «To the current session» takes it only to the console the To
+  /// Do book was last told of, and only while that console's project keeps
+  /// the same tracker: the book tells the sender and its project together,
+  /// and a sender of the console left behind never passes for the new one's
+  /// (task 157, review). A new epic's task opens beside it, among the tabs of
+  /// [tabs].
+  Widget _taskCards(
+    TrackerBook tracker, {
+    required String project,
+    required String tabs,
+    required Widget page,
+  }) => ListenableBuilder(
+    listenable: widget.todo,
+    builder: (context, _) {
+      final list = tracker.list(project);
+      final shown = widget.todo.shownProject;
+      final same =
+          shown != null && list != null && identical(list, tracker.list(shown));
+      return TrackerHeldCards(
+        book: tracker,
+        project: project,
+        onSend: same ? widget.todo.shownSend : null,
+        onOpenItem: _openItem,
+        onAdd: (project, epic) => _open(
+          tabs,
+          trackerNewTabPath(project, tracker.newDraftId(), epic: epic),
+        ),
+        builder: (context, cards) => page,
       );
     },
   );
@@ -1453,20 +1501,25 @@ class _CentrePagesState extends State<CentrePages> {
         case (final path?, final tracker?) when trackerTabOf(path) != null) {
       final item = trackerTabOf(path)!;
       final key = trackerPageKey(path);
-      return TrackerTaskView(
-        key: ValueKey(key),
+      return _taskCards(
+        tracker,
         project: item.project,
-        number: item.number,
-        book: tracker,
-        links: widget.links,
-        onOpenFile: (file) => _openBeside(key, file),
-        onOpenTask: (number) => _openItem(item.project, number),
-        epicView: widget.window.layout.trackerEpicViewOf(
-          item.project,
-          item.number,
+        tabs: key,
+        page: TrackerTaskView(
+          key: ValueKey(key),
+          project: item.project,
+          number: item.number,
+          book: tracker,
+          links: widget.links,
+          onOpenFile: (file) => _openBeside(key, file),
+          onOpenTask: (number) => _openItem(item.project, number),
+          epicView: widget.window.layout.trackerEpicViewOf(
+            item.project,
+            item.number,
+          ),
+          onEpicView: (view) =>
+              widget.window.setTrackerEpicView(item.project, item.number, view),
         ),
-        onEpicView: (view) =>
-            widget.window.setTrackerEpicView(item.project, item.number, view),
       );
     }
     if (controller.centreProject case final folder?) {

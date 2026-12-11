@@ -43,6 +43,7 @@ import 'package:saqlume/tracker/tracker_card.dart' show TrackerTaskCard;
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_new_view.dart';
 import 'package:saqlume/tracker/tracker_pill.dart' show TrackerPill;
+import 'package:saqlume/tracker/tracker_rows.dart' show TrackerHeldCards;
 import 'package:saqlume/tracker/tracker_task_view.dart' show TrackerTaskView;
 import 'package:saqlume/window/centre.dart';
 import 'package:saqlume/window/file_tabs_bar.dart';
@@ -64,6 +65,7 @@ import '../support/prepare_preset_images.dart';
 import '../support/snapshot_fixtures.dart';
 
 import '../support/todo_io.dart';
+import '../support/tracker_sessions_fakes.dart';
 import '../support/window_consoles.dart';
 
 void main() {
@@ -2172,13 +2174,16 @@ void main() {
       expect(window.layout.fileTabs[job]?.shown, path);
       expect(tab, findsOneWidget);
 
-      // With no tracker of the session's own, its page has no buttons of
-      // its card: the session says no folder, and the card's buttons are
-      // of its project's tracker.
+      // The session says no folder, and its page has the buttons of its
+      // own project's card all the same: «нет кнопки запуска задачи
+      // в самостоятельном окне задачи» (the owner's task 157).
       expect(find.byKey(const ValueKey('tracker-heading-mode')), findsOne);
       expect(
-        find.byKey(const ValueKey('tracker-card-remove-13')),
-        findsNothing,
+        find.descendant(
+          of: find.byKey(const ValueKey('tracker-heading-work')),
+          matching: find.byKey(const ValueKey('tracker-card-remove-13')),
+        ),
+        findsOne,
       );
       // A task of the session's own project: its page has its card's
       // buttons but the one that opens the page, «во вкладку задачи добавь
@@ -2209,6 +2214,136 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('tracker-tab-mode')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('tracker-tab-mode-auto')), findsOne);
+    });
+
+    /// The tracker of [project] with task 13 open, outside an epic, nobody
+    /// holding it.
+    Map<String, Object?> openTask(String project) => {
+      'number': 13,
+      'folder': '13-feed',
+      'is_epic': false,
+      'epic': null,
+      'title': 'The feed',
+      'status': 'open',
+      'order': 1024,
+      'created': '2026-11-19T15:40:00+05:00',
+      'closed': null,
+      'entries': 0,
+      'images': 0,
+      'header_broken': false,
+      'duplicate': false,
+    };
+
+    void replyTracker(String project) => helper
+      ..reply('tracker_list', {
+        'project': project,
+        'exists': true,
+        'revision': 1,
+        'items': [openTask(project)],
+        'aliases': <String, Object?>{},
+        'notes': null,
+      })
+      ..reply('tracker_task', {
+        'item': openTask(project),
+        'folder': '$project/.tracker/13-feed',
+        'body': 'Pictures in the feed, please.',
+        'entries': <Object?>[],
+      });
+
+    // «сейчас нет кнопки запуска задачи в самостоятельном окне задачи»
+    // (the owner's task 157): the page of a task with no console beside it
+    // has its card's buttons, and ▶ starts a new session at once, there
+    // being no current one to take it.
+    testWidgets("a task's own page has its card's buttons, ▶ starting a "
+        'new session at once', (tester) async {
+      const project = '/Users/owner/dev/app';
+      replyTracker(project);
+      final started = <NewSessionStart>[];
+      late TrackerBook book;
+      final todo = TodoBook();
+      addTearDown(todo.dispose);
+      final controller = await open(
+        tester,
+        window: window,
+        todo: todo,
+        tracker: (controller) =>
+            book = TrackerBook(controller)
+              ..sessions = fakeSessions(started: started),
+      );
+      await tester.runAsync(() => book.watch(project));
+      controller.showItem(trackerTabPath(project, 13));
+      await tester.pumpAndSettle();
+
+      final work = find.byKey(const ValueKey('tracker-heading-work'));
+      expect(
+        find.descendant(
+          of: work,
+          matching: find.byKey(const ValueKey('tracker-card-remove-13')),
+        ),
+        findsOne,
+      );
+      final play = find.descendant(
+        of: work,
+        matching: find.byKey(const ValueKey('tracker-play-13')),
+      );
+      expect(play, findsOne);
+      await tester.tap(play);
+      await tester.pumpAndSettle();
+      expect(
+        find.text(words.trackerToCurrentSession),
+        findsNothing,
+        reason: 'no menu',
+      );
+      final start = started.single as NewSessionForTracker;
+      expect(start.folder, project);
+      expect(start.prompt, words.trackerDoTaskPrompt(13, 'The feed'));
+    });
+
+    // The review of task 157's design, finding 1: the console shown tells
+    // the To Do book its «To the current session» a frame after it is
+    // built, and the cards of a task's tab kept the one of the console
+    // shown before until the centre was built again for something else.
+    testWidgets("a task's tab over a console another replaced takes the "
+        "new console's «To the current session»", (tester) async {
+      const project = '/Users/owner/dev/app';
+      replyTracker(project);
+      late TrackerBook book;
+      final todo = TodoBook();
+      addTearDown(todo.dispose);
+      final consoles = tabConsoles();
+      final controller = await open(
+        tester,
+        consoles: consoles,
+        window: window,
+        todo: todo,
+        tracker: (controller) =>
+            book = TrackerBook(controller)..sessions = fakeSessions(),
+        snapshot: snapshotJson(
+          agents: [
+            agentSessionJson(id: 'it', jobId: '975e0f1b', cwd: '~/dev/app'),
+            agentSessionJson(id: 'other', jobId: 'aaaaaaaa', cwd: '~/dev/app'),
+          ],
+        ),
+      );
+      await tester.runAsync(() => book.watch(project));
+      window.openFileTab('job:aaaaaaaa', trackerTabPath(project, 13));
+      await show(tester, controller, consoles, '975e0f1b');
+      expect(todo.shownJob, '975e0f1b');
+      final before = todo.shownSend;
+
+      await show(tester, controller, consoles, 'aaaaaaaa');
+      expect(todo.shownJob, 'aaaaaaaa');
+      expect(todo.shownSend, isNot(before));
+      final cards = tester.widget<TrackerHeldCards>(
+        find
+            .ancestor(
+              of: find.byKey(const ValueKey('tracker-play-13')),
+              matching: find.byType(TrackerHeldCards),
+            )
+            .first,
+      );
+      expect(cards.project, project);
+      expect(cards.onSend, todo.shownSend);
     });
 
     // «нужен где-то в Беседе в одном месте список предложений, чтобы не

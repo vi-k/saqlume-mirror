@@ -1,0 +1,6 @@
+# set_stage to the stage the task waits on takes it back to work there on the last stage too, where a redo must go back. Task 264.
+in: StageOK
+property: SessionKeepsTheWait
+world: stages_l
+-     /\ k \in KeysOf(i) /\ (k # stage[i] \/ (OwnerWaits(i) /\ k # Last))
++     /\ k \in KeysOf(i) /\ (k # stage[i] \/ OwnerWaits(i))

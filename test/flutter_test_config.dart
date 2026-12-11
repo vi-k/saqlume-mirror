@@ -25,8 +25,8 @@ import 'support/rounding_golden_comparator.dart';
 /// suite spent most of its ten minutes waiting (task 146; the cases that
 /// failed waiting, task 253). The look is the window's own backstop
 /// (task 210) and the files are real; what the events themselves do is
-/// the subject of `folder_watcher_test.dart` and `todo_book_test.dart`,
-/// which make watchers of their own.
+/// the subject of the files tagged `fsevents`, which make watchers of their
+/// own and run alone, after the suite (`scripts/check.sh`).
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   stdin.listen((_) {}, onDone: () => exit(1));
   FolderWatcher.shared = FolderWatcher(

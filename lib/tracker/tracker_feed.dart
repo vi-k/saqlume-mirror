@@ -87,6 +87,11 @@ final class TrackerPictureSizes {
   }
 }
 
+/// «Accept» under the owner's words that meant to accept the gate [stage]
+/// item [item] waits at (task 256): [stage] the stage's name, the press
+/// [onPressed] the same as «Accept stage» of that item.
+typedef TrackerNearPress = ({int item, String stage, VoidCallback onPressed});
+
 /// The feed of [task] on a page of its own, as the Conversation draws a
 /// session's ([trackerPage]). It opens at [spot], or at its newest entry,
 /// and says where it is read as it scrolls ([onSpot]). A link to a task,
@@ -116,7 +121,7 @@ class TrackerFeed extends StatefulWidget {
     this.files,
     this.onDecideOffer,
     this.decidingOffers = const {},
-    this.onAcceptNear,
+    this.acceptNear = const {},
     this.acceptingNear = false,
   });
 
@@ -131,11 +136,12 @@ class TrackerFeed extends StatefulWidget {
   /// take no second press.
   final Set<int> decidingOffers;
 
-  /// The owner's press of «Accept» under their entry that meant to accept
-  /// the gate the item waits at, and that the tracker did not count
-  /// ([TrackerTask.nearAccept], task 256): the same as «Accept stage».
-  /// None, and the entry offers nothing.
-  final VoidCallback? onAcceptNear;
+  /// The owner's presses of «Accept» under their entries that meant to
+  /// accept a gate, and that the tracker did not count
+  /// ([TrackerTask.nearAccepts], task 256), by the entry's place: each the
+  /// same as «Accept stage» of the item it names. An entry with none
+  /// offers nothing.
+  final Map<int, TrackerNearPress> acceptNear;
 
   /// Whether that press is on its way: «Accept» stays, quiet, and takes no
   /// second press.
@@ -457,7 +463,7 @@ class TrackerFeedState extends State<TrackerFeed> {
       DateTime(now.year, now.month, now.day),
       widget.readOnly,
       widget.stages,
-      widget.onAcceptNear != null,
+      widget.acceptNear.keys.join(','),
     );
     if (_page case final page? when of == _pageOf) return page;
     _pageOf = of;
@@ -472,9 +478,7 @@ class TrackerFeedState extends State<TrackerFeed> {
       request: widget.request,
       requestEdits: widget.requestEdits,
       fileRows: fileRows,
-      acceptNear: widget.onAcceptNear == null
-          ? null
-          : widget.task.nearAccept?.entry,
+      acceptNear: widget.acceptNear.keys.toSet(),
       stageName: switch (widget.stages) {
         final stages? => (
           key,
@@ -899,27 +903,23 @@ class TrackerFeedState extends State<TrackerFeed> {
       }
     }
     final decide = widget.onDecideOffer;
-    final acceptNear = widget.onAcceptNear;
     for (final entry in [?page.request, ...page.entries]) {
       final offer = entry.offerOpen && decide != null ? entry.offer : null;
-      final near = entry.acceptNear && acceptNear != null;
-      if (entry.pictures.isEmpty && !entry.read && offer == null && !near) {
+      final near = entry.acceptNear ? widget.acceptNear[entry.index] : null;
+      if (entry.pictures.isEmpty &&
+          !entry.read &&
+          offer == null &&
+          near == null) {
         continue;
       }
       final span = _spanOf(page, entry.frame);
       if (span == null || span.bottom < 0 || span.top > height) continue;
       // «Accept» under the owner's words the tracker did not count as
       // acceptance, on the blank last line of their frame, where an open
-      // offer's decisions stand (task 256).
-      if (near) {
+      // offer's decisions stand (task 256); under words in an epic's feed
+      // for one of its tasks, with the task's number.
+      if (near != null) {
         final words = AppLocalizations.of(context)!;
-        final key = widget.task.nearAccept?.stage ?? '';
-        final name =
-            widget.stages
-                ?.where((stage) => stage.id == key)
-                .firstOrNull
-                ?.name ??
-            key;
         children.add(
           Positioned(
             left: MdFrame.lead * _cell.width,
@@ -927,9 +927,13 @@ class TrackerFeedState extends State<TrackerFeed> {
             height: pitch,
             child: _passing(
               TrackerActionWord(
-                key: ValueKey('tracker-accept-near-${entry.index}'),
-                word: words.trackerAcceptNear(name),
-                onPressed: widget.acceptingNear ? null : acceptNear,
+                key: ValueKey(
+                  'tracker-accept-near-${near.item}-${entry.index}',
+                ),
+                word: near.item == widget.task.item.number
+                    ? words.trackerAcceptNear(near.stage)
+                    : words.trackerAcceptNearOf(near.stage, near.item),
+                onPressed: widget.acceptingNear ? null : near.onPressed,
               ),
             ),
           ),
@@ -1343,12 +1347,20 @@ class TrackerActionWord extends StatefulWidget {
     required this.onPressed,
     this.lit = false,
     this.enabled = true,
+    this.quiet,
+    this.loud,
   });
 
   final String word;
   final VoidCallback? onPressed;
   final bool lit;
   final bool enabled;
+
+  /// Its colour, and its colour under the pointer, on a plate: the plate's
+  /// quiet and loud words, as on a release's tab (task 265); the feed's time
+  /// colour and the line's words with none.
+  final Color? quiet;
+  final Color? loud;
 
   @override
   State<TrackerActionWord> createState() => _ActionWordState();
@@ -1373,8 +1385,8 @@ class _ActionWordState extends State<TrackerActionWord> {
             timeColour(brightness, consoleTheme(brightness).foreground),
           )
         : on
-        ? line
-        : timeColour(brightness, line);
+        ? widget.loud ?? line
+        : widget.quiet ?? timeColour(brightness, line);
     return MouseRegion(
       cursor: pressable ? SystemMouseCursors.click : MouseCursor.defer,
       onEnter: (_) => setState(() => _on = true),

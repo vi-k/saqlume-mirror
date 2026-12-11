@@ -771,19 +771,20 @@ void main() {
       List<Map<String, Object?>>? entries,
       ValueChanged<int>? onOpenTask,
       Locale locale = const Locale('en'),
-      Map<String, Object?>? nearAccept,
+      List<Map<String, Object?>>? nearAccepts,
+      List<Map<String, Object?>> others = const [],
     }) async {
       final row = item ?? _task13();
-      helper.reply('tracker_list', _list([row]));
+      helper.reply('tracker_list', _list([row, ...others]));
       helper.reply('tracker_task', {
         'item': row,
         'folder': '/tmp/13-task',
         'body': 'The request.',
         'entries': entries ?? [_note(_offer)],
         'files': <Object?>[],
-        'near_accept': ?nearAccept,
+        'near_accepts': ?nearAccepts,
       });
-      helper.reply('tracker_change', _list([row], rev: 2));
+      helper.reply('tracker_change', _list([row, ...others], rev: 2));
       final controller = AppController(
         client: HelperClient(
           transport: helper,
@@ -808,7 +809,7 @@ void main() {
           home: Material(
             child: TrackerTaskView(
               project: _project,
-              number: 13,
+              number: row['number']! as int,
               book: book,
               links: _links,
               onOpenTask: onOpenTask,
@@ -1403,9 +1404,11 @@ void main() {
           tester,
           item: noOffers,
           entries: words,
-          nearAccept: {'entry': 1, 'stage': 'acceptance'},
+          nearAccepts: [
+            {'entry': 1, 'stage': 'acceptance', 'item': 13},
+          ],
         );
-        final press = _key('tracker-accept-near-1');
+        final press = _key('tracker-accept-near-13-1');
         expect(
           find.descendant(
             of: press,
@@ -1431,14 +1434,70 @@ void main() {
       testWidgets('no mark, or a mark of a stage the task left, offers '
           'nothing', (tester) async {
         await pumpTab(tester, item: noOffers, entries: words);
-        expect(_key('tracker-accept-near-1'), findsNothing);
+        expect(_key('tracker-accept-near-13-1'), findsNothing);
         await pumpTab(
           tester,
           item: noOffers,
           entries: words,
-          nearAccept: {'entry': 1, 'stage': 'build'},
+          nearAccepts: [
+            {'entry': 1, 'stage': 'build', 'item': 13},
+          ],
         );
-        expect(_key('tracker-accept-near-1'), findsNothing);
+        expect(_key('tracker-accept-near-13-1'), findsNothing);
+      });
+
+      // The review of task 256, finding 1: the owner's words typed into
+      // the lead's console go to the epic's feed; «Accept» under them
+      // there names the task, and the press accepts the task's gate.
+      testWidgets('under words in the epic\'s feed, the press names the '
+          'task and accepts its gate', (tester) async {
+        final epic = _itemJson(
+          12,
+          isEpic: true,
+          folder: '12-epic',
+          more: {'stage': 'plan'},
+        );
+        final task = {..._task13(offers: const []), 'epic': 12};
+        await pumpTab(
+          tester,
+          item: epic,
+          others: [task],
+          entries: [
+            _note('ready for review by claude app'),
+            {
+              'at': '2026-12-06 10:20',
+              'author': 'owner',
+              'text': '#13 fine, accept',
+            },
+          ],
+          nearAccepts: [
+            {'entry': 1, 'stage': 'acceptance', 'item': 13},
+          ],
+        );
+        final press = _key('tracker-accept-near-13-1');
+        expect(
+          find.descendant(
+            of: press,
+            matching: find.text('Accept “Acceptance” #13'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          en.trackerAcceptNearOf('Acceptance', 13),
+          'Accept “Acceptance” #13',
+        );
+        expect(ru.trackerAcceptNearOf('Приёмка', 13), 'Принять «Приёмка» #13');
+        helper.reply('tracker_change', _list([epic, task], rev: 2));
+        await tester.tap(press);
+        await settle(tester);
+        expect(changes(), [
+          {
+            'kind': 'accept_stage',
+            'number': 13,
+            'stage': 'acceptance',
+            'since': 4,
+          },
+        ]);
       });
 
       test('the task reads the mark; a broken one is none', () {
@@ -1448,15 +1507,26 @@ void main() {
           'body': 'The request.',
           'entries': words,
           'files': <Object?>[],
-          'near_accept': mark,
+          'near_accepts': mark,
         });
-        expect(read({'entry': 1, 'stage': 'acceptance'}).nearAccept, (
-          entry: 1,
-          stage: 'acceptance',
-        ));
-        expect(read(null).nearAccept, isNull);
-        expect(read({'entry': -1, 'stage': 'acceptance'}).nearAccept, isNull);
-        expect(read({'entry': 1}).nearAccept, isNull);
+        expect(
+          read([
+            {'entry': 1, 'stage': 'acceptance', 'item': 13},
+            {'entry': -1, 'stage': 'acceptance', 'item': 13},
+            {'entry': 1, 'stage': 'acceptance'},
+            {'entry': 1, 'item': 13},
+            {'entry': 2, 'stage': 'plan', 'item': 12},
+          ]).nearAccepts,
+          [
+            (entry: 1, stage: 'acceptance', item: 13),
+            (entry: 2, stage: 'plan', item: 12),
+          ],
+        );
+        expect(read(null).nearAccepts, isEmpty);
+        expect(
+          read({'entry': 1, 'stage': 'acceptance', 'item': 13}).nearAccepts,
+          isEmpty,
+        );
       });
     });
 

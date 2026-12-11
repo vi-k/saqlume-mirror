@@ -66,6 +66,10 @@ enum TrackerAcceptance {
         /// its stem, as a stage's name.
         let task: String
         let epic: String
+        /// The words that deny what follows them in a piece («не
+        /// принимаю», «do not accept»): a word of acceptance after one is
+        /// no acceptance meant (task 256).
+        let not: [String]
         /// Whether the phrase writes the name before the word of acceptance
         /// («требования принимаю») or after it («accept requirements»). The
         /// owner may write either.
@@ -81,10 +85,15 @@ enum TrackerAcceptance {
         case .ru:
             Words(
                 accept: "принимаю", skip: ["пропусти", "пропускай"], and: ["и"],
-                goOn: ["продолжай", "продолжи"], task: "задачу", epic: "эпик", nameFirst: true, cyrillic: true)
+                goOn: ["продолжай", "продолжи"], task: "задачу", epic: "эпик", not: ["не"], nameFirst: true,
+                cyrillic: true)
         case .en:
             Words(
                 accept: "accept", skip: ["skip"], and: ["and"], goOn: ["continue"], task: "task", epic: "epic",
+                not: [
+                    "not", "don't", "don’t", "dont", "doesn't", "doesn’t", "won't", "won’t", "can't", "can’t",
+                    "cannot",
+                ],
                 nameFirst: false, cyrillic: false)
         }
     }
@@ -99,20 +108,56 @@ enum TrackerAcceptance {
     /// item [number]'s `#` when given (task 256): «#256 требования
     /// принимаю», «#256 accept requirements», on the last stage «#256
     /// задачу принимаю». The name as the workflow writes it, in lower
-    /// case; one that would not read back («Ревью?») gives way to the
-    /// stage's key. The tracker reads the phrase as it says it, always.
+    /// case, in Russian as the object of the word ([accusative]: «пробу
+    /// принимаю», not «проба принимаю», the owner's word of 2026-12-11);
+    /// a gate's `accept` form, when the workflow gives one, comes before
+    /// the name in every language, as written but in lower case («ручную
+    /// проверку»). One that would not read back («Ревью?») gives way to the
+    /// next, the stage's key last. The tracker reads the phrase as it says
+    /// it, always.
     static func phrase(number: Int? = nil, gate: Gate, language: AppLanguage.Resolved) -> String {
         let words = words(language)
         let item = gate.kind == .epic ? words.epic : words.task
         var subjects: [String] = []
         if gate.last { subjects.append(item) }
-        if let stage = gate.stage { subjects += [stage.name.lowercased(), stage.id] }
+        if let stage = gate.stage {
+            if let form = stage.acceptName { subjects.append(form.lowercased()) }
+            let name = stage.name.lowercased()
+            if words.cyrillic { subjects.append(accusative(name)) }
+            subjects += [name, stage.id]
+        }
         subjects.append(item)
         func said(_ subject: String) -> String {
             words.nameFirst ? "\(subject) \(words.accept)" : "\(words.accept) \(subject)"
         }
         let subject = subjects.first { parse(said($0), language: language, gate: gate, ahead: []) != nil } ?? item
         return (number.map { "#\($0) " } ?? "") + said(subject)
+    }
+
+    /// [name], a stage's name in lower case, as the object of «принимаю»:
+    /// the leading adjectives and the first noun after them in the
+    /// accusative of a thing, the words after it as written («ручная
+    /// проверка кода» → «ручную проверку кода»). A thing's accusative
+    /// differs from its nominative only in the feminine singular: «-ая»
+    /// and «-яя» become «-ую» and «-юю», «-а» and «-я» become «-у» and «-ю»;
+    /// a plural of «-ание», «-ение» («требования», «изменения») keeps its
+    /// «-ния». The tracker reads a name by its stems, so either case is
+    /// read.
+    static func accusative(_ name: String) -> String {
+        var done = false
+        return name.split(separator: " ", omittingEmptySubsequences: false).map { raw -> String in
+            let word = String(raw)
+            guard !done else { return word }
+            for (from, to) in [("ая", "ую"), ("яя", "юю")] where word.count > 2 && word.hasSuffix(from) {
+                return String(word.dropLast(2)) + to
+            }
+            done = true
+            if ["ания", "ения", "яния"].contains(where: word.hasSuffix) { return word }
+            for (from, to) in [("а", "у"), ("я", "ю")] where word.count > 1 && word.hasSuffix(from) {
+                return String(word.dropLast()) + to
+            }
+            return word
+        }.joined(separator: " ")
     }
 
     /// The phrase that tells task [number], stopped at a stage's limit, to
@@ -150,13 +195,28 @@ enum TrackerAcceptance {
     }
 
     /// Whether a line of [entry], read as [parse] reads it for the user's
-    /// [language], has a word of acceptance as a word of its own, whatever
-    /// stands around it (task 256): the owner meant to accept, and the
-    /// window offers the press under such an entry [parse] did not count.
+    /// [language], has a word of acceptance as a word of its own in a piece
+    /// that neither asks nor denies it (task 256): the owner meant to
+    /// accept, and the window offers the press under such an entry [parse]
+    /// did not count. A piece with a «?» asks («что я тут принимаю?»), and
+    /// one with a word of denial before the word («требования не
+    /// принимаю», «do not accept») refuses: neither meant to accept (the
+    /// review of task 256, finding 3).
     static func mentionsAccepting(_ entry: String, language: AppLanguage.Resolved) -> Bool {
         let read = languages(for: language).map(words)
+        func isAccept(_ word: String) -> Bool { read.contains { same(word, $0.accept, cyrillic: $0.cyrillic) } }
+        func isNot(_ word: String) -> Bool {
+            read.contains { language in language.not.contains { same(word, $0, cyrillic: language.cyrillic) } }
+        }
         return lines(of: entry).contains { line in
-            pieces(of: line).contains { mentions($0, read.map { [$0.accept] }, read) }
+            pieces(of: line).contains { piece in
+                guard !piece.contains("?") else { return false }
+                let words = piece.split(separator: " ").map {
+                    $0.trimmingCharacters(in: CharacterSet.letters.union(.decimalDigits).inverted)
+                }
+                guard let at = words.firstIndex(where: isAccept) else { return false }
+                return !words[..<at].contains(where: isNot)
+            }
         }
     }
 
@@ -281,7 +341,8 @@ enum TrackerAcceptance {
 
     /// Whether [piece] accepts [gate] (task 256): the word of acceptance
     /// of a language of [read] first or last, and the other words, all of
-    /// them, the name of the gate's stage or its key, or on the last stage
+    /// them, the name of the gate's stage, its `accept` form or its key
+    /// ([names]), or on the last stage
     /// the item's word («задачу», «task»). No «?» in it.
     private static func accepts(_ piece: String, read: [Words], gate: Gate) -> Bool {
         guard !piece.contains("?") else { return false }
@@ -405,10 +466,11 @@ enum TrackerAcceptance {
         return ahead.filter { names(phrase, $0, isAnd: isAnd) }.map(\.id)
     }
 
-    /// Whether the words of [phrase] are, all of them, the name of [stage]
-    /// or its key: every word of the name given by a word of the phrase
-    /// and every word of the phrase giving one, by their stems
-    /// (`TrackerStageRules.stem`, task 127), and in Latin letters too;
+    /// Whether the words of [phrase] are, all of them, the name of [stage],
+    /// its `accept` form (task 256) or its key: every word of the name, or
+    /// of the form, given by a word of the phrase and every word of the
+    /// phrase giving one, by their stems (`TrackerStageRules.stem`, task
+    /// 127), and in Latin letters too;
     /// each word of the phrase gives a word of the name of its own
     /// («design and and plan», «planning and and», the codex review of task
     /// 170, rounds 2 and 3). A conjunction of [isAnd] gives itself in any
@@ -417,7 +479,15 @@ enum TrackerAcceptance {
         _ phrase: [String], _ stage: TrackerStage, isAnd: (String) -> Bool = { _ in false }
     ) -> Bool {
         if phrase.count == 1, phrase[0].lowercased() == stage.id.lowercased() { return true }
-        let parts = TrackerStageRules.wordRanges(stage.name).map { String(stage.name[$0]) }
+        return ([stage.name] + (stage.acceptName.map { [$0] } ?? [])).contains {
+            names(phrase, written: $0, isAnd: isAnd)
+        }
+    }
+
+    /// Whether the words of [phrase] are, all of them, the words of
+    /// [written], a stage's name or its `accept` form, as [names] reads it.
+    private static func names(_ phrase: [String], written: String, isAnd: (String) -> Bool) -> Bool {
+        let parts = TrackerStageRules.wordRanges(written).map { String(written[$0]) }
         guard !parts.isEmpty, phrase.count <= parts.count else { return false }
         func gives(_ word: String, _ part: String) -> Bool {
             Self.gives(word, part) || (isAnd(word) && isAnd(part) && fold(word) == fold(part))

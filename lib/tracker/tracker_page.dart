@@ -274,10 +274,10 @@ const trackerPictureFill = '⠀';
 /// the folder's files, which the feed puts over the page there. A null
 /// [request] has no frame.
 ///
-/// [acceptNear] is the place of the owner's entry under which the feed
-/// offers «Accept» (task 256, [TrackerTask.nearAccept]): a blank line is
-/// left under its words for it. None, and no entry has one; the request,
-/// which is no entry after a handing over, never does.
+/// [acceptNear] are the places of the owner's entries under which the feed
+/// offers «Accept» (task 256, [TrackerTask.nearAccepts]): a blank line is
+/// left under their words for it. The request, which is no entry after a
+/// handing over, never has one.
 TrackerPage trackerPage(
   TrackerTask task, {
   required AppLocalizations words,
@@ -290,7 +290,7 @@ TrackerPage trackerPage(
   String? request,
   bool requestEdits = false,
   int fileRows = 0,
-  int? acceptNear,
+  Set<int> acceptNear = const {},
 }) {
   final open = !task.item.duplicate && !task.item.headerBroken && !readOnly;
   final replies = trackerRepliesOf(task);
@@ -403,7 +403,7 @@ TrackerPage trackerPage(
     // The owner's words the tracker did not count as acceptance: a blank
     // line under them for «Accept» (task 256).
     final near =
-        open && !asked && entry.author == 'owner' && index == acceptNear;
+        open && !asked && entry.author == 'owner' && acceptNear.contains(index);
     final edited = edit != null
         ? _requestEditBody(words, edit)
         : offer != null

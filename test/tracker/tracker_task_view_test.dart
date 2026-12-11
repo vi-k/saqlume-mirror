@@ -538,6 +538,16 @@ void main() {
   String fieldText(WidgetTester tester, String key) =>
       tester.widget<TextField>(_key(key)).controller!.text;
 
+  /// The folder's name as the bar shows it while not edited.
+  String folderName(WidgetTester tester) =>
+      tester.widget<Text>(_key('tracker-task-folder-name')).data!;
+
+  /// Presses the folder's name, which opens its field with the keys.
+  Future<void> openFolder(WidgetTester tester) async {
+    await tester.tap(_key('tracker-task-folder-button'));
+    await tester.pumpAndSettle();
+  }
+
   /// The mouse of a test: one, as the pointer of a Mac is.
   TestGesture? theMouse;
   Future<TestGesture> mouseOf(WidgetTester tester) async {
@@ -724,7 +734,7 @@ void main() {
       expect(feedText(tester), contains('line ${lines - 1}'));
       // The folder, the kind, the epic and the mode on one line of the bar,
       // in that order, in a wide tab.
-      final folder = tester.getRect(_key('tracker-task-folder'));
+      final folder = tester.getRect(_key('tracker-task-folder-name'));
       final kind = tester.getRect(_key('tracker-tab-type'));
       final epic = tester.getRect(_key('tracker-tab-epic'));
       final mode = tester.getRect(_key('tracker-tab-mode'));
@@ -1038,11 +1048,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    for (final key in [
-      'tracker-task-title',
-      'tracker-task-folder',
-      'tracker-task-tags',
-    ]) {
+    void ownCursor(String key) {
       expect(
         tester.widget<TextField>(_key(key)).showCursor,
         isNull,
@@ -1054,6 +1060,11 @@ void main() {
         reason: key,
       );
     }
+
+    ownCursor('tracker-task-title');
+    ownCursor('tracker-task-tags');
+    await openFolder(tester);
+    ownCursor('tracker-task-folder');
   });
 
   // «сейчас при добавлении новой строки в "Что надо сделать" поле не
@@ -1768,7 +1779,7 @@ void main() {
     tester,
   ) async {
     await pumpTab(tester);
-    expect(fieldText(tester, 'tracker-task-folder'), 'feed');
+    expect(folderName(tester), 'feed');
     expect(find.text('13-'), findsOneWidget);
     // A title of its own that the folder does not follow offers nothing:
     // the title was not changed here.
@@ -1779,6 +1790,7 @@ void main() {
       ...task(),
       'item': {..._item(), 'folder': '13-novoe-imya'},
     });
+    await openFolder(tester);
     await tester.enterText(_key('tracker-task-folder'), 'Новое имя!');
     await answered(
       tester,
@@ -1788,7 +1800,7 @@ void main() {
     expect(changes(), [
       {'kind': 'rename_folder', 'number': 13, 'slug': 'novoe-imya'},
     ]);
-    expect(fieldText(tester, 'tracker-task-folder'), 'novoe-imya');
+    expect(folderName(tester), 'novoe-imya');
   });
 
   // «добавить задачам теги. при нажатии на тег, показывать все задачи по
@@ -1810,11 +1822,11 @@ void main() {
     // own.
     expect(
       tester.getCenter(find.text('ui')).dy,
-      closeTo(tester.getCenter(_key('tracker-task-folder')).dy, 1),
+      closeTo(tester.getCenter(_key('tracker-task-folder-name')).dy, 1),
     );
     expect(
       tester.getTopLeft(find.text('ui')).dx,
-      greaterThan(tester.getTopRight(_key('tracker-task-folder')).dx),
+      greaterThan(tester.getTopRight(_key('tracker-task-folder-name')).dx),
     );
 
     await tester.tap(_key('tracker-task-tag-db'));
@@ -1941,22 +1953,27 @@ void main() {
 
   testWidgets('a folder name let go without Enter stands back', (tester) async {
     await pumpTab(tester);
+    await openFolder(tester);
     await tester.enterText(_key('tracker-task-folder'), 'other');
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pump();
-    expect(fieldText(tester, 'tracker-task-folder'), 'feed');
+    await tester.pumpAndSettle();
+    expect(_key('tracker-task-folder'), findsNothing);
+    expect(folderName(tester), 'feed');
 
+    await openFolder(tester);
     await tester.enterText(_key('tracker-task-folder'), 'other');
     await tester.tap(_key('tracker-comment'));
     await tester.pumpAndSettle();
-    expect(fieldText(tester, 'tracker-task-folder'), 'feed');
+    expect(_key('tracker-task-folder'), findsNothing);
+    expect(folderName(tester), 'feed');
 
     // Nothing to keep, or the name it has: nothing goes.
     for (final name in ['  !! ', 'Feed']) {
+      await openFolder(tester);
       await tester.enterText(_key('tracker-task-folder'), name);
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
-      expect(fieldText(tester, 'tracker-task-folder'), 'feed', reason: name);
+      expect(folderName(tester), 'feed', reason: name);
     }
     expect(changes(), isEmpty);
   });
@@ -2031,6 +2048,78 @@ void main() {
       {'kind': 'edit', 'number': 13, 'title': 'Pictures'},
       {'kind': 'edit', 'number': 13, 'title': 'Feed'},
     ]);
+  });
+
+  testWidgets('a refused rename stands back to the name it had', (
+    tester,
+  ) async {
+    await pumpTab(tester);
+    helper.refuse(
+      'tracker_change',
+      code: 'tracker_write_failed',
+      message: 'Could not write.',
+    );
+    await openFolder(tester);
+    await tester.enterText(_key('tracker-task-folder'), 'other');
+    await answered(
+      tester,
+      () => tester.testTextInput.receiveAction(TextInputAction.done),
+    );
+    expect(find.text('Could not write.'), findsOneWidget);
+    expect(_key('tracker-task-folder'), findsNothing);
+    expect(folderName(tester), 'feed');
+  });
+
+  // «до 200 pt (узкая — 130) с многоточием» (the design of task 261): a
+  // field draws none, the name shown is words (the review of task 261,
+  // finding 4).
+  testWidgets('a long folder name ends in an ellipsis, whole in its field', (
+    tester,
+  ) async {
+    const slug = 'posle-togo-kak-zadacha-vzyata-v-rabotu';
+    await pumpTab(
+      tester,
+      answer: {
+        ...task(),
+        'item': {..._item(), 'folder': '13-$slug'},
+      },
+    );
+    expect(
+      find.descendant(
+        of: _key('tracker-task-bar'),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Text &&
+              widget.data == slug &&
+              widget.overflow == TextOverflow.ellipsis &&
+              widget.maxLines == 1 &&
+              widget.softWrap == false,
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      tester.getSize(_key('tracker-task-folder-name')).width,
+      lessThanOrEqualTo(200),
+    );
+    expect(tipOf(tester, 'tracker-task-folder-button'), contains(slug));
+
+    // A button one presses, as a reader of the screen does too.
+    final semantics = tester.ensureSemantics();
+    await tester.pump();
+    final button = find.semantics.byLabel(RegExp(slug));
+    expect(
+      button.evaluate().single,
+      isSemantics(isButton: true, hasTapAction: true),
+    );
+    tester.semantics.tap(button);
+    await tester.pumpAndSettle();
+    semantics.dispose();
+    expect(fieldText(tester, 'tracker-task-folder'), slug);
+    expect(
+      tester.widget<TextField>(_key('tracker-task-folder')).focusNode!.hasFocus,
+      isTrue,
+    );
   });
 
   testWidgets('a refused title goes again on the next Enter', (tester) async {
@@ -4974,7 +5063,7 @@ void main() {
       // On the bar, as a live task's.
       expect(
         tester.getCenter(_key('tracker-tab-type')).dy,
-        closeTo(tester.getCenter(_key('tracker-task-folder')).dy, 1),
+        closeTo(tester.getCenter(_key('tracker-task-folder-name')).dy, 1),
       );
       await tester.tap(_key('tracker-tab-type'), warnIfMissed: false);
       await tester.pumpAndSettle();
@@ -4995,11 +5084,24 @@ void main() {
       );
       expect(_key('tracker-task-tags-edit'), findsNothing);
       expect(_key('tracker-tab-mode'), findsNothing);
-      await tester.tap(_key('tracker-task-folder'), warnIfMissed: false);
+      final folder = tester.getSize(_key('tracker-task-folder-name'));
+      await tester.tap(_key('tracker-task-folder-name'), warnIfMissed: false);
       await tester.pumpAndSettle();
+      // A press does not open the field of the name, nor the frame of an
+      // edit around it (the review of task 261, finding 2).
+      expect(_key('tracker-task-folder'), findsNothing);
+      expect(tester.getSize(_key('tracker-task-folder-name')), folder);
       expect(
-        tester.widget<TextField>(_key('tracker-task-folder')).readOnly,
-        isTrue,
+        find.ancestor(
+          of: _key('tracker-task-folder-name'),
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is Container &&
+                widget.decoration is BoxDecoration &&
+                (widget.decoration! as BoxDecoration).border != null,
+          ),
+        ),
+        findsNothing,
       );
       expect(changes(), isEmpty);
     });
@@ -5011,9 +5113,15 @@ void main() {
       expect(taskReads(), 0);
       expect(feedText(tester), contains('As it is'));
       expect(_key('tracker-comment'), findsNothing);
-      for (final field in ['tracker-task-title', 'tracker-task-folder']) {
-        expect(tester.widget<TextField>(_key(field)).readOnly, isTrue);
-      }
+      expect(
+        tester.widget<TextField>(_key('tracker-task-title')).readOnly,
+        isTrue,
+      );
+      // No field of the folder's name: it only shows.
+      expect(_key('tracker-task-folder'), findsNothing);
+      await tester.tap(_key('tracker-task-folder-name'), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(_key('tracker-task-folder'), findsNothing);
       // No word under an entry, not even delete, and no × on a picture;
       // none under the request either.
       final mouse = await mouseOf(tester);
@@ -5443,13 +5551,12 @@ void main() {
         );
         expect(_key('tracker-rename-offer'), findsNothing, reason: when);
         expect(_key('tracker-comment'), findsNothing, reason: when);
-        for (final field in ['tracker-task-title', 'tracker-task-folder']) {
-          expect(
-            tester.widget<TextField>(_key(field)).readOnly,
-            isTrue,
-            reason: '$when: $field',
-          );
-        }
+        expect(
+          tester.widget<TextField>(_key('tracker-task-title')).readOnly,
+          isTrue,
+          reason: when,
+        );
+        expect(_key('tracker-task-folder'), findsNothing, reason: when);
       }
 
       helper.hold('tracker_archive');
@@ -5920,19 +6027,24 @@ void main() {
       final en = lookupAppLocalizations(const Locale('en'));
       final ru = lookupAppLocalizations(const Locale('ru'));
       expect(trackerTabHeld(en, null, path), isNull);
-      ({TrackerItem item, bool accepted, String? stage}) pillOf(Widget pill) =>
-          switch (pill) {
-            // Solid on its plate, as the top of the Conversation draws it
-            // (task 237).
-            TrackerHeldPill(
-              :final item,
-              :final accepted,
-              :final stage,
-              onPlate: true,
-            ) =>
-              (item: item, accepted: accepted, stage: stage),
-            _ => throw StateError('not a held pill on a plate: $pill'),
-          };
+      // The plate's colour the header hands the pill: a grey state leans
+      // to it (task 265).
+      const plate = Color(0xFF3A9E8F);
+      ({TrackerItem item, bool accepted, String? stage}) pillOf(
+        Widget Function(Color tint) pill,
+      ) => switch (pill(plate)) {
+        // Solid on its plate, as the top of the Conversation draws it
+        // (task 237).
+        TrackerHeldPill(
+          :final item,
+          :final accepted,
+          :final stage,
+          onPlate: true,
+          tint: plate,
+        ) =>
+          (item: item, accepted: accepted, stage: stage),
+        final pill => throw StateError('not a held pill on a plate: $pill'),
+      };
 
       final working = await pumpTab(
         tester,
@@ -6977,12 +7089,13 @@ void main() {
     }
 
     /// The tab of task 13 at work, beside the next release 20 and release
-    /// 21 «0.7», open; the index at v1 has [rows] when given.
+    /// 21 [title], open; the index at v1 has [rows] when given.
     Future<void> pumpTask(
       WidgetTester tester, {
       Map<String, Object?> extra = const {},
       bool on = true,
       List<Map<String, Object?>>? rows,
+      String title = '0.7',
     }) async {
       if (rows != null) archiveOf({'v1': rows});
       final row = {..._item(), 'status': 'working', ...extra};
@@ -6990,7 +7103,7 @@ void main() {
         items: [
           row,
           release(20, 'release', next: true, folder: '20-release'),
-          release(21, '0.7'),
+          release(21, title),
         ],
         workflow: workflow(on: on),
         archive: rows == null ? null : 'v1',
@@ -7324,6 +7437,52 @@ void main() {
       expect(request.canReply, isTrue);
       expect(request.canEdit, isFalse);
     });
+
+    // The bar of a narrow tab keeps its words inside it: the names of a
+    // release cut with an ellipsis, the group wrapped whole (the review of
+    // task 261, finding 1).
+    for (final (release, found) in [
+      ('Release 0.7', 'hotfix 0.5.1'),
+      (
+        'December release of the heading of a task and the conversation',
+        'hotfix 0.5.1 of the logout that took the whole of the night',
+      ),
+    ]) {
+      testWidgets('a narrow tab holds a bug of «$release» found in «$found»', (
+        tester,
+      ) async {
+        await tester.binding.setSurfaceSize(const Size(340, 900));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        await pumpTask(
+          tester,
+          title: release,
+          extra: {'type': 'bug', 'release': 21, 'found_in': 8},
+          rows: [shipped(8, found)],
+        );
+        expect(tester.takeException(), isNull);
+        final bar = tester.getRect(_key('tracker-task-bar'));
+        final named = [
+          for (final key in ['tracker-tab-release', 'tracker-tab-found-in'])
+            tester.getRect(_key(key)),
+        ];
+        for (final button in named) {
+          expect(button.right, lessThanOrEqualTo(bar.right + 0.01));
+        }
+        // The kind on the line of its group, not left behind.
+        final kind = tester.getCenter(_key('tracker-tab-type')).dy;
+        expect(kind, greaterThan(named.first.top));
+        expect(kind, lessThan(named.last.bottom));
+        // Each named in full in its tip.
+        expect(
+          tipOf(tester, 'tracker-tab-release'),
+          words.trackerBarChoose(words.trackerBarRelease(release)),
+        );
+        expect(
+          tipOf(tester, 'tracker-tab-found-in'),
+          words.trackerBarChoose(words.trackerBarFoundIn(found)),
+        );
+      });
+    }
 
     testWidgets('releases off: no release item on a task', (tester) async {
       await pumpTask(tester, on: false, extra: {'release': 21, 'found_in': 5});

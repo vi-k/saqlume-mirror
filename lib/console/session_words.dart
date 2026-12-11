@@ -841,13 +841,14 @@ typedef HeldStages = ({
 /// its [kind]; [type], a task's kind, none yet or none at all; its
 /// [number] and [title]; [label], both as its tab has them, `#80 Title`,
 /// for speech and for what the field says; [state], its state in words,
-/// for speech; [pill], the panel's pill of its state, drawn for a plate;
+/// for speech; [pill], the panel's pill of its state, drawn for a plate
+/// in the colour it is handed, a grey state's leaning to it (task 265);
 /// [calling], whether it waits for the owner — a task on review not
 /// accepted or stopped at a limit, an epic at a gate — its stage now in
 /// the calling colour then; [plainWork], whether its state says no more
 /// than that it is at work, its pill left out where the view is short;
 /// [lineState], its state where the stage stands in a line, flush with
-/// the plate, for an item with no stage now (task 261); [block], the panel's block it stands in, whose colour it wears; [open]
+/// the plate, for an item with no stage now (task 261), alike; [block], the panel's block it stands in, whose colour it wears; [open]
 /// opens its tab; [turnType] gives the task the next kind, null for an
 /// epic, a release, a duplicate or a task whose header is broken (task
 /// 82); [stages], none with no cycle; [progress], an epic's tasks done of
@@ -869,8 +870,8 @@ typedef HeldTask = ({
   String title,
   String label,
   String state,
-  Widget pill,
-  Widget lineState,
+  Widget Function(Color tint) pill,
+  Widget Function(Color tint) lineState,
   bool calling,
   bool plainWork,
   CompactBlockKind? block,

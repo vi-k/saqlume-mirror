@@ -16,8 +16,7 @@ import '../panel/block_colour.dart' show blockPaint;
 import '../panel/block_menu.dart';
 import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/agents_block.dart' show markCalling, markMoving;
-import '../panel/blocks/section_colours.dart'
-    show SectionPaint, defaultSectionPaint, paintSections;
+import '../panel/blocks/section_colours.dart' show SectionPaint, paintSections;
 import '../panel/compact_block.dart';
 import '../panel/hover_card.dart' show HoverCardSurface;
 import '../panel/side_fit.dart' show FitRows;
@@ -190,8 +189,8 @@ class TrackerRows extends StatefulWidget {
   final void Function(int epic)? onAdd;
 
   /// Takes a task to the session the centre shows, as the ▶ of To Do does
-  /// ([TodoBook.shownSend]): «To the current session» of a task's ▶. Grey
-  /// when null.
+  /// ([TodoBook.shownSend]): «To the current session» of a task's ▶. When
+  /// null, ▶ has no menu and starts a new session at once (task 157).
   final TodoSend? onSend;
 
   /// The panel's card beside a task's row or an epic's heading, as on the
@@ -245,6 +244,11 @@ class TrackerRows extends StatefulWidget {
   @override
   State<TrackerRows> createState() => _TrackerRowsState();
 }
+
+/// The sign of the button of a card or a page whose item a live session
+/// holds: a press opens that session's console and starts nothing, which ▶
+/// promised (the owner's task 157).
+const trackerHolderSign = AgentSign.cup;
 
 /// The card of a task, an epic or a release as the tracker's block opens it
 /// beside its row: the card, and the buttons the row hands it.
@@ -765,7 +769,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
   /// composition is known once they are read whole
   /// ([trackerReleaseComposition]). With releases off, or a folder the
   /// helper does not write to, it offers no press.
-  Widget _releaseCard(String folder) {
+  Widget _releaseCard(String folder, {Color? tint, Color? ground}) {
     final list = _book.list(_project);
     final release = _releaseIn(folder);
     if (list == null || release == null) return const SizedBox.shrink();
@@ -775,6 +779,8 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
         !release.duplicate &&
         !release.headerBroken;
     return TrackerReleaseCard(
+      tint: tint,
+      ground: ground,
       release: release,
       count: list.releaseCount(release.number),
       leadName: lead?.name,
@@ -967,8 +973,9 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
   /// The ▶ of [item]'s card, a task outside an epic: the console of the live
   /// session that holds it in the window, grey for one live elsewhere,
   /// otherwise the menu of «To the current session» and «To a new
-  /// session…», which keeps the card open while it is open. None without
-  /// the window's sessions.
+  /// session…», which keeps the card open while it is open; with no
+  /// session shown to take it ([_send] null), «To a new session…» at once,
+  /// no menu (task 157). None without the window's sessions.
   Widget? _cardPlay(
     BuildContext context,
     AppLocalizations words,
@@ -982,6 +989,34 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
     final style = panelMenuItemStyle(theme);
     final send = _send;
     final starting = _book.starting(list.project, item.number);
+    // No session of the project shown beside it — a task's own tab, the
+    // console of another project's session: «To the current session»
+    // would be grey always, and ▶ opens the new session's dialog at once
+    // (task 157, requirement 2).
+    if (send == null) {
+      return _playSign(
+        context,
+        key: key,
+        sessions: sessions,
+        holder: item.session,
+        process: item.sessionProcess,
+        open: words.trackerOpenHolder,
+        outside: words.trackerHolderOutside,
+        start: words.trackerStartTask,
+        starting: starting ? words.trackerSessionStarting('task') : null,
+        onPressed: () => _pressPlay(
+          sessions,
+          item.session,
+          process: item.sessionProcess,
+          otherwise: () {
+            // The session launched before has not taken it yet.
+            if (_book.starting(list.project, item.number)) return;
+            _closeCard?.call();
+            sessions.start(_startFor(list, item, words.trackerDoTaskPrompt));
+          },
+        ),
+      );
+    }
     return MenuAnchor(
       // Its own per task: the card turned to another keeps no menu of this.
       key: ValueKey('tracker-card-play-menu-${item.folder}'),
@@ -994,19 +1029,14 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
           child: MenuItemButton(
             key: ValueKey('tracker-play-current-${item.number}'),
             style: style,
-            onPressed: send == null
-                ? null
-                : () {
-                    // ⌘ puts it into the prompt to finish, as To Do's ▶.
-                    final now = !HardwareKeyboard.instance.isMetaPressed;
-                    final typed = words.trackerDoTaskPrompt(
-                      item.number,
-                      item.title,
-                    );
-                    if (!send(now ? typed : '$typed\n', send: now)) {
-                      unawaited(SystemSound.play(SystemSoundType.alert));
-                    }
-                  },
+            onPressed: () {
+              // ⌘ puts it into the prompt to finish, as To Do's ▶.
+              final now = !HardwareKeyboard.instance.isMetaPressed;
+              final typed = words.trackerDoTaskPrompt(item.number, item.title);
+              if (!send(now ? typed : '$typed\n', send: now)) {
+                unawaited(SystemSound.play(SystemSoundType.alert));
+              }
+            },
             child: Text(words.trackerToCurrentSession),
           ),
         ),
@@ -1052,8 +1082,9 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
   /// How a ▶ looks for an item [holder] holds, running in [process] when
   /// known, as the window's sessions are at the build: the open console of
   /// a live holder in the window, grey with [outside] for one live
-  /// elsewhere, grey with [starting] while a session launched for it has
-  /// not taken it, otherwise [start].
+  /// elsewhere, both with [trackerHolderSign] in place of ▶; grey with
+  /// [starting] while a session launched for it has not taken it,
+  /// otherwise [start].
   Widget _playSign(
     BuildContext context, {
     required Key key,
@@ -1079,11 +1110,15 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
       _ when away => outside(name),
       _ => open(name),
     };
-    // A button of the card's column, as the worktrees' are.
+    // A button of the card's column, as the worktrees' are. Held by a live
+    // session it opens that session and starts nothing: not ▶ then, «она
+    // делает не то, что ожидаешь от значка» (the owner's task 157).
     return RowAction.sign(
       sign: AgentMark(
-        AgentSign.play,
+        live == null ? AgentSign.play : trackerHolderSign,
         key: key,
+        // Task 265: the theme's disabled colour, which under a plate's theme
+        // ([trackerCardTheme]) leans to the plate's colour.
         color: grey ? theme.disabledColor : theme.colorScheme.onSurfaceVariant,
       ),
       tooltip: tooltip,
@@ -1258,13 +1293,15 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
 
   /// The card of the epic in [folder], as the book has it as the card is
   /// built ([_bookChanged]). A closed epic says no lead, as its heading.
-  Widget _epicCard(String folder) {
+  Widget _epicCard(String folder, {Color? tint, Color? ground}) {
     final list = _book.list(_project);
     final epic = _itemIn(folder, epic: true);
     if (list == null || epic == null) return const SizedBox.shrink();
     final lead = epic.closed == null ? _holderOf(epic) : null;
     final writes = !epic.duplicate && !epic.headerBroken;
     return TrackerEpicCard(
+      tint: tint,
+      ground: ground,
       onOffers: writes
           ? () {
               _closeCard?.call();
@@ -1412,13 +1449,15 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
   /// The card of the task in [folder], as the book has it as the card is
   /// built: the card stays open for a while, and a session changes the task
   /// under it ([_bookChanged]).
-  Widget _card(String folder) {
+  Widget _card(String folder, {Color? tint, Color? ground}) {
     final item = _itemIn(folder);
     if (item == null) return const SizedBox.shrink();
     final holder = _holderOf(item);
     final writes = !item.duplicate && !item.headerBroken;
     final list = _book.list(_project);
     return TrackerTaskCard(
+      tint: tint,
+      ground: ground,
       item: item,
       holderName: holder?.name,
       holderVendor: holder?.vendor,
@@ -2870,7 +2909,11 @@ class _TrackerRowsState extends State<TrackerRows>
           _handCard(
             hover,
             TrackerRows.epicId(epic.folder, widget.view),
-            (context) => _epicCard(epic.folder),
+            (context) => _epicCard(
+              epic.folder,
+              tint: tint,
+              ground: tintedGround(theme, tint),
+            ),
             (context) => _epicCardButtons(context, epic.folder),
             epic.folder,
           );
@@ -2954,7 +2997,7 @@ class _TrackerRowsState extends State<TrackerRows>
                                 value: done / total,
                                 minHeight: 2,
                                 color: markMoving(theme.brightness),
-                                backgroundColor: panelRule(theme),
+                                backgroundColor: tintedOutline(tint),
                               ),
                             ),
                           ),
@@ -3010,7 +3053,7 @@ class _TrackerRowsState extends State<TrackerRows>
     final open = epic.closed == null;
     final lead = !open
         ? null
-        : _holder(context, epic, after: after(led: true)) ??
+        : _holder(context, epic, after: after(led: true), tint: tint) ??
               _underTitle(after(led: false));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -3024,6 +3067,7 @@ class _TrackerRowsState extends State<TrackerRows>
               theme,
               words,
               epic,
+              tint: tint,
               key: ValueKey('tracker-epic-pill-${epic.number}'),
             ),
           ),
@@ -3071,19 +3115,21 @@ class _TrackerRowsState extends State<TrackerRows>
     TrackerItem release,
   ) {
     final theme = Theme.of(context);
-    final grey = defaultSectionPaint.colour(theme.brightness);
+    // The colour of the block of releases, as an epic's section takes the
+    // block's: a grey section in a coloured block read foreign (task 265).
+    final tint = _groundTint(context);
     return Padding(
       padding: const EdgeInsets.only(top: 6),
       child: DecoratedBox(
         key: ValueKey('tracker-release-${release.folder}'),
         decoration: BoxDecoration(
-          color: tintedGround(theme, grey, depth: 1),
-          border: Border.all(color: tintedOutline(grey)),
+          color: tintedGround(theme, tint, depth: 1),
+          border: Border.all(color: tintedOutline(tint)),
           borderRadius: BorderRadius.circular(6),
         ),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(4, 3, 4, 2),
-          child: _releaseRow(context, words, list, release, tint: grey),
+          child: _releaseRow(context, words, list, release, tint: tint),
         ),
       ),
     );
@@ -3125,7 +3171,11 @@ class _TrackerRowsState extends State<TrackerRows>
             _handCard(
               hover,
               TrackerRows.releaseId(release.folder, widget.view),
-              (context) => _releaseCard(release.folder),
+              (context) => _releaseCard(
+                release.folder,
+                tint: tint,
+                ground: tintedGround(theme, tint, depth: 1),
+              ),
               (context) => _releaseCardButtons(context, release.folder),
               release.folder,
             );
@@ -3231,11 +3281,12 @@ class _TrackerRowsState extends State<TrackerRows>
               theme,
               words,
               release,
+              tint: tint,
               key: ValueKey('tracker-release-pill-${release.number}'),
             ),
           ),
         ),
-        _holder(context, release, after: after(led: true)) ??
+        _holder(context, release, after: after(led: true), tint: tint) ??
             _underTitle(after(led: false))!,
         if (release.duplicate)
           _flagLine(
@@ -3313,7 +3364,11 @@ class _TrackerRowsState extends State<TrackerRows>
           _handCard(
             hover,
             TrackerRows.rowId(item.folder, widget.view),
-            (context) => _card(item.folder),
+            (context) => _card(
+              item.folder,
+              tint: tint,
+              ground: tintedGround(theme, tint, depth: inEpic ? 1 : 0),
+            ),
             (context) => _cardButtons(context, item.folder),
             item.folder,
           );
@@ -3369,7 +3424,7 @@ class _TrackerRowsState extends State<TrackerRows>
     );
     final holder = closed
         ? null
-        : _holder(context, item, after: after(led: true)) ??
+        : _holder(context, item, after: after(led: true), tint: tint) ??
               _underTitle(after(led: false));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -3408,6 +3463,7 @@ class _TrackerRowsState extends State<TrackerRows>
                         status,
                         accepted: accepted,
                         waits: item.waits,
+                        tint: tint,
                         key: ValueKey('tracker-pill-${item.number}'),
                       ),
                     ),
@@ -3543,7 +3599,12 @@ class _TrackerRowsState extends State<TrackerRows>
   /// The line of the session that holds [item]: its sign and its name in the
   /// session colour, a step smaller than the title, then [after]; none when
   /// nobody holds it.
-  Widget? _holder(BuildContext context, TrackerItem item, {Widget? after}) {
+  Widget? _holder(
+    BuildContext context,
+    TrackerItem item, {
+    Widget? after,
+    Color? tint,
+  }) {
     final holder = _holderOf(item);
     if (holder == null) return null;
     final (:vendor, :name, :rowId, :open) = holder;
@@ -3558,6 +3619,7 @@ class _TrackerRowsState extends State<TrackerRows>
         onPressed: open,
         style: smaller(theme, theme.textTheme.bodySmall),
         after: after,
+        tint: tint,
       ),
     );
   }
@@ -3715,6 +3777,7 @@ class _TrackerRowsState extends State<TrackerRows>
                       theme,
                       words,
                       status,
+                      tint: tint,
                       key: ValueKey('tracker-pill-${row.number}'),
                     ),
                   ),

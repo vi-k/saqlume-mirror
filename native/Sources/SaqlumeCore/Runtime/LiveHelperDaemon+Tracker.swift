@@ -221,19 +221,21 @@ extension LiveHelperDaemon {
     ) async throws -> HelperRouteResponse {
         guard try await passesOwnersLocks(context) else { throw TrackerRouteRefusal.ownerOnly }
         let desk = try await trackerDesk(for: project)
-        let view = try await desk.task(number)
+        let workflow = trackerWorkflow(project: await desk.index().project)
+        let (view, near) = try await desk.windowTask(number, workflow: workflow)
         let index = await desk.index()
         var payload = try Self.taskAnswer(view, mode: Self.workingMode(of: view.item, in: index)).payload
-        let workflow = trackerWorkflow(project: index.project)
         payload.merge(Self.windowStageFields(of: view, by: workflow)) { $1 }
-        // The owner's entry that meant to accept the gate the item waits
-        // at, and did not: the window offers «Accept» under it (task 256).
-        if let doc = view.doc,
-           let near = TrackerDesk.nearAcceptance(view.item, doc: doc, workflow: workflow, language: trackerLanguage()())
-        {
-            payload["near_accept"] = .object([
-                "entry": .number(Double(near.entry)), "stage": .string(near.stage),
-            ])
+        // The owner's entries that meant to accept a gate, and did not: the
+        // window offers «Accept» under each, for the item it names, a task's
+        // in its epic's feed (task 256).
+        if !near.isEmpty {
+            payload["near_accepts"] = .array(near.map { near in
+                .object([
+                    "entry": .number(Double(near.entry)), "stage": .string(near.stage),
+                    "item": .number(Double(near.item)),
+                ])
+            })
         }
         return HelperRouteResponse(type: "tracker_task", payload: payload)
     }
@@ -2009,7 +2011,11 @@ extension LiveHelperDaemon {
 
         let made = trackerState.desks[project]
         let desk = made ?? makeTrackerDesk(project: project)
-        let watch = TrackerWatch(folder: project) {
+        let watch = TrackerWatch(
+            folder: project,
+            events: dependencies.trackerWatchEvents,
+            every: dependencies.trackerWatchEvery
+        ) {
             Task { await desk.rescan() }
         }
         trackerState.desks[project] = desk
@@ -2394,5 +2400,17 @@ extension TrackerDesk {
     func task(_ number: Int) throws -> TrackerTaskView {
         rescan()
         return try TrackerTaskView.read(index: index(), number: number)
+    }
+
+    /// The item `number` as [task] reads it, and the owner's entries of its
+    /// feed under which the window offers «Accept» by [workflow]
+    /// (`nearAcceptances`, task 256), read in one turn of the desk: their
+    /// places are of the feed the view holds.
+    func windowTask(
+        _ number: Int, workflow: TrackerWorkflowChoice
+    ) throws -> (view: TrackerTaskView, near: [TrackerNearAcceptance]) {
+        let view = try task(number)
+        guard let doc = view.doc else { return (view, []) }
+        return (view, nearAcceptances(of: view.item, doc: doc, workflow: workflow))
     }
 }

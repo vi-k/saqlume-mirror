@@ -91,6 +91,9 @@ enum TrackerWorkflowMarkdown {
                 var tags = ["id: \(stage.id)"]
                 if stage.gate { tags.append(stage.gateOnEntry ? "gate: entered" : "gate") }
                 if stage.optional { tags.append("optional") }
+                if let form = stage.acceptName {
+                    tags.append("accept: " + TrackerWorkflowScan.escapingOpeners(form))
+                }
                 let except = TrackerTaskType.allCases.filter(stage.except.contains)
                 if !except.isEmpty {
                     tags.append("except: " + except.map(\.rawValue).joined(separator: " "))

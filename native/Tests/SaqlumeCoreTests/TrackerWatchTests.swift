@@ -23,38 +23,6 @@ final class TrackerWatchTests: XCTestCase {
         TrackerWatch(folder: project, latency: 0.1, onChange: onChange)
     }
 
-    /// How long a case waits for an event it expects: beside other
-    /// sessions' builds `fseventsd` told one more than ten seconds late
-    /// (tasks 178 and 180). A case that hears it waits no longer.
-    private let heardWithin: TimeInterval = 30
-
-    func testHearsAFileWrittenInside() throws {
-        try fm.createDirectory(atPath: project + "/.tracker", withIntermediateDirectories: true)
-        let heard = expectation(description: "change")
-        heard.assertForOverFulfill = false
-        // Events from before `start` must not satisfy the test: only the
-        // write after the barrier counts.
-        let armed = OSAllocatedUnfairLock(initialState: false)
-        let watch = makeWatch { if armed.withLock({ $0 }) { heard.fulfill() } }
-        watch.start()
-        defer { watch.stop() }
-        watch.waitUntilStarted()
-        armed.withLock { $0 = true }
-        try "x".write(toFile: project + "/.tracker/a.md", atomically: false, encoding: .utf8)
-        wait(for: [heard], timeout: heardWithin)
-    }
-
-    func testHearsTheFolderAppearing() throws {
-        let heard = expectation(description: "change")
-        heard.assertForOverFulfill = false
-        let watch = makeWatch { heard.fulfill() }
-        watch.start()
-        defer { watch.stop() }
-        watch.waitUntilStarted()
-        try fm.createDirectory(atPath: project + "/.tracker", withIntermediateDirectories: true)
-        wait(for: [heard], timeout: heardWithin)
-    }
-
     func testIgnoresSiblingsOutsideTracker() throws {
         let heard = expectation(description: "no change")
         heard.isInverted = true

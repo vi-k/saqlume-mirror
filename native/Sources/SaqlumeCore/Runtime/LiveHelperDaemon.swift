@@ -218,6 +218,14 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
     /// Zero tells events at once, gives the window no events to print, and
     /// holds no word.
     let trackerEventPatience: Duration
+    /// Whether a project's tracker watch hears macOS's folder events, and
+    /// how often it looks at the folder besides ([TrackerWatch]); the
+    /// watch's own defaults unless a case says otherwise. A case's helper
+    /// looks often and hears nothing: `fseventsd` is one for the whole Mac,
+    /// and beside other builds an event came after a case had stopped
+    /// waiting (task 253).
+    let trackerWatchEvents: Bool
+    let trackerWatchEvery: TimeInterval?
     let credentialStore: any TelegramCredentialStore
     let makeTelegramSession: TelegramSessionFactory?
     let makeIPCServer: IPCServerFactory
@@ -365,6 +373,8 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         installsHooksOnFirstLaunch: Bool,
         bridgeSettleDelay: Duration = .seconds(10),
         trackerEventPatience: Duration = .seconds(30),
+        trackerWatchEvents: Bool = true,
+        trackerWatchEvery: TimeInterval? = TrackerWatch.backstopEvery,
         // No default on purpose. Only a caller that knows which installation this
         // is can say whose secrets these are, and the compiler now makes it say so.
         credentialStore: any TelegramCredentialStore,
@@ -433,6 +443,8 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         self.installsHooksOnFirstLaunch = installsHooksOnFirstLaunch
         self.bridgeSettleDelay = bridgeSettleDelay
         self.trackerEventPatience = trackerEventPatience
+        self.trackerWatchEvents = trackerWatchEvents
+        self.trackerWatchEvery = trackerWatchEvery
         self.credentialStore = credentialStore
         self.makeTelegramSession = makeTelegramSession
         self.makeIPCServer = makeIPCServer

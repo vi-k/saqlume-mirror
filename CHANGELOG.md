@@ -341,15 +341,16 @@ and this project uses
 ### Changed
 
 - **Your words accept a gate by its name.** A bare "accept" accepts nothing
-  now: a line of your words ends with "accept" and the gate's name beside
-  it, "accept design" or «проектирование принимаю», and on a task's last
-  stage "accept task". The quiet line under **Accept stage** says the phrase,
-  on the last stage too, and a session asking you to look gives it to you
-  word for word, the task's number first. When your words speak of
-  accepting and do not count, the feed offers **Accept “Design”** right
-  under them, which does what **Accept stage** does. A session's suggestion
-  that would not count, with no number or a bare word, is refused before it
-  reaches the buttons under its console.
+  now: a line of your words ends with "accept" and the gate's name beside it,
+  "accept design" or «проектирование принимаю», and on a task's last stage
+  "accept task". A gate of your own workflow may mark the form its name takes
+  in these words, `accept: ручную проверку`. The quiet line under **Accept
+  stage** says the phrase, on the last stage too, and a session asking you to
+  look gives it to you word for word, the task's number first. When your words
+  speak of accepting and do not count, the feed offers **Accept “Design”**
+  right under them, which does what **Accept stage** does. A session's
+  suggestion that would not count, with no number or a bare word, is refused
+  before it reaches the buttons under its console.
 - **A task's tab draws its heading as the Conversation does.** The heading
   of a task's tab is no longer lines of text on the console's grid: the task
   is a plate of its block's colour, its number and title in the window's
@@ -430,7 +431,7 @@ and this project uses
   each, as a section at the top. Their words lean toward the colour they stand
   on, as a row's in a section of the Agents panel, and so do the words of the
   tracker's rows on the panel: toward their block's colour, their epic's, or
-  the grey of a release's section. On the panel too an epic stands in its
+  that of the block of releases. On the panel too an epic stands in its
   block as a section at the top, on a ground of its block's colour, no longer
   grey, and its tasks in it as sections inside another, in its colour a step
   on with a line round each, apart from each other and from the epic's
@@ -445,6 +446,16 @@ and this project uses
   cells, and **In a line**, a task's number and its stage now. Each session
   keeps its view; a new one starts in full. The tasks the session closed stand
   in a contour of the Archive's colour, those of an epic in its section.
+- **No grey on a coloured plate of the tracker.** At the top of the
+  Conversation, in a task's tab and in To Do, everything quiet on a plate in
+  a block's colour leans to that colour: the pills **OPEN**, **WAITS**,
+  **DEFERRED** and **CANCELLED**, a skipped stage's struck name, the words of
+  the archive's band, the buttons and the fields of the folder and the tags
+  on a tab's bar, the release tab's **Tasks** and its words, codex's and
+  agy's sign beside the session that holds a task, and the cards of a task,
+  an epic and a release, their line and progress bar too. A release's section
+  in To Do takes the colour of the **Releases** block. A block with no colour
+  chosen stays grey, and the colours of work, waiting and errors stay theirs.
 - **Each task a tab of its own.** Every task, epic and release open over the
   centre is a tab of its own with a close, named by its number alone:
   **#13**, **Epic #10**, **Release #5**; the pointer on it shows its title and

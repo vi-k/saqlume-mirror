@@ -4,9 +4,10 @@ import '../l10n/app_localizations.dart';
 import '../markdown/md_glyphs.dart' show timeColour;
 import '../panel/blocks/agents_block.dart' show markCalling;
 import '../panel/blocks/section_colours.dart';
+import '../panel/compact_block.dart' show loudIn;
 import 'tracker_model.dart';
 import 'tracker_pill.dart' show trackerPillInk;
-import 'tracker_row_parts.dart' show trackerGlyph;
+import 'tracker_row_parts.dart' show trackerGlyph, trackerQuiet;
 import 'tracker_stage_actions.dart' show trackerStageOf;
 import 'tracker_stage_strip.dart';
 
@@ -38,11 +39,15 @@ final class TrackerStageInks {
   /// the plate.
   final Color passed;
 
-  /// The words of a stage passed: the theme's text, the plate's.
+  /// The words of a stage passed: the theme's text leaning to the plate's
+  /// colour, as a row's name in its section ([loudIn], task 265).
   final Color words;
 
-  /// The words of a stage skipped, struck out: [words] made quiet as
-  /// History's times are ([timeColour]).
+  /// The words of a stage skipped, struck out: the theme's text made quiet
+  /// as History's times are ([timeColour]), leaning to the plate's colour
+  /// as all that is quiet on it ([trackerQuiet], task 265). From the time
+  /// colour, not the quiet words' grey: the name lies on the fill of a
+  /// passed stage, where that grey sank in the light theme.
   final Color quiet;
 
   /// The tick of a stage passed, the palette's green, and the cross of one
@@ -90,11 +95,15 @@ TrackerStageInks trackerStageInks(
 ) {
   final brightness = theme.brightness;
   final colour = paint.colour(brightness);
-  final words = theme.colorScheme.onSurface;
+  final small = theme.textTheme.bodySmall;
   return TrackerStageInks(
     passed: Color.alphaBlend(colour.withValues(alpha: 0.3), plate),
-    words: words,
-    quiet: timeColour(brightness, words),
+    words: loudIn(theme, small, colour)!.color!,
+    quiet: trackerQuiet(
+      theme,
+      colour,
+      from: timeColour(brightness, theme.colorScheme.onSurface),
+    ),
     tick: sectionHueColour(SectionHue.green, brightness),
     cross: sectionHueColour(SectionHue.red, brightness),
     now: paint.words(brightness),

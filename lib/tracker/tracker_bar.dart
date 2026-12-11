@@ -3,9 +3,10 @@ import 'package:material_ui/material_ui.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/section_colours.dart' show SectionPaint;
-import '../panel/compact_block.dart' show loudIn, quietIn, tintedOutline;
+import '../panel/compact_block.dart' show loudIn, tintedGround, tintedOutline;
 import 'tracker_model.dart' show TrackerMode;
 import 'tracker_pill.dart' show trackerPillInk;
+import 'tracker_row_parts.dart' show trackerQuiet;
 import 'tracker_stage_pills.dart' show trackerPlateType;
 
 // The bar of properties along the bottom of a plate in a tracker tab's
@@ -21,20 +22,27 @@ const trackerBarHeight = 20.0;
 const trackerBarValueSize = 12.0;
 
 /// The colours of a bar on a plate in its block's paint: the plate's
-/// [colour], the block's [words], the [loud] and [quiet] words of a row on
-/// the plate's ground as the Agents block writes them ([loudIn],
-/// [quietIn]), and the type of a [value].
+/// [colour], the block's [words], the [loud] words of a row on the plate's
+/// ground as the Agents block writes them ([loudIn]) and the plate's
+/// [quiet] ones ([trackerQuiet]), the ground of a [field] on it, and the
+/// type of a [value].
 final class TrackerBarLook {
   TrackerBarLook._({
     required this.colour,
     required this.words,
     required this.loud,
     required this.quiet,
+    required this.field,
     required this.value,
   });
 
-  /// The look on a plate in [paint].
-  factory TrackerBarLook.of(ThemeData theme, SectionPaint paint) {
+  /// The look on a plate in [paint] whose ground lies [depth] steps in
+  /// ([tintedGround]).
+  factory TrackerBarLook.of(
+    ThemeData theme,
+    SectionPaint paint, {
+    int depth = 0,
+  }) {
     final brightness = theme.brightness;
     final colour = paint.colour(brightness);
     final small = theme.textTheme.bodySmall;
@@ -44,9 +52,8 @@ final class TrackerBarLook {
       colour: colour,
       words: paint.words(brightness),
       loud: loud,
-      quiet:
-          quietIn(theme, small, colour)?.color ??
-          theme.colorScheme.onSurfaceVariant,
+      quiet: trackerQuiet(theme, colour),
+      field: tintedGround(theme, colour, depth: depth + 1),
       value: trackerPlateType(theme, trackerBarValueSize).copyWith(color: loud),
     );
   }
@@ -55,6 +62,12 @@ final class TrackerBarLook {
   final Color words;
   final Color loud;
   final Color quiet;
+
+  /// The ground of a field the bar opens — the folder's name, the tags — a
+  /// step in from the plate's, as a section inside another: the panel's
+  /// ground there was a dark square on a coloured plate (task 265).
+  final Color field;
+
   final TextStyle value;
 }
 
@@ -198,8 +211,23 @@ Widget trackerBarEpicButton({
   );
 }
 
+/// A release's [name] on the bar: up to 200 pt (130 in a [narrow] tab)
+/// with an ellipsis, as the folder's; the tip says it whole (the review of
+/// task 261, finding 1).
+Widget _releaseName(TrackerBarLook look, String name, {required bool narrow}) =>
+    ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: narrow ? 130 : 200),
+      child: Text(
+        name,
+        maxLines: 1,
+        softWrap: false,
+        overflow: TextOverflow.ellipsis,
+        style: look.value,
+      ),
+    );
+
 /// The release's button of the bar: a rocket and the release's [name],
-/// the rocket alone for the next one.
+/// the rocket alone for the next one; [narrow] in a narrow tab.
 Widget trackerBarReleaseButton({
   Key? key,
   required TrackerBarLook look,
@@ -207,6 +235,7 @@ Widget trackerBarReleaseButton({
   required String tip,
   VoidCallback? onTap,
   bool lit = false,
+  bool narrow = false,
 }) => TrackerBarButton(
   key: key,
   tip: tip,
@@ -218,13 +247,13 @@ Widget trackerBarReleaseButton({
     Icon(Icons.rocket_launch_outlined, size: 12, color: look.quiet),
     if (name != null) ...[
       const SizedBox(width: 3),
-      Text(name, style: look.value),
+      _releaseName(look, name, narrow: narrow),
     ],
   ],
 );
 
 /// «Found in release» on the bar: a magnifier and the release's [name],
-/// the magnifier alone while none is set.
+/// the magnifier alone while none is set; [narrow] in a narrow tab.
 Widget trackerBarFoundInButton({
   Key? key,
   required TrackerBarLook look,
@@ -232,6 +261,7 @@ Widget trackerBarFoundInButton({
   required String tip,
   VoidCallback? onTap,
   bool lit = false,
+  bool narrow = false,
 }) => TrackerBarButton(
   key: key,
   tip: tip,
@@ -243,7 +273,7 @@ Widget trackerBarFoundInButton({
     AgentMark(AgentSign.magnifier, size: 11, color: look.quiet),
     if (name != null) ...[
       const SizedBox(width: 3),
-      Text(name, style: look.value),
+      _releaseName(look, name, narrow: narrow),
     ],
   ],
 );

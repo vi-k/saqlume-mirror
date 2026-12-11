@@ -15,6 +15,7 @@ import 'tracker_row_parts.dart'
         TrackerHolderLine,
         TrackerTags,
         TrackerTypeSign,
+        trackerCardTheme,
         trackerTypeColumn;
 import 'tracker_stage_actions.dart';
 import 'tracker_stage_strip.dart' show trackerItemLimitCounts;
@@ -126,7 +127,15 @@ class TrackerTaskCard extends StatelessWidget {
     this.epicMenu,
     this.onOpenTask,
     this.onOffers,
+    this.tint,
+    this.ground,
   });
+
+  /// The colour of the section of the row the card is of, and the ground
+  /// of that row, which the card stands on ([HoverCardSurface.ground]); a
+  /// grey card in the window's theme with none (task 265).
+  final Color? tint;
+  final Color? ground;
 
   final TrackerItem item;
 
@@ -200,8 +209,21 @@ class TrackerTaskCard extends StatelessWidget {
   /// (task 167).
   final VoidCallback? onOffers;
 
+  /// The card in its plate's theme ([trackerCardTheme]), as the Agents
+  /// block's card draws itself in its section's ([cardTheme]): its paths,
+  /// buttons and rule in the plate's quiet colour. Its pills take the theme
+  /// [outer] to it and [tint]: under the card's theme `onSurfaceVariant` is
+  /// already the plate's, and a grey state's pill would lean twice (task 265).
   @override
   Widget build(BuildContext context) {
+    final outer = Theme.of(context);
+    return Theme(
+      data: trackerCardTheme(outer, tint),
+      child: Builder(builder: (context) => _build(context, outer)),
+    );
+  }
+
+  Widget _build(BuildContext context, ThemeData outer) {
     final theme = Theme.of(context);
     final words = AppLocalizations.of(context)!;
     final body = theme.textTheme.bodySmall;
@@ -215,6 +237,7 @@ class TrackerTaskCard extends StatelessWidget {
         rowId: holderRow,
         onPressed: holderOpen,
         style: body,
+        tint: tint,
       ),
       _ => null,
     };
@@ -226,6 +249,7 @@ class TrackerTaskCard extends StatelessWidget {
         : trackerStageName(item, workflow);
     final titleStyle = theme.textTheme.titleSmall;
     return HoverCardSurface(
+      ground: ground,
       children: [
         // The sign of its kind before the title, a press turning it to the
         // next (task 82).
@@ -272,7 +296,7 @@ class TrackerTaskCard extends StatelessWidget {
               if (status != null)
                 Flexible(
                   child: TrackerPill.status(
-                    theme,
+                    outer,
                     words,
                     status,
                     stage: stage,
@@ -282,6 +306,7 @@ class TrackerTaskCard extends StatelessWidget {
                       workflow,
                       heardLive: heardLive,
                     ),
+                    tint: tint,
                     key: const ValueKey('tracker-card-pill'),
                   ),
                 ),
@@ -403,10 +428,19 @@ class TrackerTaskCard extends StatelessWidget {
                                   status,
                                   offered,
                                 ).toUpperCase(),
-                                colour: trackerStatusColour(theme, offered),
+                                colour: trackerStatusColour(
+                                  outer,
+                                  offered,
+                                  tint: tint,
+                                ),
                                 outlined: true,
                               )
-                            : TrackerPill.status(theme, words, offered),
+                            : TrackerPill.status(
+                                outer,
+                                words,
+                                offered,
+                                tint: tint,
+                              ),
                       ),
                     ),
                   ),
@@ -456,7 +490,14 @@ class TrackerEpicCard extends StatelessWidget {
     this.onChange,
     this.returnMenu,
     this.readOnly = false,
+    this.tint,
+    this.ground,
   });
+
+  /// See [TrackerTaskCard.tint] and [TrackerTaskCard.ground]: the section
+  /// of the heading the card is of.
+  final Color? tint;
+  final Color? ground;
 
   final TrackerItem epic;
 
@@ -496,8 +537,21 @@ class TrackerEpicCard extends StatelessWidget {
   /// name is no link.
   final VoidCallback? leadOpen;
 
+  /// The card in its plate's theme ([trackerCardTheme]), as the Agents
+  /// block's card draws itself in its section's ([cardTheme]): its paths,
+  /// buttons and rule in the plate's quiet colour. Its pills take the theme
+  /// [outer] to it and [tint]: under the card's theme `onSurfaceVariant` is
+  /// already the plate's, and a grey state's pill would lean twice (task 265).
   @override
   Widget build(BuildContext context) {
+    final outer = Theme.of(context);
+    return Theme(
+      data: trackerCardTheme(outer, tint),
+      child: Builder(builder: (context) => _build(context, outer)),
+    );
+  }
+
+  Widget _build(BuildContext context, ThemeData outer) {
     final theme = Theme.of(context);
     final words = AppLocalizations.of(context)!;
     final body = theme.textTheme.bodySmall;
@@ -512,6 +566,7 @@ class TrackerEpicCard extends StatelessWidget {
         rowId: leadRow,
         onPressed: leadOpen,
         style: body,
+        tint: tint,
       ),
       _ => null,
     };
@@ -522,6 +577,7 @@ class TrackerEpicCard extends StatelessWidget {
           '${words.todoTrackerStatus(status.name).toLowerCase()} $count',
     ].join(' · ');
     return HoverCardSurface(
+      ground: ground,
       children: [
         Text(epic.title, style: theme.textTheme.titleSmall),
         Text('#${epic.number} · ${epic.folder}', style: cardPathStyle(theme)),
@@ -530,12 +586,13 @@ class TrackerEpicCard extends StatelessWidget {
           children: [
             Flexible(
               child: TrackerPill.epic(
-                theme,
+                outer,
                 words,
                 epic,
                 stage: state == TrackerEpicState.closed
                     ? null
                     : trackerStageName(epic, workflow),
+                tint: tint,
                 key: const ValueKey('tracker-card-pill'),
               ),
             ),
@@ -581,6 +638,8 @@ class TrackerEpicCard extends StatelessWidget {
               value: done / total,
               minHeight: 3,
               color: markMoving(theme.brightness),
+              // Task 265: the card's rule, which under its plate's theme
+              // ([trackerCardTheme]) is the plate's, as the row's bar.
               backgroundColor: panelRule(theme),
             ),
           ),
@@ -633,7 +692,14 @@ class TrackerReleaseCard extends StatelessWidget {
     this.onMoves,
     this.returnMenu,
     this.readOnly = false,
+    this.tint,
+    this.ground,
   });
+
+  /// See [TrackerTaskCard.tint] and [TrackerTaskCard.ground]: the section
+  /// of the heading the card is of.
+  final Color? tint;
+  final Color? ground;
 
   final TrackerItem release;
 
@@ -675,8 +741,21 @@ class TrackerReleaseCard extends StatelessWidget {
   /// See [TrackerEpicCard.leadOpen].
   final VoidCallback? leadOpen;
 
+  /// The card in its plate's theme ([trackerCardTheme]), as the Agents
+  /// block's card draws itself in its section's ([cardTheme]): its paths,
+  /// buttons and rule in the plate's quiet colour. Its pills take the theme
+  /// [outer] to it and [tint]: under the card's theme `onSurfaceVariant` is
+  /// already the plate's, and a grey state's pill would lean twice (task 265).
   @override
   Widget build(BuildContext context) {
+    final outer = Theme.of(context);
+    return Theme(
+      data: trackerCardTheme(outer, tint),
+      child: Builder(builder: (context) => _build(context, outer)),
+    );
+  }
+
+  Widget _build(BuildContext context, ThemeData outer) {
     final theme = Theme.of(context);
     final words = AppLocalizations.of(context)!;
     final body = theme.textTheme.bodySmall;
@@ -690,10 +769,12 @@ class TrackerReleaseCard extends StatelessWidget {
         rowId: leadRow,
         onPressed: leadOpen,
         style: body,
+        tint: tint,
       ),
       _ => null,
     };
     return HoverCardSurface(
+      ground: ground,
       children: [
         Text(
           trackerReleaseName(words, release),
@@ -708,12 +789,13 @@ class TrackerReleaseCard extends StatelessWidget {
           children: [
             Flexible(
               child: TrackerPill.epic(
-                theme,
+                outer,
                 words,
                 release,
                 stage: release.closed != null
                     ? null
                     : trackerStageName(release, workflow),
+                tint: tint,
                 key: const ValueKey('tracker-card-pill'),
               ),
             ),

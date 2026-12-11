@@ -506,6 +506,44 @@ final class TrackerWorkflowTests: XCTestCase {
         XCTAssertEqual(TrackerStageLimit.duration(5400), "1h30m")
     }
 
+    // Task 256: `accept` is a gate's name as the word of acceptance says it,
+    // its spaces collapsed, which the phrase takes first; an empty or too
+    // long one, one on a stage that is no gate and one on an event warn and
+    // do nothing.
+    func testAGateCarriesTheFormOfItsAccept() {
+        let text = """
+            # Задача
+            ## Проверка руками {id: manual, gate, accept:  Ручную   проверку }
+            ## Сборка {id: build, accept: сборку}
+            ## Пусто {id: empty, gate, accept:}
+            ## Голо {id: bare, gate, accept}
+            ## Длинно {id: long, gate, accept: \(String(repeating: "а", count: 61))}
+            ## Приёмка {id: acceptance, gate}
+            ## Закрыли {on: done, accept: закрытие}
+            # Эпик
+            ## План {id: plan, gate, accept: план работ}
+            ## Итог {id: summary, gate}
+            """
+        let workflow = parsed(text)
+        func phrase(_ kind: TrackerCycleKind, _ key: String, _ language: AppLanguage.Resolved = .ru) -> String {
+            TrackerAcceptance.phrase(
+                number: 9, gate: .init(key, of: workflow.cycles[kind], kind: kind), language: language)
+        }
+        XCTAssertEqual(phrase(.task, "manual"), "#9 ручную проверку принимаю")
+        XCTAssertEqual(phrase(.task, "manual", .en), "#9 accept ручную проверку")
+        XCTAssertEqual(phrase(.task, "empty"), "#9 пусто принимаю")
+        XCTAssertEqual(phrase(.epic, "plan"), "#9 план работ принимаю")
+        XCTAssertEqual(
+            workflow.warnings.map { "\($0.line): \($0.message)" },
+            [
+                "3: accept is read at a gate alone; ignored.",
+                "4: The accept tag needs the gate's name as the word of acceptance says it; ignored.",
+                "5: The accept tag needs the gate's name as the word of acceptance says it; ignored.",
+                "6: The accept tag takes at most 60 characters; ignored.",
+                "8: Stage tags on an event section are ignored.",
+            ])
+    }
+
     // The standard review stops at three rounds (the owner's word
     // 2026-12-07) and four hours (the owner's word 2026-12-09, up from
     // two); no other stage of the standard has a limit.

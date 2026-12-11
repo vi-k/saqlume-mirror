@@ -6,7 +6,8 @@ import '../panel/blocks/section_colours.dart';
 import '../panel/compact_block.dart'
     show headingBand, loudIn, quietIn, tintedGround, tintedOutline;
 import '../tracker/tracker_model.dart' show TrackerStatus;
-import '../tracker/tracker_row_parts.dart' show TrackerTypeSign, trackerGlyph;
+import '../tracker/tracker_row_parts.dart'
+    show TrackerTypeSign, trackerGlyph, trackerQuiet;
 import '../tracker/tracker_stage_pills.dart';
 import 'held_header.dart';
 import 'held_view.dart';
@@ -380,7 +381,7 @@ class HeldTaskPlate extends StatelessWidget {
                     child: Semantics(
                       label: task.state,
                       excludeSemantics: true,
-                      child: task.pill,
+                      child: task.pill(colour),
                     ),
                   ),
                 ),
@@ -558,7 +559,7 @@ class HeldLinePlate extends StatelessWidget {
                         Flexible(
                           child: KeyedSubtree(
                             key: ValueKey('held-$n-line-state'),
-                            child: task.lineState,
+                            child: task.lineState(colour),
                           ),
                         ),
                     ],
@@ -645,13 +646,19 @@ class HeldClosedChip extends StatelessWidget {
                   TextSpan(
                     text: ' #${task.number}',
                     style: style.copyWith(
-                      color:
+                      // On a plate or a section, the plate's quiet colour
+                      // ([trackerQuiet], task 265); the quiet words' grey
+                      // on the window's field.
+                      color: switch (tint) {
+                        final tint? => trackerQuiet(theme, tint),
+                        null =>
                           quietIn(
-                            theme,
-                            theme.textTheme.bodySmall,
-                            tint,
-                          )?.color ??
-                          theme.colorScheme.onSurfaceVariant,
+                                theme,
+                                theme.textTheme.bodySmall,
+                                null,
+                              )?.color ??
+                              theme.colorScheme.onSurfaceVariant,
+                      },
                     ),
                   ),
                 ],

@@ -356,7 +356,7 @@ class _EpicSection extends StatelessWidget {
                 key: ValueKey('held-$n-state'),
                 label: section.state,
                 excludeSemantics: true,
-                child: section.pill,
+                child: section.pill(colour),
               ),
             ),
           ],

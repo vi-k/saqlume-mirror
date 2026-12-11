@@ -224,15 +224,47 @@ native_coverage_report() {
 # gives the same least-covered-first list the native report prints. The World's
 # tests are off (testing/world, docs/development.md), so lib/world/ would fill
 # the list with what nothing runs.
+# The suite and the cases of folder events write a report each
+# (`flutter_events_tests`); a line is covered if either run hit it. Without
+# lcov: `--merge-coverage` merges with `lcov.base.info` through the lcov tool.
 dart_coverage_report() {
   local report="${ROOT}/coverage/lcov.info"
+  local events="${ROOT}/coverage/lcov.fsevents.info"
   [[ -f "${report}" ]] || { echo "no lcov.info"; return 1; }
-  awk -F: '
+  local reports=("${report}")
+  [[ -f "${events}" ]] && reports+=("${events}")
+  awk -F'[:,]' '
     /^SF:/ { file = $2; if (file ~ /^lib\/world\//) file = "" }
     file == "" { next }
-    /^LF:/ { total = $2 }
-    /^LH:/ { if (total > 0) printf "%7.1f%%  %s\n", ($2 / total) * 100, file }
-  ' "${report}" | sort -n | head -8
+    /^DA:/ { key = file SUBSEP $2; lines[key] = 1; if ($3 > 0) hit[key] = 1 }
+    END {
+      for (key in lines) {
+        split(key, part, SUBSEP)
+        total[part[1]]++
+        if (key in hit) covered[part[1]]++
+      }
+      for (file in total)
+        printf "%7.1f%%  %s\n", (covered[file] / total[file]) * 100, file
+    }
+  ' "${reports[@]}" | sort -n | head -8
+}
+
+# The cases of macOS's own folder events (`@Tags(['fsevents'])`, a file each,
+# docs/conventions.md): the suite leaves them out, and they run here alone,
+# one file at a time, with nothing of the suite's own waiting on `fseventsd`
+# beside them (task 253). The files are found by the tag in quotes, as the
+# macOS job of CI finds `macos`, and named: `--tags` alone would compile every
+# file of the suite to read the tags of its cases.
+flutter_events_tests() {
+  local files
+  files=$(grep -rlE --include='*_test.dart' "[\"']fsevents[\"']" test | sort)
+  [[ -n "${files}" ]] || { echo "no test file carries the fsevents tag"; return 1; }
+  local coverage=()
+  [[ "${RUN_COVERAGE}" == 1 ]] &&
+    coverage=(--coverage --coverage-path coverage/lcov.fsevents.info)
+  # The empty array spelled out: bash 3.2 under `set -u` takes it as unbound.
+  # shellcheck disable=SC2086 # one path a line, none with spaces
+  env TZ=UTC flutter test --concurrency=1 ${coverage[@]+"${coverage[@]}"} ${files}
 }
 
 # The AppKit host is not part of the SwiftPM package, so `swift test` cannot see
@@ -360,10 +392,12 @@ if ((RUN_dart)); then
   # from 2026-09-03 while green here. The pictures are taken at UTC; the cases say
   # so themselves if this is ever dropped.
   if [[ "${RUN_COVERAGE}" == 1 ]]; then
-    part_step dart "flutter test" env TZ=UTC flutter test --coverage
+    part_step dart "flutter test" env TZ=UTC flutter test --coverage --exclude-tags fsevents
+    part_step dart "flutter test (folder events)" flutter_events_tests
     part_step dart "dart coverage (least covered first)" dart_coverage_report
   else
-    part_step dart "flutter test" env TZ=UTC flutter test
+    part_step dart "flutter test" env TZ=UTC flutter test --exclude-tags fsevents
+    part_step dart "flutter test (folder events)" flutter_events_tests
   fi
   part_step dart "xterm2 fork tests" fork_tests
   part_step dart "xterm2 fork analyze" fork_analyze
