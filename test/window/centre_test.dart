@@ -19,6 +19,7 @@ import 'package:saqlume/console/drawer_colour.dart'
 import 'package:saqlume/console/drawer_line.dart'
     show DrawerLine, drawerLineColours;
 import 'package:saqlume/console/held_header.dart' show HeldHeader;
+import 'package:saqlume/console/held_plates.dart' show HeldTaskPlate;
 import 'package:saqlume/console/held_view.dart';
 import 'package:saqlume/console/offers_place.dart';
 import 'package:saqlume/console/sent_prompts.dart'
@@ -3254,6 +3255,35 @@ void main() {
         // бэклога теряет проект. трекер пустой» (the owner, task 125).
         final todo = tester.widget<CentrePages>(find.byType(CentrePages)).todo;
         expect(todo.shownProject, project);
+      });
+
+      // «Свёртка эпика» (task 261): the button of the Conversation's views
+      // on an epic's band turns its tasks' view, and the window keeps it
+      // for the epic.
+      testWidgets("an epic's tab keeps the view of its tasks", (tester) async {
+        final (controller, consoles) = await withTracker(tester, [
+          itemOf(10, 'Payments', epic: true),
+          itemOf(13, 'Card', inEpic: 10),
+          itemOf(14, 'Refund', inEpic: 10),
+        ]);
+        consoles.links.trackerItem!(project, 10);
+        await tester.pumpAndSettle();
+        expect(window.layout.trackerEpicViewOf(project, 10), HeldView.full);
+        expect(find.byKey(const ValueKey('held-13-plate')), findsOneWidget);
+
+        await tester.tap(find.byKey(const ValueKey('tracker-epic-view')));
+        await tester.pumpAndSettle();
+        expect(window.layout.trackerEpicViewOf(project, 10), HeldView.compact);
+        expect(
+          tester.widget<HeldTaskPlate>(find.byType(HeldTaskPlate).first).view,
+          HeldView.compact,
+        );
+
+        await tester.tap(find.byKey(const ValueKey('tracker-epic-view')));
+        await tester.pumpAndSettle();
+        expect(window.layout.trackerEpicViewOf(project, 10), HeldView.line);
+        expect(find.byKey(const ValueKey('held-13-plate')), findsNothing);
+        expect(find.byKey(const ValueKey('held-13-line')), findsOneWidget);
       });
 
       testWidgets("a task of an epic: on its epic's page, beside the epic", (

@@ -642,6 +642,49 @@ void main() {
       });
     });
 
+    // The button of the views on an epic's page (task 261): each epic's
+    // view kept over a restart, the full one not written.
+    test("each epic's view of its tasks is kept by project", () {
+      expect(layout().trackerEpicViewOf('/dev/a', 7), HeldView.full);
+      final turned = layout()
+          .withTrackerEpicView('/dev/a', 7, HeldView.line)
+          .withTrackerEpicView('/dev/a', 3, HeldView.compact)
+          .withTrackerEpicView('/dev/b', 7, HeldView.compact);
+      expect(turned.trackerEpicViewOf('/dev/a', 7), HeldView.line);
+      expect(turned.trackerEpicViewOf('/dev/a', 3), HeldView.compact);
+      expect(turned.trackerEpicViewOf('/dev/b', 7), HeldView.compact);
+      expect(turned.trackerEpicViewOf('/dev/b', 3), HeldView.full);
+      expect(turned.toJson()['tracker_epic_views'], {
+        '/dev/a': {'7': 'line', '3': 'compact'},
+        '/dev/b': {'7': 'compact'},
+      });
+      final read = WindowLayout.decode(turned.encode())!;
+      expect(read.trackerEpicViews, turned.trackerEpicViews);
+      expect(
+        identical(read.withTrackerEpicView('/dev/a', 7, HeldView.line), read),
+        isTrue,
+      );
+      final back = read
+          .withTrackerEpicView('/dev/a', 7, HeldView.full)
+          .withTrackerEpicView('/dev/a', 3, HeldView.full);
+      expect(back.trackerEpicViews, {
+        '/dev/b': {7: HeldView.compact},
+      });
+      expect(layout().toJson(), isNot(contains('tracker_epic_views')));
+      final odd = WindowLayout.decode(
+        jsonEncode({
+          'left': [],
+          'tracker_epic_views': {
+            '/dev/a': {'x': 'line', '4': 'line', '5': 'full', '6': 'odd'},
+            '/dev/b': 'no',
+          },
+        }),
+      )!;
+      expect(odd.trackerEpicViews, {
+        '/dev/a': {4: HeldView.line},
+      });
+    });
+
     test('the kinds each tracker hides are kept by project (task 76)', () {
       final hidden = layout()
           .withTrackerTypeHidden('/dev/a', TrackerTaskType.debt, hidden: true)

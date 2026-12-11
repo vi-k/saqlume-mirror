@@ -49,12 +49,21 @@ void main() {
   late String path;
   late List<TodoBook> books;
 
+  // The book with macOS's own folder events, as in the window: the suite's
+  // shared watcher only looks (`flutter_test_config.dart`), and how a book
+  // lives with the events is what these cases are about.
+  final events = FolderWatcher();
+
   TodoBook newBook({
     Duration settle = Duration.zero,
     Duration rewatch = const Duration(seconds: 2),
     FolderWatcher? watcher,
   }) {
-    final book = TodoBook(settle: settle, rewatch: rewatch, watcher: watcher);
+    final book = TodoBook(
+      settle: settle,
+      rewatch: rewatch,
+      watcher: watcher ?? events,
+    );
     books.add(book);
     return book;
   }

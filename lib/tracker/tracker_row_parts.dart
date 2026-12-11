@@ -15,6 +15,7 @@ import '../panel/hover_card.dart'
     show SessionName, linkCursor, programMarkColour;
 import '../shared/sign_beside.dart';
 import '../todo/todo_row_parts.dart';
+import 'tracker_bar.dart';
 import 'tracker_feed.dart' show TrackerActionWord;
 import 'tracker_model.dart';
 import 'tracker_pill.dart';
@@ -686,6 +687,8 @@ List<TrackerItem> trackerOpenEpics(TrackerList list) => [
 /// which sends the `place` the rows' carrying sent («убирай перенос, эпик —
 /// в карточке», the owner, 2026-12-04). In a card a framed button, as
 /// «Release ▾»; in a task's tab, [onGrid], a word of the console's grid.
+/// On the [bar] of a tab's heading (task 261) its diamond and number in
+/// the epic's [epicColour] ([trackerBarEpicButton]), the epic in the tip.
 /// Keyed `<keyPrefix>-epic`, the items `<keyPrefix>-epic-to-<number>` and
 /// `<keyPrefix>-epic-out`.
 class TrackerEpicChoice extends StatefulWidget {
@@ -696,6 +699,8 @@ class TrackerEpicChoice extends StatefulWidget {
     required this.onChoose,
     required this.keyPrefix,
     this.onGrid = false,
+    this.bar,
+    this.epicColour,
     this.menu,
   });
 
@@ -704,6 +709,10 @@ class TrackerEpicChoice extends StatefulWidget {
   final ValueChanged<int?> onChoose;
   final String keyPrefix;
   final bool onGrid;
+  final TrackerBarLook? bar;
+
+  /// The words' colour of the epic's block, for its diamond on the [bar].
+  final Color? epicColour;
 
   /// The menu's controller, for the card to stay open while it is.
   final MenuController? menu;
@@ -759,7 +768,23 @@ class _TrackerEpicChoiceState extends State<TrackerEpicChoice> {
           current == null ? null : () => widget.onChoose(null),
         ),
       ],
-      builder: (context, menu, _) => widget.onGrid
+      builder: (context, menu, _) => widget.bar != null
+          ? trackerBarEpicButton(
+              key: ValueKey('$prefix-epic'),
+              look: widget.bar!,
+              epic: current,
+              epicColour: widget.epicColour,
+              tip: words.trackerBarChoose(
+                current == null
+                    ? words.trackerBarEpicNone
+                    : words.trackerBarEpic(
+                        shown == null ? '#$current' : named(shown),
+                      ),
+              ),
+              lit: menu.isOpen,
+              onTap: () => toggle(menu),
+            )
+          : widget.onGrid
           ? TrackerActionWord(
               key: ValueKey('$prefix-epic'),
               word: label,
@@ -793,18 +818,22 @@ class _TrackerEpicChoiceState extends State<TrackerEpicChoice> {
 /// сделай тем же цветом, что "Эпик" и "Выпуск". и сделай такой же выбор,
 /// как и в них, а кнопку ... убери» (the owner's task 115, 2026-12-05):
 /// the ⋯ of its card set the mode there till then. Keyed
-/// `<keyPrefix>-mode`, the items `<keyPrefix>-mode-<mode>`.
+/// `<keyPrefix>-mode`, the items `<keyPrefix>-mode-<mode>`. On the [bar]
+/// of a tab's heading (task 261) its two segments instead
+/// ([TrackerModeToggle]), keyed the same.
 class TrackerModeChoice extends StatefulWidget {
   const TrackerModeChoice({
     super.key,
     required this.mode,
     required this.keyPrefix,
     this.onChoose,
+    this.bar,
   });
 
   final TrackerMode mode;
   final String keyPrefix;
   final ValueChanged<TrackerMode>? onChoose;
+  final TrackerBarLook? bar;
 
   @override
   State<TrackerModeChoice> createState() => _TrackerModeChoiceState();
@@ -819,6 +848,14 @@ class _TrackerModeChoiceState extends State<TrackerModeChoice> {
     final theme = Theme.of(context);
     final prefix = widget.keyPrefix;
     final choose = widget.onChoose;
+    if (widget.bar case final bar?) {
+      return TrackerModeToggle(
+        mode: widget.mode,
+        look: bar,
+        keyPrefix: prefix,
+        onChoose: choose,
+      );
+    }
     if (choose == null) {
       return TrackerActionWord(
         key: ValueKey('$prefix-mode'),
@@ -858,19 +895,23 @@ class _TrackerModeChoiceState extends State<TrackerModeChoice> {
 /// задачи меняется выпадающим списком, как сейчас меняются эпик, выпуск
 /// и режим … В пунктах списка у каждого типа свой значок» (task 160): a
 /// press on the sign turned the kind to the next till then. Keyed
-/// `<keyPrefix>-type`, the items `<keyPrefix>-type-to-<kind>`.
+/// `<keyPrefix>-type`, the items `<keyPrefix>-type-to-<kind>`. On the
+/// [bar] of a tab's heading (task 261) the kind's sign and ▾, its name in
+/// the tip, and a tick by the kind it is in the menu.
 class TrackerTypeMenu extends StatefulWidget {
   const TrackerTypeMenu({
     super.key,
     required this.type,
     required this.keyPrefix,
     this.onChoose,
+    this.bar,
   });
 
   /// The kind; none for a task without one.
   final TrackerTaskType? type;
   final String keyPrefix;
   final ValueChanged<TrackerTaskType>? onChoose;
+  final TrackerBarLook? bar;
 
   @override
   State<TrackerTypeMenu> createState() => _TrackerTypeMenuState();
@@ -887,7 +928,32 @@ class _TrackerTypeMenuState extends State<TrackerTypeMenu> {
     final choose = widget.onChoose;
     final type = widget.type;
     final name = type?.name ?? 'none';
+    final bar = widget.bar;
+    Widget barButton(VoidCallback? onTap, bool lit) {
+      final shown = type ?? TrackerTaskType.feature;
+      final said = words.trackerTypeOfTaskShown(name);
+      return TrackerBarButton(
+        key: ValueKey('$prefix-type'),
+        tip: onTap == null ? said : words.trackerBarChoose(said),
+        menu: true,
+        quiet: bar!.quiet,
+        lit: lit,
+        onTap: onTap,
+        children: [
+          Opacity(
+            opacity: type == null ? 0.35 : 1,
+            child: AgentMark(
+              trackerTypeSign(shown),
+              size: 11,
+              color: trackerTypeColour(shown, theme.brightness),
+            ),
+          ),
+        ],
+      );
+    }
+
     if (choose == null) {
+      if (bar != null) return barButton(null, false);
       return TrackerActionWord(
         key: ValueKey('$prefix-type'),
         word: words.trackerTypeOfTaskShown(name),
@@ -909,15 +975,22 @@ class _TrackerTypeMenuState extends State<TrackerTypeMenu> {
                 color: trackerTypeColour(kind, theme.brightness),
               ),
             ),
+            trailingIcon: bar != null && kind == type
+                ? Icon(Icons.check, size: 13, color: bar.quiet)
+                : null,
             onPressed: kind == type ? null : () => choose(kind),
             child: Text(words.trackerTaskType(kind.name)),
           ),
       ],
-      builder: (context, menu, _) => TrackerActionWord(
-        key: ValueKey('$prefix-type'),
-        word: words.trackerTypeOfTask(name),
-        onPressed: () => menu.isOpen ? menu.close() : menu.open(),
-      ),
+      builder: (context, menu, _) {
+        void toggle() => menu.isOpen ? menu.close() : menu.open();
+        if (bar != null) return barButton(toggle, menu.isOpen);
+        return TrackerActionWord(
+          key: ValueKey('$prefix-type'),
+          word: words.trackerTypeOfTask(name),
+          onPressed: toggle,
+        );
+      },
     );
   }
 }

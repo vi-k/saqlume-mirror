@@ -21,8 +21,7 @@ import 'package:saqlume/console/drawer_line.dart';
 import 'package:saqlume/console/held_header.dart' show HeldHeader;
 import 'package:saqlume/console/held_view.dart';
 import 'package:saqlume/console/prompt_rule.dart';
-import 'package:saqlume/console/session_words.dart'
-    show HeldKind, HeldTask, heldTaskWords;
+import 'package:saqlume/console/session_words.dart' show HeldKind, HeldTask;
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
@@ -35,13 +34,15 @@ import 'package:saqlume/panel/block_colour.dart' show BlockColoursScope;
 import 'package:saqlume/panel/blocks/agent_marks.dart' show AgentMark;
 import 'package:saqlume/panel/blocks/section_colours.dart'
     show SectionHue, defaultSectionPaint, sectionHueColour;
+import 'package:saqlume/panel/compact_block.dart' show loudIn, tintedGround;
 import 'package:saqlume/shared/sign_beside.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_card.dart'
     show TrackerTaskCard, trackerOwnersStatusesFrom;
 import 'package:saqlume/tracker/tracker_feed.dart';
 import 'package:saqlume/tracker/tracker_filter.dart' show TrackerShelf;
-import 'package:saqlume/tracker/tracker_item_block.dart' show trackerItemBlock;
+import 'package:saqlume/tracker/tracker_item_block.dart'
+    show trackerItemBlock, trackerItemPaint;
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_page.dart';
 import 'package:saqlume/tracker/tracker_pill.dart';
@@ -49,7 +50,7 @@ import 'package:saqlume/tracker/tracker_row_parts.dart' show trackerTypeSign;
 import 'package:saqlume/tracker/tracker_rows.dart'
     show TrackerCardParts, TrackerCardsOf, TrackerCardsScope;
 import 'package:saqlume/tracker/tracker_stage_pills.dart'
-    show TrackerStagePills;
+    show TrackerStagePills, trackerPlateType;
 import 'package:saqlume/tracker/tracker_task_view.dart';
 import 'package:saqlume/window/file_drop.dart';
 import 'package:saqlume/window/window_controller.dart';
@@ -271,6 +272,25 @@ void main() {
         (request.payload['change']! as Map).cast<String, Object?>(),
   ];
 
+  /// What the pointer over the part keyed [key] says: its tip, in it or
+  /// the nearest round it.
+  String? tipOf(WidgetTester tester, String key) {
+    final within = find.descendant(
+      of: _key(key),
+      matching: find.byType(Tooltip),
+      matchRoot: true,
+    );
+    return tester
+        .widget<Tooltip>(
+          within.evaluate().isNotEmpty
+              ? within.first
+              : find
+                    .ancestor(of: _key(key), matching: find.byType(Tooltip))
+                    .first,
+        )
+        .message;
+  }
+
   int taskReads() =>
       helper.requests.where((request) => request.type == 'tracker_task').length;
 
@@ -319,6 +339,8 @@ void main() {
     ValueListenable<int>? covered,
     TrackerCardsOf? cards,
     ConsoleLinks? links,
+    HeldView epicView = HeldView.full,
+    ValueChanged<HeldView>? onEpicView,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -343,6 +365,8 @@ void main() {
                   onOpenFile: onOpenFile,
                   onOpenTask: onOpenTask,
                   pasteFolder: pastes,
+                  epicView: epicView,
+                  onEpicView: onEpicView,
                 ),
               );
               final shown = covered == null
@@ -393,6 +417,8 @@ void main() {
     TrackerCardsOf? cards,
     ConsoleLinks? links,
     TrackerDrafts? drafts,
+    HeldView epicView = HeldView.full,
+    ValueChanged<HeldView>? onEpicView,
   }) async {
     helper.reply('tracker_list', list ?? _list());
     helper.reply('tracker_task', answer ?? task());
@@ -425,6 +451,8 @@ void main() {
       covered: covered,
       cards: cards,
       links: links,
+      epicView: epicView,
+      onEpicView: onEpicView,
     );
     return (opened: opened, book: book);
   }
@@ -672,11 +700,13 @@ void main() {
   });
 
   // «название и описание задачи шапкой, которую видно (как сводка
-  // в Беседе)» (the owner, 2026-11-28): the heading stands on the console's
-  // grid; its request stands in the feed, «таким образом шапка станет
-  // меньше» (the owner's task 115, 2026-12-05).
+  // в Беседе)» (the owner, 2026-11-28); its request stands in the feed,
+  // «таким образом шапка станет меньше» (the owner's task 115, 2026-12-05).
+  // Drawn as the Conversation's top since task 261, off the console's grid:
+  // the window's face, the number bold in its block's words, the bar of its
+  // properties along the bottom of its plate.
   for (final lines in [1, 20]) {
-    testWidgets('a heading with $lines lines of request stands in whole rows', (
+    testWidgets('a heading with $lines lines of request stays as it is', (
       tester,
     ) async {
       await pumpTab(
@@ -686,53 +716,44 @@ void main() {
               .join('\n')
           ..['files'] = <String>[],
       );
-      final cell = consoleCell();
       final rule = tester.getSize(_key('tracker-heading-rule')).height;
       expect(rule, DrawerLine.thickness);
-      final rows =
-          (tester.getSize(_key('tracker-heading')).height - rule) / cell.height;
-      expect(rows, closeTo(rows.roundToDouble(), 0.01));
-      // The title's row, the folder's, the kind's (task 160), the epic's
-      // (task 82), the mode's and the card's buttons' (task 115), whatever
-      // the request.
-      expect(rows.round(), 5);
       expect(_key('tracker-heading-gap'), findsNothing);
       expect(_key('tracker-task-request'), findsNothing);
       expect(feedText(tester), startsWith('line 0'));
       expect(feedText(tester), contains('line ${lines - 1}'));
-      expect(
-        tester.getTopLeft(_key('tracker-tab-type-line')).dy,
-        closeTo(tester.getBottomLeft(_key('tracker-task-folder')).dy, 0.01),
-      );
-      expect(
-        tester.getTopLeft(_key('tracker-tab-epic-line')).dy,
-        closeTo(tester.getBottomLeft(_key('tracker-tab-type-line')).dy, 0.01),
-      );
-      final work = tester.getRect(_key('tracker-heading-work'));
-      expect(
-        work.top,
-        closeTo(tester.getBottomLeft(_key('tracker-tab-epic-line')).dy, 0.01),
-      );
-      expect(work.height, closeTo(cell.height, 0.01));
-      // The sign of its kind and the number before the title, the number
-      // of the summary's weight, not bold: «верхняя строка задачи в шапке
-      // Беседе и в шапке Задачи должны быть одинаковыми. возьми с Беседы»
-      // (the owner's task 115, 2026-12-05); a task without a kind has the
-      // feature's, dim.
+      // The folder, the kind, the epic and the mode on one line of the bar,
+      // in that order, in a wide tab.
+      final folder = tester.getRect(_key('tracker-task-folder'));
+      final kind = tester.getRect(_key('tracker-tab-type'));
+      final epic = tester.getRect(_key('tracker-tab-epic'));
+      final mode = tester.getRect(_key('tracker-tab-mode'));
+      expect(kind.left, greaterThan(folder.right));
+      expect(epic.left, greaterThanOrEqualTo(kind.right));
+      expect(mode.left, greaterThan(epic.right));
+      for (final part in [kind, epic, mode]) {
+        expect(part.center.dy, closeTo(folder.center.dy, 1));
+      }
       expect(_key('tracker-heading-mark'), findsNothing);
       expect(_key('tracker-task-type-none'), findsOneWidget);
+      final context = tester.element(_key('tracker-heading'));
       final number = tester.widget<Text>(find.text('#13'));
-      expect(number.style!.fontWeight, consoleTextStyle.fontWeight);
-      expect(number.style!.fontWeight, isNot(consoleTextStyle.boldWeight));
-      expect(number.style!.letterSpacing, 0);
-      // The feature's sign and the title both in the palette's sky as is,
-      // as the panel has the sign: «это должны быть цвета из палитры (и в
-      // панели тоже)», then «тогда оставляй как сейчас» over the title's
-      // words, brightened and dimmed, that turned a bug's red orange (the
-      // owner's task 126, 2026-12-05).
+      expect(number.style!.fontWeight, FontWeight.w700);
+      expect(number.style!.fontSize, 13);
+      expect(number.style!.fontFamily, isNot(consoleTextStyle.fontFamily));
+      expect(
+        number.style!.color,
+        trackerItemPaint(
+          context,
+          null,
+          trackerTabPath(_project, 13),
+        ).words(Theme.of(context).brightness),
+      );
+      // A task without a kind has the feature's sign, in the palette's sky
+      // as is, dim (the owner's task 126, 2026-12-05).
       final sky = sectionHueColour(
         SectionHue.sky,
-        Theme.of(tester.element(_key('tracker-task-type-none'))).brightness,
+        Theme.of(context).brightness,
       );
       expect(
         tester
@@ -745,7 +766,6 @@ void main() {
             .color,
         sky,
       );
-      expect(number.style!.color, sky);
       // The feed starts right under its line.
       expect(
         tester.getTopLeft(_key('tracker-feed')).dy,
@@ -1002,26 +1022,35 @@ void main() {
   // «можем мы сделать курсор как в консоли - серым немигающим
   // прямоугольником? везде, где у нас используется консольный внешний вид»
   // (the owner, 2026-12-01, task 50).
-  testWidgets('every field on the grid wears the console\'s cursor', (
-    tester,
-  ) async {
+  // The comment field stands on the console's grid, its cursor the
+  // console's; the heading's fields in the window's face, the cursor a
+  // field's own (task 261).
+  testWidgets('the comment field wears the console\'s cursor, the heading\'s '
+      'their own', (tester) async {
     await pumpTab(tester);
     await tester.tap(_key('tracker-task-tags-edit'));
     await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(_key('tracker-comment')).showCursor, false);
+    expect(
+      find.ancestor(
+        of: _key('tracker-comment'),
+        matching: find.byType(ConsoleCaret),
+      ),
+      findsOneWidget,
+    );
     for (final key in [
       'tracker-task-title',
       'tracker-task-folder',
       'tracker-task-tags',
-      'tracker-comment',
     ]) {
       expect(
         tester.widget<TextField>(_key(key)).showCursor,
-        isFalse,
+        isNull,
         reason: key,
       );
       expect(
         find.ancestor(of: _key(key), matching: find.byType(ConsoleCaret)),
-        findsOneWidget,
+        findsNothing,
         reason: key,
       );
     }
@@ -1776,15 +1805,16 @@ void main() {
         },
       },
     );
-    expect(find.text('#ui'), findsOneWidget);
-    // On the folder's line, after the name: no line of their own.
+    expect(find.text('ui'), findsOneWidget);
+    // On the folder's line of the bar, after the name: no line of their
+    // own.
     expect(
-      tester.getTopLeft(find.text('#ui')).dy,
-      closeTo(tester.getTopLeft(_key('tracker-task-folder')).dy, 0.01),
+      tester.getCenter(find.text('ui')).dy,
+      closeTo(tester.getCenter(_key('tracker-task-folder')).dy, 1),
     );
     expect(
-      tester.getTopLeft(find.text('#ui')).dx,
-      greaterThan(tester.getTopRight(find.text('feed')).dx),
+      tester.getTopLeft(find.text('ui')).dx,
+      greaterThan(tester.getTopRight(_key('tracker-task-folder')).dx),
     );
 
     await tester.tap(_key('tracker-task-tag-db'));
@@ -1832,17 +1862,21 @@ void main() {
         },
       },
     );
-    TextDecoration? mark() =>
-        tester.widget<Text>(_key('tracker-task-tag-db')).style?.decoration;
-    expect(mark(), isNot(TextDecoration.underline));
+    // In the accent while the list is narrowed to it, framed.
+    final accent = Theme.of(tester.element(_key('tracker-task-tag-db')))
+        .colorScheme
+        .primary;
+    bool mark() =>
+        tester.widget<Text>(_key('tracker-task-tag-db')).style?.color == accent;
+    expect(mark(), isFalse);
     await tester.tap(_key('tracker-task-tag-db'));
     await tester.pumpAndSettle();
     expect(tab.book.tags(_project), {'db'});
-    expect(mark(), TextDecoration.underline);
+    expect(mark(), isTrue);
     await tester.tap(_key('tracker-task-tag-db'));
     await tester.pumpAndSettle();
     expect(tab.book.tags(_project), isEmpty);
-    expect(mark(), isNot(TextDecoration.underline));
+    expect(mark(), isFalse);
   });
 
   testWidgets('Enter on the tags untouched sends nothing, though a new '
@@ -1891,10 +1925,10 @@ void main() {
         'item': {..._item(), 'tags': many},
       },
     );
-    final cell = consoleCell();
+    // Two lines of the bar at most.
     expect(
       tester.getSize(_key('tracker-task-tag-line')).height,
-      lessThanOrEqualTo(2 * cell.height + 0.01),
+      lessThanOrEqualTo(2 * 20 + 2 + 0.01),
     );
     expect(tester.getSize(_key('tracker-feed')).height, greaterThan(0));
     expect(tester.takeException(), isNull);
@@ -1902,13 +1936,7 @@ void main() {
 
   testWidgets('a task with no tags offers to add them', (tester) async {
     await pumpTab(tester);
-    expect(
-      find.descendant(
-        of: _key('tracker-task-tags-edit'),
-        matching: find.text('add tags'),
-      ),
-      findsOneWidget,
-    );
+    expect(tipOf(tester, 'tracker-task-tags-edit'), 'Add tags');
   });
 
   testWidgets('a folder name let go without Enter stands back', (tester) async {
@@ -1945,13 +1973,29 @@ void main() {
       () => tester.testTextInput.receiveAction(TextInputAction.done),
     );
     expect(find.text('folder 13-feed → 13-pictures'), findsOneWidget);
-    // Right under the folder it renames, above the line of its mode of
-    // work: «перенеси её сразу под название папки» (the owner's task 125).
-    final offerTop = tester.getTopLeft(_key('tracker-rename-offer')).dy;
-    expect(offerTop, tester.getBottomLeft(find.text('13-')).dy);
+    // Its words capitalised, as the mock writes them («Переименовать
+    // / Оставить», the design of task 261).
     expect(
-      tester.getTopLeft(_key('tracker-heading-mode')).dy,
-      greaterThan(offerTop),
+      find.descendant(
+        of: _key('tracker-rename-offer-rename'),
+        matching: find.text('Rename'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: _key('tracker-rename-offer-keep'),
+        matching: find.text('Keep'),
+      ),
+      findsOneWidget,
+    );
+    // Right under the bar and the folder it renames: «перенеси её сразу под
+    // название папки» (the owner's task 125); under the bar since task 261.
+    final offerTop = tester.getTopLeft(_key('tracker-rename-offer')).dy;
+    expect(offerTop, greaterThan(tester.getBottomLeft(find.text('13-')).dy));
+    expect(
+      offerTop,
+      closeTo(tester.getBottomLeft(_key('tracker-task-bar')).dy + 4, 0.01),
     );
 
     await answered(
@@ -2511,6 +2555,30 @@ void main() {
 
     expect(find.text('Two folders carry number 13.'), findsOneWidget);
     expect(fieldText(tester, 'tracker-comment'), 'one');
+    // A line of the plate under its bar, as the header's flags: the
+    // window's face, with its sign (task 261), not the grid's words under
+    // the plate.
+    final problem = _key('tracker-task-problem');
+    expect(
+      find.descendant(of: _key('tracker-heading-plate'), matching: problem),
+      findsOneWidget,
+    );
+    expect(
+      tester.getRect(problem).top,
+      greaterThan(tester.getRect(_key('tracker-task-bar')).bottom),
+    );
+    final theme = Theme.of(tester.element(problem));
+    final style = tester.widget<Text>(problem).style!;
+    expect(style.fontFamily, trackerPlateType(theme, 12).fontFamily);
+    expect(style.fontSize, 12);
+    expect(style.color, theme.colorScheme.error);
+    expect(
+      find.descendant(
+        of: _key('tracker-heading-plate'),
+        matching: find.byIcon(Icons.info_outline),
+      ),
+      findsOneWidget,
+    );
   });
 
   // «из шапки задачи вынеси текст "Что надо сделать" в ленту задачи в виде
@@ -4885,27 +4953,55 @@ void main() {
       expect(find.textContaining('Mode:'), findsNothing);
     });
 
-    // Its kind in words where «Type ▾» stands, with no menu (task 160).
+    // Its kind where «Type ▾» stands, with no menu (task 160): on the bar,
+    // its name in the tip with nothing to press (task 261).
     testWidgets('an archived task names its kind and offers none', (
       tester,
     ) async {
       final words = lookupAppLocalizations(const Locale('en'));
       await pumpArchived(tester, type: 'bug');
       expect(
+        tipOf(tester, 'tracker-tab-type'),
+        words.trackerTypeOfTaskShown('bug'),
+      );
+      expect(
         find.descendant(
           of: _key('tracker-tab-type'),
-          matching: find.text(words.trackerTypeOfTaskShown('bug')),
+          matching: find.byIcon(Icons.expand_more),
         ),
-        findsOneWidget,
+        findsNothing,
       );
-      // On its own line under the folder's, as a live task's.
+      // On the bar, as a live task's.
       expect(
-        tester.getRect(_key('tracker-tab-type')).top,
-        closeTo(tester.getRect(_key('tracker-task-folder')).bottom, 0.01),
+        tester.getCenter(_key('tracker-tab-type')).dy,
+        closeTo(tester.getCenter(_key('tracker-task-folder')).dy, 1),
       );
       await tester.tap(_key('tracker-tab-type'), warnIfMissed: false);
       await tester.pumpAndSettle();
       expect(_key('tracker-tab-type-to-feature'), findsNothing);
+    });
+
+    // «Архивная и чужая задача только показывает: без ▾, «+»,
+    // переключателя и кнопок» (the design of task 261).
+    testWidgets("an archived task's bar only shows", (tester) async {
+      await pumpArchived(tester, type: 'bug');
+      expect(_key('tracker-task-bar'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: _key('tracker-task-bar'),
+          matching: find.byIcon(Icons.expand_more),
+        ),
+        findsNothing,
+      );
+      expect(_key('tracker-task-tags-edit'), findsNothing);
+      expect(_key('tracker-tab-mode'), findsNothing);
+      await tester.tap(_key('tracker-task-folder'), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(_key('tracker-task-folder')).readOnly,
+        isTrue,
+      );
+      expect(changes(), isEmpty);
     });
 
     testWidgets('an archived task is read only', (tester) async {
@@ -4985,18 +5081,34 @@ void main() {
       expect(_key('tracker-task-type-feature'), findsNothing);
     });
 
+    // The day short, its month a word, as the mock has it: «сделана
+    // 30 нояб.» (the design of task 261); the year when it is not this one.
     testWidgets('the banner says done and the date', (tester) async {
-      await pumpArchived(tester, locale: const Locale('ru'));
-      expect(find.text('В архиве · сделана 30.11.2026'), findsOneWidget);
-      expect(find.text('Вернуть в открытые'), findsOneWidget);
-      expect(find.text('Удалить из архива'), findsOneWidget);
+      await withClock(Clock.fixed(DateTime(2026, 12, 11, 12)), () async {
+        await pumpArchived(tester, locale: const Locale('ru'));
+        expect(find.text('В архиве · сделана 30 нояб.'), findsOneWidget);
+        expect(find.text('Вернуть в открытые'), findsOneWidget);
+        expect(find.text('Удалить из архива'), findsOneWidget);
+      });
     });
 
     testWidgets('the banner says dropped in English', (tester) async {
-      await pumpArchived(tester, status: 'dropped');
-      expect(find.text('Archived · dropped 11/30/2026'), findsOneWidget);
-      expect(find.text('Reopen'), findsOneWidget);
-      expect(find.text('Delete from archive'), findsOneWidget);
+      await withClock(Clock.fixed(DateTime(2026, 12, 11, 12)), () async {
+        await pumpArchived(tester, status: 'dropped');
+        expect(find.text('Archived · dropped Nov 30'), findsOneWidget);
+        expect(find.text('Reopen'), findsOneWidget);
+        expect(find.text('Delete from archive'), findsOneWidget);
+      });
+    });
+
+    testWidgets('the banner says the year of a day in another', (tester) async {
+      await withClock(Clock.fixed(DateTime(2027, 1, 5, 12)), () async {
+        await pumpArchived(tester, locale: const Locale('ru'));
+        expect(
+          find.text('В архиве · сделана 30 нояб. 2026\u202fг.'),
+          findsOneWidget,
+        );
+      });
     });
 
     testWidgets('reopen sends TrackerReopen', (tester) async {
@@ -5074,9 +5186,18 @@ void main() {
         onOpenTask: opened.add,
       );
 
-      expect(find.text('Archived · closed 11/30/2026'), findsOneWidget);
-      expect(find.text('#14 First of the epic'), findsOneWidget);
-      expect(find.text('#15 Second of the epic'), findsOneWidget);
+      expect(find.textContaining('Archived · closed Nov 30'), findsOneWidget);
+      // Chips of tasks closed, as the Conversation draws them: the number,
+      // the title over it (task 261).
+      expect(tipOf(tester, 'tracker-archived-task-14'), 'First of the epic');
+      expect(tipOf(tester, 'tracker-archived-task-15'), 'Second of the epic');
+      expect(
+        find.descendant(
+          of: _key('tracker-archived-task-14'),
+          matching: find.textContaining('#14'),
+        ),
+        findsOneWidget,
+      );
 
       await tester.tap(_key('tracker-archived-task-15'));
       await tester.pumpAndSettle();
@@ -5416,13 +5537,14 @@ void main() {
     });
 
     // Codex's review of the archive, 2026-12-01, finding 16: in a window of
-    // 800×600 the last of 80 tasks of an archived epic is reached by
-    // scrolling their list, and nothing overflows.
+    // 800×600 the last of the tasks of an archived epic is reached by
+    // scrolling their list, and nothing overflows. Chips since task 261:
+    // 400 of them to pass half the tab.
     testWidgets('the last task of a large archived epic is reached by '
         'scrolling', (tester) async {
       final opened = <int>[];
       final tasks = [
-        for (var number = 14; number <= 93; number++)
+        for (var number = 14; number <= 413; number++)
           {
             ..._archivedRow(number, 'Child $number', '13-feed/$number-child'),
             'epic': 13,
@@ -5435,10 +5557,10 @@ void main() {
         onOpenTask: opened.add,
       );
       expect(tester.takeException(), isNull);
-      expect(_key('tracker-archived-task-93').hitTestable(), findsNothing);
+      expect(_key('tracker-archived-task-413').hitTestable(), findsNothing);
 
       await tester.scrollUntilVisible(
-        _key('tracker-archived-task-93'),
+        _key('tracker-archived-task-413'),
         200,
         scrollable: find.descendant(
           of: _key('tracker-archived-tasks'),
@@ -5446,9 +5568,9 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(_key('tracker-archived-task-93'));
+      await tester.tap(_key('tracker-archived-task-413'));
       await tester.pumpAndSettle();
-      expect(opened, [93]);
+      expect(opened, [413]);
     });
 
     // The same finding: a long unsent comment scrolls in its block, and
@@ -5630,8 +5752,16 @@ void main() {
       );
     }
 
-    Text stageText(WidgetTester tester, String key) =>
-        tester.widget<Text>(_key('tracker-stage-$key'));
+    /// The name on the pill of stage [key] (task 261: pills, as the
+    /// Conversation's, in place of the console's strip).
+    Text stageText(WidgetTester tester, String key) => tester.widget<Text>(
+      find
+          .descendant(
+            of: _key('tracker-stage-$key'),
+            matching: find.byType(Text),
+          )
+          .last,
+    );
 
     /// Picks [type] in the heading's «Type ▾».
     Future<void> chooseType(WidgetTester tester, String type) async {
@@ -5684,18 +5814,27 @@ void main() {
       await answered(tester, () => tester.tap(_key('tracker-tab-type-to-bug')));
       expect(find.text('Could not write.'), findsOneWidget);
       expect(_key('tracker-task-type-feature'), findsOneWidget);
-      expect(find.text(words.trackerTypeOfTask('feature')), findsOneWidget);
+      expect(
+        tipOf(tester, 'tracker-tab-type'),
+        words.trackerBarChoose(words.trackerTypeOfTaskShown('feature')),
+      );
       expect(_key('tracker-stage-research'), findsOneWidget);
 
       helper.stopRefusing('tracker_change');
       helper.hold('tracker_change');
       await chooseType(tester, 'bug');
       expect(_key('tracker-task-type-bug'), findsOneWidget);
-      expect(find.text(words.trackerTypeOfTask('bug')), findsOneWidget);
+      expect(
+        tipOf(tester, 'tracker-tab-type'),
+        words.trackerBarChoose(words.trackerTypeOfTaskShown('bug')),
+      );
       expect(_key('tracker-stage-research'), findsNothing);
       await chooseType(tester, 'debt');
       expect(_key('tracker-task-type-debt'), findsOneWidget);
-      expect(find.text(words.trackerTypeOfTask('debt')), findsOneWidget);
+      expect(
+        tipOf(tester, 'tracker-tab-type'),
+        words.trackerBarChoose(words.trackerTypeOfTaskShown('debt')),
+      );
       expect(_key('tracker-stage-research'), findsOneWidget);
       expect(changes().skip(1), [
         {'kind': 'set_type', 'number': 13, 'type': 'bug'},
@@ -5705,23 +5844,22 @@ void main() {
     });
 
     // «цвет значков задачи не соответствует тому, что в панели», «это
-    // должны быть цвета из палитры», then «тогда оставляй как сейчас» (the
-    // owner's task 126, 2026-12-05): in either theme a bug's sign in the
-    // palette's red, the number, the title and the stages in its sky as
-    // is, neither brightened on the dark ground nor brought near it.
+    // должны быть цвета из палитры» (the owner's task 126, 2026-12-05): in
+    // either theme a bug's sign in the palette's red as is. The number, the
+    // title and the stages in the colours of the item's block, as the
+    // Conversation draws a task it holds (task 261): the sky of task 115
+    // went with the console's grid.
     for (final brightness in Brightness.values) {
-      testWidgets("the heading wears the palette's colours as is in the "
+      testWidgets("the heading wears its block's colours in the "
           '${brightness.name} theme', (tester) async {
         await pumpStaged(
           tester,
           item: {...staged(), 'type': 'bug'},
           brightness: brightness,
         );
-        expect(
-          Theme.of(tester.element(_key('tracker-heading'))).brightness,
-          brightness,
-        );
-        final sky = sectionHueColour(SectionHue.sky, brightness);
+        final context = tester.element(_key('tracker-heading'));
+        final theme = Theme.of(context);
+        expect(theme.brightness, brightness);
         expect(
           tester
               .widget<AgentMark>(
@@ -5733,13 +5871,30 @@ void main() {
               .color,
           sectionHueColour(SectionHue.red, brightness),
         );
-        expect(tester.widget<Text>(find.text('#13')).style!.color, sky);
+        final pills = tester.widget<TrackerStagePills>(
+          find.descendant(
+            of: _key('tracker-task-stages'),
+            matching: find.byType(TrackerStagePills),
+          ),
+        );
+        final paint = pills.paint;
+        final colour = paint.colour(brightness);
+        expect(
+          tester.widget<Text>(find.text('#13')).style!.color,
+          paint.words(brightness),
+        );
         expect(
           tester.widget<TextField>(_key('tracker-task-title')).style!.color,
-          sky,
+          loudIn(theme, theme.textTheme.bodySmall, colour)!.color,
         );
-        expect(stageText(tester, 'design').style!.color, sky);
-        expect(stageText(tester, 'build').style!.color, sky);
+        // On the plate's own ground, a task of no epic.
+        expect(pills.plate, tintedGround(theme, colour));
+        expect(
+          (tester.widget<Container>(_key('tracker-heading-plate')).decoration!
+                  as BoxDecoration)
+              .color,
+          tintedGround(theme, colour),
+        );
       });
     }
 
@@ -6073,6 +6228,7 @@ void main() {
         label: held.label,
         state: held.state,
         pill: held.pill,
+        lineState: held.lineState,
         calling: held.calling,
         plainWork: held.plainWork,
         block: held.block,
@@ -6186,8 +6342,11 @@ void main() {
       );
     });
 
+    // The stages as pills, as the Conversation's full view draws them
+    // (task 261), why a stage was skipped over it as the task says; they
+    // stood as words on the console's grid till then.
     testWidgets('the heading draws the stages: passed, skipped with its '
-        'reason, not passed, the current bold, the rest quiet', (tester) async {
+        'reason, not passed, the current', (tester) async {
       await pumpStaged(tester);
       final words = lookupAppLocalizations(const Locale('en'));
 
@@ -6199,50 +6358,34 @@ void main() {
         ('build', 'Build'),
         ('acceptance', 'Acceptance'),
       ]) {
-        expect(stageText(tester, key).data, name);
+        expect(
+          find.descendant(
+            of: _key('tracker-stage-$key'),
+            matching: find.textContaining(name, findRichText: true),
+          ),
+          findsWidgets,
+          reason: key,
+        );
       }
-      final passed = stageText(tester, 'design').style!;
-      final skipped = stageText(tester, 'requirements').style!;
-      final missed = stageText(tester, 'research').style!;
-      final current = stageText(tester, 'build').style!;
-      final ahead = stageText(tester, 'acceptance').style!;
-      expect(skipped.decoration, TextDecoration.lineThrough);
+      expect(
+        stageText(tester, 'requirements').style!.decoration,
+        TextDecoration.lineThrough,
+      );
       expect(
         find.byTooltip(words.trackerStageSkippedTip('nothing to ask')),
         findsOneWidget,
       );
-      expect(missed.decoration, TextDecoration.underline);
-      expect(missed.decorationStyle, TextDecorationStyle.dashed);
       expect(find.byTooltip(words.trackerStageMissedTip), findsOneWidget);
-      expect(current.fontWeight, FontWeight.bold);
-      expect(passed.fontWeight, isNot(FontWeight.bold));
-      // «сделай галочку у пройденных этапов» (the owner, 2026-12-03): on
-      // the last stage nothing ahead is dimmed, and the colour alone said
-      // nothing.
-      final tick = tester.widget<Text>(_key('tracker-stage-tick-design'));
-      expect(tick.data, '✓ ');
-      expect(
-        tick.style!.color,
-        sectionHueColour(
-          SectionHue.green,
-          Theme.of(tester.element(_key('tracker-heading'))).brightness,
-        ),
-        reason: "the palette's green (task 89)",
-      );
-      expect(
-        tester.getTopRight(_key('tracker-stage-tick-design')).dx,
-        lessThanOrEqualTo(tester.getTopLeft(_key('tracker-stage-design')).dx),
-        reason: 'the tick stands before the stage',
-      );
+      // «сделай галочку у пройденных этапов» (the owner, 2026-12-03).
+      expect(_key('tracker-stage-design-tick'), findsOneWidget);
+      expect(_key('tracker-stage-requirements-cross'), findsOneWidget);
       for (final key in ['requirements', 'research', 'build', 'acceptance']) {
         expect(
-          _key('tracker-stage-tick-$key'),
+          _key('tracker-stage-$key-tick'),
           findsNothing,
           reason: '$key is not passed',
         );
       }
-      expect(ahead.color, isNot(passed.color), reason: 'quiet');
-      expect(skipped.color, ahead.color);
       expect(
         tester.getTopLeft(_key('tracker-stage-requirements')).dx,
         lessThan(tester.getTopLeft(_key('tracker-stage-acceptance')).dx),
@@ -6252,22 +6395,15 @@ void main() {
         tester.getTopLeft(_key('tracker-stage-requirements')).dy,
         tester.getTopLeft(_key('tracker-stage-acceptance')).dy,
       );
-      // Right under the title, over the folder, in the title's sky, the pill
-      // with no stage: «давай во вкладке Задачи также: этапы перемести
-      // к названию и сделай небесным цветом, а плашке - только состояние»
-      // (the owner's task 115, 2026-12-05).
+      // Right under the title, over the bar, the pill with no stage:
+      // «этапы перемести к названию …, а плашке - только состояние» (the
+      // owner's task 115, 2026-12-05).
       final name = tester.getRect(_key('tracker-heading-name'));
       final strip = tester.getRect(_key('tracker-task-stages'));
-      expect(strip.top, closeTo(name.bottom, 0.01));
+      expect(strip.top, greaterThan(name.bottom));
       expect(
-        tester.getTopLeft(_key('tracker-task-folder')).dy,
-        closeTo(strip.bottom, 0.01),
-      );
-      expect(
-        passed.color,
-        heldTaskWords(
-          Theme.of(tester.element(_key('tracker-heading'))).brightness,
-        ),
+        tester.getTopLeft(_key('tracker-task-bar')).dy,
+        greaterThan(strip.bottom),
       );
       expect(
         tester
@@ -6296,46 +6432,51 @@ void main() {
           brightness,
         );
 
-        final tick = tester.widget<Text>(_key('tracker-stage-tick-design'));
-        expect(tick.data, '✓ ');
+        final tick = tester.widget<Text>(_key('tracker-stage-design-tick'));
+        expect(tick.data, '✓');
         expect(
           tick.style!.color,
           sectionHueColour(SectionHue.green, brightness),
         );
         final cross = tester.widget<Text>(
-          _key('tracker-stage-cross-requirements'),
+          _key('tracker-stage-requirements-cross'),
         );
-        expect(cross.data, '✗ ');
+        expect(cross.data, '✗');
         expect(
           cross.style!.color,
           sectionHueColour(SectionHue.red, brightness),
         );
+        // On its stage's pill, before its name.
         expect(
-          tester.getTopRight(_key('tracker-stage-cross-requirements')).dx,
+          tester.getTopRight(_key('tracker-stage-requirements-cross')).dx,
           lessThanOrEqualTo(
-            tester.getTopLeft(_key('tracker-stage-requirements')).dx,
+            tester
+                .getTopLeft(
+                  find
+                      .descendant(
+                        of: _key('tracker-stage-requirements'),
+                        matching: find.byType(Text),
+                      )
+                      .last,
+                )
+                .dx,
           ),
-          reason: 'the cross stands before the stage',
-        );
-        expect(
-          tester.getTopLeft(_key('tracker-stage-cross-requirements')).dy,
-          tester.getTopLeft(_key('tracker-stage-requirements')).dy,
+          reason: 'the cross stands before the name',
         );
         for (final key in ['research', 'design', 'build', 'acceptance']) {
           expect(
-            _key('tracker-stage-cross-$key'),
+            _key('tracker-stage-$key-cross'),
             findsNothing,
             reason: '$key is not skipped',
           );
         }
 
-        // The names keep their look: the passed one in the strip's colour,
-        // the skipped one quiet and struck out.
+        // The names keep their look: the passed one in the pills' words,
+        // the skipped one struck out.
         final passed = stageText(tester, 'design').style!;
         final skipped = stageText(tester, 'requirements').style!;
         expect(passed.color, isNot(tick.style!.color));
         expect(skipped.decoration, TextDecoration.lineThrough);
-        expect(skipped.color, stageText(tester, 'acceptance').style!.color);
       });
     }
 
@@ -6355,7 +6496,7 @@ void main() {
       await pumpStaged(tester, item: closed('done'));
       final passed = stageText(tester, 'build').style!;
       final done = stageText(tester, 'acceptance').style!;
-      expect(_key('tracker-stage-tick-acceptance'), findsOneWidget);
+      expect(_key('tracker-stage-acceptance-tick'), findsOneWidget);
       expect(done.fontWeight, isNot(FontWeight.bold));
       expect(done.color, passed.color);
     });
@@ -6366,7 +6507,7 @@ void main() {
       tester,
     ) async {
       await pumpStaged(tester, item: {...closed('done'), 'closed': null});
-      expect(_key('tracker-stage-tick-acceptance'), findsOneWidget);
+      expect(_key('tracker-stage-acceptance-tick'), findsOneWidget);
       expect(
         stageText(tester, 'acceptance').style!.fontWeight,
         isNot(FontWeight.bold),
@@ -6378,14 +6519,9 @@ void main() {
     ) async {
       await pumpStaged(tester, item: closed('dropped'));
       final dropped = stageText(tester, 'acceptance').style!;
-      expect(_key('tracker-stage-tick-acceptance'), findsNothing);
-      expect(_key('tracker-stage-tick-build'), findsOneWidget);
+      expect(_key('tracker-stage-acceptance-tick'), findsNothing);
+      expect(_key('tracker-stage-build-tick'), findsOneWidget);
       expect(dropped.fontWeight, isNot(FontWeight.bold));
-      expect(
-        dropped.color,
-        stageText(tester, 'requirements').style!.color,
-        reason: 'quiet',
-      );
       expect(
         dropped.decoration ?? TextDecoration.none,
         TextDecoration.none,
@@ -6408,7 +6544,7 @@ void main() {
           'closed': '2026-12-05 15:00',
         },
       );
-      expect(_key('tracker-stage-tick-plan'), findsOneWidget);
+      expect(_key('tracker-stage-plan-tick'), findsOneWidget);
       expect(
         stageText(tester, 'plan').style!.fontWeight,
         isNot(FontWeight.bold),
@@ -6431,16 +6567,16 @@ void main() {
           'closed': '2026-12-05 15:00',
         },
       );
-      expect(_key('tracker-stage-tick-changes'), findsOneWidget);
-      expect(_key('tracker-stage-tick-publish'), findsOneWidget);
+      expect(_key('tracker-stage-changes-tick'), findsOneWidget);
+      expect(_key('tracker-stage-publish-tick'), findsOneWidget);
       expect(
         stageText(tester, 'publish').style!.fontWeight,
         isNot(FontWeight.bold),
       );
     });
 
-    testWidgets('a line too long for the tab goes on below, each stage with '
-        'its arrow, and nothing scrolls', (tester) async {
+    testWidgets('a line too long for the tab goes on below, each stage '
+        'whole, and nothing scrolls', (tester) async {
       await tester.binding.setSurfaceSize(const Size(360, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await pumpStaged(tester);
@@ -6451,26 +6587,10 @@ void main() {
         greaterThan(top('tracker-stage-requirements')),
         reason: 'the line wraps',
       );
-      for (final id in ['research', 'design', 'build', 'acceptance']) {
-        expect(
-          top('tracker-stage-arrow-$id'),
-          top('tracker-stage-$id'),
-          reason: 'the arrow before $id stays on its line',
-        );
-        expect(
-          tester.getTopRight(_key('tracker-stage-arrow-$id')).dx,
-          lessThanOrEqualTo(tester.getTopLeft(_key('tracker-stage-$id')).dx),
-        );
-      }
       expect(
-        top('tracker-stage-tick-design'),
-        top('tracker-stage-design'),
+        top('tracker-stage-design-tick'),
+        greaterThanOrEqualTo(top('tracker-stage-design')),
         reason: 'the tick goes with its stage',
-      );
-      expect(
-        top('tracker-stage-cross-requirements'),
-        top('tracker-stage-requirements'),
-        reason: 'the cross goes with its stage',
       );
       expect(
         find.descendant(
@@ -6486,7 +6606,7 @@ void main() {
     // overflowed its line once the cross stood before it, and the current
     // stage's after its arrow did before that.
     testWidgets('a stage\'s name longer than the tab is cut on its line, '
-        'its sign and its arrow kept', (tester) async {
+        'its sign kept', (tester) async {
       await tester.binding.setSurfaceSize(const Size(360, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final long = 'Requirements ' * 5;
@@ -6532,12 +6652,7 @@ void main() {
           reason: '$id stays in the tab',
         );
       }
-      expect(_key('tracker-stage-cross-requirements'), findsOneWidget);
-      expect(_key('tracker-stage-arrow-build'), findsOneWidget);
-      expect(
-        tester.getTopLeft(_key('tracker-stage-cross-requirements')).dy,
-        tester.getTopLeft(_key('tracker-stage-requirements')).dy,
-      );
+      expect(_key('tracker-stage-requirements-cross'), findsOneWidget);
     });
 
     testWidgets('a key the file no longer has stands first, quiet', (
@@ -7037,7 +7152,12 @@ void main() {
     testWidgets('a task\'s «Release ▾» lists the open releases and sends the '
         'number of the one chosen', (tester) async {
       await pumpTask(tester);
-      expect(find.text('Release: next ▾'), findsOneWidget);
+      // The rocket alone for the next one, the release named in the tip
+      // (task 261).
+      expect(
+        tipOf(tester, 'tracker-tab-release'),
+        words.trackerBarChoose(words.trackerBarReleaseNext),
+      );
       await press(tester, 'tracker-tab-release');
       expect(_key('tracker-tab-release-to-20'), findsOneWidget);
       expect(_key('tracker-tab-release-to-21'), findsOneWidget);
@@ -7100,7 +7220,10 @@ void main() {
           shipped(8, '0.5', closed: '2026-11-20T10:00:00+05:00'),
         ],
       );
-      expect(find.text(words.trackerFoundIn), findsOneWidget);
+      expect(
+        tipOf(tester, 'tracker-tab-found-in'),
+        words.trackerBarChoose(words.trackerBarFoundInNone),
+      );
       await press(tester, 'tracker-tab-found-in');
       for (final number in [7, 20, 21]) {
         expect(_key('tracker-tab-found-in-$number'), findsNothing);
@@ -7209,11 +7332,12 @@ void main() {
   group('the kind of a task and deferring it (task 76)', () {
     final words = lookupAppLocalizations(const Locale('en'));
 
-    // «Тип задачи меняется выпадающим списком … На месте поля — название
-    // типа текстом; значок типа остаётся на своём месте и меняется вместе
-    // с выбором. В пунктах списка у каждого типа свой значок» (task 160).
-    testWidgets("«Type ▾» on its own line over the epic's lists the kinds "
-        "with their signs, the task's own not to be chosen; the sign takes "
+    // «Тип задачи меняется выпадающим списком … значок типа остаётся на
+    // своём месте и меняется вместе с выбором. В пунктах списка у каждого
+    // типа свой значок» (task 160). On the bar since task 261: the kind's
+    // sign and ▾, its name in the tip, a tick by it in the menu.
+    testWidgets("«Type ▾» on the bar lists the kinds with their signs, the "
+        "task's own ticked and not to be chosen; the sign by the title takes "
         "no press", (tester) async {
       final row = {..._item(), 'type': 'bug'};
       await pumpTab(
@@ -7224,35 +7348,25 @@ void main() {
       await tester.runAsync(pumpEventQueue);
       await tester.pumpAndSettle();
       expect(
+        tipOf(tester, 'tracker-tab-type'),
+        words.trackerBarChoose(words.trackerTypeOfTaskShown('bug')),
+      );
+      expect(
         find.descendant(
           of: _key('tracker-tab-type'),
-          matching: find.text(words.trackerTypeOfTask('bug')),
+          matching: find.byIcon(Icons.expand_more),
         ),
         findsOneWidget,
       );
-      // On a line of its own, under the folder's and over the epic's, in
-      // their column: «тип отдельной строкой над эпиком» (task 160).
+      // On the bar, after the folder and the tags, before the epic.
       final type = tester.getRect(_key('tracker-tab-type'));
-      final folder = tester.getRect(_key('tracker-task-folder'));
       final epic = tester.getRect(_key('tracker-tab-epic'));
-      expect(type.top, closeTo(folder.bottom, 0.01));
-      expect(type.bottom, closeTo(epic.top, 0.01));
-      expect(type.left, closeTo(epic.left, 0.01));
       expect(
-        tester.getRect(_key('tracker-task-tags-edit')).top,
-        closeTo(folder.top, 0.01),
+        type.left,
+        greaterThan(tester.getRect(_key('tracker-task-tags-edit')).right),
       );
-      // In the colour of «Epic ▾» and «Mode ▾».
-      Color? colourOf(Finder words) => tester
-          .widget<Text>(
-            find.descendant(of: words, matching: find.byType(Text)).first,
-          )
-          .style
-          ?.color;
-      expect(
-        colourOf(_key('tracker-tab-type')),
-        colourOf(_key('tracker-tab-mode')),
-      );
+      expect(epic.left, greaterThanOrEqualTo(type.right));
+      expect(type.center.dy, closeTo(epic.center.dy, 0.01));
 
       await tester.tap(_key('tracker-task-type-bug'));
       await tester.pumpAndSettle();
@@ -7289,6 +7403,11 @@ void main() {
         expect(
           find.descendant(of: item, matching: find.byType(SignBeside)),
           findsOneWidget,
+          reason: type,
+        );
+        expect(
+          find.descendant(of: item, matching: find.byIcon(Icons.check)),
+          type == 'bug' ? findsOneWidget : findsNothing,
           reason: type,
         );
         expect(
@@ -7392,10 +7511,10 @@ void main() {
       expect(rule(), sectionHueColour(SectionHue.red, brightness));
     });
 
-    // «покажи режим работы» (the owner's task 115, 2026-12-05): the card's
-    // «Mode», on a line of its own under the folder's and the epic's; then
-    // «"Режим" сделай тем же цветом, что "Эпик" и "Выпуск". и сделай такой
-    // же выбор, как и в них, а кнопку ... убери» (the same day).
+    // «покажи режим работы» (the owner's task 115, 2026-12-05); «сделай
+    // такой же выбор, как и в них, а кнопку ... убери» (the same day). On
+    // the bar since task 261, two segments, a person and a robot, the mode
+    // it works in filled in its block's words.
     for (final mode in TrackerMode.values) {
       testWidgets('its heading says its mode of work and sets it as its '
           'epic: ${mode.name}', (tester) async {
@@ -7407,40 +7526,45 @@ void main() {
         );
         await tester.runAsync(pumpEventQueue);
         await tester.pumpAndSettle();
-        final word = find.text(words.trackerModeOfTask(mode.name));
         expect(
-          find.descendant(of: _key('tracker-heading-mode'), matching: word),
+          find.descendant(
+            of: _key('tracker-heading-mode'),
+            matching: _key('tracker-tab-mode'),
+          ),
           findsOneWidget,
         );
+        // On the bar, after the epic.
         expect(
-          tester.getTopLeft(_key('tracker-heading-mode')).dx,
-          tester.getTopLeft(_key('tracker-task-folder')).dx -
-              tester.getSize(find.text('13-')).width,
+          tester.getTopLeft(_key('tracker-tab-mode')).dx,
+          greaterThan(tester.getTopRight(_key('tracker-tab-epic')).dx),
         );
-        // In the colour of «Epic ▾».
-        Color? colourOf(Finder words) => tester
-            .widget<Text>(
-              find.descendant(of: words, matching: find.byType(Text)).first,
+        expect(
+          tipOf(tester, 'tracker-tab-mode-interactive'),
+          words.trackerWorkWithMe,
+        );
+        expect(
+          tipOf(tester, 'tracker-tab-mode-auto'),
+          words.trackerWorkOnItsOwn,
+        );
+        Color? fill(TrackerMode of) => tester
+            .widget<Container>(
+              find
+                  .descendant(
+                    of: _key('tracker-tab-mode-${of.name}'),
+                    matching: find.byType(Container),
+                  )
+                  .first,
             )
-            .style
-            ?.color;
-        expect(
-          colourOf(_key('tracker-tab-mode')),
-          colourOf(_key('tracker-tab-epic')),
-        );
-
-        await tester.tap(_key('tracker-tab-mode'));
-        await tester.pumpAndSettle();
+            .color;
         final other = mode == TrackerMode.auto
             ? TrackerMode.interactive
             : TrackerMode.auto;
-        expect(
-          tester
-              .widget<MenuItemButton>(_key('tracker-tab-mode-${mode.name}'))
-              .onPressed,
-          isNull,
-          reason: 'the mode it works in',
-        );
+        expect(fill(mode), isNotNull, reason: 'the mode it works in');
+        expect(fill(other), isNull);
+        // A press on the one it works in sends nothing.
+        await tester.tap(_key('tracker-tab-mode-${mode.name}'));
+        await tester.pumpAndSettle();
+        expect(changes(), isEmpty);
         helper.reply('tracker_change', _list(items: [row], revision: 2));
         await tester.tap(_key('tracker-tab-mode-${other.name}'));
         await tester.runAsync(pumpEventQueue);
@@ -7457,7 +7581,8 @@ void main() {
     // The epic on its own, the task's header with the owner: the helper
     // says the mode it works in, the epic's, in the task's row and answer
     // (`workingMode`), and the tab says that, not a mode of its own (codex's
-    // review of task 160, finding 2).
+    // review of task 160, finding 2): a quiet sign with no segments, «Режим
+    // эпика: …» in its tip (task 261).
     testWidgets("a task of an epic says its mode, the epic's, and does not "
         'set it', (tester) async {
       final epic = {
@@ -7476,17 +7601,14 @@ void main() {
       await tester.runAsync(pumpEventQueue);
       await tester.pumpAndSettle();
       expect(
-        find.descendant(
-          of: _key('tracker-heading-mode'),
-          matching: find.text(words.trackerCardMode('auto')),
-        ),
-        findsOneWidget,
+        tipOf(tester, 'tracker-tab-mode'),
+        words.trackerBarEpicMode('auto'),
       );
-      expect(find.text(words.trackerCardMode('interactive')), findsNothing);
-      await tester.tap(_key('tracker-tab-mode'), warnIfMissed: false);
-      await tester.pumpAndSettle();
       expect(_key('tracker-tab-mode-auto'), findsNothing);
       expect(_key('tracker-tab-mode-interactive'), findsNothing);
+      await tester.tap(_key('tracker-tab-mode'), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(changes(), isEmpty);
     });
 
     // «у закрытой задачи (выполнена, снята, в архиве) строку режима
@@ -7515,11 +7637,10 @@ void main() {
           ),
           findsOneWidget,
         );
-        // The buttons at the line's start, where the mode stood.
+        // At the right of the bar.
         expect(
-          tester.getTopLeft(_key('page-button')).dx,
-          tester.getTopLeft(_key('tracker-task-folder')).dx -
-              tester.getSize(find.text('13-')).width,
+          tester.getTopRight(_key('tracker-heading-work')).dx,
+          closeTo(tester.getTopRight(_key('tracker-task-bar')).dx, 0.01),
         );
       });
     }
@@ -7687,11 +7808,18 @@ void main() {
 
     testWidgets("the tab's epic row moves a task into an epic", (tester) async {
       await pumpTask(tester);
-      expect(find.text(words.trackerEpicOfTaskNone), findsOneWidget);
+      // A grey diamond with no number on the bar, «outside epics» in the
+      // tip (task 261).
       expect(
-        tester.getTopLeft(_key('tracker-tab-epic')).dy,
-        greaterThan(tester.getTopLeft(_key('tracker-task-folder')).dy),
-        reason: 'under its folder',
+        tipOf(tester, 'tracker-tab-epic'),
+        words.trackerBarChoose(words.trackerBarEpicNone),
+      );
+      expect(
+        find.descendant(
+          of: _key('tracker-tab-epic'),
+          matching: find.byType(Text),
+        ),
+        findsNothing,
       );
 
       await press(tester, 'tracker-tab-epic');
@@ -7756,10 +7884,264 @@ void main() {
       onOpenTask: opened.add,
     );
 
+    // Neither the list nor the archive has it: its number alone, framed
+    // in the line of the plate it stands on, over it as a plate's.
+    for (final n in [10, 12]) {
+      final plate = tester.widget<Container>(_key('tracker-task-waits-$n'));
+      expect(
+        (plate.foregroundDecoration as BoxDecoration?)?.border,
+        isNotNull,
+        reason: '#$n',
+      );
+      expect(
+        find.descendant(
+          of: _key('tracker-task-waits-$n'),
+          matching: find.text('#$n'),
+        ),
+        findsOneWidget,
+      );
+    }
+
     await tester.tap(find.byKey(const ValueKey('tracker-task-waits-12')));
     await tester.pumpAndSettle();
 
     expect(opened, [12]);
+  });
+
+  // Task 261: what a task waits on as the Conversation's plates of the line,
+  // a step deeper than the task's plate, the line round each over what it
+  // holds; one closed as a chip; the task's own pill says it waits, the
+  // numbers in the row under it.
+  group('the heading draws as the Conversation does (task 261)', () {
+    const flow = <String, Object?>{
+      'origin': 'standard',
+      'problems': <Object?>[],
+      'cycles': {
+        'task': [
+          {'id': 'plan', 'name': 'Plan'},
+          {'id': 'build', 'name': 'Build'},
+        ],
+        'epic': [
+          {'id': 'plan', 'name': 'Plan'},
+        ],
+        'release': <Object?>[],
+      },
+    };
+    Map<String, Object?> other(
+      int number,
+      String status, {
+      int? epic,
+      String? stage,
+    }) => {
+      ..._item(status: status),
+      'number': number,
+      'folder': '$number-other',
+      'title': 'Other $number',
+      'epic': epic,
+      'stage': ?stage,
+      if (stage != null) 'entered': ['plan', stage],
+    };
+
+    testWidgets('«Waits on» stands as plates of the line, each opening its '
+        'task', (tester) async {
+      final waiting = {
+        ..._item(status: 'waiting'),
+        'waits': [20, 21, 22],
+      };
+      final opened = <int>[];
+      await pumpTab(
+        tester,
+        list: _list(
+          workflow: flow,
+          items: [
+            waiting,
+            other(20, 'working', stage: 'build'),
+            other(21, 'open'),
+            other(22, 'done'),
+          ],
+        ),
+        answer: {...task(), 'item': waiting},
+        onOpenTask: opened.add,
+      );
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      // At work, its stage now; open, its state where the stage stands.
+      expect(
+        find.descendant(
+          of: _key('tracker-task-waits-20'),
+          matching: _key('held-20-line-stage'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: _key('tracker-task-waits-21'),
+          matching: _key('held-21-line-state'),
+        ),
+        findsOneWidget,
+      );
+      // On the task's plate a step deeper: the line round it over what it
+      // holds, as large as it is.
+      for (final n in [20, 21]) {
+        final plate = tester.widget<Container>(_key('held-$n-line-plate'));
+        expect(
+          (plate.foregroundDecoration as BoxDecoration?)?.border,
+          isNotNull,
+          reason: '#$n',
+        );
+        expect((plate.decoration as BoxDecoration?)?.border, isNull);
+        final flush = n == 20 ? 'held-20-line-stage' : 'held-21-line-state';
+        expect(
+          tester.getRect(_key(flush)).right,
+          tester.getRect(_key('held-$n-line-plate')).right,
+          reason: '#$n',
+        );
+      }
+      // Closed, a chip of a task closed.
+      expect(
+        find.descendant(
+          of: _key('tracker-task-waits-22'),
+          matching: find.textContaining('#22', findRichText: true),
+        ),
+        findsOneWidget,
+      );
+      // The task's own pill says it waits, no numbers.
+      expect(_headingPill(tester).words, isNot(contains('#20')));
+      for (final n in [20, 21, 22]) {
+        await tester.tap(_key('tracker-task-waits-$n'));
+        await tester.pumpAndSettle();
+      }
+      expect(opened, [20, 21, 22]);
+    });
+
+    /// The tab of epic 13 with its tasks: 20 at work, 21 open, 22 done.
+    Future<({List<HeldView> views, List<int> opened})> pumpEpic(
+      WidgetTester tester, {
+      HeldView view = HeldView.full,
+    }) async {
+      final epic = {..._item(isEpic: true), 'status': null};
+      final views = <HeldView>[];
+      final opened = <int>[];
+      await pumpTab(
+        tester,
+        list: _list(
+          workflow: flow,
+          items: [
+            epic,
+            other(20, 'working', epic: 13, stage: 'build'),
+            other(21, 'open', epic: 13),
+            other(22, 'done', epic: 13),
+          ],
+        ),
+        answer: {...task(isEpic: true), 'item': epic},
+        epicView: view,
+        onEpicView: views.add,
+        onOpenTask: opened.add,
+      );
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      return (views: views, opened: opened);
+    }
+
+    // «Свёртка эпика»: the button of the Conversation's views on its band
+    // turns its tasks' view, which the window keeps for each epic.
+    testWidgets("an epic's tasks stand in the view chosen, the button "
+        'turning it', (tester) async {
+      final full = await pumpEpic(tester);
+      expect(_key('held-20-plate'), findsOneWidget);
+      expect(_key('held-21-plate'), findsOneWidget);
+      expect(_key('held-20-stages'), findsOneWidget);
+      expect(_key('tracker-archived-task-22'), findsOneWidget);
+      // The stages and the bar over the tasks, whatever the view.
+      expect(
+        tester.getRect(_key('tracker-task-bar')).bottom,
+        lessThan(tester.getRect(_key('held-20-plate')).top),
+      );
+      await tester.tap(_key('tracker-epic-view'));
+      await tester.pumpAndSettle();
+      expect(full.views, [HeldView.compact]);
+
+      await leaveTab(tester);
+      final compact = await pumpEpic(tester, view: HeldView.compact);
+      expect(_key('held-20-cells'), findsOneWidget);
+      expect(_key('held-20-stages'), findsNothing);
+      await tester.tap(_key('tracker-epic-view'));
+      await tester.pumpAndSettle();
+      expect(compact.views, [HeldView.line]);
+
+      await leaveTab(tester);
+      final line = await pumpEpic(tester, view: HeldView.line);
+      expect(_key('held-20-plate'), findsNothing);
+      expect(
+        find.descendant(
+          of: _key('tracker-epic-tasks-line'),
+          matching: _key('held-20-line-plate'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: _key('tracker-epic-tasks-line'),
+          matching: _key('tracker-archived-task-22'),
+        ),
+        findsOneWidget,
+      );
+      expect(_key('held-21-line-state'), findsOneWidget);
+      await tester.tap(_key('held-21-line'));
+      await tester.pumpAndSettle();
+      expect(line.opened, [21]);
+      await tester.tap(_key('tracker-epic-view'));
+      await tester.pumpAndSettle();
+      expect(line.views, [HeldView.full]);
+    });
+
+    // «На странице задачи полоса эпика над ней без кнопки»: a task of an
+    // epic stands under its epic's band, which opens the epic.
+    testWidgets("a task of an epic stands under its epic's band", (
+      tester,
+    ) async {
+      final epic = {
+        ..._item(isEpic: true),
+        'number': 7,
+        'folder': '7-billing',
+        'title': 'Billing',
+        'status': null,
+      };
+      final row = {..._item(), 'epic': 7};
+      final opened = <int>[];
+      await pumpTab(
+        tester,
+        list: _list(items: [epic, row]),
+        answer: {...task(), 'item': row},
+        onOpenTask: opened.add,
+      );
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      final band = tester.getRect(_key('tracker-heading-epic-band'));
+      expect(
+        band.bottom,
+        lessThan(tester.getRect(_key('tracker-heading-plate')).top),
+      );
+      expect(_key('tracker-epic-view'), findsNothing);
+      // The plate in the epic's section draws its line, as a task in its
+      // epic in the Conversation.
+      expect(
+        (tester
+                    .widget<Container>(_key('tracker-heading-plate'))
+                    .foregroundDecoration
+                as BoxDecoration?)
+            ?.border,
+        isNotNull,
+      );
+      // The epic's number in its colour on the bar.
+      expect(
+        find.descendant(of: _key('tracker-tab-epic'), matching: find.text('7')),
+        findsOneWidget,
+      );
+      await tester.tap(_key('tracker-heading-epic-name'));
+      await tester.pumpAndSettle();
+      expect(opened, [7]);
+    });
   });
 }
 

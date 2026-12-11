@@ -221,6 +221,23 @@ void main() {
     );
   });
 
+  /// The day an archived task was closed, as the mock of task 261 writes
+  /// it: «сделана 30 нояб.»; the year for a day of another.
+  test("names a day with its year when it is not this year's", () {
+    initializeDateFormatting();
+    final now = DateTime(2026, 12, 11, 12);
+    final thisYear = DateTime(2026, 11, 30, 9);
+    final lastYear = DateTime(2025, 11, 30, 9);
+    expect(formatDayWithYear(ru, thisYear, now: now), '30 нояб.');
+    expect(formatDayWithYear(en, thisYear, now: now), 'Nov 30');
+    // The locale's own narrow no-break space before «г.».
+    expect(
+      formatDayWithYear(ru, lastYear, now: now),
+      '30 нояб. 2025\u202fг.',
+    );
+    expect(formatDayWithYear(en, lastYear, now: now), 'Nov 30, 2025');
+  });
+
   /// The conversation's times: «вчера писать как "вчера"» (the owner,
   /// 2026-11-28), short in English as the day it stands for.
   test('names yesterday by its word, not by its date', () {

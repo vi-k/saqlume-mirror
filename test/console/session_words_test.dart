@@ -1211,6 +1211,7 @@ void main() {
         label: '#80 $title',
         state: 'in progress',
         pill: const SizedBox.shrink(),
+        lineState: const SizedBox.shrink(),
         calling: false,
         plainWork: true,
         block: null,
@@ -2470,6 +2471,12 @@ void main() {
       state: state.toLowerCase(),
       pill:
           pill ?? TrackerPill(words: state, colour: pillColour, onPlate: true),
+      lineState: TrackerPill(
+        words: state,
+        colour: pillColour,
+        onPlate: true,
+        flush: true,
+      ),
       calling: calling,
       plainWork: plainWork ?? state == 'IN PROGRESS',
       block: block,
@@ -2956,6 +2963,7 @@ void main() {
         label: task.label,
         state: task.state,
         pill: task.pill,
+        lineState: task.lineState,
         calling: task.calling,
         plainWork: task.plainWork,
         block: task.block,
@@ -3075,6 +3083,46 @@ void main() {
         SystemMouseCursors.click,
       );
     });
+
+    // «под указателем подсвечена» (the design of task 261): the ground the
+    // window's small buttons wear under the pointer ([HoverGround]), on its
+    // epic's band and with none.
+    for (final withEpic in [true, false]) {
+      testWidgets('the button of the views is lit under the pointer '
+          '(${withEpic ? 'an epic' : 'no epic'})', (tester) async {
+        await show(
+          tester,
+          _Held([
+            if (withEpic)
+              held(207, 'the epic', kind: HeldKind.epic, stage: 'work'),
+            held(80, 'the header', within: withEpic ? 207 : null),
+          ]),
+          onView: (_) {},
+        );
+        final button = key('held-view-button');
+        Color? ground() =>
+            (tester
+                        .widget<DecoratedBox>(
+                          find.descendant(
+                            of: button,
+                            matching: find.byType(DecoratedBox),
+                          ),
+                        )
+                        .decoration
+                    as BoxDecoration)
+                .color;
+        expect(ground(), isNull);
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: Offset.zero);
+        addTearDown(mouse.removePointer);
+        await mouse.moveTo(tester.getCenter(button));
+        await tester.pump();
+        expect(ground(), HoverGround.colour(Theme.of(tester.element(button))));
+        await mouse.moveTo(Offset.zero);
+        await tester.pump();
+        expect(ground(), isNull);
+      });
+    }
 
     // Task 237, new case 8, requirement 10.
     testWidgets('no item at work, no button; one task of no epic has it, '
@@ -3492,13 +3540,20 @@ void main() {
           );
           final theme = Theme.of(tester.element(key('held-header')));
           final violet = hue(SectionHue.violet, brightness);
+          // The line over the number and the stage, seen all round
+          // (task 261, the owner, 2026-12-11 14:01); the ground under them.
           final inside = lineOf(tester, 'held-80-line-plate')!;
-          expect(inside.color, tintedGround(theme, violet, depth: 1));
+          expect(
+            fill(tester, 'held-80-line-plate'),
+            tintedGround(theme, violet, depth: 1),
+          );
           expect(inside.border, sectionLine(violet));
           expect(inside.borderRadius, sectionCorners);
-          final outside = lineOf(tester, 'held-81-line-plate')!;
-          expect(outside.color, tintedGround(theme, violet));
-          expect(outside.border, isNull);
+          expect(
+            fill(tester, 'held-81-line-plate'),
+            tintedGround(theme, violet),
+          );
+          expect(lineOf(tester, 'held-81-line-plate'), isNull);
           // The number has no fill over the plate's; the stage stays solid
           // in both.
           Color? numberFill(int n) => tester
@@ -3601,7 +3656,10 @@ void main() {
               line ? 'held-80-line-plate' : 'held-80-plate',
             );
             final ground = tintedGround(theme, inside, depth: 1);
-            expect(line ? plate!.color : fill(tester, 'held-80-plate'), ground);
+            expect(
+              fill(tester, line ? 'held-80-line-plate' : 'held-80-plate'),
+              ground,
+            );
             expect(plate!.border, sectionLine(inside));
             expect(
               wordsColour(tester, 'held-80-number'),
@@ -3672,6 +3730,67 @@ void main() {
             );
           }
         }
+      });
+
+      // Task 261: in a line the line round a plate in its epic goes over
+      // its number, its stage and its state, seen all round — «сделай
+      // в задачах в режиме "В строку" контур поверх состояния» (the owner,
+      // 2026-12-11 14:01) — and takes no room; a task with no stage now has
+      // its state where the stage stands, flush with the plate, «как
+      // работающие, т.е. без отступа между контуром и состоянием» (13:32).
+      testWidgets('in a line, its line goes over the stage and the state', (
+        tester,
+      ) async {
+        await show(
+          tester,
+          _Held([
+            held(
+              207,
+              'the epic',
+              kind: HeldKind.epic,
+              stage: 'work',
+              block: CompactBlockKind.trackerReleases,
+            ),
+            held(80, 'the plate', within: 207),
+            held(82, 'no stage', within: 207, stage: null, state: 'OPEN'),
+            held(81, 'the plate'),
+          ]),
+          view: HeldView.line,
+          colours: colours,
+        );
+        Rect at(String of) => tester.getRect(key(of));
+        for (final (n, flush) in [
+          (80, 'held-80-line-stage'),
+          (82, 'held-82-line-state'),
+        ]) {
+          final plate = tester.widget<Container>(key('held-$n-line-plate'));
+          // Over what it holds, not under it.
+          expect(
+            (plate.foregroundDecoration as BoxDecoration?)?.border,
+            isNotNull,
+            reason: '#$n',
+          );
+          expect((plate.decoration as BoxDecoration?)?.border, isNull);
+          final outer = at('held-$n-line-plate');
+          final inner = at(flush);
+          expect(inner.top, outer.top, reason: '#$n');
+          expect(inner.bottom, outer.bottom, reason: '#$n');
+          expect(inner.right, outer.right, reason: '#$n');
+          expect(
+            at('held-$n-number').right,
+            lessThanOrEqualTo(inner.left),
+            reason: '#$n',
+          );
+        }
+        expect(
+          find.descendant(
+            of: key('held-82-line-state'),
+            matching: find.text('OPEN'),
+          ),
+          findsOneWidget,
+        );
+        // As large as the plate of no epic, which has no line.
+        expect(at('held-80-line').size, at('held-81-line').size);
       });
     });
 
@@ -4122,6 +4241,7 @@ void main() {
       label: '#$number the ${epic ? 'epic' : 'task'} $number',
       state: 'in progress',
       pill: const SizedBox(width: 10, height: 10),
+      lineState: const SizedBox(width: 10, height: 10),
       calling: false,
       plainWork: true,
       block: null,
@@ -4250,6 +4370,7 @@ void main() {
               label: '#208 the task 208',
               state: 'in progress',
               pill: const SizedBox(width: 10, height: 10),
+              lineState: const SizedBox(width: 10, height: 10),
               calling: false,
               plainWork: true,
               block: null,

@@ -4,6 +4,7 @@ import '../app/app_dialog.dart';
 import '../console/console_font.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/block_menu.dart' show panelMenuItemStyle, panelMenuStyle;
+import 'tracker_bar.dart';
 import 'tracker_feed.dart' show TrackerActionWord;
 import 'tracker_grid.dart';
 import 'tracker_model.dart';
@@ -82,6 +83,39 @@ final class TrackerTaskReleases {
     return words.trackerReleaseOfTask(_shortName(number));
   }
 
+  /// The release [task] is in as the bar of its tab's heading shows it
+  /// beside its rocket (task 261): none for the next one, and for an open
+  /// task in none, which goes into it once done; `—` for a closed task in
+  /// none; else the release's name, or its number.
+  String? releaseValue(TrackerItem task) {
+    final number = task.release;
+    if (number == null) return trackerStatusClosed(task.status) ? '—' : null;
+    if (_release(number)?.next ?? false) return null;
+    return _shortName(number);
+  }
+
+  /// What the bar's tip says of the release [task] is in, as
+  /// [releaseLabel] says it, without ▾.
+  String releaseTip(AppLocalizations words, TrackerItem task) {
+    final number = task.release;
+    if (number == null) {
+      return trackerStatusClosed(task.status)
+          ? words.trackerBarReleaseNone
+          : words.trackerBarReleaseNext;
+    }
+    if (_release(number)?.next ?? false) return words.trackerBarReleaseNext;
+    return words.trackerBarRelease(_shortName(number));
+  }
+
+  /// The release a bug was [found] in as the bar shows it after its
+  /// magnifier: its name or number, none while none is set.
+  String? foundInValue(int? found) => found == null ? null : _shortName(found);
+
+  /// What the bar's tip says of the release a bug was [found] in.
+  String foundInTip(AppLocalizations words, int? found) => found == null
+      ? words.trackerBarFoundInNone
+      : words.trackerBarFoundIn(_shortName(found));
+
   /// The «Found in release ▾» of a task found in release [found]: the
   /// release's name, or its number, once one is set.
   String foundInLabel(AppLocalizations words, int? found) => found == null
@@ -103,7 +137,11 @@ final class TrackerTaskReleases {
 /// [keyPrefix] starts the keys: `<keyPrefix>-release`, `-release-to-<n>`,
 /// `-release-new`, `-release-take-out`, `-found-in`, `-found-in-<n>`,
 /// `-found-in-none`. On a card they are the panel's small buttons; [onGrid],
-/// in a task's tab, the console's words ([TrackerActionWord]). [releaseMenu]
+/// in a task's tab, the console's words ([TrackerActionWord]); on the [bar]
+/// of a tab's heading (task 261) a rocket and a magnifier with their values
+/// ([trackerBarReleaseButton], [trackerBarFoundInButton]), side by side.
+/// There [readOnly] shows them with no menu, the release only when the task
+/// is in one and «found in» only when it is set. [releaseMenu]
 /// and [foundInMenu] are the menus' controllers, for one who must know
 /// whether they are open; none, their own.
 class TrackerTaskReleaseButtons extends StatefulWidget {
@@ -115,6 +153,8 @@ class TrackerTaskReleaseButtons extends StatefulWidget {
     required this.onNewRelease,
     required this.keyPrefix,
     this.onGrid = false,
+    this.bar,
+    this.readOnly = false,
     this.releaseMenu,
     this.foundInMenu,
   });
@@ -125,6 +165,8 @@ class TrackerTaskReleaseButtons extends StatefulWidget {
   final VoidCallback? onNewRelease;
   final String keyPrefix;
   final bool onGrid;
+  final TrackerBarLook? bar;
+  final bool readOnly;
   final MenuController? releaseMenu;
   final MenuController? foundInMenu;
 
@@ -190,6 +232,48 @@ class _TrackerTaskReleaseButtonsState extends State<TrackerTaskReleaseButtons> {
     final found = task.foundIn;
     void toggle(MenuController menu) =>
         menu.isOpen ? menu.close() : menu.open();
+    final bar = widget.bar;
+    Widget releaseButton(MenuController? menu) => bar != null
+        ? trackerBarReleaseButton(
+            key: ValueKey('$prefix-release'),
+            look: bar,
+            name: releases.releaseValue(task),
+            tip: menu == null
+                ? releases.releaseTip(words, task)
+                : words.trackerBarChoose(releases.releaseTip(words, task)),
+            lit: menu?.isOpen ?? false,
+            onTap: menu == null ? null : () => toggle(menu),
+          )
+        : _button(
+            '$prefix-release',
+            releases.releaseLabel(words, task),
+            () => toggle(menu!),
+          );
+    Widget foundInButton(MenuController? menu) => bar != null
+        ? trackerBarFoundInButton(
+            key: ValueKey('$prefix-found-in'),
+            look: bar,
+            name: releases.foundInValue(found),
+            tip: menu == null
+                ? releases.foundInTip(words, found)
+                : words.trackerBarChoose(releases.foundInTip(words, found)),
+            lit: menu?.isOpen ?? false,
+            onTap: menu == null ? null : () => toggle(menu),
+          )
+        : _button(
+            '$prefix-found-in',
+            releases.foundInLabel(words, found),
+            () => toggle(menu!),
+          );
+    if (bar != null && widget.readOnly) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (current != null) releaseButton(null),
+          if (found != null) foundInButton(null),
+        ],
+      );
+    }
     final buttons = <Widget>[
       MenuAnchor(
         controller: _releaseMenu,
@@ -221,11 +305,7 @@ class _TrackerTaskReleaseButtonsState extends State<TrackerTaskReleaseButtons> {
                   onChange(TrackerMoveToRelease(number: number, release: null)),
             ),
         ],
-        builder: (context, menu, _) => _button(
-          '$prefix-release',
-          releases.releaseLabel(words, task),
-          () => toggle(menu),
-        ),
+        builder: (context, menu, _) => releaseButton(menu),
       ),
       if (releases.closed.isNotEmpty || found != null)
         MenuAnchor(
@@ -250,13 +330,12 @@ class _TrackerTaskReleaseButtonsState extends State<TrackerTaskReleaseButtons> {
                     onChange(TrackerSetFoundIn(number: number, release: null)),
               ),
           ],
-          builder: (context, menu, _) => _button(
-            '$prefix-found-in',
-            releases.foundInLabel(words, found),
-            () => toggle(menu),
-          ),
+          builder: (context, menu, _) => foundInButton(menu),
         ),
     ];
+    if (bar != null) {
+      return Row(mainAxisSize: MainAxisSize.min, children: buttons);
+    }
     final gap = widget.onGrid
         ? TrackerGrid.of(ConsoleFont.of(context)).across(2)
         : 4.0;

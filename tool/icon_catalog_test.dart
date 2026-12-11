@@ -60,6 +60,10 @@ const materialGlyphs = <(String, IconData)>[
   ('В строку', Icons.apps),
   ('Полностью', Icons.menu),
   ('Новая сессия', Icons.add),
+  ('Ошибка шапки', Icons.error_outline),
+  ('Отказ helper', Icons.info_outline),
+  ('Выпуск', Icons.rocket_launch_outlined),
+  ('Текущий тип', Icons.check),
 ];
 
 /// The Material fonts that ship with the SDK the test runs on.

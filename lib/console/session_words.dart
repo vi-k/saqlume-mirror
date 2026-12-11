@@ -846,7 +846,8 @@ typedef HeldStages = ({
 /// accepted or stopped at a limit, an epic at a gate — its stage now in
 /// the calling colour then; [plainWork], whether its state says no more
 /// than that it is at work, its pill left out where the view is short;
-/// [block], the panel's block it stands in, whose colour it wears; [open]
+/// [lineState], its state where the stage stands in a line, flush with
+/// the plate, for an item with no stage now (task 261); [block], the panel's block it stands in, whose colour it wears; [open]
 /// opens its tab; [turnType] gives the task the next kind, null for an
 /// epic, a release, a duplicate or a task whose header is broken (task
 /// 82); [stages], none with no cycle; [progress], an epic's tasks done of
@@ -869,6 +870,7 @@ typedef HeldTask = ({
   String label,
   String state,
   Widget pill,
+  Widget lineState,
   bool calling,
   bool plainWork,
   CompactBlockKind? block,

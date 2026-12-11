@@ -180,6 +180,10 @@ class _CentrePagesState extends State<CentrePages> {
   /// The colours the owner chose for the drawers' handles, the window's.
   late ValueListenable<Map<DrawerKind, DrawerColour>> _drawerColours;
 
+  /// The view of each epic's tasks in its tab, by project
+  /// ([WindowLayout.trackerEpicViewOf], task 261).
+  late ValueListenable<Map<String, Map<int, HeldView>>> _epicViews;
+
   /// Around the console, the terminal or the page: what had the keys in it
   /// when a file was shown over it has them again when it comes back.
   final _consoleArea = FocusNode(canRequestFocus: false, skipTraversal: true);
@@ -423,6 +427,7 @@ class _CentrePagesState extends State<CentrePages> {
     _drawer = widget.window.watch((layout) => layout.historyDrawer);
     _panes = widget.window.watch((layout) => layout.sessionPanes);
     _drawerColours = widget.window.watch((layout) => layout.drawerColours);
+    _epicViews = widget.window.watch((layout) => layout.trackerEpicViews);
   }
 
   void _holdLinks(ConsoleLinks links) {
@@ -1058,6 +1063,7 @@ class _CentrePagesState extends State<CentrePages> {
       _drawer,
       _panes,
       _drawerColours,
+      _epicViews,
       // An epic's group of tasks and the items' names on the tabs go by the
       // tracker as read now (the review of task 125).
       ?widget.tracker,
@@ -1261,6 +1267,17 @@ class _CentrePagesState extends State<CentrePages> {
                                 onOpenFile: (path) => _openBeside(files!, path),
                                 onOpenTask: (number) =>
                                     _openItem(task.project, number),
+                                epicView: widget.window.layout
+                                    .trackerEpicViewOf(
+                                      task.project,
+                                      task.number,
+                                    ),
+                                onEpicView: (view) =>
+                                    widget.window.setTrackerEpicView(
+                                      task.project,
+                                      task.number,
+                                      view,
+                                    ),
                               ),
                               null => const SizedBox.shrink(),
                             }
@@ -1444,6 +1461,12 @@ class _CentrePagesState extends State<CentrePages> {
         links: widget.links,
         onOpenFile: (file) => _openBeside(key, file),
         onOpenTask: (number) => _openItem(item.project, number),
+        epicView: widget.window.layout.trackerEpicViewOf(
+          item.project,
+          item.number,
+        ),
+        onEpicView: (view) =>
+            widget.window.setTrackerEpicView(item.project, item.number, view),
       );
     }
     if (controller.centreProject case final folder?) {
@@ -2203,6 +2226,7 @@ final class _SessionHeld implements HeldTasks {
           label: held.label,
           state: held.state,
           pill: held.pill,
+          lineState: held.lineState,
           calling: held.calling,
           plainWork: held.plainWork,
           block: held.block,

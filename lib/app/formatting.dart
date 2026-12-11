@@ -191,10 +191,17 @@ String formatClockTime(AppLocalizations words, DateTime moment) =>
 String formatDay(AppLocalizations words, DateTime moment) =>
     DateFormat.MMMd(words.localeName).format(moment.toLocal());
 
-/// The day with its year, in figures, the way the locale writes a date:
-/// `30.11.2026`, `11/30/2026`.
-String formatDate(AppLocalizations words, DateTime moment) =>
-    DateFormat.yMd(words.localeName).format(moment.toLocal());
+/// The day as [formatDay] says it, `30 нояб.`, `Nov 30`, with its year
+/// when that is not [now]'s: `30 нояб. 2025 г.`, `Nov 30, 2025`.
+String formatDayWithYear(
+  AppLocalizations words,
+  DateTime moment, {
+  required DateTime now,
+}) {
+  final local = moment.toLocal();
+  if (local.year == now.toLocal().year) return formatDay(words, moment);
+  return DateFormat.yMMMd(words.localeName).format(local);
+}
 
 /// The day and the wall clock, for a moment that is not obviously today.
 ///

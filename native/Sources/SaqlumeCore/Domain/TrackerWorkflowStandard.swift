@@ -9,7 +9,7 @@
 enum TrackerWorkflowStandard {
     /// The version a copy records in its first line. Raise it when the texts
     /// change in a way a copy should hear about.
-    static let version = 16
+    static let version = 17
 
     static func text(_ language: AppLanguage.Resolved) -> String {
         switch language {
@@ -38,12 +38,55 @@ the stage and give the reason.
 
 ## Design {id: design, gate, optional, except: bug}
 Work out how to do it: the approach, what it touches, the options and why
-this one. When the project's rules ask for a design to be checked with a
-model, do it here. Options the owner is to choose from go here too. Put the
-design into the task with put_file. The stage ends with a design the owner
-approved. When there is nothing to design: in interactive mode enter the
-stage, propose to the owner to skip it with the reason and hand over; in auto
-skip the stage and give the reason.
+this one. A check of the design the project's rules ask for is the review
+below. Put the design into the task with put_file: it is for agents. The
+stage ends with a design the owner approved. When there is nothing to
+design: in interactive mode enter the stage, propose to the owner to skip it
+with the reason and hand over; in auto skip the stage and give the reason.
+
+Before the gate, give the design for review. A fresh reviewer, by the
+project's rules, gets the requirements, the design and the code it touches.
+It holds the design against the requirements and looks for what is dear to
+fix later: a mechanism the system already has; two owners of one state; a
+failure, a restart, old data, two sessions at once; decisions that cannot
+be undone later (a file format, a protocol, a shared API); a simpler way.
+It puts each finding in three lines, with no weighing words: what has to
+happen, step by step, and who does it; how often, and why so; what the user
+sees and loses and how they get out of it. Give the findings, the owner's
+questions with their options, the requirements, the design and the code it
+touches to a fresh judge, neither you nor the reviewer, with the project's
+bar. It decides by the three lines whether a finding is a defect and checks
+only defects against the design and the code; below the bar a finding gets
+a line, "not a defect", with the point of the bar; where the bar says
+nothing, ask the owner "Is it a defect when …?" and until they answer
+follow the judge. Write their answer into the project's rules as a point of
+the bar. For each question the judge advises an option and a line why. Fix the defects before the gate and put the
+reviewer's and the judge's reports into the task with put_file. A second
+round only when the fixes changed the approach; a third on the owner's
+word. Proposing to skip the stage, do no review.
+
+At the gate put a sheet for the owner into the task with put_file, as a
+picture. It does not retell the design but shows what to choose and where a
+mistake may be, top to bottom:
+- "Your choice": only where the choice is the owner's: it changes what the
+  user or the owner gets, it cannot be undone later, or the requirements
+  left it to them. The options under letters, the judge's advice and a line
+  why; many questions go in a table;
+- "Decided without you": a line for each decision you made;
+- "What cannot be undone later", or "nothing" and why;
+- the mockup, when the task changes what a user sees: the scene the
+  question is about, with no question the main one changed;
+- "Step by step": "before | after" for the main path and for each failure,
+  in lanes for the parts of the system; for a choice between options, a
+  column for each. In a task with a mockup, only what is behind the screen,
+  when the screen hangs on data or time.
+
+Draw the sheet with what the project has: a stand, HTML shot by a browser,
+Graphviz, Mermaid. The feed shows PNG, JPEG, GIF and WebP as pictures. When
+the project's rules or the owner ask for text graphics, print the steps in
+the console too: they do not go on the sheet. In auto still put the sheet
+into the task and follow the judge's advice on the questions; a third round
+of review, in auto too, only on the owner's word.
 
 A task that changes what a user sees (a screen, a window, its layout, a text,
 an icon, a popup or a tooltip, what happens under the pointer) does not skip
@@ -57,8 +100,8 @@ error, the light and the dark theme, each language of the interface. What
 changes over time (appears, moves, updates on its own) a picture cannot show:
 list such scenes under it in words, what happens and what stays in place.
 Options for the owner to choose from go side by side on one sheet, under
-letters. For such a task the stage ends with a mockup the owner approved, and
-Build makes what was approved.
+the same letters as in "Your choice". For such a task the stage ends with a
+mockup the owner approved, and Build makes what was approved.
 
 ## Plan {id: plan, optional}
 Break the work into small steps and say how each one will be checked. Put
@@ -199,9 +242,10 @@ does not close until they decide each. Before you tell the owner an offer is
 undecided, read the task again with describe_tracker, not the offers of an
 earlier answer: the owner may have decided it in the window. Name too the
 differences from the mockup the trial left to the owner: in auto they decide
-them here. Then wait for the owner's verdict. A redo asked for here goes back
-to Build and through the stages after it again: the review and the checks
-come after the change.
+them here. In auto name the choices you made for the owner at Design, by the
+judge's advice. Then wait for the owner's verdict. A redo asked for here goes
+back to Build and through the stages after it again: the review and the
+checks come after the change.
 
 ## Returned {on: returned}
 The owner returned the task to a stage of their choice: take_task shows it
@@ -294,12 +338,55 @@ with set_release.
 
 ## Проектирование {id: design, gate, optional, except: bug}
 Продумай, как это сделать: подход, что он затрагивает, какие были варианты
-и почему выбран этот. Если правила проекта требуют проверить проектное
-решение моделью, сделай это здесь. Варианты, из которых выбирает владелец,
-тоже здесь. Положи проектное решение в задачу через put_file. Итог этапа —
-проектное решение, одобренное владельцем. Если проектировать нечего:
-в интерактивном режиме войди на этап, предложи владельцу пропустить его,
-назвав причину, и сдай; в авто пропусти этап и назови причину.
+и почему выбран этот. Проверка проектного решения, которой просят правила
+проекта, — это ревью ниже. Положи проектное решение в задачу через
+put_file: оно для агентов. Итог этапа — проектное решение, одобренное
+владельцем. Если проектировать нечего: в интерактивном режиме войди на этап,
+предложи владельцу пропустить его, назвав причину, и сдай; в авто пропусти
+этап и назови причину.
+
+До ворот отдай проектное решение на ревью. Свежий ревьюер по правилам
+проекта получает требования, проектное решение и код, который оно
+затрагивает. Он сверяет решение с требованиями и ищет то, что дорого
+исправить потом: механизм, который в системе уже есть; два хозяина одного
+состояния; сбой, перезапуск, старые данные, две сессии сразу; решения,
+которые потом не отменить (формат файла, протокол, общий API); путь проще.
+Каждую находку он описывает тремя строками, без оценок: что по шагам должно
+случиться и кто это делает; как часто и почему так; что увидит и потеряет
+пользователь и как из этого выходит. Находки, вопросы владельцу
+с вариантами, требования, проектное решение и код, который оно затрагивает,
+отдай свежему судье — не себе и не ревьюеру — с планкой проекта. Он по трём
+строкам решает, дефект ли находка, и только дефекты проверяет
+по проектному решению и коду; ниже планки — строка «не дефект» с пунктом
+планки; планка молчит — спроси владельца «Считать ли дефектом, когда …?»
+и до ответа поступай по совету судьи. Ответ запиши пунктом планки в правила
+проекта. По каждому вопросу судья советует вариант и строку почему. Дефекты исправь до ворот, отчёты ревьюера и судьи
+положи в задачу через put_file. Второй круг — только если правки сменили
+подход; третий — по слову владельца. Предлагая пропустить этап, ревью
+не делай.
+
+Владельцу на воротах положи лист — картинку через put_file. Он
+не пересказывает проектное решение, а показывает, что выбрать и где может
+быть ошибка, сверху вниз:
+- «Тебе выбрать» — только где выбор владельца: он меняет то, что получают
+  пользователь или владелец, его потом не отменить, или его оставили
+  владельцу требования. Варианты под буквами, совет судьи и строка почему;
+  много вопросов — таблицей;
+- «Решено без тебя» — по строке на решение, принятое тобой;
+- «Что потом не отменить» — или «ничего» и почему;
+- макет, если задача меняет то, что видит пользователь: сцена, о которой
+  вопрос, а без вопроса — главная изменённая;
+- «По шагам»: «было | стало» для главного пути и для каждого сбоя,
+  дорожками — части системы; при выборе между вариантами — колонка
+  на вариант. В задаче с макетом — только то, что за экраном, когда экран
+  зависит от данных или времени.
+
+Рисуй лист тем, что есть у проекта: стенд, HTML, снятый браузером,
+Graphviz, Mermaid. Лента показывает картинкой PNG, JPEG, GIF и WebP. Если
+правила проекта или владелец просят псевдографику, шаги напечатай ещё
+и в консоли: на лист она не идёт. В авто лист всё равно положи в задачу,
+на вопросы иди по совету судьи, а третий круг ревью и в авто — только
+по слову владельца.
 
 Задача, которая меняет то, что видит пользователь (экран, окно, раскладку,
 текст, значок, всплывающее окно или подсказку, поведение под указателем), этот
@@ -312,8 +399,9 @@ with set_release.
 язык интерфейса. То, что меняется во времени (появляется, сдвигается,
 обновляется само), картинка не покажет: под ней перечисли такие сцены словами —
 что происходит и что остаётся на месте. Варианты, из которых выбирает владелец,
-ставь на один лист рядом, под буквами. Итог этапа для такой задачи — макет,
-одобренный владельцем, и реализация делает одобренное.
+ставь на один лист рядом, под теми же буквами, что в «Тебе выбрать». Итог
+этапа для такой задачи — макет, одобренный владельцем, и реализация делает
+одобренное.
 
 ## План {id: plan, optional}
 Разбей работу на небольшие шаги и для каждого скажи, как его проверить.
@@ -446,9 +534,10 @@ post_task, а если она в архиве — владельцу через 
 не решено, перечитай задачу через describe_tracker, а не бери список
 из прежнего ответа: владелец мог решить его кнопкой в окне. Назови
 и расхождения с макетом, которые проба оставила владельцу: в авто он решает их
-здесь. Дальше жди его вердикта. Переделка, о которой просят здесь, идёт назад
-на реализацию и снова через этапы после неё: ревью и проверки идут после
-правки.
+здесь. В авто назови и выборы, которые ты сделал за владельца
+на проектировании, по совету судьи. Дальше жди его вердикта. Переделка,
+о которой просят здесь, идёт назад на реализацию и снова через этапы после
+неё: ревью и проверки идут после правки.
 
 ## Вернули {on: returned}
 Владелец вернул задачу на этап, который выбрал сам: его и его текст покажет

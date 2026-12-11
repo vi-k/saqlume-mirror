@@ -747,6 +747,109 @@ final class TrackerWorkflowTests: XCTestCase {
         }
     }
 
+    // A design is reviewed and judged before its gate, and the owner gets a
+    // sheet, not the design: what to choose with the judge's advice, what was
+    // decided without them, what cannot be undone, the steps "before | after"
+    // (the owner's word 2026-12-10, task 255). A session gets the text of its
+    // own stage alone, so Design spells the review out instead of pointing at
+    // Review, and the two keep the same words for the three lines and the
+    // question of the bar; in auto the choices made for the owner are named
+    // at acceptance (review of 2026-12-10, findings 1 and 2).
+    func testTheDesignIsReviewedAndTheOwnerGetsASheet() throws {
+        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 17)
+        struct Words {
+            let design: [String]
+            let sheet: [String]
+            let shared: [String]
+            let acceptance: String
+            let gone: String
+        }
+        let words: [AppLanguage.Resolved: Words] = [
+            .en: Words(
+                design: [
+                    "Before the gate, give the design for review",
+                    "It holds the design against the requirements",
+                    "A check of the design the project's rules ask for is the review below",
+                    "the owner's questions with their options, the requirements, the design and the code it touches to a fresh judge",
+                    "checks only defects against the design and the code",
+                    "For each question the judge advises an option and a line why",
+                    "Fix the defects before the gate",
+                    "A second round only when the fixes changed the approach; a third on the owner's word",
+                    "Proposing to skip the stage, do no review",
+                    "put a sheet for the owner into the task with put_file, as a picture",
+                    "It does not retell the design",
+                    "print the steps in the console too: they do not go on the sheet",
+                    "In auto still put the sheet into the task and follow the judge's advice",
+                    "under the same letters as in \"Your choice\"",
+                ],
+                sheet: [
+                    "\"Your choice\"", "\"Decided without you\"", "\"What cannot be undone later\"",
+                    "the mockup, when the task changes what a user sees", "\"Step by step\"",
+                ],
+                shared: [
+                    "in three lines, with no weighing words", "\"Is it a defect when …?\"",
+                    "Write their answer into the project's rules as a point of the bar",
+                ],
+                acceptance: "In auto name the choices you made for the owner at Design",
+                gone: "Options the owner is to choose from go here too"),
+            .ru: Words(
+                design: [
+                    "До ворот отдай проектное решение на ревью",
+                    "Он сверяет решение с требованиями",
+                    "Проверка проектного решения, которой просят правила проекта, — это ревью ниже",
+                    "вопросы владельцу с вариантами, требования, проектное решение и код, который оно затрагивает, отдай свежему судье",
+                    "только дефекты проверяет по проектному решению и коду",
+                    "По каждому вопросу судья советует вариант и строку почему",
+                    "Дефекты исправь до ворот",
+                    "Второй круг — только если правки сменили подход; третий — по слову владельца",
+                    "Предлагая пропустить этап, ревью не делай",
+                    "Владельцу на воротах положи лист — картинку через put_file",
+                    "не пересказывает проектное решение",
+                    "шаги напечатай ещё и в консоли: на лист она не идёт",
+                    "В авто лист всё равно положи в задачу, на вопросы иди по совету судьи",
+                    "под теми же буквами, что в «Тебе выбрать»",
+                ],
+                sheet: [
+                    "«Тебе выбрать»", "«Решено без тебя»", "«Что потом не отменить»",
+                    "макет, если задача меняет то, что видит пользователь", "«По шагам»",
+                ],
+                shared: [
+                    "тремя строками, без оценок", "«Считать ли дефектом, когда …?»",
+                    "Ответ запиши пунктом планки в правила проекта",
+                ],
+                acceptance: "В авто назови и выборы, которые ты сделал за владельца на проектировании",
+                gone: "Варианты, из которых выбирает владелец, тоже здесь"),
+        ]
+        // A stage's text breaks its lines where the file does.
+        func flat(_ text: String) -> String {
+            text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+        for language in AppLanguage.Resolved.allCases {
+            let word = try XCTUnwrap(words[language])
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            let task = try XCTUnwrap(workflow.cycles[.task])
+            func text(_ id: String) throws -> String {
+                flat(try XCTUnwrap(task.stages.first { $0.id == id }).text)
+            }
+            let design = try text("design")
+            for phrase in word.design {
+                XCTAssertTrue(design.contains(phrase), "\(language) design: \(phrase)")
+            }
+            // The sheet's parts come top to bottom in this order.
+            let places = word.sheet.map { design.range(of: $0)?.lowerBound }
+            XCTAssertFalse(places.contains(nil), "\(language) sheet: \(places)")
+            let found = places.compactMap { $0 }
+            XCTAssertEqual(found, found.sorted(), "\(language) sheet order")
+            let review = try text("review")
+            for phrase in word.shared {
+                XCTAssertTrue(design.contains(phrase), "\(language) design: \(phrase)")
+                XCTAssertTrue(review.contains(phrase), "\(language) review: \(phrase)")
+            }
+            XCTAssertTrue(try text("acceptance").contains(word.acceptance), "\(language) acceptance")
+            XCTAssertFalse(flat(TrackerWorkflowStandard.text(language)).contains(word.gone), "\(language)")
+        }
+    }
+
     // The last stage is every type's: a task closes there, so a type without
     // it would have nowhere to close.
     func testExceptOnTheLastStageIsBroken() {

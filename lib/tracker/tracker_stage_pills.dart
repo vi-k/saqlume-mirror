@@ -14,8 +14,9 @@ import 'tracker_stage_strip.dart';
 // them on its plate (task 237): a pill each in the full view, a cell each in
 // the compact one, the stage now alone in a line. «этапы — плашками, как
 // состояние на панели» (the owner, 2026-12-09). Which stage is which is
-// [trackerStageStates]'s, as the strip of a task's page says them
-// ([TrackerStageStrip]); the counts are [trackerLimitCounts]'.
+// [trackerStageStates]'s; the counts are [trackerLimitCounts]'. A task's
+// tab draws its stages as these pills too (task 261): the strip of words
+// on the console's grid it drew them with is gone.
 
 /// The colours of the stages of an item of [paint], its block's
 /// (`blockPaint`), drawn on [plate] ([trackerStageInks]).

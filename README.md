@@ -135,15 +135,21 @@ of one, `set_type` sets a task's kind, `set_request` corrects the request of a
 task or an epic, with a note in its conversation of who changed it, why and
 which words went and came, `put_file` puts a design, plan or report into a
 task's folder, and `take_release` and `set_release` lead a release
-(**Releases**, below). A task's tab reads like a session's Conversation, on the
-console's grid: the title stays on top as the summary does, with the task's
-folder under it to rename in place, and a title you change offers the folder
-its name right under the folder. The title's line is the one the summary over a
-session's Conversation draws of the task: its kind's sign, its number and
-title, and on the right the pill of its state, which a press opens the statuses
-you can give it from. Under the folder stand **Mode: … ▾**, in the colour of
-**Epic ▾**, which switches its mode of work, and the buttons of its card: ▶ to
-run it in a session and delete. The request is the feed's first entry, yours,
+(**Releases**, below). A task's tab reads like a session's Conversation: its
+heading stays on top and draws the task as the header over a session's
+Conversation does, a plate of its block's colour with its kind's sign, its
+number and title, its stages as pills, and on the right the pill of its state,
+which a press opens the statuses you can give it from. A task of an epic stands
+under its epic's band, a click on which opens the epic. Under the stages runs a
+bar of signs: the folder to rename in place, the tags, the kind, the epic, the
+release, **Found in**, the mode of work as a person and a robot, and at the
+right the buttons of its card, ▶ to run it in a session and delete. A sign's
+tip says its value; a press opens the same menu the card has. A title you
+change offers the folder its name right under the bar. An epic's tab shows its
+tasks under its bar, and the button of the Conversation's views at the right
+of its band turns them in full, compact or in a line; each epic keeps its
+view. An archived task only shows its bar. The request is the feed's first
+entry, yours,
 which you answer and change as you do an entry of yours but never delete, its
 words going into the field at the bottom to be changed, and the folder's files
 stand under it. Your entries come with ❯, a session's with ⏺ and the tracker's
@@ -209,7 +215,8 @@ works on to wait on its own, one on review only on your word, and an epic's
 lead an open task of its epic. A waiting task keeps its stage and stands in the
 Backlog, no session takes or moves it, and its epic does not close while it
 waits. Its card and tab name what it waits on, each number a link to its task,
-and a press on its pill opens the first. Once the last of them closes or is
+the tab as plates in a line with their stage or state, and a press on its pill
+opens the first. Once the last of them closes or is
 removed, it is open again on its stage: the epic's lead hears of it, and with
 no lead to hear it the task stands in In Progress as **MAY GO ON** until a
 session takes it or you open its tab. **Lift the wait** in its card opens it
@@ -287,10 +294,10 @@ skip, puts there the proposal to skip it or the options for you, and waits;
 only Trial it skips with a reason when there is nothing to look at. One working
 **On its own** passes the gates in between and waits only at the last. In the
 panel a task's status comes with its stage after a dot, as IN PROGRESS · Build,
-an epic at a gate says WAITS FOR YOU, and a task's tab shows the row of its
-stages right under its title, in sky blue, its pill saying the status alone:
-passed with a tick, skipped with the reason in a tooltip, the current one in
-bold and those ahead dimmed. A task or epic waiting at a gate offers **Accept
+an epic at a gate says WAITS FOR YOU, and a task's tab shows its stages as
+pills right under its title, its pill saying the status alone: passed with a
+tick, skipped with a cross and the reason in a tooltip, the current one solid
+and those ahead in a contour. A task or epic waiting at a gate offers **Accept
 stage** in its card and its tab, which lets the session go on, and **Return
 ▾**, which sends it back to the current stage or an earlier one, in the tab
 with what you have typed in its comment field. A task's gate opens on your
@@ -400,12 +407,14 @@ release or out of it after that takes the acceptance back, and the release
 waits for you again. A task of it that is not done holds the release: it is not
 accepted, published or closed, and its card offers **Move the unfinished to the
 next** instead. Closed, the release goes into the archive with the list of what
-it shipped. **Release: next ▾** in a task's card and tab moves the task into
+it shipped. **Release: next ▾** in a task's card, the rocket on its tab's
+bar, moves the task into
 another open release, into a **New release…** named by a version or a word,
 such as hotfix 0.5.1, or out of any; set before the task is done, it sends the
 task there rather than into the next. A release's tab lists its tasks, each
 with **Take out of the release** and **To release ▾**. A task for a bug in a
-shipped version can say so with **Found in release ▾**, a list of the closed
+shipped version can say so with **Found in release ▾**, the magnifier on the
+tab's bar, a list of the closed
 releases, newest first. `{releases: none}` on the workflow's Release heading,
 or no Release section at all, turns releases off: no task goes into one, and
 the releases already open stay in the block marked releases off and take no

@@ -96,6 +96,7 @@ HeldTask _held(
             colour: Color(0xFF51906D),
             onPlate: true,
           ),
+    lineState: const SizedBox.shrink(),
     calling: calling,
     plainWork: !calling,
     block: CompactBlockKind.trackerWorking,

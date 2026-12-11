@@ -206,7 +206,7 @@ jar TLC или файла — мир идёт. Переменные Java отс�
 (`model_run_worlds_jobs`, сейчас — мутанты трекера): по ядрам машины,
 не больше долей по 1,5 ГиБ в четверти её памяти (`MODEL_JOBS` стоит вместо
 числа ядер, доли режут и его; память неизвестна — по одному); вывод в порядке
-миров, `INT` и `TERM` гасят все миры с их TLC и убирают копии. Случаи — `test/scripts/model_check_test.dart`.
+миров, `INT` и `TERM` гасят все миры с их TLC и убирают копии. Случаи — `test/scripts/model_check*_test.dart`.
 
 - **Аренда телефонов** — `tool/lease_model/check.sh`: `DeviceLeaseBook`,
   `DeviceLeaseDesk`, живость держателя (`isLive`, `goingOn`), перенос аренд

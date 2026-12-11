@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saqlume/project/folder_watcher.dart';
 
 import 'support/rounding_golden_comparator.dart';
 
@@ -16,8 +17,23 @@ import 'support/rounding_golden_comparator.dart';
 ///
 /// Goldens are compared allowing for the anti-aliasing of another macOS:
 /// see [RoundingGoldenComparator].
+///
+/// The window's folder watcher looks at the folders itself, ten times
+/// a second, instead of hearing macOS's events. `fseventsd` is one for the
+/// whole Mac: with several files of cases waiting on it, or other builds
+/// beside, an event came seconds late, at times more than a minute, and the
+/// suite spent most of its ten minutes waiting (task 146; the cases that
+/// failed waiting, task 253). The look is the window's own backstop
+/// (task 210) and the files are real; what the events themselves do is
+/// the subject of `folder_watcher_test.dart` and `todo_book_test.dart`,
+/// which make watchers of their own.
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   stdin.listen((_) {}, onDone: () => exit(1));
+  FolderWatcher.shared = FolderWatcher(
+    events: false,
+    every: const Duration(milliseconds: 100),
+    treeEvery: const Duration(milliseconds: 100),
+  );
   if (goldenFileComparator case final LocalFileComparator local) {
     goldenFileComparator = RoundingGoldenComparator(
       local.basedir.resolve('golden_test.dart'),

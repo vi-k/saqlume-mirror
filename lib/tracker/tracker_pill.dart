@@ -183,6 +183,7 @@ class TrackerPill extends StatelessWidget {
     this.dim = false,
     this.stage,
     this.onPlate = false,
+    this.flush = false,
   });
 
   /// The pill of a task's [status], as its row and its card draw it: its
@@ -200,6 +201,7 @@ class TrackerPill extends StatelessWidget {
     bool accepted = false,
     List<int> waits = const [],
     this.onPlate = false,
+    this.flush = false,
   }) : words = trackerPillWords(text, status, accepted: accepted, waits: waits),
        colour = _acceptedOn(status, accepted)
            ? markMoving(theme.brightness)
@@ -220,6 +222,7 @@ class TrackerPill extends StatelessWidget {
     super.key,
     this.stage,
     this.onPlate = false,
+    this.flush = false,
   }) : words = trackerEpicPillText(text, epic),
        colour = trackerEpicWaits(epic)
            ? markCalling(theme.brightness)
@@ -246,8 +249,35 @@ class TrackerPill extends StatelessWidget {
   /// solid then ([TrackerPill]).
   final bool onPlate;
 
+  /// Whether it stands where a task's stage now stands on its plate in a
+  /// line (`HeldLinePlate`): solid as on a plate, square, as high as the
+  /// line and flush with it, with the room round its words the stage has:
+  /// «вид открытых задач (#263, #264) сделай как работающие, т.е. без
+  /// отступа между контуром и состоянием» (the owner, 2026-12-11 13:32,
+  /// task 261).
+  final bool flush;
+
   @override
   Widget build(BuildContext context) {
+    if (flush) {
+      // As wide as its words, as high as the line.
+      return Container(
+        color: colour,
+        padding: const EdgeInsets.fromLTRB(6, 2, 7, 2),
+        child: Align(
+          widthFactor: 1,
+          child: Text(
+            words,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            style: trackerPillStyle.copyWith(
+              color: trackerPillInk(Theme.of(context), colour),
+            ),
+          ),
+        ),
+      );
+    }
     final style = trackerPillStyle.copyWith(
       color: onPlate
           ? trackerPillInk(Theme.of(context), colour)

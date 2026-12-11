@@ -391,6 +391,11 @@ PassesOnWord(s, i) ==
     /\ stage[i] \in GatesOf(i) /\ stage[i] # Last
     /\ spoke[i] \/ (i = T /\ spokeEpic)
 
+(* The owner waits: a task on review on a stage, the epic with at_gate.    *)
+OwnerWaits(i) ==
+    IF i \in Tasks THEN status[i] = "review" /\ stage[i] # "none"
+    ELSE atGate # "none"
+
 (* set_stage: forward only while working (no at_gate for the epic), or     *)
 (* from a gate on the owner's word (PassesOnWord), back also from review,  *)
 (* where it withdraws the review. The step on the owner's word passes over *)
@@ -447,10 +452,6 @@ EpicLead(s, t) == t = T /\ holder[E] = s
 (* stage (the first set_stage writes the sign), as the ghost visited       *)
 (* knows.                                                                  *)
 HasSign(t) == t \notin Old \/ visited[t] # {}
-(* The owner waits: a task on review on a stage, the epic with at_gate.    *)
-OwnerWaits(i) ==
-    IF i \in Tasks THEN status[i] = "review" /\ stage[i] # "none"
-    ELSE atGate # "none"
 (* The owner let the item go on from the stage it leaves: their Accept      *)
 (* stage since its entry and handing over, or their word since the handing *)
 (* over while it waits (the epic too: task 213).                           *)

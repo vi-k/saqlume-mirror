@@ -169,6 +169,11 @@ final class WindowController extends ChangeNotifier {
   void setTrackerFolded(String block, int epic, {required bool folded}) =>
       _change(_layout.withTrackerFolded(block, epic, folded: folded));
 
+  /// The tasks of epic [epic] of the tracker of [project] drawn in [view]
+  /// at the top of its page, turned by its button (task 261).
+  void setTrackerEpicView(String project, int epic, HeldView view) =>
+      _change(_layout.withTrackerEpicView(project, epic, view));
+
   /// The closed tasks of the epic [epic] of the block kept by [block]
   /// ([TrackerShelf.keyOf]) shown under its row or folded
   /// ([WindowLayout.trackerClosedShown], task 168).

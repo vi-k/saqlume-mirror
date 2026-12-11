@@ -217,6 +217,7 @@ final class WindowLayout {
     Map<String, List<String>> todoFolded = const {},
     Map<String, Set<int>> trackerFolded = const {},
     Map<String, Set<int>> trackerClosedShown = const {},
+    Map<String, Map<int, HeldView>> trackerEpicViews = const {},
     Map<String, Set<TrackerTaskType?>> trackerHiddenTypes = const {},
     Map<String, TodoMarks> todoSent = const {},
     Map<PanelTab, List<CompactBlockKind>> tabs = initialTabBlocks,
@@ -264,6 +265,7 @@ final class WindowLayout {
       todoFolded: todoFolded,
       trackerFolded: trackerFolded,
       trackerClosedShown: trackerClosedShown,
+      trackerEpicViews: trackerEpicViews,
       trackerHiddenTypes: trackerHiddenTypes,
       todoSent: todoSent,
       tabMemory: tabMemory,
@@ -306,6 +308,7 @@ final class WindowLayout {
     required this.todoFolded,
     required this.trackerFolded,
     required this.trackerClosedShown,
+    required this.trackerEpicViews,
     required this.trackerHiddenTypes,
     required this.todoSent,
     required this.tabMemory,
@@ -527,6 +530,13 @@ final class WindowLayout {
   /// their section, by the block's key as [trackerFolded]: folded unless
   /// here (task 168, «по умолчанию архивные свёрнуты», the owner).
   final Map<String, Set<int>> trackerClosedShown;
+
+  /// How the tasks of each epic stand at the top of its page, as the owner
+  /// left them with the button of the views ([HeldView], task 261): by the
+  /// project's main checkout, then by the epic's number. The full view is
+  /// not written, and an epic with none, a new one, opens in it, as a new
+  /// session's Conversation does ([SessionPanes.heldView]).
+  final Map<String, Map<int, HeldView>> trackerEpicViews;
 
   /// The kinds of task each block of a project's tracker hides from its
   /// rows, by the block's key ([TrackerShelf.keyOf]) of the project's main
@@ -845,6 +855,7 @@ final class WindowLayout {
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
+    trackerEpicViews: trackerEpicViews,
     trackerHiddenTypes: trackerHiddenTypes,
     todoSent: todoSent,
     tabMemory: tabMemory,
@@ -894,6 +905,7 @@ final class WindowLayout {
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
+    trackerEpicViews: trackerEpicViews,
     trackerHiddenTypes: trackerHiddenTypes,
     todoSent: todoSent,
     tabMemory: tabMemory,
@@ -1062,6 +1074,7 @@ final class WindowLayout {
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
+    trackerEpicViews: trackerEpicViews,
     trackerHiddenTypes: trackerHiddenTypes,
     todoSent: todoSent,
     tabMemory: tabMemory,
@@ -1104,6 +1117,7 @@ final class WindowLayout {
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
+    trackerEpicViews: trackerEpicViews,
     trackerHiddenTypes: trackerHiddenTypes,
     todoSent: todoSent,
     tabMemory: tabMemory,
@@ -1147,6 +1161,7 @@ final class WindowLayout {
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
+    trackerEpicViews: trackerEpicViews,
     trackerHiddenTypes: trackerHiddenTypes,
     todoSent: todoSent,
     tabMemory: tabMemory,
@@ -1189,6 +1204,7 @@ final class WindowLayout {
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
+    trackerEpicViews: trackerEpicViews,
     trackerHiddenTypes: trackerHiddenTypes,
     todoSent: todoSent,
     tabMemory: tabMemory,
@@ -1645,6 +1661,31 @@ final class WindowLayout {
     );
   }
 
+  /// How the tasks of epic [epic] of the tracker of [project] stand at the
+  /// top of its page ([trackerEpicViews]); the full view for one with none.
+  HeldView trackerEpicViewOf(String project, int epic) =>
+      trackerEpicViews[project]?[epic] ?? HeldView.full;
+
+  /// [view] as the view of the tasks of epic [epic] of the tracker of
+  /// [project]; the full one written as none, and a project with no epic
+  /// left in another view dropped.
+  WindowLayout withTrackerEpicView(String project, int epic, HeldView view) {
+    if (trackerEpicViewOf(project, epic) == view) return this;
+    final now = {
+      for (final MapEntry(:key, :value)
+          in (trackerEpicViews[project] ?? const <int, HeldView>{}).entries)
+        if (key != epic) key: value,
+      if (view != HeldView.full) epic: view,
+    };
+    return copyWith(
+      trackerEpicViews: Map.unmodifiable({
+        for (final MapEntry(:key, :value) in trackerEpicViews.entries)
+          if (key != project) key: value,
+        if (now.isNotEmpty) project: Map<int, HeldView>.unmodifiable(now),
+      }),
+    );
+  }
+
   /// The closed tasks of the epic [epic] of the block kept by [block]
   /// [shown] or folded ([trackerClosedShown]); a block with none shown left
   /// is dropped.
@@ -1830,6 +1871,7 @@ final class WindowLayout {
     Map<String, List<String>>? todoFolded,
     Map<String, Set<int>>? trackerFolded,
     Map<String, Set<int>>? trackerClosedShown,
+    Map<String, Map<int, HeldView>>? trackerEpicViews,
     Map<String, Set<TrackerTaskType?>>? trackerHiddenTypes,
     Map<String, TodoMarks>? todoSent,
     Map<String, TabMemory>? tabMemory,
@@ -1873,6 +1915,7 @@ final class WindowLayout {
       todoFolded: todoFolded ?? this.todoFolded,
       trackerFolded: trackerFolded ?? this.trackerFolded,
       trackerClosedShown: trackerClosedShown ?? this.trackerClosedShown,
+      trackerEpicViews: trackerEpicViews ?? this.trackerEpicViews,
       trackerHiddenTypes: trackerHiddenTypes ?? this.trackerHiddenTypes,
       todoSent: todoSent ?? this.todoSent,
       tabMemory: tabMemory ?? this.tabMemory,
@@ -1931,6 +1974,15 @@ final class WindowLayout {
         for (final MapEntry(key: block, value: epics)
             in trackerClosedShown.entries)
           block: [...epics]..sort(),
+      },
+    if (trackerEpicViews.isNotEmpty)
+      'tracker_epic_views': {
+        for (final MapEntry(key: project, value: epics)
+            in trackerEpicViews.entries)
+          project: {
+            for (final MapEntry(key: epic, value: view) in epics.entries)
+              '$epic': view.name,
+          },
       },
     if (trackerHiddenTypes.isNotEmpty)
       'tracker_hidden_types': {
@@ -2239,6 +2291,27 @@ final class WindowLayout {
               if ({...epics.whereType<int>()} case final kept
                   when kept.isNotEmpty)
                 block: Set<int>.unmodifiable(kept),
+      }),
+      // A view this build does not know, or the full one, is none.
+      trackerEpicViews: Map.unmodifiable({
+        if (value['tracker_epic_views'] case final Map stored)
+          for (final MapEntry(key: project, value: epics) in stored.entries)
+            if (project is String && epics is Map)
+              if (<int, HeldView>{
+                    for (final MapEntry(key: epic, value: view)
+                        in epics.entries)
+                      if ((
+                            epic is String ? int.tryParse(epic) : null,
+                            HeldView.values
+                                .where((known) => known.name == view)
+                                .firstOrNull,
+                          )
+                          case (final number?, final known?)
+                          when known != HeldView.full)
+                        number: known,
+                  }
+                  case final kept when kept.isNotEmpty)
+                project: Map<int, HeldView>.unmodifiable(kept),
       }),
       // A kind this build does not know is not read; `none` is the tasks
       // with no kind.

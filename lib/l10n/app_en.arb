@@ -7385,7 +7385,7 @@
   },
   "trackerArchivedBanner": "{state, select, done{Archived · done {date}} dropped{Archived · dropped {date}} epic{Archived · closed {date}} release{Archived · closed {date}} other{Archived · {date}}}",
   "@trackerArchivedBanner": {
-    "description": "The banner over the tab of a tracker task or epic gone into the archive: how it was closed and the day, written as the locale writes a date with its year. state: done or dropped for a task, epic for an epic, release for a release, other for a status this build does not know.",
+    "description": "The banner over the tab of a tracker task or epic gone into the archive: how it was closed and the day, its month a word as the locale abbreviates it (Nov 30), with its year when that is not this one. state: done or dropped for a task, epic for an epic, release for a release, other for a status this build does not know.",
     "placeholders": {
       "state": {"type": "String"},
       "date": {"type": "String"}
@@ -7518,11 +7518,11 @@
   "@trackerActionDelete": {
     "description": "A word of the line under a tracker feed entry under the pointer: deletes the entry, once asked."
   },
-  "trackerActionRename": "rename",
+  "trackerActionRename": "Rename",
   "@trackerActionRename": {
     "description": "A word of the line under a tracker task's title offering its folder the title's name: renames the folder."
   },
-  "trackerActionKeep": "keep",
+  "trackerActionKeep": "Keep",
   "@trackerActionKeep": {
     "description": "A word of the line under a tracker task's title offering its folder the title's name: keeps the folder's name and takes the line away."
   },
@@ -7540,7 +7540,7 @@
   },
   "trackerFolderOffer": "folder {from} → {to}",
   "@trackerFolderOffer": {
-    "description": "The line under a tracker task's title once the owner changed it: the folder's name now and the one the new title gives, followed by «rename» and «keep».",
+    "description": "The line under a tracker task's title once the owner changed it: the folder's name now and the one the new title gives, followed by «Rename» and «Keep».",
     "placeholders": {
       "from": {"type": "String"},
       "to": {"type": "String"}
@@ -9070,6 +9070,97 @@
     "description": "Line of the tracker workflow card and dialog when a workflow file was written or found, but did not open; {reason} is the system's own words. The change itself went through.",
     "placeholders": {
       "reason": {"type": "String"}
+    }
+  },
+  "trackerBarChoose": "{what} — press to choose",
+  "@trackerBarChoose": {
+    "description": "The tip of a button of the bar along the bottom of a task's plate in its tab (task 261) that opens a menu: what the button says, «Type: bug», then what a press does.",
+    "placeholders": {
+      "what": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerBarEpic": "Epic: {name}",
+  "@trackerBarEpic": {
+    "description": "What the epic's button of the bar says in its tip: the epic the task is in, «#8 Title».",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerBarEpicNone": "Epic: outside epics",
+  "@trackerBarEpicNone": {
+    "description": "The same of a task in no epic."
+  },
+  "trackerBarRelease": "Release: {name}",
+  "@trackerBarRelease": {
+    "description": "What the release's button of the bar says in its tip: the release the task is in, its name or number.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerBarReleaseNext": "Release: next",
+  "@trackerBarReleaseNext": {
+    "description": "The same of a task in the next release, or open and in none: it goes into the next one once done."
+  },
+  "trackerBarReleaseNone": "Release: none",
+  "@trackerBarReleaseNone": {
+    "description": "The same of a task closed in no release."
+  },
+  "trackerBarFoundIn": "Found in release {name}",
+  "@trackerBarFoundIn": {
+    "description": "What the button of the bar that says which closed release a bug was found in says in its tip.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerBarFoundInNone": "Found in release: none set",
+  "@trackerBarFoundInNone": {
+    "description": "The same while none is set."
+  },
+  "trackerBarFolder": "Folder: {name} — press to rename",
+  "@trackerBarFolder": {
+    "description": "The tip of the folder's button of the bar of a task's, an epic's or a release's tab: a press turns it into a field that renames the folder.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerBarFolderShown": "Folder: {name}",
+  "@trackerBarFolderShown": {
+    "description": "The same where the folder cannot be renamed.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerBarTag": "Press a tag to narrow the list to it",
+  "@trackerBarTag": {
+    "description": "The tip of a task's tag on the bar of its tab."
+  },
+  "trackerBarTagsAdd": "Add tags",
+  "@trackerBarTagsAdd": {
+    "description": "The tip of the bar's «+» after the tags of a task with none: a press opens the field of the tags."
+  },
+  "trackerBarTagsEdit": "Edit the tags",
+  "@trackerBarTagsEdit": {
+    "description": "The same of a task with tags."
+  },
+  "trackerBarEpicMode": "The epic's mode: {mode, select, auto{on its own} other{with me}}",
+  "@trackerBarEpicMode": {
+    "description": "The tip of the sign of the mode on the bar of a task in an epic: it works in its epic's mode, which its epic's tab sets.",
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      }
     }
   }
 }

@@ -340,6 +340,30 @@ and this project uses
 
 ### Changed
 
+- **A task's tab draws its heading as the Conversation does.** The heading
+  of a task's tab is no longer lines of text on the console's grid: the task
+  is a plate of its block's colour, its number and title in the window's
+  font, its stages as pills, and a task of an epic stands under its epic's
+  band, a click on which opens the epic. An epic and a release are a section
+  of their own. The properties go into one bar of signs: the folder, the
+  tags, the kind, the epic, the release, **Found in** and the mode, as a
+  person and a robot, with the card's buttons at the right; the value and
+  **click to choose** are in a sign's tip, and the menus are those of
+  before. What a task waits on stands as plates **In a line**, a click on one
+  opening its task. An epic shows its tasks under its bar, and its button of
+  the Conversation's views turns them **In full**, **Compact** or **In a
+  line**; each epic keeps its view over a restart. An archived task only
+  shows its bar, with no menus. **In a line** in the Conversation's header
+  now draws a task's contour over its stage, and a task with no stage shows
+  its state there.
+- **A design is reviewed before you see it, and you get a sheet.** In the
+  standard workflow (version 17) a session gives its design to a fresh
+  reviewer and the findings to a fresh judge by the project's bar, as at
+  Review, and fixes the defects before the Design gate. What you get there
+  is a picture, not the design: what is yours to choose, with the judge's
+  advice; what it decided without you; what cannot be undone later; and the
+  steps before and after, failures included. In auto the session goes by the
+  judge's advice and names those choices at acceptance.
 - **A redo asked for at Trial is done at Trial.** In the standard workflow
   (version 16) a session mends what the trial finds, and what you ask to redo,
   on the trial itself and shows it again; it goes back to Build only when the

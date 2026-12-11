@@ -2,7 +2,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
-import 'package:saqlume/panel/blocks/agents_block.dart' show markCalling;
 import 'package:saqlume/tracker/tracker_card.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_pill.dart' show trackerPillWords;
@@ -10,7 +9,7 @@ import 'package:saqlume/tracker/tracker_row_entries.dart'
     show trackerWaitsForOwner;
 import 'package:saqlume/tracker/tracker_stage_actions.dart';
 import 'package:saqlume/tracker/tracker_stage_strip.dart'
-    show TrackerStageStrip, trackerItemLimitCounts, trackerLimitCounts;
+    show trackerItemLimitCounts, trackerLimitCounts;
 
 // A stage's limits as the window sees them (task 72): the counts in a
 // task's row, what the owner can press on a task stopped at a limit, and
@@ -456,132 +455,5 @@ void main() {
       );
       expect(_key('tracker-card-stage-continue'), findsNothing);
     });
-  });
-
-  // Review of task 89, round 2: the counts beside a long current stage took
-  // the line from its word and ran past its edge.
-  group('the strip', () {
-    Future<void> pump(
-      WidgetTester tester,
-      double width, {
-      String name = 'Review of everything that was done in this task at last',
-      Map<String, Object?> limits = const {
-        'stage': 'review',
-        'round': 2,
-        'worked': 2400,
-      },
-    }) async {
-      final long = TrackerStageMark(
-        id: 'review',
-        name: name,
-        rounds: 3,
-        limit: const Duration(hours: 2),
-      );
-      await tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: localizationDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: Material(
-            child: Align(
-              alignment: Alignment.topLeft,
-              child: SizedBox(
-                width: width,
-                child: TrackerStageStrip(
-                  cycle: [
-                    const TrackerStageMark(id: 'build', name: 'Build'),
-                    long,
-                    const TrackerStageMark(
-                      id: 'acceptance',
-                      name: 'Acceptance',
-                    ),
-                  ],
-                  item: _task(limits: limits),
-                  reasons: const {},
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-    }
-
-    // Review of task 89, round 3: the line as wide as it needs stands as it
-    // stood, the counts right after the word, the next stage's arrow after
-    // them, in the colour that calls when the stage stopped.
-    for (final over in [false, true]) {
-      testWidgets(
-        'on a wide line the counts follow the word, the next '
-        'stage\'s arrow after them${over ? ', calling when it stopped' : ''}',
-        (tester) async {
-          await pump(
-            tester,
-            900,
-            name: 'Review',
-            limits: {
-              'stage': 'review',
-              'round': 2,
-              'worked': 2400,
-              if (over) 'over': 'time',
-            },
-          );
-          expect(tester.takeException(), isNull);
-          final counts = tester.widget<Text>(
-            _key('tracker-stage-limits-review'),
-          );
-          expect(
-            counts.data,
-            '· ${words.trackerLimitRounds(2, 3)} · '
-            '${words.trackerLimitTime('40 min', '2 h')}',
-          );
-          final word = tester.getRect(_key('tracker-stage-review'));
-          final at = tester.getRect(_key('tracker-stage-limits-review'));
-          final arrow = tester.getRect(_key('tracker-stage-arrow-acceptance'));
-          expect(at.top, word.top);
-          expect(at.left, greaterThan(word.right));
-          expect(arrow.top, word.top);
-          expect(arrow.left, greaterThan(at.right));
-          final brightness = Theme.of(
-            tester.element(_key('tracker-task-stages')),
-          ).brightness;
-          expect(
-            counts.style?.color == markCalling(brightness),
-            over,
-            reason: 'the counts call only when the stage stopped',
-          );
-        },
-      );
-    }
-
-    for (final width in [360.0, 160.0]) {
-      testWidgets('the counts go on below a long current stage, all in a '
-          'line $width wide', (tester) async {
-        await pump(tester, width);
-        expect(tester.takeException(), isNull);
-        final strip = tester.getRect(_key('tracker-task-stages'));
-        final word = tester.getRect(_key('tracker-stage-review'));
-        final counts = tester.getRect(_key('tracker-stage-limits-review'));
-        for (final rect in [word, counts]) {
-          expect(rect.right, lessThanOrEqualTo(strip.right + 0.01));
-        }
-        expect(word.width, greaterThan(0), reason: 'the word keeps its line');
-        expect(counts.top, greaterThan(word.top), reason: 'on below');
-        expect(
-          tester.getTopLeft(_key('tracker-stage-arrow-review')).dy,
-          word.top,
-          reason: 'the arrow stays with its stage',
-        );
-        for (final key in [
-          'tracker-stage-review',
-          'tracker-stage-limits-review',
-        ]) {
-          expect(
-            tester.widget<Text>(_key(key)).overflow,
-            TextOverflow.ellipsis,
-            reason: '$key is cut with an ellipsis',
-          );
-        }
-      });
-    }
   });
 }

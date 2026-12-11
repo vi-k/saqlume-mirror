@@ -50,7 +50,13 @@ class FolderWatcher {
   });
 
   /// The window's own.
-  static final shared = FolderWatcher();
+  static FolderWatcher get shared => _shared;
+  static FolderWatcher _shared = FolderWatcher();
+
+  /// The tests put a watcher of their own in the window's place:
+  /// `test/flutter_test_config.dart` (task 146).
+  @visibleForTesting
+  static set shared(FolderWatcher watcher) => _shared = watcher;
 
   /// How many watches nobody listens to are kept at most, the longest quiet
   /// let go first.
