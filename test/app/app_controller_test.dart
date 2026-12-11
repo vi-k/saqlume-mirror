@@ -2491,6 +2491,63 @@ void main() {
     expect(restored.centreItem, item);
   });
 
+  /// Task 41: a project's page over the section, as an item's.
+  test("a project's page takes the centre, and anything else takes it "
+      'off', () {
+    const folder = '~/dev/app';
+    final item = trackerTabPath('/Users/owner/dev/app', 13);
+    final controller = AppController(
+      client: HelperClient(
+        transport: helper,
+        delay: helper.waitBeforeReconnect,
+      ),
+      section: DashboardSection.alerts,
+      centreJob: '975e0f1b',
+    );
+    addTearDown(controller.dispose);
+    var told = 0;
+    controller.addListener(() => told += 1);
+
+    controller.showProject(folder);
+    expect(controller.centreProject, folder);
+    expect(controller.centreJob, isNull);
+    expect(controller.section, DashboardSection.alerts);
+    expect(told, 1);
+    controller.showProject(folder);
+    expect(told, 1);
+
+    controller.showItem(item);
+    expect(controller.centreProject, isNull);
+    controller.showProject(folder);
+    expect(controller.centreItem, isNull);
+    controller.showConsole('975e0f1b');
+    expect(controller.centreProject, isNull);
+    controller.showProject(folder);
+    controller.showTerminal('t0000000a');
+    expect(controller.centreProject, isNull);
+    controller.showProject(folder);
+    controller.openSection(DashboardSection.overview);
+    expect(controller.centreProject, isNull);
+
+    AppController restore({String? job, String? item}) {
+      final restored = AppController(
+        client: HelperClient(
+          transport: helper,
+          delay: helper.waitBeforeReconnect,
+        ),
+        centreJob: job,
+        centreItem: item,
+        centreProject: folder,
+      );
+      addTearDown(restored.dispose);
+      return restored;
+    }
+
+    expect(restore().centreProject, folder);
+    expect(restore(job: '975e0f1b').centreProject, isNull);
+    expect(restore(item: item).centreProject, isNull);
+  });
+
   test('a terminal takes the centre and its end goes back to the '
       'conversation it covered', () {
     final controller = AppController(

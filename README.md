@@ -653,8 +653,17 @@ session's row puts one on it, takes it off, or starts a **New tag…**, and
 heading move it above or below its neighbours, and the crossed-out eye hides
 the section until one of its sessions calls you. A folder becomes a section
 once two sessions work in it. The pin in a section's card keeps the section
-with one session or none; a pinned section with no session shows a **New
-session** row.
+with one session or none. A lone session under another folder's heading has
+**Make it a section** in its card: it pins the folder of its project, and the
+session moves into a section of its own.
+
+A project's section starts with a **Project** row: a folder you pinned, or one
+where a session works that is the main checkout of a repository or keeps a
+tracker. The row wears GitHub's or GitLab's mark when the repository's `origin`
+is there and shows the project's page in the centre: its name, its folder and
+**New session**. While the page is shown, the right panel shows that project,
+even with no session in it. In a pinned section with no session, the **Project**
+row is the only one.
 
 A section of the **Agents** block can wear a colour of its own, so that you
 find a project by eye: its ground, the band under its heading, and its name and

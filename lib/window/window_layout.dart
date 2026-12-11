@@ -200,6 +200,7 @@ final class WindowLayout {
     String? centreTerminal,
     KeptThread? centreThread,
     String? centreItem,
+    String? centreProject,
     List<KeptTerminal> terminals = const [],
     List<String> unmarkedLaunches = const [],
     bool arranged = false,
@@ -243,6 +244,10 @@ final class WindowLayout {
       centreItem: centreJob == null && centreTerminal == null
           ? centreItem
           : null,
+      centreProject:
+          centreJob == null && centreTerminal == null && centreItem == null
+          ? centreProject
+          : null,
       terminals: terminals,
       unmarkedLaunches: unmarkedLaunches,
       arranged: arranged,
@@ -284,6 +289,7 @@ final class WindowLayout {
     required this.centreTerminal,
     required this.centreThread,
     required this.centreItem,
+    required this.centreProject,
     required this.terminals,
     required this.unmarkedLaunches,
     required this.arranged,
@@ -388,6 +394,11 @@ final class WindowLayout {
   /// over [centre] as a console does (task 125, see
   /// `docs/records/2026-12-05-tracker-tab-rework-design.md`).
   final String? centreItem;
+
+  /// The project whose page the centre showed last, by its folder as the
+  /// snapshot writes it; null when it showed anything else. Its page stands
+  /// over [centre] as an item's does (task 41).
+  final String? centreProject;
 
   /// The files open beside each row's console, by the row's key
   /// ([isFileTabsKey]), in the order they were opened, and which of them
@@ -787,6 +798,7 @@ final class WindowLayout {
     String? job,
     String? terminal,
     String? item,
+    String? project,
   }) => WindowLayout._(
     left: left,
     tabs: tabs,
@@ -808,6 +820,14 @@ final class WindowLayout {
         : null,
     centreItem: job == null && terminal == null && item != null
         ? (trackerTabOf(item) == null ? null : item)
+        : null,
+    centreProject:
+        job == null &&
+            terminal == null &&
+            item == null &&
+            project != null &&
+            project.isNotEmpty
+        ? project
         : null,
     terminals: terminals,
     unmarkedLaunches: unmarkedLaunches,
@@ -857,6 +877,7 @@ final class WindowLayout {
         : null,
     centreThread: centreJob == null ? centreThread : null,
     centreItem: centreItem,
+    centreProject: centreProject,
     terminals: List.unmodifiable(terminals),
     unmarkedLaunches: unmarkedLaunches,
     arranged: arranged,
@@ -1024,6 +1045,7 @@ final class WindowLayout {
     centreTerminal: centreTerminal,
     centreThread: centreThread,
     centreItem: centreItem,
+    centreProject: centreProject,
     terminals: terminals,
     unmarkedLaunches: unmarkedLaunches,
     arranged: arranged,
@@ -1065,6 +1087,7 @@ final class WindowLayout {
     centreTerminal: centreTerminal,
     centreThread: centreThread,
     centreItem: centreItem,
+    centreProject: centreProject,
     terminals: terminals,
     unmarkedLaunches: unmarkedLaunches,
     arranged: arranged,
@@ -1107,6 +1130,7 @@ final class WindowLayout {
     centreTerminal: centreTerminal,
     centreThread: centreThread,
     centreItem: centreItem,
+    centreProject: centreProject,
     terminals: terminals,
     unmarkedLaunches: unmarkedLaunches,
     arranged: arranged,
@@ -1148,6 +1172,7 @@ final class WindowLayout {
     centreTerminal: centreTerminal,
     centreThread: centreThread,
     centreItem: centreItem,
+    centreProject: centreProject,
     terminals: terminals,
     unmarkedLaunches: unmarkedLaunches,
     arranged: arranged,
@@ -1537,6 +1562,11 @@ final class WindowLayout {
   WindowLayout withItemPageClosed(String path) =>
       _withFileTabs(trackerPageKey(path), null);
 
+  /// The page of the project in [folder] closed, the tabs open on it with
+  /// it, as an item's ([withItemPageClosed]; task 41).
+  WindowLayout withProjectPageClosed(String folder) =>
+      _withFileTabs(projectPageKey(folder), null);
+
   /// The tracker's tab [path] moved from the row or page [from] to [to],
   /// last there, not shown: a task gone to another epic (task 125). The
   /// same layout when [from] has no such tab.
@@ -1826,6 +1856,7 @@ final class WindowLayout {
       centreTerminal: centreTerminal,
       centreThread: centreThread,
       centreItem: centreItem,
+      centreProject: centreProject,
       terminals: terminals,
       unmarkedLaunches: unmarkedLaunches ?? this.unmarkedLaunches,
       arranged: arranged ?? this.arranged,
@@ -1868,6 +1899,7 @@ final class WindowLayout {
     if (centreThread case (:final folder, :final thread))
       'centre_thread': {'folder': folder, 'thread': thread},
     'centre_item': ?centreItem,
+    'centre_project': ?centreProject,
     if (terminals.isNotEmpty)
       'terminals': [
         for (final kept in terminals) {'id': kept.id, 'folder': kept.folder},
@@ -2123,6 +2155,17 @@ final class WindowLayout {
                 centreThread == null &&
                 trackerTabOf(item) != null =>
           item,
+        _ => null,
+      },
+      // A project's page under nothing else, an item's page included.
+      centreProject: switch ((value['centre_project'], value['centre_item'])) {
+        (final String folder, final item)
+            when folder.isNotEmpty &&
+                centreJob == null &&
+                storedTerminal == null &&
+                centreThread == null &&
+                (item is! String || trackerTabOf(item) == null) =>
+          folder,
         _ => null,
       },
       terminals: List.unmodifiable(terminals),
@@ -2563,9 +2606,15 @@ bool isFileTabsKey(String key) {
     'page' => DashboardSection.values.any((section) => section.name == id),
     // A tracker item's page (task 125).
     'tracker-page' => trackerPageOf(key) != null,
+    // A project's page (task 41), by its folder.
+    'project-page' => id.isNotEmpty,
     _ => false,
   };
 }
+
+/// The key the files open over the page of the project in [folder] go by,
+/// as [isFileTabsKey] reads it: `project-page:<folder>` (task 41).
+String projectPageKey(String folder) => 'project-page:$folder';
 
 Map<String, List<String>> _explorerOpenFromJson(Object? value) {
   if (value is! Map) return const {};

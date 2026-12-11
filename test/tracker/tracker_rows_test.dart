@@ -216,6 +216,9 @@ class _Panel extends ChangeNotifier {
 
   /// Every id the rows handed, null for a row left.
   final hovers = <String?>[];
+
+  /// The row's place each of [hovers] came with, as the card stands by it.
+  final rects = <Rect>[];
   var changed = 0;
   var closed = 0;
 
@@ -226,6 +229,7 @@ class _Panel extends ChangeNotifier {
     RowCardActions? actions,
   ) {
     hovers.add(id);
+    rects.add(row);
     if (id == null && _kept) return;
     this.id = id;
     this.card = card;
@@ -970,7 +974,9 @@ void main() {
     }
 
     /// The ground of the task in its epic keyed [key], a section inside
-    /// the epic's in [tint], standing where its row stands, [row].
+    /// the epic's in [tint], standing where its row [row] is lit: the first
+    /// box under it with no key. Not the row's hover, which has the gap over
+    /// the next task under it.
     void expectTask(
       WidgetTester tester,
       String key,
@@ -982,7 +988,15 @@ void main() {
       expect(box.color, tintedGround(theme, tint, depth: 1), reason: key);
       expect(box.border, Border.all(color: tintedOutline(tint)), reason: key);
       expect(box.borderRadius, BorderRadius.circular(6), reason: key);
-      expect(tester.getRect(_key(key)), tester.getRect(row), reason: key);
+      final lit = find
+          .descendant(
+            of: row,
+            matching: find.byWidgetPredicate(
+              (widget) => widget is DecoratedBox && widget.key == null,
+            ),
+          )
+          .first;
+      expect(tester.getRect(_key(key)), tester.getRect(lit), reason: key);
     }
 
     Color? titleOf(WidgetTester tester, Finder row) => tester
@@ -1278,10 +1292,11 @@ void main() {
         [for (final key in keys) tester.getRect(_key(key))]
           ..sort((a, b) => a.top.compareTo(b.top));
 
-    /// The epic 1 led with its tasks 2 and 3 in In progress.
-    Future<void> working(WidgetTester tester) async {
+    /// The epic 1 led with its tasks 2 and 3 in In progress; the panel the
+    /// rows hand their cards.
+    Future<_Panel> working(WidgetTester tester) async {
       rowsView = TrackerRowsView.working;
-      await pumpRows(
+      final shown = await pumpRows(
         tester,
         [
           _item(1, isEpic: true, title: 'Storage', session: 'claude abc'),
@@ -1293,17 +1308,18 @@ void main() {
           names: {'claude abc': 'saqlume-x'},
         ),
       );
+      return shown.panel;
     }
 
     /// The epic 1 with its tasks 2 and 3 in the Backlog, in a side's lazy
-    /// window when [lazy].
-    Future<void> backlog(WidgetTester tester, {required bool lazy}) =>
-        pumpRows(tester, [
+    /// window when [lazy]; the panel the rows hand their cards.
+    Future<_Panel> backlog(WidgetTester tester, {required bool lazy}) async =>
+        (await pumpRows(tester, [
           _item(1, isEpic: true, title: 'Storage'),
           _item(2, epic: 1),
           _item(3, epic: 1),
           _item(5),
-        ], side: lazy ? 400 : null);
+        ], side: lazy ? 400 : null)).panel;
 
     /// The archived epic 3 with its archived tasks 6 and 7, of no kind, so
     /// that their numbers stand first in their rows.
@@ -1321,10 +1337,24 @@ void main() {
       );
     }
 
+    /// Where the heading keyed [head] is lit, the first box under it with
+    /// no key: the gap under it is its hover's, not its ground's.
+    Rect litOf(WidgetTester tester, String head) => tester.getRect(
+      find
+          .descendant(
+            of: _key(head),
+            matching: find.byWidgetPredicate(
+              (widget) => widget is DecoratedBox && widget.key == null,
+            ),
+          )
+          .first,
+    );
+
     /// [tasks], the sections of the tasks of an epic's section keyed
     /// [section] under its heading keyed [head], stand [sectionGap] apart and
-    /// from the heading; the last [sectionInset] over the section's bottom,
-    /// unless the section is a sliver's, which has no box to measure.
+    /// from the heading's ground lit; the last [sectionInset] over the
+    /// section's bottom, unless the section is a sliver's, which has no box
+    /// to measure.
     void expectApart(
       WidgetTester tester, {
       required String head,
@@ -1333,7 +1363,7 @@ void main() {
     }) {
       final rects = rectsOf(tester, tasks);
       expect(
-        rects.first.top - tester.getRect(_key(head)).bottom,
+        rects.first.top - litOf(tester, head).bottom,
         sectionGap,
         reason: 'from the heading',
       );
@@ -1416,6 +1446,71 @@ void main() {
         section: 'tracker-archived-epic-3',
       );
     });
+
+    // The second review's finding: the gap stood over a task, outside every
+    // row's hover, and the pointer walking down the epic at reading speed
+    // left the row in it — the card went and came again a quarter of a
+    // second later, at every task. The gap is the row's above, inside its
+    // hover; the card stands by the task's line, not by the gap.
+    Future<void> expectWalked(
+      WidgetTester tester,
+      _Panel panel,
+      TrackerRowsView view,
+    ) async {
+      const tasks = ['1-epic/2-task', '1-epic/3-task'];
+      final head = _key('tracker-epic-head-1-epic');
+      await mouseOver(tester, head);
+      final from = tester.getCenter(head);
+      final to = tester.getCenter(_key('tracker-in-epic-${tasks.last}'));
+      // What the panel was last handed at each step, null for no row.
+      final under = <double, String?>{};
+      for (var y = from.dy; y <= to.dy; y++) {
+        await pointer!.moveTo(Offset(from.dx, y));
+        await tester.pump();
+        under[y] = panel.hovers.last;
+      }
+      expect(
+        [
+          for (final MapEntry(key: y, :value) in under.entries)
+            if (value == null) y,
+        ],
+        isEmpty,
+        reason: 'the pointer on no row: ${under.values.toSet()}',
+      );
+      expect(under.values.toSet(), {
+        TrackerRows.epicId('1-epic', view),
+        for (final task in tasks) TrackerRows.rowId(task, view),
+      });
+      for (final task in tasks) {
+        final at = panel.hovers.lastIndexOf(TrackerRows.rowId(task, view));
+        expect(
+          panel.rects[at].top,
+          tester.getRect(_key('tracker-in-epic-$task')).top,
+          reason: '$task: the card by its line',
+        );
+      }
+    }
+
+    testWidgets('walked down, In progress', (tester) async {
+      await expectWalked(
+        tester,
+        await working(tester),
+        TrackerRowsView.working,
+      );
+    });
+
+    for (final lazy in [false, true]) {
+      testWidgets(
+        'walked down, ${lazy ? 'the Backlog in a side' : 'the Backlog'}',
+        (tester) async {
+          await expectWalked(
+            tester,
+            await backlog(tester, lazy: lazy),
+            TrackerRowsView.backlog,
+          );
+        },
+      );
+    }
 
     // The number first in the row, a section's inset in from the line.
     testWidgets('inset, the Archive', (tester) async {

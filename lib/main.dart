@@ -229,6 +229,8 @@ Future<void> main() async {
     centreJob: centreJob,
     // An item's page of the tracker, as a console, over the page (task 125).
     centreItem: stored == null ? window.layout.centreItem : null,
+    // A project's page, as an item's (task 41).
+    centreProject: stored == null ? window.layout.centreProject : null,
     // Until the helper has said anything at all, Claude Code's own list of
     // its background jobs stands in for the rows.
     fallback: underTests

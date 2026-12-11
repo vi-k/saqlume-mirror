@@ -550,6 +550,17 @@ enum AgentSign {
   /// out of it and a row of pins under it, parted in the middle by the key.
   /// Before the machine's memory in the status bar under the window.
   memory,
+
+  /// GitHub's mark, the cat in a round, solid: the row of a project whose
+  /// repository is on GitHub (task 41). The owner's word of 2026-12-11,
+  /// «для значка можем взять значок GitHub/GitLab для GitHub/GitLab
+  /// проектов». The host's own picture rather than ours, as [VendorMark]'s,
+  /// as wide as [info]'s round.
+  github,
+
+  /// GitLab's mark, the tanuki's head, solid: the row of a project whose
+  /// repository is on GitLab (task 41), as [github].
+  gitlab,
 }
 
 /// The signs that stand beside words, where `SignBeside` sets their middle
@@ -563,6 +574,10 @@ const signsBesideWords = [
   AgentSign.sparkles,
   AgentSign.bug,
   AgentSign.wrench,
+  // A project's row in Agents (task 41).
+  AgentSign.github,
+  AgentSign.gitlab,
+  AgentSign.info,
 ];
 
 /// Finder's face on a button that shows a folder in Finder, as the theme of
@@ -1788,6 +1803,123 @@ class _SignPainter extends CustomPainter {
       ..drawLine(_codeStroke.$1, _codeStroke.$2, paint(13));
   }
 
+  static final _githubMark = _hostMark(_githubPath);
+  static final _gitlabMark = _hostMark(_gitlabPath);
+
+  /// A host's mark, traced in a square of 24, laid over the square
+  /// [AgentSign.info]'s round and its line fill.
+  static Path _hostMark(Path traced) {
+    const side = 2 * _ringRadius + 14;
+    return traced.transform(
+      (Matrix4.identity()
+            ..translateByDouble(
+              _ringCentre.dx - side / 2,
+              _ringCentre.dy - side / 2,
+              0,
+              1,
+            )
+            ..scaleByDouble(side / 24, side / 24, 1, 1))
+          .storage,
+    );
+  }
+
+  /// GitHub's mark in a 24-unit square, Simple Icons' path (CC0), line for
+  /// line.
+  static final _githubPath = Path()
+    ..moveTo(12, 0.297)
+    ..cubicTo(5.37, 0.297, 0, 5.67, 0, 12.297)
+    ..cubicTo(0, 17.6, 3.438, 22.097, 8.205, 23.682)
+    ..cubicTo(8.805, 23.795, 9.025, 23.424, 9.025, 23.105)
+    ..cubicTo(9.025, 22.82, 9.015, 22.065, 9.01, 21.065)
+    ..cubicTo(5.672, 21.789, 4.968, 19.455, 4.968, 19.455)
+    ..cubicTo(4.422, 18.07, 3.633, 17.7, 3.633, 17.7)
+    ..cubicTo(2.546, 16.956, 3.717, 16.971, 3.717, 16.971)
+    ..cubicTo(4.922, 17.055, 5.555, 18.207, 5.555, 18.207)
+    ..cubicTo(6.625, 20.042, 8.364, 19.512, 9.05, 19.205)
+    ..cubicTo(9.158, 18.429, 9.467, 17.9, 9.81, 17.6)
+    ..cubicTo(7.145, 17.3, 4.344, 16.268, 4.344, 11.67)
+    ..cubicTo(4.344, 10.36, 4.809, 9.29, 5.579, 8.45)
+    ..cubicTo(5.444, 8.147, 5.039, 6.927, 5.684, 5.274)
+    ..cubicTo(5.684, 5.274, 6.689, 4.952, 8.984, 6.504)
+    ..cubicTo(9.944, 6.237, 10.964, 6.105, 11.984, 6.099)
+    ..cubicTo(13.004, 6.105, 14.024, 6.237, 14.984, 6.504)
+    ..cubicTo(17.264, 4.952, 18.269, 5.274, 18.269, 5.274)
+    ..cubicTo(18.914, 6.927, 18.509, 8.147, 18.389, 8.45)
+    ..cubicTo(19.154, 9.29, 19.619, 10.36, 19.619, 11.67)
+    ..cubicTo(19.619, 16.28, 16.814, 17.295, 14.144, 17.59)
+    ..cubicTo(14.564, 17.95, 14.954, 18.686, 14.954, 19.81)
+    ..cubicTo(14.954, 21.416, 14.939, 22.706, 14.939, 23.096)
+    ..cubicTo(14.939, 23.411, 15.149, 23.786, 15.764, 23.666)
+    ..cubicTo(20.565, 22.092, 24, 17.592, 24, 12.297)
+    ..cubicTo(24, 5.67, 18.627, 0.297, 12, 0.297);
+
+  /// GitLab's mark in a 24-unit square, Simple Icons' path (CC0), line for
+  /// line.
+  static final _gitlabPath = Path()
+    ..moveTo(23.6004, 9.5927)
+    ..lineTo(23.5667, 9.5065)
+    ..lineTo(20.3, 0.9814)
+    ..arcToPoint(
+      Offset(19.9638, 0.5764),
+      radius: Radius.elliptical(0.851, 0.851),
+      clockwise: false,
+    )
+    ..arcToPoint(
+      Offset(18.9641, 0.6303),
+      radius: Radius.elliptical(0.8748, 0.8748),
+      clockwise: false,
+    )
+    ..arcToPoint(
+      Offset(18.6741, 1.0702),
+      radius: Radius.elliptical(0.8748, 0.8748),
+      clockwise: false,
+    )
+    ..lineTo(16.4686, 7.8182)
+    ..lineTo(7.5375, 7.8182)
+    ..lineTo(5.3318, 1.0702)
+    ..arcToPoint(
+      Offset(5.0418, 0.629),
+      radius: Radius.elliptical(0.8573, 0.8573),
+      clockwise: false,
+    )
+    ..arcToPoint(
+      Offset(4.0421, 0.5753),
+      radius: Radius.elliptical(0.8748, 0.8748),
+      clockwise: false,
+    )
+    ..arcToPoint(
+      Offset(3.7059, 0.9802),
+      radius: Radius.elliptical(0.8585, 0.8585),
+      clockwise: false,
+    )
+    ..lineTo(0.4332, 9.5015)
+    ..lineTo(0.4007, 9.5877)
+    ..arcToPoint(
+      Offset(2.4126, 16.5982),
+      radius: Radius.elliptical(6.0657, 6.0657),
+      clockwise: false,
+    )
+    ..lineTo(2.4239, 16.6069)
+    ..lineTo(2.4539, 16.6282)
+    ..lineTo(7.4299, 20.3546)
+    ..lineTo(9.8919, 22.2179)
+    ..lineTo(11.3914, 23.35)
+    ..arcToPoint(
+      Offset(12.6111, 23.35),
+      radius: Radius.elliptical(1.0085, 1.0085),
+      clockwise: false,
+    )
+    ..lineTo(14.1106, 22.2179)
+    ..lineTo(16.5725, 20.3546)
+    ..lineTo(21.5785, 16.6057)
+    ..lineTo(21.591, 16.5957)
+    ..arcToPoint(
+      Offset(23.6004, 9.5927),
+      radius: Radius.elliptical(6.0682, 6.0682),
+      clockwise: false,
+    )
+    ..close();
+
   /// The eyes and the smile of [AgentSign.finder], in [paint] of a width.
   void _finderFace(Canvas canvas, Paint Function(double width) paint) {
     for (final (from, to) in _finderEyes) {
@@ -2371,6 +2503,10 @@ class _SignPainter extends CustomPainter {
           ..drawRRect(_chipBody, _fill)
           ..drawRRect(_chipCore, _fill..blendMode = BlendMode.clear)
           ..restore();
+      case AgentSign.github:
+        canvas.drawPath(_githubMark, _fill);
+      case AgentSign.gitlab:
+        canvas.drawPath(_gitlabMark, _fill);
       case AgentSign.memory:
         for (final at in _memoryPins) {
           canvas.drawLine(

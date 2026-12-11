@@ -25,14 +25,18 @@ import 'package:saqlume/console/sent_prompts.dart'
     show sentKeyOfJob, sentPrompts;
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/model/conversation.dart';
+import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/dashboard/settings/settings_page.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/launch/new_session_rules.dart';
 import 'package:saqlume/markdown/md_doc.dart';
 import 'package:saqlume/markdown/md_grid_view.dart' show MdGridView;
 import 'package:saqlume/markdown/md_inline.dart' show MdInk;
 import 'package:saqlume/markdown/md_view.dart';
 import 'package:saqlume/panel/blocks/section_colours.dart' show SectionHue;
 import 'package:saqlume/panel/compact_block.dart' show BlockAction;
+import 'package:saqlume/panel/panel_host.dart';
+import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_card.dart' show TrackerTaskCard;
 import 'package:saqlume/tracker/tracker_model.dart';
@@ -83,6 +87,9 @@ void main() {
     Widget? aside,
     TrackerBook Function(AppController controller)? tracker,
     ValueChanged<String>? onCloseItem,
+    ValueChanged<String>? onCloseProject,
+    PanelHost Function(AppController controller)? host,
+    TodoBook? todo,
   }) async {
     tester.view.physicalSize = const Size(1000, 900);
     tester.view.devicePixelRatio = 1;
@@ -109,6 +116,9 @@ void main() {
         aside: aside,
         tracker: book,
         onCloseItem: onCloseItem,
+        onCloseProject: onCloseProject,
+        host: host?.call(controller),
+        todo: todo,
       ),
     );
     await tester.pumpAndSettle();
@@ -3871,6 +3881,99 @@ void main() {
         await tester.pumpAndSettle();
         expect(closed, [epic]);
         expect(book.newDraft(draft), isNull);
+      });
+    });
+
+    /// Task 41: a project's page, by its folder as the snapshot writes it.
+    group("a project's page", () {
+      const folder = '~/dev/app';
+
+      testWidgets('names the project, says its folder, starts a session in '
+          'it, and the right panel follows it', (tester) async {
+        final starts = <NewSessionStart>[];
+        final closed = <String>[];
+        final todo = TodoBook();
+        addTearDown(todo.dispose);
+        final consoles = tabConsoles();
+        final controller = await open(
+          tester,
+          consoles: consoles,
+          window: window,
+          todo: todo,
+          onCloseProject: closed.add,
+          host: (controller) => WindowPanelHost(
+            controller,
+            consoles.conductor,
+            const NativeControl(),
+            starts.add,
+          ),
+        );
+
+        controller.showProject(folder);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey('project-page:$folder')),
+          findsOneWidget,
+        );
+        expect(find.text('app'), findsOneWidget);
+        expect(find.text(folder), findsOneWidget);
+        expect(todo.shownProject, '/Users/owner/dev/app');
+        expect(
+          centreTitle(controller, consoles.conductor, words),
+          '$windowName — app',
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('file-tab-page')),
+            matching: find.text(words.agentsProjectRow),
+          ),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.byKey(const Key('project-page-new-session')));
+        expect(starts, hasLength(1));
+        expect((starts.single as NewSessionInFolder).folder, folder);
+
+        await tester.tap(
+          _closeOfTab(words.agentsProjectRow),
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.pumpAndSettle();
+        expect(closed, [folder]);
+
+        controller.openSection(DashboardSection.alerts);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('project-page:$folder')),
+          findsNothing,
+        );
+        expect(todo.shownProject, isNull);
+      });
+
+      testWidgets('a file opened over it goes by the page, and stays with it', (
+        tester,
+      ) async {
+        final consoles = tabConsoles();
+        final controller = await open(
+          tester,
+          consoles: consoles,
+          window: window,
+        );
+        controller.showProject(folder);
+        await tester.pumpAndSettle();
+
+        await cmdClick(tester, consoles, a);
+        expect(
+          window.layout.fileTabs[projectPageKey(folder)],
+          FileTabs(files: [a], shown: a),
+        );
+
+        controller.openSection(DashboardSection.overview);
+        await tester.pumpAndSettle();
+        controller.showProject(folder);
+        await tester.pumpAndSettle();
+        expect(window.layout.fileTabs[projectPageKey(folder)]?.shown, a);
       });
     });
 

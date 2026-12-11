@@ -8459,6 +8459,57 @@ void main() {
     await terminals.releaseAll();
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+  /// Task 41: a project's page is a stop of Control-Tab, and its first
+  /// tab's close takes it out of the round, as an item's page.
+  testWidgets("Control-Tab goes between a terminal and a project's page; "
+      'its close leaves the round', (tester) async {
+    final world = FakeConsoleWorld();
+    addTearDown(world.cleanUp);
+    final room = Directory.systemTemp.createTempSync('saqlume-project');
+    addTearDown(() => room.deleteSync(recursive: true));
+    final folder = room.path;
+    final opened = await openWindow(
+      tester,
+      helper,
+      snapshot: snapshotJson(),
+      world: world,
+    );
+    final terminals = opened.consoles.conductor;
+    final controller = opened.controller;
+    await hostSays(tester, 'newTerminal', {});
+    for (var turn = 0; turn < 5; turn++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    final [terminal] = terminals.shellTerminals;
+    controller.showProject(folder);
+    await tester.pump();
+    const file = '/nowhere/notes.md';
+    opened.window.openFileTab(projectPageKey(folder), file);
+    await tester.pump();
+
+    await controlTab(tester);
+    expect(controller.centreTerminal, terminal.id);
+    await controlTab(tester);
+    expect(controller.centreTerminal, isNull);
+    expect(controller.centreProject, folder);
+    expect(opened.window.layout.fileTabs[projectPageKey(folder)]?.shown, file);
+
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey('file-tab-page')),
+        matching: find.byType(BlockAction),
+      ),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump();
+    expect(controller.centreProject, isNull);
+    expect(controller.centreTerminal, terminal.id, reason: 'before it');
+    expect(opened.window.layout.fileTabs[projectPageKey(folder)], isNull);
+    await controlTab(tester);
+    expect(controller.centreProject, isNull);
+    await terminals.releaseAll();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   /// Control held past a moment after Control-Tab shows the whole round:
   /// «можем по какому-то сочетанию клавиш показывать весь стек?» (the owner,
   /// task 166), and his choice of a list under the held Control, as ⌘Tab.

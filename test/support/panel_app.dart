@@ -11,10 +11,14 @@ import 'package:saqlume/panel/block_arrangement.dart';
 import 'package:saqlume/panel/blocks/agent_marks.dart' show SignStyleScope;
 import 'package:saqlume/panel/compact_panel.dart';
 import 'package:saqlume/panel/panel_host.dart';
+import 'package:saqlume/todo/todo_book.dart';
+import 'package:saqlume/tracker/tracker_book.dart';
+import 'package:saqlume/window/window_controller.dart';
 import 'package:saqlume/window/window_layout.dart';
 import 'package:scopo/scopo.dart' show ListenableSelector;
 
 import 'fake_console_pty.dart';
+import 'list_memory.dart';
 
 /// One side of the window alone, in an application of its own: what the
 /// cases of the panel need.
@@ -35,6 +39,7 @@ class PanelApp extends StatefulWidget {
     this.signStyle = SignStyle.robots,
     this.side = WindowSide.left,
     this.blockMenu,
+    this.tracker,
   });
 
   final AppController controller;
@@ -60,6 +65,10 @@ class PanelApp extends StatefulWidget {
   /// The ⋯ of each block, as the window gives it: none unless a case asks.
   final Widget Function(CompactBlockKind kind, {List<Widget> extra})? blockMenu;
 
+  /// The window's trackers, for a case that reads them: none otherwise, and
+  /// then no To Do either, as in a panel of its own.
+  final TrackerBook? tracker;
+
   @override
   State<PanelApp> createState() => _PanelAppState();
 }
@@ -78,9 +87,15 @@ class _PanelAppState extends State<PanelApp> {
     unawaited(widget.controller.start());
   }
 
+  /// The To Do the trackers come with, when a case hands them in.
+  late final _todo = TodoBook();
+  late final _window = WindowController(memory: ListMemory());
+
   @override
   void dispose() {
     _consoles.dispose();
+    _window.dispose();
+    unawaited(_todo.dispose());
     super.dispose();
   }
 
@@ -113,6 +128,20 @@ class _PanelAppState extends State<PanelApp> {
             chartRows: arrangedChartRows(arranged),
             side: widget.side,
             blockMenu: widget.blockMenu,
+            todo: switch (widget.tracker) {
+              final tracker? => (
+                book: _todo,
+                window: _window,
+                choose: (
+                  file: (_) async => null,
+                  newFile: (_, _) async => null,
+                ),
+                links: null,
+                git: null,
+                tracker: tracker,
+              ),
+              null => null,
+            },
           );
           if (!widget.withCentre) return panel;
           return Row(

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Directory, File;
 import 'dart:math' as math;
 
 import 'package:fl_chart/fl_chart.dart';
@@ -46,6 +47,7 @@ import 'package:saqlume/shared/charts/metric_chart.dart';
 import 'package:saqlume/shared/charts/state_chart.dart';
 import 'package:saqlume/shared/dialogs/show_session_dialog.dart';
 import 'package:saqlume/shared/sign_beside.dart';
+import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_holding.dart';
 import 'package:saqlume/window/code_editors.dart';
 import 'package:saqlume/window/edit_menu.dart';
@@ -106,6 +108,10 @@ void main() {
 
     /// The ⋯ of each block: none, as in a panel of its own, when left out.
     Widget Function(CompactBlockKind kind, {List<Widget> extra})? blockMenu,
+
+    /// The window's trackers, made over the panel's controller: none when
+    /// left out.
+    TrackerBook Function(AppController controller)? tracker,
   }) async {
     tester.view.physicalSize = withCentre
         ? const Size(1200, 880)
@@ -129,8 +135,11 @@ void main() {
             staleGrace: staleGrace,
           );
     addTearDown(controller.dispose);
+    final book = tracker?.call(controller);
+    if (book != null) addTearDown(book.dispose);
     final app = PanelApp(
       controller: controller,
+      tracker: book,
       host: host,
       madeUpCharts: madeUpCharts,
       withCentre: withCentre,
@@ -4651,9 +4660,11 @@ void main() {
       String? waitingSince,
       String? attention,
       bool? own,
+      String? project,
     }) => agentSessionJson(
       id: id,
       name: name ?? id,
+      project: project,
       cwd: folder,
       cwdBasename: folder.split('/').last,
       state: state,
@@ -8200,7 +8211,7 @@ void main() {
     /// раздел проекта, даже когда в нём одна сессия или даже нет сессий. в
     /// последнем случае в раздел добавь ряд "новая сессия"».
     group('a pinned section', () {
-      const names = {'aaa', 'kkk', 'mmm', 'New session'};
+      const names = {'aaa', 'kkk', 'mmm', 'New session', 'Project'};
 
       Map<String, Object?> folders({
         List<Map<String, Object?>>? agents,
@@ -8217,13 +8228,17 @@ void main() {
       );
 
       /// His word of 2026-11-20: «булавку в карточке ряда убери, хватит в
-      /// разделе».
-      testWidgets('a row\'s card offers no pin', (tester) async {
+      /// разделе». A lone session under another folder's heading has no
+      /// section to pin from: its card makes one (task 41, choice Г1), and
+      /// is the only one to.
+      testWidgets("a row's card offers no pin but «Make it a section», on a "
+          "lone session under another folder's heading", (tester) async {
+        helper.reply('set_folder_pin', {});
         await open(tester, snapshot: folders());
         expect(_headings(tester), ['d', 'my']);
         expect(inSection(tester, '~/d', {'aaa'}), ['aaa']);
 
-        await mouseOver(tester, find.text('aaa'));
+        final mouse = await mouseOver(tester, find.text('aaa'));
         await tester.pump(const Duration(milliseconds: 300));
         await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey('row-tracking-a')), findsOneWidget);
@@ -8235,6 +8250,27 @@ void main() {
           ),
           findsNothing,
         );
+        final make = find.byKey(const Key('row-make-section-a'));
+        expect(make, findsOneWidget);
+        expect(_signIn(tester, 'row-make-section-a'), AgentSign.pin);
+        await tester.tap(make);
+        await tester.pump();
+        expect(
+          helper.requests
+              .lastWhere((request) => request.type == 'set_folder_pin')
+              .payload,
+          {'folder': '~/d/tez', 'pinned': true},
+        );
+
+        // One in its own folder's section has it already.
+        await mouse.moveTo(Offset.zero);
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpAndSettle();
+        await mouse.moveTo(tester.getCenter(find.text('kkk')));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('row-tracking-k')), findsOneWidget);
+        expect(find.byKey(const Key('row-make-section-k')), findsNothing);
         expect(tester.takeException(), isNull);
       });
 
@@ -8278,10 +8314,13 @@ void main() {
         expect(tester.takeException(), isNull);
       });
 
+      // Task 41, choice А1: the project's row first in its section, in
+      // place of «New session» in one with none; the page has the button.
       testWidgets('pinned, a folder keeps its heading with one session in it '
-          'or none, and with none it offers a new session', (tester) async {
-        final host = _RecordingHost();
-        await open(
+          'or none, its project first, and its press shows the page', (
+        tester,
+      ) async {
+        final controller = await open(
           tester,
           snapshot: folders(
             agents: [
@@ -8290,26 +8329,180 @@ void main() {
             ],
             pinned: ['~/d/tez', '~/d/my', '~/d/kj'],
           ),
-          host: host,
         );
 
         expect(_headings(tester), ['d', 'kj', 'my', 'tez']);
-        expect(inSection(tester, '~/d/tez', names), ['aaa']);
-        expect(inSection(tester, '~/d/my', names), ['kkk']);
-        expect(inSection(tester, '~/d/kj', names), ['New session']);
+        expect(inSection(tester, '~/d/tez', names), ['Project', 'aaa']);
+        expect(inSection(tester, '~/d/my', names), ['Project', 'kkk']);
+        expect(inSection(tester, '~/d/kj', names), ['Project']);
+        expect(find.byKey(const Key('project-row-folder:~/d')), findsNothing);
+        // A folder on no host: «i» (the owner's word of 2026-12-11).
+        expect(_signIn(tester, 'project-row-folder:~/d/kj'), AgentSign.info);
+        expect(find.textContaining('New session'), findsNothing);
+
+        final row = find.byKey(const Key('project-row-folder:~/d/kj'));
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+        expect(controller.centreProject, '~/d/kj');
+        final theme = Theme.of(tester.element(find.byType(CompactPanel)));
+        bool here(Finder row) => tester
+            .widgetList<HereRowGround>(
+              find.descendant(of: row, matching: find.byType(HereRowGround)),
+            )
+            .any((box) => box.frame == hereFrame(theme));
+        expect(here(row), isTrue);
         expect(
-          find.byKey(const Key('pinned-new-session-folder:~/d/tez')),
-          findsNothing,
+          here(find.byKey(const Key('project-row-folder:~/d/my'))),
+          isFalse,
+        );
+        expect(tester.takeException(), isNull);
+      });
+
+      // Task 41: unpinned, a section is a project's where a family works in
+      // the main checkout of its repository; a folder of no repository and
+      // no tracker, the home one say, has no project row.
+      testWidgets("a repository's section has its project's row, another "
+          'folder\'s has none', (tester) async {
+        await open(
+          tester,
+          snapshot: folders(
+            agents: [
+              at('k', '~/d/my', name: 'kkk', project: '~/d/my'),
+              at('m', '~/d/my', name: 'mmm', project: '~/d/my'),
+              at('a', '~/h', name: 'aaa'),
+              at('b', '~/h', name: 'bbb'),
+            ],
+          ),
         );
 
-        await tester.tap(
-          find.byKey(const Key('pinned-new-session-folder:~/d/kj')),
+        expect(inSection(tester, '~/d/my', names), ['Project', 'kkk', 'mmm']);
+        expect(inSection(tester, '~/h', {...names, 'bbb'}), ['aaa', 'bbb']);
+        expect(find.byKey(const Key('project-row-folder:~/h')), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+
+      // Task 41, the owner's word of 2026-12-11: «цвет Б. для значка можем
+      // взять значок GitHub/GitLab для GitHub/GitLab проектов, и 5 для
+      // остальных». The host by the repository's origin; the colour of the
+      // section's name, as its heading's folder.
+      testWidgets("a project's row wears its host's mark in its section's "
+          'colour', (tester) async {
+        final room = Directory.systemTemp.createTempSync('saqlume-hosts');
+        addTearDown(() => room.deleteSync(recursive: true));
+        final hub = '${room.path}/hub';
+        final lab = '${room.path}/lab';
+        for (final (folder, origin) in [
+          (hub, 'git@github.com:owner/app.git'),
+          (lab, 'https://gitlab.example.com/group/sub/app.git'),
+        ]) {
+          Directory('$folder/.git').createSync(recursive: true);
+          File('$folder/.git/config')
+              .writeAsStringSync('[remote "origin"]\n\turl = $origin\n');
+        }
+        await open(
+          tester,
+          snapshot: folders(
+            agents: [
+              at('h', hub, name: 'hhh'),
+              at('l', lab, name: 'lll'),
+            ],
+            pinned: [hub, lab],
+          ),
         );
+
+        expect(_signIn(tester, 'project-row-folder:$hub'), AgentSign.github);
+        expect(_signIn(tester, 'project-row-folder:$lab'), AgentSign.gitlab);
+        final row = tester.widget<AgentMark>(
+          find.descendant(
+            of: find.byKey(Key('project-row-folder:$hub')),
+            matching: find.byType(AgentMark),
+          ),
+        );
+        expect(row.color, isNotNull);
+        expect(row.color, _headingColour(tester, 'hub'));
+
+        // Level with the letters, as a session's robot below it: «значки
+        // надо выровнять. сейчас они уходят наверх» (2026-12-11).
+        double drop(Finder row) {
+          final mark = find
+              .descendant(of: row, matching: find.byType(AgentMark))
+              .first;
+          expect(
+            find.ancestor(of: mark, matching: find.byType(SignBeside)),
+            findsOneWidget,
+          );
+          return tester.getCenter(mark).dy - tester.getRect(row).top;
+        }
+
+        final session = find
+            .ancestor(of: find.text('hhh'), matching: find.byType(InkWell))
+            .first;
+        final project = find
+            .ancestor(of: find.text('Project'), matching: find.byType(InkWell))
+            .first;
+        expect(drop(project), moreOrLessEquals(drop(session)));
+        expect(tester.takeException(), isNull);
+      });
+
+      // Task 41: a folder with a tracker is a project's too. Its row counts
+      // nothing: «число не нужно» (the owner's word of 2026-12-11).
+      testWidgets("a tracker's section has its project's row, with no "
+          'count on it', (tester) async {
+        final room = Directory.systemTemp.createTempSync('saqlume-project');
+        addTearDown(() => room.deleteSync(recursive: true));
+        final folder = room.path;
+        Directory('$folder/.tracker').createSync();
+        Map<String, Object?> item(int number, String status) => {
+          'number': number,
+          'folder': '$number',
+          'is_epic': false,
+          'epic': null,
+          'title': 'Task $number',
+          'status': status,
+          'order': number * 1024,
+          'created': '2026-11-19 10:00',
+          'closed': null,
+          'entries': 0,
+          'images': 0,
+          'header_broken': false,
+          'duplicate': false,
+          'type': 'feature',
+        };
+        helper.reply('tracker_list', {
+          'project': folder,
+          'exists': true,
+          'revision': 1,
+          'items': [
+            item(1, 'open'),
+            item(2, 'working'),
+            item(3, 'review'),
+            item(4, 'review'),
+          ],
+          'aliases': <String, Object?>{},
+          'notes': null,
+        });
+        await open(
+          tester,
+          tracker: TrackerBook.new,
+          snapshot: folders(
+            agents: [
+              at('a', folder, name: 'aaa'),
+              at('k', folder, name: 'kkk'),
+            ],
+          ),
+        );
+        await tester.runAsync(pumpEventQueue);
         await tester.pumpAndSettle();
 
-        final start = host.starts.single as NewSessionInFolder;
-        expect(start.folder, '~/d/kj');
-        expect(start.sectionId, isNull);
+        final row = find.byKey(Key('project-row-folder:$folder'));
+        expect(row, findsOneWidget);
+        expect(
+          find
+              .descendant(of: row, matching: find.byType(Text))
+              .evaluate()
+              .map((element) => (element.widget as Text).data),
+          ['Project'],
+        );
         expect(tester.takeException(), isNull);
       });
     });

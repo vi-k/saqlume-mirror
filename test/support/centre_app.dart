@@ -41,6 +41,8 @@ class CentreApp extends StatefulWidget {
     this.aside,
     this.tracker,
     this.onCloseItem,
+    this.onCloseProject,
+    this.todo,
   });
 
   final AppController controller;
@@ -76,6 +78,13 @@ class CentreApp extends StatefulWidget {
   /// watches it.
   final ValueChanged<String>? onCloseItem;
 
+  /// The close of a project's page's first tab, by its folder (task 41).
+  final ValueChanged<String>? onCloseProject;
+
+  /// The To Do the right panel shows, for a case that reads which project
+  /// it follows; one of the app's own otherwise.
+  final TodoBook? todo;
+
   @override
   State<CentreApp> createState() => _CentreAppState();
 }
@@ -95,7 +104,7 @@ class _CentreAppState extends State<CentreApp> {
       widget.host ?? WindowPanelHost(widget.controller, _conductor);
 
   /// No task file is chosen, and the owner cancels every panel.
-  late final _todo = TodoBook();
+  late final _todo = widget.todo ?? TodoBook();
 
   /// No world yet, and none on the owner's disk.
   late final _worldRunner = WorldRunner(store: MemoryWorldStore());
@@ -105,7 +114,7 @@ class _CentreAppState extends State<CentreApp> {
     if (widget.window == null) _window.dispose();
     if (widget.consoles == null) _conductor.dispose();
     _worldRunner.dispose();
-    unawaited(_todo.dispose());
+    if (widget.todo == null) unawaited(_todo.dispose());
     super.dispose();
   }
 
@@ -137,6 +146,7 @@ class _CentreAppState extends State<CentreApp> {
           windowInSight: widget.windowInSight,
           tracker: widget.tracker,
           onCloseItem: widget.onCloseItem,
+          onCloseProject: widget.onCloseProject,
         ),
       ),
     ),

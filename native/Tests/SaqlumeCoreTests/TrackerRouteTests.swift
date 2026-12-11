@@ -13047,6 +13047,13 @@ extension TrackerRouteTests {
         XCTAssertNil(told)
         let held = await running.daemon.trackerState.unseenEvents
         XCTAssertTrue(held.isEmpty, "\(held)")
+        // The session that takes it up hears of the entry nobody read.
+        let taken = try await Self.ask(running, .takeTask, ["task": .number(1)])
+        XCTAssertEqual(taken.payload["sessions_unread"], .number(1))
+        _ = try await Self.ask(running, .describeTracker, ["task": .number(1)])
+        _ = try await Self.ask(running, .setTask, ["task": .number(1), "status": .string("open")])
+        let again = try await Self.ask(running, .takeTask, ["task": .number(1)])
+        XCTAssertNil(again.payload["sessions_unread"])
         await running.runtime.shutdown()
     }
 

@@ -55,6 +55,23 @@ final class ItemStop extends CentreStop {
   String toString() => 'ItemStop($path)';
 }
 
+/// The page of a project, by its folder as the snapshot writes it, as
+/// `AppController.centreProject` holds it (task 41).
+final class ProjectStop extends CentreStop {
+  const ProjectStop(this.folder);
+  final String folder;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ProjectStop && other.folder == folder;
+
+  @override
+  int get hashCode => folder.hashCode;
+
+  @override
+  String toString() => 'ProjectStop($folder)';
+}
+
 /// The page of a section: Overview, Incidents, World or Settings.
 final class SectionStop extends CentreStop {
   const SectionStop(this.section);

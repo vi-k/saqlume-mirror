@@ -59,6 +59,7 @@ const materialGlyphs = <(String, IconData)>[
   ('Компактно', Icons.format_list_bulleted),
   ('В строку', Icons.apps),
   ('Полностью', Icons.menu),
+  ('Новая сессия', Icons.add),
 ];
 
 /// The Material fonts that ship with the SDK the test runs on.
@@ -127,6 +128,9 @@ List<(String, Color?, Color?)> coloursOf(AgentSign sign, ThemeData t) {
     AgentSign.tree ||
     AgentSign.plusMinus ||
     AgentSign.memory => [('', sectionHueColour(SectionHue.grey, b), null)],
+    // In a section's colour on a project's row (task 41).
+    AgentSign.github ||
+    AgentSign.gitlab => [('', sectionHueColour(SectionHue.violet, b), null)],
     AgentSign.swatch ||
     AgentSign.swatchRing => [('', sectionHueColour(SectionHue.green, b), null)],
     AgentSign.padlock => [('', markCalling(b), null)],
@@ -500,7 +504,7 @@ void main() {
   });
 
   testWidgets('the catalog of the app\'s icons', (tester) async {
-    tester.view.physicalSize = const Size(2200, 6000);
+    tester.view.physicalSize = const Size(2200, 6400);
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.reset);
     final key = GlobalKey();

@@ -1059,6 +1059,18 @@
   "@agentsNewSessionRow": {
     "description": "The one row of a section the owner keeps in the agents block with no session in it: pressed, the folder picker opens in the section's folder."
   },
+  "agentsProjectRow": "Project",
+  "@agentsProjectRow": {
+    "description": "The first row of a project's section in the agents block: pressed, the centre shows the project's page. Its right edge counts the tracker's items waiting for the owner."
+  },
+  "agentsMakeSection": "Make it a section",
+  "@agentsMakeSection": {
+    "description": "Tooltip of a button in a session's card in the agents block: the folder of the session's project is kept as a section of its own, with the session in it."
+  },
+  "projectPageNewSession": "New session",
+  "@projectPageNewSession": {
+    "description": "Button at the top of a project's page in the centre: a new session in the project's folder."
+  },
   "compactSectionInside": "Take the folders back inside",
   "@compactSectionInside": {
     "description": "Tooltip of a button on the heading of a folder's section the owner set apart from the sections of the folders inside it, under the pointer: those sections go back inside it, in the order they stand among themselves."

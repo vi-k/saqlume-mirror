@@ -15,6 +15,7 @@ import '../../core/model/settings.dart';
 import '../../l10n/app_localizations.dart';
 import '../../launch/launch_login.dart';
 import '../../launch/new_session_rules.dart';
+import '../../project/worktree_list.dart' show RepoHost;
 import '../../shared/path_cut_text.dart';
 import '../../shared/sign_beside.dart';
 import '../block_arrangement.dart';
@@ -117,6 +118,10 @@ class AgentsBlock extends StatefulWidget {
     this.onMove,
     this.onNewSection,
     this.onPinFolder,
+    this.projectShown,
+    this.keepsTracker,
+    this.repoHostOf,
+    this.onShowProject,
     this.onOrder,
     this.onColour,
     this.sectionSides = const EdgeInsets.symmetric(horizontal: 5),
@@ -213,10 +218,30 @@ class AgentsBlock extends StatefulWidget {
   final Set<String> pinnedFolders;
 
   /// The owner pinned a folder as a section or let it go: the pin in the
-  /// card of a folder's section, and there only — his word of 2026-11-20,
-  /// «булавку в карточке ряда убери, хватит в разделе». Nothing means no
-  /// pin.
+  /// card of a folder's section — his word of 2026-11-20, «булавку в
+  /// карточке ряда убери, хватит в разделе» — and «Make it a section» in the
+  /// card of a lone session under another folder's heading, which has no
+  /// section of its own to pin from (task 41, choice Г1). Nothing means
+  /// neither.
   final void Function(String folder, {required bool pinned})? onPinFolder;
+
+  /// The folder of the project whose page the centre shows, as the snapshot
+  /// writes it: its row in its section wears the frame «here». Task 41.
+  final String? projectShown;
+
+  /// Whether a folder, as the snapshot writes it, keeps a tracker: a
+  /// section of it where a family works is a project's (task 41). Nothing
+  /// means none does.
+  final bool Function(String folder)? keepsTracker;
+
+  /// Who keeps the repository of a folder, as the snapshot writes it, on
+  /// the web: its project's row wears the host's mark. Nothing, or null,
+  /// means none known (task 41).
+  final RepoHost? Function(String folder)? repoHostOf;
+
+  /// The owner pressed a project's row: its page in the centre. Nothing
+  /// means no project rows. Task 41, choice А1.
+  final void Function(String folder)? onShowProject;
 
   /// The section each session stands in, by the id of the session a family
   /// came out of. A section that is gone, or is of a folder the session no
@@ -481,6 +506,10 @@ class _SessionHeldCardsState extends State<SessionHeldCards>
   Set<String> get _likeable =>
       SessionSectionsScope.teller(context)?.likeable ?? const {};
 
+  @override
+  Map<String, String> get _sectionable =>
+      SessionSectionsScope.teller(context)?.sectionable ?? const {};
+
   /// The Agents block as the panel configures it, for what the card's
   /// buttons read and call (`CompactPanel`).
   @override
@@ -507,6 +536,9 @@ class _SessionHeldCardsState extends State<SessionHeldCards>
           unawaited(wakeSessionUnder(session, login)),
       onMove: (id, section) =>
           unawaited(controller.setSessionSection(id, section)),
+      // «Make it a section» in this card too (task 41).
+      onPinFolder: (folder, {required pinned}) =>
+          unawaited(controller.setFolderPin(folder, pinned: pinned)),
       onNewSection: (folder, session) => host.openSection(
         DashboardSection.settings,
         anchor: DashboardAnchor.agentSections,
@@ -586,6 +618,10 @@ mixin _SessionCardMaking<T extends StatefulWidget> on State<T> {
 
   /// The rows a «+» like the session is offered on, by session id.
   Set<String> get _likeable;
+
+  /// The rows «Make it a section» is offered on, by session id, with the
+  /// folder it pins.
+  Map<String, String> get _sectionable;
 
   /// The menu of sections, over the whole window while it is open.
   final _overlay = OverlayPortalController();
@@ -779,6 +815,10 @@ mixin _SessionCardMaking<T extends StatefulWidget> on State<T> {
       onNewSession: starts != null && _likeable.contains(session.id)
           ? () => starts(NewSessionLike(session))
           : null,
+      onMakeSection: switch ((block.onPinFolder, _sectionable[session.id])) {
+        (final pin?, final folder?) => () => pin(folder, pinned: true),
+        _ => null,
+      },
       onReveal: switch ((block.onRevealFolder, session.cwd)) {
         (final reveal?, final cwd?) => () => reveal(cwd),
         _ => null,
@@ -880,6 +920,9 @@ class _AgentsBlockState extends State<AgentsBlock>
   /// folder is already its section's, is the build's to say.
   @override
   var _likeable = <String>{};
+
+  @override
+  var _sectionable = <String, String>{};
 
   /// Whether the owner pinned [folder] as a section, a trailing slash aside.
   bool _isPinned(String folder) =>
@@ -1300,6 +1343,7 @@ class _AgentsBlockState extends State<AgentsBlock>
         program: program,
         calling: calling,
         view: view,
+        worked: {for (final row in own) row: folderOf(row)},
       ),
     );
     return OverlayPortal(
@@ -1425,6 +1469,7 @@ class _AgentsBlockState extends State<AgentsBlock>
     required List<_Placed> program,
     required Set<String> calling,
     required AgentsView view,
+    Map<_Placed, String?> worked = const {},
   }) {
     final tucked = view != AgentsView.all;
     bool hidden(String fold) => widget.folded.contains(hiddenPlaceFold(fold));
@@ -1470,7 +1515,26 @@ class _AgentsBlockState extends State<AgentsBlock>
       for (final row in own)
         if (likeable(row)) row.session.id,
     };
-    _teller = SessionSectionsScope.teller(context)?..likeable = _likeable;
+    // «Make it a section» (task 41, Г1): on the root of a family that stands
+    // under a heading of another folder than its project's, which the pin
+    // makes a section of its own; not on what a program started.
+    _sectionable = {
+      for (final row in own)
+        if (!row.byProgram && row.family.id == row.session.id)
+          if (worked[row] case final folder?)
+            if (!_isPinned(folder) &&
+                switch (placeOf[row]) {
+                  final id? => switch (places.at(id)) {
+                    final at? => !sameAgentFolder(at.folder, folder),
+                    null => true,
+                  },
+                  null => true,
+                })
+              row.session.id: folder,
+    };
+    _teller = SessionSectionsScope.teller(context)
+      ?..likeable = _likeable
+      ..sectionable = _sectionable;
 
     // Faded in a section he hid — and never a call, which is the one row such
     // a section is in sight for.
@@ -1717,6 +1781,60 @@ class _AgentsBlockState extends State<AgentsBlock>
         );
 
     Color? wordsOf(String fold) => paintOf(fold)?.words(theme.brightness);
+
+    // The row of a section's project, first in it (task 41, choice А1): in
+    // a section of a folder he pinned, or of one where a family of his works
+    // itself that is a project, the main checkout of a repository or a
+    // folder with a tracker; not one that only holds the folders of others,
+    // and not a folder such as the home one.
+    CompactRow? projectRow(AgentPlace place, {bool faded = false}) {
+      final show = widget.onShowProject;
+      if (show == null || place.owners || place.folder == '') return null;
+      final families = [
+        for (final MapEntry(key: row, value: folder) in worked.entries)
+          if (folder != null && sameAgentFolder(folder, place.folder))
+            row.family,
+      ];
+      final project =
+          _isPinned(place.folder) ||
+          families.any(
+            (family) => switch (family.project) {
+              final main? => sameAgentFolder(main, place.folder),
+              null => false,
+            },
+          ) ||
+          (families.isNotEmpty &&
+              (widget.keepsTracker?.call(place.folder) ?? false));
+      if (!project) return null;
+      return CompactRow(
+        key: Key('project-row-${place.id}'),
+        label: words.agentsProjectRow,
+        // The host's mark, «i» for a project on none, in the colour of the
+        // section's name, as its heading's folder: the owner's word of
+        // 2026-12-11, «цвет Б. для значка можем взять значок GitHub/GitLab
+        // для GitHub/GitLab проектов, и 5 для остальных».
+        mark: AgentMark(
+          switch (widget.repoHostOf?.call(place.folder)) {
+            RepoHost.gitHub => AgentSign.github,
+            RepoHost.gitLab => AgentSign.gitlab,
+            null => AgentSign.info,
+          },
+          size: 12,
+          color: wordsOf(place.fold),
+        ),
+        // Level with the middle of the letters, as a session's robot: in the
+        // middle of the row the mark stood above them, the owner's word of
+        // 2026-12-11, «значки надо выровнять. сейчас они уходят наверх».
+        markBesideWords: true,
+        here: switch (widget.projectShown) {
+          final shown? => sameAgentFolder(shown, place.folder),
+          null => false,
+        },
+        faded: faded,
+        tint: tintOf(place.fold),
+        onTap: () => show(place.folder),
+      );
+    }
 
     /// The ground the rows of the place [id] stand on: its own section's, in
     /// its colour — see [tintedGround].
@@ -2024,7 +2142,11 @@ class _AgentsBlockState extends State<AgentsBlock>
         entries: called || folded
             ? callsOf(place)
             : [
-                if (rows.isEmpty && starts != null && _isPinned(place.folder))
+                if (projectRow(place, faded: faded || isHidden) case final row?)
+                  row
+                else if (rows.isEmpty &&
+                    starts != null &&
+                    _isPinned(place.folder))
                   newSessionRow(place, faded: faded || isHidden),
                 ...inside(place.id, faded: faded || isHidden),
               ],
@@ -2830,6 +2952,9 @@ List<Widget> _sessionButtons(
   /// A new session like this one, in its folder.
   VoidCallback? onNewSession,
 
+  /// Its project's folder kept as a section, with it inside (task 41, Г1).
+  VoidCallback? onMakeSection,
+
   /// Its folder in the Finder.
   VoidCallback? onReveal,
 
@@ -2850,6 +2975,17 @@ List<Widget> _sessionButtons(
         ),
         tooltip: words.agentsNewSessionLike,
         onPressed: onNewSession,
+      ),
+    // Next to it: a section rather than a row, made of its project.
+    if (onMakeSection != null)
+      RowAction.sign(
+        key: Key('row-make-section-${session.id}'),
+        sign: AgentMark(
+          AgentSign.pin,
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+        tooltip: words.agentsMakeSection,
+        onPressed: onMakeSection,
       ),
     // A person: the login picked in the menu it opens is the
     // conversation's — at once for one with its process, and at its next

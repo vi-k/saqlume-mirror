@@ -214,14 +214,21 @@ final class WindowController extends ChangeNotifier {
   void openTab(PanelTab tab) => _change(_layout.shownTab(tab));
 
   /// The page in the centre, or the console of [job], the window's
-  /// [terminal] or the page of the tracker [item] over it.
+  /// [terminal], the page of the tracker [item] or of the [project] over it.
   void showCentre(
     DashboardSection centre, {
     String? job,
     String? terminal,
     String? item,
+    String? project,
   }) => _change(
-    _layout.showing(centre, job: job, terminal: terminal, item: item),
+    _layout.showing(
+      centre,
+      job: job,
+      terminal: terminal,
+      item: item,
+      project: project,
+    ),
   );
 
   /// The window's terminals as they are now, and what the centre's resumes
@@ -273,6 +280,11 @@ final class WindowController extends ChangeNotifier {
   /// The page of the tracker's item [path] closed, with its tabs: see
   /// [WindowLayout.withItemPageClosed].
   void closeItemPage(String path) => _change(_layout.withItemPageClosed(path));
+
+  /// The page of the project in [folder] closed, with its tabs: see
+  /// [WindowLayout.withProjectPageClosed].
+  void closeProjectPage(String folder) =>
+      _change(_layout.withProjectPageClosed(folder));
 
   /// The tracker's tasks each row's session holds now, pinned beside its
   /// console: see [WindowLayout.withTasksHeld]. Asked on every snapshot, so

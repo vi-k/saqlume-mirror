@@ -10,6 +10,20 @@ and this project uses
 
 ### Added
 
+- **A project's page.** The first row of a project's section in Agents,
+  **Project**, shows the project's page in the centre: its name, its folder and
+  **New session**. The right panel follows the project while the page is shown,
+  the tracker, To Do, Git and the files, even with no session in it. A section
+  is a project's when you pinned its folder, or when a session works there and
+  the folder is the main checkout of a repository or keeps a tracker; the row
+  wears GitHub's or GitLab's mark when the repository is there, and in a pinned
+  section with no session it stands where **New session** stood.
+  Files opened on the page stand in tabs beside it, the page's first tab
+  closes it, Control-Tab goes through it, and the page comes back after a
+  restart.
+- **Make it a section.** The card of a lone session under the heading of
+  another folder has a pin, **Make it a section**: it pins the folder of the
+  session's project, and the session moves into a section of its own.
 - **The offers in one list at the foot of the Conversation.** The offers
   waiting on the tasks a session holds, and on every task of the epic it
   leads, stand under its Conversation's prompt: **▸ Offers · 3**, in the

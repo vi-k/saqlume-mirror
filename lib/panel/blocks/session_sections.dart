@@ -70,6 +70,11 @@ final class SessionSections extends ValueNotifier<Map<String, SessionSection>> {
   /// the same ones. A plain field rather than part of [value]: the card reads
   /// it as it is drawn, and nothing is rebuilt when it is set.
   Set<String> likeable = const {};
+
+  /// The sessions whose card offers «Make it a section», as the Agents block
+  /// last laid them out, each with the folder it would pin: the folder of
+  /// its project when no section of that folder holds it (task 41, Г1).
+  Map<String, String> sectionable = const {};
 }
 
 /// What answers for the cards of sessions by id: the window's

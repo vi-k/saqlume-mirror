@@ -88,6 +88,12 @@ void main() {
     expect(const ItemStop('tracker:/p#12'), item);
     expect(const SectionStop(DashboardSection.settings), settings);
     expect(item == const ItemStop('tracker:/p#13'), isFalse);
+    // A project's page by its folder (task 41).
+    expect(const ProjectStop('~/dev/app'), const ProjectStop('~/dev/app'));
+    expect(
+      const ProjectStop('~/dev/app') == const ProjectStop('~/dev/web'),
+      isFalse,
+    );
   });
 
   test('the round in hand says its order and where the centre stands in '

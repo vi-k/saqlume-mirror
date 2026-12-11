@@ -96,6 +96,7 @@ final class AppController extends ChangeNotifier {
     bool worldShown = true,
     String? centreJob,
     String? centreItem,
+    String? centreProject,
     FallbackAgents? fallback,
     RunBook? runs,
     CaptureBook? captures,
@@ -123,6 +124,13 @@ final class AppController extends ChangeNotifier {
             trackerTabOf(centreItem) != null
         ? centreItem
         : null,
+    // A project's page only where nothing else of the centre was kept.
+    !isJobName(centreJob) &&
+            (centreItem == null || trackerTabOf(centreItem) == null) &&
+            centreProject != null &&
+            centreProject.isNotEmpty
+        ? centreProject
+        : null,
     fallback,
     runs,
     captures,
@@ -146,6 +154,7 @@ final class AppController extends ChangeNotifier {
     this.worldShown,
     this._centreJob,
     this._centreItem,
+    this._centreProject,
     this._fallback,
     this.runs,
     this.captures,
@@ -302,6 +311,32 @@ final class AppController extends ChangeNotifier {
       return;
     }
     _centreItem = path;
+    _centreProject = null;
+    _centreJob = null;
+    _centreConsole = null;
+    _centreLaunches = false;
+    _centreTerminal = null;
+    _notify();
+  }
+
+  /// The project whose page the centre shows over [section], by its folder
+  /// as the snapshot writes it; null while it shows anything else. A
+  /// console, a terminal, a launch, an item or a page asked for takes its
+  /// place (task 41).
+  String? get centreProject => _centreProject;
+  String? _centreProject;
+
+  /// The centre shows the page of the project in [folder].
+  void showProject(String folder) {
+    if (folder == _centreProject &&
+        _centreItem == null &&
+        _centreJob == null &&
+        !_centreLaunches &&
+        _centreTerminal == null) {
+      return;
+    }
+    _centreProject = folder;
+    _centreItem = null;
     _centreJob = null;
     _centreConsole = null;
     _centreLaunches = false;
@@ -348,6 +383,7 @@ final class AppController extends ChangeNotifier {
     if (!isJobName(job) || job == _centreJob) return;
     _centreJob = job;
     _centreItem = null;
+    _centreProject = null;
     _centreConsole = null;
     _centreLaunches = false;
     _centreTerminal = null;
@@ -387,6 +423,7 @@ final class AppController extends ChangeNotifier {
     _centreTerminal = id;
     _centreJob = null;
     _centreItem = null;
+    _centreProject = null;
     _centreConsole = null;
     _centreLaunches = false;
     _notify();
@@ -425,6 +462,7 @@ final class AppController extends ChangeNotifier {
     if (!_centreLaunches) _launchedOver = centreConsole.job ?? _centreJob;
     _centreJob = null;
     _centreItem = null;
+    _centreProject = null;
     _centreConsole = null;
     _centreLaunches = true;
     _centreTerminal = null;
@@ -763,6 +801,7 @@ final class AppController extends ChangeNotifier {
     // the window keeps it, out of sight, and a launch is let go.
     _centreJob = null;
     _centreItem = null;
+    _centreProject = null;
     _centreConsole = null;
     _centreLaunches = false;
     _centreTerminal = null;

@@ -103,7 +103,7 @@ class FileTabsBar extends StatelessWidget {
 
   /// The tab's path of the tracker's item whose [page] it is (task 125):
   /// its first tab wears the item's block's colour, names it in its
-  /// tooltip and has a close ([onClosePage]), task 238, requirement 6.
+  /// tooltip, task 238, requirement 6.
   final String? item;
 
   /// The tabs Esc closes, back to the tab they were opened from: their
@@ -146,8 +146,9 @@ class FileTabsBar extends StatelessWidget {
   final void Function(String path, int to) onMove;
   final ValueChanged<String> onClose;
 
-  /// The close of an item's page's first tab ([item]): the page goes, with
-  /// its tabs (task 238, requirement 9).
+  /// The close of the first tab, of a page that can go: an item's
+  /// ([item]; task 238, requirement 9) or a project's (task 41). The page
+  /// goes, with its tabs. A section's page has none.
   final VoidCallback? onClosePage;
   final ValueChanged<String> onEdit;
   final ValueChanged<String> onReveal;
@@ -286,9 +287,10 @@ class FileTabsBar extends StatelessWidget {
             )
           : null,
       onPressed: () => onShow(null),
-      close: item == null || onClosePage == null
-          ? null
-          : _close(words, onClosePage!),
+      close: switch (onClosePage) {
+        final close? => _close(words, close),
+        null => null,
+      },
     );
     // The whole width, the tabs from its left edge: the owner's word of
     // 2026-11-10 «табы прижми влево».

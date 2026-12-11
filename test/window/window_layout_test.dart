@@ -1854,6 +1854,61 @@ void main() {
     });
   });
 
+  /// Task 41: a project's page in the centre, kept through a restart.
+  group("a project's page in the centre", () {
+    const folder = '~/dev/app';
+
+    test('is remembered', () {
+      final written = layout().showing(
+        DashboardSection.alerts,
+        project: folder,
+      );
+      final read = WindowLayout.decode(written.encode())!;
+      expect(read.centreProject, folder);
+      expect(read.centre, DashboardSection.alerts);
+      expect(read.encode(), written.encode());
+    });
+
+    test('a console, a terminal, an item or a page takes its place', () {
+      final item = trackerTabPath('/Users/owner/dev/app', 13);
+      final shown = layout()
+          .withTerminals(const [(id: 't0000000a', folder: '/a')])
+          .showing(DashboardSection.overview, project: folder);
+      expect(shown.showing(DashboardSection.alerts).centreProject, isNull);
+      for (final over in [
+        shown.showing(
+          DashboardSection.overview,
+          job: '975e0f1b',
+          project: folder,
+        ),
+        shown.showing(
+          DashboardSection.overview,
+          terminal: 't0000000a',
+          project: folder,
+        ),
+        shown.showing(DashboardSection.overview, item: item, project: folder),
+      ]) {
+        expect(over.centreProject, isNull);
+      }
+      expect(shown.foldedRight().centreProject, folder);
+    });
+
+    test('read under anything else, it is not the centre', () {
+      final item = trackerTabPath('/Users/owner/dev/app', 13);
+      for (final stored in [
+        {'centre_job': '975e0f1b', 'centre_project': folder},
+        {'centre_item': item, 'centre_project': folder},
+        {'centre_project': ''},
+      ]) {
+        expect(
+          WindowLayout.decode(jsonEncode(stored))!.centreProject,
+          isNull,
+          reason: '$stored',
+        );
+      }
+    });
+  });
+
   group('the terminals of the window', () {
     const kept = [
       (id: 't0000000a', folder: '/a/saqlume'),

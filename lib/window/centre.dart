@@ -31,12 +31,14 @@ import '../core/model/conversation.dart' show HistoryFilter;
 import '../core/native/native_control.dart';
 import '../dashboard/alerts/alerts_page.dart';
 import '../dashboard/overview/overview_page.dart';
+import '../dashboard/project/project_page.dart';
 import '../dashboard/settings/settings_page.dart';
 import '../highlight/code_tones.dart' show codeLanguageOfPath;
 import '../highlight/tla_symbols.dart' show codeHasSymbols;
 import '../l10n/app_localizations.dart';
 import '../launch/launch_controller.dart';
-import '../launch/new_session_rules.dart' show absoluteFolder;
+import '../launch/new_session_rules.dart'
+    show NewSessionInFolder, absoluteFolder;
 import '../markdown/md_doc.dart';
 import '../markdown/md_grid_view.dart' show MdTaskFolder;
 import '../markdown/md_view.dart';
@@ -107,6 +109,7 @@ class CentrePages extends StatefulWidget {
     this.quitAsking,
     this.onQuitGo,
     this.onCloseItem,
+    this.onCloseProject,
   });
 
   final AppController controller;
@@ -150,6 +153,10 @@ class CentrePages extends StatefulWidget {
   /// tab's path it is given (task 238, requirement 9): the window lets the
   /// page go with its tabs, out of its stops, and shows what was before.
   final ValueChanged<String>? onCloseItem;
+
+  /// The close of the first tab of a project's page, given its folder, as
+  /// [onCloseItem] (task 41).
+  final ValueChanged<String>? onCloseProject;
 
   @override
   State<CentrePages> createState() => _CentrePagesState();
@@ -903,13 +910,18 @@ class _CentrePagesState extends State<CentrePages> {
       reveals: _reveals,
       // An item's page has the item's tab first, named as a tab of it is
       // (task 125): by its number (task 238, requirement 7).
-      page: switch (centreItemShown(controller, conductor)) {
-        final item? => trackerTabShortLabel(
+      page: switch ((
+        centreItemShown(controller, conductor),
+        centreProjectShown(controller, conductor),
+      )) {
+        (final item?, _) => trackerTabShortLabel(
           AppLocalizations.of(context)!,
           widget.tracker,
           item,
         ),
-        null => centrePageShown(
+        // A project's page by the word of its row (task 41).
+        (null, _?) => AppLocalizations.of(context)!.agentsProjectRow,
+        (null, null) => centrePageShown(
           controller,
           conductor,
         )?.label(AppLocalizations.of(context)!),
@@ -937,7 +949,13 @@ class _CentrePagesState extends State<CentrePages> {
         widget.onCloseItem,
       )) {
         (final item?, final close?) => () => _closePage(item, close),
-        _ => null,
+        _ => switch ((
+          centreProjectShown(controller, conductor),
+          widget.onCloseProject,
+        )) {
+          (final folder?, final close?) => () => close(folder),
+          _ => null,
+        },
       },
       onEdit: (path) {
         final file = _onDisk(path, folder: false);
@@ -1102,7 +1120,8 @@ class _CentrePagesState extends State<CentrePages> {
           if (files != null &&
               (tabs != null ||
                   row != null ||
-                  centreItemShown(controller, conductor) != null))
+                  centreItemShown(controller, conductor) != null ||
+                  centreProjectShown(controller, conductor) != null))
             _fileTabs(context, files, tabs ?? const FileTabs(files: []), row),
           Expanded(
             key: const ValueKey('centre-body'),
@@ -1367,8 +1386,13 @@ class _CentrePagesState extends State<CentrePages> {
       // tells the book itself, its job and folder being known.
       final codex = codexInCentre(controller, conductor);
       final item = controller.centreItem;
-      final page = terminal == null && item != null
-          ? trackerTabOf(item)?.project
+      final project = controller.centreProject;
+      // A project's page tells its folder whole (task 41), as the console
+      // of a session of it would.
+      final page = terminal == null
+          ? (item != null
+                ? trackerTabOf(item)?.project
+                : absoluteFolder(project, home: widget.links.home))
           : null;
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => widget.todo.showProject(
@@ -1420,6 +1444,13 @@ class _CentrePagesState extends State<CentrePages> {
         links: widget.links,
         onOpenFile: (file) => _openBeside(key, file),
         onOpenTask: (number) => _openItem(item.project, number),
+      );
+    }
+    if (controller.centreProject case final folder?) {
+      return ProjectPage(
+        name: _lastPart(folder) ?? folder,
+        folder: folder,
+        onNewSession: () => widget.host.newSession(NewSessionInFolder(folder)),
       );
     }
     return switch (controller.section) {
@@ -1480,7 +1511,8 @@ DashboardSection? centrePageShown(
 ) =>
     _terminalShown(controller, conductor) == null &&
         _consoleShown(controller, conductor) == null &&
-        controller.centreItem == null
+        controller.centreItem == null &&
+        controller.centreProject == null
     ? controller.section
     : null;
 
@@ -1497,7 +1529,10 @@ String? centreFilesKey(AppController controller, ConsoleConductor conductor) =>
         centreTabsKey(controller, conductor) ??
             switch (centreItemShown(controller, conductor)) {
               final item? => trackerPageKey(item),
-              null => null,
+              null => switch (centreProjectShown(controller, conductor)) {
+                final folder? => projectPageKey(folder),
+                null => null,
+              },
             },
     };
 
@@ -1508,6 +1543,18 @@ String? centreItemShown(AppController controller, ConsoleConductor conductor) =>
     _terminalShown(controller, conductor) == null &&
         _consoleShown(controller, conductor) == null
     ? controller.centreItem
+    : null;
+
+/// The project whose page the centre shows, by its folder as the snapshot
+/// writes it: over the section as an item's page, with no terminal and no
+/// console over it (task 41). Null otherwise.
+String? centreProjectShown(
+  AppController controller,
+  ConsoleConductor conductor,
+) =>
+    _terminalShown(controller, conductor) == null &&
+        _consoleShown(controller, conductor) == null
+    ? controller.centreProject
     : null;
 
 /// The key the files open over [section]'s page go by ([centreFilesKey]).
@@ -1533,7 +1580,7 @@ bool fileTabsLive(
     'terminal' => terminals.contains(id),
     // A page is no row to go missing: its tabs stay till they are closed;
     // a tracker item's page as well (task 125).
-    'page' || 'tracker-page' => true,
+    'page' || 'tracker-page' || 'project-page' => true,
     _ => false,
   };
 }
@@ -1732,6 +1779,11 @@ String? _centreShows(
   if (controller.centreItem case final item?
       when controller.centreJob == null) {
     return trackerTabLabel(words, tracker, item);
+  }
+  // A project's page by the project's name (task 41).
+  if (controller.centreProject case final folder?
+      when controller.centreJob == null) {
+    return _lastPart(folder) ?? folder;
   }
   if (controller.centreJob == null) return controller.section.label(words);
   final job = controller.centreConsole.job;

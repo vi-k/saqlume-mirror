@@ -53,6 +53,7 @@ void main() {
     Set<String> fleeting = const {},
     String? page,
     String? item,
+    bool pageCloses = false,
     Map<DrawerKind, DrawerColour>? chosen,
     Map<CompactBlockKind, DrawerColour>? blocks,
     double textScale = 1,
@@ -91,7 +92,10 @@ void main() {
                 onShow: pressed.add,
                 onMove: (path, to) => moved.add((path, to)),
                 onClose: closed.add,
-                onClosePage: () => pagesClosed++,
+                // As the centre gives it: an item's page or a project's.
+                onClosePage: item != null || pageCloses
+                    ? () => pagesClosed++
+                    : null,
                 onEdit: (_) {},
                 onReveal: (_) {},
                 home: home,
@@ -1222,6 +1226,22 @@ void main() {
       // A section's page has none.
       await show(tester, const FileTabs(files: []), page: 'Workflow');
       expect(closeOf('Workflow'), findsNothing);
+    });
+
+    // Task 41: a project's page goes by its first tab's close as well.
+    testWidgets("a project's page has a close on its first tab", (
+      tester,
+    ) async {
+      await show(
+        tester,
+        const FileTabs(files: []),
+        page: 'Project',
+        pageCloses: true,
+      );
+      await tester.tap(closeOf('Project'), kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      expect(pagesClosed, 1);
+      expect(pressed, isEmpty);
     });
 
     testWidgets('an item held is not carried; another, among the items, is', (

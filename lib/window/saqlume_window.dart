@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io' show Platform;
+import 'dart:io' show Directory, Platform;
 import 'dart:math' as math;
 
 import 'package:clock/clock.dart';
@@ -604,6 +604,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       job: job == null ? null : controller.centreConsole.job ?? job,
       terminal: controller.centreTerminal,
       item: controller.centreItem,
+      project: controller.centreProject,
     );
     _retitle();
     _tellAbout();
@@ -760,6 +761,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     if (controller.centreJob case final job?) return ConsoleStop(job);
     if (controller.centreLaunches) return null;
     if (controller.centreItem case final path?) return ItemStop(path);
+    if (controller.centreProject case final folder?) {
+      return ProjectStop(folder);
+    }
     return SectionStop(controller.section);
   }
 
@@ -805,7 +809,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       for (final terminal in widget.consoles.shellTerminals)
         if (watched(terminal)) TerminalStop(terminal.id),
       for (final stop in _recent.order)
-        if (stop is ItemStop || stop is SectionStop)
+        if (stop is ItemStop || stop is ProjectStop || stop is SectionStop)
           if (_stillOpen(stop)) stop,
     ];
   }
@@ -996,6 +1000,16 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
             colour: heldTaskWords(brightness),
             where: lastPart(tab?.project),
           );
+        // The sign of a folder's section, as its heading has it, and the
+        // folder's name (task 41).
+        case ProjectStop(:final folder):
+          return (
+            stop: stop,
+            sign: AgentMark(AgentSign.folder, color: still),
+            name: lastPart(folder) ?? folder,
+            colour: null,
+            where: null,
+          );
         case SectionStop(:final section):
           return (
             stop: stop,
@@ -1028,6 +1042,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       // its row, which shows the item's own tab.
       case ItemStop(:final path):
         widget.controller.showItem(path);
+      case ProjectStop(:final folder):
+        widget.controller.showProject(folder);
       // On the file open over it, if one was: not as ⌘1 to ⌘3, which show
       // the page itself.
       case SectionStop(:final section):
@@ -1099,6 +1115,14 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
                 trackerPageKey(path),
       null => false,
     },
+    // While its folder is there to start a session in.
+    ProjectStop(:final folder) => switch (absoluteFolder(
+      folder,
+      home: widget.launches.home,
+    )) {
+      final path? => Directory(path).existsSync(),
+      null => false,
+    },
     SectionStop(:final section) =>
       section != DashboardSection.world || widget.controller.worldShown,
   };
@@ -1111,6 +1135,18 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     final stop = ItemStop(path);
     final shown = widget.controller.centreItem == path;
     widget.window.closeItemPage(path);
+    _recent.forget(stop);
+    if (shown) _showBefore(leaving: stop);
+  }
+
+  /// The page of the project in [folder] closed by its first tab's close,
+  /// as an item's ([_closeItemPage]): it goes with its tabs and out of
+  /// Control-Tab's stops, and the centre shows what was before it. A press
+  /// on the project's row opens it again (task 41).
+  void _closeProjectPage(String folder) {
+    final stop = ProjectStop(folder);
+    final shown = widget.controller.centreProject == folder;
+    widget.window.closeProjectPage(folder);
     _recent.forget(stop);
     if (shown) _showBefore(leaving: stop);
   }
@@ -3113,6 +3149,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
           quitAsking: _quitAsking,
           onQuitGo: _goToQuitPlace,
           onCloseItem: _closeItemPage,
+          onCloseProject: _closeProjectPage,
         ),
       ),
     );

@@ -22,7 +22,9 @@ import '../core/model/own_rules.dart';
 import '../core/model/settings.dart';
 import '../core/model/snapshot.dart';
 import '../l10n/app_localizations.dart';
+import '../launch/new_session_rules.dart' show absoluteFolder;
 import '../project/commit_pulls.dart';
+import '../project/worktree_list.dart' show RepoHost, repoPageOf;
 import '../shared/charts/chart_cursor.dart';
 import '../shared/charts/machine_lanes.dart';
 import '../shared/dialogs/busy_dialog.dart';
@@ -1794,6 +1796,38 @@ class _CompactPanelState extends State<CompactPanel>
     widget.host.closeTerminal(id);
   }
 
+  /// [build] again each time the window's trackers change; once with none.
+  Widget _followingTrackers(WidgetBuilder build) =>
+      switch (widget.todo?.tracker) {
+        final tracker? => ListenableBuilder(
+          listenable: tracker,
+          builder: (context, _) => build(context),
+        ),
+        null => Builder(builder: build),
+      };
+
+  /// The folder [folder] whole, as the snapshot writes it with `~`.
+  static String? _wholeFolder(String folder) =>
+      absoluteFolder(folder, home: Platform.environment['HOME'] ?? '');
+
+  /// Who keeps the repository in [folder] on the web, by its `origin`, read
+  /// once a folder (task 41).
+  RepoHost? _repoHostOf(String folder) => _repoHosts.putIfAbsent(
+    folder,
+    () => switch (_wholeFolder(folder)) {
+      final path? => repoPageOf(path)?.host,
+      null => null,
+    },
+  );
+  final _repoHosts = <String, RepoHost?>{};
+
+  /// Whether the window's trackers know one in [folder] (task 41).
+  bool _keepsTracker(String folder) =>
+      switch ((widget.todo?.tracker, _wholeFolder(folder))) {
+        (final tracker?, final path?) => tracker.hasFolder(path),
+        _ => false,
+      };
+
   /// Every chart row the owner turned on, in one block — his word of
   /// 2026-09-22. The rows are its contents: they are arranged in their own card
   /// of the settings, and the block is what he moves and hides.
@@ -1960,77 +1994,86 @@ class _CompactPanelState extends State<CompactPanel>
           sectionCardFor: _hoveredSection,
           onCardChanged: _refreshCard,
         ),
-      CompactBlockKind.agents => AgentsBlock(
-        // The helper's rows and the window's launches it has not shown yet.
-        agents: widget.controller.agentRows,
-        muted: widget.controller.settings.mutedSessions.toSet(),
-        mutedSince: widget.controller.settings.mutedSince,
-        // By name rather than by kind: a folder is folded by a name made of its
-        // path, and no list of kinds could name every folder he works in.
-        folded: widget.controller.settings.compactFolded.toSet(),
-        sections: widget.controller.settings.agentSections,
-        pinnedFolders: widget.controller.settings.pinnedFolders.toSet(),
-        placements: widget.controller.placements,
-        order: widget.controller.settings.sectionOrder,
-        colours: widget.controller.settings.sectionColours,
-        sectionSides: _sectionSides,
-        ownerTerminal: snapshot?.ownerTerminal,
-        consoleJob: widget.controller.centreConsole.job,
-        consoleTty:
-            widget.controller.centreConsole.tty ??
-            widget.controller.centreTerminalTty,
-        consoleRow:
-            widget.controller.centreLaunchRow ??
-            widget.controller.centreThreadRow,
-        consoleTerminals: widget.controller.consoleTerminals,
-        windowTerminals: widget.controller.windowTerminals,
-        // The two things the owner does to a row go to the helper.
-        onAcknowledge: widget.controller.acknowledgeSession,
-        onSetTracking: trackSession,
-        onMakeOwn: (session) => unawaited(makeSessionOwn(session)),
-        onActivate: _pressSession,
-        onHover: _hoverAgent,
-        cardFor: _hoveredAgent?.id,
-        onShowCard: _showCardOn,
-        onMenuClosed: _menuClosed,
-        onStop: stopSession,
-        onRemove: (session) => unawaited(removeSession(session)),
-        onUnload: (session) => unawaited(unloadSession(session)),
-        logins: widget.host.shownLogins,
-        onWakeUnder: (session, login) =>
-            unawaited(wakeSessionUnder(session, login)),
-        onFold: _foldNamed,
-        onView: (view) => unawaited(_showAgents(view)),
-        onMove: (id, section) =>
-            unawaited(widget.controller.setSessionSection(id, section)),
-        onOrder: (names) => unawaited(widget.controller.setSectionOrder(names)),
-        onPinFolder: (folder, {required pinned}) =>
-            unawaited(widget.controller.setFolderPin(folder, pinned: pinned)),
-        onColour: (fold, hue) =>
-            widget.controller.setSectionColour(fold, hue?.name),
-        onNewSection: (folder, session) => widget.host.openSection(
-          DashboardSection.settings,
-          anchor: DashboardAnchor.agentSections,
-          folder: folder,
-          session: session,
+      // Built again as the trackers change: a folder with a tracker is a
+      // project's, and its section has a project's row (task 41).
+      CompactBlockKind.agents => _followingTrackers(
+        (context) => AgentsBlock(
+          // The helper's rows and the window's launches it has not shown yet.
+          agents: widget.controller.agentRows,
+          muted: widget.controller.settings.mutedSessions.toSet(),
+          mutedSince: widget.controller.settings.mutedSince,
+          // By name rather than by kind: a folder is folded by a name made of its
+          // path, and no list of kinds could name every folder he works in.
+          folded: widget.controller.settings.compactFolded.toSet(),
+          sections: widget.controller.settings.agentSections,
+          pinnedFolders: widget.controller.settings.pinnedFolders.toSet(),
+          placements: widget.controller.placements,
+          order: widget.controller.settings.sectionOrder,
+          colours: widget.controller.settings.sectionColours,
+          sectionSides: _sectionSides,
+          ownerTerminal: snapshot?.ownerTerminal,
+          consoleJob: widget.controller.centreConsole.job,
+          consoleTty:
+              widget.controller.centreConsole.tty ??
+              widget.controller.centreTerminalTty,
+          consoleRow:
+              widget.controller.centreLaunchRow ??
+              widget.controller.centreThreadRow,
+          consoleTerminals: widget.controller.consoleTerminals,
+          windowTerminals: widget.controller.windowTerminals,
+          // The two things the owner does to a row go to the helper.
+          onAcknowledge: widget.controller.acknowledgeSession,
+          onSetTracking: trackSession,
+          onMakeOwn: (session) => unawaited(makeSessionOwn(session)),
+          onActivate: _pressSession,
+          onHover: _hoverAgent,
+          cardFor: _hoveredAgent?.id,
+          onShowCard: _showCardOn,
+          onMenuClosed: _menuClosed,
+          onStop: stopSession,
+          onRemove: (session) => unawaited(removeSession(session)),
+          onUnload: (session) => unawaited(unloadSession(session)),
+          logins: widget.host.shownLogins,
+          onWakeUnder: (session, login) =>
+              unawaited(wakeSessionUnder(session, login)),
+          onFold: _foldNamed,
+          onView: (view) => unawaited(_showAgents(view)),
+          onMove: (id, section) =>
+              unawaited(widget.controller.setSessionSection(id, section)),
+          onOrder: (names) =>
+              unawaited(widget.controller.setSectionOrder(names)),
+          onPinFolder: (folder, {required pinned}) =>
+              unawaited(widget.controller.setFolderPin(folder, pinned: pinned)),
+          projectShown: widget.controller.centreProject,
+          onShowProject: widget.controller.showProject,
+          keepsTracker: _keepsTracker,
+          repoHostOf: _repoHostOf,
+          onColour: (fold, hue) =>
+              widget.controller.setSectionColour(fold, hue?.name),
+          onNewSection: (folder, session) => widget.host.openSection(
+            DashboardSection.settings,
+            anchor: DashboardAnchor.agentSections,
+            folder: folder,
+            session: session,
+          ),
+          onNewSession: widget.host.newSession,
+          terminals: widget.controller.terminalRows,
+          terminalShown: widget.controller.centreTerminal,
+          onNewTerminal: widget.host.newTerminal,
+          onShowTerminal: widget.host.showTerminal,
+          onCloseTerminal: (id) => unawaited(_closeTerminal(id)),
+          onNewTerminalBeside: widget.host.newTerminalBeside,
+          onNewTerminalIn: widget.host.newTerminalIn,
+          onRevealTerminal: widget.host.revealTerminal,
+          onRevealFolder: widget.host.revealFolder,
+          onOpenInEditor: openSessionFolderInEditor,
+          editorName: widget.host.codeEditors.without?.name,
+          onHoverTerminal: _hoverTerminal,
+          terminalCardFor: _hoveredTerminal,
+          onHoverSection: _hoverSection,
+          sectionCardFor: _hoveredSection,
+          onCardChanged: _refreshCard,
         ),
-        onNewSession: widget.host.newSession,
-        terminals: widget.controller.terminalRows,
-        terminalShown: widget.controller.centreTerminal,
-        onNewTerminal: widget.host.newTerminal,
-        onShowTerminal: widget.host.showTerminal,
-        onCloseTerminal: (id) => unawaited(_closeTerminal(id)),
-        onNewTerminalBeside: widget.host.newTerminalBeside,
-        onNewTerminalIn: widget.host.newTerminalIn,
-        onRevealTerminal: widget.host.revealTerminal,
-        onRevealFolder: widget.host.revealFolder,
-        onOpenInEditor: openSessionFolderInEditor,
-        editorName: widget.host.codeEditors.without?.name,
-        onHoverTerminal: _hoverTerminal,
-        terminalCardFor: _hoveredTerminal,
-        onHoverSection: _hoverSection,
-        sectionCardFor: _hoveredSection,
-        onCardChanged: _refreshCard,
       ),
       CompactBlockKind.alerts => IncidentsBlock(
         incidents: snapshot?.incidents ?? const [],
@@ -2353,6 +2396,8 @@ class _CompactPanelState extends State<CompactPanel>
           controller.windowTerminals,
           controller.terminalRows,
           controller.centreTerminal,
+          // The frame «here» on a project's row (task 41).
+          controller.centreProject,
         ],
         CompactBlockKind.alerts => [
           snapshot?.incidents,
