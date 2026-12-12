@@ -285,14 +285,22 @@ enum TrackerAcceptance {
         guard let at = pieces.lastIndex(where: { mentions($0, read.map { [$0.accept] }, read) }),
               accepts(pieces[at], read: read, gate: gate)
         else { return nil }
-        let remarks = Array(pieces[..<at])
+        var remarks = Array(pieces[..<at])
         var tail = Array(pieces[(at + 1)...])
-        // A word of going on last: the line goes on too (task 231).
+        // A word of going on beside the acceptance, last on the line or just
+        // before it: the line goes on too (task 231, and its first review,
+        // finding 6).
+        let goOn = { (piece: String) in
+            !piece.contains("?")
+                && read.contains { words in words.goOn.contains { same(piece, $0, cyrillic: words.cyrillic) } }
+        }
         var goesOn = false
-        if let last = tail.last, !last.contains("?"),
-           read.contains(where: { words in words.goOn.contains { same(last, $0, cyrillic: words.cyrillic) } })
-        {
+        if let last = tail.last, goOn(last) {
             tail.removeLast()
+            goesOn = true
+        }
+        if let before = remarks.last, goOn(before) {
+            remarks.removeLast()
             goesOn = true
         }
         if tail.isEmpty { return Accepted(remarks: remarks, skips: [], goesOn: goesOn) }

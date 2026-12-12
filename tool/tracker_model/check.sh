@@ -75,7 +75,7 @@ model_actions() {
     MCReleases.tla) echo "Accept Close Done Drop Mode Move NewRelease Reopen Stage Switch" ;;
     MCWaits.tla) echo "AgentWait Close Defer GiveUp HandOver Lead Lift OwnerWait Return Say Step Take" ;;
     MCOffers.tla) echo "Accept AddLater AgentDone Close CloseEpic Decide Die HandOver Offer Say Step Take Tell" ;;
-    MCStageLimits.tla) echo "AcceptPress AnewPress Call Halt HandOver More Release Return Say SayAccept Step Take Tick" ;;
+    MCStageLimits.tla) echo "AcceptPress AnewPress Call GateTick Halt HandOver More Release Return Say SayAccept Step Take Tick" ;;
   esac
 }
 

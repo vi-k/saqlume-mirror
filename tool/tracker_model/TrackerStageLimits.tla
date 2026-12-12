@@ -372,6 +372,25 @@ Tick ==
     /\ acted' = "tick"
     /\ UNCHANGED <<stage, status, rounds, reviewed, extra, begun, granted, kept, acceptWord, resumedAt>>
 
+(* The time of a gate the session works at runs out (a gate's own limit,  *)
+(* the first review of task 231, finding 12): the task stays at work and   *)
+(* stops for time there, a stop its acceptance answers. The owner's        *)
+(* Continue before it answered another stop: their words since it no      *)
+(* longer accept (TrackerDesk.resumedOnGate holds with no stop only).      *)
+GateTick ==
+    /\ status = "working"
+    /\ stage \in Gates
+    /\ over = "none"
+    /\ over' = "time"
+    /\ overStage' = stage
+    /\ word' = FALSE
+    /\ said' = FALSE
+    /\ halted' = FALSE
+    /\ resumedAt' = FALSE
+    /\ acted' = "tick"
+    /\ acceptWord' = FALSE
+    /\ UNCHANGED <<stage, status, rounds, extra, spent, begun, granted, kept>>
+
 (***************************************************************************)
 (* The owner                                                               *)
 (***************************************************************************)
@@ -505,7 +524,7 @@ SessionNext ==
     \/ (\E n \in 1..(Rounds + MostExtra) : PostReview(n)) \/ NoRound
 OwnerNext == (\E acc \in BOOLEAN : Say(acc)) \/ SayAccept \/ AcceptPress \/ Halt \/ More \/ AnewPress
              \/ (\E k \in Keys : Return(k))
-Next == SessionNext \/ Tick \/ OwnerNext
+Next == SessionNext \/ Tick \/ GateTick \/ OwnerNext
 
 Spec == Init /\ [][Next]_vars
 
@@ -590,10 +609,23 @@ CallOnTimeHoldsTheSession ==
 TakeKeepsTheWait ==
     [][(acted' = "take" /\ over # "none" /\ (over # "time" \/ halted)) => status' = "review"]_vars
 
-(* Time out, going on to the next stage is open and taken.                 *)
+(* Time out, going on to the next stage is open and taken; past a gate     *)
+(* only on its acceptance (its own time, the second review of task 231,   *)
+(* finding 4), and onto Limited only with a round of it open.              *)
 TimeOverKeepsForward ==
-    (over = "time" /\ status = "working" /\ ~halted /\ stage = overStage /\ After(stage) # stage)
+    (over = "time" /\ status = "working" /\ ~halted /\ stage = overStage /\ After(stage) # stage
+     /\ (stage \in Gates => kept)
+     \* A round of Limited open, else its own stop answers (the third review
+     \* of task 231, finding 3).
+     /\ (stage \in Gates /\ After(stage) = Limited => (rounds + 1 <= Rounds + extra /\ ~spent)))
         => ENABLED (Step(After(stage)) /\ stage' = After(stage))
+
+(* The time of a gate itself out, the session steps past it only on its    *)
+(* acceptance (the second review of task 231, finding 4).                 *)
+GateTimeNeedsAcceptance ==
+    [][(acted' = "step" /\ over = "time" /\ overStage = stage /\ stage \in Gates
+        /\ Idx(stage') > Idx(stage))
+       => (kept \/ acceptWord)]_vars
 
 (* The owner's Return counts Limited anew when it goes to it or before it. *)
 ReturnResets ==

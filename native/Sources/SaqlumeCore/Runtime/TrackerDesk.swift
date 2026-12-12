@@ -1015,6 +1015,14 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                     + "the task waits for the owner, who was called. Start nothing new and wait for "
                     + "their word: Continue in the window, or one of \(Self.continueWords) last on a line of "
                     + "their words in the task's feed, after which set_stage goes on."
+            case .time where accepted != nil:
+                // The step from an accepted gate onto a stage whose time ran
+                // out (the first review of task 231, finding 11).
+                "The time of stage \(key) of task \(number) ran out, and the owner accepted stage "
+                    + "\(accepted ?? "") already: only their word to go on onto stage \(key) is missing. "
+                    + "Start nothing new and wait for it: Continue in the window, or one of "
+                    + "\(Self.continueWords) last on a line of their words in the task's feed, after which "
+                    + "set_stage goes on. Do not ask them to accept the stage again."
             case .time:
                 "The time of stage \(key) of task \(number) ran out, and the owner decides whether to "
                     + "stop or go on. Finish what runs, interrupt and reset nothing, and start no new "
@@ -4048,7 +4056,16 @@ actor TrackerDesk {
             // writes a new entry the owner answers, and an acceptance
             // pressed in an earlier wait no longer counts.
             changed.set("wait", String(doc.wait + 1))
-            changed.dropAcceptance()
+            // The acceptance a stop of the stage ahead kept stays while that
+            // stop does: it waits for the owner's "continue" alone (the first
+            // review of task 231, finding 3).
+            // So does one the gate's own time kept, through a handing over
+            // again with no reason (the third review of task 231, finding 1).
+            let keptAtStop = doc.over.map { stop in
+                doc.accepted != nil && doc.accepted == stages.stage
+                    && (stop.stage != doc.accepted || (stop.reason == .time && reason == nil))
+            } ?? false
+            if !keptAtStop { changed.dropAcceptance() }
             if let reason {
                 // A stop the owner has not answered stays the stop: the
                 // call does not take its time or its Stop away (the codex
@@ -4767,6 +4784,10 @@ actor TrackerDesk {
             else { return nil }
             return gate
         }
+        // The owner's Continue on that gate, or their answer to a stop of
+        // the stage ahead, since the gate was handed over on this visit:
+        // their words since that handing over may accept it (task 231, Б1).
+        let resumedAt = gateAhead.flatMap { Self.resumedOnGate(doc, $0) }
         // Task 231: the owner's acceptance of that gate, said since the stop,
         // with their "continue" or without it.
         var stopAccepted: (entry: String, accepted: TrackerAcceptance.Accepted)?
@@ -4776,7 +4797,10 @@ actor TrackerDesk {
             // A stop of the gate's own, the session's call on it or its time
             // run out, is answered by the acceptance: it is done with.
             let ownStop = gateAhead != nil && stop.stage == gateAhead && stop.reason != .rounds
-            if ownStop, answer.accepted != nil, doc.status == .review {
+            // Pressed before its time ran out and kept through a handing
+            // over again, the acceptance answers it too (the third review
+            // of task 231, finding 1).
+            if ownStop, answer.accepted != nil || doc.accepted == gateAhead, doc.status == .review {
                 over = nil
             } else if let words = answer.goesOn {
                 counts[stop.stage] = TrackerStageLimits.anew(
@@ -4794,6 +4818,7 @@ actor TrackerDesk {
                 if let gate = gateAhead, !ownStop, let accepted = answer.accepted, doc.accepted != gate {
                     var kept = doc
                     kept.set("accepted", gate)
+                    kept.acceptedSkips = accepted.accepted.skips
                     var out = TrackerFormat.replacingHeader(in: text, with: kept)
                     out = TrackerFormat.appending(
                         entry(author: "note", text: Self.acceptedNote(gate, by: by, words: accepted.entry)), to: out)
@@ -4845,17 +4870,21 @@ actor TrackerDesk {
                 }
                 // The gate the step leaves, accepted, stays accepted for the
                 // owner's "continue" alone (task 231), as at a limit of rounds.
-                var kept: (gate: String, note: String?)?
+                // Their words since their Continue on the gate count as at
+                // the step below (task 231, Б1), and the stages the
+                // acceptance skips stay with it (the first review of task
+                // 231, findings 2 and 5).
+                var kept: (gate: String, note: String?, skips: [String])?
                 if let gate = gateAhead {
                     if doc.accepted == gate {
-                        kept = (gate, nil)
-                    } else if let (entry, _) = stopAccepted {
-                        kept = (gate, Self.acceptedNote(gate, by: by, words: entry))
-                    } else if resumed == nil, doc.status == .review,
-                              case let .accepted(entry, _) = try ownersAcceptance(
-                                  by, task: item, doc: doc, gate: gate, cycle: cycle)
+                        kept = (gate, nil, doc.acceptedSkips)
+                    } else if let (entry, accepted) = stopAccepted {
+                        kept = (gate, Self.acceptedNote(gate, by: by, words: entry), accepted.skips)
+                    } else if resumed == nil, doc.status == .review || resumedAt != nil,
+                              case let .accepted(entry, accepted) = try ownersAcceptance(
+                                  by, task: item, doc: doc, gate: gate, cycle: cycle, after: resumedAt)
                     {
-                        kept = (gate, Self.acceptedNote(gate, by: by, words: entry))
+                        kept = (gate, Self.acceptedNote(gate, by: by, words: entry), accepted.skips)
                     }
                 }
                 try stopForTime(
@@ -4872,15 +4901,16 @@ actor TrackerDesk {
         // The stages ahead the owner's accepting words skip: the step passes
         // over them on those words (tasks 127 and 170).
         var ownerSkips: [String: String] = [:]
-        // So does the stage they let pass with their press (task 267).
-        if let gate = before.stage, before.accepted == gate, let next = doc.acceptedSkip {
-            ownerSkips[next] = "accept and skip"
+        // So does the stage they let pass with their press (task 267), and
+        // those their accepting words named, kept through a stop (task 231).
+        if let gate = before.stage, before.accepted == gate {
+            let words = Self.lastAcceptedWords(doc, gate) ?? "accept and skip"
+            for next in doc.acceptedSkips { ownerSkips[next] = words }
         }
         // An acceptance kept from before a stop (task 231) is the gate's
         // already; one said since the stop is the owner's answer; else their
         // last words since the handing over decide, or, on the gate the
         // owner let go on at, since their Continue (task 231, Б1).
-        let resumedAt = gateAhead.flatMap { Self.resumedOnGate(doc, $0) }
         if let gate = gateAhead, before.accepted == gate {
             from.accepted = gate
             status = .working
@@ -4969,6 +4999,9 @@ actor TrackerDesk {
                 // "continue" alone lets the task on past the limit (task 231).
                 if let gate = gateAhead, from.accepted == gate {
                     stopped.set("accepted", gate)
+                    // With the stages its words let pass (the first review
+                    // of task 231, finding 5).
+                    stopped.acceptedSkips = cycle.order.filter { ownerSkips[$0] != nil }
                     if let passed, doc.accepted != gate {
                         notes.append(Self.acceptedNote(gate, by: by, words: passed.words))
                     }
@@ -5270,8 +5303,12 @@ actor TrackerDesk {
         if onIt, unstopped, let limits = cycle.stage(pending.stage)?.limits,
             TrackerStageLimits.timeIsOut(worked: worked, count: counts[pending.stage], limit: limits)
         {
+            // The gate's acceptance pressed on it stays through its own time
+            // running out (the second review of task 231, finding 2).
+            let kept = doc.accepted == pending.stage ? (pending.stage, nil as String?, doc.acceptedSkips) : nil
             events += try stopForTime(
-                item, file: file, text: text, doc: doc, stage: pending.stage, worked: worked, cycle: cycle)
+                item, file: file, text: text, doc: doc, stage: pending.stage, worked: worked, cycle: cycle,
+                kept: kept)
             return true
         }
         guard !onIt || now.timeIntervalSince(pending.since) >= Self.clockFlush else { return false }
@@ -5304,7 +5341,7 @@ actor TrackerDesk {
     private func stopForTime(
         _ item: TrackerItem, file: String, text: String, doc: TrackerDocument, stage: String, worked: Int,
         cycle: TrackerCycle, taken: (counts: [String: TrackerStageCount], dropping: String?, note: String)? = nil,
-        kept: (gate: String, note: String?)? = nil
+        kept: (gate: String, note: String?, skips: [String])? = nil
     ) throws -> [TrackerStageEvent] {
         // The seconds of another stage, the one the task stands on when the
         // step back to [stage] is refused, are written (the codex review of
@@ -5318,7 +5355,12 @@ actor TrackerDesk {
         changed.setOver(TrackerStageOver(stage: stage, reason: .time))
         changed.set("wait", String(doc.wait + 1))
         // A gate [kept] accepted on the way stays so (task 231).
-        if let kept { changed.set("accepted", kept.gate) } else { changed.dropAcceptance() }
+        if let kept {
+            changed.set("accepted", kept.gate)
+            changed.acceptedSkips = kept.skips
+        } else {
+            changed.dropAcceptance()
+        }
         let limits = cycle.stage(stage)?.limits ?? .none
         let allowed = (limits.seconds ?? 0) + (counts[stage]?.extraSeconds ?? 0)
         let spent = TrackerStageLimit.duration(allowed)
@@ -5354,12 +5396,59 @@ actor TrackerDesk {
     ) throws -> StopAnswer {
         var answer = StopAnswer()
         guard let stop = doc.over, try mayClose(by, task: task, doc: doc) else { return answer }
-        guard let since = doc.entries.lastIndex(where: { entry in
-            entry.author == "note"
-                && (entry.text.hasPrefix("ready for review by ")
-                    || entry.text.hasPrefix("stage \(stop.stage) time limit ")
-                    || entry.text.hasPrefix(Self.ownersStopNote))
-        }) else { return answer }
+        // From the start of the stop: a handing over again with no reason
+        // starts no new one, and the answer said to it stays (the second
+        // review of task 231, finding 1).
+        // A stop for rounds writes no note: the first handing over with no
+        // reason since the session's last step starts it.
+        let notes = doc.entries.indices.filter { doc.entries[$0].author == "note" }
+        func text(_ index: Int) -> String { doc.entries[index].text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let starts = notes.last { index in
+            let text = text(index)
+            return (text.hasPrefix("ready for review by ") && text.contains(": "))
+                || text.hasPrefix("stage \(stop.stage) time limit ")
+                || text.hasPrefix(Self.ownersStopNote)
+        }
+        let stepped = notes.last { index in
+            let text = text(index)
+            return (text.hasPrefix("stage ") && text.contains(" by ") && !text.contains(" by owner")
+                && !text.contains(" accepted by "))
+                || text.hasPrefix("returned to stage ")
+        }
+        let bare = notes.first { index in
+            index > max(starts ?? -1, stepped ?? -1) && text(index).hasPrefix("ready for review by ")
+        }
+        let started = starts.flatMap { start in (stepped ?? -1) < start ? start : nil }
+        guard let since = started ?? bare ?? starts else { return answer }
+        answer = try readStopAnswer(by, task: task, doc: doc, after: since, gate: gate, cycle: cycle)
+        // The gate's own time run out after the owner's Continue on it: their
+        // acceptance since the handing over they answered counts, as before
+        // the clock stopped it (task 231, Б1, and its second review, finding
+        // 2), the task at work then. Their "continue" then answered that
+        // call, not this stop (the third review of task 231, findings 1 and 2).
+        if answer.accepted == nil, stop.reason == .time, let gate, stop.stage == gate, doc.stage == gate,
+            let timed = notes.last(where: { text($0).hasPrefix("stage \(gate) time limit ") })
+        {
+            var before = doc
+            before.entries = Array(doc.entries[..<timed])
+            before.setOver(nil)
+            before.set("status", TrackerStatus.working.rawValue)
+            if let handed = Self.resumedOnGate(before, gate) {
+                answer.accepted = try readStopAnswer(
+                    by, task: task, doc: doc, after: handed, gate: gate, cycle: cycle
+                ).accepted
+            }
+        }
+        return answer
+    }
+
+    /// The owner's answer [stopAnswer] reads in the feed of [doc] after
+    /// entry [since].
+    private func readStopAnswer(
+        _ by: TrackerAgent, task: TrackerItem, doc: TrackerDocument, after since: Int, gate: String?,
+        cycle: TrackerCycle
+    ) throws -> StopAnswer {
+        var answer = StopAnswer()
         var (own, epic) = try ownersEntries(task: task, doc: doc, after: since, by: by, strict: true)
         let language = language()
         let at = gate.map { TrackerAcceptance.Gate($0, of: cycle, closing: true) }
@@ -5367,10 +5456,15 @@ actor TrackerDesk {
         while true {
             let last = lastOfTheOwners(own, epic)
             guard !last.isEmpty, !last.contains(where: \.doubtful) else { break }
-            let goesOn = last.allSatisfy { TrackerAcceptance.continues($0.words, language: language) }
             let read = at.map { at in
                 last.map { TrackerAcceptance.parse($0.words, language: language, gate: at, ahead: ahead) }
             } ?? []
+            // Its word of going on last on a line, or beside the acceptance
+            // either way round (the first review of task 231, finding 6).
+            let goesOn = last.indices.allSatisfy { index in
+                TrackerAcceptance.continues(last[index].words, language: language)
+                    || (index < read.count && read[index]?.goesOn == true)
+            }
             let accepts = read.first.flatMap { $0 }.flatMap { first in read.allSatisfy { $0 == first } ? first : nil }
             guard goesOn || accepts != nil else { break }
             if goesOn, answer.goesOn == nil { answer.goesOn = Self.oneLine(last[0].words) }
@@ -5403,6 +5497,16 @@ actor TrackerDesk {
         return TrackerStageRules.isGate(stage, in: cycle) && stage != cycle.last.id
     }
 
+    /// Whether task [item], at work with a `resumedWait`, stands on a gate
+    /// before its last stage: the owner's acceptance of it is open there
+    /// after their Continue (task 231, Б1), by press or by words.
+    static func acceptanceOpenAfterContinue(_ item: TrackerItem, in workflow: TrackerWorkflowChoice) -> Bool {
+        guard !item.isEpic, !item.isRelease, item.resumedWait != nil, let stage = item.stage,
+              let cycle = cycle(of: item, in: workflow)
+        else { return false }
+        return TrackerStageRules.isGate(stage, in: cycle) && stage != cycle.last.id
+    }
+
     /// The note of gate [gate] accepted on the owner's [words].
     static func acceptedNote(_ gate: String, by: TrackerAgent, words: String) -> String {
         "stage \(gate) accepted by \(by.name) on the owner's word: \(words)"
@@ -5417,9 +5521,42 @@ actor TrackerDesk {
         guard doc.status == .working, doc.over == nil, doc.stage == gate else { return nil }
         guard let at = doc.entries.lastIndex(where: { isStepOfTheTask($0) || isHandingOver($0) }) else { return nil }
         let text = doc.entries[at].text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The answer to a stop of the gate's own, or of the stage ahead the
+        // step met (the first review of task 231, finding 2).
         let answers = ["goes on", "half an hour more", "one more round", "limits anew"]
-        guard answers.contains(where: { text.hasPrefix("stage \(gate) \($0) by owner") }) else { return nil }
-        return doc.entries[..<at].lastIndex(where: isHandingOver)
+        guard text.hasPrefix("stage "), answers.contains(where: { text.contains(" \($0) by owner") })
+        else { return nil }
+        // The handing over of this visit to the gate: one before the task
+        // last stepped onto it does not count (the first review of task 231,
+        // finding 1).
+        let entered = doc.entries[..<at].lastIndex { entry in
+            let line = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return entry.author == "note"
+                && (line.hasPrefix("stage \(gate) by ") || line.hasPrefix("returned to stage \(gate) "))
+        }
+        guard let handed = doc.entries[..<at].lastIndex(where: isHandingOver), handed > entered ?? -1
+        else { return nil }
+        return handed
+    }
+
+    /// The wait of [doc] while [resumedOnGate] holds on the stage it stands
+    /// on: the row's `resumedWait`, the wait an Accept stage pressed there
+    /// names. Whether that stage is a gate the cycle tells, not the doc.
+    static func resumedWait(_ doc: TrackerDocument) -> Int? {
+        guard let stage = doc.stage, resumedOnGate(doc, stage) != nil else { return nil }
+        return doc.wait
+    }
+
+    /// The owner's words of the last acceptance of [gate] the feed of [doc]
+    /// noted, when words accepted it rather than their press.
+    static func lastAcceptedWords(_ doc: TrackerDocument, _ gate: String) -> String? {
+        let prefix = "stage \(gate) accepted by "
+        guard let note = doc.entries.last(where: {
+            $0.author == "note" && $0.text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix(prefix)
+        }) else { return nil }
+        let line = note.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let range = line.range(of: " on the owner's word: ") else { return nil }
+        return String(line[range.upperBound...])
     }
 
     /// The note of the owner's Stop at a stage's time.
@@ -5516,12 +5653,18 @@ actor TrackerDesk {
         let (file, text, doc) = try readHeader(of: item)
         let stages = TrackerStageRules.state(of: doc)
         let waits = isTask ? doc.status == .review : stages.atGate == key
+        // A task the owner let go on at its own gate with Continue, the
+        // session's call answered, still waits for their acceptance of the
+        // gate there (task 231, Б1, and its first review, finding 8).
+        let resumedOnIt = isTask && Self.resumedOnGate(doc, key) != nil
         // A task waiting on a stage its cycle lacks (its type took the stage
         // out, task 104, or the file changed) is accepted as at an
         // intermediate gate: the last stage is in every cycle. Refused, the
         // wait would keep its button and never end (the model's
         // AcceptEndsTheWait).
-        guard let cycle = cycle(of: item, in: workflow), stages.stage == key, waits, doc.waitSince == since
+        guard let cycle = cycle(of: item, in: workflow), stages.stage == key,
+              waits || (resumedOnIt && TrackerStageRules.isGate(key, in: cycle) && key != cycle.last.id),
+              (doc.waitSince ?? (resumedOnIt ? doc.wait : nil)) == since
         else { throw TrackerRefusal.stageStale(number) }
         let index = cycle.index(of: key)
         guard index != nil || isTask else { throw TrackerRefusal.stageStale(number) }
@@ -5563,7 +5706,7 @@ actor TrackerDesk {
         if closes { try requireWritableArchive() }
         var changed = doc
         changed.set("accepted", key)
-        changed.acceptedSkip = skip
+        changed.acceptedSkips = skip.map { [$0] } ?? []
         let lapsed = Self.lapse(&changed, lastOfTask ? .closed : .accepted(stage: key))
         // The owner's acceptance answers a stop at the gate too (task 72):
         // the session that called them goes on.

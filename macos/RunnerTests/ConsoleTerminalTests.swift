@@ -280,6 +280,9 @@ final class ConsoleQuitTests: XCTestCase {
     var deadline: (() -> Void)?
     var replies: [Bool] = []
     var journal: [String] = []
+    var approvals = 0
+    /// How many approvals came before each reply.
+    var approvedByReply: [Int] = []
 
     lazy var quit = ConsoleQuit(
       hasConsoles: { [unowned self] in consoles },
@@ -303,8 +306,66 @@ final class ConsoleQuitTests: XCTestCase {
         deadlines.append(seconds)
         deadline = then
       },
-      reply: { [unowned self] terminate in replies.append(terminate) },
-      note: { [unowned self] line in journal.append(line) })
+      reply: { [unowned self] terminate in
+        replies.append(terminate)
+        approvedByReply.append(approvals)
+      },
+      note: { [unowned self] line in journal.append(line) },
+      approved: { [unowned self] in approvals += 1 })
+  }
+
+  /// The app's own work ends as AppKit is told to go on, not after: what
+  /// AppKit does next may never come back (`TeardownDeadline`).
+  func testAQuitIsApprovedBeforeAppKitIsToldToGoOn() {
+    let world = World()
+    world.consoles = false
+
+    XCTAssertEqual(world.quit.shouldTerminate(), .terminateLater)
+    XCTAssertEqual(world.approvals, 0, "not before Dart is done")
+    world.dartsAnswer?()
+
+    XCTAssertEqual(world.replies, [true])
+    XCTAssertEqual(world.approvedByReply, [1])
+    world.deadline?()
+    XCTAssertEqual(world.approvals, 1, "approved once")
+  }
+
+  func testAQuitAnsweredAtOnceIsApprovedBeforeItReturns() {
+    let world = World()
+    world.consoles = false
+    world.dartAnswersAtOnce = true
+
+    XCTAssertEqual(world.quit.shouldTerminate(), .terminateNow)
+    XCTAssertEqual(world.approvals, 1)
+  }
+
+  /// The deadlines quit too, and are approved as the answers are.
+  func testAQuitPastItsDeadlinesIsApproved() {
+    let unasked = World()
+    unasked.question = .silent
+    XCTAssertEqual(unasked.quit.shouldTerminate(), .terminateLater)
+    unasked.deadline?()
+    XCTAssertEqual(unasked.replies, [true])
+    XCTAssertEqual(unasked.approvedByReply, [1], "the question's deadline")
+
+    let unwritten = World()
+    unwritten.consoles = false
+    XCTAssertEqual(unwritten.quit.shouldTerminate(), .terminateLater)
+    unwritten.deadline?()
+    XCTAssertEqual(unwritten.replies, [true])
+    XCTAssertEqual(unwritten.approvedByReply, [1], "the letting go's deadline")
+  }
+
+  func testACancelledQuitIsNotApproved() {
+    let world = World()
+    world.question = .silent
+    world.owner = false
+
+    XCTAssertEqual(world.quit.shouldTerminate(), .terminateLater)
+    world.dartsQuestionAnswer?(Self.busy)
+
+    XCTAssertEqual(world.replies, [false])
+    XCTAssertEqual(world.approvals, 0)
   }
 
   /// The world goes on with or without consoles, and its last half minute
@@ -713,5 +774,42 @@ final class ShellChildrenTests: XCTestCase {
     type("cat\n", into: sh.master)
     XCTAssertEqual(waitForChildren(of: sh.pid, count: 2), 2)
     XCTAssertEqual(children(of: sh.pid, becoming: ["cat"]), ["cat"])
+  }
+}
+
+final class TeardownDeadlineTests: XCTestCase {
+  private final class World {
+    var waits: [TimeInterval] = []
+    var fire: (() -> Void)?
+    var ends = 0
+
+    lazy var deadline = TeardownDeadline(
+      after: { [unowned self] seconds, then in
+        waits.append(seconds)
+        fire = then
+      },
+      end: { [unowned self] in ends += 1 })
+  }
+
+  /// Measured 2026-12-12: the Dart VM's cleanup waited a minute, and once for
+  /// good, on an isolate letting go of its FSEvents watch.
+  func testTheProcessEndsOnceTheTeardownOutlastsItsSecond() {
+    let world = World()
+
+    world.deadline.arm()
+
+    XCTAssertEqual(world.waits, [1])
+    XCTAssertEqual(world.ends, 0, "not before the second is out")
+    world.fire?()
+    XCTAssertEqual(world.ends, 1)
+  }
+
+  func testArmedTwiceItWaitsOnce() {
+    let world = World()
+
+    world.deadline.arm()
+    world.deadline.arm()
+
+    XCTAssertEqual(world.waits, [1])
   }
 }

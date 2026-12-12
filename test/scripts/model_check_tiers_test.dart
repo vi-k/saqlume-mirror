@@ -410,10 +410,10 @@ void main() {
       process.stdout
           .transform(const SystemEncoding().decoder)
           .listen(said.write);
-      for (var i = 0; i < 200; i++) {
-        if (said.toString().contains('\nnice ')) break;
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-      }
+      await until(
+        "the run's nice",
+        () => said.toString().contains('\nnice ') ? true : null,
+      );
       expect(said.toString(), contains('taken after'));
 
       return process;
@@ -435,11 +435,11 @@ void main() {
       process.stdout
           .transform(const SystemEncoding().decoder)
           .listen(said.write);
-      for (var i = 0; i < 100; i++) {
-        if (said.toString().contains('waiting for a check slot')) break;
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-      }
-      expect(said.toString(), contains('waiting for a check slot'));
+      await until(
+        'a wait for a check slot',
+        () =>
+            said.toString().contains('waiting for a check slot') ? true : null,
+      );
 
       return (process, said);
     }
@@ -453,7 +453,10 @@ void main() {
       expect(await second.exitCode, 0);
       expect(waited(said.toString()), greaterThanOrEqualTo(2));
       final third = await take({'CHECK_SLOTS': '1'});
-      expect(waited(third.stdout as String), lessThanOrEqualTo(1));
+      // A place held for good keeps the third waiting without end; a free
+      // one is taken in a fraction of a second when the Mac is idle, and in
+      // two and more under a full check's load (task 254).
+      expect(waited(third.stdout as String), lessThan(10));
       expect(
         File('${root.path}/.queue/1').readAsStringSync(),
         startsWith('model toy_model fast, '),
@@ -468,9 +471,7 @@ void main() {
         'RELEASE': release,
         'HOLDER': holder,
       });
-      for (var i = 0; i < 50 && !File(holder).existsSync(); i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-      }
+      await until('the holder', () => File(holder).existsSync() ? true : null);
       final pid = File(holder).readAsStringSync().trim();
       for (final signal in ['-TERM', '-INT', '-HUP']) {
         await Process.run('kill', [signal, pid]);
@@ -511,25 +512,23 @@ void main() {
             'PATH': '${slow.path}:${queue['PATH']}',
           },
         );
-        for (var i = 0; i < 100 && !started.existsSync(); i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 100));
-        }
-        expect(started.existsSync(), isTrue);
+        await until('a holder', () => started.existsSync() ? true : null);
         final holder = started.readAsStringSync().trim();
         addTearDown(() => Process.run('kill', ['-KILL', holder]));
         killed.kill(ProcessSignal.sigkill);
         await killed.exitCode;
         gate.createSync();
         // The orphan holder goes by itself, without a place.
-        var gone = false;
-        for (var i = 0; i < 100 && !gone; i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 100));
-          gone = (await Process.run('kill', ['-0', holder])).exitCode != 0;
-        }
-        expect(gone, isTrue, reason: 'the orphan holder still runs');
-        final next = await take({'CHECK_SLOTS': '1'})
-            .timeout(const Duration(seconds: 10));
-        expect(waited(next.stdout as String), lessThanOrEqualTo(1));
+        await until(
+          'end of the orphan holder',
+          () async => (await Process.run('kill', ['-0', holder])).exitCode != 0
+              ? true
+              : null,
+        );
+        // A place left taken keeps the next run waiting without end; under
+        // a full check's load a free one takes seconds (task 254).
+        final next = await take({'CHECK_SLOTS': '1'}).timeout(patience);
+        expect(waited(next.stdout as String), lessThan(10));
       },
     );
 
@@ -585,7 +584,7 @@ void main() {
           'CHECK_SLOTS': '1',
           'PATH': '${said.path}:${queue['PATH']}',
         },
-      ).timeout(const Duration(seconds: 20));
+      ).timeout(patience);
       expect(result.exitCode, 0, reason: '${result.stderr}');
       expect(result.stdout, matches(RegExp(r'^A model A ', multiLine: true)));
       expect(result.stdout, matches(RegExp(r'^B model B ', multiLine: true)));
@@ -612,7 +611,7 @@ void main() {
     test('a run inside a check takes no place of its own', () async {
       await hold({'CHECK_SLOTS': '1', 'RELEASE': '${root.path}/.never'});
       final inside = await take({'CHECK_SLOTS': '1', 'CHECK_QUEUE_OUTER': '1'})
-          .timeout(const Duration(seconds: 10));
+          .timeout(patience);
       expect(inside.stdout, contains("inside a check's slot"));
       expect(inside.stdout, isNot(contains('check slot')));
       expect(inside.stdout, contains('share 14 18432m'));

@@ -55,6 +55,11 @@ struct TrackerItem: Equatable, Sendable, Codable {
     var marked = false
     /// The number of the wait the item is in (`TrackerDocument.waitSince`).
     var waitSince: Int? = nil
+    /// The wait a task at work is in while it stands on a gate the owner
+    /// let it go on at with Continue, the session's call answered: their
+    /// acceptance of the gate is still open there (task 231, Б1, and its
+    /// first review, finding 8). Nil otherwise, which the wire leaves out.
+    var resumedWait: Int? = nil
     /// The number of the release a task is in (the header's `release`).
     var release: Int? = nil
     /// Whether a release is the next one (the header's `next`).
@@ -104,7 +109,7 @@ struct TrackerItem: Equatable, Sendable, Codable {
     private enum CodingKeys: String, CodingKey {
         case number, folder, isEpic, epic, title, status, order, created, closed, entries
         case images, headerBroken, duplicate, session, mode, tags, type
-        case stage, entered, skipped, accepted, heard, atGate, marked, waitSince
+        case stage, entered, skipped, accepted, heard, atGate, marked, waitSince, resumedWait
         case isRelease, release, next, foundIn, waits, woke, offers, stamp, limits
         case heldBy, heldBefore, closeOrder, sessionProcess, heardProcess
     }

@@ -372,6 +372,7 @@ final class ConsoleQuit {
   private let after: (TimeInterval, @escaping () -> Void) -> Void
   private let reply: (Bool) -> Void
   private let note: (String) -> Void
+  private let approved: () -> Void
   private var waiting = false
 
   init(
@@ -385,7 +386,8 @@ final class ConsoleQuit {
       DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: then)
     },
     reply: @escaping (Bool) -> Void = { NSApp.reply(toApplicationShouldTerminate: $0) },
-    note: @escaping (String) -> Void = ConsoleJournal.note
+    note: @escaping (String) -> Void = ConsoleJournal.note,
+    approved: @escaping () -> Void = {}
   ) {
     self.hasConsoles = hasConsoles
     self.question = question
@@ -394,6 +396,7 @@ final class ConsoleQuit {
     self.after = after
     self.reply = reply
     self.note = note
+    self.approved = approved
   }
 
   /// The answer to `applicationShouldTerminate`.
@@ -411,6 +414,9 @@ final class ConsoleQuit {
       guard let self, finished == nil else { return }
       finished = quit
       self.waiting = false
+      // Before AppKit hears it: what AppKit does with a yes may never come
+      // back (`TeardownDeadline`).
+      if quit { self.approved() }
       if returned { self.reply(quit) }
     }
     let letGo: () -> Void = { [weak self] in
@@ -491,5 +497,55 @@ final class ConsoleQuit {
     }
     defer { escape.map(NSEvent.removeMonitor) }
     return alert.runModal() == .alertSecondButtonReturn
+  }
+}
+
+/// The end of the process once its quit is approved, however long the
+/// teardown after it takes.
+///
+/// A yes to `applicationShouldTerminate` has AppKit post
+/// `willTerminate`, and Flutter's engine answers it by shutting the Dart VM
+/// down, which waits for every isolate to end. An isolate holding a
+/// `Directory.watch` ends by letting go of its FSEvents stream, and that
+/// waits for `fseventsd`: on 2026-12-12 the window stood frozen on the
+/// screen for a minute after its yes, twice, and once for good, until the
+/// owner forced it; once more the letting go crashed in `CFRelease`. All the
+/// while the process held no lock and no console, and the next copy could
+/// not start: Launch Services still had this one. Nothing of the app's is
+/// written in the teardown: Dart writes the world and lets its consoles go
+/// before the yes, or its three seconds for that run out and the quit goes on
+/// as it always did, and the teardown stops Dart's main isolate before it
+/// waits on the others. So past [grace] the process ends where the teardown
+/// stands.
+final class TeardownDeadline {
+  /// Nothing in the teardown is the app's to wait for, and the window stands
+  /// frozen on the screen while it runs: the healthy ends measured on
+  /// 2026-12-12 took 2 to 13 s from the yes.
+  static let grace: TimeInterval = 1
+
+  private let after: (TimeInterval, @escaping () -> Void) -> Void
+  private let end: () -> Void
+  private var armed = false
+
+  init(
+    // Not the main queue: the teardown is what holds it.
+    after: @escaping (TimeInterval, @escaping () -> Void) -> Void = { seconds, then in
+      DispatchQueue.global(qos: .userInitiated).asyncAfter(
+        deadline: .now() + seconds, execute: then)
+    },
+    end: @escaping () -> Void = {
+      ConsoleJournal.note("quit: the teardown outlasted \(Int(TeardownDeadline.grace)) s; ended")
+      _exit(0)
+    }
+  ) {
+    self.after = after
+    self.end = end
+  }
+
+  /// Called as the quit is approved, on the main thread.
+  func arm() {
+    guard !armed else { return }
+    armed = true
+    after(Self.grace, end)
   }
 }

@@ -61,6 +61,7 @@ TrackerItem _task({
   int? waitSince = 5,
   Map<String, Object?>? limits,
   List<Map<String, Object?>>? offers,
+  int? resumedWait,
 }) => TrackerItem.fromJson({
   'number': 72,
   'folder': '72-limits',
@@ -73,6 +74,7 @@ TrackerItem _task({
   'wait_since': ?waitSince,
   'limits': ?limits,
   'offers': ?offers,
+  'resumed_wait': ?resumedWait,
 });
 
 Finder _key(String key) => find.byKey(ValueKey(key));
@@ -327,6 +329,47 @@ void main() {
       expect(asked.asked, [3]);
     });
 
+    test('let go on at a gate with Continue, the gate is accepted still, '
+        'on a gate only (the first review of task 231, finding 8)', () {
+      final resumed = trackerStageActions(
+        _task(stage: 'trial', waitSince: null, resumedWait: 6),
+        _gatedRef,
+      );
+      expect(resumed.acceptStage, isTrue);
+      expect(resumed.returnTo, isEmpty);
+      expect(resumed.accepted?.toJson(), containsPair('since', 6));
+      expect(resumed.accepted?.toJson(), containsPair('stage', 'trial'));
+      final atWork = trackerStageActions(
+        _task(stage: 'trial', waitSince: null),
+        _gatedRef,
+      );
+      expect(atWork.accepted, isNull);
+      final offGate = trackerStageActions(
+        _task(stage: 'build', waitSince: null, resumedWait: 6),
+        _gatedRef,
+      );
+      expect(offGate.accepted, isNull);
+      final onLast = trackerStageActions(
+        _task(stage: 'acceptance', waitSince: null, resumedWait: 6),
+        _gatedRef,
+      );
+      expect(onLast.accepted, isNull);
+    });
+
+    test('let go on at a gate with Continue, the phrase names its task even '
+        'alone: the console gives bare words to one on review only (the '
+        'second review of task 231, finding 3)', () {
+      final actions = trackerStageActions(
+        _task(stage: 'trial', waitSince: null, resumedWait: 6),
+        _gatedRef,
+      );
+      final words = lookupAppLocalizations(const Locale('en'));
+      expect(
+        trackerStageByWordLine(words, actions),
+        words.trackerStageAcceptByPhrase('#72 accept trial'),
+      );
+    });
+
     test('a task on review with counts and no stop is accepted as ever', () {
       final actions = trackerStageActions(
         _task(
@@ -550,7 +593,7 @@ void main() {
       expect(find.text(words.trackerStageAccept), findsOneWidget);
       expect(find.text(words.trackerLimitGoOn), findsOneWidget);
       expect(
-        find.text(words.trackerLimitAcceptOrContinueByWord('accept trial')),
+        find.text(words.trackerLimitAcceptOrContinueByWord('#72 accept trial')),
         findsOneWidget,
       );
       await tester.tap(_key('tracker-card-stage-accept-stage'));

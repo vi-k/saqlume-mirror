@@ -927,7 +927,12 @@ extension LiveHelperDaemon {
                 && (item.isEpic
                     ? TrackerDesk.waitsOnWords(item, in: workflow)
                     : task(item) && item.status == .review
-                        && (item.limits?.over == nil || TrackerDesk.acceptanceAnswersStop(item, in: workflow)))
+                        && (item.limits?.over == nil || TrackerDesk.acceptanceAnswersStop(item, in: workflow))
+                        // Let go on at its gate with Continue, the gate's
+                        // acceptance still open (the first review of task
+                        // 231, finding 9).
+                        || task(item) && item.status == .working && item.resumedWait != nil
+                        && TrackerDesk.acceptanceOpenAfterContinue(item, in: workflow))
         }
         let stopped = index.items.filter { task($0) && mine($0) && $0.limits?.over != nil }
         func stage(of item: TrackerItem) -> String? { item.isEpic ? item.atGate : item.stage }

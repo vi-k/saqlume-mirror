@@ -257,7 +257,10 @@ enum TrackerScan {
             woke: isEpic || isRelease ? nil : doc.woke,
             offers: isRelease ? nil : TrackerItemOffer.list(doc.offers))
         item.stamp = stamp(text: text, folder: entry.path, names: names)
-        if !isEpic, !isRelease { item.limits = TrackerItemLimits(doc) }
+        if !isEpic, !isRelease {
+            item.limits = TrackerItemLimits(doc)
+            item.resumedWait = TrackerDesk.resumedWait(doc)
+        }
         item.heldBy = doc.heldBy
         item.heldBefore = doc.heldBefore
         item.closeOrder = doc.closeOrder

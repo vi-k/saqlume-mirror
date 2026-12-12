@@ -32,6 +32,51 @@ final class TrackerRouteTests: XCTestCase {
 
     /// The tracker's own history: a git inside `.tracker` from its making,
     /// and every change after is a commit there with what it did.
+    /// At the session's call on a gate, and after the owner's Continue
+    /// there, the gate's acceptance is a way the session may suggest: the
+    /// words accept it either way (task 231, Б1, and its first review,
+    /// finding 9).
+    func testGateSuggestionWhenCallIsStoppedAndAfterContinue() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        func agent(_ kind: HelperRouteKind, _ payload: [String: JSONValue]) async throws -> HelperRouteResponse {
+            try await running.daemon.handle(try Self.agent(kind, payload), context: Self.sessionCaller)
+        }
+        func suggest(_ ways: [String]) async -> String? {
+            await Self.failureCode {
+                try await running.daemon.handle(
+                    .setSummary(overall: nil, now: nil, suggestions: ways), context: Self.sessionCaller)
+            }
+        }
+        _ = try await agent(.takeTask, ["task": .number(1)])
+        _ = try await agent(.setStage, ["task": .number(1), "stage": .string("requirements")])
+        let handed = try await agent(.setTask, ["task": .number(1), "status": .string("review"), "reason": .string("Need the owner")])
+        guard case let .string(accept)? = handed.payload["accept_word"],
+              case let .string(goOn)? = handed.payload["continue_word"]
+        else { return XCTFail("expected both phrases: \(handed.payload)") }
+        let before = await suggest([accept, goOn])
+        XCTAssertNil(before)
+        let doc = TrackerFormat.parse(try Self.taskFile(project))
+        try await Self.owner(project, running, [
+            "kind": .string("stage_limit"), "number": .number(1), "stage": .string("requirements"),
+            "since": .number(Double(doc.wait)), "action": .string("one_more"),
+        ], delivered: nil)
+        let after = await suggest([accept])
+        XCTAssertNil(after)
+        _ = try await running.daemon.handle(.hookEvent(HookEvent(
+            vendor: .claude, event: "UserPromptSubmit", sessionID: Self.claudeSession,
+            cwdBasename: (project as NSString).lastPathComponent, timestamp: fixture.clock.now(),
+            prompt: accept
+        )), context: .unknown)
+        let passed = try await agent(.setStage, ["task": .number(1), "stage": .string("design")])
+        XCTAssertEqual(passed.payload["stage"], .string("design"))
+        await running.runtime.shutdown()
+    }
+
     func testEveryChangeIsCommitted() async throws {
         guard let git = TrackerHistory.git() else { throw XCTSkip("no git on this machine") }
         let (fixture, running) = try await Self.start()

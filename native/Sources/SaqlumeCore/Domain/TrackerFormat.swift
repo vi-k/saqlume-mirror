@@ -469,12 +469,18 @@ struct TrackerDocument: Equatable, Sendable {
         header.removeAll { ["accepted", "accepted_skips", "heard", "heard_process"].contains($0.key) }
     }
 
-    /// The stage after the accepted one that the owner let the session pass
-    /// over with the acceptance (the header's `accepted_skips`, task 267).
-    var acceptedSkip: String? {
-        get { nonEmpty("accepted_skips") }
+    /// The stages after the accepted one that the owner let the session pass
+    /// over with the acceptance (the header's `accepted_skips`): the one of
+    /// their press (task 267), or those their accepting words named, kept
+    /// with the acceptance through a stop (task 231).
+    var acceptedSkips: [String] {
+        get { keys("accepted_skips") }
         set {
-            if let newValue { set("accepted_skips", newValue) } else { header.removeAll { $0.key == "accepted_skips" } }
+            if newValue.isEmpty {
+                header.removeAll { $0.key == "accepted_skips" }
+            } else {
+                set("accepted_skips", newValue.joined(separator: ","))
+            }
         }
     }
 

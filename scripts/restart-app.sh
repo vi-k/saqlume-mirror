@@ -34,6 +34,16 @@
 # finds the test host as well, and does not list its own ancestors, so the
 # waits go by the lock and the pid.
 #
+# A yes is not the end of the process: AppKit then tears the app down, and a
+# window built before task 259 waited there on its Dart VM, a minute on
+# 2026-12-12 and once for good. A window that said yes and is still there
+# after GONE seconds is ended, TERM and then KILL: its consoles are let go or
+# its three seconds for them ran out, its main isolate is stopped by the
+# teardown, its lock is given up, and Launch Services hands every launch to
+# it while it lingers. One this script did not ask — a copy left by
+# an earlier run, or one whose own quit waits for the owner without the lock —
+# is waited for and never ended.
+#
 # With SAQLUME_APP_LOG set to a path, the window's own output, the Flutter
 # errors of a debug build among it, goes to that file; `open` drops it
 # otherwise.
@@ -49,11 +59,17 @@ LOCK="$(getconf DARWIN_USER_TEMP_DIR)com.saqlume.Saqlume.app.lock"
 # How long the quit waits for the owner's answer. AppleScript's own default is
 # two minutes, and an answer given after it still quits the window.
 PATIENCE=3600
+# How long a window that said yes may take to go. One of this build goes in a
+# second (macos/Runner/ConsoleTerminal.swift, `TeardownDeadline`); 13 s is the
+# longest healthy end of an older one measured.
+GONE=20
 
 if [[ ! -d "${BUNDLE}" ]]; then
   echo "no bundle at ${BUNDLE}" >&2
   exit 1
 fi
+# As the process's own path names it: the copies of this bundle are found by it.
+BUNDLE="$(cd "${BUNDLE}" && pwd -P)"
 
 # Sends the quit Apple event to the process of the pid given and waits for its
 # answer as long as given. Says the answer's error number, 0 for none: -128 is
@@ -85,6 +101,51 @@ holder() {
   fi
 }
 
+# The program of this bundle, as a copy's command line starts.
+PROGRAM="${BUNDLE}/Contents/MacOS/saqlume"
+
+# `ps` in UTF-8 whatever the caller's locale: in the C locale it writes the
+# bytes of a name past ASCII as `M-…`, and a path in Cyrillic matched nothing.
+cps() {
+  LC_ALL=en_US.UTF-8 ps "$@"
+}
+
+# The command line of the pid given; nothing when it is gone.
+command_of() {
+  cps -ww -o command= -p "$1" 2>/dev/null || true
+}
+
+# Whether the pid given still runs the command line given. By the command
+# line, not by the pid alone: a pid that went is given to the next process,
+# and a signal would then go to it. The line is the process's own, read
+# before: the window may be a copy of another bundle than the one launched.
+runs() {
+  [[ -n "$2" && "$(command_of "$1")" == "$2" ]]
+}
+
+# Whether the pid given, running the command line given, is gone within the
+# seconds given.
+gone() {
+  local _
+  for _ in $(seq 1 $(($2 * 4))); do
+    runs "$1" "$3" || return 0
+    sleep 0.25
+  done
+  ! runs "$1" "$3"
+}
+
+# The copies of this bundle still running, the window among them. `ps`, not
+# `pgrep`: `pgrep -f` takes the path for a pattern, `[Debug]` and the dot in
+# `.app` among it, and leaves its own ancestors out.
+copies() {
+  local pid command
+  cps -axww -o pid=,command= | while read -r pid command; do
+    if [[ "${command}" == "${PROGRAM}" || "${command}" == "${PROGRAM} "* ]]; then
+      echo "${pid}"
+    fi
+  done
+}
+
 # The pids from this script up to launchd.
 ancestors() {
   local pid=$$
@@ -95,6 +156,9 @@ ancestors() {
 }
 
 window="$(holder)"
+# Read before the quit, while it runs: what the waits below know it by.
+window_command=""
+[[ -z "${window}" ]] || window_command="$(command_of "${window}")"
 # Read whole first: `grep -q` leaving the pipe early would fail the pipe under
 # pipefail, and the check with it.
 chain="$(ancestors)"
@@ -135,15 +199,44 @@ if [[ -n "${window}" ]]; then
     ;;
   esac
   # Quitting lets the consoles go first, which takes up to three seconds.
-  for _ in $(seq 1 40); do
-    kill -0 "${window}" 2>/dev/null || break
-    sleep 0.25
-  done
-  if kill -0 "${window}" 2>/dev/null; then
-    echo "the window (pid ${window}) did not quit in 10 s; left it running" >&2
-    exit 1
+  if ! gone "${window}" "${GONE}" "${window_command}"; then
+    if [[ "${answer}" != 0 ]]; then
+      echo "the window (pid ${window}) did not quit in ${GONE} s;" \
+        "left it running" >&2
+      exit 1
+    fi
+    echo "the window (pid ${window}) said yes and is still there after" \
+      "${GONE} s: ending it" >&2
+    ! runs "${window}" "${window_command}" ||
+      kill -TERM "${window}" 2>/dev/null || true
+    if ! gone "${window}" 5 "${window_command}"; then
+      ! runs "${window}" "${window_command}" ||
+        kill -KILL "${window}" 2>/dev/null || true
+      if ! gone "${window}" 5 "${window_command}"; then
+        echo "the window (pid ${window}) outlived KILL" >&2
+        exit 1
+      fi
+    fi
   fi
 fi
+
+# A copy that quit before this run and still lingers: the launch would go to
+# it. It is not ours to end.
+for pid in $(copies); do
+  # The window this script runs in, quitting: the lock went at the start of
+  # its quit, and its plaque may wait for the owner.
+  if grep -qx "${pid}" <<<"${chain}"; then
+    echo "a copy of the app (pid ${pid}) that is quitting is an ancestor of" \
+      "this script: its quit could end this agent's session; restart it by" \
+      "hand" >&2
+    exit 5
+  fi
+  if ! gone "${pid}" "${GONE}" "$(command_of "${pid}")"; then
+    echo "a copy of the app (pid ${pid}) without the window's lock is still" \
+      "running after ${GONE} s; quit it or end it, then run this again" >&2
+    exit 1
+  fi
+done
 
 # Bash 3.2 calls an empty array unbound under set -u: spelled so it is not.
 output=()

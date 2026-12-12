@@ -86,7 +86,16 @@ class AppDelegate: FlutterAppDelegate {
     ask: { [weak self] done in
       guard let self else { return done() }
       self.beforeQuit(then: done)
+    },
+    // What the app does at its end is done here, before AppKit hears the
+    // yes: the teardown after it may hold the main thread until the deadline
+    // ends the process, before `willTerminate` reaches the watcher.
+    approved: { [weak self] in
+      self?.focusWatcher.stop()
+      self?.teardownDeadline.arm()
     })
+  /// See `TeardownDeadline`.
+  private let teardownDeadline = TeardownDeadline()
   /// The consent plaque in a corner of the screen while the window is out of
   /// sight. Its answers go back to the window as the plaque's own do; a press
   /// on the rest of it shows the window, by the owner's own click, and opens

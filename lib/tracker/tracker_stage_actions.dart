@@ -272,13 +272,24 @@ TrackerStageActions trackerStageActions(
   if (item.isEpic || item.isRelease) {
     key = item.closed == null ? trackerStageKey(item.atGate) : null;
   } else {
-    key = item.status == TrackerStatus.review ? trackerStageOf(item) : null;
+    // At work on a gate the owner let it go on at with «Continue», the
+    // gate's acceptance is still open (task 231, Б1).
+    key = item.status == TrackerStatus.review || item.resumedWait != null
+        ? trackerStageOf(item)
+        : null;
   }
   if (key == null) return TrackerStageActions.none;
   final at = cycle.indexWhere((stage) => stage.id == key);
   final inCycle = at >= 0;
   final isTask = !item.isEpic && !item.isRelease;
   final last = isTask && inCycle && at == cycle.length - 1;
+  // Let go on at a gate before its last stage only, as the helper takes
+  // the press (`TrackerDesk.acceptStage`).
+  final resumed = isTask && item.status != TrackerStatus.review;
+  if (resumed && !(inCycle && cycle[at].gate && !last)) {
+    return TrackerStageActions.none;
+  }
+  final since = resumed ? item.resumedWait : item.waitSince;
   // A release's gate before its last stage, as the helper's
   // `TrackerStageRules.publishes` tells it.
   final publishes =
@@ -288,8 +299,7 @@ TrackerStageActions trackerStageActions(
   // «Accept» for a stale one while the session that heard it lives.
   final acceptedLast =
       last && heardLive && trackerStageKey(item.accepted) == key;
-  final accepts =
-      (inCycle || isTask) && item.waitSince != null && !acceptedLast;
+  final accepts = (inCycle || isTask) && since != null && !acceptedLast;
   final heldBack =
       publishes && accepts && (composition == null || moving.isNotEmpty);
   // The helper reads the owner's words at a gate of the task's cycle
@@ -309,15 +319,21 @@ TrackerStageActions trackerStageActions(
     accept: accepts && last,
     acceptStage: accepts && !last && !heldBack,
     byWord: byWord,
+    // Let go on, the task is at work: the console gives bare words only
+    // to one on review, so they carry its number (the second review of
+    // task 231, finding 3).
     byNumber:
-        byWord && around.any((other) => _sharesTheWords(item, other, ref)),
+        byWord &&
+        (resumed || around.any((other) => _sharesTheWords(item, other, ref))),
     phrase: byWord ? phrase : null,
     acceptedLast: acceptedLast,
+    // Let go on, the task is at work: «Return ▾» is no answer here.
     returnTo: [
-      for (final stage in inCycle ? cycle.take(at + 1) : cycle) stage.id,
+      if (!resumed)
+        for (final stage in inCycle ? cycle.take(at + 1) : cycle) stage.id,
     ],
     stage: key,
-    since: item.waitSince,
+    since: since,
     names: {for (final stage in cycle) stage.id: stage.name},
     publishes: publishes,
     heldBack: heldBack,
@@ -782,10 +798,14 @@ class _TrackerStageButtonsState extends State<TrackerStageButtons> {
     // A quiet line under «Accept stage» or «Continue»: the owner's word
     // does it too (tasks 72 and 170).
     // At a stop, «continue» does; at a gate's own stop the acceptance too
-    // (task 231), unless a question holds it (task 267).
+    // (task 231), unless a question holds it (task 267), named with the
+    // task's number: the session may wait at another gate as well (the
+    // first review of task 231, finding 10).
     final byWord = actions.over != null
         ? (actions.byWord && actions.phrase != null && !actions.held
-              ? words.trackerLimitAcceptOrContinueByWord(actions.phrase!)
+              ? words.trackerLimitAcceptOrContinueByWord(
+                  '#${actions.number} ${actions.phrase}',
+                )
               : words.trackerLimitContinueByWord)
         : trackerStageByWordLine(words, actions);
     final asked = actions.held

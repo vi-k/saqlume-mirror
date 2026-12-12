@@ -9,6 +9,7 @@
 /// what is here is that file's.
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -23,6 +24,31 @@ void write(String path, String text) {
     ..createSync(recursive: true)
     ..writeAsStringSync(text);
 }
+
+/// How long a case waits for a run to get somewhere. A toy run takes up to
+/// ten seconds to start its worlds at a load of 40, and more under the load
+/// of a full check: the ten seconds the cases waited ran out (task 254).
+const patience = Duration(seconds: 60);
+
+/// What [found] gives once it is not null, asked every tenth of a second
+/// for [patience]; fails naming [what] when it never is.
+Future<T> until<T extends Object>(
+  String what,
+  FutureOr<T?> Function() found,
+) async {
+  final watch = Stopwatch()..start();
+  while (true) {
+    if (await found() case final T value) return value;
+    if (watch.elapsed > patience) {
+      fail('no $what in ${patience.inSeconds} s');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+  }
+}
+
+/// The lines of [file], none while it is not there.
+List<String> linesOf(File file) =>
+    file.existsSync() ? file.readAsLinesSync() : const [];
 
 /// The worlds a run of `worlds` checked rather than skipped, after it
 /// exited `code`.

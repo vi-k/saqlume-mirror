@@ -312,6 +312,7 @@ final class TrackerItem {
     this.atGate,
     this.marked = false,
     this.waitSince,
+    this.resumedWait,
     this.isRelease = false,
     this.release,
     this.next = false,
@@ -362,6 +363,8 @@ final class TrackerItem {
     atGate: json['at_gate'] as String?,
     marked: json['marked'] == true,
     waitSince: (json['wait_since'] as num?)?.toInt(),
+    // None from a helper from before it: no acceptance after Continue.
+    resumedWait: (json['resumed_wait'] as num?)?.toInt(),
     isRelease: json['is_release'] as bool? ?? false,
     release: (json['release'] as num?)?.toInt(),
     next: json['next'] as bool? ?? false,
@@ -580,6 +583,11 @@ final class TrackerItem {
   /// (on review, a task at work stopped for time, or an epic at a gate): an
   /// "Accept stage" names it, and one pressed in a wait gone by is refused.
   final int? waitSince;
+
+  /// The wait of a task at work on a gate the owner let it go on at with
+  /// «Continue», the session's call answered: «Accept stage» there names it
+  /// (task 231, Б1, and its first review, finding 8).
+  final int? resumedWait;
 
   /// Whether the task carries [tag], whatever its case, as the helper keeps
   /// each tag once, composed (`TrackerFormat.tags`).

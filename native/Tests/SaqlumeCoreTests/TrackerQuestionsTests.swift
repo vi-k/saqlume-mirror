@@ -387,12 +387,12 @@ final class TrackerQuestionsTests: XCTestCase {
         let file = try await taskOn("requirements", desk)
         _ = try await status(desk, .review)
         _ = try await accept(desk, "requirements", file, skip: "design")
-        XCTAssertEqual(doc(file).acceptedSkip, "design")
+        XCTAssertEqual(doc(file).acceptedSkips, ["design"])
         XCTAssertTrue(notes(file).contains("stage design may be skipped, by owner"))
         // The design is a gate: without their word no session passes it.
         let index = try await stage(desk, "plan", skip: "the owner let it pass")
         XCTAssertEqual(index.item(1)?.stage, "plan")
-        XCTAssertNil(doc(file).acceptedSkip)
+        XCTAssertEqual(doc(file).acceptedSkips, [])
         XCTAssertTrue(notes(file).contains("stage design skipped by app on the owner's word: accept and skip"))
     }
 
@@ -405,7 +405,7 @@ final class TrackerQuestionsTests: XCTestCase {
             XCTAssertEqual(refused, .stageStale(1), skip)
         }
         _ = try await accept(desk, "design", file)
-        XCTAssertNil(doc(file).acceptedSkip)
+        XCTAssertEqual(doc(file).acceptedSkips, [])
     }
 
     func testTheSkipGoesWithTheAcceptance() async throws {
@@ -414,7 +414,7 @@ final class TrackerQuestionsTests: XCTestCase {
         _ = try await status(desk, .review)
         _ = try await accept(desk, "requirements", file, skip: "design")
         _ = try await status(desk, .review)
-        XCTAssertNil(doc(file).acceptedSkip)
+        XCTAssertEqual(doc(file).acceptedSkips, [])
         _ = try await accept(desk, "requirements", file)
         let held = await refusal { try await self.stage(desk, "plan", skip: "no need") }
         XCTAssertEqual(held, .gateSkip(1, "design"))
@@ -428,6 +428,6 @@ final class TrackerQuestionsTests: XCTestCase {
         _ = try await desk.apply(.setStatus(number: 1, status: .done, workflow: workflow))
         let index = try await desk.apply(.reopen(number: 1))
         let back = try XCTUnwrap(index.item(1)?.folder) + "/task.md"
-        XCTAssertNil(doc(back).acceptedSkip)
+        XCTAssertEqual(doc(back).acceptedSkips, [])
     }
 }

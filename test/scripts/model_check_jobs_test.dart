@@ -81,8 +81,9 @@ void main() {
     });
 
     /// Sends TERM to a run of `worlds` once `waits` of them are waiting, or
-    /// `after` it started, and asks that nothing of it lives on.
-    Future<void> stopped(
+    /// `after` it started, and asks that nothing of it lives on; gives the
+    /// time from the TERM to the run's exit.
+    Future<Duration> stopped(
       List<String> worlds,
       Map<String, String> environment, {
       int waits = 0,
@@ -98,11 +99,13 @@ void main() {
         environment: {...base, ...jobs, 'SLOW': '30', ...environment},
       );
       await Future<void>.delayed(after);
-      for (var i = 0; i < 100 && waits > 0; i++) {
-        if (pids.existsSync() && pids.readAsLinesSync().length >= waits) break;
-        await Future<void>.delayed(const Duration(milliseconds: 100));
+      if (waits > 0) {
+        final seen = await until('$waits waits', () {
+          final lines = linesOf(pids);
+          return lines.length >= waits ? lines : null;
+        });
+        expect(seen, hasLength(waits));
       }
-      if (waits > 0) expect(pids.readAsLinesSync(), hasLength(waits));
       if (killJob != null) {
         // Its shell only: what it started is left to the run.
         final job = File('${root.path}/.jobs')
@@ -113,17 +116,17 @@ void main() {
         await Process.run('kill', ['-KILL', job]);
         await Future<void>.delayed(const Duration(milliseconds: 300));
       }
+      final stop = Stopwatch()..start();
       process.kill(ProcessSignal.sigterm);
       if (again != null) {
         await Future<void>.delayed(again);
         process.kill(ProcessSignal.sigint);
       }
+      final code = await process.exitCode;
+      final took = stop.elapsed;
       // Before its trap is set the run has started no world: TERM ends it
       // as any process.
-      expect(
-        await process.exitCode,
-        after == Duration.zero ? 130 : anyOf(130, -15),
-      );
+      expect(code, after == Duration.zero ? 130 : anyOf(130, -15));
       // A wait that started after TERM writes its pid too.
       await Future<void>.delayed(const Duration(milliseconds: 500));
       for (final pid
@@ -139,6 +142,8 @@ void main() {
             .where((name) => name.startsWith('copy.')),
         isEmpty,
       );
+
+      return took;
     }
 
     test('TERM stops every world and takes its copies away', () async {
@@ -152,14 +157,15 @@ void main() {
         environment: {...base, ...jobs, 'SLOW': '30', 'LINGER': '1'},
       );
       final pids = File('${root.path}/.pids');
-      for (var i = 0; i < 100; i++) {
-        if (pids.existsSync() && pids.readAsLinesSync().length >= 3) break;
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-      }
-      final waits = pids.readAsLinesSync();
+      final waits = await until('3 waits', () {
+        final lines = linesOf(pids);
+        return lines.length >= 3 ? lines : null;
+      });
       expect(waits, hasLength(3));
+      final stop = Stopwatch()..start();
       process.kill(ProcessSignal.sigterm);
       expect(await process.exitCode, 130);
+      stop.stop();
       // No delay: what the run started is gone as it exits.
       for (final pid in waits) {
         final alive = await Process.run('kill', ['-0', pid]);
@@ -167,10 +173,17 @@ void main() {
         expect(alive.exitCode, isNot(0), reason: 'pid $pid outlived the run');
       }
       // And it ended on its own, given time, not by a KILL straight away.
-      expect(
-        File('${root.path}/.pids.gone').readAsLinesSync().toSet(),
-        waits.toSet(),
-      );
+      // Under a full check's load a wait at nice 10 got no turn in the ten
+      // seconds the run gives it, and the run's KILL ended it (task 254):
+      // a wait that did not end by itself is right only after them.
+      final gone = linesOf(File('${root.path}/.pids.gone')).toSet();
+      if (!gone.containsAll(waits)) {
+        expect(
+          stop.elapsed,
+          greaterThanOrEqualTo(const Duration(seconds: 10)),
+          reason: 'only ${gone.length} of 3 waits ended by themselves',
+        );
+      }
     });
 
     test('a dead job whose group emptied gets no signal at a stop', () async {
@@ -180,10 +193,7 @@ void main() {
         environment: {...base, ...jobs, 'SLOW': '30', 'KILLS': '1'},
       );
       final pids = File('${root.path}/.pids');
-      for (var i = 0; i < 100; i++) {
-        if (pids.existsSync() && pids.readAsLinesSync().length >= 3) break;
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-      }
+      await until('3 waits', () => linesOf(pids).length >= 3 ? true : null);
       final other = File('${root.path}/.jobs')
           .readAsLinesSync()
           .lastWhere((line) => line.startsWith('other '))
@@ -195,7 +205,8 @@ void main() {
       for (final pid in (group.stdout as String).trim().split('\n')) {
         if (pid.isNotEmpty) await Process.run('kill', ['-KILL', pid]);
       }
-      await Future<void>.delayed(const Duration(milliseconds: 800));
+      // The run sees the job dead, asks after its group and finds it empty.
+      await _lookedAt(other);
       process.kill(ProcessSignal.sigterm);
       expect(await process.exitCode, 130);
       final kills = File('${root.path}/.kills')
@@ -220,11 +231,7 @@ void main() {
         environment: {...base, ...jobs, 'SLOW': '30', 'LINGER': '1'},
       );
       final pids = File('${root.path}/.pids');
-      for (var i = 0; i < 100; i++) {
-        if (pids.existsSync() && pids.readAsLinesSync().isNotEmpty) break;
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-      }
-      final wait = pids.readAsLinesSync().single;
+      final wait = await until('a wait', () => linesOf(pids).singleOrNull);
       final job = File('${root.path}/.jobs')
           .readAsLinesSync()
           .single
@@ -238,9 +245,9 @@ void main() {
     });
 
     test('a world that ignores TERM is KILLed after ten seconds', () async {
-      final watch = Stopwatch()..start();
-      await stopped(['fixed', 'other'], {'DEAF': '1'}, waits: 2);
-      expect(watch.elapsed, lessThan(const Duration(seconds: 40)));
+      // From the TERM: the worlds may take a minute to start under load.
+      final took = await stopped(['fixed', 'other'], {'DEAF': '1'}, waits: 2);
+      expect(took, lessThan(const Duration(seconds: 40)));
     });
 
     test('a group gone empty gets no KILL meant for another', () async {
@@ -298,39 +305,20 @@ void main() {
     });
 
     test('TERM leaves alone a job that is done and not printed', () async {
-      // other is done after two seconds, fixed holds the print for six.
+      // other is done after five seconds, fixed holds the print for
+      // fifteen: room for the case to come in between under load.
       final process = await Process.start(
         'bash',
         ['$model/check.sh', ...all],
-        environment: {...base, ...jobs, 'SLOW': '2', 'KILLS': '1'},
+        environment: {...base, ...jobs, 'SLOW': '5', 'KILLS': '1'},
       );
-      // Done: other's code written (it is the second world), and a moment
-      // for the run to take it off.
-      var done = false;
-      for (var i = 0; i < 100 && !done; i++) {
-        final build = Directory('$model/build');
-        if (build.existsSync()) {
-          done = build
-              .listSync(recursive: true)
-              .any(
-                (entry) =>
-                    entry.path.endsWith('/world.1.code') &&
-                    File(entry.path).readAsStringSync().trim().isNotEmpty,
-              );
-        }
-        if (!done) {
-          await Future<void>.delayed(const Duration(milliseconds: 100));
-        }
-      }
-      expect(done, isTrue);
-      await Future<void>.delayed(const Duration(milliseconds: 500));
+      // Done: other's code written (it is the second world), and the run
+      // has taken it off.
+      await until("other's code", () => _code('world.1.code'));
+      final other = _job('other');
+      await _lookedAt(other);
       process.kill(ProcessSignal.sigterm);
       expect(await process.exitCode, 130);
-      final other = File('${root.path}/.jobs')
-          .readAsLinesSync()
-          .firstWhere((line) => line.startsWith('other '))
-          .split(' ')
-          .last;
       final kills = File('${root.path}/.kills').readAsLinesSync();
       expect(kills, contains(startsWith('-STOP ')));
       // The job's pid or its group, -pid, anywhere among a kill's words; a
@@ -401,18 +389,13 @@ void main() {
           environment: {...base, ...jobs, 'SLOW': '1'},
         );
         final jobFile = File('${root.path}/.jobs');
-        for (var i = 0; i < 100; i++) {
-          if (jobFile.existsSync() &&
-              jobFile.readAsLinesSync().any((l) => l.startsWith('fixed '))) {
-            break;
-          }
-          await Future<void>.delayed(const Duration(milliseconds: 100));
-        }
-        final job = jobFile
-            .readAsLinesSync()
-            .firstWhere((line) => line.startsWith('fixed '))
-            .split(' ')
-            .last;
+        final job = (await until(
+          "fixed's job",
+          () =>
+              linesOf(jobFile)
+                  .where((line) => line.startsWith('fixed '))
+                  .firstOrNull,
+        )).split(' ').last;
         final waits = await Process.run('pgrep', ['-P', job]);
         await Process.run('kill', ['-KILL', job]);
         for (final wait in (waits.stdout as String).trim().split('\n')) {
@@ -473,15 +456,11 @@ void main() {
       final process = await Process.start(
         'bash',
         ['$model/check.sh', ...all],
-        environment: {...base, ...jobs, 'SLOW': '2'},
+        environment: {...base, ...jobs, 'SLOW': '5'},
       );
       final pids = File('${root.path}/.pids');
-      for (var i = 0; i < 100; i++) {
-        if (pids.existsSync() && pids.readAsLinesSync().isNotEmpty) break;
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-      }
       // The job that waits: the parent of the first wait.
-      final wait = pids.readAsLinesSync().first;
+      final wait = await until('a wait', () => linesOf(pids).firstOrNull);
       final parent = await Process.run('ps', ['-o', 'ppid=', '-p', wait]);
       await Process.run('kill', ['-KILL', (parent.stdout as String).trim()]);
       final stdout = await process.stdout
@@ -503,34 +482,16 @@ void main() {
         environment: {...base, ...jobs, 'HOLD': '1'},
       );
       // fixed's code written, its job held: kill it there.
-      File? code;
-      for (var i = 0; i < 100 && code == null; i++) {
-        final build = Directory('$model/build');
-        if (build.existsSync()) {
-          for (final entry in build.listSync(recursive: true)) {
-            if (entry.path.endsWith('/world.0.code') &&
-                File(entry.path).readAsStringSync().trim() == '0') {
-              code = File(entry.path);
-            }
-          }
-        }
-        if (code == null) {
-          await Future<void>.delayed(const Duration(milliseconds: 100));
-        }
-      }
-      expect(code, isNotNull);
-      Future<String> held(String world) async {
-        final file = File('${root.path}/.held');
-        for (var i = 0; i < 100; i++) {
-          if (file.existsSync()) {
-            for (final line in file.readAsLinesSync()) {
-              if (line.startsWith('$world ')) return line.split(' ').last;
-            }
-          }
-          await Future<void>.delayed(const Duration(milliseconds: 100));
-        }
-        fail('no job of $world held');
-      }
+      await until("fixed's code 0", () => _code('world.0.code', '0'));
+      Future<String> held(String world) => until(
+        'a job of $world held',
+        () =>
+            linesOf(File('${root.path}/.held'))
+                .where((line) => line.startsWith('$world '))
+                .firstOrNull
+                ?.split(' ')
+                .last,
+      );
 
       await Process.run('kill', ['-KILL', await held('fixed')]);
       // other goes on.
@@ -566,30 +527,15 @@ void main() {
 
     test('a world whose files went after it was taken off ends', () async {
       // other is done and taken off while fixed holds the print; then its
-      // files go from under the run.
+      // files go from under the run. KILLS says when the run took it off.
       final process = await Process.start(
         'bash',
         ['$model/check.sh', ...all],
-        environment: {...base, ...jobs, 'SLOW': '2'},
+        environment: {...base, ...jobs, 'SLOW': '5', 'KILLS': '1'},
       );
-      File? code;
-      for (var i = 0; i < 100 && code == null; i++) {
-        final build = Directory('$model/build');
-        if (build.existsSync()) {
-          for (final entry in build.listSync(recursive: true)) {
-            if (entry.path.endsWith('/world.1.code') &&
-                File(entry.path).readAsStringSync().trim().isNotEmpty) {
-              code = File(entry.path);
-            }
-          }
-        }
-        if (code == null) {
-          await Future<void>.delayed(const Duration(milliseconds: 100));
-        }
-      }
-      expect(code, isNotNull);
-      await Future<void>.delayed(const Duration(milliseconds: 600));
-      code!.deleteSync();
+      final code = await until("other's code", () => _code('world.1.code'));
+      await _lookedAt(_job('other'));
+      code.deleteSync();
       final exit = await process.exitCode.timeout(
         const Duration(seconds: 60),
         onTimeout: () {
@@ -744,3 +690,42 @@ void main() {
     );
   });
 }
+
+/// The code file of the run's copy whose name ends in [name], once it holds
+/// [code], or anything when [code] is null; none before. The run makes and
+/// takes away its copies as this looks: one gone mid-way is none yet.
+File? _code(String name, [String? code]) {
+  final build = Directory('$model/build');
+  try {
+    if (!build.existsSync()) return null;
+    for (final entry in build.listSync(recursive: true)) {
+      if (!entry.path.endsWith('/$name')) continue;
+      final text = File(entry.path).readAsStringSync().trim();
+      if (code == null ? text.isNotEmpty : text == code) {
+        return File(entry.path);
+      }
+    }
+  } on FileSystemException {
+    return null;
+  }
+  return null;
+}
+
+/// The pid of [world]'s job, as the world wrote it to `.jobs`.
+String _job(String world) =>
+    linesOf(File('${root.path}/.jobs'))
+        .lastWhere((line) => line.startsWith('$world '))
+        .split(' ')
+        .last;
+
+/// Once the run, under KILLS, has asked after the group of [job] and gone
+/// on: it does so as it takes off a job that wrote its code, or finds one
+/// dead. Not by the job's pid alone: bash reaps a dead job on its own,
+/// before the run reads its code. The line is written before the kill it
+/// names; a later one says the run is past it.
+Future<void> _lookedAt(String job) =>
+    until("the run's look at the group of $job", () {
+      final kills = linesOf(File('${root.path}/.kills'));
+      final at = kills.indexOf('-0 -- -$job');
+      return at >= 0 && at < kills.length - 1 ? true : null;
+    });
