@@ -486,9 +486,10 @@ and this project uses
   a release, their line and progress bar too. A release's section
   in To Do takes the colour of the **Releases** block. A block with no colour
   chosen stays grey, and the colours of work, waiting and errors stay theirs.
-  An epic's progress bar, in its row and its card, is done in the plate's
-  words, as at the top of the Conversation: its green sank into a green, a
-  yellow or a sky block.
+  An epic's progress bar, in its row and its card, is done in the colour of
+  the epic's name beside it, as the bar at the top of the Conversation is
+  done in its band's words: its green sank into a green, a yellow or a sky
+  block.
 - **Each task a tab of its own.** Every task, epic and release open over the
   centre is a tab of its own with a close, named by its number alone:
   **#13**, **Epic #10**, **Release #5**; the pointer on it shows its title and

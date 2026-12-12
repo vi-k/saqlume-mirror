@@ -288,10 +288,10 @@ ThemeData trackerCardTheme(ThemeData theme, Color? tint) => tint == null
         ),
       );
 
-/// The part done of an epic's bar on a plate in [tint]: the plate's loud
-/// words ([loudIn]), as the Conversation's band draws its epic's
-/// (`heldProgress`); on its track of [tintedOutline] it is seen on every
-/// colour. The palette's green of work sank into a green, a yellow or a sky
+/// The part done of an epic's bar on a plate in [tint]: the colour of the
+/// epic's name beside it ([loudIn]), on the principle of the Conversation's
+/// band, whose bar is in its own words (`heldProgress`); on its track of
+/// [tintedOutline] it is seen on every colour. The palette's green of work sank into a green, a yellow or a sky
 /// plate (task 273: «в зеленом прогресс почти не видно»). Off a plate, the
 /// green of work.
 Color trackerBarDone(ThemeData theme, Color? tint) => switch (tint) {
