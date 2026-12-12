@@ -422,7 +422,10 @@ String? trackerStageByWordLine(
 /// What the owner can press on task [item] stopped at a stage's limit
 /// (task 72): «Stop» while its time ran out and it works on, «Continue»
 /// with «One more round» and «Anew», or one «Continue» for a call of its
-/// session; «Return ▾» to the stage it stands on or one before it.
+/// session; «Return ▾» to the stage it stands on or one before it. Handed
+/// over at a gate with its session's call, or with the gate's time run out,
+/// it offers «Accept stage» beside «Continue» as well, and the line under
+/// them names both phrases: the acceptance answers the stop too (task 231).
 TrackerStageActions _limitActions(
   TrackerItem item,
   List<TrackerStageMark> cycle,
@@ -435,8 +438,24 @@ TrackerStageActions _limitActions(
       ? -1
       : cycle.indexWhere((stage) => stage.id == current);
   final limit = mark?.limit;
+  // The session's call at a gate, or the gate's time run out, handed over:
+  // the owner's acceptance answers it too, by «Accept stage» or by their
+  // words (task 231, А1).
+  final acceptable =
+      item.status == TrackerStatus.review &&
+      over != TrackerOverReason.rounds &&
+      at >= 0 &&
+      at != cycle.length - 1 &&
+      cycle[at].gate &&
+      cycle[at].id == limits.stage;
+  final phrase = acceptable ? cycle[at].accept : null;
   return TrackerStageActions(
     number: item.number,
+    acceptStage: acceptable,
+    byWord: phrase != null,
+    phrase: phrase,
+    // A question open holds the acceptance as at any gate (task 267).
+    asked: acceptable ? item.openQuestions : const [],
     returnTo: [
       for (final stage in at >= 0 ? cycle.take(at + 1) : cycle) stage.id,
     ],
@@ -762,9 +781,13 @@ class _TrackerStageButtonsState extends State<TrackerStageButtons> {
     }
     // A quiet line under «Accept stage» or «Continue»: the owner's word
     // does it too (tasks 72 and 170).
-    final byWord =
-        trackerStageByWordLine(words, actions) ??
-        (actions.over != null ? words.trackerLimitContinueByWord : null);
+    // At a stop, «continue» does; at a gate's own stop the acceptance too
+    // (task 231), unless a question holds it (task 267).
+    final byWord = actions.over != null
+        ? (actions.byWord && actions.phrase != null && !actions.held
+              ? words.trackerLimitAcceptOrContinueByWord(actions.phrase!)
+              : words.trackerLimitContinueByWord)
+        : trackerStageByWordLine(words, actions);
     final asked = actions.held
         ? words.trackerStageAnswerFirst(actions.asked.first)
         : null;

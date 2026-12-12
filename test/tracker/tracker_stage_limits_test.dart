@@ -35,12 +35,32 @@ const _ref = TrackerWorkflowRef(
   ),
 );
 
+/// A cycle with a gate before review: the trial (task 231).
+const _gatedRef = TrackerWorkflowRef(
+  origin: 'standard',
+  cycles: (
+    task: [
+      TrackerStageMark(id: 'build', name: 'Build'),
+      TrackerStageMark(
+        id: 'trial',
+        name: 'Trial',
+        gate: true,
+        accept: 'accept trial',
+      ),
+      _review,
+      TrackerStageMark(id: 'acceptance', name: 'Acceptance', gate: true),
+    ],
+    epic: [TrackerStageMark(id: 'plan', name: 'Plan', gate: true)],
+  ),
+);
+
 /// Task 72 on [stage] with the counts [limits] its row carries.
 TrackerItem _task({
   TrackerStatus status = TrackerStatus.working,
   String stage = 'review',
   int? waitSince = 5,
   Map<String, Object?>? limits,
+  List<Map<String, Object?>>? offers,
 }) => TrackerItem.fromJson({
   'number': 72,
   'folder': '72-limits',
@@ -52,6 +72,7 @@ TrackerItem _task({
   'session': 'claude a',
   'wait_since': ?waitSince,
   'limits': ?limits,
+  'offers': ?offers,
 });
 
 Finder _key(String key) => find.byKey(ValueKey(key));
@@ -249,6 +270,63 @@ void main() {
       );
     });
 
+    // Task 231 (А1): handed over at a gate with the session's call, the
+    // task offers «Accept stage» beside «Continue», and the line names both
+    // phrases; at work, or stopped on a stage that is no gate, it does not.
+    test('a call at a gate is accepted too', () {
+      final atGate = trackerStageActions(
+        _task(
+          status: TrackerStatus.review,
+          stage: 'trial',
+          limits: {'stage': 'trial', 'over': 'stuck'},
+        ),
+        _gatedRef,
+      );
+      expect(atGate.over, TrackerOverReason.stuck);
+      expect(atGate.acceptStage, isTrue);
+      expect(atGate.phrase, 'accept trial');
+      final press = atGate.accepted?.toJson();
+      expect(press, containsPair('stage', 'trial'));
+      final atWork = trackerStageActions(
+        _task(stage: 'trial', limits: {'stage': 'trial', 'over': 'stuck'}),
+        _gatedRef,
+      );
+      expect(atWork.acceptStage, isFalse);
+      final onReview = trackerStageActions(
+        _task(
+          status: TrackerStatus.review,
+          limits: {'stage': 'review', 'over': 'stuck'},
+        ),
+        _gatedRef,
+      );
+      expect(onReview.acceptStage, isFalse);
+      final roundsAhead = trackerStageActions(
+        _task(
+          status: TrackerStatus.review,
+          stage: 'trial',
+          limits: {'stage': 'review', 'round': 3, 'over': 'rounds'},
+        ),
+        _gatedRef,
+      );
+      expect(roundsAhead.acceptStage, isFalse);
+      // A question of the session's open holds the acceptance, as at any
+      // gate (task 267): the owner answers it first.
+      final asked = trackerStageActions(
+        _task(
+          status: TrackerStatus.review,
+          stage: 'trial',
+          limits: {'stage': 'trial', 'over': 'stuck'},
+          offers: [
+            {'number': 3, 'state': 'ask'},
+          ],
+        ),
+        _gatedRef,
+      );
+      expect(asked.held, isTrue);
+      expect(asked.accepted, isNull);
+      expect(asked.asked, [3]);
+    });
+
     test('a task on review with counts and no stop is accepted as ever', () {
       final actions = trackerStageActions(
         _task(
@@ -437,6 +515,50 @@ void main() {
       await tester.tap(_key('tracker-card-stage-continue'));
       await tester.pumpAndSettle();
       expect(changes.single.toJson(), containsPair('action', 'one_more'));
+    });
+
+    testWidgets('a call at a gate: accept stage beside continue, and both '
+        'phrases under them', (tester) async {
+      final changes = <TrackerChange>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: localizationDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Material(
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 320,
+                child: TrackerTaskCard(
+                  item: _task(
+                    status: TrackerStatus.review,
+                    stage: 'trial',
+                    limits: {'stage': 'trial', 'over': 'stuck'},
+                  ),
+                  holderName: null,
+                  holderVendor: null,
+                  onStatus: (_) {},
+                  workflow: _gatedRef,
+                  onChange: changes.add,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(words.trackerStageAccept), findsOneWidget);
+      expect(find.text(words.trackerLimitGoOn), findsOneWidget);
+      expect(
+        find.text(words.trackerLimitAcceptOrContinueByWord('accept trial')),
+        findsOneWidget,
+      );
+      await tester.tap(_key('tracker-card-stage-accept-stage'));
+      await tester.pumpAndSettle();
+      expect(changes.single.toJson(), containsPair('stage', 'trial'));
+      await tester.tap(_key('tracker-card-stage-continue'));
+      await tester.pumpAndSettle();
+      expect(changes.last.toJson(), containsPair('action', 'one_more'));
     });
 
     testWidgets('a task at work says its counts, and no buttons', (

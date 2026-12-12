@@ -365,7 +365,11 @@ will not finish within the limits calls you itself, and **Continue** lets it go
 on. Ending a line of your last words in the task's feed or the session's
 console with «continue» (in Russian «продолжай» or «продолжи») works as **Anew**, as the
 quiet line under **Continue** says, and **Return ▾** counts the stage anew
-too. The counts are shown after the current stage in the task's
+too. Accepting a gate and going on past a limit are two words, each said once,
+in either order, even in one line («accept trial, continue»): a trial you
+accepted stays accepted when Review is out of rounds, and only «continue» is
+left. When a session calls you at a gate, **Accept stage** stands beside
+**Continue**: accepting the stage answers the call too. The counts are shown after the current stage in the task's
 tab and on its card, as round 2 of 3 · 40 min of 2 h.
 
 **Your own workflow.** **Tracker workflow** in Settings changes the workflow

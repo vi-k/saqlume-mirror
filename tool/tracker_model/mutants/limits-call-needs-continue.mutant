@@ -1,0 +1,6 @@
+# The owner's acceptance of the gate does not answer the session's call on
+# it: «продолжай» is asked for as well. Task 231 (tasks 41 and 253).
+in: Step
+property: AcceptanceAnswersTheCall
+-            answered == ownStop /\ forward /\ acceptWord /\ status = "review"
++            answered == FALSE

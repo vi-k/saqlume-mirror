@@ -52,6 +52,21 @@ final class TrackerAcceptanceTests: XCTestCase {
         XCTAssertNil(parse("это было исправление в А"))
     }
 
+    /// A word of going on after the acceptance, or after its skip (task
+    /// 231): the line accepts and goes on. Before it, or asked, it is no
+    /// acceptance.
+    func testAWordOfGoingOnEndsAnAcceptance() {
+        let goingOn = TrackerAcceptance.Accepted(remarks: [], skips: [], goesOn: true)
+        XCTAssertEqual(parse("требования принимаю, продолжай"), goingOn)
+        XCTAssertEqual(parse("accept requirements, continue", .en), goingOn)
+        XCTAssertEqual(
+            parse("требования принимаю, пропусти план, продолжай"),
+            TrackerAcceptance.Accepted(remarks: [], skips: ["plan"], goesOn: true))
+        XCTAssertEqual(parse("требования принимаю"), accepted())
+        XCTAssertNil(parse("требования принимаю, продолжай?"))
+        XCTAssertEqual(parse("продолжай, требования принимаю"), accepted(["продолжай"]))
+    }
+
     /// The table «Транслит»: each common spelling, and the stage's name.
     func testTransliteration() {
         for word in ["prinimayu", "prinimaju", "prinimaiu", "Prinimayu", "PRINIMAJU"] {

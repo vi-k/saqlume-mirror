@@ -1756,6 +1756,7 @@
   "trackerAcceptNear": "Принять «{stage}»",
   "trackerAcceptNearOf": "Принять «{stage}» #{task}",
   "trackerLimitContinueByWord": "или напишите «продолжай»",
+  "trackerLimitAcceptOrContinueByWord": "или напишите «{phrase}» или «продолжай»",
   "trackerStageReturn": "Вернуть ▾",
   "trackerLimitStop": "Остановить",
   "trackerLimitContinue": "Продолжить ▾",

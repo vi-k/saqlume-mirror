@@ -8286,6 +8286,15 @@
   "@trackerLimitContinueByWord": {
     "description": "A quiet line under «Continue» of a tracker task stopped at a stage's limit: the owner's words go on too when a line of them ends with this word (tasks 72 and 170). The word in the quotes is the first the helper reads for this language (TrackerAcceptance in the helper); a test holds the two the same."
   },
+  "trackerLimitAcceptOrContinueByWord": "or write “{phrase}” or “continue”",
+  "@trackerLimitAcceptOrContinueByWord": {
+    "description": "A quiet line under «Accept stage» and «Continue» of a tracker task whose session called the owner at a gate, or whose time ran out there (task 231): the owner's words that accept the gate answer the call too, and «continue» lets the session work on at the gate. {phrase} is the phrase that accepts the gate, in the user's language («accept trial»). A test holds the quotes round the placeholder.",
+    "placeholders": {
+      "phrase": {
+        "type": "String"
+      }
+    }
+  },
   "trackerStageReturn": "Return ▾",
   "@trackerStageReturn": {
     "description": "A button of a tracker task's or epic's hover card and of its tab that opens a menu of the workflow's stages: the owner sends the item back to the stage chosen. The ▾ says it opens a menu."

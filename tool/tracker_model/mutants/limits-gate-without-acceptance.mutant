@@ -1,0 +1,6 @@
+# The gate holds nothing: the session steps on from it without the owner's
+# acceptance. Task 231.
+in: Step
+property: GateNeedsTheOwnersAcceptance
+-            gateHeld == forward /\ ~accepted
++            gateHeld == FALSE

@@ -13,7 +13,10 @@ import Foundation
 /// pieces before it are the owner's remarks; after it stands nothing, or
 /// only the skip: a word of skipping and the names of stages ahead, joined
 /// by commas or a conjunction, the word before the names or after them
-/// («пропусти проектирование и план», «проектирование пропускай»). A «?»
+/// («пропусти проектирование и план», «проектирование пропускай»). The last
+/// piece may be a word of going on, after the acceptance or after its skip
+/// («пробу принимаю, продолжай», task 231): the line accepts and tells a
+/// stopped task to go on, [Accepted.goesOn]. A «?»
 /// in the piece makes it a question, and no acceptance. Case, spaces, a
 /// «!» or «…» at a piece's end and a task's number (#170) do not matter.
 ///
@@ -21,11 +24,14 @@ import Foundation
 /// user may write in (the owner's word of 2026-12-07). A language written in
 /// Cyrillic is read in Latin letters too, in their common spellings.
 enum TrackerAcceptance {
-    /// An entry that accepts: the owner's remarks before the word, and the
-    /// keys of the stages ahead the skip names, in their order.
+    /// An entry that accepts: the owner's remarks before the word, the
+    /// keys of the stages ahead the skip names, in their order, and whether
+    /// a word of going on ends it (task 231): the tracker reads that word
+    /// only once the task stopped at a limit, as [continues] does.
     struct Accepted: Equatable, Sendable {
         let remarks: [String]
         let skips: [String]
+        var goesOn = false
     }
 
     /// The gate an entry is read at (task 256): its stage, nil for an item
@@ -179,6 +185,7 @@ enum TrackerAcceptance {
         let read = languages(for: language).map(words)
         var remarks: [String] = []
         var skips: [String]?
+        var goesOn = false
         for line in lines(of: entry) {
             guard let accepted = parse(line: line, read: read, gate: gate, ahead: ahead) else {
                 remarks += pieces(of: line)
@@ -189,9 +196,10 @@ enum TrackerAcceptance {
             if let skips, Set(skips) != Set(accepted.skips) { return nil }
             skips = accepted.skips
             remarks += accepted.remarks
+            goesOn = goesOn || accepted.goesOn
         }
         guard let skips else { return nil }
-        return Accepted(remarks: remarks, skips: skips)
+        return Accepted(remarks: remarks, skips: skips, goesOn: goesOn)
     }
 
     /// Whether a line of [entry], read as [parse] reads it for the user's
@@ -278,13 +286,21 @@ enum TrackerAcceptance {
               accepts(pieces[at], read: read, gate: gate)
         else { return nil }
         let remarks = Array(pieces[..<at])
-        let tail = Array(pieces[(at + 1)...])
-        if tail.isEmpty { return Accepted(remarks: remarks, skips: []) }
+        var tail = Array(pieces[(at + 1)...])
+        // A word of going on last: the line goes on too (task 231).
+        var goesOn = false
+        if let last = tail.last, !last.contains("?"),
+           read.contains(where: { words in words.goOn.contains { same(last, $0, cyrillic: words.cyrillic) } })
+        {
+            tail.removeLast()
+            goesOn = true
+        }
+        if tail.isEmpty { return Accepted(remarks: remarks, skips: [], goesOn: goesOn) }
         // A skip asked about is no skip, and no acceptance (the codex
         // review of task 170, finding 4).
         guard !tail.contains(where: { $0.contains("?") }) else { return nil }
         guard let skips = skipped(tail, read: read, ahead: ahead) else { return nil }
-        return Accepted(remarks: remarks, skips: skips)
+        return Accepted(remarks: remarks, skips: skips, goesOn: goesOn)
     }
 
     /// Whether [entry], already without a reply's quote and pictures,

@@ -462,7 +462,8 @@ enum SaqlumeTools {
             + "stage \"#48 accept task\"): a bare word accepts nothing; give it to them word for word "
             + "when you ask them to look. "
             + "One stopped there (your call with reason, a stage's limit) answers continue_word "
-            + "instead, the phrase that lets it go on (\"#48 continue\"). "
+            + "instead, the phrase that lets it go on (\"#48 continue\"); your call at a gate both: "
+            + "the owner's acceptance answers the call too, and continue lets you work on at the gate. "
             + "waiting, with waits, lets go of a task that cannot go on until other tasks of this "
             + "tracker close: the task you hold at work, on any stage; one on review only on the "
             + "owner's words since you handed it over, which you quote; as an epic's lead, an open "
@@ -552,7 +553,11 @@ enum SaqlumeTools {
             + "held until they answer. When a stage's time ran out, finish what runs and start no "
             + "new round: going on to the next stage is open. The owner's last words since the stop go on as their "
             + "Continue › Anew does when a line of them ends with \"continue\" or its word in the user's "
-            + "language («продолжай», «продолжи»): the tracker reads them itself.",
+            + "language («продолжай», «продолжи»): the tracker reads them itself. The owner's acceptance "
+            + "of the gate the task stands on and their continue are two words, each said once, in "
+            + "either order, in two entries or in one («#48 accept trial, continue»): an acceptance "
+            + "the stop of the stage ahead held stays for their continue alone, and at a gate the "
+            + "acceptance answers your call or the gate's time run out by itself.",
         properties: [
             "task": taskNumber,
             "epic": epicNumber,
@@ -1209,7 +1214,9 @@ enum SaqlumeTools {
         case "tracker_stage_limit":
             "The owner answers with Continue in the window, and with Stop as well when the stage's "
                 + "time ran out; once their last words in the task's feed end with \"continue\" or its word "
-                + "in the user's language («продолжай», «продолжи»), set_stage goes on."
+                + "in the user's language («продолжай», «продолжи»), set_stage goes on. At a gate where "
+                + "you called them, their acceptance goes on too; a gate they accepted already needs "
+                + "only their continue: do not ask them to accept it again."
         case "tracker_stage_missed":
             "Go back to that stage with set_stage, then on through the stages after it."
         case "tracker_gate_skip":

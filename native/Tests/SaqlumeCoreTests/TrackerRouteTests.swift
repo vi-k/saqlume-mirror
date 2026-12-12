@@ -491,12 +491,14 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertNil(passed.error)
         XCTAssertEqual(passed.payload?["status"], .string("working"))
         // The session's call stops the task: the answer names the word of
-        // going on, not of accepting (the codex review of task 170).
+        // going on (the codex review of task 170), and at a gate, the
+        // design here, the word of accepting too, which answers the call as
+        // well (task 231).
         let called = await session("set_task", [
             "task": .number(1), "status": .string("review"), "reason": .string("нужен ответ"),
         ])
         XCTAssertNil(called.error)
-        XCTAssertNil(called.payload?["accept_word"])
+        XCTAssertNotNil(called.payload?["accept_word"])
         XCTAssertNotNil(called.payload?["continue_word"])
         let epic = await owner(["kind": .string("add_epic"), "title": .string("Payments")])
         XCTAssertNil(epic.error)

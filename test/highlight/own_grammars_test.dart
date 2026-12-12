@@ -6,6 +6,11 @@ import 'package:saqlume/highlight/own_grammars.dart';
 import 'package:saqlume/highlight/prism.dart';
 import 'package:saqlume/highlight/prism_grammars.dart';
 
+/// How long a case waits for [codeTonesAway]: the window's 2 s is for an
+/// idle Mac, and a full check under its neighbours' load stretches the clock
+/// past it (task 272). A cut that runs away takes minutes and still fails.
+const _patient = Duration(seconds: 30);
+
 /// The pieces of [text] in a token with a tone, and the tone.
 List<(String, int)> _toned(String text, PrismGrammar grammar) => [
   for (final piece in prismPieces(prismTokenize(text, grammar)))
@@ -334,19 +339,23 @@ Init == x = 0''';
     ]);
   });
 
-  test('TLA+: an algorithm not yet closed is cut at once', () {
+  test('TLA+: an algorithm not yet closed is cut at once', () async {
     final text =
         '(* --algorithm A\n${r'x := 1; \* c (* d'
                 '\n' * 3000}y == 1\n';
-    final watch = Stopwatch()..start();
-    final toned = _toned(text, tla);
-    // A cut that never comes takes minutes; alone this takes a tenth of a
-    // second. The full check, under its load and its neighbours', took 1.05
-    // to 2.04 s against the 1 s it had (docs/backlog.md till 2026-12-05).
-    expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
-    expect(toned.last, ('1', CodeTone.number));
-    expect(toned[toned.length - 2], ('y', CodeTone.function));
-  });
+    // A cut that never comes takes minutes and runs past the limit; alone
+    // this takes a tenth of a second. Timed by the clock, it went red under
+    // the load of a full check: 1.05 to 2.04 s against 1 s till 2026-12-05,
+    // 9.6 s against 5 s on 2026-12-11 (task 272).
+    final tones = await codeTonesAway(text, 'tla', limit: _patient);
+    expect(tones, isNotNull);
+    final tail = text.lastIndexOf('y == 1');
+    expect(tones!.sublist(tail, tail + 6), [
+      CodeTone.function,
+      ...List.filled(4, CodeTone.none),
+      CodeTone.number,
+    ]);
+  }, timeout: const Timeout(Duration(seconds: 60)));
 
   test('TLC: the words of the parts, the operators they name, '
       'the values of the constants', () {
@@ -421,7 +430,7 @@ algorithm Mutex {
     () async {
       for (final name in ['LeaseBook', 'MC', 'Trace']) {
         final text = File('tool/lease_model/$name.tla').readAsStringSync();
-        final tones = await codeTonesAway(text, 'tla');
+        final tones = await codeTonesAway(text, 'tla', limit: _patient);
         expect(tones, isNotNull, reason: name);
         var at = 0;
         for (final line in text.split('\n')) {
@@ -435,5 +444,6 @@ algorithm Mutex {
         }
       }
     },
+    timeout: const Timeout(Duration(seconds: 120)),
   );
 }

@@ -1,0 +1,6 @@
+# A stop at review's limit forgets the trial the owner accepted: they must
+# accept it again after «продолжай». Task 231 (tasks 86 and 208).
+in: Step
+property: StopKeepsTheAcceptance
+-                  /\ kept' = (accepted /\ forward)
++                  /\ kept' = FALSE

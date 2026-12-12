@@ -7,9 +7,13 @@
 (* native/Sources/SaqlumeCore/Runtime/TrackerDesk.swift, the counts        *)
 (* TrackerStageLimits in Domain/TrackerStageLimits.swift.                  *)
 (*                                                                         *)
-(* The gates, the modes, the holders and the epic are TrackerStages.tla:   *)
-(* the limits stand beside them and read none of them, so this model has   *)
-(* one task, held by one session, on a cycle with no gate.                 *)
+(* The modes, the holders and the epic are TrackerStages.tla; this model  *)
+(* has one task, held by one session. The gates of Gates (none, or the     *)
+(* trial before Limited) meet the stops here (task 231): the owner's       *)
+(* acceptance of the gate the task stands on and their "continue" are two  *)
+(* words, each said once, in either order. The acceptance outlives a stop  *)
+(* of the stage ahead (kept, the header's accepted), and answers a stop of *)
+(* the gate's own, the session's call on it or its time (acceptWord).      *)
 (*                                                                         *)
 (* Abstractions:                                                           *)
 (*  - the cycle Cycle; the stage Limited has a limit of Rounds rounds and  *)
@@ -44,6 +48,7 @@ EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS
     Cycle,      \* the stages, in order
+    Gates,      \* the gates before the last stage that the owner accepts
     Limited,    \* the stage with limits
     Rounds,     \* its limit of rounds
     MostExtra   \* how many rounds the owner adds at most: the world's bound
@@ -53,6 +58,7 @@ Idx(k) == CHOOSE n \in 1..Len(Cycle) : Cycle[n] = k
 After(k) == IF Idx(k) < Len(Cycle) THEN Cycle[Idx(k) + 1] ELSE k
 
 ASSUME Limited \in Keys /\ Rounds \in 1..3 /\ MostExtra \in 0..2
+ASSUME Gates \subseteq Keys /\ Limited \notin Gates /\ Cycle[Len(Cycle)] \notin Gates
 
 Reasons == {"none", "rounds", "time", "stuck"}
 
@@ -69,9 +75,16 @@ VARIABLES
     halted,     \* the owner pressed Stop on the stop for time, or the session called
     begun,      \* ghost: rounds of Limited begun since the owner's count
     granted,    \* ghost: rounds of Limited the owner allows
-    acted       \* ghost: the last action, for the properties on a step
+    acted,      \* ghost: the last action, for the properties on a step
+    kept,       \* the gate the task stands on is accepted in the header
+    acceptWord, \* the owner's words accept that gate: since the handing over, the stop or the call Continue answered
+    resumedAt   \* the owner's Continue answered the call at the gate the task works on
 
-vars == <<stage, status, over, overStage, rounds, extra, spent, word, said, halted, begun, granted, acted>>
+vars == <<stage, status, over, overStage, rounds, extra, spent, word, said, halted, begun, granted, acted,
+          kept, acceptWord, resumedAt>>
+
+(* Whether the gate the task stands on is the owner's accepted. *)
+Accepted == kept \/ acceptWord
 
 TypeOK ==
     /\ stage \in Keys
@@ -87,7 +100,10 @@ TypeOK ==
     /\ begun \in Nat
     /\ granted \in Nat
     /\ acted \in {"init", "step", "held", "stop", "call", "release", "take", "tick",
-                  "say", "halt", "more", "anew", "return"}
+                  "say", "halt", "more", "anew", "return", "hand", "accept"}
+    /\ kept \in BOOLEAN
+    /\ acceptWord \in BOOLEAN
+    /\ resumedAt \in BOOLEAN
 
 Init ==
     /\ stage = Cycle[1]
@@ -103,6 +119,9 @@ Init ==
     /\ begun = 0
     /\ granted = Rounds
     /\ acted = "init"
+    /\ kept = FALSE
+    /\ acceptWord = FALSE
+    /\ resumedAt = FALSE
 
 (* The count after the owner's "Anew" or "continue" (TrackerStageLimits.anew): *)
 (* the round the session is in stays one; a round the limit refused was never  *)
@@ -127,20 +146,36 @@ Anew(reason) == IF reason = "rounds" THEN 0 ELSE 1
 Step(k) ==
     /\ status \in {"working", "review"}
     /\ k \in Keys
-    /\ LET resume == over # "none" /\ word
-           held == over # "none" /\ ~word
+    /\ LET forward == stage \in Gates /\ Idx(k) > Idx(stage)
+           \* A stop of the gate's own, answered by its acceptance (task 231).
+           ownStop == over \in {"stuck", "time"} /\ overStage = stage /\ stage \in Gates
+           answered == ownStop /\ forward /\ acceptWord /\ status = "review"
+           resume == over # "none" /\ word /\ ~answered
+           held == over # "none" /\ ~word /\ ~answered
                    /\ (status = "review" \/ halted \/ (over = "time" /\ k = overStage))
            counted == resume /\ overStage = Limited
            r0 == IF counted THEN Anew(over) ELSE rounds
            x0 == IF counted THEN 0 ELSE extra
            s0 == IF counted THEN FALSE ELSE spent
-           o0 == IF resume THEN "none" ELSE over
+           o0 == IF resume \/ answered THEN "none" ELSE over
            timeOut == o0 \in {"none", "stuck"} /\ k = Limited /\ s0
+           \* The gate is the owner's: their acceptance, kept or in their
+           \* words read on review or after their Continue at it.
+           accepted == kept \/ (acceptWord /\ (status = "review" \/ resumedAt))
+           gateHeld == forward /\ ~accepted
            pastLimit == k = Limited /\ r0 + 1 > Rounds + x0
        IN
        IF held
        THEN /\ acted' = "held"
-            /\ UNCHANGED <<stage, status, over, overStage, rounds, extra, spent, word, said, halted, begun, granted>>
+            \* The acceptance said since a stop of the stage ahead is written
+            \* for the owner's "continue" alone (task 231).
+            /\ kept' = (kept \/ (forward /\ ~ownStop /\ acceptWord))
+            /\ UNCHANGED <<stage, status, over, overStage, rounds, extra, spent, word, said, halted, begun, granted,
+                           acceptWord, resumedAt>>
+       ELSE IF ~timeOut /\ gateHeld
+       THEN /\ acted' = "held"
+            /\ UNCHANGED <<stage, status, over, overStage, rounds, extra, spent, word, said, halted, begun, granted,
+                           kept, acceptWord, resumedAt>>
        ELSE
          /\ halted' = FALSE
          \* The ghosts: "continue" counts anew as the design says.
@@ -151,6 +186,10 @@ Step(k) ==
                  /\ word' = FALSE
                  /\ said' = FALSE
                  /\ acted' = "stop"
+                 \* The gate the step leaves stays accepted (task 231).
+                 /\ kept' = (forward /\ accepted)
+                 /\ acceptWord' = FALSE
+                 /\ resumedAt' = FALSE
                  /\ UNCHANGED <<stage, status, rounds, extra, spent, begun>>
             ELSE IF pastLimit
             THEN /\ status' = "review"
@@ -163,6 +202,9 @@ Step(k) ==
                  /\ said' = FALSE
                  /\ acted' = "stop"
                  /\ begun' = IF resume /\ overStage = Limited THEN Anew(over) ELSE begun
+                 /\ kept' = (accepted /\ forward)
+                 /\ acceptWord' = FALSE
+                 /\ resumedAt' = FALSE
                  /\ UNCHANGED stage
             ELSE /\ stage' = k
                  /\ status' = "working"
@@ -177,6 +219,10 @@ Step(k) ==
                  /\ acted' = "step"
                  /\ begun' = (IF resume /\ overStage = Limited THEN Anew(over) ELSE begun)
                              + (IF k = Limited THEN 1 ELSE 0)
+                 \* An acceptance belongs to the stage it accepts.
+                 /\ kept' = (k = stage /\ kept)
+                 /\ acceptWord' = (k = stage /\ acceptWord)
+                 /\ resumedAt' = (k = stage /\ resumedAt)
 
 (* set_task review with a reason: the session calls the owner on any stage *)
 (* (TrackerDesk.agentStatus, task 72). A stop the owner has not answered   *)
@@ -192,14 +238,37 @@ Call ==
     /\ word' = FALSE
     /\ said' = FALSE
     /\ acted' = "call"
+    \* A new wait: an acceptance pressed or said before it no longer counts.
+    /\ kept' = FALSE
+    /\ acceptWord' = FALSE
+    /\ resumedAt' = FALSE
     /\ UNCHANGED <<stage, rounds, extra, spent, begun, granted>>
+
+(* set_task review with no reason at a gate (task 231): a new wait, as the  *)
+(* call is; it ends the session's own call, and a stop at a limit stays.    *)
+HandOver ==
+    /\ status \in {"working", "review"}
+    /\ stage \in Gates
+    /\ status' = "review"
+    /\ over' = IF over = "stuck" THEN "none" ELSE over
+    /\ halted' = (halted \/ over = "time")
+    /\ word' = FALSE
+    /\ said' = FALSE
+    /\ kept' = FALSE
+    /\ acceptWord' = FALSE
+    /\ resumedAt' = FALSE
+    /\ acted' = "hand"
+    /\ UNCHANGED <<stage, overStage, rounds, extra, spent, begun, granted>>
 
 (* set_task open: the session lets the task go; a stop stays. *)
 Release ==
     /\ status \in {"working", "review"}
     /\ status' = "open"
     /\ acted' = "release"
-    /\ UNCHANGED <<stage, over, overStage, rounds, extra, spent, word, said, halted, begun, granted>>
+    \* Let go, the header's acceptance goes with the wait.
+    /\ kept' = FALSE
+    /\ resumedAt' = FALSE
+    /\ UNCHANGED <<stage, over, overStage, rounds, extra, spent, word, said, halted, begun, granted, acceptWord>>
 
 (* take_task of a task let go or returned. A task let go while it waited  *)
 (* for the owner waits on, now held: a stop for rounds or a call, or one   *)
@@ -208,7 +277,9 @@ Take ==
     /\ status \in {"open", "returned"}
     /\ status' = IF over # "none" /\ (over # "time" \/ halted) THEN "review" ELSE "working"
     /\ acted' = "take"
-    /\ UNCHANGED <<stage, over, overStage, rounds, extra, spent, word, said, halted, begun, granted>>
+    /\ resumedAt' = FALSE
+    /\ UNCHANGED <<stage, over, overStage, rounds, extra, spent, word, said, halted, begun, granted, kept,
+                   acceptWord>>
 
 (***************************************************************************)
 (* The clock                                                               *)
@@ -227,22 +298,53 @@ Tick ==
     /\ said' = FALSE
     /\ halted' = FALSE
     /\ acted' = "tick"
-    /\ UNCHANGED <<stage, status, rounds, extra, begun, granted>>
+    /\ UNCHANGED <<stage, status, rounds, extra, begun, granted, kept, acceptWord, resumedAt>>
 
 (***************************************************************************)
 (* The owner                                                               *)
 (***************************************************************************)
 
 (* An entry in the task's feed since the stop: it says "continue" by its   *)
-(* form (acc) or not, and the last one decides (task 170): a later entry   *)
-(* takes "continue" back.                                                  *)
+(* form (acc) or not, and the last ones decide (tasks 170 and 231): an     *)
+(* entry that neither goes on nor accepts takes back "continue" and the    *)
+(* acceptance in words before it.                                          *)
 Say(acc) ==
-    /\ over # "none"
+    /\ acc => over # "none"
+    /\ over # "none" \/ acceptWord
     /\ said' = acc
     /\ word' = acc
-    /\ <<said', word'>> # <<said, word>>
+    /\ acceptWord' = (acc /\ acceptWord)
+    /\ <<said', word', acceptWord'>> # <<said, word, acceptWord>>
     /\ acted' = "say"
-    /\ UNCHANGED <<stage, status, over, overStage, rounds, extra, spent, halted, begun, granted>>
+    /\ UNCHANGED <<stage, status, over, overStage, rounds, extra, spent, halted, begun, granted, kept, resumedAt>>
+
+(* An entry that accepts the gate the task stands on, handed over or let   *)
+(* go on at it after the session's call (task 231): beside "continue" it   *)
+(* takes nothing back, in either order.                                    *)
+SayAccept ==
+    /\ stage \in Gates
+    /\ status = "review" \/ resumedAt
+    /\ ~acceptWord
+    /\ acceptWord' = TRUE
+    /\ acted' = "say"
+    /\ UNCHANGED <<stage, status, over, overStage, rounds, extra, spent, word, said, halted, begun, granted, kept,
+                   resumedAt>>
+
+(* "Accept stage" at a gate the task waits at with no stop, or with one of *)
+(* the gate's own (the window's «Accept stage» beside «Continue», task      *)
+(* 231): the task goes on working, the stop gone.                           *)
+AcceptPress ==
+    /\ stage \in Gates
+    /\ status = "review"
+    /\ over = "none" \/ (over \in {"stuck", "time"} /\ overStage = stage)
+    /\ kept' = TRUE
+    /\ status' = "working"
+    /\ over' = "none"
+    /\ word' = FALSE
+    /\ said' = FALSE
+    /\ halted' = FALSE
+    /\ acted' = "accept"
+    /\ UNCHANGED <<stage, overStage, rounds, extra, spent, begun, granted, acceptWord, resumedAt>>
 
 (* "Stop", for a stop for time the session still works on: the owner's    *)
 (* later word, a "continue" before it no longer counts.                   *)
@@ -253,8 +355,9 @@ Halt ==
     /\ halted' = TRUE
     /\ word' = FALSE
     /\ said' = FALSE
+    /\ acceptWord' = FALSE
     /\ acted' = "halt"
-    /\ UNCHANGED <<stage, over, overStage, rounds, extra, spent, begun, granted>>
+    /\ UNCHANGED <<stage, over, overStage, rounds, extra, spent, begun, granted, kept, resumedAt>>
 
 (* "Continue › One more round" (TrackerStageLimits.oneMore): a round more  *)
 (* past a stop that is not for time, and half an hour; a call of the       *)
@@ -273,7 +376,10 @@ More ==
     /\ said' = FALSE
     /\ halted' = FALSE
     /\ acted' = "more"
-    /\ UNCHANGED <<stage, overStage, rounds, begun>>
+    \* Continue keeps the acceptance; on the gate's own stop the owner's
+    \* words at it still accept it (task 231, Б1).
+    /\ resumedAt' = (over \in {"stuck", "time"} /\ overStage = stage /\ stage \in Gates)
+    /\ UNCHANGED <<stage, overStage, rounds, begun, kept, acceptWord>>
 
 (* "Continue › Anew": the stopped stage's count from nothing. *)
 AnewPress ==
@@ -290,7 +396,8 @@ AnewPress ==
     /\ said' = FALSE
     /\ halted' = FALSE
     /\ acted' = "anew"
-    /\ UNCHANGED <<stage, overStage>>
+    /\ resumedAt' = (over \in {"stuck", "time"} /\ overStage = stage /\ stage \in Gates)
+    /\ UNCHANGED <<stage, overStage, kept, acceptWord>>
 
 (* "Return" to k, the stage or one before it: the counts from k on begin   *)
 (* anew, the return being k's first round, and a stop goes with it.        *)
@@ -312,10 +419,14 @@ Return(k) ==
     /\ begun' = IF Idx(k) <= Idx(Limited) THEN (IF k = Limited THEN 1 ELSE 0) ELSE begun
     /\ granted' = IF Idx(k) <= Idx(Limited) THEN Rounds ELSE granted
     /\ acted' = "return"
+    /\ kept' = FALSE
+    /\ acceptWord' = FALSE
+    /\ resumedAt' = FALSE
     /\ UNCHANGED overStage
 
-SessionNext == (\E k \in Keys : Step(k)) \/ Call \/ Release \/ Take
-OwnerNext == (\E acc \in BOOLEAN : Say(acc)) \/ Halt \/ More \/ AnewPress \/ (\E k \in Keys : Return(k))
+SessionNext == (\E k \in Keys : Step(k)) \/ Call \/ HandOver \/ Release \/ Take
+OwnerNext == (\E acc \in BOOLEAN : Say(acc)) \/ SayAccept \/ AcceptPress \/ Halt \/ More \/ AnewPress
+             \/ (\E k \in Keys : Return(k))
 Next == SessionNext \/ Tick \/ OwnerNext
 
 Spec == Init /\ [][Next]_vars
@@ -332,23 +443,35 @@ RoundsWithinLimit == rounds <= Rounds + extra
 (* begun since their count than they allowed never.                       *)
 NoRoundPastTheLimitWithoutOwner == begun <= granted
 
+(* Whether the owner's acceptance of the gate the task stands on, read on  *)
+(* review or after their Continue at it, or kept in the header.            *)
+AcceptedHere == kept \/ (acceptWord /\ (status = "review" \/ resumedAt))
+
+(* Whether the task stops at the gate's own stop that its acceptance       *)
+(* answers (task 231): the session's call on it, or its time.              *)
+OwnStopAccepted ==
+    over \in {"stuck", "time"} /\ overStage = stage /\ stage \in Gates /\ acceptWord
+
 (* While the task waits for the owner at a stop, the session moves it      *)
-(* nowhere without their word.                                             *)
+(* nowhere without their word: their "continue", or at the gate's own stop *)
+(* their acceptance.                                                       *)
 StopHoldsTheSession ==
-    [][(status = "review" /\ over # "none" /\ ~said /\ acted' \in {"step", "held", "stop"})
+    [][(status = "review" /\ over # "none" /\ ~said /\ ~OwnStopAccepted /\ acted' \in {"step", "held", "stop"})
        => stage' = stage /\ status' = status]_vars
 
 (* The owner's "continue" lets the session go: on a stop with their word  *)
 (* since it, a new round of the stopped stage is not held, the stop for    *)
 (* time at work too (the codex review of task 170, rounds 1 and 2).        *)
 ContinueLetsTheSessionGo ==
-    (status \in {"working", "review"} /\ over # "none" /\ said)
+    (status \in {"working", "review"} /\ over # "none" /\ said
+     /\ ~(stage \in Gates /\ Idx(overStage) > Idx(stage) /\ ~AcceptedHere))
         => ENABLED (Step(overStage) /\ acted' # "held")
 
 (* A round the owner allows is taken: at work with no stop and time left,  *)
 (* the session steps onto Limited and a round begins.                      *)
 AllowedRoundTaken ==
-    (status = "working" /\ over = "none" /\ begun < granted /\ ~spent)
+    (status = "working" /\ over = "none" /\ begun < granted /\ ~spent
+     /\ (stage \in Gates /\ Idx(Limited) > Idx(stage) => AcceptedHere))
         => ENABLED (Step(Limited) /\ acted' = "step" /\ begun' = begun + 1)
 
 (* Time out, no new round of the stage begins without the owner.           *)
@@ -407,4 +530,36 @@ ReturnResets ==
 SessionKeepsTheCount ==
     [][acted' \in {"step", "stop", "held"} /\ ~(over # "none" /\ said)
        => rounds' >= rounds]_vars
+
+(***************************************************************************)
+(* The gate and the stop (task 231)                                        *)
+(***************************************************************************)
+
+(* The step forward from a gate goes only on the owner's acceptance of it. *)
+GateNeedsTheOwnersAcceptance ==
+    [][(acted' = "step" /\ stage \in Gates /\ Idx(stage') > Idx(stage)) => AcceptedHere]_vars
+
+(* A stop at the stage ahead keeps the acceptance of the gate the step     *)
+(* leaves: the owner says it once.                                         *)
+StopKeepsTheAcceptance ==
+    [][(acted' = "stop" /\ stage \in Gates /\ Idx(Limited) > Idx(stage) /\ AcceptedHere) => kept']_vars
+
+(* The acceptance kept, the owner's "continue" alone lets the task on:     *)
+(* the gate is not asked for again.                                        *)
+ContinueAloneAfterTheAcceptance ==
+    (status = "review" /\ over \in {"rounds", "time"} /\ overStage = After(stage) /\ stage \in Gates
+     /\ kept /\ word)
+        => ENABLED (Step(After(stage)) /\ acted' # "held")
+
+(* At the gate's own stop the owner's acceptance alone lets the task on:  *)
+(* no "continue" is needed.                                               *)
+AcceptanceAnswersTheCall ==
+    (status = "review" /\ OwnStopAccepted /\ After(stage) # stage)
+        => ENABLED (Step(After(stage)) /\ acted' # "held")
+
+(* The acceptance gives no round past the limit: rounds begun stay within *)
+(* what the owner granted whatever they accepted (NoRoundPastTheLimitWith- *)
+(* outOwner holds in every state); the acceptance never grants one.       *)
+AcceptanceGrantsNoRound ==
+    [][acted' \in {"say", "accept"} => granted' = granted]_vars
 =============================================================================

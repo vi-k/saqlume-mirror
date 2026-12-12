@@ -87,17 +87,21 @@ extension LiveHelperDaemon {
         // and 256): the number after «#», the gate's name and the word,
         // which the tracker reads as it says it. A task stopped there, the
         // session's call among them, goes on with the phrase of going on
-        // instead (the codex review of task 170). An epic at a gate before
+        // instead (the codex review of task 170), and one the session called
+        // the owner at on a gate, or whose time ran out there, both: the
+        // acceptance answers the stop too (task 231). An epic at a gate before
         // its last stage goes on on the owner's words as a task does (task
         // 213): the lead names the phrase too.
         if status == .review, written.item.status == .review || TrackerDesk.waitsOnWords(written.item, in: workflow),
            !written.item.isRelease
         {
             let language = trackerLanguage()()
-            if !written.item.isEpic, written.doc.over != nil {
+            let stopped = !written.item.isEpic && written.doc.over != nil
+            if stopped {
                 payload["continue_word"] = .string(
                     TrackerAcceptance.continuePhrase(number: written.item.number, language: language))
-            } else {
+            }
+            if !stopped || TrackerDesk.acceptanceAnswersStop(written.item, in: workflow) {
                 payload["accept_word"] = .string(
                     TrackerDesk.acceptPhrase(
                         written.item, stage: written.item.isEpic ? written.item.atGate : written.item.stage,
@@ -878,7 +882,8 @@ extension LiveHelperDaemon {
             mine(item) && item.closed == nil
                 && (item.isEpic
                     ? TrackerDesk.waitsOnWords(item, in: workflow)
-                    : task(item) && item.status == .review && item.limits?.over == nil)
+                    : task(item) && item.status == .review
+                        && (item.limits?.over == nil || TrackerDesk.acceptanceAnswersStop(item, in: workflow)))
         }
         let stopped = index.items.filter { task($0) && mine($0) && $0.limits?.over != nil }
         func stage(of item: TrackerItem) -> String? { item.isEpic ? item.atGate : item.stage }
