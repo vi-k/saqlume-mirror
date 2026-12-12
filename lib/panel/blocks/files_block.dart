@@ -17,6 +17,7 @@ import '../../project/git_watch.dart';
 import '../../project/tree_files.dart';
 import '../../project/tree_search.dart';
 import '../../project/worktree_facts.dart';
+import '../../shared/button_shape.dart';
 import '../../shared/search_field.dart';
 import '../../todo/todo_book.dart';
 import '../../window/window_controller.dart';
@@ -668,6 +669,7 @@ class _FilesBlockState extends State<FilesBlock> {
     key: const ValueKey('files-filter'),
     tooltip: words.filesFilter,
     iconSize: 14,
+    style: smallIconButtonStyle,
     visualDensity: VisualDensity.compact,
     padding: EdgeInsets.zero,
     constraints: const BoxConstraints.tightFor(width: 20, height: 20),
@@ -773,6 +775,7 @@ class _FilesBlockState extends State<FilesBlock> {
     key: const ValueKey('files-collapse-all'),
     tooltip: words.filesCollapseAll,
     iconSize: 14,
+    style: smallIconButtonStyle,
     visualDensity: VisualDensity.compact,
     padding: EdgeInsets.zero,
     constraints: const BoxConstraints.tightFor(width: 20, height: 20),

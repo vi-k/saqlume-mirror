@@ -1,0 +1,153 @@
+import Foundation
+
+/// What the owner answers a question with: one of its options, counted
+/// from 1, or their own words.
+enum TrackerOwnersAnswer: Equatable, Sendable {
+    case option(Int)
+    case words(String)
+}
+
+/// How a session closes its question without a press of the owner's: with
+/// their words, which `quote` names, or by taking the question back.
+enum TrackerSessionsEnd: Equatable, Sendable {
+    case answer(String, quote: String)
+    case withdraw(String)
+}
+
+// MARK: - Questions to the owner (task 267)
+
+extension TrackerDesk {
+    /// Checks that session [by] may offer or ask on [item], [doc] its file:
+    /// it holds the task at work or on review, or leads the epic.
+    func requireOffering(_ item: TrackerItem, _ doc: TrackerDocument, by: TrackerAgent, expecting: TrackerHeld?) throws {
+        if item.isEpic ? doc.closed != nil : doc.status == .done || doc.status == .dropped {
+            throw TrackerRefusal.closed(item.number)
+        }
+        if let held = doc.held, !isHeld(held, by: by), held != expecting { throw TrackerRefusal.taken(item.number) }
+        guard isHeld(doc.held, by: by), item.isEpic || doc.status == .working || doc.status == .review
+        else { throw TrackerRefusal.notHeld(item.number) }
+    }
+
+    /// The number the next offer or question of [doc] gets: after those of
+    /// the header and those of the feed's notes.
+    static func nextOffer(in doc: TrackerDocument) -> Int {
+        let noted = TrackerFormat.offers(in: doc).map(\.number) + TrackerFormat.questions(in: doc).map(\.number)
+        return max(doc.offers.keys.max() ?? 0, noted.max() ?? 0) + 1
+    }
+
+    /// `ask_owner`: [question] comes in open, with the next number instead
+    /// of its own. The header says whether it may go unanswered.
+    func agentAsk(
+        number: Int, by: TrackerAgent, question: TrackerQuestion, optional: Bool, expecting: TrackerHeld?
+    ) throws {
+        let item = try item(number)
+        guard !item.isRelease else { throw TrackerRefusal.noSuchItem(number) }
+        let (file, source, doc) = try readHeader(of: item)
+        try requireOffering(item, doc, by: by, expecting: expecting)
+        let asked = TrackerQuestion(
+            number: Self.nextOffer(in: doc), title: question.title, text: question.text, by: by.name,
+            options: question.options, recommended: question.recommended, reason: question.reason)
+        var changed = doc
+        var states = doc.offers
+        states[asked.number] = optional ? .may : .ask
+        changed.setOffers(states)
+        try commit(
+            TrackerFormat.appending(
+                entry(author: "note", text: TrackerFormat.questionNote(asked)),
+                to: TrackerFormat.replacingHeader(in: source, with: changed)),
+            file: file, folder: item.folder)
+    }
+
+    /// The owner's answer to question [offer] of item [number]: only an
+    /// open one, once. One whose note is gone takes the owner's own words.
+    func answerQuestion(number: Int, offer: Int, answer: TrackerOwnersAnswer) throws {
+        let item = try item(number)
+        let (file, text, doc) = try readHeader(of: item)
+        try requireOpenQuestion(offer, of: item, doc)
+        let end: TrackerQuestionEnd
+        switch answer {
+        case .option(let chosen):
+            let options = TrackerFormat.questions(in: doc).first { $0.number == offer }?.options ?? []
+            guard options.indices.contains(chosen - 1) else { throw TrackerRefusal.stageStale(number) }
+            end = .option(chosen, options[chosen - 1])
+        case .words(let words):
+            end = .words(words)
+        }
+        try endQuestion(offer, of: item, file: file, text: text, doc: doc, end)
+    }
+
+    /// `set_question`: the session closes question [offer] with the owner's
+    /// words said after it was asked, or takes it back. The words are an
+    /// entry of the owner's that stands after the question in the item's
+    /// feed, or in its epic's is not of an earlier moment.
+    func agentEndQuestion(
+        number: Int, by: TrackerAgent, offer: Int, end: TrackerSessionsEnd, expecting: TrackerHeld?
+    ) throws {
+        let item = try item(number)
+        guard !item.isRelease else { throw TrackerRefusal.noSuchItem(number) }
+        let (file, text, doc) = try readHeader(of: item)
+        try requireOffering(item, doc, by: by, expecting: expecting)
+        try requireOpenQuestion(offer, of: item, doc)
+        switch end {
+        case .withdraw(let reason):
+            try endQuestion(offer, of: item, file: file, text: text, doc: doc, .withdrawn(by: by.name, reason: reason))
+        case .answer(let answer, let quote):
+            let asked = doc.entries.firstIndex { TrackerFormat.question(in: $0)?.number == offer }
+            var said = Self.ownersSaid(in: doc.entries[(asked.map { $0 + 1 } ?? 0)...])
+            if let asked, let since = TrackerFormat.moment(doc.entries[asked].at, zone: zone),
+               let epic = item.epic, let lead = try? readHeader(of: self.item(epic)).doc {
+                said += Self.ownersSaid(
+                    in: lead.entries.filter { (TrackerFormat.moment($0.at, zone: zone) ?? .distantPast) >= since })
+            }
+            guard let quoted = Self.quoted(quote, in: said) else { throw TrackerRefusal.ownerAnswer(number, offer) }
+            try endQuestion(
+                offer, of: item, file: file, text: text, doc: doc, .onWord(by: by.name, answer: answer, quote: quoted))
+        }
+    }
+
+    /// The owner's own words of [entries], without the quotes of others'
+    /// words and the pictures.
+    private static func ownersSaid(in entries: some Sequence<TrackerEntry>) -> [String] {
+        entries.filter { $0.author == "owner" }.map { TrackerFormat.withoutPictures(unquoted($0.text)) }
+    }
+
+    private func requireOpenQuestion(_ offer: Int, of item: TrackerItem, _ doc: TrackerDocument) throws {
+        guard let state = doc.offers[offer], state.isQuestion else { throw TrackerRefusal.stageStale(item.number) }
+        guard state.isOpen else { throw TrackerRefusal.questionEnded(item.number, offer) }
+    }
+
+    private func endQuestion(
+        _ offer: Int, of item: TrackerItem, file: String, text: String, doc: TrackerDocument, _ end: TrackerQuestionEnd
+    ) throws {
+        var changed = doc
+        var states = doc.offers
+        states[offer] = end.state
+        changed.setOffers(states)
+        let note = TrackerFormat.questionEndNote(TrackerQuestionOutcome(question: offer, end: end))
+        try commit(
+            TrackerFormat.appending(
+                entry(author: "note", text: note), to: TrackerFormat.replacingHeader(in: text, with: changed)),
+            file: file, folder: item.folder)
+    }
+
+    /// Refuses a way on from a question the owner has to answer: a stage
+    /// forward, an acceptance, a close by a session.
+    static func requireNoOpenQuestions(_ number: Int, _ doc: TrackerDocument) throws {
+        let open = doc.openQuestions
+        if !open.isEmpty { throw TrackerRefusal.questionOpen(number, open) }
+    }
+
+    /// Takes the open questions of [doc] away because of [why], and answers
+    /// the notes that say so: all of them when the item closes, those that
+    /// may go unanswered when a stage is accepted.
+    static func lapse(_ doc: inout TrackerDocument, _ why: TrackerQuestionLapse) -> [String] {
+        let open = why == .closed ? doc.openQuestions + doc.optionalQuestions : doc.optionalQuestions
+        guard !open.isEmpty else { return [] }
+        var states = doc.offers
+        for offer in open { states[offer] = .lapsed }
+        doc.setOffers(states)
+        return open.sorted().map {
+            TrackerFormat.questionEndNote(TrackerQuestionOutcome(question: $0, end: .lapsed(why)))
+        }
+    }
+}

@@ -46,6 +46,7 @@ import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/agents_block.dart' show panelLabel;
 import '../panel/panel_host.dart';
 import '../todo/todo_book.dart';
+import '../tracker/tracker_answer.dart' show TrackerAnswerTyped;
 import '../tracker/tracker_book.dart';
 import '../tracker/tracker_model.dart';
 import '../tracker/tracker_new_view.dart';
@@ -54,6 +55,7 @@ import '../tracker/tracker_offers.dart' show trackerRefusalSaid;
 import '../tracker/tracker_row_parts.dart' show trackerNextType;
 import '../tracker/tracker_rows.dart' show TrackerHeldCards;
 import '../tracker/tracker_session_offers.dart';
+import '../tracker/tracker_sessions.dart' show trackerHeardLive;
 import '../tracker/tracker_task_view.dart';
 import '../world/view/world_page.dart';
 import '../world/world_runner.dart';
@@ -364,7 +366,11 @@ class _CentrePagesState extends State<CentrePages> {
       if (layout.offersOf(key).isDefault) return false;
       final held = layout.fileTabs[key]?.held ?? const <String>[];
       return trackerSessionOffersKnown(listOf: book.list, held: held) &&
-          trackerSessionOffers(listOf: book.list, held: held).isEmpty;
+          trackerSessionOffers(
+            listOf: book.list,
+            held: held,
+            heardLive: (item) => trackerHeardLive(item, book.sessions),
+          ).isEmpty;
     }
 
     return [
@@ -2393,6 +2399,8 @@ final class _SessionHeld implements HeldTasks {
 /// [notes]. A decision goes as a press under an offer in its feed sends it
 /// ([TrackerBook.decideOffer]), in the owner's [words]; the task it makes
 /// is not opened: «Владелец разбирает список подряд и остаётся в Беседе».
+/// An answer to a question and an acceptance of a stage go the same way as
+/// from the item's tab too (task 267).
 /// [onOpenItem] opens an item's tab, as `#12` on the page does.
 final class _SessionOffers implements SessionOffers {
   _SessionOffers(
@@ -2416,6 +2424,11 @@ final class _SessionOffers implements SessionOffers {
       listOf: book.list,
       held: paths,
       notes: notes,
+      heardLive: (item) => trackerHeardLive(item, book.sessions),
+      nameOf: (item) => switch (item.session) {
+        final holder? => book.sessions?.name(holder),
+        null => null,
+      },
     );
     notes.want(offers, listOf: book.list);
     return offers;
@@ -2444,6 +2457,42 @@ final class _SessionOffers implements SessionOffers {
     }
     return null;
   }
+
+  @override
+  Future<String?> answer(SessionOffer offer, int? option, String said) async {
+    try {
+      await book.answerQuestion(
+        offer.project,
+        TrackerAnswerQuestion(
+          number: offer.item,
+          offer: offer.offer,
+          option: option,
+          said: said,
+        ),
+        words: words,
+      );
+    } on Object catch (error) {
+      return trackerRefusalSaid(words, error, answering: true);
+    }
+    return null;
+  }
+
+  @override
+  Future<String?> accept(SessionOffer offer, TrackerChange change) async {
+    try {
+      await book.change(offer.project, change, words: words);
+    } on Object catch (error) {
+      return trackerRefusalSaid(words, error);
+    }
+    return null;
+  }
+
+  @override
+  TrackerAnswerTyped typed(SessionOffer offer) => TrackerAnswerTyped.of(
+    book,
+    trackerTabPath(offer.project, offer.item),
+    offer.offer,
+  );
 
   @override
   void open(String project, int item) => onOpenItem(project, item);

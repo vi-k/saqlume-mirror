@@ -100,6 +100,7 @@ final class NewSessionForTracker extends NewSessionStart {
     required this.mode,
     this.kind = TrackerCycleKind.task,
     this.onChosen,
+    this.beforeLaunch,
     this.onLaunched,
   });
 
@@ -115,6 +116,12 @@ final class NewSessionForTracker extends NewSessionStart {
   /// the session reads it with its first call. False when the helper
   /// refused it, and nothing starts.
   final Future<bool> Function(TrackerMode mode)? onChosen;
+
+  /// Called once «Start» is pressed, before the mode is written and the
+  /// session starts: a deferred task goes back into the plan here, for no
+  /// session takes a deferred one (task 157). False when the helper refused
+  /// it, and nothing starts.
+  final Future<bool> Function()? beforeLaunch;
 
   /// Called once the session is launched, not when the owner cancels or
   /// the mode is refused: the item's ▶ starts no second one meanwhile.

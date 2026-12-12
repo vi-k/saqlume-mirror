@@ -96,6 +96,8 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case moveTask = "move_task"
     case setRequest = "set_request"
     case offerTask = "offer_task"
+    case askOwner = "ask_owner"
+    case setQuestion = "set_question"
 
     /// Whether the answer waits on a daemon that is not Saqlume's — the adb
     /// server or `usbmuxd` — and so is given outside the connection's line.
@@ -147,7 +149,8 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              // A session's writes: each finds its caller in the process
              // table, and a file put may copy twenty megabytes.
              .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile,
-             .takeRelease, .setRelease, .setType, .addEpic, .moveTask, .setRequest, .offerTask:
+             .takeRelease, .setRelease, .setType, .addEpic, .moveTask, .setRequest, .offerTask,
+             .askOwner, .setQuestion:
             true
         default:
             false
@@ -663,9 +666,18 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// A session offers the owner a task beyond task or epic `target` it
     /// holds or leads, titled `title`, doing `text`; `project` a path of
     /// another project's folder for it (task 167); `advice` the decision
-    /// the session recommends, with its reason (task 185).
+    /// its judge recommends, with the reason (task 185), and `verdict` what
+    /// the judge found (task 266). Either is nil when it was not given or
+    /// does not fit: the route refuses such an offer and says why.
     case offerTask(
-        TrackerTarget, title: String, text: String, project: String? = nil, advice: TrackerOfferAdvice? = nil)
+        TrackerTarget, title: String, text: String, project: String? = nil, advice: TrackerOfferAdvice? = nil,
+        verdict: String? = nil)
+    /// A session's question to the owner (task 267): its number and its
+    /// author are the helper's to fill in. `optional` may go unanswered.
+    case askOwner(TrackerTarget, question: TrackerQuestion, optional: Bool)
+    /// A session closes its question `number` with the owner's words, or
+    /// takes it back (task 267).
+    case setQuestion(TrackerTarget, number: Int, end: TrackerSessionsEnd)
 
     var kind: HelperRouteKind {
         switch self {
@@ -763,6 +775,8 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .addEpic: .addEpic
         case .moveTask: .moveTask
         case .offerTask: .offerTask
+        case .askOwner: .askOwner
+        case .setQuestion: .setQuestion
         case .setRequest: .setRequest
         }
     }

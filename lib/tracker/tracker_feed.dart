@@ -30,6 +30,8 @@ import '../markdown/md_doc.dart';
 import '../markdown/md_glyphs.dart';
 import '../markdown/md_grid_view.dart';
 import '../panel/blocks/agent_marks.dart';
+import '../shared/button_shape.dart';
+import 'tracker_answer.dart';
 import 'tracker_book.dart' show TrackerSpot;
 import 'tracker_grid.dart';
 import 'tracker_image_scale.dart';
@@ -37,8 +39,13 @@ import 'tracker_model.dart';
 import 'tracker_mosaic.dart';
 import 'tracker_numbers.dart';
 import 'tracker_offers.dart'
-    show trackerOfferPressTip, trackerOfferPresses, trackerOfferTipped;
+    show
+        trackerOfferPressSpan,
+        trackerOfferPressTip,
+        trackerOfferPresses,
+        trackerOfferTipped;
 import 'tracker_page.dart';
+import 'tracker_questions.dart' show trackerQuestionPresses;
 
 /// The pictures' sizes, read from their files once: their pixels per
 /// point, and their own size in points.
@@ -121,6 +128,8 @@ class TrackerFeed extends StatefulWidget {
     this.files,
     this.onDecideOffer,
     this.decidingOffers = const {},
+    this.onAnswerQuestion,
+    this.answerTyped,
     this.acceptNear = const {},
     this.acceptingNear = false,
   });
@@ -132,8 +141,14 @@ class TrackerFeed extends StatefulWidget {
   /// offers none.
   final void Function(int offer, TrackerOfferDecision decision)? onDecideOffer;
 
-  /// The offers whose decision is on its way: their words stay, quiet, and
-  /// take no second press.
+  /// The owner's answer to a session's question of the feed (task 267): an
+  /// option pressed, or words of their own typed under its card, which
+  /// [answerTyped] keeps. Either none, and the card takes none.
+  final void Function(int question, int? option, String said)? onAnswerQuestion;
+  final TrackerAnswerTyped Function(int question)? answerTyped;
+
+  /// The offers whose decision is on its way, and the questions whose
+  /// answer is: their words stay, quiet, and take no second press.
   final Set<int> decidingOffers;
 
   /// The owner's presses of «Accept» under their entries that meant to
@@ -326,14 +341,23 @@ class TrackerFeedState extends State<TrackerFeed> {
     grid.bring((start: page.frames[frame].start, end: _endOf(page, frame)));
   }
 
+  /// Takes the feed to question [number], lit up, its answers under it:
+  /// false when the page has it not waiting, or is not up yet.
+  bool goToQuestion(int number) =>
+      _goToCard((entry) => entry.question?.number == number);
+
   /// Whether the page is up: [goToOpenOffer] on it says whether it has an
-  /// open offer.
+  /// open offer or a question.
   bool get pageUp => _page != null && _grid.currentState != null;
 
-  /// Takes the feed to its first open offer, lit up, its decisions under
-  /// it (task 167); false when the page has none, or is not up yet.
-  bool goToOpenOffer() {
-    final first = _page?.entries.where((entry) => entry.offerOpen).firstOrNull;
+  /// Takes the feed to its first open offer or question, lit up, its
+  /// decisions under it (tasks 167 and 267); false when the page has none,
+  /// or is not up yet.
+  bool goToOpenOffer() =>
+      _goToCard((entry) => entry.offerOpen || entry.question != null);
+
+  bool _goToCard(bool Function(TrackerPageEntry entry) wanted) {
+    final first = _page?.entries.where(wanted).firstOrNull;
     if (first == null || _grid.currentState == null) return false;
     goTo(first.index);
     // [goTo] brings the entry's first line into sight; its decisions stand
@@ -836,7 +860,9 @@ class TrackerFeedState extends State<TrackerFeed> {
     findsUp: true,
     place: _opensAt,
     placeLines: _opensLines,
-    onEnd: (atEnd) => _atEnd.value = atEnd,
+    // The way down with words under the page alone, not its blank lines
+    // (the owner's task 87).
+    onRoomEnd: (atEnd) => _atEnd.value = atEnd,
     onPlace: _placed,
   );
 
@@ -903,12 +929,18 @@ class TrackerFeedState extends State<TrackerFeed> {
       }
     }
     final decide = widget.onDecideOffer;
+    final answer = widget.onAnswerQuestion;
+    final typedOf = widget.answerTyped;
     for (final entry in [?page.request, ...page.entries]) {
       final offer = entry.offerOpen && decide != null ? entry.offer : null;
       final near = entry.acceptNear ? widget.acceptNear[entry.index] : null;
+      final question = answer != null && typedOf != null
+          ? entry.question
+          : null;
       if (entry.pictures.isEmpty &&
           !entry.read &&
           offer == null &&
+          question == null &&
           near == null) {
         continue;
       }
@@ -974,6 +1006,7 @@ class TrackerFeedState extends State<TrackerFeed> {
                             'tracker-offer-${press.decision.name}-$offer',
                           ),
                           word: press.label,
+                          judged: advice?.judged ?? false,
                           onPressed: deciding
                               ? null
                               : () => decide(offer, press.decision),
@@ -981,6 +1014,32 @@ class TrackerFeedState extends State<TrackerFeed> {
                       ),
                     ),
                 ],
+              ),
+            ),
+          ),
+        );
+      }
+      // A question's answers and the field for the owner's own, on the
+      // blank last lines of its card (task 267).
+      if (question != null && answer != null && typedOf != null) {
+        final columns = _columns - MdFrame.lead;
+        final lines = trackerQuestionPresses(question, columns).lines;
+        children.add(
+          Positioned(
+            key: ValueKey('tracker-question-${question.number}'),
+            left: MdFrame.lead * _cell.width,
+            top: span.bottom - lines * pitch,
+            width: columns * _cell.width,
+            height: lines * pitch,
+            child: _passing(
+              TrackerQuestionAnswers(
+                number: question.number,
+                question: question,
+                columns: columns,
+                typed: typedOf(question.number),
+                answering: widget.decidingOffers.contains(question.number),
+                onAnswer: (option, said) =>
+                    answer(question.number, option, said),
               ),
             ),
           ),
@@ -1078,7 +1137,7 @@ class TrackerFeedState extends State<TrackerFeed> {
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   color: Colors.black.withValues(alpha: 0.45),
-                  shape: BoxShape.circle,
+                  borderRadius: smallButtonCorners,
                 ),
                 child: const Padding(
                   padding: EdgeInsets.all(5),
@@ -1349,9 +1408,19 @@ class TrackerActionWord extends StatefulWidget {
     this.enabled = true,
     this.quiet,
     this.loud,
+    this.judged = false,
+    this.lines = 1,
   });
 
   final String word;
+
+  /// Whether the star it opens with is the judge's, in its colour (task
+  /// 266).
+  final bool judged;
+
+  /// How many lines [word] takes, broken where it is to break: an answer
+  /// to a session's question does not fit one (task 267).
+  final int lines;
   final VoidCallback? onPressed;
   final bool lit;
   final bool enabled;
@@ -1396,11 +1465,15 @@ class _ActionWordState extends State<TrackerActionWord> {
         onTap: pressable ? widget.onPressed : null,
         child: ColoredBox(
           color: on ? trackerLitGround(brightness) : const Color(0x00000000),
-          child: Text(
-            widget.word,
+          child: Text.rich(
+            trackerOfferPressSpan(
+              widget.word,
+              judged: widget.judged && widget.enabled,
+              brightness: brightness,
+            ),
             style: grid.text.copyWith(color: colour),
             strutStyle: grid.strut,
-            maxLines: 1,
+            maxLines: widget.lines,
             softWrap: false,
           ),
         ),

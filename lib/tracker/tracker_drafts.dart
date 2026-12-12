@@ -15,7 +15,9 @@ import 'tracker_model.dart';
 /// the files the owner's own, by their paths, never deleted. [base] and
 /// [extent] are where the comment's cursor stood, null for its end. With
 /// [replying] the comment answers an entry; with [edit] the field holds an
-/// entry's words being edited, and the comment waits.
+/// entry's words being edited, and the comment waits. [answers] are the
+/// owner's own answers typed under the item's questions and not sent, by
+/// question (task 267).
 @immutable
 final class TrackerDraft {
   const TrackerDraft({
@@ -26,6 +28,7 @@ final class TrackerDraft {
     this.extent,
     this.replying,
     this.edit,
+    this.answers = const {},
   });
 
   final String text;
@@ -35,9 +38,12 @@ final class TrackerDraft {
   final int? extent;
   final TrackerDraftReply? replying;
   final TrackerDraftEdit? edit;
+  final Map<int, String> answers;
 
-  /// Nothing typed, nothing pasted, no entry answered or edited.
+  /// Nothing typed, nothing pasted, no entry or question answered, no entry
+  /// edited.
   bool get isEmpty =>
+      answers.isEmpty &&
       text.isEmpty &&
       pictures.isEmpty &&
       files.isEmpty &&
@@ -60,6 +66,19 @@ final class TrackerDraft {
     extent: extent,
     replying: replying,
     edit: edit,
+    answers: answers,
+  );
+
+  /// This draft with [answers] in place of its own.
+  TrackerDraft withAnswers(Map<int, String> answers) => TrackerDraft(
+    text: text,
+    pictures: pictures,
+    files: files,
+    base: base,
+    extent: extent,
+    replying: replying,
+    edit: edit,
+    answers: Map.unmodifiable(answers),
   );
 
   /// This draft with [replying] and [edit] in place of its own.
@@ -74,6 +93,7 @@ final class TrackerDraft {
     extent: extent,
     replying: replying,
     edit: edit,
+    answers: answers,
   );
 
   Map<String, Object?> toJson() => {
@@ -83,6 +103,10 @@ final class TrackerDraft {
     if (base != null && extent != null) 'selection': [base, extent],
     if (replying case final replying?) 'reply': replying.toJson(),
     if (edit case final edit?) 'edit': edit.toJson(),
+    if (answers.isNotEmpty)
+      'answers': {
+        for (final MapEntry(:key, :value) in answers.entries) '$key': value,
+      },
   };
 
   /// Null where [json] is no draft, or an empty one.
@@ -99,6 +123,7 @@ final class TrackerDraft {
       extent: extent,
       replying: TrackerDraftReply.fromJson(json['reply']),
       edit: TrackerDraftEdit.fromJson(json['edit']),
+      answers: _answers(json['answers']),
     );
     return draft.isEmpty ? null : draft;
   }
@@ -112,7 +137,8 @@ final class TrackerDraft {
       other.base == base &&
       other.extent == extent &&
       other.replying == replying &&
-      other.edit == edit;
+      other.edit == edit &&
+      mapEquals(other.answers, answers);
 
   @override
   int get hashCode => Object.hash(
@@ -123,6 +149,7 @@ final class TrackerDraft {
     extent,
     replying,
     edit,
+    Object.hashAllUnordered(answers.values),
   );
 
   @override
@@ -271,6 +298,14 @@ TrackerEntryName? _entryOf(Object? json) {
     _ => null,
   };
 }
+
+Map<int, String> _answers(Object? json) => Map.unmodifiable({
+  if (json is Map<String, Object?>)
+    for (final MapEntry(:key, :value) in json.entries)
+      if ((int.tryParse(key), value) case (final question?, final String text)
+          when text.isNotEmpty)
+        question: text,
+});
 
 List<String> _paths(Object? json) => json is List
     ? List.unmodifiable(json.whereType<String>())

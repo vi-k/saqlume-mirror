@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app/localized_app.dart';
+import '../shared/button_shape.dart';
 
 /// Desktop controls share the panel's colours, with their own type and spacing.
 final dashboardLightTheme = _desktopTheme(saqlumeTheme);
@@ -33,9 +34,7 @@ ThemeData _desktopTheme(ThemeData base) {
       EdgeInsets.symmetric(horizontal: 10, vertical: 6),
     ),
     textStyle: WidgetStatePropertyAll(text.labelLarge),
-    shape: WidgetStatePropertyAll(
-      RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-    ),
+    shape: WidgetStatePropertyAll(buttonShape),
     visualDensity: VisualDensity.standard,
     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
   );
@@ -48,11 +47,12 @@ ThemeData _desktopTheme(ThemeData base) {
     outlinedButtonTheme: OutlinedButtonThemeData(style: button),
     textButtonTheme: TextButtonThemeData(style: button),
     elevatedButtonTheme: ElevatedButtonThemeData(style: button),
-    iconButtonTheme: const IconButtonThemeData(
+    iconButtonTheme: IconButtonThemeData(
       style: ButtonStyle(
-        minimumSize: WidgetStatePropertyAll(Size.square(28)),
-        iconSize: WidgetStatePropertyAll(18),
-        padding: WidgetStatePropertyAll(EdgeInsets.all(4)),
+        shape: WidgetStatePropertyAll(buttonShape),
+        minimumSize: const WidgetStatePropertyAll(Size.square(28)),
+        iconSize: const WidgetStatePropertyAll(18),
+        padding: const WidgetStatePropertyAll(EdgeInsets.all(4)),
         visualDensity: VisualDensity.standard,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),

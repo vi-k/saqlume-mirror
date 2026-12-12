@@ -60,6 +60,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerArchive.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerComposition.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerFormat.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerIndex.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerQuestions.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerSlug.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerStageJourney.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerStageLimits.swift
@@ -242,6 +243,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/SleepController.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/SleepDecision.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/SystemSleepFlag.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Archive.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Questions.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Releases.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerFolderContent.swift

@@ -194,6 +194,9 @@ final class NewSessionFlow {
     );
     if (choice == null) return;
     final mode = tracker == null ? null : choice.mode ?? tracker.mode;
+    if (tracker?.beforeLaunch case final before?) {
+      if (!await before()) return;
+    }
     // «Start» writes the mode, if it changed, and then starts: the session
     // reads it with its first call.
     if (tracker?.onChosen case final write?

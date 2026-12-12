@@ -298,6 +298,44 @@ void main() {
     expect(key('tracker-archived-release-3'), findsNothing);
   });
 
+  // Task 268: open before the owner, a closed release wears the frame «here»
+  // as an open one does.
+  blockTest('a closed release open in the tab wears the frame «here»', (
+    tester,
+  ) async {
+    window.setTrackerAllReleases(project, true);
+    await shown(
+      tester,
+      [release(5, 'v1.0')],
+      archived: [closed(3, 'v0.9', 20)],
+    );
+    expect(find.byType(HereRowGround), findsNothing);
+    window.showTrackerHere({trackerTabPath(project, 3)});
+    await tester.pump();
+    expect(find.byType(HereRowGround), findsOneWidget);
+    expect(key('tracker-here-3'), findsOneWidget);
+    // An open release's whole section wears it, as an epic's does.
+    window.showTrackerHere({trackerTabPath(project, 5)});
+    await tester.pump();
+    expect(find.byType(HereRowGround), findsNothing);
+    final section =
+        tester
+                .widget<DecoratedBox>(
+                  find.descendant(
+                    of: key('tracker-here-5'),
+                    matching: key('tracker-release-5-release'),
+                  ),
+                )
+                .decoration
+            as BoxDecoration;
+    expect(
+      section.border,
+      Border.all(
+        color: hereFrame(Theme.of(tester.element(key('tracker-here-5')))),
+      ),
+    );
+  });
+
   blockTest('a closed release opens its tab', (tester) async {
     final tabs = <String>[];
     window.setTrackerAllReleases(project, true);

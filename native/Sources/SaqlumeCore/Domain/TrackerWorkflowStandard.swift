@@ -9,7 +9,7 @@
 enum TrackerWorkflowStandard {
     /// The version a copy records in its first line. Raise it when the texts
     /// change in a way a copy should hear about.
-    static let version = 17
+    static let version = 19
 
     static func text(_ language: AppLanguage.Resolved) -> String {
         switch language {
@@ -24,6 +24,12 @@ First thing: read the project's own rules (AGENTS.md, CLAUDE.md, whichever
 it has). How to check, how to review and how to clean up, the project says
 there. The stages below say what each of them must end with.
 
+Whatever you offer the owner with offer_task, from any stage, a fresh judge
+judges first, neither you nor whoever found it, as at Review. Before that
+look for a task on it yourself (describe_tracker: open, deferred, archive).
+If the judge does not say to offer it, make no offer; if the judge found
+your text wrong, correct it first.
+
 # Task
 
 ## Requirements {id: requirements, gate, optional}
@@ -31,7 +37,8 @@ Find out from the owner what they want and why: what problem it solves, for
 whom, and what must be true when it is done. Write the requirements down and
 put them into the task with put_file. The stage ends with requirements the
 owner approved. When the request leaves a choice to the owner ("suggest",
-"pick"), show the options at a gate, not at acceptance. When the request
+"pick"), show the options at a gate, not at acceptance, each choice asked
+with ask_owner. When the request
 already says it all (say, fixing a typo): in interactive mode enter the stage,
 propose to the owner to skip it with the reason and hand over; in auto skip
 the stage and give the reason.
@@ -58,8 +65,8 @@ touches to a fresh judge, neither you nor the reviewer, with the project's
 bar. It decides by the three lines whether a finding is a defect and checks
 only defects against the design and the code; below the bar a finding gets
 a line, "not a defect", with the point of the bar; where the bar says
-nothing, ask the owner "Is it a defect when …?" and until they answer
-follow the judge. Write their answer into the project's rules as a point of
+nothing, ask the owner "Is it a defect when …?" with ask_owner, optional,
+and until they answer follow the judge. Write their answer into the project's rules as a point of
 the bar. For each question the judge advises an option and a line why. Fix the defects before the gate and put the
 reviewer's and the judge's reports into the task with put_file. A second
 round only when the fixes changed the approach; a third on the owner's
@@ -71,7 +78,12 @@ mistake may be, top to bottom:
 - "Your choice": only where the choice is the owner's: it changes what the
   user or the owner gets, it cannot be undone later, or the requirements
   left it to them. The options under letters, the judge's advice and a line
-  why; many questions go in a table;
+  why; many questions go in a table. In interactive mode ask each with
+  ask_owner too, the same options and the judge's advice as recommend, then
+  hand over: the owner presses an answer, and the stage is not accepted
+  until each is answered. Wait for the last answer, then put them all in;
+  take the hand-over back (set_stage to this stage) only when an answer
+  changes what you handed over;
 - "Decided without you": a line for each decision you made;
 - "What cannot be undone later", or "nothing" and why;
 - the mockup, when the task changes what a user sees: the scene the
@@ -85,7 +97,7 @@ Draw the sheet with what the project has: a stand, HTML shot by a browser,
 Graphviz, Mermaid. The feed shows PNG, JPEG, GIF and WebP as pictures. When
 the project's rules or the owner ask for text graphics, print the steps in
 the console too: they do not go on the sheet. In auto still put the sheet
-into the task and follow the judge's advice on the questions; a third round
+into the task, ask nothing and follow the judge's advice; a third round
 of review, in auto too, only on the owner's word.
 
 A task that changes what a user sees (a screen, a window, its layout, a text,
@@ -162,7 +174,8 @@ substance (what is there, where, its text, how it behaves), not in how the
 mockup was drawn, or say there are none. A difference you can mend you mend
 before the showing. One that cannot be helped, or that you
 hold for the better, stays on the sheet with the reason, and the owner
-decides it: in interactive mode at this gate, in auto at acceptance. A bug
+decides it by an ask_owner question: in interactive mode at this gate, in
+auto at acceptance. A bug
 whose fix changes what a user sees is shown by a sheet "before | after" of
 the states the fix changes or touches, "before" taken from the old code.
 
@@ -170,9 +183,10 @@ In interactive mode a trial you entered is a gate: show the owner what came
 out, hand over and wait for their word; go on only once they accept. A
 request to redo is no acceptance: redo it here, show it again and wait
 again. A task handed over goes back to work by set_stage to this same
-stage. When showing needs the owner's permission by
-the project's rules, ask for it here: that is part of the trial, not a
-reason to skip it. A trial with nothing to look at, such as a change to
+stage. When showing needs the owner's permission by the project's
+rules, ask for it here with ask_owner, optional ("Show it", "Not now"), and
+hand over at once: the owner answers or accepts the trial without a showing.
+"Show it": set_stage to this stage, show it and hand over again. A trial with nothing to look at, such as a change to
 documents only, is skipped from Build with the reason; once you are here,
 say so to the owner and wait for their word.
 
@@ -195,9 +209,9 @@ recommendation. Put the reviewer's and the judge's reports into the task
 with put_file.
 
 The project's rules set the bar. Where there is none or it says nothing,
-ask the owner about the kind of finding: "Is it a defect when …?", with
-the three lines and the judge's recommendation, and do not wait: until
-they answer, follow the judge's recommendation. Write their answer into
+ask the owner about the kind of finding with ask_owner, optional: "Is it a
+defect when …?", with the three lines and the judge's recommendation, and
+do not wait: until they answer, follow the judge's recommendation. Write their answer into
 the project's rules as a point of the bar.
 
 The stage ends with the defects in the task's work fixed. A fix cheaper
@@ -207,8 +221,8 @@ says otherwise: the report gives it a line, "not a defect", with the
 point of the bar. For a defect beyond the task, look for its task
 (describe_tracker: open, deferred, archive): if it is open or deferred,
 add what is new to it with post_task; if it is archived or there is
-none, offer_task with the judge's recommendation, naming the archived
-one. Nothing is left as a known limit or put off into a
+none, offer_task with the judge's verdict and recommendation, naming the
+archived one. Nothing is left as a known limit or put off into a
 report, notes or a backlog.
 
 A new round is set_stage onto this same stage, and only after a change of
@@ -231,14 +245,16 @@ for failures not yours. A failure gets fixed, not explained away; go back to Bui
 and go through the stages after it again. A failure in code the task does
 not touch you hold against the main branch: if it fails there the same
 way, it is not yours. Find the work that brought it (the branch's
-history, the tracker's tasks) and tell its task with post_task, or the
-owner with offer_task if that task is archived. Name the failures not
-yours at Acceptance.
+history, the tracker's tasks) and tell its task with post_task; if that
+task is archived, give the failure to a fresh judge, as a finding at
+Review, and if the judge says to, offer it to the owner with offer_task.
+Name the failures not yours at Acceptance.
 
 ## Acceptance {id: acceptance, gate}
 Hand the work to the owner: a few plain lines on what was done and how it was
-checked, and the offers of the task the owner has not decided yet: the task
-does not close until they decide each. Before you tell the owner an offer is
+checked, and the findings (offer_task) and questions (ask_owner) of the task
+the owner has not decided yet: the task does not close until they decide
+each, but for the optional questions. Before you tell the owner one is
 undecided, read the task again with describe_tracker, not the offers of an
 earlier answer: the owner may have decided it in the window. Name too the
 differences from the mockup the trial left to the owner: in auto they decide
@@ -272,7 +288,8 @@ the owner approved.
 ## Work {id: work}
 Carry the tasks through by the plan; each goes through its own stages. Keep
 the epic's feed up to date: what is done, what comes next, what is in the
-way.
+way. Whatever you offer the owner with offer_task a fresh judge judges
+first, and the offer carries the judge's verdict and recommendation.
 
 ## Summary {id: summary, gate}
 Sum up for the owner: what was done, what was not and why, what is left for
@@ -324,6 +341,12 @@ with set_release.
 есть). Как проверять, как делать ревью и как убирать за собой, проект
 описывает там. Этапы ниже говорят, чем должен закончиться каждый.
 
+Всё, что ты предлагаешь владельцу через offer_task, с любого этапа сначала
+судит свежий судья — не ты и не тот, кто нашёл, — как на «Ревью». До суда
+сам поищи об этом задачу (describe_tracker: открытые, отложенные, архив).
+Судья не велел предлагать — не предлагай; нашёл ошибки в твоём тексте —
+сначала исправь их.
+
 # Задача
 
 ## Требования {id: requirements, gate, optional}
@@ -331,7 +354,8 @@ with set_release.
 кого и что должно быть верно, когда всё готово. Запиши требования и положи
 их в задачу через put_file. Итог этапа — требования, одобренные владельцем.
 Если в запросе выбор оставлен владельцу («предложи», «подбери»), варианты
-показывают на воротах, а не на приёмке. Если в запросе уже всё сказано
+показывают на воротах, а не на приёмке, и каждый выбор спрашивают через
+ask_owner. Если в запросе уже всё сказано
 (например, исправить опечатку): в интерактивном режиме войди на этап,
 предложи владельцу пропустить его, назвав причину, и сдай; в авто пропусти
 этап и назови причину.
@@ -359,7 +383,7 @@ put_file: оно для агентов. Итог этапа — проектно
 строкам решает, дефект ли находка, и только дефекты проверяет
 по проектному решению и коду; ниже планки — строка «не дефект» с пунктом
 планки; планка молчит — спроси владельца «Считать ли дефектом, когда …?»
-и до ответа поступай по совету судьи. Ответ запиши пунктом планки в правила
+через ask_owner с optional и до ответа поступай по совету судьи. Ответ запиши пунктом планки в правила
 проекта. По каждому вопросу судья советует вариант и строку почему. Дефекты исправь до ворот, отчёты ревьюера и судьи
 положи в задачу через put_file. Второй круг — только если правки сменили
 подход; третий — по слову владельца. Предлагая пропустить этап, ревью
@@ -371,7 +395,11 @@ put_file: оно для агентов. Итог этапа — проектно
 - «Тебе выбрать» — только где выбор владельца: он меняет то, что получают
   пользователь или владелец, его потом не отменить, или его оставили
   владельцу требования. Варианты под буквами, совет судьи и строка почему;
-  много вопросов — таблицей;
+  много вопросов — таблицей. В интерактивном режиме каждый задай ещё
+  и через ask_owner, с теми же вариантами и советом судьи в recommend,
+  и сдай этап: владелец отвечает кнопкой, а принять этап, пока не ответит
+  на все, не может. Дождись последнего ответа и внеси все разом; сдачу
+  отзывай (set_stage на этот же этап), только если ответ меняет сданное;
 - «Решено без тебя» — по строке на решение, принятое тобой;
 - «Что потом не отменить» — или «ничего» и почему;
 - макет, если задача меняет то, что видит пользователь: сцена, о которой
@@ -385,7 +413,7 @@ put_file: оно для агентов. Итог этапа — проектно
 Graphviz, Mermaid. Лента показывает картинкой PNG, JPEG, GIF и WebP. Если
 правила проекта или владелец просят псевдографику, шаги напечатай ещё
 и в консоли: на лист она не идёт. В авто лист всё равно положи в задачу,
-на вопросы иди по совету судьи, а третий круг ревью и в авто — только
+вопросов не задавай и иди по совету судьи, а третий круг ревью и в авто — только
 по слову владельца.
 
 Задача, которая меняет то, что видит пользователь (экран, окно, раскладку,
@@ -459,17 +487,19 @@ Graphviz, Mermaid. Лента показывает картинкой PNG, JPEG,
 «макет | сделано». Назови каждое расхождение по сути (что есть, где стоит,
 какой текст, как ведёт себя), а не по способу рисования, или скажи, что
 их нет. Расхождение, которое можно исправить, исправь до показа. Неустранимое или то, что ты считаешь лучше макета, остаётся
-на листе с причиной, и решает его владелец: в интерактивном режиме на этих
-воротах, в авто — на приёмке. Баг, исправление которого меняет то, что
+на листе с причиной, и решает его владелец ответом на вопрос ask_owner:
+в интерактивном режиме на этих воротах, в авто — на приёмке. Баг, исправление которого меняет то, что
 видит пользователь, показывай листом «было | стало» по состояниям, которые
 правка меняет или задевает; «было» снимай со старого кода.
 
 Проба, на которую вошли, в интерактивном режиме — ворота: покажи владельцу,
 что получилось, сдай и жди его слова; дальше — только после его принятия.
 Просьба переделать — не принятие: переделай здесь же, покажи снова и снова
-жди. Сданную задачу возвращают в работу шагом set_stage на этот же этап. Если по правилам проекта показу нужно
-разрешение владельца, спроси его здесь же: это часть пробы, а не причина
-её пропустить. Пробу, на которой смотреть нечего, например при правке одних
+жди. Сданную задачу возвращают в работу шагом set_stage на этот же этап.
+Если по правилам проекта показу нужно разрешение владельца, спроси его здесь
+же через ask_owner с optional («Показать», «Не сейчас») и сразу сдай:
+владелец ответит или примет пробу без показа. «Показать» — set_stage на этот
+же этап, покажи и сдай снова. Пробу, на которой смотреть нечего, например при правке одних
 документов, пропускают с реализации, назвав причину; раз уж ты здесь, скажи
 это владельцу и жди его слова.
 
@@ -490,17 +520,17 @@ Graphviz, Mermaid. Лента показывает картинкой PNG, JPEG,
 и рекомендацию. Отчёты ревьюера и судьи положи в задачу через put_file.
 
 Планку задают правила проекта. Если её нет или она молчит, спроси
-владельца о классе находок: «Считать ли дефектом, когда …?», с тремя
-строками и рекомендацией судьи, и ответа не жди: до него поступай
-по рекомендации судьи. Ответ запиши пунктом планки в правила проекта.
+владельца о классе находок через ask_owner с optional: «Считать ли дефектом,
+когда …?», с тремя строками и рекомендацией судьи, и ответа не жди: до него
+поступай по рекомендации судьи. Ответ запиши пунктом планки в правила проекта.
 
 Итог этапа — дефекты в работе задачи исправлены. Правку дешевле разговора
 о ней делай сразу, даже вне задачи. Ниже планки не чинят и не предлагают,
 если пункт планки не велит иного: в отчёте строка «не дефект» с пунктом
 планки. Дефекту вне задачи поищи задачу (describe_tracker: открытые,
 отложенные, архив): открытая или отложенная — допиши в неё новое через
-post_task; в архиве или нет её — offer_task с рекомендацией судьи,
-назвав архивную.
+post_task; в архиве или нет её — offer_task с вердиктом и рекомендацией
+судьи, назвав архивную.
 Известным ограничением ничего не оставляют и в отчёт, заметки или бэклог
 не откладывают.
 
@@ -524,15 +554,17 @@ post_task; в архиве или нет её — offer_task с рекоменд
 следующие этапы заново. Падение в коде, которого задача не трогает, сверь
 с основной веткой: падает там так же — оно чужое. Найди по истории ветки
 и задачам трекера работу, которая его внесла, и сообщи её задаче через
-post_task, а если она в архиве — владельцу через offer_task. Чужие
+post_task; если она в архиве — отдай падение свежему судье, как находку
+на «Ревью», и, если он велит, предложи владельцу через offer_task. Чужие
 падения назови на Приёмке.
 
 ## Приёмка {id: acceptance, gate}
 Сдай работу владельцу: в нескольких простых строках — что сделано, как
-проверено и какие предложения задачи владелец ещё не решил: пока он не решит
-каждое, задача не закроется. Прежде чем сказать владельцу, что предложение
-не решено, перечитай задачу через describe_tracker, а не бери список
-из прежнего ответа: владелец мог решить его кнопкой в окне. Назови
+проверено и какие находки (offer_task) и вопросы (ask_owner) задачи владелец
+ещё не решил: пока он не решит каждый, кроме необязательных вопросов, задача
+не закроется. Прежде чем сказать владельцу, что решения нет, перечитай задачу
+через describe_tracker, а не бери список из прежнего ответа: владелец мог
+решить кнопкой в окне. Назови
 и расхождения с макетом, которые проба оставила владельцу: в авто он решает их
 здесь. В авто назови и выборы, которые ты сделал за владельца
 на проектировании, по совету судьи. Дальше жди его вердикта. Переделка,
@@ -563,7 +595,9 @@ take_task. Сначала прочти комментарий владельца
 
 ## Работа {id: work}
 Веди задачи по плану; каждая проходит свои этапы. Держи ленту эпика
-в курсе: что сделано, что дальше, что мешает.
+в курсе: что сделано, что дальше, что мешает. Всё, что ты предлагаешь
+владельцу через offer_task, сначала судит свежий судья, и предложение несёт
+его вердикт и рекомендацию.
 
 ## Итог {id: summary, gate}
 Подведи итог для владельца: что сделано, что нет и почему, что осталось

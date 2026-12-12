@@ -24,20 +24,30 @@ and this project uses
 - **Make it a section.** The card of a lone session under the heading of
   another folder has a pin, **Make it a section**: it pins the folder of the
   session's project, and the session moves into a section of its own.
-- **The offers in one list at the foot of the Conversation.** The offers
-  waiting on the tasks a session holds, and on every task of the epic it
-  leads, stand under its Conversation's prompt: **▸ Offers · 3**, in the
-  colour that calls you. A click opens them over that line, an offer to a
-  tab, with its title, the task it was made on, its text and the feed's
-  **Make a task**, **Fix it here** and **Drop**. The list is as tall as its
-  longest offer and no taller than a third of the Conversation, so the
-  prompt does not move as you go over the tabs. A decided offer leaves, the
-  next one shows, and the task made of it does not open; decided in the task
-  itself or in another Conversation, it leaves too. Each session keeps its
-  list open or folded, and the tab shown, over a restart. While Claude
-  Code's picker stands, the list stays folded under it. After a click in
-  it, ← and → go over the offers, ↑ and ↓ over the buttons, Enter presses
-  one, and Esc folds the list and gives the keys back.
+- **A session asks you, and what waits for your decision stands together.**
+  When a choice is yours, a session asks with `ask_owner`: the question stands
+  in the task's conversation with the session's own answers, the one it
+  recommends with a ★, and a field for an answer of your own. Until you answer,
+  the session does not go on to the next stage and the stage is not accepted; a
+  question marked **no need to answer** holds nothing and goes when you accept
+  the stage. Answer in words in the session's console, and it closes the
+  question quoting you. The pill of a task, **TO DECIDE · N**, counts its
+  findings and its questions, and the stage handed over beside them. Where the
+  next stage is optional, **Accept and skip “Plan”** stands beside **Accept**.
+- **What waits for your decision, in one list at the foot of the
+  Conversation.** The questions, the findings and the stage to accept of the
+  tasks a session holds, and of every task of the epic it leads, stand under
+  its Conversation's prompt: **▸ To decide · 3**, in the colour that calls you.
+  A click opens them over that line, a tab for each, with its title, its task,
+  its text and the feed's buttons. The list is as tall as its longest tab and
+  no taller than a third of the Conversation, so the prompt does not move as
+  you go over the tabs. A decided one leaves, the next one shows, and the task
+  made of a finding does not open; decided in the task itself or in another
+  Conversation, it leaves too. Each session keeps its list open or folded, and
+  the tab shown, over a restart. While Claude Code's picker stands, the list
+  stays folded under it. After a click in it, ← and → go over the tabs, ↑ and ↓
+  over the buttons and into the field of your own answer, Enter presses one,
+  and Esc folds the list and gives the keys back.
 - **Answering a question of permission in the Conversation.** While a
   Claude Code session waits for your permission to run a command, touch a
   file or go to the web, the answers stand under its question as in the
@@ -96,21 +106,21 @@ and this project uses
   bar's right-click menu now stands in three groups, **Session**, **Account**
   and **Machine**.
 
-- **Offers instead of a backlog nobody reads.** A finding beyond the task an
-  agent holds no longer goes off into a file for later: the agent offers it
-  to you with `offer_task`, and it stands in the task's conversation with
-  **Make a task**, **Fix it here** and **Drop** under it, the task's row and
-  card saying **OFFERS · N** while some wait. The task does not close until
-  you decide each, whichever way it closes: the agent's `done`, your
-  **Accept**, **Done** or **Dropped**, or its epic closing; the window lists
-  the offers left at that moment so you decide them there. An agent adds a
-  task put off for later, or one in another project, only quoting your words
-  to it. The standard workflow says the same: a finding is fixed in its task
-  or rejected as not confirmed, never kept as a known limit. The agent may
-  name the decision it recommends: that button wears a ★, under the offer
-  and in the dialog alike, and hovering it shows the agent's reason. In a
-  narrow conversation the buttons wrap onto the next line instead of running
-  past its edge.
+- **Findings offered to you instead of a backlog nobody reads.** A finding
+  beyond the task an agent holds no longer goes off into a file for later: the
+  agent offers it to you with `offer_task`, and it stands in the task's
+  conversation with **Make a task**, **Fix it here** and **Drop** under it, the
+  task's row and card saying **TO DECIDE · N** while some wait. The task does
+  not close until you decide each, whichever way it closes: the agent's `done`,
+  your **Accept**, **Done** or **Dropped**, or its epic closing; the window
+  lists the findings left at that moment so you decide them there. An agent
+  adds a task put off for later, or one in another project, only quoting your
+  words to it. The standard workflow says the same: a finding is fixed in its
+  task or rejected as not confirmed, never kept as a known limit. The agent may
+  name the decision it recommends: that button wears a ★, under the offer and
+  in the dialog alike, and hovering it shows the agent's reason. In a narrow
+  conversation the buttons wrap onto the next line instead of running past its
+  edge.
 
 - **A turn an API error ended.** When Claude Code's turn breaks off on an
   error — the connection lost mid-response, a usage limit, a sign-in, a
@@ -206,25 +216,25 @@ and this project uses
   there; a stage marked optional may be skipped with a reason, but a session
   working with you skips no gate: it enters it, proposes the skip or the
   options there and waits. At a gate, a session working with you hands the work
-  over and waits for **Accept stage** or **Return ▾** in the task's card or
-  tab; one working on its own passes the gates in between, and the last waits
-  for you in either mode. A session closes a task only on its last stage and
-  after your word, and when you close, drop or return a task, its session hears
-  what the workflow says to do then. A task's status in the panel shows its
-  stage after a dot, and its tab the row of its stages. **Tracker workflow** in
-  Settings makes your own copy of the standard to edit, and **Project
-  workflow…** in the ⋯ of In progress makes a copy for one project inside its
-  `.tracker/`; a file that does not read is set aside with the line that is
-  wrong, and a newer standard is offered, never put in its place unasked. Tasks
-  made before keep the old rules until a session moves them onto a stage.
+  over and waits for **Accept** or **Return ▾** in the task's card or tab; one
+  working on its own passes the gates in between, and the last waits for you in
+  either mode. A session closes a task only on its last stage and after your
+  word, and when you close, drop or return a task, its session hears what the
+  workflow says to do then. A task's status in the panel shows its stage after
+  a dot, and its tab the row of its stages. **Tracker workflow** in Settings
+  makes your own copy of the standard to edit, and **Project workflow…** in the
+  ⋯ of In progress makes a copy for one project inside its `.tracker/`; a file
+  that does not read is set aside with the line that is wrong, and a newer
+  standard is offered, never put in its place unasked. Tasks made before keep
+  the old rules until a session moves them onto a stage.
 - **Releases in the tracker.** With the standard workflow, a task that is done
   goes into the next release, which the tracker block shows above the epics
   with its count of tasks and its stage. A release goes through stages of its
   own, from changes and its version to acceptance and publishing, led by a
   session that ▶ on it starts, as on an epic, with the new `take_release` and
   `set_release` tools; once the lead starts, the release gathers no more tasks,
-  and the next task done makes a new one. Before publishing, **Accept stage**
-  lists the release's tasks and holds in either mode: a task moved in or out
+  and the next task done makes a new one. Before publishing, **Accept** lists
+  the release's tasks and holds in either mode: a task moved in or out
   afterwards takes the acceptance back, and a task not done holds the release,
   with **Move the unfinished to the next** in its card. Closed, a release goes
   into the archive with the list of what it shipped. **Release ▾** in a task's
@@ -340,17 +350,25 @@ and this project uses
 
 ### Changed
 
+- **Jump to bottom waits for words below.** In History and in a task's feed
+  the button no longer shows while only the blank lines at the bottom are
+  out of sight: the agent's state, or the feed's actions, in sight is the
+  bottom.
+- **The panel's blocks wear the colours of Agents.** The heading's band and
+  the ground of every block, on either side and on every tab, are those of a
+  section of Agents in the same colour, in the dark theme and the light one;
+  they were paler before.
 - **Your words accept a gate by its name.** A bare "accept" accepts nothing
   now: a line of your words ends with "accept" and the gate's name beside it,
   "accept design" or «проектирование принимаю», and on a task's last stage
   "accept task". A gate of your own workflow may mark the form its name takes
-  in these words, `accept: ручную проверку`. The quiet line under **Accept
-  stage** says the phrase, on the last stage too, and a session asking you to
-  look gives it to you word for word, the task's number first. When your words
-  speak of accepting and do not count, the feed offers **Accept “Design”**
-  right under them, which does what **Accept stage** does. A session's
-  suggestion that would not count, with no number or a bare word, is refused
-  before it reaches the buttons under its console.
+  in these words, `accept: ручную проверку`. The quiet line under **Accept**
+  says the phrase, on the last stage too, and a session asking you to look
+  gives it to you word for word, the task's number first. When your words speak
+  of accepting and do not count, the feed offers **Accept “Design”** right
+  under them, which does what **Accept** does. A session's suggestion that
+  would not count, with no number or a bare word, is refused before it reaches
+  the buttons under its console.
 - **A task's tab draws its heading as the Conversation does.** The heading
   of a task's tab is no longer lines of text on the console's grid: the task
   is a plate of its block's colour, its number and title in the window's
@@ -366,6 +384,15 @@ and this project uses
   line**; each epic keeps its view over a restart. An archived task only
   shows its bar, with no menus. **In a line** in the Conversation's header
   a task with no stage now shows its state where the stage stands.
+- **Every offer is judged before it reaches you.** A session that finds
+  something beyond its task first gives it to a fresh agent, which decides by
+  the project's bar whether it is a defect, and offers it only if that judge
+  says to. What the judge found stands in yellow over the session's words, in
+  the task and in the list under the Conversation, and the ★ on the button the
+  judge recommends is yellow too. A task you make of the offer opens with the
+  judge's words. The tracker refuses an offer that comes without them, and the
+  standard workflow (version 18) says so for every stage. Offers made before
+  stay as they were.
 - **A design is reviewed before you see it, and you get a sheet.** In the
   standard workflow (version 17) a session gives its design to a fresh
   reviewer and the findings to a fresh judge by the project's bar, as at
@@ -431,11 +458,14 @@ and this project uses
   each, as a section at the top. Their words lean toward the colour they stand
   on, as a row's in a section of the Agents panel, and so do the words of the
   tracker's rows on the panel: toward their block's colour, their epic's, or
-  that of the block of releases. On the panel too an epic stands in its
-  block as a section at the top, on a ground of its block's colour, no longer
-  grey, and its tasks in it as sections inside another, in its colour a step
-  on with a line round each, apart from each other and from the epic's
-  heading, their words clear of the line. A row under the pointer, or whose
+  that of the block of releases. On the panel an epic or a release stands in
+  its block as a section inside another on the Agents panel, on a ground of
+  the block's colour a step stronger, no longer grey and with no line round
+  it, and an epic's tasks are rows on that ground. So a line round a row of
+  the tracker's blocks says one thing: it is open in front of you, or the
+  session you are looking at holds it. An epic in that frame wears it round
+  its whole section, and the task its session works at in it gets one of
+  its own only on that task's tab. A row under the pointer, or whose
   card is open, is lit as a row of the Agents panel is: a faint ground over
   its own, no grey ground and line, so a task keeps its epic's colour.
   Each stage is a pill of its own: passed with a green tick, skipped with a red
@@ -451,11 +481,14 @@ and this project uses
   a block's colour leans to that colour: the pills **OPEN**, **WAITS**,
   **DEFERRED** and **CANCELLED**, a skipped stage's struck name, the words of
   the archive's band, the buttons and the fields of the folder and the tags
-  on a tab's bar, the release tab's **Tasks** and its words, codex's and
-  agy's sign beside the session that holds a task, and the cards of a task,
-  an epic and a release, their line and progress bar too. A release's section
+  on a tab's bar, the release tab's **Tasks** and its words, codex's sign
+  beside the session that holds a task, and the cards of a task, an epic and
+  a release, their line and progress bar too. A release's section
   in To Do takes the colour of the **Releases** block. A block with no colour
   chosen stays grey, and the colours of work, waiting and errors stay theirs.
+  An epic's progress bar, in its row and its card, is done in the plate's
+  words, as at the top of the Conversation: its green sank into a green, a
+  yellow or a sky block.
 - **Each task a tab of its own.** Every task, epic and release open over the
   centre is a tab of its own with a close, named by its number alone:
   **#13**, **Epic #10**, **Release #5**; the pointer on it shows its title and
@@ -474,36 +507,33 @@ and this project uses
   and the centre goes back to what it showed before.
 
 - **Your word «принимаю» moves a task on, and only it.** A task waiting at a
-  gate goes on, and one on its last stage closes, on your words only when
-  a line of your last entry about it ends with the accepting word, each line
-  read by itself, so the next may speak of another task: «принимаю» in your
+  gate goes on, and one on its last stage closes, on your words only when a
+  line of your last entry about it ends with the accepting word, each line read
+  by itself, so the next may speak of another task: «принимаю» in your
   language, Russian typed in Latin letters too («prinimayu»), or «accept» in
-  any. Before it you may write changes for the
-  session to make first, «вариант А, принимаю»; after it, a skip of stages
-  ahead, «принимаю, пропусти проектирование». A question, «годится», or a
-  later entry of yours is no acceptance: the session waits. The tracker
-  reads this itself, not the session, so a session can no longer take a
-  note of yours for an acceptance. Under **Accept stage** a quiet line
-  says so. The words may also skip an optional stage the task already went
-  to by mistake. A task stopped at a stage's limit goes on the same way:
-  a line of your last entry in its feed ends with «продолжай» or «продолжи»
-  («prodolzhay»), or «continue», and a quiet line under **Continue** says
-  so.
-- **Your word «принимаю» moves an epic on from its gate too.** An epic its
-  lead handed over at a gate before its last stage, Plan say, goes on when
-  your last words to it since then accept the same way: in the lead's
-  console or in a comment on the epic, «план годится, принимаю», with a
-  skip of its stages ahead if you like. Words naming the epic (`#207`)
-  count for it; words naming a task of it are that task's. Words naming
-  none count for the epic while no task that could take them waits for
-  you: in the lead's console, a task the lead may close; in a comment on
-  the epic, any task of it. With both waiting, name the one you mean
-  (`#207 принимаю`), as the quiet line under **Accept stage** and the
-  lead asking you to look then say.
-  Words you wrote before the hand-over do not count. **Accept stage** still
-  works, a quiet line under it says the word does too, and the epic's last
-  stage you still close yourself: there your words naming none go to its
-  task on review, as before.
+  any. Before it you may write changes for the session to make first, «вариант
+  А, принимаю»; after it, a skip of stages ahead, «принимаю, пропусти
+  проектирование». A question, «годится», or a later entry of yours is no
+  acceptance: the session waits. The tracker reads this itself, not the
+  session, so a session can no longer take a note of yours for an acceptance.
+  Under **Accept** a quiet line says so. The words may also skip an optional
+  stage the task already went to by mistake. A task stopped at a stage's limit
+  goes on the same way: a line of your last entry in its feed ends with
+  «продолжай» or «продолжи» («prodolzhay»), or «continue», and a quiet line
+  under **Continue** says so.
+- **Your word «принимаю» moves an epic on from its gate too.** An epic its lead
+  handed over at a gate before its last stage, Plan say, goes on when your last
+  words to it since then accept the same way: in the lead's console or in a
+  comment on the epic, «план годится, принимаю», with a skip of its stages
+  ahead if you like. Words naming the epic (`#207`) count for it; words naming
+  a task of it are that task's. Words naming none count for the epic while no
+  task that could take them waits for you: in the lead's console, a task the
+  lead may close; in a comment on the epic, any task of it. With both waiting,
+  name the one you mean (`#207 принимаю`), as the quiet line under **Accept**
+  and the lead asking you to look then say. Words you wrote before the
+  hand-over do not count. **Accept** still works, a quiet line under it says
+  the word does too, and the epic's last stage you still close yourself: there
+  your words naming none go to its task on review, as before.
 - **A feed's time says its zone and its seconds.** Each new entry of a
   tracker task's or epic's feed is headed with its time, its seconds and the
   offset from UTC of the Mac that wrote it: `## 2026-12-07 10:26:53 +05:00 ·
@@ -800,13 +830,13 @@ and this project uses
   question such as «#48 готова?» or a «не» before «принимаю» is there to
   see.
 - **Your words pass a stage's gate too.** A task waiting for you at a gate
-  before its last stage, such as Design, goes on once you say so after it
-  was handed over, in the session's console or in the task's feed, the same
-  words that let a session close a task: `#65 дизайн принимаю`. The session
-  quotes them, and the feed shows «session app accepted stage “Design” on
-  the owner's words: “#65 дизайн принимаю”». **Accept stage** works as
-  before; with no words from you, the gate holds. A session started before
-  this version cannot quote at a gate and asks you to press the button.
+  before its last stage, such as Design, goes on once you say so after it was
+  handed over, in the session's console or in the task's feed, the same words
+  that let a session close a task: `#65 дизайн принимаю`. The session quotes
+  them, and the feed shows «session app accepted stage “Design” on the owner's
+  words: “#65 дизайн принимаю”». **Accept** works as before; with no words from
+  you, the gate holds. A session started before this version cannot quote at a
+  gate and asks you to press the button.
 - **Every session sees what saqlume tells it about its summary.** Claude Code
   cuts what an MCP server tells a session at 4096 characters, and saqlume's
   words ran past that: the paragraph on `set_summary` and its suggestions

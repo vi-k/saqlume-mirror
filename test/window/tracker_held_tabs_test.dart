@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/window/tracker_held_tabs.dart';
+import 'package:saqlume/window/window_layout.dart';
 
 import '../support/snapshot_fixtures.dart';
 import '../support/window_consoles.dart';
@@ -48,6 +49,55 @@ void main() {
         };
 
   bool everyTracker(String project) => true;
+
+  // «хочу, чтобы выделялся весь эпик целиком, а не только его шапка.
+  // текущую задачу в эпике при этом не выделяй. выделяй только, если я на
+  // вкладке задачи» (the owner, 2026-12-12, task 268).
+  group('trackerItemsHere', () {
+    const project = '/p';
+    final epic = trackerTabPath(project, 1);
+    final task = trackerTabPath(project, 2);
+    final other = trackerTabPath(project, 3);
+    final loose = trackerTabPath(project, 5);
+    int? epicOf(String path) => path == task || path == other ? 1 : null;
+    Set<String> here(String key, FileTabs tabs) => trackerItemsHere(
+      WindowLayout(chartRows: const [], fileTabs: {key: tabs}),
+      key,
+      epicOf: epicOf,
+    );
+
+    test('a session leading an epic: the epic, not its task held', () {
+      expect(
+        here(
+          'job:0123abcd',
+          FileTabs(files: [epic, task], held: [epic, task, loose]),
+        ),
+        {epic, loose},
+      );
+    });
+
+    test('on the task\'s tab, the task too', () {
+      expect(
+        here(
+          'job:0123abcd',
+          FileTabs(files: [epic, task], shown: task, held: [epic, task]),
+        ),
+        {epic, task},
+      );
+    });
+
+    test('a task held with no epic over it keeps its frame', () {
+      expect(here('job:0123abcd', FileTabs(files: [task], held: [task])), {
+        task,
+      });
+    });
+
+    test('on the epic\'s page, a task\'s tab shown on it', () {
+      final page = trackerPageKey(epic);
+      expect(here(page, const FileTabs(files: [])), {epic});
+      expect(here(page, FileTabs(files: [task], shown: task)), {epic, task});
+    });
+  });
 
   group('trackerTasksHeld', () {
     test('each task held goes to its holder\'s row, epics first, then by '

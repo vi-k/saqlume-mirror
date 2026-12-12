@@ -18,6 +18,7 @@ import '../markdown/md_doc.dart';
 import '../markdown/md_inline.dart';
 import 'tracker_model.dart';
 import 'tracker_offers.dart';
+import 'tracker_questions.dart';
 import 'tracker_search.dart' show trackerArchiveMoment;
 
 /// An entry of a [TrackerPage]: where it stands in the page's text and what
@@ -43,6 +44,7 @@ final class TrackerPageEntry {
     this.offer,
     this.offerOpen = false,
     this.offerAdvice,
+    this.question,
     this.acceptNear = false,
   });
 
@@ -95,6 +97,11 @@ final class TrackerPageEntry {
   /// The decision that offer's session recommends, which its press wears
   /// a star for (task 185); none when it named none.
   final TrackerOfferAdvice? offerAdvice;
+
+  /// The session's question it asks, while it waits for the owner's answer
+  /// in this feed (task 267): its last lines are left blank for the feed to
+  /// put the answers and the field over.
+  final TrackerQuestion? question;
 
   /// Whether the owner's words of it meant to accept the gate the item
   /// waits at, and the tracker did not count them (task 256): its last
@@ -240,8 +247,11 @@ String trackerSessionName(String author) => author.startsWith('session ')
 String trackerSignOf(String author) => switch (author) {
   'owner' || trackerRequestAuthor => '❯',
   'note' || 'verdict accepted' || 'verdict returned' => '◇',
-  _ => '⏺',
+  _ => trackerSessionSign,
 };
+
+/// The sign of a session's words ([trackerSignOf]).
+const trackerSessionSign = '⏺';
 
 /// The [MdInk] of an entry by [author]'s frame: the owner's words as
 /// a prompt's on the Conversation's page, the tracker's as its «Сейчас».
@@ -296,6 +306,8 @@ TrackerPage trackerPage(
   final replies = trackerRepliesOf(task);
   // The owner's decisions on the offers, by offer (task 167).
   final decisions = trackerOfferDecisionsOf(task);
+  // How the sessions' questions ended, by question (task 267).
+  final ends = trackerQuestionEndsOf(task);
   final text = StringBuffer();
   final frames = <MdFrame>[];
   final entries = <TrackerPageEntry>[];
@@ -321,6 +333,13 @@ TrackerPage trackerPage(
         ? null
         : trackerOfferStateOf(task.item, offer.number, decisions);
     final offerOpen = offerState == TrackerOfferState.open && open;
+    // A session's question to the owner, a card as an offer is, its answers
+    // over its last lines while it waits (task 267).
+    final question = note ? trackerQuestionOf(entry.text) : null;
+    final questionState = question == null
+        ? null
+        : trackerQuestionStateOf(task.item, question.number, ends);
+    final asks = open && (questionState?.waits ?? false);
     // Deleted since, by the window or by hand: its name plain, with no
     // picture and no link that leads nowhere.
     final gone = put != null && !task.files.contains(put.file);
@@ -420,6 +439,17 @@ TrackerPage trackerPage(
                   ).lines
                 : 0,
           )
+        : question != null
+        ? _questionBody(
+            words,
+            question,
+            questionState!,
+            ends[question.number],
+            stageName: stageName,
+            answerLines: asks
+                ? trackerQuestionPresses(question, columns - MdFrame.lead).lines
+                : 0,
+          )
         : null;
     final body = hint
         ? _plain(words.todoTrackerRequestHint)
@@ -489,11 +519,23 @@ TrackerPage trackerPage(
       }
     }
 
+    // A finding and a question are the session's words to the owner, though
+    // the tracker writes them down as its notes: drawn as a session's, or
+    // what waits for the owner is the dimmest of the feed (task 267).
+    final says = offer != null || question != null;
     frames.add(
       MdFrame(
         start: start,
-        mark: foreign ? trackerForeignSign : trackerSignOf(entry.author),
-        ink: foreign ? MdInk.otherSession : trackerInkOf(entry.author),
+        mark: foreign
+            ? trackerForeignSign
+            : says
+            ? trackerSessionSign
+            : trackerSignOf(entry.author),
+        ink: foreign
+            ? MdInk.otherSession
+            : says
+            ? 0
+            : trackerInkOf(entry.author),
         markInk: foreign ? MdInk.bold : 0,
         // The owner's words on the summary's ground, as the
         // Conversation's prompts: «промптам добавь фон как у сводки» (the
@@ -528,6 +570,7 @@ TrackerPage trackerPage(
       offer: offer?.number,
       offerOpen: offerOpen,
       offerAdvice: offer?.advice,
+      question: asks ? question : null,
       acceptNear: near && body.isNotEmpty,
     );
     if (asked) {
@@ -890,6 +933,8 @@ final _stageSkippedAccepted = RegExp(
   '^stage $_stageKey skipped as accepted before by (.+?): (.+)\$',
   dotAll: true,
 );
+// The owner, accepting a stage, let the next one be passed over (task 267).
+final _stageMaySkip = RegExp('^stage $_stageKey may be skipped, by owner\$');
 final _stageAccepted = RegExp('^stage $_stageKey accepted by owner\$');
 // A session passing a gate on the owner's words, which it quoted (task
 // 65): the name runs to the first « on the owner's word: ».
@@ -921,6 +966,25 @@ String? _stageNoted(
   }
   if (_stageSkipped.firstMatch(said) case final m?) {
     return words.trackerNoteStageSkipped(m[2]!, name(m[1]!), m[3]!);
+  }
+  if (_stageMaySkip.firstMatch(said) case final m?) {
+    return words.trackerNoteStageMaySkip(name(m[1]!));
+  }
+  if (trackerQuestionEndOf(said) case (:final question, :final end)?) {
+    return switch (end) {
+      TrackerQuestionAnswered(:final answer, :final by?) =>
+        words.trackerNoteQuestionAnsweredBy(by, question, answer),
+      TrackerQuestionAnswered(:final answer) =>
+        words.trackerNoteQuestionAnswered(question, answer),
+      TrackerQuestionWithdrawn(:final by, :final reason) =>
+        words.trackerNoteQuestionWithdrawn(by, question, reason),
+      TrackerQuestionLapsed(deleted: true) => words.trackerNoteQuestionDeleted(
+        question,
+      ),
+      TrackerQuestionLapsed(:final stage?) =>
+        words.trackerNoteQuestionLapsedStage(question, name(stage)),
+      TrackerQuestionLapsed() => words.trackerNoteQuestionLapsed(question),
+    };
   }
   if (_stageAccepted.firstMatch(said) case final m?) {
     return words.trackerNoteStageAccepted(name(m[1]!));
@@ -1144,6 +1208,17 @@ const _consoleGreen = 2;
 
   quiet(_plain(words.trackerOfferHeading(offer.number, offer.by)));
   out.write('  \n**${_plain(offer.title)}**');
+  // What the judge found, in its own colour, over the session's text (task
+  // 266).
+  if (offer.verdict case final verdict?) {
+    out.write('\n\n');
+    final at = out.length;
+    out.write(
+      '**${_plain(words.trackerOfferJudge)}** '
+      '${conversationLinesBroken(verdict)}',
+    );
+    spans.add((start: at, end: out.length, ink: MdInk.judge));
+  }
   if (offer.text.isNotEmpty) {
     out.write('\n\n${conversationLinesBroken(offer.text)}');
     // A fence left open closes, or it takes the lines after it.
@@ -1166,6 +1241,12 @@ const _consoleGreen = 2;
     },
     TrackerOfferState.fix => _plain(words.trackerOfferDecidedFix),
     TrackerOfferState.drop => _plain(words.trackerOfferDecidedDrop),
+    // A question's: its number is no finding's ([_questionBody]).
+    TrackerOfferState.ask ||
+    TrackerOfferState.may ||
+    TrackerOfferState.answered ||
+    TrackerOfferState.withdrawn ||
+    TrackerOfferState.lapsed => null,
   };
   if (word != null) {
     out.write('\n\n');
@@ -1178,6 +1259,76 @@ const _consoleGreen = 2;
       '\n\n${List.filled(pressLines, trackerPictureFill).join('  \n')}',
     );
   }
+  return (text: out.toString(), spans: spans);
+}
+
+/// The page's words for [question], a session's question to the owner (task
+/// 267), as a card: who asks, and whether it may be left, quieter, the
+/// question in bold, the session's text, and last [answerLines] blank lines
+/// for the feed to put the answers over while it waits, or how it ended:
+/// the owner's answer in the accent, any other end quieter.
+({String text, List<({int start, int end, int ink})> spans}) _questionBody(
+  AppLocalizations words,
+  TrackerQuestion question,
+  TrackerOfferState state,
+  TrackerQuestionEnd? end, {
+  required String? Function(String key)? stageName,
+  required int answerLines,
+}) {
+  final out = StringBuffer();
+  final spans = <({int start, int end, int ink})>[];
+  void inked(String said, int ink) {
+    final at = out.length;
+    out.write(said);
+    spans.add((start: at, end: out.length, ink: ink));
+  }
+
+  final heading = words.trackerQuestionHeading(question.number, question.by);
+  inked(
+    _plain(
+      state == TrackerOfferState.may
+          ? '$heading · ${words.trackerQuestionOptional}'
+          : heading,
+    ),
+    MdInk.quiet,
+  );
+  out.write('  \n**${_plain(question.title)}**');
+  if (question.text.isNotEmpty) {
+    out.write('\n\n${conversationLinesBroken(question.text)}');
+    if (_fence.allMatches(question.text).length.isOdd) out.write('\n```');
+  }
+  if (state.waits) {
+    if (answerLines > 0) {
+      out.write(
+        '\n\n${List.filled(answerLines, trackerPictureFill).join('  \n')}',
+      );
+    }
+    return (text: out.toString(), spans: spans);
+  }
+  final said = switch (state) {
+    TrackerOfferState.answered => switch (end) {
+      TrackerQuestionAnswered(:final answer) when answer.isNotEmpty =>
+        words.trackerQuestionAnswered(answer),
+      _ => words.trackerQuestionAnsweredBare,
+    },
+    TrackerOfferState.withdrawn => switch (end) {
+      TrackerQuestionWithdrawn(:final reason) => words.trackerQuestionWithdrawn(
+        reason,
+      ),
+      _ => words.trackerQuestionWithdrawnBare,
+    },
+    _ => switch (end) {
+      TrackerQuestionLapsed(:final stage?) => words.trackerQuestionLapsedStage(
+        stageName?.call(stage) ?? stage,
+      ),
+      _ => words.trackerQuestionLapsed,
+    },
+  };
+  out.write('\n\n');
+  inked(
+    conversationLinesBroken(_plain(said)),
+    state == TrackerOfferState.answered ? MdInk.accent : MdInk.quiet,
+  );
   return (text: out.toString(), spans: spans);
 }
 

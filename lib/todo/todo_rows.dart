@@ -15,6 +15,7 @@ import '../panel/block_menu.dart';
 import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/section_colours.dart';
 import '../panel/compact_block.dart';
+import '../shared/button_shape.dart';
 import '../window/window_controller.dart';
 import '../window/window_layout.dart';
 import 'todo_book.dart';
@@ -796,6 +797,7 @@ class _TodoRowsState extends State<TodoRows> {
               ? Center(child: sign)
               : InkWell(
                   onTap: () => sessions.open(id!),
+                  borderRadius: smallButtonCorners,
                   child: Center(child: sign),
                 ),
         ),

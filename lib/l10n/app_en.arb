@@ -2694,6 +2694,38 @@
       }
     }
   },
+  "trackerToldAnswer": "The owner answered question {offer} of {kind, select, epic{epic} release{release} other{task}} {number} “{title}”: “{answer}”.",
+  "@trackerToldAnswer": {
+    "description": "Typed into the session that holds a tracker task, or leads an epic, when the owner answers its question: {answer} is the option they pressed or their own words. trackerToldAnswersLeft or trackerToldAnswersAll follows.",
+    "placeholders": {
+      "kind": {"type": "String"},
+      "offer": {"type": "int"},
+      "number": {"type": "int"},
+      "title": {"type": "String"},
+      "answer": {"type": "String"}
+    }
+  },
+  "trackerToldAnswerLong": "The owner answered question {offer} of {kind, select, epic{epic} release{release} other{task}} {number} “{title}”: read the answer with describe_tracker.",
+  "@trackerToldAnswerLong": {
+    "description": "trackerToldAnswer for an answer of several lines or too long to type.",
+    "placeholders": {
+      "kind": {"type": "String"},
+      "offer": {"type": "int"},
+      "number": {"type": "int"},
+      "title": {"type": "String"}
+    }
+  },
+  "trackerToldAnswersLeft": "Still waiting for an answer: {questions}; wait for the last before you take them in.",
+  "@trackerToldAnswersLeft": {
+    "description": "After trackerToldAnswer: the numbers of the questions the owner still has to answer.",
+    "placeholders": {
+      "questions": {"type": "String"}
+    }
+  },
+  "trackerToldAnswersAll": "No other question waits for an answer.",
+  "@trackerToldAnswersAll": {
+    "description": "After trackerToldAnswer: it was the last."
+  },
   "trackerToldOfferFix": "The owner decided offer {offer} of {kind, select, epic{epic} other{task}} {number} “{title}”: fix it in this {kind, select, epic{epic} other{task}} before you hand it over.",
   "@trackerToldOfferFix": {
     "description": "Typed into the session that holds a tracker task, or leads an epic, when the owner presses Fix it here under one of its offers: the finding it offered is to be fixed in this very task or epic (tasks 167, 181). kind is task or epic.",
@@ -2937,7 +2969,7 @@
       "quote": {"type": "String"}
     }
   },
-  "trackerNoteAddedFromOffer": "the owner made the task of offer {offer} of {task}",
+  "trackerNoteAddedFromOffer": "the owner made the task of finding {offer} of {task}",
   "@trackerNoteAddedFromOffer": {
     "description": "A service entry of a tracker task's feed (note added from offer ... of #... by the owner in the file): the owner made this task, deferred, of an offer a session made on another task. {offer} is the offer's number among that task's offers, {task} that task's number as #12. Shown on the left of the feed, as the agents' messages are.",
     "placeholders": {
@@ -2945,7 +2977,7 @@
       "task": {"type": "String", "example": "#12"}
     }
   },
-  "trackerNoteAddedFromOfferIn": "the owner made the task of offer {offer} of {task} in the project {project}",
+  "trackerNoteAddedFromOfferIn": "the owner made the task of finding {offer} of {task} in the project {project}",
   "@trackerNoteAddedFromOfferIn": {
     "description": "A service entry of a tracker task's feed (note added from offer ... of #... in ... by the owner in the file): the owner made this task, deferred, of an offer a session made on a task of another project. {offer} is the offer's number among that task's offers, {task} that task's number as #12, {project} the name of that project's folder. Shown on the left of the feed, as the agents' messages are.",
     "placeholders": {
@@ -2954,7 +2986,7 @@
       "project": {"type": "String"}
     }
   },
-  "trackerNoteOfferNotDecided": "the decision of offer {offer} of {task} in the project {project} was not written: {reason}",
+  "trackerNoteOfferNotDecided": "the decision of finding {offer} of {task} in the project {project} was not written: {reason}",
   "@trackerNoteOfferNotDecided": {
     "description": "A service entry of a tracker task's feed (note offer ... of #... in ... was not decided: ... in the file): the owner chose to make this task of an offer a session made on a task of another project, the task was made, and then the decision could not be written into that task, so this task stands without one. {offer} is the offer's number among that task's offers, {task} that task's number as #12, {project} the name of that project's folder, {reason} the helper's words of why, in English. Shown on the left of the feed, as the agents' messages are.",
     "placeholders": {
@@ -2964,7 +2996,7 @@
       "reason": {"type": "String"}
     }
   },
-  "trackerNoteOfferTask": "the owner made task {task} of offer {offer}",
+  "trackerNoteOfferTask": "the owner made task {task} of finding {offer}",
   "@trackerNoteOfferTask": {
     "description": "A service entry of a tracker task's feed (note offer ... decided by the owner: task #... in the file): the owner made a deferred task, {task} as #12, of the session's offer number {offer}. Shown on the left of the feed, as the agents' messages are.",
     "placeholders": {
@@ -2972,7 +3004,7 @@
       "task": {"type": "String", "example": "#12"}
     }
   },
-  "trackerNoteOfferTaskIn": "the owner made task {task} of offer {offer} in the project {project}",
+  "trackerNoteOfferTaskIn": "the owner made task {task} of finding {offer} in the project {project}",
   "@trackerNoteOfferTaskIn": {
     "description": "A service entry of a tracker task's feed (note offer ... decided by the owner: task #... in ... in the file): the owner made a deferred task, {task} as #12, of the session's offer number {offer} in another project's tracker; {project} is that project's folder name. Shown on the left of the feed, as the agents' messages are.",
     "placeholders": {
@@ -2981,14 +3013,14 @@
       "project": {"type": "String"}
     }
   },
-  "trackerNoteOfferFix": "the owner wants offer {offer} fixed in this task",
+  "trackerNoteOfferFix": "the owner wants finding {offer} fixed in this task",
   "@trackerNoteOfferFix": {
     "description": "A service entry of a tracker task's feed (note offer ... decided by the owner: fix it here in the file): the owner decided the session's offer number {offer} is to be fixed in this very task. Shown on the left of the feed, as the agents' messages are.",
     "placeholders": {
       "offer": {"type": "int"}
     }
   },
-  "trackerNoteOfferDropped": "the owner dropped offer {offer}",
+  "trackerNoteOfferDropped": "the owner dropped finding {offer}",
   "@trackerNoteOfferDropped": {
     "description": "A service entry of a tracker task's feed (note offer ... decided by the owner: dropped in the file): the owner dropped the session's offer number {offer}. Shown on the left of the feed, as the agents' messages are.",
     "placeholders": {
@@ -7579,20 +7611,54 @@
   "@conversationPrompt": {
     "description": "The hint of the Conversation tab's own prompt field at its foot, empty: what is written there goes to the session's console as the owner's prompt."
   },
-  "conversationOffers": "Offers · {count}",
+  "conversationOffers": "To decide · {count}",
   "@conversationOffers": {
-    "description": "The line under the Conversation's own prompt, in the colour that calls the owner, as the offers pill of a tracker task: {count} offers on the tasks the session holds or leads wait for the owner's decision. A press opens or folds the list of them, over the line.",
+    "description": "The line under the Conversation's own prompt, in the colour that calls the owner, as the same pill of a tracker task (trackerOffersPill): {count} questions, findings and acceptances of a stage on the tasks the session holds or leads wait for the owner's decision. A press opens or folds the list of them, over the line.",
     "placeholders": {
       "count": {"type": "int"}
     }
   },
-  "conversationOfferFrom": "{title} · by {by}",
+  "conversationOfferFrom": "{title} · finding from {by}",
   "@conversationOfferFrom": {
-    "description": "On an offer's tab under the Conversation's prompt, after the number of the task it was made on (a link to the task): {title} the task's title, {by} the session that made the offer.",
+    "description": "On a finding's tab under the Conversation's prompt, after the number of the task it was made on (a link to the task): {title} the task's title, {by} the session that made the offer.",
     "placeholders": {
       "title": {"type": "String"},
       "by": {"type": "String"}
     }
+  },
+  "conversationQuestionFrom": "{title} · question from {by}",
+  "@conversationQuestionFrom": {
+    "description": "On a question's tab under the Conversation's prompt, after the number of the task it was asked on (a link to the task): {title} the task's title, {by} the session that asked.",
+    "placeholders": {
+      "title": {"type": "String"},
+      "by": {"type": "String"}
+    }
+  },
+  "conversationAcceptanceOf": "{title} · acceptance",
+  "@conversationAcceptanceOf": {
+    "description": "On the tab of a stage's acceptance under the Conversation's prompt, after the number of the task or epic that waits for it (a link to it): {title} its title.",
+    "placeholders": {
+      "title": {"type": "String"}
+    }
+  },
+  "conversationAcceptanceFrom": "{title} · acceptance, handed over by {by}",
+  "@conversationAcceptanceFrom": {
+    "description": "conversationAcceptanceOf with the name of the session that handed the stage over, {by}.",
+    "placeholders": {
+      "title": {"type": "String"},
+      "by": {"type": "String"}
+    }
+  },
+  "conversationAcceptStage": "Accept stage “{stage}”?",
+  "@conversationAcceptStage": {
+    "description": "The title of the tab of an acceptance under the Conversation's prompt: the session handed the stage {stage} over and waits for the owner.",
+    "placeholders": {
+      "stage": {"type": "String"}
+    }
+  },
+  "conversationAcceptTask": "Accept the task?",
+  "@conversationAcceptTask": {
+    "description": "The title of the tab of an acceptance under the Conversation's prompt on a task's last stage: accepted, the task closes."
   },
   "conversationPromptRefused": "Not sent: the session did not take it",
   "@conversationPromptRefused": {
@@ -7994,6 +8060,10 @@
   "@trackerStartTask": {
     "description": "Tooltip of the play button on the tab of a tracker task outside an epic: opens a menu of the current session and a new one."
   },
+  "trackerStartDeferredTask": "Put the task back in the plan and do it in a session",
+  "@trackerStartDeferredTask": {
+    "description": "Tooltip of the play button of a deferred tracker task outside an epic: the task goes back into the plan once a session is given it."
+  },
   "trackerOpenHolder": "Open the session working on the task: {name}",
   "@trackerOpenHolder": {
     "description": "Tooltip of the play button on a tracker task outside an epic whose session has its console or codex terminal in the window: a press shows it.",
@@ -8166,11 +8236,21 @@
   },
   "trackerStageAccept": "Accept",
   "@trackerStageAccept": {
-    "description": "A button of a tracker task's hover card and of its tab: the owner accepts the task waiting at the last stage of its workflow. With a live session holding the task, or leading its epic, the press is the owner's word to that session, which cleans up and closes the task; with none, the task is closed at once."
+    "description": "A button of a tracker task's or epic's hover card and of its tab: the owner accepts the stage the item waits at, and its session goes on to the next; on a task's last stage they accept the task. Then with a live session holding the task, or leading its epic, the press is the owner's word to that session, which cleans up and closes the task; with none, the task is closed at once."
   },
-  "trackerStageAcceptStage": "Accept stage",
-  "@trackerStageAcceptStage": {
-    "description": "A button of a tracker task's or epic's hover card and of its tab: the owner accepts the stage the item waits at, and its session goes on to the next stage."
+  "trackerStageAcceptSkip": "Accept and skip “{stage}”",
+  "@trackerStageAcceptSkip": {
+    "description": "A button beside trackerStageAccept: the owner accepts the stage the item waits at and lets its session pass over the next one, {stage}, which the workflow lets be skipped.",
+    "placeholders": {
+      "stage": {"type": "String"}
+    }
+  },
+  "trackerStageAnswerFirst": "Answer first: question {number}",
+  "@trackerStageAnswerFirst": {
+    "description": "Over the quiet buttons that accept a stage while a question of the item's session has to be answered first; a press takes the owner to the question {number} in the item's feed.",
+    "placeholders": {
+      "number": {"type": "int"}
+    }
   },
   "trackerStageAcceptByPhrase": "or write “{phrase}”",
   "@trackerStageAcceptByPhrase": {
@@ -8376,20 +8456,91 @@
     "description": "The words under the title of a waiting tracker task's tab, before the tasks it waits on, each a link with its number and title. The task is feminine in Russian.",
     "context": "tracker"
   },
-  "trackerOffersPill": "OFFERS · {count}",
-  "trackerOffersPillTip": "Go to the first offer waiting for your decision",
+  "trackerOffersPill": "TO DECIDE · {count}",
+  "trackerOffersPillTip": "Go to the first question or finding waiting for your decision",
   "@trackerOffersPillTip": {
-    "description": "Tooltip of a tracker item's offers pill, which takes the owner to the first open offer in the item's feed, where its decision buttons are.",
+    "description": "Tooltip of a tracker item's pill of what waits for the owner's decision (trackerOffersPill), which takes them to the first open question or finding in the item's feed, where its buttons are.",
     "context": "tracker"
   },
   "@trackerOffersPill": {
-    "description": "The pill of a tracker task's row and card, upper case as the other pills: {count} offers sessions made the owner on the task wait for the owner's decision, and the task does not close until each is decided.",
+    "description": "The pill of a tracker task's row and card, upper case as the other pills: {count} of its findings, its sessions' questions and, beside them, the acceptance of its stage wait for the owner's decision. A finding keeps the task from closing, a question from going to its next stage.",
     "context": "tracker",
     "placeholders": {
       "count": {"type": "int"}
     }
   },
-  "trackerOfferHeading": "Offer {number} by {by}",
+  "trackerQuestionHeading": "Question {number} from {by}",
+  "@trackerQuestionHeading": {
+    "description": "The quiet first line of a session's question to the owner in a tracker task's feed: the session named {by} asks it, the number {number} among the task's questions and findings.",
+    "placeholders": {
+      "number": {"type": "int"},
+      "by": {"type": "String"}
+    }
+  },
+  "trackerQuestionOptional": "no need to answer",
+  "@trackerQuestionOptional": {
+    "description": "After trackerQuestionHeading and a dot, on a question the owner may leave: the task goes on without its answer, and the next acceptance of a stage takes it away."
+  },
+  "trackerQuestionNumber": "Question {number}",
+  "@trackerQuestionNumber": {
+    "description": "A question under the Conversation's prompt while its words are not read yet: its number alone.",
+    "placeholders": {
+      "number": {"type": "int"}
+    }
+  },
+  "trackerQuestionHint": "your own answer, Enter sends",
+  "@trackerQuestionHint": {
+    "description": "The hint of the one-line field under a session's question in a tracker task's feed and under the Conversation's prompt: the owner writes an answer of their own there instead of pressing one of the session's."
+  },
+  "trackerQuestionAnswered": "Answer: {answer}",
+  "@trackerQuestionAnswered": {
+    "description": "The last line of a session's question in a tracker task's feed once the owner answered it: {answer} the option they pressed or their own words.",
+    "placeholders": {
+      "answer": {"type": "String"}
+    }
+  },
+  "trackerQuestionAnsweredBare": "Answered",
+  "@trackerQuestionAnsweredBare": {
+    "description": "trackerQuestionAnswered when the note with the answer is gone from the feed."
+  },
+  "trackerQuestionWithdrawn": "Withdrawn: {reason}",
+  "@trackerQuestionWithdrawn": {
+    "description": "The last line of a question in a tracker task's feed its session took back, for {reason} in its own words.",
+    "placeholders": {
+      "reason": {"type": "String"}
+    }
+  },
+  "trackerQuestionWithdrawnBare": "Withdrawn",
+  "@trackerQuestionWithdrawnBare": {
+    "description": "trackerQuestionWithdrawn when the note with the reason is gone from the feed."
+  },
+  "trackerQuestionLapsedStage": "No longer asked: stage “{stage}” accepted",
+  "@trackerQuestionLapsedStage": {
+    "description": "The last line of a question in a tracker task's feed the owner left unanswered: they accepted the stage {stage}, which took it away.",
+    "placeholders": {
+      "stage": {"type": "String"}
+    }
+  },
+  "trackerQuestionLapsed": "No longer asked: closed unanswered",
+  "@trackerQuestionLapsed": {
+    "description": "The last line of a question in a tracker task's feed nobody answered: the owner closed the task or the epic."
+  },
+  "trackerQuestionOpenRefused": "Answer first: a question of the task waits for you in its feed.",
+  "@trackerQuestionOpenRefused": {
+    "description": "Said in red when the helper refused the owner's acceptance of a stage, as a question of the task's session that has to be answered is open."
+  },
+  "trackerQuestionEndedRefused": "The question is already answered or no longer asked.",
+  "@trackerQuestionEndedRefused": {
+    "description": "Said in red when the helper refused the owner's answer, as the question ended meanwhile."
+  },
+  "trackerQuestionsLapse": "Questions left unanswered, no longer asked: {count}.",
+  "@trackerQuestionsLapse": {
+    "description": "A line of the dialog that asks before a tracker task or epic closes: its sessions' {count} open questions go with it, unanswered.",
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "trackerOfferHeading": "Finding {number} from {by}",
   "@trackerOfferHeading": {
     "description": "The first line of an offer's card in a tracker task's feed: a session ({by}, its name) offers the owner a task for something it found beyond the task it holds; {number} is the offer's number among the task's offers.",
     "context": "tracker",
@@ -8398,7 +8549,7 @@
       "by": {"type": "String"}
     }
   },
-  "trackerOfferNumber": "Offer {number}",
+  "trackerOfferNumber": "Finding {number}",
   "@trackerOfferNumber": {
     "description": "An offer of a tracker task named by its number, in the list of the dialog that asks the owner to decide the open offers before the task closes.",
     "context": "tracker",
@@ -8442,6 +8593,24 @@
     "description": "The tooltip of the button under an open offer of a tracker task that the session who made the offer recommends, marked with a star, when the session gave no reason.",
     "context": "tracker"
   },
+  "trackerOfferJudge": "Judge:",
+  "@trackerOfferJudge": {
+    "description": "Opens the first line of an offer's text in a tracker task's feed and under a session's prompt, before what the judge found of it: an agent other than the one who made the offer judged it.",
+    "context": "tracker"
+  },
+  "trackerOfferJudgeTip": "The judge recommends: {reason}",
+  "@trackerOfferJudgeTip": {
+    "description": "The tooltip of the button under an open offer of a tracker task that the judge of the offer recommends, marked with a star; {reason} is one line of why.",
+    "context": "tracker",
+    "placeholders": {
+      "reason": {"type": "String"}
+    }
+  },
+  "trackerOfferJudgeTipBare": "The judge recommends this one",
+  "@trackerOfferJudgeTipBare": {
+    "description": "The tooltip of the button under an open offer of a tracker task that the judge of the offer recommends, marked with a star, when no reason was given.",
+    "context": "tracker"
+  },
   "trackerOfferDecidedTask": "Decided: task {task}",
   "@trackerOfferDecidedTask": {
     "description": "The last line of a decided offer's card in a tracker task's feed: the owner made a task of it; {task} is its number as #12, a link to its tab.",
@@ -8474,32 +8643,32 @@
     "description": "The last line of a decided offer's card in a tracker task's feed, and its line in the dialog of open offers once decided: the owner dropped it.",
     "context": "tracker"
   },
-  "trackerOffersFirstTitle": "Decide the offers first",
+  "trackerOffersFirstTitle": "Decide the findings first",
   "@trackerOffersFirstTitle": {
     "description": "The title of the dialog shown when the owner closes a tracker task (accepts its last stage, sets it done or dropped) or an epic while offers sessions made on it wait for the owner's decision.",
     "context": "tracker"
   },
-  "trackerOffersTitle": "Offers",
+  "trackerOffersTitle": "Findings",
   "@trackerOffersTitle": {
     "description": "The title of the dialog of a tracker item's open offers that its offers pill opens when the item's feed has no note of them (their notes were taken out of the file by hand).",
     "context": "tracker"
   },
-  "trackerOffersNoNoteBody": "Sessions offered these; their notes are gone from the feed. Decide each here.",
+  "trackerOffersNoNoteBody": "Sessions offered these findings; their notes are gone from the feed. Decide each here.",
   "@trackerOffersNoNoteBody": {
     "description": "The words of the dialog of a tracker item's open offers whose notes are gone from its feed, over their list: the owner decides each with its buttons.",
     "context": "tracker"
   },
-  "trackerOffersFirstBody": "Sessions offered these. The close goes on once each is decided; with “Fix it here” the task stays.",
+  "trackerOffersFirstBody": "Sessions offered these findings. The close goes on once each is decided; with “Fix it here” the task stays.",
   "@trackerOffersFirstBody": {
     "description": "The words of the dialog of open offers over their list: the owner decides each with its buttons, and the task or epic then closes, unless he chose “Fix it here” for one: then the task stays open for its holder to fix it.",
     "context": "tracker"
   },
-  "trackerOffersOpenRefused": "Decide each offer of the task first: they wait in its feed.",
+  "trackerOffersOpenRefused": "Decide each finding of the task first: they wait in its feed.",
   "@trackerOffersOpenRefused": {
     "description": "Said when the helper refuses to close a tracker task or epic because offers sessions made on it still wait for the owner's decision.",
     "context": "tracker"
   },
-  "trackerOffersFixStays": "Not closed: the offer is to be fixed in its task, so the task stays.",
+  "trackerOffersFixStays": "Not closed: the finding is to be fixed in its task, so the task stays.",
   "@trackerOffersFixStays": {
     "description": "Said when the owner, asked to decide the open offers before closing a tracker task or epic, chose “Fix it here” for one: the close does not go, and the task stays open for its holder to fix the offer.",
     "context": "tracker"
@@ -8581,6 +8750,61 @@
     "description": "A service entry of a tracker feed (note stage <key> accepted by owner in the file): the owner accepted the stage {stage} the item waited at.",
     "placeholders": {
       "stage": {"type": "String"}
+    }
+  },
+  "trackerNoteStageMaySkip": "the owner lets stage “{stage}” be skipped",
+  "@trackerNoteStageMaySkip": {
+    "description": "A service entry of a tracker feed (note stage <key> may be skipped, by owner in the file): accepting a stage, the owner let the session pass over the next one, {stage}.",
+    "placeholders": {
+      "stage": {"type": "String"}
+    }
+  },
+  "trackerNoteQuestionAnswered": "the owner answered question {question}: {answer}",
+  "@trackerNoteQuestionAnswered": {
+    "description": "A service entry of a tracker feed (note question ... answered by the owner in the file): the owner answered the session's question number {question}; {answer} is the option they pressed or their own words.",
+    "placeholders": {
+      "question": {"type": "int"},
+      "answer": {"type": "String"}
+    }
+  },
+  "trackerNoteQuestionAnsweredBy": "session {name} closed question {question} on the owner's words: {answer}",
+  "@trackerNoteQuestionAnsweredBy": {
+    "description": "A service entry of a tracker feed (note question ... answered by <session> on the owner's word in the file): the owner answered in words, in the feed or a console, and the session named {name} closed the question with them; {answer} is what it took them for.",
+    "placeholders": {
+      "name": {"type": "String"},
+      "question": {"type": "int"},
+      "answer": {"type": "String"}
+    }
+  },
+  "trackerNoteQuestionWithdrawn": "session {name} took back question {question}: {reason}",
+  "@trackerNoteQuestionWithdrawn": {
+    "description": "A service entry of a tracker feed (note question ... withdrawn by in the file): the session named {name} took its question back, for {reason} in its own words.",
+    "placeholders": {
+      "name": {"type": "String"},
+      "question": {"type": "int"},
+      "reason": {"type": "String"}
+    }
+  },
+  "trackerNoteQuestionLapsedStage": "question {question} is no longer asked: stage “{stage}” accepted",
+  "@trackerNoteQuestionLapsedStage": {
+    "description": "A service entry of a tracker feed (note question ... lapsed: stage <key> accepted in the file): the owner accepted the stage {stage} without answering the question, which they could leave.",
+    "placeholders": {
+      "question": {"type": "int"},
+      "stage": {"type": "String"}
+    }
+  },
+  "trackerNoteQuestionLapsed": "question {question} is no longer asked: closed unanswered",
+  "@trackerNoteQuestionLapsed": {
+    "description": "A service entry of a tracker feed (note question ... lapsed: closed in the file): the owner closed the task or the epic with the question unanswered.",
+    "placeholders": {
+      "question": {"type": "int"}
+    }
+  },
+  "trackerNoteQuestionDeleted": "the owner deleted question {question}",
+  "@trackerNoteQuestionDeleted": {
+    "description": "A service entry of a tracker feed (note question ... lapsed: deleted in the file): the owner deleted the entry of the open question.",
+    "placeholders": {
+      "question": {"type": "int"}
     }
   },
   "trackerNoteStageAcceptedQuoting": "session {name} accepted stage “{stage}” on the owner's words: “{quote}”",

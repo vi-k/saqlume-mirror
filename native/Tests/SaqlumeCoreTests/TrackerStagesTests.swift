@@ -953,7 +953,7 @@ final class TrackerStagesTests: XCTestCase {
         XCTAssertEqual(refused, .noAccept(2, "design", phrase: "#2 design принимаю", near: true))
         XCTAssertTrue(refused?.routeFailureMessage.contains("press Accept under their own words") ?? false)
         // Words of the owner's that do not mean to accept: no mark, and the
-        // refusal names Accept stage and the phrase alone.
+        // refusal names Accept and the phrase alone.
         for said in ["#2 ок, дальше", "#2 design не принимаю, переделай", "#2 что я тут принимаю?"] {
             clock.advance(60)
             _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: said))
@@ -963,7 +963,7 @@ final class TrackerStagesTests: XCTestCase {
             XCTAssertEqual(refused, .noAccept(2, "design", phrase: "#2 design принимаю"), said)
             let message = refused?.routeFailureMessage ?? ""
             XCTAssertFalse(message.contains("under their own words"), said)
-            XCTAssertTrue(message.contains("Accept stage, or write «#2 design принимаю»"), message)
+            XCTAssertTrue(message.contains("press Accept, or write «#2 design принимаю»"), message)
         }
         // The phrase passes the gate, and the mark is gone.
         clock.advance(60)

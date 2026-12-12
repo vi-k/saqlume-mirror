@@ -1782,7 +1782,7 @@ extension TrackerDesk {
         doc.reopenHold(heldBy: row.heldBy)
         doc.header.removeAll {
             [
-                "closed", "session", "session_process", "accepted", "heard", "heard_process", "at_gate",
+                "closed", "session", "session_process", "accepted", "accepted_skips", "heard", "heard_process", "at_gate",
                 "rounds", "worked", "extra", "over",
             ]
                 .contains($0.key)

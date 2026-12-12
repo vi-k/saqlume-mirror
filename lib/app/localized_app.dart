@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../console/console_palette.dart';
 import '../core/model/settings.dart';
 import '../l10n/app_localizations.dart';
+import '../shared/button_shape.dart';
 import '../shared/saqlume_rule.dart';
 import 'app_controller.dart';
 import 'localization_delegates.dart';
@@ -140,6 +141,17 @@ ThemeData _theme(ColorScheme scheme) => ThemeData(
     space: 9,
   ),
   textSelectionTheme: saqlumeTextSelection(scheme.brightness),
+  // One shape for every button, as one rule for every Divider: [buttonShape].
+  iconButtonTheme: IconButtonThemeData(style: _shaped),
+  textButtonTheme: TextButtonThemeData(style: _shaped),
+  filledButtonTheme: FilledButtonThemeData(style: _shaped),
+  outlinedButtonTheme: OutlinedButtonThemeData(style: _shaped),
+  elevatedButtonTheme: ElevatedButtonThemeData(style: _shaped),
+  segmentedButtonTheme: SegmentedButtonThemeData(style: _shaped),
+);
+
+final ButtonStyle _shaped = ButtonStyle(
+  shape: WidgetStatePropertyAll(buttonShape),
 );
 
 /// One selection for the whole window, the console's: every field and every

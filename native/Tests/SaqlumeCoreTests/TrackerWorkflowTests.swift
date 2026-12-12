@@ -627,6 +627,16 @@ final class TrackerWorkflowTests: XCTestCase {
             for phrase in word.trial {
                 XCTAssertTrue(trial.contains(phrase), "\(language) trial: \(phrase)")
             }
+            // The owner is asked of a showing by a question they may leave,
+            // and the trial is handed over at once (task 267): a copy hears of
+            // it by the version after task 266's.
+            XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 19)
+            for phrase in [
+                .en: ["ask for it here with ask_owner, optional", "hand over at once"],
+                .ru: ["спроси его здесь же через ask_owner с optional", "и сразу сдай"],
+            ][language] ?? [] {
+                XCTAssertTrue(trial.contains(phrase), "\(language) trial: \(phrase)")
+            }
             // In auto the owner decides what the trial left at acceptance, and
             // a session gets the text of its own stage alone (round 2, Minor-1).
             let acceptance = flat(try XCTUnwrap(task.stages.first { $0.id == "acceptance" }).text)
@@ -665,7 +675,7 @@ final class TrackerWorkflowTests: XCTestCase {
                 ],
                 "build": ["you do not weigh yourself", "give it to the judge at Review"],
                 "verify": ["all of them green but for failures not yours", "it is not yours",
-                           "or the owner with offer_task if that task is archived"],
+                           "if that task is archived, give the failure to a fresh judge"],
             ],
             .ru: [
                 "review": [
@@ -688,7 +698,7 @@ final class TrackerWorkflowTests: XCTestCase {
                 ],
                 "build": ["сам не меряй", "отдай судье на этапе «Ревью»"],
                 "verify": ["все они зелёные, кроме чужих падений", "оно чужое",
-                           "а если она в архиве — владельцу через offer_task"],
+                           "если она в архиве — отдай падение свежему судье"],
             ],
         ]
         // What only one project's bar says, the author reviewing their own
@@ -817,7 +827,8 @@ final class TrackerWorkflowTests: XCTestCase {
                     "put a sheet for the owner into the task with put_file, as a picture",
                     "It does not retell the design",
                     "print the steps in the console too: they do not go on the sheet",
-                    "In auto still put the sheet into the task and follow the judge's advice",
+                    "ask each with ask_owner too, the same options and the judge's advice as recommend, then hand over",
+                    "In auto still put the sheet into the task, ask nothing and follow the judge's advice",
                     "under the same letters as in \"Your choice\"",
                 ],
                 sheet: [
@@ -844,7 +855,8 @@ final class TrackerWorkflowTests: XCTestCase {
                     "Владельцу на воротах положи лист — картинку через put_file",
                     "не пересказывает проектное решение",
                     "шаги напечатай ещё и в консоли: на лист она не идёт",
-                    "В авто лист всё равно положи в задачу, на вопросы иди по совету судьи",
+                    "каждый задай ещё и через ask_owner, с теми же вариантами и советом судьи в recommend, и сдай этап",
+                    "В авто лист всё равно положи в задачу, вопросов не задавай и иди по совету судьи",
                     "под теми же буквами, что в «Тебе выбрать»",
                 ],
                 sheet: [

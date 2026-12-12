@@ -16,7 +16,7 @@ import 'package:saqlume/tracker/tracker_bar.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_pill.dart';
 import 'package:saqlume/tracker/tracker_row_parts.dart'
-    show trackerCardTheme, trackerQuiet, trackerQuietLean;
+    show trackerBarDone, trackerCardTheme, trackerQuiet, trackerQuietLean;
 import 'package:saqlume/tracker/tracker_stage_pills.dart';
 
 import '../support/contrast.dart';
@@ -154,16 +154,42 @@ void main() {
           // The line between a card's buttons and its facts, and the ground
           // of an epic card's bar, are the plate's.
           expect(panelRule(card), tintedOutline(tint), reason: name);
+        }
+      });
+
+      // Task 273: the part done of an epic's bar on its track, on every
+      // plate.
+      test('an epic\'s bar is seen on every plate', () {
+        for (final (:name, :tint, :ground) in _plates(theme)) {
           expect(
-            card.disabledColor,
-            Color.lerp(
-              theme.disabledColor.withValues(alpha: 1),
-              tint,
-              trackerQuietLean,
-            )!.withValues(alpha: theme.disabledColor.a),
+            contrast(
+              trackerBarDone(theme, tint),
+              Color.alphaBlend(tintedOutline(tint), ground),
+            ),
+            greaterThanOrEqualTo(3.0),
             reason: name,
           );
-          expect(card.disabledColor.a, theme.disabledColor.a, reason: name);
+        }
+      });
+
+      // The ▶ of a session whose console the window cannot show: the theme's
+      // own disabled colour was all but the quiet ▶ on the light plates.
+      test('a grey ▶ is told from a quiet one, and seen', () {
+        for (final (:name, :tint, :ground) in _plates(theme)) {
+          final off = Color.alphaBlend(
+            trackerCardTheme(theme, tint).disabledColor,
+            ground,
+          );
+          expect(
+            contrast(off, trackerQuiet(theme, tint)),
+            greaterThanOrEqualTo(1.4),
+            reason: name,
+          );
+          expect(
+            contrast(off, ground),
+            greaterThanOrEqualTo(1.6),
+            reason: name,
+          );
         }
       });
 

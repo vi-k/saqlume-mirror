@@ -74,6 +74,7 @@ extension HelperRouteKind {
              // cannot name is a change it would make misread.
              .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile,
              .takeRelease, .setRelease, .setType, .addEpic, .moveTask, .setRequest, .offerTask,
+             .askOwner, .setQuestion,
              // Numbers the owner reads off the status bar: a field this build
              // cannot name is a bridge built apart from the helper.
              .rateLimits:
@@ -116,6 +117,8 @@ extension HelperRouteKind {
         case .setRequest: true
         // And offers the owner what it found beyond its task (task 167).
         case .offerTask: true
+        // And asks the owner (task 267).
+        case .askOwner, .setQuestion: true
         default: false
         }
     }
@@ -805,7 +808,7 @@ extension HelperRouteRequest {
             // title alone is no offer (task 167).
             try requireKeys(
                 payload, kind: kind, required: ["title", "text"],
-                optional: ["task", "epic", "project", "recommend", "reason"])
+                optional: ["task", "epic", "project", "recommend", "reason", "verdict"])
             let target = try trackerTarget(payload)
             if case .release = target { throw HelperRouteValidationError.invalidPayload }
             let text = try trackerText(payload["text"])
@@ -814,7 +817,43 @@ extension HelperRouteRequest {
             }
             return .offerTask(
                 target, title: try trackerTitle(payload["title"]), text: text,
-                project: try nullable(payload["project"], anotherProject), advice: try offerAdvice(payload))
+                project: try nullable(payload["project"], anotherProject), advice: try offerAdvice(payload),
+                verdict: try offerLine(payload["verdict"]).line)
+        case .askOwner:
+            try requireKeys(
+                payload, kind: kind, required: ["question"],
+                optional: ["task", "epic", "text", "options", "recommend", "reason", "optional"])
+            let target = try trackerTarget(payload)
+            if case .release = target { throw HelperRouteValidationError.invalidPayload }
+            let options = try nullable(payload["options"], questionOptions) ?? []
+            let recommended = try nullable(payload["recommend"], itemNumber)
+            let reason = try nullable(payload["reason"], questionLine)
+            guard recommended.map({ $0 <= options.count }) ?? (reason == nil)
+            else { throw HelperRouteValidationError.invalidPayload }
+            return .askOwner(
+                target,
+                question: TrackerQuestion(
+                    number: 0, title: try oneLineReason(payload["question"], longest: longestQuestion),
+                    text: try nullable(payload["text"], trackerText) ?? "", by: "", options: options,
+                    recommended: recommended, reason: reason),
+                optional: try nullable(payload["optional"], flag) ?? false)
+        case .setQuestion:
+            // The owner's words close it, or the session takes it back: one
+            // of the two.
+            try requireKeys(
+                payload, kind: kind, required: ["question"], optional: ["task", "epic", "answer", "quote", "withdraw"])
+            let target = try trackerTarget(payload)
+            if case .release = target { throw HelperRouteValidationError.invalidPayload }
+            let answer = try nullable(payload["answer"], questionLine)
+            let quote = try nullable(payload["quote"], trackerText)
+            let withdraw = try nullable(payload["withdraw"], questionLine)
+            let end: TrackerSessionsEnd
+            switch (answer, quote, withdraw) {
+            case let (answer?, quote?, nil): end = .answer(answer, quote: quote)
+            case let (nil, nil, reason?): end = .withdraw(reason)
+            default: throw HelperRouteValidationError.invalidPayload
+            }
+            return .setQuestion(target, number: try itemNumber(payload["question"]), end: end)
         case .setStage:
             // A session started before task 170 may still send quote: the
             // tracker reads the owner's words itself, and the key is left
@@ -1136,28 +1175,65 @@ extension HelperRouteRequest {
     static let longestRequestReason = 500
 
     /// The recommendation of `offer_task` (task 185): `recommend`, one of
-    /// the owner's three decisions, and `reason`, one line of at most
-    /// `longestOfferReason` characters, its line breaks and tabs made
-    /// spaces. A reason with no decision is none: nil only when neither is
-    /// given.
+    /// the owner's three decisions, and `reason` (`offerLine`), empty the
+    /// same as not given. Nil with no decision, a reason alone among them,
+    /// and with a reason that does not fit: the route refuses the offer in
+    /// words (`TrackerRefusal.noVerdict`), where an invalid payload would
+    /// leave the session guessing (task 266).
     private static func offerAdvice(_ payload: [String: JSONValue]) throws -> TrackerOfferAdvice? {
-        let reason = try nullable(payload["reason"], offerReason)
-        guard let recommend = try nullable(payload["recommend"], { try string($0, maximum: 16) }) else {
-            if reason != nil { throw HelperRouteValidationError.invalidPayload }
-            return nil
-        }
-        guard let decision = TrackerOfferState(rawValue: recommend), decision != .open else {
+        let (reason, fits) = try offerLine(payload["reason"])
+        guard let recommend = try nullable(payload["recommend"], { try string($0, maximum: 16) }) else { return nil }
+        guard let decision = TrackerOfferState(rawValue: recommend),
+              TrackerOfferState.decisions.contains(decision)
+        else {
             throw HelperRouteValidationError.invalidPayload
         }
-        return TrackerOfferAdvice(decision: decision, reason: reason)
+        return fits ? TrackerOfferAdvice(decision: decision, reason: reason) : nil
     }
 
-    private static func offerReason(_ value: JSONValue?) throws -> String {
-        try oneLineReason(value, longest: longestOfferReason)
+    /// A line an offer carries, its judge's verdict or the reason of its
+    /// recommendation: its line breaks and tabs made spaces, nil when there
+    /// is none, when it is empty or when it does not fit in
+    /// `longestOfferLine` characters, which `fits` tells apart. Only what is
+    /// no text at all is an invalid payload.
+    private static func offerLine(_ value: JSONValue?) throws -> (line: String?, fits: Bool) {
+        switch value {
+        case nil, .null: return (nil, true)
+        case let .string(given):
+            let line = given.unicodeScalars.map {
+                CharacterSet.whitespacesAndNewlines.contains($0) ? " " : String($0)
+            }.joined().trimmingCharacters(in: .whitespaces)
+            guard line.count <= longestOfferLine, !line.contains("\u{0}") else { return (nil, false) }
+            return (line.isEmpty ? nil : line, true)
+        default: throw HelperRouteValidationError.invalidPayload
+        }
     }
 
-    /// The longest reason of an offer's recommendation, in characters.
-    static let longestOfferReason = 300
+    /// The longest verdict of an offer's judge, and the longest reason of
+    /// its recommendation, in characters.
+    static let longestOfferLine = 300
+
+    /// A line of a session's question (task 267), the reason of its
+    /// recommendation, the owner's answer or why it is taken back: one line
+    /// of at most `longestOfferLine` characters, never empty; any other is an
+    /// invalid payload.
+    private static func questionLine(_ value: JSONValue?) throws -> String {
+        try oneLineReason(value, longest: longestOfferLine)
+    }
+
+    /// The longest question to the owner, in characters (task 267).
+    static let longestQuestion = 300
+
+    /// The answers a question offers: each one line, told apart, at most
+    /// `TrackerQuestion.mostOptions` of them.
+    private static func questionOptions(_ value: JSONValue?) throws -> [String] {
+        guard case let .array(values)? = value, values.count <= TrackerQuestion.mostOptions else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        let options = try values.map { try oneLineReason($0, longest: TrackerQuestion.longestOption) }
+        guard Set(options).count == options.count else { throw HelperRouteValidationError.invalidPayload }
+        return options
+    }
 
     /// Tags as the owner typed them between commas: the helper cuts each to
     /// a tag (`TrackerFormat.tags`), so a tag of `tagLength` characters, each
@@ -1337,11 +1413,25 @@ extension HelperRouteRequest {
             try requireKeys(
                 change, kind: kind, required: ["kind", "number", "offer", "decision"], optional: ["delivered"])
             guard let decision = TrackerOfferState(rawValue: try string(change["decision"], maximum: 16)),
-                  decision != .open
+                  TrackerOfferState.decisions.contains(decision)
             else { throw HelperRouteValidationError.invalidPayload }
             return .decideOffer(
                 number: try itemNumber(change["number"]), offer: try itemNumber(change["offer"]),
                 decision: decision)
+        case "answer_question":
+            // The owner's answer to a session's question (task 267): the
+            // option pressed, counted from 1, or their own words.
+            try requireKeys(
+                change, kind: kind, required: ["kind", "number", "offer"], optional: ["option", "text", "delivered"])
+            let words = try nullable(change["text"], trackerText)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let answer: TrackerOwnersAnswer
+            switch (try nullable(change["option"], itemNumber), words) {
+            case let (option?, nil): answer = .option(option)
+            case let (nil, words?) where !words.isEmpty: answer = .words(words)
+            default: throw HelperRouteValidationError.invalidPayload
+            }
+            return .answerQuestion(
+                number: try itemNumber(change["number"]), offer: try itemNumber(change["offer"]), answer: answer)
         case "looked_at":
             // The owner opened the task's tab: its woke goes (task 135).
             try requireKeys(change, kind: kind, required: ["kind", "number"])
@@ -1356,13 +1446,16 @@ extension HelperRouteRequest {
             // No `delivered`: the holder hears the event, which the answer
             // carries for the window to print (`tracker_events_seen`).
             // `composition`: the tasks the window showed of a release at
-            // its gate before publishing.
+            // its gate before publishing. `skip`: the next stage, when the
+            // owner lets the session pass it over (task 267).
             try requireKeys(
-                change, kind: kind, required: ["kind", "number", "stage", "since"], optional: ["composition"])
+                change, kind: kind, required: ["kind", "number", "stage", "since"],
+                optional: ["composition", "skip"])
             return .acceptStage(
                 number: try itemNumber(change["number"]), stage: try stageName(change["stage"]),
                 since: try waitNumber(change["since"]),
-                composition: try nullable(change["composition"], seenTasks))
+                composition: try nullable(change["composition"], seenTasks),
+                skip: try nullable(change["skip"], stageName))
         case "stage_limit":
             // The owner's answer to a stop at a stage's limit (task 72);
             // `since`, as with accept_stage, is the wait the window showed.

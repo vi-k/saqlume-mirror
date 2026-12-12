@@ -1028,12 +1028,6 @@ class _CopyButtonState extends State<CopyButton> {
       child: IconButton(
         padding: EdgeInsets.zero,
         constraints: const BoxConstraints(),
-        // Square with its corners eased, as the card's other buttons stand:
-        // «кнопка копирования id сессии в карточке почему-то круглая. у нас
-        // нигде нет круглых кнопок» (the owner, 2026-11-09).
-        style: IconButton.styleFrom(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-        ),
         onPressed: () => unawaited(_copy()),
         // Its own size: a mark does not read the button's icon size.
         icon: AgentMark(

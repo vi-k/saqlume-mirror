@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../l10n/app_localizations.dart';
 import '../panel/search_frame.dart';
+import 'button_shape.dart';
 
 /// A search field of the Mac in a [SearchFrame]: what is typed goes to
 /// [onChanged] at once, Enter to [onEnter], the up and down arrows to
@@ -192,6 +193,7 @@ class _SearchFieldState extends State<SearchField> {
     iconSize: 12,
     visualDensity: VisualDensity.compact,
     padding: EdgeInsets.zero,
+    style: smallIconButtonStyle,
     constraints: const BoxConstraints.tightFor(width: 14, height: 14),
     color: theme.colorScheme.onSurfaceVariant,
     onPressed: onPressed,

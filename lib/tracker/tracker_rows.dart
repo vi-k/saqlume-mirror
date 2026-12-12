@@ -15,7 +15,7 @@ import '../panel/block_arrangement.dart' show CompactBlockKind;
 import '../panel/block_colour.dart' show blockPaint;
 import '../panel/block_menu.dart';
 import '../panel/blocks/agent_marks.dart';
-import '../panel/blocks/agents_block.dart' show markCalling, markMoving;
+import '../panel/blocks/agents_block.dart' show markCalling;
 import '../panel/blocks/section_colours.dart' show SectionPaint, paintSections;
 import '../panel/compact_block.dart';
 import '../panel/hover_card.dart' show HoverCardSurface;
@@ -32,6 +32,7 @@ import 'tracker_item_block.dart' show trackerItemBlock;
 import 'tracker_model.dart';
 import 'tracker_offers.dart';
 import 'tracker_pill.dart';
+import 'tracker_questions.dart' show trackerQuestionsLapsing;
 import 'tracker_release_parts.dart';
 import 'tracker_row_entries.dart';
 import 'tracker_row_parts.dart';
@@ -989,6 +990,12 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
     final style = panelMenuItemStyle(theme);
     final send = _send;
     final starting = _book.starting(list.project, item.number);
+    // A deferred task goes back into the plan first, whichever session
+    // takes it (task 157).
+    final deferred = item.status == TrackerStatus.deferred;
+    final start = deferred
+        ? words.trackerStartDeferredTask
+        : words.trackerStartTask;
     // No session of the project shown beside it — a task's own tab, the
     // console of another project's session: «To the current session»
     // would be grey always, and ▶ opens the new session's dialog at once
@@ -1002,7 +1009,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
         process: item.sessionProcess,
         open: words.trackerOpenHolder,
         outside: words.trackerHolderOutside,
-        start: words.trackerStartTask,
+        start: start,
         starting: starting ? words.trackerSessionStarting('task') : null,
         onPressed: () => _pressPlay(
           sessions,
@@ -1029,10 +1036,11 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
           child: MenuItemButton(
             key: ValueKey('tracker-play-current-${item.number}'),
             style: style,
-            onPressed: () {
+            onPressed: () async {
               // ⌘ puts it into the prompt to finish, as To Do's ▶.
               final now = !HardwareKeyboard.instance.isMetaPressed;
               final typed = words.trackerDoTaskPrompt(item.number, item.title);
+              if (deferred && !await _backInPlan(item)) return;
               if (!send(now ? typed : '$typed\n', send: now)) {
                 unawaited(SystemSound.play(SystemSoundType.alert));
               }
@@ -1068,7 +1076,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
         process: item.sessionProcess,
         open: words.trackerOpenHolder,
         outside: words.trackerHolderOutside,
-        start: words.trackerStartTask,
+        start: start,
         onPressed: () => _pressPlay(
           sessions,
           item.session,
@@ -1117,8 +1125,8 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
       sign: AgentMark(
         live == null ? AgentSign.play : trackerHolderSign,
         key: key,
-        // Task 265: the theme's disabled colour, which under a plate's theme
-        // ([trackerCardTheme]) leans to the plate's colour.
+        // Task 265: under a plate's theme ([trackerCardTheme]) the plate's
+        // quiet colour, let through.
         color: grey ? theme.disabledColor : theme.colorScheme.onSurfaceVariant,
       ),
       tooltip: tooltip,
@@ -1154,6 +1162,13 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
     otherwise();
   }
 
+  /// [item], a deferred task, back in the plan before a session is given
+  /// it: no session takes a deferred task, and the owner's ▶ means it now
+  /// («▶ у отложенной пусть возвращает её в план и запускает», task 157).
+  Future<bool> _backInPlan(TrackerItem item) => _change(
+    TrackerSetStatus(number: item.number, status: TrackerStatus.open),
+  );
+
   /// A new session for [item] in the project of [list], with the prompt
   /// [prompt] makes of its number and title: the dialog offers the mode
   /// that holds for [item], its epic's for a task in an epic's folder, and
@@ -1181,6 +1196,9 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
       kind: TrackerWorkflowRef.kindOf(item),
       onChosen: (mode) =>
           _change(TrackerSetMode(number: rules.number, mode: mode)),
+      beforeLaunch: item.status == TrackerStatus.deferred
+          ? () => _backInPlan(item)
+          : null,
       onLaunched: () => _book.noteStarting(list.project, item.number),
     );
   }
@@ -1668,6 +1686,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
     final at = _of;
     final workflow = _book.list(_project)?.workflow;
     final underWay = closes && item.status == TrackerStatus.working;
+    final lapsing = item.askedQuestions.length;
     // Done off the last stage of the workflow is asked of first, in one
     // question with a session at work on it; a dropped task is off it by
     // nature.
@@ -1679,11 +1698,12 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
         item,
         stage,
         underWay: underWay,
+        lapsing: lapsing,
       );
       if (!asked || !_still(at)) return;
     } else if (underWay) {
       _closeCard?.call();
-      if (!await trackerCloseUnderWay(context, item)) return;
+      if (!await trackerCloseUnderWay(context, item, lapsing: lapsing)) return;
       if (!_still(at)) return;
     }
     await _change(TrackerSetStatus(number: item.number, status: status));
@@ -1710,6 +1730,11 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
     final seen = workflow == null
         ? null
         : ([for (final task in onReview) task.number]..sort());
+    final change = TrackerSetStatus(
+      number: epic.number,
+      status: TrackerStatus.done,
+      seen: seen,
+    );
     if (offLast.isNotEmpty) {
       _closeCard?.call();
       final at = _of;
@@ -1717,16 +1742,11 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
         context,
         offLast,
         (task) => trackerStageName(task, workflow) ?? '',
+        lapsing: trackerQuestionsLapsing(list, change),
       );
       if (!closes || !_still(at)) return;
     }
-    await _change(
-      TrackerSetStatus(
-        number: epic.number,
-        status: TrackerStatus.done,
-        seen: seen,
-      ),
-    );
+    await _change(change);
   }
 
   /// A press on [tag] ticks only it in the filter of [shelf]'s block, and a
@@ -2249,16 +2269,17 @@ class _TrackerRowsState extends State<TrackerRows>
             context,
             key: key,
             tint: _epicTint(context, list.project, epic),
-            nestedLast: _nestedLast(entries),
+            here: _isHere(list.project, epic),
+            number: epic,
+            taskLast: _taskLast(entries),
             children: [
-              for (final (at, entry) in entries.indexed)
+              for (final entry in entries)
                 _entryRow(
                   context,
                   words,
                   list,
                   entry,
-                  section: _epicPaint(context, list.project, epic),
-                  next: entries.elementAtOrNull(at + 1),
+                  section: _epicTint(context, list.project, epic),
                 ),
             ],
           ),
@@ -2302,21 +2323,8 @@ class _TrackerRowsState extends State<TrackerRows>
     _seekWorking(list, places, folds);
     final added = widget.book.justAdded(widget.project);
     final ground = _groundTint(context);
-    Widget task(
-      TrackerItem item,
-      Color tint, {
-      bool inEpic = false,
-      bool gapUnder = false,
-    }) {
-      final row = _task(
-        context,
-        words,
-        list,
-        item,
-        tint: tint,
-        inEpic: inEpic,
-        gapUnder: gapUnder,
-      );
+    Widget task(TrackerItem item, Color tint, {bool inEpic = false}) {
+      final row = _task(context, words, list, item, tint: tint, inEpic: inEpic);
       return item.number == added
           ? KeyedSubtree(key: _addedRow, child: row)
           : row;
@@ -2331,11 +2339,13 @@ class _TrackerRowsState extends State<TrackerRows>
             context,
             key: 'tracker-epic-${item.folder}',
             tint: _epicTint(context, list.project, item.number),
-            nestedLast:
+            here: _isHere(list.project, item.number),
+            number: item.number,
+            taskLast:
                 !folds.contains(item.number) &&
                 (closed.isEmpty
                     ? tasks.isNotEmpty
-                    : shown.contains(item.number) && _nestedLast(closed)),
+                    : shown.contains(item.number) && _taskLast(closed)),
             children: [
               _epicRow(
                 context,
@@ -2344,15 +2354,13 @@ class _TrackerRowsState extends State<TrackerRows>
                 item,
                 folded: folds.contains(item.number),
                 tint: _epicTint(context, list.project, item.number),
-                gapUnder: !folds.contains(item.number) && tasks.isNotEmpty,
               ),
               if (!folds.contains(item.number)) ...[
-                for (final (at, each) in tasks.indexed)
+                for (final each in tasks)
                   task(
                     each,
-                    _nestedTint(context, list.project, item.number),
+                    _epicTint(context, list.project, item.number),
                     inEpic: true,
-                    gapUnder: at < tasks.length - 1,
                   ),
                 if (closed.isNotEmpty) ...[
                   _closedFold(
@@ -2363,19 +2371,15 @@ class _TrackerRowsState extends State<TrackerRows>
                     count: closed.length,
                     open: shown.contains(item.number),
                     tint: _epicTint(context, list.project, item.number),
-                    gapUnder:
-                        shown.contains(item.number) &&
-                        _inEpicEntry(closed.first),
                   ),
                   if (shown.contains(item.number))
-                    for (final (at, entry) in closed.indexed)
+                    for (final entry in closed)
                       _entryRow(
                         context,
                         words,
                         list,
                         entry,
-                        section: _epicPaint(context, list.project, item.number),
-                        next: closed.elementAtOrNull(at + 1),
+                        section: _epicTint(context, list.project, item.number),
                       ),
                 ],
               ],
@@ -2418,7 +2422,7 @@ class _TrackerRowsState extends State<TrackerRows>
     final (:entries, :none) = _trackerEntries(words, list);
     if (none != null) return [SliverToBoxAdapter(child: none)];
     _seekNew(list, entries);
-    Widget built(List<TrackerRowEntry> entries, {SectionPaint? section}) =>
+    Widget built(List<TrackerRowEntry> entries, {Color? section}) =>
         SliverList.builder(
           itemCount: entries.length,
           itemBuilder: (context, at) => _BuiltRow(
@@ -2431,7 +2435,6 @@ class _TrackerRowsState extends State<TrackerRows>
               list,
               entries[at],
               section: section,
-              next: entries.elementAtOrNull(at + 1),
             ),
           ),
         );
@@ -2449,14 +2452,16 @@ class _TrackerRowsState extends State<TrackerRows>
           loose.add(entry);
         case _SectionPiece(:final key, :final epic, :final entries):
           closeLoose();
-          final paint = _epicPaint(context, list.project, epic);
+          final tint = _epicTint(context, list.project, epic);
           slivers.add(
             _sectionSliver(
               context,
               key: key,
-              tint: paint.colour(Theme.of(context).brightness),
-              nestedLast: _nestedLast(entries),
-              sliver: built(entries, section: paint),
+              tint: tint,
+              here: _isHere(list.project, epic),
+              number: epic,
+              taskLast: _taskLast(entries),
+              sliver: built(entries, section: tint),
             ),
           );
       }
@@ -2555,24 +2560,18 @@ class _TrackerRowsState extends State<TrackerRows>
   }
 
   /// The row of [entry]: a task's, an archived task's, an epic's heading or
-  /// an archived epic's. [section], the paint of the epic's section it
-  /// stands in ([_epicPaint]); none for a row of no section, on the block's
-  /// ground. [next], the entry drawn under it: a task in its epic there
-  /// stands [sectionGap] under it ([_gapUnder]).
+  /// an archived epic's. [section], the colour of the epic's section it
+  /// stands in ([_epicTint]); none for a row of no section, on the block's
+  /// ground.
   Widget _entryRow(
     BuildContext context,
     AppLocalizations words,
     TrackerList list,
     TrackerRowEntry entry, {
-    SectionPaint? section,
-    TrackerRowEntry? next,
+    Color? section,
   }) {
-    final gapUnder = _inEpicEntry(next);
-    // On its epic's section in its colour, or on the block's ground; a task
-    // in its epic in its own section inside it, a step on ([_nestedTint]).
-    final brightness = Theme.of(context).brightness;
-    final tint = section?.colour(brightness) ?? _groundTint(context);
-    final inside = section?.nested.colour(brightness) ?? tint;
+    // On its epic's section in its colour, or on the block's ground.
+    final tint = section ?? _groundTint(context);
     return switch (entry) {
       TrackerLooseTaskEntry(:final item) => _task(
         context,
@@ -2580,24 +2579,21 @@ class _TrackerRowsState extends State<TrackerRows>
         list,
         item,
         tint: tint,
-        gapUnder: gapUnder,
       ),
       TrackerEpicTaskEntry(:final item) => _task(
         context,
         words,
         list,
         item,
-        tint: inside,
+        tint: tint,
         inEpic: true,
-        gapUnder: gapUnder,
       ),
       TrackerArchivedTaskEntry(:final row, :final inEpic) => _archivedTask(
         context,
         words,
         row,
-        tint: inEpic ? inside : tint,
+        tint: tint,
         inEpic: inEpic,
-        gapUnder: gapUnder,
       ),
       TrackerEpicEntry(:final epic, :final folded) => _epicRow(
         context,
@@ -2606,14 +2602,12 @@ class _TrackerRowsState extends State<TrackerRows>
         epic,
         folded: folded,
         tint: tint,
-        gapUnder: gapUnder,
       ),
       TrackerArchivedEpicEntry(:final row) => _archivedEpicHead(
         context,
         words,
         row,
         tint: tint,
-        gapUnder: gapUnder,
       ),
       TrackerClosedFoldEntry(:final epic, :final count, :final open) =>
         _closedFold(
@@ -2624,7 +2618,6 @@ class _TrackerRowsState extends State<TrackerRows>
           count: count,
           open: open,
           tint: tint,
-          gapUnder: gapUnder,
         ),
     };
   }
@@ -2641,40 +2634,25 @@ class _TrackerRowsState extends State<TrackerRows>
   ).colour(Theme.of(context).brightness);
 
   /// The colour of the section of epic [number] of [project], live or
-  /// archived: that of the block it stands in, as its plate's at the top of
-  /// the Conversation ([trackerItemBlock], [blockPaint]); grey with no
-  /// colour chosen for the block or no block known. Its words, and those of
-  /// its tasks, are written in it as [_groundTint]'s: «в панели трекера в
-  /// блоках сделай тоже самое. сейчас эпик там всегда серый» (the owner,
-  /// 2026-12-10 18:02, task 260).
+  /// archived: that of the block it stands in ([trackerItemBlock],
+  /// [blockPaint]) a step on, as the Agents block paints a section inside
+  /// another with no colour of its own ([SectionPaint.nested],
+  /// [paintSections]): the block wears the ground of a section at the top
+  /// there (task 268). Grey with no colour chosen for the block or no block
+  /// known. Its words and those of its tasks, rows on its ground, are written
+  /// in it as [_groundTint]'s: «в панели трекера в блоках сделай тоже самое.
+  /// сейчас эпик там всегда серый» (the owner, 2026-12-10 18:02, task 260).
   Color _epicTint(BuildContext context, String project, int number) =>
-      _epicPaint(context, project, number).colour(Theme.of(context).brightness);
-
-  /// The paint of the section of epic [number] of [project] ([_epicTint]).
-  SectionPaint _epicPaint(BuildContext context, String project, int number) =>
       blockPaint(
         context,
         trackerItemBlock(widget.book, trackerTabPath(project, number)),
-      );
-
-  /// The colour of a task in the section of epic [number] of [project],
-  /// live or archived, a section inside it ([_inEpic]): the epic's a step
-  /// on, as the Agents block paints a section inside another with no colour
-  /// of its own ([SectionPaint.nested], [paintSections]). Its ground, its
-  /// line and its words are worked out from it (task 260).
-  Color _nestedTint(BuildContext context, String project, int number) =>
-      _epicPaint(
-        context,
-        project,
-        number,
       ).nested.colour(Theme.of(context).brightness);
 
   /// The row of [epic]'s section that folds its [count] closed tasks
   /// ([TrackerClosedFoldEntry], task 168): «Closed · N» and the fold mark
   /// at the right, as the epic's heading has it; a press anywhere on it
-  /// folds or unfolds them, for the Backlog and In progress alike.
-  /// [gapUnder], a task in its epic stands under it ([_gapUnder]): it hands
-  /// no card, and the gap stays out of its press.
+  /// folds or unfolds them, for the Backlog and In progress alike. It hands
+  /// no card.
   Widget _closedFold(
     BuildContext context,
     AppLocalizations words,
@@ -2683,52 +2661,48 @@ class _TrackerRowsState extends State<TrackerRows>
     required int count,
     required bool open,
     required Color tint,
-    bool gapUnder = false,
   }) {
     final theme = Theme.of(context);
     final quiet = trackerQuiet(theme, tint);
-    return _gapUnder(
-      gap: gapUnder,
-      GestureDetector(
-        key: ValueKey('tracker-closed-fold-${epic.folder}'),
-        behavior: HitTestBehavior.opaque,
-        onTap: () => widget.window.setTrackerClosedShown(
-          _block(list.project),
-          epic.number,
-          shown: !open,
-        ),
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          child: Row(
-            children: [
-              Expanded(
-                child: Padding(
-                  padding: trackerWordsPadding(
-                    context,
+    return GestureDetector(
+      key: ValueKey('tracker-closed-fold-${epic.folder}'),
+      behavior: HitTestBehavior.opaque,
+      onTap: () => widget.window.setTrackerClosedShown(
+        _block(list.project),
+        epic.number,
+        shown: !open,
+      ),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: Row(
+          children: [
+            Expanded(
+              child: Padding(
+                padding: trackerWordsPadding(
+                  context,
+                  theme.textTheme.bodySmall,
+                ),
+                child: Text(
+                  words.trackerClosedFold(count),
+                  style: smaller(
+                    theme,
                     theme.textTheme.bodySmall,
-                  ),
-                  child: Text(
-                    words.trackerClosedFold(count),
-                    style: smaller(
-                      theme,
-                      theme.textTheme.bodySmall,
-                    )?.copyWith(color: quiet),
-                  ),
+                  )?.copyWith(color: quiet),
                 ),
               ),
-              SizedBox(
-                width: todoMarkWidth,
-                height: rowActionHeight,
-                child: Center(
-                  child: BlockFoldMark(
-                    folded: !open,
-                    color: quiet,
-                    centred: true,
-                  ),
+            ),
+            SizedBox(
+              width: todoMarkWidth,
+              height: rowActionHeight,
+              child: Center(
+                child: BlockFoldMark(
+                  folded: !open,
+                  color: quiet,
+                  centred: true,
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -2737,24 +2711,32 @@ class _TrackerRowsState extends State<TrackerRows>
   /// An epic's section of the block keyed [key], on its ground in its
   /// colour [tint] ([_sectionGround]): its heading, then, unless it is
   /// folded, its tasks. The hover that lights the heading and hands its
-  /// card belongs to the heading alone: a task inside is its own.
+  /// card belongs to the heading alone: a task inside is its own. While
+  /// the centre is at the epic, item [number] ([here]), the whole section
+  /// wears the frame «here» ([_sectionGround]).
   Widget _section(
     BuildContext context, {
     required String key,
     required Color tint,
-    required bool nestedLast,
+    required bool here,
+    required int number,
+    required bool taskLast,
     required List<Widget> children,
   }) => Padding(
     key: ValueKey('$key-slot'),
     padding: const EdgeInsets.only(top: 6),
-    child: DecoratedBox(
-      key: ValueKey(key),
-      decoration: _sectionGround(Theme.of(context), tint),
-      child: Padding(
-        padding: _sectionInside(nestedLast: nestedLast),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: children,
+    child: _hereKeyed(
+      here: here,
+      number: number,
+      DecoratedBox(
+        key: ValueKey(key),
+        decoration: _sectionGround(Theme.of(context), tint, here: here),
+        child: Padding(
+          padding: _sectionInside(taskLast: taskLast),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: children,
+          ),
         ),
       ),
     ),
@@ -2766,105 +2748,97 @@ class _TrackerRowsState extends State<TrackerRows>
     BuildContext context, {
     required String key,
     required Color tint,
-    required bool nestedLast,
+    required bool here,
+    required int number,
+    required bool taskLast,
     required Widget sliver,
   }) => SliverPadding(
     key: ValueKey('$key-slot'),
     padding: const EdgeInsets.only(top: 6),
-    sliver: DecoratedSliver(
-      key: ValueKey(key),
-      decoration: _sectionGround(Theme.of(context), tint),
-      sliver: SliverPadding(
-        padding: _sectionInside(nestedLast: nestedLast),
-        sliver: sliver,
+    sliver: _hereKeyed(
+      here: here,
+      number: number,
+      DecoratedSliver(
+        key: ValueKey(key),
+        decoration: _sectionGround(Theme.of(context), tint, here: here),
+        sliver: SliverPadding(
+          padding: _sectionInside(taskLast: taskLast),
+          sliver: sliver,
+        ),
       ),
     ),
   );
 
-  /// The room inside an epic's section round its rows. A task in its own
-  /// section last on it ([nestedLast], [_inEpic]) stands as far from the
-  /// bottom as from the sides, as a section inside another last in its
-  /// section of the Agents block ([sectionInset]); a row, two.
-  static EdgeInsets _sectionInside({required bool nestedLast}) =>
-      EdgeInsets.fromLTRB(4, 3, 4, nestedLast ? sectionInset : 2);
+  /// [section], a box or a sliver, keyed as a row in the frame «here»
+  /// ([_here]) while [here].
+  static Widget _hereKeyed(
+    Widget section, {
+    required bool here,
+    required int number,
+  }) => here
+      ? KeyedSubtree(key: ValueKey('tracker-here-$number'), child: section)
+      : section;
 
-  /// Whether the last of an epic's section's [entries] is a task in its own
-  /// section inside it ([_inEpic]), not the epic's heading or the fold of
-  /// its closed tasks.
-  static bool _nestedLast(List<TrackerRowEntry> entries) =>
-      _inEpicEntry(entries.lastOrNull);
+  /// The room inside an epic's section round its rows. A task last on it
+  /// ([taskLast]) stands as far from the bottom as from the sides
+  /// ([sectionInset]), so that its frame «here» stands clear of the
+  /// section's edge all round; the heading or the fold of the closed tasks,
+  /// two.
+  static EdgeInsets _sectionInside({required bool taskLast}) =>
+      EdgeInsets.fromLTRB(4, 3, 4, taskLast ? sectionInset : 2);
+
+  /// Whether the last of an epic's section's [entries] is a task, live or
+  /// archived, not the epic's heading or the fold of its closed tasks.
+  static bool _taskLast(List<TrackerRowEntry> entries) =>
+      switch (entries.lastOrNull) {
+        TrackerEpicTaskEntry() => true,
+        TrackerArchivedTaskEntry(:final inEpic) => inEpic,
+        _ => false,
+      };
 
   /// A section's corners, as the Agents block rounds its own.
   static const _sectionCorners = BorderRadius.all(Radius.circular(6));
 
-  /// The ground of an epic's section in its colour [tint], as the Agents
-  /// block lays a section at the top of a block and the Conversation's
-  /// header an epic's plate: no line round it ([tintedGround], depth 0).
-  /// Its tasks stand in it as sections inside another ([_inEpic]). Grey,
-  /// one step in with a line round it, till task 260.
-  static BoxDecoration _sectionGround(ThemeData theme, Color tint) =>
-      BoxDecoration(
-        color: tintedGround(theme, tint, depth: 0),
-        borderRadius: _sectionCorners,
-      );
+  /// The ground of a section of the block — an epic's, a release's — in its
+  /// colour [tint] ([_epicTint]), as the Agents block lays a section inside
+  /// another: a step stronger than the block's own ([tintedGround], depth
+  /// 1). No line round it, nor round the tasks on it: in the tracker's
+  /// blocks a line is the frame «here» ([_here]) — «должны выделяться только
+  /// задачи и эпики, открытые в текущей вкладке … и эпик или задачи, взятые
+  /// в работу сессией, на вкладке которой я нахожусь» (the owner, 2026-12-11,
+  /// task 268). In a line of the epic's colour before (task 260), a task in
+  /// a blue block read as that frame.
+  ///
+  /// While the centre is at the section's item ([here]) the whole section
+  /// wears the frame «here», as a row does ([HereRowGround]): its faint blue
+  /// over the ground ([hereTint]), its line round it; the words keep their
+  /// colours. «хочу, чтобы выделялся весь эпик целиком, а не только его
+  /// шапка» (the owner, 2026-12-12, task 268).
+  static BoxDecoration _sectionGround(
+    ThemeData theme,
+    Color tint, {
+    bool here = false,
+  }) {
+    final ground = tintedGround(theme, tint, depth: 1);
+    return BoxDecoration(
+      color: here ? Color.alphaBlend(hereTint(theme), ground) : ground,
+      border: here ? Border.all(color: hereFrame(theme)) : null,
+      borderRadius: _sectionCorners,
+    );
+  }
 
-  /// [row], a task's in its epic's section, keyed [key], as a section
-  /// inside another on the Agents block and a task's plate in its epic at
-  /// the top of the Conversation: [tint], the epic's colour a step on
-  /// ([SectionPaint.nested], [_nestedTint]); a ground of its own a step
-  /// stronger ([tintedGround], depth 1), a line round it
-  /// ([tintedOutline]). [sectionGap] stands over it, from the epic's
-  /// heading and the task before, as between two sections there: under
-  /// the row before, inside its hover ([_gapUnder]). The row stands in the
-  /// line, its words [sectionInset] in from it at the sides
-  /// ([_inEpicRoom]); lit under the pointer, a faint ground over its own
-  /// lets the line show ([trackerLitRow]).
-  static Widget _inEpic(ThemeData theme, Color tint, String key, Widget row) =>
-      DecoratedBox(
-        key: ValueKey(key),
-        decoration: BoxDecoration(
-          color: tintedGround(theme, tint, depth: 1),
-          border: Border.all(color: tintedOutline(tint)),
-          borderRadius: _sectionCorners,
-        ),
-        child: row,
-      );
-
-  /// [row] with [sectionGap] under it when [gap], a task in its epic's
-  /// section ([_inEpic]) standing next: inside the row's hover, out of its
-  /// ground, its line and its frame «here». The pointer walking down an
-  /// epic's tasks is on a row all the way, and the card open beside one does
-  /// not go and come again a quarter of a second later at the next: so it
-  /// did, the gap over the task and of no row's hover (the second review of
-  /// task 260). Not over the task, in its hover: the card, standing by the
-  /// row's top, would stand the gap higher than the task's line.
-  static Widget _gapUnder(Widget row, {required bool gap}) => gap
-      ? Padding(
-          padding: const EdgeInsets.only(bottom: sectionGap),
-          child: row,
-        )
-      : row;
-
-  /// Whether [entry] is a task in its epic's section, live or archived
-  /// ([_inEpic]): [sectionGap] over it, under the row before ([_gapUnder]).
-  static bool _inEpicEntry(TrackerRowEntry? entry) => switch (entry) {
-    TrackerEpicTaskEntry() => true,
-    TrackerArchivedTaskEntry(:final inEpic) => inEpic,
-    _ => false,
-  };
-
-  /// The room of a row's words in its epic's section ([_inEpic]): a
-  /// section's inset in from the line at the sides, as the Agents block
-  /// stands a row in a section; two under them, as a row of no section.
+  /// The room of a task's words in its epic's section: in from the row's
+  /// sides, where its frame «here» runs ([sectionInset]); two under them, as
+  /// a row of no section. One row stands right under another, as sessions in
+  /// a section of the Agents block: the pointer walking down an epic's tasks
+  /// is on a row all the way, and the card open beside one does not go and
+  /// come again at the next (the second review of task 260).
   static const _inEpicRoom = EdgeInsets.fromLTRB(
     sectionInset,
     0,
     sectionInset,
     2,
   );
-
-  /// The corners of a row lit, of no epic's section.
-  static const _rowCorners = BorderRadius.all(Radius.circular(todoTabRadius));
 
   /// The heading of [epic], laid out as a task's row: its number, its title
   /// with the state on a pill beside the first line and the lead session under
@@ -2876,7 +2850,6 @@ class _TrackerRowsState extends State<TrackerRows>
   /// lit while the card is open, as a task's row. A press opens it. An epic
   /// whose number two folders carry, or whose header cannot be read, says
   /// so; the helper writes to neither, so it does not close or open.
-  /// [gapUnder], a task in its epic stands under it ([_gapUnder]).
   Widget _epicRow(
     BuildContext context,
     AppLocalizations words,
@@ -2884,7 +2857,6 @@ class _TrackerRowsState extends State<TrackerRows>
     TrackerItem epic, {
     required bool folded,
     required Color tint,
-    bool gapUnder = false,
   }) {
     final theme = Theme.of(context);
     final (:done, :total) = list.epicCount(epic.number);
@@ -2912,7 +2884,7 @@ class _TrackerRowsState extends State<TrackerRows>
             (context) => _epicCard(
               epic.folder,
               tint: tint,
-              ground: tintedGround(theme, tint),
+              ground: tintedGround(theme, tint, depth: 1),
             ),
             (context) => _epicCardButtons(context, epic.folder),
             epic.folder,
@@ -2922,99 +2894,89 @@ class _TrackerRowsState extends State<TrackerRows>
           if (_epicHovered == epic.folder) _hover(() => _epicHovered = null);
           _left(hover);
         },
-        child: _gapUnder(
-          gap: gapUnder,
-          _here(
-            theme,
-            list.project,
-            epic.number,
-            DecoratedBox(
-              decoration: trackerLitRow(theme, lit: shown),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: DecoratedBox(
+          decoration: trackerLitRow(theme, lit: shown),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => widget.onOpen(epic.number),
-                          child: Padding(
-                            padding: trackerWordsPadding(context, title),
-                            child: TrackerNumbered(
-                              number: epic.number,
-                              style: title,
-                              tint: tint,
-                              child: _epicBody(
-                                context,
-                                words,
-                                epic,
-                                title,
-                                tint: tint,
-                              ),
-                            ),
+                  Expanded(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => widget.onOpen(epic.number),
+                      child: Padding(
+                        padding: trackerWordsPadding(context, title),
+                        child: TrackerNumbered(
+                          number: epic.number,
+                          style: title,
+                          tint: tint,
+                          child: _epicBody(
+                            context,
+                            words,
+                            epic,
+                            title,
+                            tint: tint,
                           ),
                         ),
                       ),
-                      SizedBox(
-                        width: todoMarkWidth,
-                        height: rowActionHeight,
-                        child: GestureDetector(
-                          key: ValueKey('tracker-fold-${epic.folder}'),
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => widget.window.setTrackerFolded(
-                            _block(project),
-                            epic.number,
-                            folded: !folded,
-                          ),
-                          child: MouseRegion(
-                            cursor: SystemMouseCursors.click,
-                            child: Center(
-                              child: BlockFoldMark(
-                                folded: folded,
-                                color: quiet,
-                                centred: true,
-                              ),
-                            ),
+                    ),
+                  ),
+                  SizedBox(
+                    width: todoMarkWidth,
+                    height: rowActionHeight,
+                    child: GestureDetector(
+                      key: ValueKey('tracker-fold-${epic.folder}'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => widget.window.setTrackerFolded(
+                        _block(project),
+                        epic.number,
+                        folded: !folded,
+                      ),
+                      child: MouseRegion(
+                        cursor: SystemMouseCursors.click,
+                        child: Center(
+                          child: BlockFoldMark(
+                            folded: folded,
+                            color: quiet,
+                            centred: true,
                           ),
                         ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (total > 0)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 3, 4, 2),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(1),
+                          child: LinearProgressIndicator(
+                            key: ValueKey('tracker-epic-bar-${epic.folder}'),
+                            value: done / total,
+                            minHeight: 2,
+                            color: trackerBarDone(theme, tint),
+                            backgroundColor: tintedOutline(tint),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        words.todoTrackerEpicCount(done, total),
+                        key: ValueKey('tracker-epic-count-${epic.folder}'),
+                        style: theme.textTheme.bodySmall
+                            ?.merge(trackerPillStyle)
+                            .copyWith(color: quiet),
                       ),
                     ],
                   ),
-                  if (total > 0)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(4, 3, 4, 2),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(1),
-                              child: LinearProgressIndicator(
-                                key: ValueKey(
-                                  'tracker-epic-bar-${epic.folder}',
-                                ),
-                                value: done / total,
-                                minHeight: 2,
-                                color: markMoving(theme.brightness),
-                                backgroundColor: tintedOutline(tint),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            words.todoTrackerEpicCount(done, total),
-                            key: ValueKey('tracker-epic-count-${epic.folder}'),
-                            style: theme.textTheme.bodySmall
-                                ?.merge(trackerPillStyle)
-                                .copyWith(color: quiet),
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
-            ),
+                ),
+            ],
           ),
         ),
       ),
@@ -3075,12 +3037,16 @@ class _TrackerRowsState extends State<TrackerRows>
         ?lead,
         // Its own open offers wait for the owner, as a task's do: the epic
         // does not close until each is decided (task 167).
-        if (epic.openOffers.isNotEmpty)
+        if (epic.waitingOffers.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 2),
             child: TrackerOffersPill(
               key: ValueKey('tracker-epic-offers-pill-${epic.number}'),
-              item: epic,
+              count: trackerToDecide(
+                epic,
+                _book.list(_project)?.workflow,
+                heardLive: _heardLive(epic),
+              ),
               onPressed: epic.duplicate || epic.headerBroken
                   ? null
                   : () => _openOffers(epic.number),
@@ -3115,21 +3081,34 @@ class _TrackerRowsState extends State<TrackerRows>
     TrackerItem release,
   ) {
     final theme = Theme.of(context);
-    // The colour of the block of releases, as an epic's section takes the
-    // block's: a grey section in a coloured block read foreign (task 265).
-    final tint = _groundTint(context);
+    // The colour of the block of releases a step on, as an epic's section
+    // takes its block's ([_epicTint]): a grey section in a coloured block
+    // read foreign (task 265).
+    final tint = blockPaint(
+      context,
+      widget.view.block,
+    ).nested.colour(theme.brightness);
+    final here = _isHere(list.project, release.number);
     return Padding(
       padding: const EdgeInsets.only(top: 6),
-      child: DecoratedBox(
-        key: ValueKey('tracker-release-${release.folder}'),
-        decoration: BoxDecoration(
-          color: tintedGround(theme, tint, depth: 1),
-          border: Border.all(color: tintedOutline(tint)),
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(4, 3, 4, 2),
-          child: _releaseRow(context, words, list, release, tint: tint),
+      child: _hereKeyed(
+        here: here,
+        number: release.number,
+        DecoratedBox(
+          key: ValueKey('tracker-release-${release.folder}'),
+          decoration: _sectionGround(theme, tint, here: here),
+          child: Padding(
+            padding: _sectionInside(taskLast: false),
+            child: _releaseRow(
+              context,
+              words,
+              list,
+              release,
+              tint: tint,
+              depth: 1,
+              framed: false,
+            ),
+          ),
         ),
       ),
     );
@@ -3141,13 +3120,17 @@ class _TrackerRowsState extends State<TrackerRows>
   /// ([TrackerList.releaseCount]) and its stage, the stage cut first when
   /// the line is short. With releases off the stage gives way to
   /// «releases off». No button stands on it: under the pointer it hands the
-  /// panel its card ([_releaseCard]); a press opens it.
+  /// panel its card ([_releaseCard]), on the ground the row stands on, the
+  /// block's or its section's ([depth]); a press opens it. In the frame
+  /// «here» of its own unless its section wears it ([framed]).
   Widget _releaseRow(
     BuildContext context,
     AppLocalizations words,
     TrackerList list,
     TrackerItem release, {
     required Color tint,
+    int depth = 0,
+    bool framed = true,
   }) {
     final theme = Theme.of(context);
     _drawnReleases.add(release.folder);
@@ -3162,7 +3145,7 @@ class _TrackerRowsState extends State<TrackerRows>
     return _here(
       theme,
       list.project,
-      release.number,
+      framed ? release.number : null,
       Builder(
         builder: (hover) => MouseRegion(
           key: ValueKey('tracker-release-head-${release.folder}'),
@@ -3174,7 +3157,7 @@ class _TrackerRowsState extends State<TrackerRows>
               (context) => _releaseCard(
                 release.folder,
                 tint: tint,
-                ground: tintedGround(theme, tint, depth: 1),
+                ground: tintedGround(theme, tint, depth: depth),
               ),
               (context) => _releaseCardButtons(context, release.folder),
               release.folder,
@@ -3307,8 +3290,7 @@ class _TrackerRowsState extends State<TrackerRows>
   /// The row of [item]: its number and its words, which a press opens. No
   /// button stands on it: under the pointer it hands the panel its card
   /// ([_handCard]) and is lit while the card is open. [inEpic], it stands
-  /// in its epic's section in [tint], a section inside it ([_inEpic]);
-  /// [gapUnder], a task in its epic stands under it ([_gapUnder]).
+  /// in its epic's section, on its ground in [tint].
   Widget _task(
     BuildContext context,
     AppLocalizations words,
@@ -3316,7 +3298,6 @@ class _TrackerRowsState extends State<TrackerRows>
     TrackerItem item, {
     required Color tint,
     bool inEpic = false,
-    bool gapUnder = false,
   }) {
     _drawn.add(item.folder);
     final theme = Theme.of(context);
@@ -3328,11 +3309,7 @@ class _TrackerRowsState extends State<TrackerRows>
     // `docs/records/2026-11-30-tracker-archive-design.md`).
     final title = trackerName(theme, tint);
     final row = DecoratedBox(
-      decoration: trackerLitRow(
-        theme,
-        lit: lit,
-        radius: inEpic ? _sectionCorners : _rowCorners,
-      ),
+      decoration: trackerLitRow(theme, lit: lit),
       child: Padding(
         padding: inEpic ? _inEpicRoom : const EdgeInsets.only(bottom: 2),
         child: GestureDetector(
@@ -3377,12 +3354,7 @@ class _TrackerRowsState extends State<TrackerRows>
           if (_hovered == item.folder) _hover(() => _hovered = null);
           _left(hover);
         },
-        child: _gapUnder(
-          gap: gapUnder,
-          inEpic
-              ? _inEpic(theme, tint, 'tracker-in-epic-${item.folder}', placed)
-              : placed,
-        ),
+        child: placed,
       ),
     );
   }
@@ -3471,12 +3443,16 @@ class _TrackerRowsState extends State<TrackerRows>
           ),
         ?holder,
         // Its open offers wait for the owner (task 167).
-        if (item.openOffers.isNotEmpty)
+        if (item.waitingOffers.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 2),
             child: TrackerOffersPill(
               key: ValueKey('tracker-offers-pill-${item.number}'),
-              item: item,
+              count: trackerToDecide(
+                item,
+                _book.list(_project)?.workflow,
+                heardLive: _heardLive(item),
+              ),
               onPressed: item.duplicate || item.headerBroken
                   ? null
                   : () => _openOffers(item.number),
@@ -3640,8 +3616,8 @@ class _TrackerRowsState extends State<TrackerRows>
   /// The row of the item [number] of [project] in the frame «here» while
   /// the centre is at it ([WindowController.trackerHere]), as a session's
   /// row at the Agents (task 125).
-  Widget _here(ThemeData theme, String project, int number, Widget row) =>
-      widget.window.trackerHere.value.contains(trackerTabPath(project, number))
+  Widget _here(ThemeData theme, String project, int? number, Widget row) =>
+      number != null && _isHere(project, number)
       ? HereRowGround(
           key: ValueKey('tracker-here-$number'),
           frame: hereFrame(theme),
@@ -3649,6 +3625,23 @@ class _TrackerRowsState extends State<TrackerRows>
           child: row,
         )
       : row;
+
+  /// Whether the centre is at the item [number] of [project]
+  /// ([WindowController.trackerHere]).
+  bool _isHere(String project, int number) =>
+      widget.window.trackerHere.value.contains(trackerTabPath(project, number));
+
+  /// [_here] round the row of archived [row], on its ground lit.
+  Widget Function(Widget lit) _archivedHere(
+    ThemeData theme,
+    TrackerArchiveRow row,
+  ) =>
+      (lit) => _here(
+        theme,
+        widget.book.list(widget.project)?.project ?? widget.project,
+        row.number,
+        lit,
+      );
 
   /// Whether the row or the heading whose card is [id] is lit: the one of
   /// the card open beside the panel ([TrackerRows.cardFor]); with no panel
@@ -3717,14 +3710,13 @@ class _TrackerRowsState extends State<TrackerRows>
   /// and its title with its pill dimmed, as a closed task's row, and its
   /// tags. It hands no card: lit under the pointer, a press opens its tab,
   /// where it is put back in the plan or deleted from the archive.
-  /// [inEpic] and [gapUnder] as a task's ([_task]).
+  /// [inEpic] as a task's ([_task]).
   Widget _archivedTask(
     BuildContext context,
     AppLocalizations words,
     TrackerArchiveRow row, {
     required Color tint,
     bool inEpic = false,
-    bool gapUnder = false,
   }) {
     final theme = Theme.of(context);
     final title = trackerName(theme, tint);
@@ -3733,24 +3725,7 @@ class _TrackerRowsState extends State<TrackerRows>
       key: ValueKey('tracker-archived-row-${row.number}'),
       onTap: () => widget.onOpen(row.number),
       inEpic: inEpic,
-      gapUnder: gapUnder,
-      // Its line and its frame «here» round its ground, out of the gap.
-      placed: (lit) {
-        final placed = _here(
-          theme,
-          widget.book.list(widget.project)?.project ?? widget.project,
-          row.number,
-          lit,
-        );
-        return inEpic
-            ? _inEpic(
-                theme,
-                tint,
-                'tracker-in-epic-archived-${row.number}',
-                placed,
-              )
-            : placed;
-      },
+      placed: _archivedHere(theme, row),
       child: Padding(
         padding: trackerWordsPadding(context, title),
         child: TrackerNumbered(
@@ -3816,6 +3791,7 @@ class _TrackerRowsState extends State<TrackerRows>
       child: _TrackerArchivedRow(
         key: ValueKey('tracker-archived-release-${row.number}'),
         onTap: () => widget.onOpen(row.number),
+        placed: _archivedHere(theme, row),
         child: Padding(
           padding: trackerWordsPadding(context, title),
           child: TrackerNumbered(
@@ -3843,14 +3819,12 @@ class _TrackerRowsState extends State<TrackerRows>
 
   /// The heading of archived epic [row] (task 82): its number and its title,
   /// quiet, with the pill of a closed epic. It hands no card: lit under the
-  /// pointer, a press opens its tab. [gapUnder], an archived task in its
-  /// epic stands under it ([_gapUnder]).
+  /// pointer, a press opens its tab.
   Widget _archivedEpicHead(
     BuildContext context,
     AppLocalizations words,
     TrackerArchiveRow row, {
     required Color tint,
-    bool gapUnder = false,
   }) {
     final theme = Theme.of(context);
     final title = theme.textTheme.bodySmall?.copyWith(
@@ -3861,7 +3835,6 @@ class _TrackerRowsState extends State<TrackerRows>
     return _TrackerArchivedRow(
       key: ValueKey('tracker-archived-epic-head-${row.number}'),
       onTap: () => widget.onOpen(row.number),
-      gapUnder: gapUnder,
       child: Padding(
         padding: trackerWordsPadding(context, title),
         child: TrackerNumbered(
@@ -3895,24 +3868,17 @@ class _TrackerArchivedRow extends StatefulWidget {
     super.key,
     required this.onTap,
     this.inEpic = false,
-    this.gapUnder = false,
     this.placed,
     required this.child,
   });
 
   final VoidCallback onTap;
 
-  /// Whether it is an archived task's in its epic's section, a section
-  /// inside it ([_TrackerRowsState._inEpic]): lit to the section's corners,
-  /// its words a section's inset in.
+  /// Whether it is an archived task's in its epic's section: its words a
+  /// section's inset in ([_TrackerRowsState._inEpicRoom]).
   final bool inEpic;
 
-  /// Whether an archived task in its epic stands under it: the gap over
-  /// that one is this row's, under its ground and in its hover
-  /// ([_TrackerRowsState._gapUnder]).
-  final bool gapUnder;
-
-  /// Round its ground lit: its line in its epic and its frame «here».
+  /// Round its ground lit: its frame «here».
   final Widget Function(Widget lit)? placed;
   final Widget child;
 
@@ -3927,13 +3893,7 @@ class _TrackerArchivedRowState extends State<_TrackerArchivedRow> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final lit = DecoratedBox(
-      decoration: trackerLitRow(
-        theme,
-        lit: _lit,
-        radius: widget.inEpic
-            ? _TrackerRowsState._sectionCorners
-            : _TrackerRowsState._rowCorners,
-      ),
+      decoration: trackerLitRow(theme, lit: _lit),
       child: Padding(
         padding: widget.inEpic
             ? _TrackerRowsState._inEpicRoom
@@ -3944,13 +3904,10 @@ class _TrackerArchivedRowState extends State<_TrackerArchivedRow> {
     return MouseRegion(
       onEnter: (_) => setState(() => _lit = true),
       onExit: (_) => setState(() => _lit = false),
-      child: _TrackerRowsState._gapUnder(
-        gap: widget.gapUnder,
-        GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          child: widget.placed?.call(lit) ?? lit,
-        ),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: widget.placed?.call(lit) ?? lit,
       ),
     );
   }

@@ -43,6 +43,7 @@ void main() {
     int? place,
     ValueChanged<int>? onPlace,
     ValueChanged<bool>? onEnd,
+    ValueChanged<bool>? onRoomEnd,
     bool endHolds = false,
     String? language,
     bool plain = false,
@@ -65,6 +66,7 @@ void main() {
       place: place,
       onPlace: onPlace,
       onEnd: onEnd,
+      onRoomEnd: onRoomEnd,
       endHolds: endHolds,
       plain: plain || language != null,
       language: language,
@@ -763,6 +765,116 @@ void main() {
     await tester.pump();
     expect(position.pixels, position.maxScrollExtent);
     expect(ends, [false, true]);
+  });
+
+  // «не показывать кнопку "Перейти вниз" на последних пустых строках»
+  // (the owner's task 87): History's room under its agent's state, the
+  // feed's under its actions.
+  testWidgets('a view is at its end but for the room with only the room out '
+      'of sight', (tester) async {
+    final ends = <bool>[];
+    final roomEnds = <bool>[];
+    final text = paragraphs(100, 'x');
+    await show(
+      tester,
+      text,
+      endLines: 4,
+      endRoom: 2,
+      followEnd: true,
+      onEnd: ends.add,
+      onRoomEnd: roomEnds.add,
+    );
+    await tester.pump();
+    final view = tester.state<MdGridViewState>(grid);
+    final line = mdGridUnder(tester, grid).cellSize.height;
+    final position = scrolled(tester);
+    final end = position.maxScrollExtent;
+    expect(view.atRoomEnd, isTrue);
+
+    // The room alone under the bottom: no way down, though the place is
+    // kept there, off the end.
+    position.jumpTo(end - 2 * line);
+    await tester.pump();
+    expect(view.atRoomEnd, isTrue);
+    expect(roomEnds, isEmpty);
+    expect(view.atEnd, isFalse);
+    expect(ends, [false]);
+
+    // A line before the room under it: the way down.
+    position.jumpTo(end - 2 * line - 2);
+    await tester.pump();
+    expect(view.atRoomEnd, isFalse);
+    expect(roomEnds, [false]);
+
+    // A view too short for the room: the lines before it, on the bottom.
+    await show(
+      tester,
+      text,
+      size: const Size(600, 50),
+      endLines: 4,
+      endRoom: 2,
+      followEnd: true,
+    );
+    final drawn = mdGridUnder(tester, grid);
+    final lines = drawn.mdLayout!.lineCount;
+    final short = scrolled(tester);
+    short.jumpTo((lines + 2) * line - drawn.size.height);
+    await tester.pump();
+    expect(tester.state<MdGridViewState>(grid).atRoomEnd, isTrue);
+    short.jumpTo((lines + 2) * line - drawn.size.height - 2);
+    await tester.pump();
+    expect(tester.state<MdGridViewState>(grid).atRoomEnd, isFalse);
+  });
+
+  // The review of task 87: the end but for the room moves with the layout,
+  // and no scroll told it: a text grown or cut, a view sized.
+  testWidgets('the end but for the room is told when the layout moves it', (
+    tester,
+  ) async {
+    final roomEnds = <bool>[];
+    Future<void> at(String text, {double height = 400, bool endHolds = true}) =>
+        show(
+          tester,
+          text,
+          size: Size(600, height),
+          endLines: 4,
+          endRoom: 2,
+          followEnd: true,
+          endHolds: endHolds,
+          onRoomEnd: roomEnds.add,
+        );
+    final text = paragraphs(100, 'x');
+    await at(text);
+    final line = mdGridUnder(tester, grid).cellSize.height;
+    final position = scrolled(tester);
+    position.jumpTo(position.maxScrollExtent - line);
+    await tester.pump();
+    final view = tester.state<MdGridViewState>(grid);
+    expect(view.atRoomEnd, isTrue);
+    expect(roomEnds, isEmpty);
+
+    // A paragraph more under the bottom: words there now.
+    await at('$text\n\ny');
+    await tester.pump();
+    expect(view.atEnd, isFalse);
+    expect(view.atRoomEnd, isFalse);
+    expect(roomEnds, [false]);
+
+    // Cut back: the room alone again.
+    await at(text);
+    await tester.pump();
+    expect(view.atRoomEnd, isTrue);
+    expect(roomEnds, [false, true]);
+
+    // Words under the bottom, then the view grown down over them.
+    await at(text, endHolds: false);
+    position.jumpTo(position.maxScrollExtent - 4 * line);
+    await tester.pump();
+    expect(roomEnds, [false, true, false]);
+    await at(text, height: 400 + 2 * line, endHolds: false);
+    await tester.pump();
+    expect(view.atRoomEnd, isTrue);
+    expect(roomEnds, [false, true, false, true]);
   });
 
   // The owner's word of 2026-11-12 on the History drawer: «плашка, т.е.

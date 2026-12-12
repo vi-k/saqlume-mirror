@@ -592,7 +592,7 @@ Widget heldClosedRow(
 /// Archive block's colour with no fill, the same in every view. Over it its
 /// title; a press opens it (task 182). Its number in the quiet words of a
 /// row on the ground it stands on, of a section or a plate in [tint] or of
-/// none ([quietIn]), as the Agents block writes them: «цвета текста нужно
+/// none ([trackerQuiet]), as the Agents block writes them: «цвета текста нужно
 /// везде поправить по тому же принципу, как в агентах» (the owner,
 /// 2026-12-10 17:00). Keyed `session-words-closed-<project>#<number>`, or
 /// [chipKey].

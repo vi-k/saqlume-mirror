@@ -91,10 +91,12 @@ final class TrackerOffersTests: XCTestCase {
     private func offer(
         _ desk: TrackerDesk, _ number: Int, by: TrackerAgent? = nil, title: String = "Export drops the zone",
         text: String = "Not this task's work: the reports show the wrong hour.", project: String? = nil,
-        advice: TrackerOfferAdvice? = nil
+        advice: TrackerOfferAdvice? = nil, verdict: String? = nil
     ) async throws -> TrackerIndex {
         try await desk.apply(
-            .agentOffer(number: number, by: by ?? agent, title: title, text: text, project: project, advice: advice))
+            .agentOffer(
+                number: number, by: by ?? agent, title: title, text: text, project: project, advice: advice,
+                verdict: verdict))
     }
 
     private func decide(_ desk: TrackerDesk, _ number: Int, _ offer: Int, _ decision: TrackerOfferState)
@@ -339,14 +341,127 @@ final class TrackerOffersTests: XCTestCase {
             "Not this task's work: the reports show the wrong hour.")
     }
 
+    // MARK: The judge's verdict (task 266)
+
+    /// The note names what the judge found on the last line before the blank
+    /// one, in one line; the offer reads it back, and its text stays without
+    /// the line.
+    func testAnOfferNamesItsVerdict() async throws {
+        let desk = try await desk()
+        let file = try await task(desk, "Login", "status: working\nsession: claude A\n")
+
+        try await offer(
+            desk, 1, project: "/Users/owner/dev/lib", advice: TrackerOfferAdvice(decision: .task, reason: "Big."),
+            verdict: "A defect: the code\nbears it out.")
+
+        XCTAssertEqual(
+            notes(file).first { $0.hasPrefix("offer 1 ") },
+            "offer 1 by app: Export drops the zone\ninto: /Users/owner/dev/lib\nrecommend: task: Big.\n"
+                + "verdict: A defect: the code bears it out.\n\n"
+                + "Not this task's work: the reports show the wrong hour.")
+        XCTAssertEqual(
+            TrackerFormat.offers(in: TrackerFormat.parse(read(file))),
+            [
+                TrackerOffer(
+                    number: 1, title: "Export drops the zone",
+                    text: "Not this task's work: the reports show the wrong hour.", by: "app",
+                    project: "/Users/owner/dev/lib", advice: TrackerOfferAdvice(decision: .task, reason: "Big."),
+                    verdict: "A defect: the code bears it out.")
+            ])
+        XCTAssertEqual(TrackerFormat.parse(read(file)).value("offers"), "1=open")
+    }
+
+    /// A line of the text that starts as a verdict does is the text; an
+    /// empty verdict is none, and a verdict stands without a recommendation.
+    func testAVerdictIsReadOnlyOverTheBlankLine() {
+        func offer(_ text: String) -> TrackerOffer? {
+            TrackerFormat.offer(in: TrackerEntry(at: "2026-12-12 10:00", author: "note", text: text))
+        }
+        XCTAssertEqual(
+            offer("offer 1 by app: T\nrecommend: fix\n\nverdict: mine\nX.\n"),
+            TrackerOffer(
+                number: 1, title: "T", text: "verdict: mine\nX.", by: "app", project: nil,
+                advice: TrackerOfferAdvice(decision: .fix)))
+        XCTAssertEqual(
+            offer("offer 1 by app: T\nverdict: \n\nX.\n"),
+            TrackerOffer(number: 1, title: "T", text: "X.", by: "app", project: nil))
+        XCTAssertEqual(
+            offer("offer 1 by app: T\nverdict: A defect.\n\nX.\n"),
+            TrackerOffer(number: 1, title: "T", text: "X.", by: "app", project: nil, verdict: "A defect."))
+    }
+
+    /// A task made of a judged offer opens with the verdict, named in the
+    /// user's language, over the session's text: the feed the offer was made
+    /// in may be archived by the time the task is read.
+    func testATaskOfAJudgedOfferOpensWithTheVerdict() async throws {
+        let desk = try await desk()
+        try await task(desk, "Login", "status: working\nsession: claude A\n")
+        try await offer(
+            desk, 1, advice: TrackerOfferAdvice(decision: .task, reason: "Big."), verdict: "дефект, код подтверждает.")
+
+        let index = try await decide(desk, 1, 1, .task)
+
+        let made = try XCTUnwrap(index.item(2))
+        XCTAssertEqual(
+            TrackerFormat.parse(read(made.folder + "/task.md")).body.trimmingCharacters(in: .whitespacesAndNewlines),
+            "Судья: дефект, код подтверждает.\n\nNot this task's work: the reports show the wrong hour.")
+        let offer = TrackerOffer(number: 1, title: "T", text: "X.", by: "app", project: nil, verdict: "A defect.")
+        XCTAssertEqual(offer.taskBody(.en), "Judge: A defect.\n\nX.")
+    }
+
+    /// The standard has every offer judged, wherever it is made: the words
+    /// before the first stage, the epic's Work and Verify say so, in both
+    /// languages, and a copy hears of it by the new version (the owner's
+    /// word 2026-12-11).
+    func testTheStandardHasEveryOfferJudged() throws {
+        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 18)
+        let says: [AppLanguage.Resolved: (first: [String], review: String, verify: String, work: String)] = [
+            .en: (
+                [
+                    "Whatever you offer the owner with offer_task, from any stage, a fresh judge judges first",
+                    "look for a task on it yourself", "make no offer", "correct it first",
+                ],
+                "offer_task with the judge's verdict and recommendation", "give the failure to a fresh judge",
+                "a fresh judge judges first"
+            ),
+            .ru: (
+                [
+                    "Всё, что ты предлагаешь владельцу через offer_task, с любого этапа сначала судит свежий судья",
+                    "сам поищи об этом задачу", "не предлагай", "сначала исправь их",
+                ],
+                "offer_task с вердиктом и рекомендацией судьи", "отдай падение свежему судье",
+                "сначала судит свежий судья"
+            ),
+        ]
+        func flat(_ text: String) -> String {
+            text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+        for language in AppLanguage.Resolved.allCases {
+            let said = try XCTUnwrap(says[language])
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            for phrase in said.first {
+                XCTAssertTrue(flat(workflow.firstThing).contains(phrase), "\(language): \(phrase)")
+            }
+            let task = try XCTUnwrap(workflow.cycles[.task]).stages
+            let epic = try XCTUnwrap(workflow.cycles[.epic]).stages
+            for (stages, id, phrase) in [
+                (task, "review", said.review), (task, "verify", said.verify), (epic, "work", said.work),
+            ] {
+                let text = flat(try XCTUnwrap(stages.first { $0.id == id }).text)
+                XCTAssertTrue(text.contains(phrase), "\(language) \(id): \(phrase)")
+            }
+        }
+    }
+
     /// The standard workflow asks a session to name its recommendation, in
     /// both languages, and a copy hears of it by the new version: in Review
     /// the judge gives one, which goes to an offer and to a question about a
-    /// kind of finding and is followed until the owner answers (task 251).
+    /// kind of finding and is followed until the owner answers (task 251);
+    /// in Design the judge's advice is the question's recommend (task 267).
     func testTheStandardWorkflowAsksForTheRecommendation() {
         XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 9)
-        XCTAssertEqual(TrackerWorkflowStandard.text(.en).components(separatedBy: "recommend").count - 1, 4)
-        XCTAssertEqual(TrackerWorkflowStandard.text(.ru).components(separatedBy: "рекомендаци").count - 1, 4)
+        XCTAssertEqual(TrackerWorkflowStandard.text(.en).components(separatedBy: "recommend").count - 1, 6)
+        XCTAssertEqual(TrackerWorkflowStandard.text(.ru).components(separatedBy: "рекомендаци").count - 1, 5)
     }
 
     // MARK: No close with an open offer

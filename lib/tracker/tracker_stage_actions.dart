@@ -6,11 +6,14 @@ import '../console/drawer_colour.dart' show historyPaint;
 import '../console/drawer_line.dart' show drawerLineColours;
 import '../l10n/app_localizations.dart';
 import '../markdown/md_glyphs.dart' show timeColour;
+import '../markdown/md_text.dart' show mdColumns;
 import '../panel/block_menu.dart' show panelMenuItemStyle, panelMenuStyle;
 import '../panel/blocks/agents_block.dart' show markCalling;
 import 'tracker_feed.dart' show TrackerActionWord;
 import 'tracker_grid.dart';
 import 'tracker_model.dart';
+import 'tracker_offers.dart' show trackerOfferPressGap;
+import 'tracker_pill.dart' show trackerStatusClosed;
 
 // The owner's word on a stage: which of «Accept», «Accept stage» and
 // «Return ▾» an item offers, one rule for its card on the panel and its
@@ -30,6 +33,10 @@ import 'tracker_model.dart';
 /// know them, or a task of it is not done ([unfinished]), «Accept stage»
 /// is held back ([heldBack]), and the unfinished are offered to be moved
 /// to the next release instead ([moves]).
+///
+/// While the owner has a question to answer on the item ([asked], task 267)
+/// what accepts is [held]: the buttons stand quiet, and nothing is pressed
+/// by them, as the helper refuses it (`tracker_question_open`).
 final class TrackerStageActions {
   const TrackerStageActions({
     required this.number,
@@ -54,6 +61,8 @@ final class TrackerStageActions {
     this.rounds,
     this.worked = Duration.zero,
     this.limit,
+    this.asked = const [],
+    this.skip,
   });
 
   /// Nothing to press.
@@ -137,6 +146,21 @@ final class TrackerStageActions {
   final Duration worked;
   final Duration? limit;
 
+  /// The questions the owner has to answer before anything is accepted, by
+  /// number.
+  final List<int> asked;
+
+  /// The key of the next stage, when the owner may let the session pass it
+  /// over as they accept this one: an optional one, not the last (task
+  /// 267).
+  final String? skip;
+
+  /// Whether the item waits for the owner's acceptance, [held] or not.
+  bool get accepts => (accept || acceptStage) && stage != null && since != null;
+
+  /// Whether the acceptance waits for the owner's answers ([asked]).
+  bool get held => accepts && asked.isNotEmpty;
+
   bool get isEmpty =>
       !accept &&
       !acceptStage &&
@@ -160,15 +184,24 @@ final class TrackerStageActions {
   /// The name of the stage [key] in the cycle, or the key itself.
   String nameOf(String key) => names[key] ?? key;
 
-  /// The press of «Accept» or «Accept stage»; none when neither is offered.
-  TrackerChange? get accepted => switch ((stage, since)) {
-    (final stage?, final since?) when accept || acceptStage =>
-      TrackerAcceptStage(
-        number: number,
-        stage: stage,
-        since: since,
-        composition: composition,
-      ),
+  /// The press of «Accept»; none when it is not offered, or is [held].
+  TrackerChange? get accepted => _accepted(null);
+
+  /// The press of «Accept and skip» of the next stage ([skip]); none when
+  /// it is not offered, or is [held].
+  TrackerChange? get acceptedSkipping => switch (skip) {
+    final skip? => _accepted(skip),
+    null => null,
+  };
+
+  TrackerChange? _accepted(String? skip) => switch ((stage, since)) {
+    (final stage?, final since?) when accepts && !held => TrackerAcceptStage(
+      number: number,
+      stage: stage,
+      since: since,
+      composition: composition,
+      skip: skip,
+    ),
     _ => null,
   };
 
@@ -290,8 +323,46 @@ TrackerStageActions trackerStageActions(
     heldBack: heldBack,
     composition: publishes ? composition : null,
     unfinished: moving,
+    asked: item.openQuestions,
+    skip: accepts && !last && !item.isRelease && inCycle
+        ? _skippable(cycle, at)
+        : null,
   );
 }
+
+/// The key of the stage after the one at [at] in [cycle], when the owner
+/// may let a session pass it over, as the helper reads it
+/// (`TrackerCycle.skippable`): an optional one, not the last.
+String? _skippable(List<TrackerStageMark> cycle, int at) {
+  final next = at + 1;
+  return next < cycle.length - 1 && cycle[next].optional
+      ? cycle[next].id
+      : null;
+}
+
+/// How many decisions of the owner [item] waits for (task 267): its open
+/// findings and questions, and the acceptance of the stage it was handed
+/// over at beside them. None when the acceptance alone waits: the pill that
+/// says «waits for you» says it already (the owner's choice of 2026-12-12).
+int trackerToDecide(
+  TrackerItem item,
+  TrackerWorkflowRef? ref, {
+  bool heardLive = true,
+}) {
+  final open = item.waitingOffers.length;
+  if (open == 0) return 0;
+  final accepts =
+      !item.isRelease &&
+      !trackerIsClosedItem(item) &&
+      trackerStageActions(item, ref, heardLive: heardLive).accepts;
+  return open + (accepts ? 1 : 0);
+}
+
+/// Whether [item] is closed: a task done or dropped, an epic or a release
+/// closed.
+bool trackerIsClosedItem(TrackerItem item) => item.isEpic || item.isRelease
+    ? item.closed != null
+    : trackerStatusClosed(item.status);
 
 /// Whether the owner's words naming no item, said where [item]'s are read,
 /// may go to [other] as well, as the helper chooses whom they are said to
@@ -339,6 +410,7 @@ String? trackerStageByWordLine(
   TrackerStageActions actions,
 ) {
   final phrase = actions.phrase;
+  // Held by a question, the words alone accept nothing either.
   if (!actions.byWord || phrase == null || actions.accepted == null) {
     return null;
   }
@@ -525,9 +597,16 @@ class TrackerStageButtons extends StatefulWidget {
     this.onGrid = false,
     this.onReturn,
     this.onMoves,
+    this.onAsked,
   });
 
   final TrackerStageActions actions;
+
+  /// Takes the owner to the first question that holds the acceptance
+  /// ([TrackerStageActions.held], task 267): a press on the line that says
+  /// it. With none the line is words alone.
+  final VoidCallback? onAsked;
+
   final void Function(TrackerChange change) onChange;
   final void Function(String key)? onReturn;
   final void Function(List<TrackerChange> changes)? onMoves;
@@ -550,11 +629,12 @@ class _TrackerStageButtonsState extends State<TrackerStageButtons> {
     if (press != null) widget.onChange(press);
   }
 
-  Widget _button(String key, String label, VoidCallback onPressed) {
+  Widget _button(String key, String label, VoidCallback? onPressed) {
     if (widget.onGrid) {
       return TrackerActionWord(
         key: ValueKey(key),
         word: label,
+        enabled: onPressed != null,
         onPressed: onPressed,
       );
     }
@@ -581,6 +661,7 @@ class _TrackerStageButtonsState extends State<TrackerStageButtons> {
     final theme = Theme.of(context);
     final prefix = widget.keyPrefix;
     final accepted = actions.accepted;
+    final skipping = actions.acceptedSkipping;
     final onMoves = widget.onMoves;
     final buttons = <Widget>[
       if (actions.unfinished.isNotEmpty && onMoves != null)
@@ -589,15 +670,19 @@ class _TrackerStageButtonsState extends State<TrackerStageButtons> {
           words.trackerReleaseMoveUnfinished,
           () => onMoves(actions.moves),
         ),
-      if (accepted != null)
+      if (actions.accepts)
         _button(
           actions.accept
               ? '$prefix-stage-accept'
               : '$prefix-stage-accept-stage',
-          actions.accept
-              ? words.trackerStageAccept
-              : words.trackerStageAcceptStage,
-          () => widget.onChange(accepted),
+          words.trackerStageAccept,
+          accepted == null ? null : () => widget.onChange(accepted),
+        ),
+      if (actions.skip case final skip?)
+        _button(
+          '$prefix-stage-accept-skip',
+          words.trackerStageAcceptSkip(actions.nameOf(skip)),
+          skipping == null ? null : () => widget.onChange(skipping),
         ),
       if (actions.stop)
         _button(
@@ -666,18 +751,11 @@ class _TrackerStageButtonsState extends State<TrackerStageButtons> {
     final Widget row;
     final TextStyle? lineStyle;
     if (widget.onGrid) {
-      // Words on the console's grid, a blank cell between them.
+      // Words on the console's grid, two blank cells between them, those
+      // that do not fit on the next line.
       final grid = TrackerGrid.of(ConsoleFont.of(context));
       lineStyle = grid.text;
-      row = Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final (index, button) in buttons.indexed) ...[
-            if (index > 0) const _GridGap(),
-            button,
-          ],
-        ],
-      );
+      row = Wrap(spacing: grid.across(2), children: buttons);
     } else {
       lineStyle = theme.textTheme.bodySmall;
       row = Wrap(spacing: 4, runSpacing: 4, children: buttons);
@@ -687,7 +765,10 @@ class _TrackerStageButtonsState extends State<TrackerStageButtons> {
     final byWord =
         trackerStageByWordLine(words, actions) ??
         (actions.over != null ? words.trackerLimitContinueByWord : null);
-    if (line == null && byWord == null) return row;
+    final asked = actions.held
+        ? words.trackerStageAnswerFirst(actions.asked.first)
+        : null;
+    if (line == null && byWord == null && asked == null) return row;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -698,6 +779,10 @@ class _TrackerStageButtonsState extends State<TrackerStageButtons> {
             key: ValueKey('$prefix-stage-limit-line'),
             style: lineStyle?.copyWith(color: markCalling(theme.brightness)),
           ),
+          SizedBox(height: widget.onGrid ? 0 : 4),
+        ],
+        if (asked != null) ...[
+          _button('$prefix-stage-answer-first', asked, widget.onAsked),
           SizedBox(height: widget.onGrid ? 0 : 4),
         ],
         row,
@@ -752,11 +837,76 @@ class _ByWord extends StatelessWidget {
   }
 }
 
-/// A blank cell of the console's grid between two words.
-class _GridGap extends StatelessWidget {
-  const _GridGap();
+/// What a press on the acceptance of a stage in a Conversation's list does
+/// (task 267).
+enum TrackerAcceptance {
+  /// Shows the question that holds it ([TrackerStageActions.held]).
+  answerFirst,
+  accept,
 
-  @override
-  Widget build(BuildContext context) =>
-      SizedBox(width: TrackerGrid.of(ConsoleFont.of(context)).across(1));
+  /// Accepts, and lets the session pass over the next stage.
+  acceptSkip,
+}
+
+/// The presses of the acceptance [actions] offers, [columns] cells wide,
+/// each where it stands on the console's grid, [trackerOfferPressGap] cells
+/// apart, one that would pass the edge on the next line; and how many
+/// [lines] they take. Held by a question, the line that says so stands over
+/// them, and they are not [enabled].
+({
+  List<
+    ({TrackerAcceptance kind, String label, int column, int line, bool enabled})
+  >
+  presses,
+  int lines,
+})
+trackerAcceptancePresses(
+  AppLocalizations words,
+  TrackerStageActions actions,
+  int columns,
+) {
+  final presses =
+      <
+        ({
+          TrackerAcceptance kind,
+          String label,
+          int column,
+          int line,
+          bool enabled,
+        })
+      >[];
+  var line = 0;
+  if (actions.held) {
+    presses.add((
+      kind: TrackerAcceptance.answerFirst,
+      label: words.trackerStageAnswerFirst(actions.asked.first),
+      column: 0,
+      line: line++,
+      enabled: true,
+    ));
+  }
+  var column = 0;
+  for (final (kind, label) in [
+    (TrackerAcceptance.accept, words.trackerStageAccept),
+    if (actions.skip case final skip?)
+      (
+        TrackerAcceptance.acceptSkip,
+        words.trackerStageAcceptSkip(actions.nameOf(skip)),
+      ),
+  ]) {
+    final width = mdColumns(label);
+    if (column > 0 && column + width > columns) {
+      line++;
+      column = 0;
+    }
+    presses.add((
+      kind: kind,
+      label: label,
+      column: column,
+      line: line,
+      enabled: !actions.held,
+    ));
+    column += width + trackerOfferPressGap;
+  }
+  return (presses: presses, lines: line + 1);
 }

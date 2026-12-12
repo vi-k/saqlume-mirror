@@ -7,6 +7,7 @@ import '../core/model/agent_session.dart' show AgentVendor;
 import '../l10n/app_localizations.dart';
 import '../panel/block_menu.dart' show panelMenuItemStyle, panelMenuStyle;
 import '../panel/blocks/agent_marks.dart';
+import '../panel/blocks/agents_block.dart' show markMoving;
 import '../panel/blocks/section_colours.dart';
 import '../panel/blocks/session_sections.dart' show sessionNameColour;
 import '../panel/blocks/vendor_mark.dart';
@@ -99,12 +100,16 @@ int trackerByOrder(TrackerItem a, TrackerItem b) {
 }
 
 /// Whether the owner closes [item], which a session works on.
-Future<bool> trackerCloseUnderWay(BuildContext context, TrackerItem item) =>
-    _trackerCloseAsk(
-      context,
-      title: (words) => words.todoTrackerCloseUnderWay,
-      lines: [item.title],
-    );
+Future<bool> trackerCloseUnderWay(
+  BuildContext context,
+  TrackerItem item, {
+  int lapsing = 0,
+}) => _trackerCloseAsk(
+  context,
+  title: (words) => words.todoTrackerCloseUnderWay,
+  lines: [item.title],
+  lapsing: lapsing,
+);
 
 /// Whether the owner closes [item], which stands at the stage [stage] of
 /// its workflow, not at its last; with [underWay], one a session works
@@ -114,12 +119,14 @@ Future<bool> trackerCloseAtStage(
   TrackerItem item,
   String stage, {
   bool underWay = false,
+  int lapsing = 0,
 }) => _trackerCloseAsk(
   context,
   title: (words) => underWay
       ? words.trackerCloseAtStageUnderWay(stage)
       : words.trackerCloseAtStage(stage),
   lines: [item.title],
+  lapsing: lapsing,
 );
 
 /// Whether the owner closes an epic and with it [tasks], its tasks on
@@ -128,21 +135,26 @@ Future<bool> trackerCloseAtStage(
 Future<bool> trackerCloseEpicOffLast(
   BuildContext context,
   List<TrackerItem> tasks,
-  String Function(TrackerItem task) stageOf,
-) => _trackerCloseAsk(
+  String Function(TrackerItem task) stageOf, {
+  int lapsing = 0,
+}) => _trackerCloseAsk(
   context,
   title: (words) => words.trackerCloseEpicOffLast,
   lines: [
     for (final task in tasks)
       '#${task.number} ${task.title} · ${stageOf(task)}',
   ],
+  lapsing: lapsing,
 );
 
 /// Asks [title] over [lines], with «Cancel» and «Close»: true for «Close».
+/// The questions the close takes away unanswered, [lapsing] of them, are
+/// said under the lines (task 267).
 Future<bool> _trackerCloseAsk(
   BuildContext context, {
   required String Function(AppLocalizations words) title,
   required List<String> lines,
+  int lapsing = 0,
 }) async {
   final closes = await showDialog<bool>(
     context: context,
@@ -161,7 +173,10 @@ Future<bool> _trackerCloseAsk(
             child: Text(words.todoTrackerClose),
           ),
         ],
-        children: [for (final line in lines) Text(line)],
+        children: [
+          for (final line in lines) Text(line),
+          if (lapsing > 0) Text(words.trackerQuestionsLapse(lapsing)),
+        ],
       );
     },
   );
@@ -205,16 +220,16 @@ Color trackerLit(ThemeData theme) => tintedGround(theme, trackerHue(theme));
 /// The ground of a row of the tracker's blocks lit under the pointer or
 /// while its card is open — a task's, an epic's or a release's heading, an
 /// archived one's: as the Agents block lights a row, the faint
-/// [ThemeData.hoverColor] laid over the row's own ground, no line round it.
-/// A row in an epic's section keeps the epic's colour under it, and the
-/// line round a task in its epic shows through: «должно быть также у
-/// агентов» (the owner, 2026-12-10 16:59, task 260). A grey ground with a
-/// grey line round it until then, which covered the colour.
-BoxDecoration trackerLitRow(
-  ThemeData theme, {
-  required bool lit,
-  BorderRadius radius = const BorderRadius.all(Radius.circular(todoTabRadius)),
-}) => BoxDecoration(color: lit ? theme.hoverColor : null, borderRadius: radius);
+/// [ThemeData.hoverColor] laid over the ground the row stands on, no line
+/// round it. A row in an epic's section keeps the epic's colour under it:
+/// «должно быть также у агентов» (the owner, 2026-12-10 16:59, task 260). A
+/// grey ground with a grey line round it until then, which covered the
+/// colour.
+BoxDecoration trackerLitRow(ThemeData theme, {required bool lit}) =>
+    BoxDecoration(
+      color: lit ? theme.hoverColor : null,
+      borderRadius: const BorderRadius.all(Radius.circular(todoTabRadius)),
+    );
 
 /// How far every quiet colour inside a tracker's coloured plate goes toward
 /// the plate's colour ([trackerQuiet]) — its quiet words, signs and buttons,
@@ -250,29 +265,44 @@ Color trackerQuiet(ThemeData theme, Color? tint, {Color? from}) => Color.lerp(
 /// of a tab:
 ///
 /// - its `onSurfaceVariant` is [trackerQuiet]'s;
-/// - its `disabledColor`, a grey ▶ whose holder is elsewhere, is the
-///   theme's [ThemeData.disabledColor] taken [trackerQuietLean] of the way
-///   to [tint], let through as much as before (0.38): about as visible as
-///   the theme's, told from the quiet ▶ better (task 265);
-/// - its `outline` and `outlineVariant` are [tintedOutline]: the line
+/// - its `disabledColor`, of a grey ▶ while a session starts and of the
+///   holder's sign when its console is not in the window, is the same quiet
+///   colour let through at [_trackerOffAlpha]: seen on the plate and told
+///   from the sign that a press answers (task 265);
+/// - its `outline` and `outlineVariant` are [tintedOutline], so the line
 ///   between a card's buttons and its facts ([panelRule]) and the ground of
-///   an epic card's bar are the plate's with no word of [HoverCardSurface]'s.
+///   an epic card's bar take the plate's colour from the theme.
 ///
 /// The Agents block's cards keep [cardTheme].
 ThemeData trackerCardTheme(ThemeData theme, Color? tint) => tint == null
     ? theme
     : theme.copyWith(
-        disabledColor: Color.lerp(
-          theme.disabledColor.withValues(alpha: 1),
+        disabledColor: trackerQuiet(
+          theme,
           tint,
-          trackerQuietLean,
-        )!.withValues(alpha: theme.disabledColor.a),
+        ).withValues(alpha: _trackerOffAlpha),
         colorScheme: theme.colorScheme.copyWith(
           onSurfaceVariant: trackerQuiet(theme, tint),
           outline: tintedOutline(tint),
           outlineVariant: tintedOutline(tint),
         ),
       );
+
+/// The part done of an epic's bar on a plate in [tint]: the plate's loud
+/// words ([loudIn]), as the Conversation's band draws its epic's
+/// (`heldProgress`); on its track of [tintedOutline] it is seen on every
+/// colour. The palette's green of work sank into a green, a yellow or a sky
+/// plate (task 273: «в зеленом прогресс почти не видно»). Off a plate, the
+/// green of work.
+Color trackerBarDone(ThemeData theme, Color? tint) => switch (tint) {
+  final tint? => loudIn(theme, theme.textTheme.bodySmall, tint)!.color!,
+  null => markMoving(theme.brightness),
+};
+
+/// How much of the quiet colour a button that does nothing here lets through
+/// on a plate. Material's 0.38 left a sign hard to find on the light plates;
+/// the theme's own disabled colour was all but the quiet one there.
+const double _trackerOffAlpha = 0.6;
 
 /// The name of a row on the ground of a section in [tint] — a task's title,
 /// an epic's, a release's — in [style]: as the Agents block writes a row's
@@ -368,9 +398,9 @@ class TrackerHolderLine extends StatelessWidget {
   final String? rowId;
   final TextStyle? style;
 
-  /// The colour of the section or plate it stands in: the sign of codex or
-  /// agy then lies halfway between the section's loud words and its quiet
-  /// ones ([trackerQuiet]), as the Agents block draws it on a session's row;
+  /// The colour of the section or plate it stands in: codex's sign then lies
+  /// halfway between the section's loud words and its quiet ones
+  /// ([trackerQuiet]), as the Agents block draws it on a session's row;
   /// none, between the style's words and the card's quiet colour
   /// ([programMarkColour]). Claude's sign keeps its own colour (task 265).
   final Color? tint;

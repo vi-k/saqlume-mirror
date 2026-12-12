@@ -20,6 +20,7 @@ import '../tracker/tracker_pill.dart' show trackerReleaseTitled;
 import '../tracker/tracker_sessions.dart';
 import '../tracker/tracker_stage_actions.dart' show trackerStageName;
 import 'centre.dart';
+import 'tracker_held_tabs.dart' show rowTabsKey;
 
 /// The window's sessions as the tracker sees them: a holder (`claude <id>`,
 /// `codex <thread>`) is live while the snapshot names it among the sessions
@@ -40,6 +41,7 @@ TrackerSessions windowTrackerSessions(
   PanelHost host,
   NativeControl native, {
   void Function(String rowId) openRow = _noRow,
+  void Function(String key) showConversation = _noKey,
 }) {
   List<AgentSession> rows() => controller.snapshot?.agentRows ?? const [];
   void alert(String line) {
@@ -48,9 +50,17 @@ TrackerSessions windowTrackerSessions(
   }
 
   return TrackerSessions(
-    console: (holder) => _input(holder, rows(), consoles, host, alert),
-    processConsole: (holder, process) =>
-        _input(holder, rows(), consoles, host, alert, process: process),
+    console: (holder) =>
+        _input(holder, rows(), consoles, host, alert, showConversation),
+    processConsole: (holder, process) => _input(
+      holder,
+      rows(),
+      consoles,
+      host,
+      alert,
+      showConversation,
+      process: process,
+    ),
     processLive: (holder, process) =>
         _rowOf(holder, rows(), process: process) != null,
     processRowId: (holder, process) =>
@@ -83,6 +93,8 @@ TrackerSessions windowTrackerSessions(
 }
 
 void _noRow(String rowId) {}
+
+void _noKey(String key) {}
 
 /// [holder] as `Snapshot.liveSessions` names it: the vendor, one space and
 /// the id, in lower case, as the helper reads a holder
@@ -152,14 +164,25 @@ TrackerSessionInput? _input(
   List<AgentSession> rows,
   ConsoleConductor consoles,
   PanelHost host,
-  void Function(String line) alert, {
+  void Function(String line) alert,
+  void Function(String key) showConversation, {
   TrackerProcess? process,
 }) {
   final row = _rowOf(holder, rows, process: process);
   if (row == null) return null;
+  // The session comes up on its Conversation: «кнопка открыть задачу пусть
+  // переводит в Беседу» (the owner, task 157). A row with no console of the
+  // window's, Claude Code in a terminal, has none and shows its terminal.
+  final key = rowTabsKey(row, rows, consoles.shellTerminals);
+  void conversation() {
+    if (key != null) showConversation(key);
+  }
+
   if (row.vendor == AgentVendor.claude) {
     final job = row.jobId;
-    if (job != null) return _ClaudeInput(row, job, consoles, host, alert);
+    if (job != null) {
+      return _ClaudeInput(row, job, consoles, host, alert, conversation);
+    }
     // Claude Code the owner ran in a terminal of the window: ▶ shows it
     // there. The owner's word of 2026-12-04, «бери малую: ▶ открывает
     // терминал».
@@ -180,20 +203,20 @@ TrackerSessionInput? _input(
   // terminal of its own outside the window (the seventh).
   for (final terminal in terminals) {
     if (codexRowOn(terminal, rows)?.id == row.id) {
-      return _CodexInput(row, terminal, host);
+      return _CodexInput(row, terminal, host, conversation);
     }
   }
   for (final terminal
       in row.tty == null ? terminals : const <ShellTerminal>[]) {
     if (codexRowOn(terminal, rows) == null &&
         codexThreadOn(terminal, rows)?.toLowerCase() == thread) {
-      return _CodexInput(row, terminal, host);
+      return _CodexInput(row, terminal, host, conversation);
     }
   }
   // A conversation of codex's server, in no terminal of the window: ▶
   // resumes it there, and nothing is typed into it meanwhile.
   if (row.isThreadRow) {
-    return _ResumedThread(row, row.threadId!, host);
+    return _ResumedThread(row, row.threadId!, host, conversation);
   }
   return null;
 }
@@ -201,7 +224,14 @@ TrackerSessionInput? _input(
 /// The console of a job of Claude Code: ready while it is up on the job's
 /// viewer with nothing waiting to be typed.
 final class _ClaudeInput implements TrackerSessionInput {
-  _ClaudeInput(this._row, this._job, this._consoles, this._host, this._alert);
+  _ClaudeInput(
+    this._row,
+    this._job,
+    this._consoles,
+    this._host,
+    this._alert,
+    this._conversation,
+  );
 
   final AgentSession _row;
   final String _job;
@@ -210,6 +240,9 @@ final class _ClaudeInput implements TrackerSessionInput {
 
   /// Sounds the alert and writes the line to the app's log.
   final void Function(String line) _alert;
+
+  /// Puts the row on its Conversation, before [open] shows it.
+  final void Function() _conversation;
 
   @override
   bool get askingOwner => _row.state == AgentSessionState.waitingPermission;
@@ -228,7 +261,10 @@ final class _ClaudeInput implements TrackerSessionInput {
   bool get drafting => _consoles.consoleShowing(_job)?.hasDraft ?? false;
 
   @override
-  void open() => _host.openConsole(_job);
+  void open() {
+    _conversation();
+    unawaited(_host.openConsole(_job));
+  }
 
   /// Given `alone`: the owner typing into the prompt while it waits drops
   /// it, not glued to the owner's draft (task 180).
@@ -318,11 +354,14 @@ bool _rowAtWork(AgentSession row) => !const {
 /// Codex in a terminal of the window: ready while its composer is on the
 /// screen and holds nothing the owner typed.
 final class _CodexInput implements TrackerSessionInput {
-  _CodexInput(this._row, this._terminal, this._host);
+  _CodexInput(this._row, this._terminal, this._host, this._conversation);
 
   final AgentSession _row;
   final ShellTerminal _terminal;
   final PanelHost _host;
+
+  /// Puts the row on its Conversation, before [open] shows it.
+  final void Function() _conversation;
 
   @override
   bool get askingOwner => _row.state == AgentSessionState.waitingPermission;
@@ -342,7 +381,10 @@ final class _CodexInput implements TrackerSessionInput {
   }
 
   @override
-  void open() => _host.showTerminal(_terminal.id);
+  void open() {
+    _conversation();
+    _host.showTerminal(_terminal.id);
+  }
 
   /// Pasted at once or not at all: nothing taken is given up on later.
   @override
@@ -450,11 +492,14 @@ final class _ClaudeTerminal implements TrackerSessionInput {
 /// A conversation of codex's server the window can resume: opened by ▶,
 /// typed into never.
 final class _ResumedThread implements TrackerSessionInput {
-  _ResumedThread(this._row, this._thread, this._host);
+  _ResumedThread(this._row, this._thread, this._host, this._conversation);
 
   final AgentSession _row;
   final String _thread;
   final PanelHost _host;
+
+  /// Puts the row on its Conversation, before [open] shows it.
+  final void Function() _conversation;
 
   @override
   bool get askingOwner => _row.state == AgentSessionState.waitingPermission;
@@ -466,7 +511,10 @@ final class _ResumedThread implements TrackerSessionInput {
   bool get drafting => false;
 
   @override
-  void open() => _host.resumeThread(_row.cwd ?? '~', _thread);
+  void open() {
+    _conversation();
+    _host.resumeThread(_row.cwd ?? '~', _thread);
+  }
 
   @override
   bool send(

@@ -370,25 +370,25 @@ double trackerPillWidth(BuildContext context, String words, {String? stage}) {
       2;
 }
 
-/// The pill of [item]'s open offers, «OFFERS · 2» (task 167), calling the
-/// owner as a task on review does: the item does not close until each is
-/// decided. Nothing while none is open.
+/// The pill of what waits for the owner's decision on an item, «TO DECIDE ·
+/// 2» (tasks 167 and 267), calling the owner as a task on review does:
+/// [count] of its findings, its sessions' questions and, beside them, the
+/// acceptance of its stage ([trackerToDecide]). Nothing with none.
 class TrackerOffersPill extends StatelessWidget {
-  const TrackerOffersPill({super.key, required this.item, this.onPressed});
+  const TrackerOffersPill({super.key, required this.count, this.onPressed});
 
-  final TrackerItem item;
+  final int count;
 
-  /// Takes the owner to the first open offer in the item's feed, where its
-  /// decisions are: «кнопки нашёл, но найти их самостоятельно не просто»
+  /// Takes the owner to the first open question or finding in the item's
+  /// feed, where it is decided: «кнопки нашёл, но найти их самостоятельно не просто»
   /// (the owner, 2026-12-07, task 167).
   final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
-    final open = item.openOffers.length;
-    if (open == 0) return const SizedBox.shrink();
+    if (count == 0) return const SizedBox.shrink();
     final pill = TrackerPill(
-      words: AppLocalizations.of(context)!.trackerOffersPill(open),
+      words: AppLocalizations.of(context)!.trackerOffersPill(count),
       colour: markCalling(Theme.of(context).brightness),
     );
     final pressed = onPressed;

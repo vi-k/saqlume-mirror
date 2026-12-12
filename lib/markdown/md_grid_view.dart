@@ -233,6 +233,7 @@ class MdGridView extends StatefulWidget {
     this.onPlace,
     this.moved,
     this.onEnd,
+    this.onRoomEnd,
     this.accentHeadings = false,
     this.claudeLinks = false,
     this.frameInks,
@@ -488,9 +489,18 @@ class MdGridView extends StatefulWidget {
   final int Function(int source)? moved;
 
   /// Told whether the view is at its end whenever a scroll changes it,
-  /// before [onPlace]: a conversation scrolled up keeps its place and
-  /// offers the way down ([ConversationView]).
+  /// before [onPlace]: a conversation scrolled up keeps its place
+  /// ([ConversationView]); the way down is [onRoomEnd]'s.
   final ValueChanged<bool>? onEnd;
+
+  /// Told, as [onEnd] is and after it, and after a layout that changed it,
+  /// whether nothing but the room under the text ([endRoom]) is out of
+  /// sight under the view: the way down is
+  /// offered only with words under it, «не показывать кнопку "Перейти
+  /// вниз" на последних пустых строках» (the owner's task 87). The place
+  /// kept and the end followed are still [onEnd]'s: a view scrolled up
+  /// into the room comes back where it was left.
+  final ValueChanged<bool>? onRoomEnd;
 
   @override
   State<MdGridView> createState() => MdGridViewState();
@@ -922,6 +932,11 @@ class MdGridViewState extends State<MdGridView>
   /// Whether the view is at its end, or not laid out yet.
   bool get atEnd => _atEnd;
 
+  /// Whether nothing but the room under the text ([MdGridView.endRoom]) is
+  /// out of sight under the view, or it is not laid out yet
+  /// ([MdGridView.onRoomEnd]).
+  bool get atRoomEnd => _atRoomEnd;
+
   /// How tall a line of the text stands, in points; null before it is laid
   /// out.
   double? get linePitch => _grid?.cellSize.height;
@@ -1164,9 +1179,42 @@ class MdGridViewState extends State<MdGridView>
   /// [MdGridView.followEnd] takes it.
   late bool _wasAtEnd = widget.place == null;
 
+  /// Whether the view was at its end but for the room at the last scroll,
+  /// for [MdGridView.onRoomEnd], taken to be there as [_wasAtEnd] is.
+  late bool _wasAtRoomEnd = widget.place == null;
+
   /// Whether the view is at its end, or not laid out yet.
   bool get _atEnd =>
       !_scroll.hasClients || _scroll.position.pixels >= _textEnd - 1;
+
+  /// Whether the view is at its end but for the room under the text
+  /// ([MdGridView.endRoom]), or not laid out yet: nothing but its blank
+  /// lines out of sight under the view.
+  bool get _atRoomEnd =>
+      !_scroll.hasClients ||
+      _scroll.position.pixels >=
+          math.min(_textEnd, _grid?.roomEnd ?? _textEnd) - 1;
+
+  /// Whether [_roomEndLaidOut] is to be told after this frame.
+  bool _roomEndAfterFrame = false;
+
+  /// The grid laid out: the end but for the room ([_atRoomEnd]) is looked
+  /// at again after the frame, as a scroll looks at it ([_scrolled]). The
+  /// layout moves it with no scroll: the feed opened again where it was
+  /// left in its room drew the button, and an entry come under the bottom
+  /// drew none (the review of task 87).
+  void _laidOut() {
+    if (_roomEndAfterFrame) return;
+    _roomEndAfterFrame = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _roomEndAfterFrame = false;
+      if (!mounted) return;
+      final roomEnd = _atRoomEnd;
+      if (roomEnd == _wasAtRoomEnd) return;
+      _wasAtRoomEnd = roomEnd;
+      widget.onRoomEnd?.call(roomEnd);
+    });
+  }
 
   /// To the end once the frame has laid the text out.
   void _toEnd() => WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1187,6 +1235,11 @@ class MdGridViewState extends State<MdGridView>
     if (end != _wasAtEnd) {
       _wasAtEnd = end;
       widget.onEnd?.call(end);
+    }
+    final roomEnd = _atRoomEnd;
+    if (roomEnd != _wasAtRoomEnd) {
+      _wasAtRoomEnd = roomEnd;
+      widget.onRoomEnd?.call(roomEnd);
     }
     final place = _grid?.topSource;
     if (place != null) widget.onPlace?.call(place);
@@ -2639,6 +2692,7 @@ class MdGridViewState extends State<MdGridView>
               covered: widget.covered,
               endHolds: widget.endHolds,
               startsAtEnd: widget.followEnd && widget.place == null,
+              onLaidOut: _laidOut,
               sideways: _sideways,
               selection: _selection,
               cells: _cells,
@@ -2713,6 +2767,7 @@ class _Grid extends LeafRenderObjectWidget {
     this.covered,
     required this.endHolds,
     required this.startsAtEnd,
+    this.onLaidOut,
     required this.sideways,
     required this.selection,
     required this.cells,
@@ -2763,6 +2818,9 @@ class _Grid extends LeafRenderObjectWidget {
   /// ([RenderMdGrid.startsAtEnd]).
   final bool startsAtEnd;
 
+  /// Told after each layout ([RenderMdGrid.onLaidOut]).
+  final VoidCallback? onLaidOut;
+
   @override
   RenderMdGrid createRenderObject(BuildContext context) => RenderMdGrid(
     doc: doc,
@@ -2778,6 +2836,7 @@ class _Grid extends LeafRenderObjectWidget {
     covered: covered,
     endHolds: endHolds,
     startsAtEnd: startsAtEnd,
+    onLaidOut: onLaidOut,
     sideways: sideways,
     selection: selection,
     cells: cells,
@@ -2807,6 +2866,7 @@ class _Grid extends LeafRenderObjectWidget {
     ..pastEnd = pastEnd
     ..pastEndCover = pastEndCover
     ..endHolds = endHolds
+    ..onLaidOut = onLaidOut
     ..sideways = sideways
     ..selection = selection
     ..cells = cells
@@ -2837,6 +2897,7 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     this._covered,
     this.endHolds = false,
     this.startsAtEnd = false,
+    this.onLaidOut,
     this._sideways = const {},
     this._selection,
     this._cells = const {},
@@ -3053,6 +3114,11 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   /// the tracker's feed). Read once, at that layout.
   final bool startsAtEnd;
 
+  /// Told at the end of each layout, which moves the view's ends with no
+  /// scroll to tell it: a text grown or cut, a view sized, a place held
+  /// at the first layout ([MdGridViewState.atRoomEnd]).
+  VoidCallback? onLaidOut;
+
   /// Blank lines over the text ([MdGridView.startLines]).
   int _startLines;
   set startLines(int value) {
@@ -3103,6 +3169,13 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   /// the scroll, unless it goes on past it ([MdGridView.pastEnd]).
   double get textEnd => _textEnd;
   double _textEnd = 0;
+
+  /// The scroll at which the last of the lines under the text before its
+  /// room ([MdGridView.endRoom]) rests on the bottom, or the text's last
+  /// line with none: from there on the room alone is out of sight under
+  /// the view ([MdGridViewState.atRoomEnd]).
+  double get roomEnd => _roomEnd;
+  double _roomEnd = 0;
 
   Map<int, double> _sideways;
   set sideways(Map<int, double> value) {
@@ -3508,6 +3581,10 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     if (_endRoom > 0) {
       _textEnd = math.min(_textEnd, layout.lineCount * cellSize.height);
     }
+    _roomEnd = math.max(
+      0.0,
+      (layout.lineCount + _endLines - _endRoom) * cellSize.height - size.height,
+    );
     // A view as short as its text ([maxHeight]) keeps it in place: the
     // text would only slide up inside it.
     final most = _pastEnd && (_maxHeight == null || content > size.height)
@@ -3578,6 +3655,7 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     }
     _offset.applyContentDimensions(0, most);
     _settleSideways();
+    onLaidOut?.call();
     if (!layout.complete) _countLater();
   }
 

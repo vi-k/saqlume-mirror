@@ -476,11 +476,12 @@ void main() {
       of: find.byKey(const ValueKey(kind)),
       matching: find.byKey(const ValueKey('block-band')),
     );
-    final brightness = Theme.of(tester.element(band)).brightness;
+    final theme = Theme.of(tester.element(band));
+    final brightness = theme.brightness;
     Color? bandColour() =>
         (tester.widget<DecoratedBox>(band).decoration as BoxDecoration).color;
     Color banded(SectionHue hue) =>
-        sectionHueColour(hue, brightness).withValues(alpha: 0.22);
+        headingBand(theme, sectionHueColour(hue, brightness));
     expect(bandColour(), banded(SectionHue.grey));
 
     final mouse = await offers(tester, kind);
@@ -594,14 +595,14 @@ void main() {
       of: find.byKey(const ValueKey(kind)),
       matching: find.byKey(const ValueKey('block-band')),
     );
-    final brightness = Theme.of(tester.element(band)).brightness;
+    final theme = Theme.of(tester.element(band));
+    final brightness = theme.brightness;
     Color? bandColour() =>
         (tester.widget<DecoratedBox>(band).decoration as BoxDecoration).color;
-    Color banded(SectionHue hue) => SectionPaint(
-      hue: hue,
-      step: 0,
-      byOwner: true,
-    ).colour(brightness).withValues(alpha: 0.22);
+    Color banded(SectionHue hue) => headingBand(
+      theme,
+      SectionPaint(hue: hue, step: 0, byOwner: true).colour(brightness),
+    );
     String? scoped() => tester
         .widgetList<BlockColoursScope>(find.byType(BlockColoursScope))
         .map((scope) => scope.session)
@@ -622,7 +623,7 @@ void main() {
     expect(scoped(), isNull);
     expect(
       bandColour(),
-      defaultSectionPaint.colour(brightness).withValues(alpha: 0.22),
+      headingBand(theme, defaultSectionPaint.colour(brightness)),
       reason: 'a page shows no session',
     );
   });
@@ -664,11 +665,12 @@ void main() {
       of: find.byKey(const ValueKey(kind)),
       matching: find.byKey(const ValueKey('block-band')),
     );
-    final brightness = Theme.of(tester.element(band)).brightness;
+    final theme = Theme.of(tester.element(band));
+    final brightness = theme.brightness;
     Color? bandColour() =>
         (tester.widget<DecoratedBox>(band).decoration as BoxDecoration).color;
     Color banded(SectionHue hue) =>
-        sectionHueColour(hue, brightness).withValues(alpha: 0.22);
+        headingBand(theme, sectionHueColour(hue, brightness));
     Future<void> incidents(List<Map<String, Object?>> open) async {
       helper.publish(snapshotJson(incidents: open));
       await tester.pumpAndSettle();

@@ -22,10 +22,10 @@ enum SaqlumeTools {
     /// its console shows, and its word that it may be ended.
     static let everyoneNames: [String] = leaseNames + trackerNames + ["set_summary", "ready_to_end"]
 
-    /// The tracker's tools: one to read, thirteen to write.
+    /// The tracker's tools: one to read, fifteen to write.
     static let trackerNames: [String] = [
         "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task",
-        "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release",
+        "ask_owner", "set_question", "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release",
     ]
 
     /// Every tool a call may name; the helper decides who may use which.
@@ -65,12 +65,13 @@ enum SaqlumeTools {
     /// last stage; `tracker_gate` says so), or to an earlier stage.
     static let trackerInstructions = """
         Read the tracker with describe_tracker, write with take_task, \
-        post_task, set_task, add_task, offer_task and put_file, never by opening or editing \
-        its files. take_task first, then follow the text take_task and set_stage return. At a \
+        post_task, set_task, add_task, offer_task and put_file, never through its files. \
+        To ask the owner: ask_owner, not post_task. \
+        take_task first, then follow the text it and set_stage return. At a \
         gate in interactive mode (not auto) or on the last stage, set_task review and wait; \
-        once the owner accepts the last, clean up as told and set_task done. To redo, \
+        the last accepted, clean up as told, set_task done. To redo, \
         set_stage back or to the gate. Notes starting "Saqlume: the owner" or words typed \
-        in your console are the owner's: follow them. On an epic, call \
+        in your console are the owner's: follow them. On an epic, \
         describe_tracker {epic} first; a release, {release}.
         """
 
@@ -87,11 +88,12 @@ enum SaqlumeTools {
         tell the owner so and stop; do not work on it. The epic goes by its own stages as \
         its tasks go by theirs: set_stage moves it, and at a gate the epic's mode \
         (describe_tracker says it) holds, set_task review on the epic waits for the owner: \
-        their Accept stage, or their words in the epic's feed (your console's words land there) \
+        their Accept, or their words in the epic's feed (your console's words land there) \
         that accept, as for a task (set_stage says how), let you set_stage the epic on \
         from a gate before its last stage; words naming no task are the epic's only while no \
         task that could take them waits on review (in your console, one you may close; in a \
         comment on the epic, any task of it), else the owner names it (#N). \
+        A decision you need of the owner on the epic is ask_owner {epic}. \
         You move the stages of a task of the epic no other live session holds. In either \
         mode a task is done only on the owner's word: once you have checked a task's work, \
         set_task review on it and ask the owner to look, one task at a time or several \
@@ -297,12 +299,15 @@ enum SaqlumeTools {
             + "A task's or an epic's answer says its stages: stages (each with its state), stage, "
             + "stage_text (what the stage must end with) or, on no stage yet or one the workflow no longer "
             + "has, first_thing, and "
-            + "workflow (whose file they come from); its offers, the offers made to the owner on it and "
-            + "where each stands, each with recommend and reason when its session named them. "
+            + "workflow (whose file they come from); its offers, all that was put to the "
+            + "owner on it and where each stands: findings (kind finding, with recommend and reason, and "
+            + "verdict, what its judge found, when it has them) and questions (kind question, with the "
+            + "owner's answer, and recommend and reason when its session named them). "
             + "The tracker is changed with take_task before you work on a task, set_stage to move "
             + "it on, post_task to answer the owner in a conversation or say what you did, set_task, "
             + "add_task for a task the owner asks for, offer_task to offer the owner a finding beyond "
-            + "your task, add_epic for a new epic, move_task to move a "
+            + "your task, ask_owner for a decision you need of them (not post_task), set_question to close "
+            + "such a question, add_epic for a new epic, move_task to move a "
             + "task into an epic or out of one, set_type for a task's kind, set_request to correct "
             + "the request of a task or an epic, and put_file for a design, plan or report.",
         properties: [
@@ -349,7 +354,7 @@ enum SaqlumeTools {
     private static var trackerTools: [JSONValue] {
         [
             trackerTool, postTaskTool, takeTaskTool, setTaskTool, setStageTool, addTaskTool, offerTaskTool,
-            addEpicTool, moveTaskTool, setTypeTool, setRequestTool, putFileTool, takeReleaseTool, setReleaseTool,
+            askOwnerTool, setQuestionTool, addEpicTool, moveTaskTool, setTypeTool, setRequestTool, putFileTool, takeReleaseTool, setReleaseTool,
         ]
     }
 
@@ -419,10 +424,11 @@ enum SaqlumeTools {
             + "first_thing to read before you "
             + "choose the first stage with set_stage; stages lists them all. Your own task on review "
             + "is not taken again (tracker_gate): set_stage it back instead. A release is taken with "
-            + "take_release. open_offers, when there, are the offers of it the owner has not decided yet; "
-            + "offers, when there, are all of them and where each stands: one the owner wants fixed here "
-            + "(fix) is yours to do before you hand the task over. Each carries recommend and reason "
-            + "when its session named them.",
+            + "take_release. open_offers, when there, are the findings and questions of it the owner has not "
+            + "decided yet; offers, when there, are all of them and where each stands: a finding the owner "
+            + "wants fixed here (fix) is yours to do before you hand the task over, a question answered "
+            + "carries their answer. Each carries recommend and reason when they were named, and a finding "
+            + "verdict, what its judge found, when it has one.",
         properties: ["task": taskNumber, "epic": epicNumber, "slug": slugField]
     )
 
@@ -433,9 +439,9 @@ enum SaqlumeTools {
             + "which its lead sets at a gate as an epic's does. A task hands over with review on a "
             + "gate of its workflow in interactive mode or on its last stage, else tracker_gate; "
             + "with reason it hands over on any stage in any mode, to call the owner when you are "
-            + "stuck or need their decision, and the task waits for them. "
+            + "stuck, and the task waits for them; a decision you need of them is ask_owner instead. "
             + "On an epic, open lets the lead go, and review on an epic at a gate waits there for "
-            + "the owner, whose Accept stage, or before its last stage their words that accept (see "
+            + "the owner, whose Accept, or before its last stage their words that accept (see "
             + "set_stage), let it go on. "
             + "done closes a task on its last stage waiting for review once the owner "
             + "has spoken since it was handed over, in its feed (your console's words land "
@@ -464,9 +470,10 @@ enum SaqlumeTools {
             + "and it opens again by itself once the last of them closes, the epic's lead hearing "
             + "of it; the owner can lift the wait sooner. A task does not wait on itself, a closed "
             + "task (tracker_bad_wait) or one that waits on it (tracker_wait_cycle). The answer's "
-            + "open_offers, when there, are your offers the owner has not decided, each with recommend "
-            + "and reason when you named them: list them to the owner when you hand over, saying "
-            + "those too; the task does not close with them.",
+            + "open_offers, when there, are your findings and questions the owner has not decided, each with "
+            + "recommend and reason when named, and a finding with its judge's verdict: list them to the "
+            + "owner when you hand over, saying those too. The task does not close with them, but for a "
+            + "question that is optional.",
         properties: [
             "task": taskNumber,
             "epic": epicNumber,
@@ -498,8 +505,8 @@ enum SaqlumeTools {
                 "type": .string("string"),
                 "maxLength": .number(500),
                 "description": .string(
-                    "With review of a task, and only with it: why you call the owner, one line the "
-                        + "feed shows them."),
+                    "With review of a task, and only with it: why you are stuck and call the owner, one "
+                        + "line the feed shows them."),
             ]),
         ],
         required: ["status"]
@@ -537,6 +544,8 @@ enum SaqlumeTools {
             + "none only when said to it: to an epic at a gate before its last stage while no task that could take "
             + "them is on review (in your console, one you may close; in a comment in the epic's "
             + "feed, any task of it). "
+            + "While a question of yours the owner has to answer is open (ask_owner), no step forward "
+            + "goes and no acceptance counts (tracker_question_open). "
             + "Back is open, and on review it takes the task back to working. A stage with rounds "
             + "counts each step onto it, onto the stage you stand on too, as a round; one past its "
             + "rounds is refused (tracker_stage_limit) and the task waits for the owner, every step "
@@ -719,19 +728,27 @@ enum SaqlumeTools {
 
     /// `offer_task`: a finding beyond the task a session holds goes to the
     /// owner, who decides it with a press (task 167); the session hears of
-    /// each decision (task 181).
+    /// each decision (task 181). A fresh agent judges it first, and the
+    /// helper takes no offer without the verdict (task 266).
     private static let offerTaskTool = tool(
         "offer_task",
         "Offers the owner a task for a finding beyond the task you hold: what it is, why not here, "
-            + "what it risks. The owner decides with a press: a task for later, fix it here, or drop "
+            + "what it risks. Every offer, from any stage, is judged first (tracker_no_verdict). Look for a "
+            + "task on it (describe_tracker: the open ones, deferred, archive): if one is open or deferred, "
+            + "add what is new to it with post_task and make no offer. Then give the finding in three "
+            + "lines (what happens, step by step, and who does it; how often, and why so; what the user sees "
+            + "and loses and how they get out of it), the tasks you found and the code to a fresh agent, "
+            + "neither you nor whoever found it, with the bar of the project the finding is in; if you "
+            + "cannot read that project's tasks, the verdict says so. Offer it only if the judge says to, "
+            + "your text corrected by what the judge found, with what the judge found in verdict and the "
+            + "decision the judge recommends in recommend. The owner decides with a press: a task for later, fix it here, or drop "
             + "it; until each offer of a task is decided, the task does not close (tracker_offers_open). "
             + "Each decision reaches whoever holds the task then (its epic's lead when nobody does), "
             + "typed into its console or left as a note, both starting \"Saqlume:\"; it is newer than "
             + "any open_offers you were answered before. "
             + "A finding within your task you fix there instead. project: another project's folder, "
-            + "for a bug of a tool or library you use. Name the decision you recommend in recommend "
-            + "and why in reason: the window marks that button for the owner, who still presses any "
-            + "of the three. Give exactly one of task, which you hold at "
+            + "for a bug of a tool or library you use. The window shows the owner the verdict and marks "
+            + "the button of recommend; they still press any of the three. Give exactly one of task, which you hold at "
             + "work or on review, and epic, which you lead; the answer names the offer and the offers "
             + "still open.",
         properties: [
@@ -753,23 +770,131 @@ enum SaqlumeTools {
                     "The absolute path of another project's folder the task would go into; this "
                         + "project's when left out."),
             ]),
+            "verdict": .object([
+                "type": .string("string"),
+                "minLength": .number(1),
+                "maxLength": .number(Double(HelperRouteRequest.longestOfferLine)),
+                "description": .string(
+                    "What the judge found, one line in the owner's language and plain words: whether it is a "
+                        + "defect by the project's bar, and whether the code bears it out. The owner sees it "
+                        + "first, over your text."),
+            ]),
             "recommend": .object([
                 "type": .string("string"),
                 "enum": .array([.string("task"), .string("fix"), .string("drop")]),
                 "description": .string(
-                    "The decision you recommend the owner: task, a task for later; fix, fix it in this "
-                        + "task; drop, drop it. Name one whenever you have a view."),
+                    "The decision the judge recommends the owner: task, a task for later; fix, fix it in "
+                        + "this task; drop, drop it."),
             ]),
             "reason": .object([
                 "type": .string("string"),
                 "minLength": .number(1),
-                "maxLength": .number(Double(HelperRouteRequest.longestOfferReason)),
+                "maxLength": .number(Double(HelperRouteRequest.longestOfferLine)),
                 "description": .string(
-                    "Why you recommend it, one short line the owner sees over the button; only with "
-                        + "recommend."),
+                    "Why the judge recommends it, one short line the owner sees over the button."),
             ]),
         ],
-        required: ["title", "text"]
+        required: ["title", "text", "verdict", "recommend"]
+    )
+
+    /// `ask_owner`: a decision the session needs of the owner, with answers
+    /// to press (task 267).
+    private static let askOwnerTool = tool(
+        "ask_owner",
+        "Asks the owner a question whose answer your work needs, with the answers to press: the window "
+            + "shows it in the task's feed and under your Conversation, with a field for an answer of "
+            + "their own. Until it is answered or withdrawn the task goes to no next stage, no "
+            + "acceptance of it counts and it does not close (tracker_question_open); going back and "
+            + "handing the stage over are open. One question is one decision: ask each on its own. At "
+            + "a gate ask what the owner is to choose, then set_task review: they answer, then accept. "
+            + "The answers come one by one, typed into your console or left as a note, each saying which "
+            + "still wait: wait for the last, take them in together, and withdraw your handover (set_stage "
+            + "to the gate) only if they change what you handed over. "
+            + "optional: a question the owner may leave, such as whether to show the change in the window: "
+            + "it holds nothing, and their next acceptance takes it away; ask it and hand the stage over at once. "
+            + "In auto mode ask only what you cannot decide and cannot undo. An answer given in words you "
+            + "close with set_question. A finding beyond your task is offer_task; a stop at a stage's limit "
+            + "is lifted by the owner's Continue, not by an answer. Give exactly one of task, which "
+            + "you hold at work or on review, and epic, which you lead; the answer names the question "
+            + "and all that waits for the owner.",
+        properties: [
+            "task": taskNumber,
+            "epic": epicNumber,
+            "question": .object([
+                "type": .string("string"),
+                "minLength": .number(1),
+                "maxLength": .number(Double(HelperRouteRequest.longestQuestion)),
+                "description": .string("The question, one line, in plain words and the owner's language."),
+            ]),
+            "options": .object([
+                "type": .string("array"),
+                "items": .object([
+                    "type": .string("string"),
+                    "minLength": .number(1),
+                    "maxLength": .number(Double(TrackerQuestion.longestOption)),
+                ]),
+                "maxItems": .number(Double(TrackerQuestion.mostOptions)),
+                "description": .string(
+                    "The answers to press, a few words each. None, and the owner answers in words only."),
+            ]),
+            "text": .object([
+                "type": .string("string"),
+                "description": .string(
+                    "What the owner needs to know to choose: what each answer leads to, in a few lines."),
+            ]),
+            "recommend": .object([
+                "type": .string("integer"),
+                "minimum": .number(1),
+                "description": .string("The number of the option you recommend, counted from 1, whenever you have a view."),
+            ]),
+            "reason": .object([
+                "type": .string("string"),
+                "minLength": .number(1),
+                "maxLength": .number(Double(HelperRouteRequest.longestOfferLine)),
+                "description": .string("Why you recommend it, one short line; only with recommend."),
+            ]),
+            "optional": .object([
+                "type": .string("boolean"),
+                "description": .string("Whether the owner may leave it unanswered; false when left out."),
+            ]),
+        ],
+        required: ["question"]
+    )
+
+    /// `set_question`: the session closes a question the owner answered in
+    /// words, or takes it back (task 267).
+    private static let setQuestionTool = tool(
+        "set_question",
+        "Closes a question you asked with ask_owner without a press of the owner's. Give answer and quote "
+            + "when they answered in words, in the feed or in your console: the words must stand in an entry "
+            + "of theirs after the question (tracker_owner_word). Or give withdraw, why the question is no "
+            + "longer needed. Give exactly one of task and epic.",
+        properties: [
+            "task": taskNumber,
+            "epic": epicNumber,
+            "question": .object([
+                "type": .string("integer"),
+                "minimum": .number(1),
+                "description": .string("The question's number."),
+            ]),
+            "answer": .object([
+                "type": .string("string"),
+                "minLength": .number(1),
+                "maxLength": .number(Double(HelperRouteRequest.longestOfferLine)),
+                "description": .string("What the owner decided, one line; the option's words when it is one."),
+            ]),
+            "quote": .object([
+                "type": .string("string"),
+                "description": .string("With answer: the owner's words, copied as they wrote them."),
+            ]),
+            "withdraw": .object([
+                "type": .string("string"),
+                "minLength": .number(1),
+                "maxLength": .number(Double(HelperRouteRequest.longestOfferLine)),
+                "description": .string("Why you take the question back, one line."),
+            ]),
+        ],
+        required: ["question"]
     )
 
     private static let putFileTool = tool(
@@ -1096,7 +1221,7 @@ enum SaqlumeTools {
             "Read the stages the workflow lists with describe_tracker and use one of their keys."
         case "tracker_no_accept":
             "Make the changes the owner's last words ask for, if any, and wait: the owner accepts "
-                + "with the word the refusal names, last on a line of their words, or with Accept stage."
+                + "with the word the refusal names, last on a line of their words, or with a press on Accept."
         case "tracker_not_held":
             "Take the task with take_task first, a release with take_release, or leave it to the "
                 + "session that holds it."
@@ -1117,8 +1242,14 @@ enum SaqlumeTools {
                 + "then try again."
         case "tracker_offers_open":
             "The owner decides each offer first: list them to the owner and wait."
+        case "tracker_question_open":
+            "Wait for the owner's answer, or take the question back with set_question when it is no longer "
+                + "needed."
         case "tracker_owner_word":
             "Offer it with offer_task on the task you hold, or ask the owner and quote their words."
+        case "tracker_no_verdict":
+            "Have a fresh agent judge the finding, then call offer_task again with its verdict and the "
+                + "decision it recommends."
         case "tracker_offer_decided":
             "Read the item again with describe_tracker: the owner's decision stands."
         default: nil

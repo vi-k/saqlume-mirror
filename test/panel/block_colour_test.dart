@@ -68,17 +68,17 @@ void main() {
     );
   }
 
-  /// What the block wears: its band, its ground and its name, by [paint].
+  /// What the block wears: its band, its ground and its name, by [paint] —
+  /// those of a section of the Agents block in the same colour: «и заголовок,
+  /// и фон должны быть такими же, как в агентах» (the owner, 2026-12-11, task
+  /// 268).
   void wears(WidgetTester tester, SectionPaint paint) {
     final theme = Theme.of(tester.element(band));
     final tint = paint.colour(theme.brightness);
     Color? colourOf(Finder box) =>
         (tester.widget<DecoratedBox>(box).decoration as BoxDecoration).color;
-    expect(colourOf(band), tint.withValues(alpha: 0.22));
-    expect(
-      colourOf(ground),
-      Color.lerp(theme.colorScheme.surface, tintedGround(theme, tint), 0.5),
-    );
+    expect(colourOf(band), headingBand(theme, tint));
+    expect(colourOf(ground), tintedGround(theme, tint));
     expect(
       tester.widget<Text>(find.text('Git')).style?.color,
       paint.words(theme.brightness),

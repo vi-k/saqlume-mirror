@@ -228,7 +228,8 @@ jar TLC или файла — мир идёт. Переменные Java отс�
   (`TrackerOffers.tla`): `offer`, `decideOffer`, отказ
   `tracker_offers_open` во всех путях закрытия (`agentStatus`, `setStatus`,
   `acceptStage`, `closeTasks`) и отказ `tracker_owner_word`
-  у `agentAddTask`. Пределы этапа (`TrackerStageLimits.tla`): счёт кругов
+  у `agentAddTask`; вопросы сессии (`TrackerDesk+Questions.swift`) и отказ
+  `tracker_question_open`. Пределы этапа (`TrackerStageLimits.tla`): счёт кругов
   и остановка в `agentStage`, `agentStatus` с `reason`, `answerStop`, сброс
   в `returnToStage`, `stageClock`, `TrackerStageLimits`. Правку этапов,
   ожидания, предложений и пределов проверяют и мутантами: `check.sh mutants`
@@ -530,6 +531,23 @@ jar TLC или файла — мир идёт. Переменные Java отс�
 - Случай держит ответ открытым (`Completer`) и проверяет экран до ответа, после
   подтверждения и после отказа. Образец — группа «moved to another login»
   в `test/panel/compact_panel_test.dart`.
+
+## Форма кнопок
+
+- Кнопка в приложении — прямоугольник со скруглёнными углами, не круг
+  и не «пилюля». Форму `buttonShape` (`lib/shared/button_shape.dart`) тема
+  (`_theme` в `lib/app/localized_app.dart`) даёт всем кнопкам Material,
+  у самой кнопки её не называют. Кто меняет тему кнопок под собой, как
+  `AppDialog` и `dashboard_theme.dart`, кладёт в неё `buttonShape`.
+- Мелкой кнопке ростом с ряд или заголовок скругление темы снова дало бы
+  «пилюлю»: ей — `smallIconButtonStyle`, а самодельной на `InkWell` —
+  `smallButtonCorners`.
+- Слово владельца 2026-12-12: «все кнопки у нас прямоугольные
+  с закруглёнными углами». Случай — `test/shared/button_shape_test.dart`.
+- `test/shared/no_odd_buttons_test.dart` читает исходники и падает на круглой
+  форме, на форме мимо `buttonShape` и на `InkWell` без скругления. Нажимаемое,
+  что не кнопка (ряд, вкладка, ссылка), вписывают в его исключения
+  с причиной. Кнопку на `GestureDetector` он не видит.
 
 ## Черты и поля под меню
 

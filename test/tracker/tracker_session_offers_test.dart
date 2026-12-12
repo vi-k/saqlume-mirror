@@ -134,6 +134,114 @@ void main() {
     expect(offers.single.key, (project: _project, item: 30, offer: 1));
   });
 
+  // Task 267: one list of all that waits for the owner.
+  group('questions, findings and the acceptance', () {
+    Map<String, Object?> handed(
+      int number,
+      List<(int, String)> offers, {
+      String status = 'review',
+    }) => {
+      ..._item(number, offers: offers, session: 'claude a1'),
+      'status': status,
+      'stage': 'design',
+      'entered': ['design'],
+      'marked': true,
+      'wait_since': 4,
+    };
+    TrackerList listed(List<Map<String, Object?>> items) =>
+        TrackerList.fromJson({
+          'project': _project,
+          'exists': true,
+          'revision': 1,
+          'items': items,
+          'aliases': <String, Object?>{},
+          'notes': null,
+          'workflow': {
+            'origin': 'standard',
+            'problems': <Object?>[],
+            'cycles': {
+              'task': [
+                {'id': 'design', 'name': 'Design', 'gate': true},
+                {'id': 'acceptance', 'name': 'Acceptance', 'gate': true},
+              ],
+            },
+          },
+        });
+    List<SessionOffer> of(TrackerList list, List<int> held) =>
+        trackerSessionOffers(
+          listOf: (_) => list,
+          held: [for (final number in held) _tab(number)],
+          nameOf: (item) => item.session == 'claude a1' ? 'saqlume' : null,
+        );
+
+    test('an item\'s questions, then its findings, then its acceptance', () {
+      final offers = of(
+        listed([
+          handed(50, [
+            (1, 'open'),
+            (4, 'ask'),
+            (2, 'may'),
+            (3, 'answered'),
+            (5, 'lapsed'),
+          ]),
+          handed(51, [(1, 'ask')], status: 'working'),
+        ]),
+        [50, 51],
+      );
+      expect(
+        [for (final offer in offers) (offer.item, offer.offer, offer.kind)],
+        [
+          (50, 2, SessionOfferKind.question),
+          (50, 4, SessionOfferKind.question),
+          (50, 1, SessionOfferKind.finding),
+          (50, 0, SessionOfferKind.acceptance),
+          (51, 1, SessionOfferKind.question),
+        ],
+      );
+      expect(
+        [for (final offer in offers) offer.optional],
+        [true, false, false, false, false],
+      );
+      final acceptance = offers[3];
+      expect(acceptance.by, 'saqlume');
+      expect(acceptance.actions!.held, isTrue);
+      expect(acceptance.actions!.asked, [4]);
+    });
+
+    test('the acceptance alone is listed too, and reads no feed', () async {
+      final list = listed([handed(50, const [])]);
+      final offers = of(list, [50]);
+      expect(offers.single.kind, SessionOfferKind.acceptance);
+      final reads = <int>[];
+      final notes = TrackerOfferNotes((project, number) async {
+        reads.add(number);
+        return _feed(number, const []);
+      });
+      addTearDown(notes.dispose);
+      notes.want(offers, listOf: (_) => list);
+      await pumpEventQueue();
+      expect(reads, isEmpty);
+    });
+
+    test('a question is read from its feed as a finding is', () async {
+      final list = listed([
+        handed(50, [(1, 'open'), (2, 'ask')]),
+      ]);
+      final notes = TrackerOfferNotes(
+        (project, number) async => _feed(number, const [
+          'offer 1 by saqlume: A finding\n\nIts text.',
+          'question 2 by saqlume: Which?\noption: This\noption: That',
+        ]),
+      );
+      addTearDown(notes.dispose);
+      notes.want(of(list, [50]), listOf: (_) => list);
+      await pumpEventQueue();
+      expect(notes.of(_project, 50, 1)!.title, 'A finding');
+      expect(notes.questionOf(_project, 50, 2)!.options, ['This', 'That']);
+      expect(notes.of(_project, 50, 2), isNull);
+    });
+  });
+
   group('the notes', () {
     test('read an item\'s feed once for its stamp, again for another; give '
         'each offer its note; tell the listeners', () async {

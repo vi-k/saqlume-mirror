@@ -70,11 +70,13 @@ void main() {
         .widget<CompactPanel>(find.byType(CompactPanel).first)
         .host;
     final conductor = opened.consoles.conductor;
+    final conversations = <String>[];
     final sessions = windowTrackerSessions(
       opened.controller,
       conductor,
       host,
       const NativeControl(),
+      showConversation: conversations.add,
     );
 
     expect(sessions.live('claude conv-1'), isTrue, reason: 'any case');
@@ -95,6 +97,8 @@ void main() {
     await settle(tester);
     await ttyIn(tester, conductor.shown!);
     expect(conductor.shown?.job, job);
+    // On its Conversation (task 157).
+    expect(conversations, ['job:$job']);
     expect(lead.ready, isFalse, reason: 'no prompt drawn yet');
     world.ptys.last.say('\x1b[?2004h> ');
     await tester.pump();
@@ -296,11 +300,13 @@ void main() {
         .widget<CompactPanel>(find.byType(CompactPanel).first)
         .host;
     final conductor = opened.consoles.conductor;
+    final conversations = <String>[];
     final sessions = windowTrackerSessions(
       opened.controller,
       conductor,
       host,
       const NativeControl(),
+      showConversation: conversations.add,
     );
     final rows = opened.controller.snapshot!.agentRows;
 
@@ -313,6 +319,7 @@ void main() {
 
     away.open();
     await settle(tester);
+    expect(conversations, ['thread:$thread'], reason: 'on its Conversation');
     final terminal = conductor.shellTerminals.singleWhere(
       (terminal) => codexThreadOn(terminal, rows) == thread,
     );
@@ -525,11 +532,13 @@ void main() {
     final host = tester
         .widget<CompactPanel>(find.byType(CompactPanel).first)
         .host;
+    final conversations = <String>[];
     final sessions = windowTrackerSessions(
       opened.controller,
       conductor,
       host,
       const NativeControl(),
+      showConversation: conversations.add,
     );
 
     expect(
@@ -551,6 +560,7 @@ void main() {
     here.open();
     await settle(tester);
     expect(opened.controller.centreTerminal, terminal.id);
+    expect(conversations, isEmpty, reason: 'a terminal has no Conversation');
     await hostAsks(tester, 'beforeQuit');
   });
 
@@ -633,4 +643,41 @@ void main() {
       },
     );
   }
+
+  /// «кнопка открыть задачу пусть переводит в Беседу» (the owner, task
+  /// 157): the holder's sign shows its session on its Conversation, with
+  /// a file tab of the row's shown before.
+  testWidgets("the window's holder opens on its Conversation", (tester) async {
+    final world = FakeConsoleWorld();
+    addTearDown(world.cleanUp);
+    final opened = await openWindow(
+      tester,
+      helper,
+      world: world,
+      snapshot: snapshotJson(
+        agents: [
+          agentSessionJson(
+            id: 'lead-row',
+            vendor: 'claude',
+            name: 'lead',
+            conversationId: 'conv-1',
+            jobId: job,
+          ),
+        ],
+      ),
+    );
+    const key = 'job:$job';
+    opened.window.openFileTab(key, '/tmp/notes.md');
+    expect(opened.window.layout.historyDrawerOf(key).full, isFalse);
+    final sessions = tester
+        .widget<CentrePages>(find.byType(CentrePages))
+        .tracker!
+        .sessions!;
+    sessions.console('claude conv-1')!.open();
+    await settle(tester);
+    expect(opened.consoles.conductor.shown?.job, job);
+    expect(opened.window.layout.historyDrawerOf(key).full, isTrue);
+    expect(opened.window.layout.fileTabs[key]?.shown, isNull);
+    await hostAsks(tester, 'beforeQuit');
+  });
 }

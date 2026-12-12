@@ -3903,6 +3903,60 @@ void main() {
     expect(_key('tracker-to-end'), findsNothing);
   });
 
+  // «не показывать кнопку "Перейти вниз" на последних пустых строках»
+  // (the owner's task 87).
+  // The review of task 87: the feed opened again where it was left, in its
+  // blank lines, drew the button by the place it was opened at.
+  testWidgets('a feed opened again with only its blank lines under the '
+      'bottom has no button down', (tester) async {
+    final tab = await pumpTab(tester, answer: task(entries: _entries(30)));
+    ScrollPosition feed() => tester
+        .state<ScrollableState>(
+          find.descendant(
+            of: _key('tracker-feed'),
+            matching: find.byType(Scrollable),
+          ),
+        )
+        .position;
+    final line = mdGridUnder(tester, _key('tracker-feed')).cellSize.height;
+    feed().jumpTo(feed().maxScrollExtent - (TrackerFeed.endLines - 2) * line);
+    await tester.pumpAndSettle();
+    expect(_key('tracker-to-end'), findsNothing);
+
+    await leaveTab(tester);
+    await showTab(tester, tab.book);
+    await tester.pumpAndSettle();
+    expect(
+      feed().pixels,
+      lessThan(feed().maxScrollExtent),
+      reason: 'it opens where it was left, off the end',
+    );
+    expect(_key('tracker-to-end'), findsNothing);
+  });
+
+  testWidgets('a feed with only its blank lines under the bottom has no '
+      'button down', (tester) async {
+    await pumpTab(tester, answer: task(entries: _entries(30)));
+    final feed = tester.state<ScrollableState>(
+      find.descendant(
+        of: _key('tracker-feed'),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    final line = mdGridUnder(tester, _key('tracker-feed')).cellSize.height;
+    final end = feed.position.maxScrollExtent;
+
+    // The blank lines under the actions' line, out of sight.
+    feed.position.jumpTo(end - (TrackerFeed.endLines - 1) * line);
+    await tester.pumpAndSettle();
+    expect(_key('tracker-to-end'), findsNothing);
+
+    // The actions' line out of sight too: the way down.
+    feed.position.jumpTo(end - TrackerFeed.endLines * line);
+    await tester.pumpAndSettle();
+    expect(_key('tracker-to-end'), findsOneWidget);
+  });
+
   // «при открытии страницы всегда есть дёргание» (2026-11-20): the first
   // frame stood at the top and the next jumped to the bottom.
   testWidgets('the first frame of a tab stands at its newest entry', (

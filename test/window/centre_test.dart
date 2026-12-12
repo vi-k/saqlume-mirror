@@ -2431,7 +2431,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(window.layout.offersOf(job), const OffersPlace(open: true));
       expect(find.text('The parser drops tabs'), findsOneWidget);
-      expect(find.text('#13 The feed · by claude app'), findsOneWidget);
+      expect(
+        find.text('#13 The feed · finding from claude app'),
+        findsOneWidget,
+      );
 
       // Decided here: the helper answers with the list as it stands.
       helper.reply(
@@ -2487,6 +2490,129 @@ void main() {
       await tester.pumpAndSettle();
       expect(line, findsNothing);
       expect(window.layout.offersOf(job), const OffersPlace());
+    });
+
+    // Task 267: a question of the session and the stage it handed over, in
+    // the same list, answered and accepted as from the task's tab.
+    testWidgets('a question and the acceptance of the stage stand there too; '
+        'the words typed are the task\'s draft', (tester) async {
+      const project = '/Users/owner/dev/app';
+      const job = 'job:975e0f1b';
+      Map<String, Object?> list(int revision, String state) => {
+        'project': project,
+        'exists': true,
+        'revision': revision,
+        'items': [
+          {
+            'number': 13,
+            'folder': '13-feed',
+            'is_epic': false,
+            'epic': null,
+            'title': 'The feed',
+            'status': 'review',
+            'order': 1024,
+            'closed': null,
+            'stamp': 's$revision',
+            'stage': 'design',
+            'entered': ['design'],
+            'marked': true,
+            'wait_since': 4,
+            'offers': [
+              {'number': 1, 'state': state},
+            ],
+          },
+        ],
+        'aliases': <String, Object?>{},
+        'notes': null,
+        'workflow': {
+          'origin': 'standard',
+          'problems': <Object?>[],
+          'cycles': {
+            'task': [
+              {'id': 'design', 'name': 'Design', 'gate': true},
+              {'id': 'acceptance', 'name': 'Acceptance', 'gate': true},
+            ],
+          },
+        },
+      };
+      helper
+        ..reply('tracker_list', list(1, 'ask'))
+        ..reply('tracker_task', {
+          'item': (list(1, 'ask')['items']! as List).single,
+          'folder': '$project/.tracker/13-feed',
+          'body': 'The feed.',
+          'entries': [
+            {
+              'at': '2026-12-06 10:10',
+              'author': 'note',
+              'text': 'question 1 by claude app: Tabs?\noption: Yes',
+            },
+          ],
+        });
+      late TrackerBook book;
+      await console(
+        tester,
+        tracker: (controller) => book = TrackerBook(controller),
+      );
+      await tester.runAsync(() => book.watch(project));
+      await _pressHistoryTab(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('history-intro-switch')));
+      await tester.pumpAndSettle();
+      final path = trackerTabPath(project, 13);
+      window.holdTrackerTabs({
+        job: [path],
+      });
+      await tester.pumpAndSettle();
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(find.text(words.conversationOffers(2)), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('conversation-offers-line')));
+      await tester.pumpAndSettle();
+      expect(find.text('Tabs?'), findsOneWidget);
+
+      final field = find.descendant(
+        of: find.byKey(const ValueKey('tracker-question-1-own')),
+        matching: find.byType(EditableText),
+      );
+      await tester.tap(field);
+      await tester.enterText(field, 'One list');
+      expect(book.draft(path)?.answers, {1: 'One list'});
+      helper.reply('tracker_change', list(2, 'answered'));
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      List<Object?> changes() => [
+        for (final request in helper.requests)
+          if (request.type == 'tracker_change') request.payload['change'],
+      ];
+      expect(changes(), [
+        {
+          'kind': 'answer_question',
+          'number': 13,
+          'offer': 1,
+          'text': 'One list',
+          'delivered': false,
+        },
+      ]);
+      expect(book.draft(path), isNull);
+
+      // The question gone, the acceptance is the one left, and free.
+      expect(
+        find.text(words.conversationAcceptStage('Design')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('conversation-accept-accept')),
+      );
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(changes().last, {
+        'kind': 'accept_stage',
+        'number': 13,
+        'stage': 'design',
+        'since': 4,
+      });
     });
 
     // «Н-А»: the last decided while History is not shown, the block is not

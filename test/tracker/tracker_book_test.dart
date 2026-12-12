@@ -1146,29 +1146,29 @@ void main() {
       ]);
       expect(
         ru.trackerToldOfferFix('epic', 2, 1, 'Консоли'),
-        'Владелец решил предложение 2 эпика 1 «Консоли»: исправить в этом '
+        'Владелец решил находку 2 эпика 1 «Консоли»: исправить в этом '
         'эпике, прежде чем сдавать эпик.',
       );
       expect(
         ru.trackerToldOfferFix('task', 2, 1, 'Оплата'),
-        'Владелец решил предложение 2 задачи 1 «Оплата»: исправить в этой '
+        'Владелец решил находку 2 задачи 1 «Оплата»: исправить в этой '
         'задаче, прежде чем сдавать задачу.',
       );
       // Task 181: the other decisions, of an epic's offer and of a task's.
       expect(
         ru.trackerToldOfferDrop('epic', 2, 1, 'Консоли'),
-        'Владелец решил предложение 2 эпика 1 «Консоли»: снято. Здесь делать '
-        'нечего: эпик оно больше не держит.',
+        'Владелец решил находку 2 эпика 1 «Консоли»: снята. Здесь делать '
+        'нечего: эпик она больше не держит.',
       );
       expect(
         ru.trackerToldOfferTask('task', 2, 1, 'Оплата', 7),
-        'Владелец решил предложение 2 задачи 1 «Оплата»: задача на потом, #7. '
-        'Здесь делать нечего: задачу оно больше не держит.',
+        'Владелец решил находку 2 задачи 1 «Оплата»: задача на потом, #7. '
+        'Здесь делать нечего: задачу она больше не держит.',
       );
       expect(
         ru.trackerToldOfferTaskThere('task', 2, 1, 'Оплата', 4, '/p/lib'),
-        'Владелец решил предложение 2 задачи 1 «Оплата»: задача на потом, #4 '
-        'в /p/lib. Здесь делать нечего: задачу оно больше не держит.',
+        'Владелец решил находку 2 задачи 1 «Оплата»: задача на потом, #4 '
+        'в /p/lib. Здесь делать нечего: задачу она больше не держит.',
       );
       expect(
         en.trackerToldOfferTask('epic', 2, 1, 'Consoles', 7),
@@ -3930,6 +3930,13 @@ void main() {
         offer: 3,
         decision: TrackerOfferDecision.drop,
       ),
+      TrackerAnswerQuestion(number: 267, offer: 2, option: 1, said: 'Tabs'),
+      TrackerAnswerQuestion(
+        number: 267,
+        offer: 3,
+        said: 'Tabs, but the acceptance last.',
+      ),
+      TrackerAcceptStage(number: 14, stage: 'design', since: 3, skip: 'plan'),
       // The line names the session the window types into, beside the
       // change (`typing`).
       TrackerComment(number: 14, text: 'Refunds first.'),

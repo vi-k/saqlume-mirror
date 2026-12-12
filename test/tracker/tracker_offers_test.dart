@@ -13,6 +13,7 @@ import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_offers.dart';
 import 'package:saqlume/tracker/tracker_page.dart';
 import 'package:saqlume/tracker/tracker_pill.dart';
+import 'package:saqlume/tracker/tracker_stage_actions.dart';
 import 'package:saqlume/tracker/tracker_task_view.dart';
 
 import '../support/fake_helper.dart';
@@ -40,6 +41,14 @@ const _offerInto =
 const _offerAdvised =
     'offer 1 by claude app: The parser drops tabs\n'
     'recommend: task: Its own requirements, not this task\'s.\n'
+    '\n'
+    'The header loses its tabs. Not this task: the importer does it.';
+
+/// Offer 1 with its judge's verdict and recommendation (task 266).
+const _offerJudged =
+    'offer 1 by claude app: The parser drops tabs\n'
+    'recommend: task: Its own requirements, not this task\'s.\n'
+    'verdict: A defect, the code bears it out.\n'
     '\n'
     'The header loses its tabs. Not this task: the importer does it.';
 
@@ -249,6 +258,31 @@ void main() {
       expect(late.text, 'recommend: fix\nX.');
     });
 
+    test('an offer note reads its judge\'s verdict, and whose the '
+        'recommendation is (task 266)', () {
+      final offer = trackerOfferOf(_offerJudged)!;
+      expect(offer.verdict, 'A defect, the code bears it out.');
+      expect(offer.advice?.decision, TrackerOfferDecision.task);
+      expect(offer.advice?.reason, 'Its own requirements, not this task\'s.');
+      expect(offer.advice?.judged, isTrue);
+      expect(offer.text, startsWith('The header loses its tabs.'));
+      // An offer from before the verdicts: the session's own advice.
+      expect(trackerOfferOf(_offerAdvised)!.verdict, isNull);
+      expect(trackerOfferOf(_offerAdvised)!.advice?.judged, isFalse);
+      // An empty one is none, and after the blank line it is the text.
+      final empty = trackerOfferOf(
+        'offer 3 by claude app: T\nrecommend: fix\nverdict: \n\nX.',
+      )!;
+      expect(empty.verdict, isNull);
+      expect(empty.advice?.judged, isFalse);
+      expect(empty.text, 'X.');
+      final late = trackerOfferOf(
+        'offer 3 by claude app: T\nrecommend: fix\n\nverdict: mine\nX.',
+      )!;
+      expect(late.verdict, isNull);
+      expect(late.text, 'verdict: mine\nX.');
+    });
+
     test('a decision note reads each decision', () {
       expect(trackerOfferDecidedOf('offer 1 decided by the owner: task #21'), (
         offer: 1,
@@ -288,27 +322,27 @@ void main() {
           trackerNoted(words, text, epic: false);
       expect(
         said(en, 'offer 1 decided by the owner: task #21'),
-        'the owner made task #21 of offer 1',
+        'the owner made task #21 of finding 1',
       );
       expect(
         said(ru, 'offer 1 decided by the owner: task #21'),
-        'владелец завёл из предложения 1 задачу #21',
+        'владелец завёл из находки 1 задачу #21',
       );
       expect(
         said(ru, 'offer 2 decided by the owner: task #4 in /Users/o/dev/pty'),
-        'владелец завёл из предложения 2 задачу #4 в проекте pty',
+        'владелец завёл из находки 2 задачу #4 в проекте pty',
       );
       expect(
         said(ru, 'offer 3 decided by the owner: fix it here'),
-        'владелец решил исправить предложение 3 в этой задаче',
+        'владелец решил исправить находку 3 в этой задаче',
       );
       expect(
         said(en, 'offer 3 decided by the owner: dropped'),
-        'the owner dropped offer 3',
+        'the owner dropped finding 3',
       );
       expect(
         said(ru, 'added from offer 1 of #13 by the owner'),
-        'задачу завёл владелец из предложения 1 задачи #13',
+        'задачу завёл владелец из находки 1 задачи #13',
       );
     });
 
@@ -325,7 +359,7 @@ void main() {
           'added from offer 2 of #7 in /Users/o/dev/pty by the owner',
           epic: false,
         ),
-        'задачу завёл владелец из предложения 2 задачи #7 проекта pty',
+        'задачу завёл владелец из находки 2 задачи #7 проекта pty',
       );
       expect(
         trackerNoted(
@@ -333,7 +367,7 @@ void main() {
           'added from offer 2 of #7 in /Users/o/dev/pty by the owner',
           epic: false,
         ),
-        'the owner made the task of offer 2 of #7 in the project pty',
+        'the owner made the task of finding 2 of #7 in the project pty',
       );
     });
 
@@ -351,12 +385,12 @@ void main() {
       ));
       expect(
         trackerNoted(ru, note, epic: false),
-        'решение по предложению 2 задачи #7 проекта pty не записалось: '
+        'решение по находке 2 задачи #7 проекта pty не записалось: '
         'the offer is decided already',
       );
       expect(
         trackerNoted(en, note, epic: false),
-        'the decision of offer 2 of #7 in the project pty was not written: '
+        'the decision of finding 2 of #7 in the project pty was not written: '
         'the offer is decided already',
       );
     });
@@ -466,7 +500,7 @@ void main() {
       final entry = page.entries.single;
       expect(entry.offer, 1);
       expect(entry.offerOpen, isTrue);
-      expect(page.text, contains('Offer 1 by claude app'));
+      expect(page.text, contains('Finding 1 from claude app'));
       expect(page.text, contains('**The parser drops tabs**'));
       expect(page.text, contains('The header loses its tabs.'));
       expect(page.text, endsWith(trackerPictureFill));
@@ -526,7 +560,7 @@ void main() {
       expect(card.offerOpen, isFalse);
       // `#21` as written, not escaped: the page's Markdown links it.
       expect(page.text, contains('Decided: task #21'));
-      expect(page.text, contains('the owner made task \\#21 of offer 1'));
+      expect(page.text, contains('the owner made task \\#21 of finding 1'));
     });
 
     test(
@@ -661,7 +695,7 @@ void main() {
             'Task 13 has open offers: 1.',
           ),
         ),
-        'Сначала реши каждое предложение задачи: они ждут в её ленте.',
+        'Сначала реши каждую находку задачи: они ждут в её ленте.',
       );
       expect(
         trackerRefusalSaid(
@@ -682,7 +716,9 @@ void main() {
         localizationsDelegates: localizationDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: Material(
-          child: Center(child: TrackerOffersPill(item: item)),
+          child: Center(
+            child: TrackerOffersPill(count: trackerToDecide(item, null)),
+          ),
         ),
       ),
     );
@@ -696,9 +732,9 @@ void main() {
       ),
     );
     await pill(const Locale('en'), two);
-    expect(find.text('OFFERS · 2'), findsOneWidget);
+    expect(find.text('TO DECIDE · 2'), findsOneWidget);
     await pill(const Locale('ru'), two);
-    expect(find.text('ПРЕДЛОЖЕНИЯ · 2'), findsOneWidget);
+    expect(find.text('ЖДУТ РЕШЕНИЯ · 2'), findsOneWidget);
     await pill(
       const Locale('ru'),
       TrackerItem.fromJson(_task13(offers: const [])),
@@ -740,7 +776,7 @@ void main() {
     expect(
       find.descendant(
         of: _key('tracker-card-offers-pill'),
-        matching: find.text('ПРЕДЛОЖЕНИЯ · 1'),
+        matching: find.text('ЖДУТ РЕШЕНИЯ · 1'),
       ),
       findsOneWidget,
     );
@@ -1071,7 +1107,8 @@ void main() {
       final pill = tester.getRect(_key('tracker-task-offers-pill'));
       final status = tester.getRect(_key('tracker-task-status'));
       expect(status.right, lessThanOrEqualTo(480));
-      expect(pill.right, lessThanOrEqualTo(status.left));
+      expect(pill.right, lessThanOrEqualTo(480));
+      expect(pill.overlaps(status), isFalse);
     });
 
     // P3-1: a number two folders hold takes no decision: no pill to press.
@@ -1280,7 +1317,8 @@ void main() {
           .widget<Text>(
             find.descendant(of: _key(key), matching: find.byType(Text)),
           )
-          .data!;
+          .textSpan!
+          .toPlainText();
       expect(
         label('tracker-offer-dialog-13-1-task'),
         '$recommendedSign ${en.trackerOfferMakeTask}',
@@ -1538,7 +1576,7 @@ void main() {
       expect(_key('tracker-offers-dialog'), findsOneWidget);
       expect(find.text(en.trackerOffersFirstTitle), findsOneWidget);
       expect(
-        find.text('Offer 1 · The parser drops tabs'),
+        find.text('Finding 1 · The parser drops tabs'),
         findsOneWidget,
         reason: 'its title, read from the feed',
       );
@@ -1668,7 +1706,7 @@ void main() {
       );
       expect(
         ru.trackerOffersFixStays,
-        'Не закрыто: предложение исправят в его задаче, и задача остаётся.',
+        'Не закрыто: находку исправят в её задаче, и задача остаётся.',
       );
     });
 

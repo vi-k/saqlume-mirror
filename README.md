@@ -125,44 +125,44 @@ own history inside `.tracker/`, where a deleted or archived item stays. The
 folder is yours to keep out of a public git repository: the window offers to
 add it to `.gitignore`, and **Untrack** where the project's git has it. Agents
 read the tracker with the `describe_tracker` tool and write to it through
-saqlume with thirteen more: `post_task` answers in a task's conversation,
+saqlume with fifteen more: `post_task` answers in a task's conversation,
 `take_task` and `set_task` take a task up and say it is ready for you to look
 at, `set_stage` moves it from stage to stage, `offer_task` offers you a task
-for a finding beyond the task the agent holds, `add_task` adds a task (one put
-off for later, or one in another project, only on your words, which the agent
-quotes), `add_epic` adds an epic, `move_task` moves a task into an epic or out
-of one, `set_type` sets a task's kind, `set_request` corrects the request of a
-task or an epic, with a note in its conversation of who changed it, why and
-which words went and came, `put_file` puts a design, plan or report into a
-task's folder, and `take_release` and `set_release` lead a release
-(**Releases**, below). A task's tab reads like a session's Conversation: its
-heading stays on top and draws the task as the header over a session's
-Conversation does, a plate of its block's colour with its kind's sign, its
-number and title, its stages as pills, and on the right the pill of its state,
-which a press opens the statuses you can give it from. A task of an epic stands
-under its epic's band, a click on which opens the epic. Under the stages runs a
-bar of signs: the folder to rename in place, the tags, the kind, the epic, the
-release, **Found in**, the mode of work as a person and a robot, and at the
-right the buttons of its card, ▶ to run it in a session and delete. A sign's
-tip says its value; a press opens the same menu the card has. A title you
-change offers the folder its name right under the bar. An epic's tab shows its
-tasks under its bar, and the button of the Conversation's views at the right
-of its band turns them in full, compact or in a line; each epic keeps its
+for a finding beyond the task the agent holds, `ask_owner` asks you a question
+and `set_question` closes it on your words or takes it back, `add_task` adds a
+task (one put off for later, or one in another project, only on your words,
+which the agent quotes), `add_epic` adds an epic, `move_task` moves a task into
+an epic or out of one, `set_type` sets a task's kind, `set_request` corrects
+the request of a task or an epic, with a note in its conversation of who
+changed it, why and which words went and came, `put_file` puts a design, plan
+or report into a task's folder, and `take_release` and `set_release` lead a
+release (**Releases**, below). A task's tab reads like a session's
+Conversation: its heading stays on top and draws the task as the header over a
+session's Conversation does, a plate of its block's colour with its kind's
+sign, its number and title, its stages as pills, and on the right the pill of
+its state, which a press opens the statuses you can give it from. A task of an
+epic stands under its epic's band, a click on which opens the epic. Under the
+stages runs a bar of signs: the folder to rename in place, the tags, the kind,
+the epic, the release, **Found in**, the mode of work as a person and a robot,
+and at the right the buttons of its card, ▶ to run it in a session and delete.
+A sign's tip says its value; a press opens the same menu the card has. A title
+you change offers the folder its name right under the bar. An epic's tab shows
+its tasks under its bar, and the button of the Conversation's views at the
+right of its band turns them in full, compact or in a line; each epic keeps its
 view. An archived task only shows its bar. The request is the feed's first
-entry, yours,
-which you answer and change as you do an entry of yours but never delete, its
-words going into the field at the bottom to be changed, and the folder's files
-stand under it. Your entries come with ❯, a session's with ⏺ and the tracker's
-own notes with ◇, read as Markdown with links to files, and the pointer over an
-entry shows reply, edit and delete in the blank line under it. A task's number,
-such as #12, stands before its title in the panel; here and in a session's
-Conversation it is a link to the task, the number alone, and ⌘-click opens it
-at its place. A task that another live session works on is not taken a second
-time, and `dropped` stays yours. So does `done`, except that a task on review
-you have approved, in its conversation or in its session's console, is closed
-by the session holding it or by the lead of its epic. What you wrote in a
-conversation that no session has answered yet, such as a comment made while a
-session was starting, reaches the session that takes the task.
+entry, yours, which you answer and change as you do an entry of yours but never
+delete, its words going into the field at the bottom to be changed, and the
+folder's files stand under it. Your entries come with ❯, a session's with ⏺ and
+the tracker's own notes with ◇, read as Markdown with links to files, and the
+pointer over an entry shows reply, edit and delete in the blank line under it.
+A task's number, such as #12, stands before its title in the panel; here and in
+a session's Conversation it is a link to the task, the number alone, and
+⌘-click opens it at its place. A task that another live session works on is not
+taken a second time, and `dropped` stays yours. So does `done`, except that a
+task on review you have approved, in its conversation or in its session's
+console, is closed by the session holding it or by the lead of its epic. What
+you wrote in a conversation that no session has answered yet, such as a comment
+made while a session was starting, reaches the session that takes the task.
 
 **Kinds and deferred tasks.** Every task is a feature, a bug or tech debt, and
 the block shows its kind as a sign before its number: sky sparkles, a red
@@ -182,31 +182,49 @@ into that project's tracker by the project's folder: there the task is always
 deferred, its conversation opens with which session added it and from which
 project, and from other projects only that session puts files into it.
 
-**Offers.** What a session finds beyond the task it holds it does not put off
-by itself: it offers it to you. The offer stands in the task's conversation
-with **Make a task**, **Fix it here** and **Drop** under it, and the task's
-row, card and tab say **OFFERS · 1** while offers wait: a click on it opens the
-task at the first offer waiting. **Make a task** adds a deferred task, here or
-in the other project the offer names; **Fix it here** tells the session to do
-it in this task; **Drop** takes the offer off. The one the session recommends
-wears a ★, as the ways it recommends under its console do, and hovering it says
-why; any of the three is still yours to press. A task does not close while one
-of its offers waits: **Accept**, **DONE**, **DROPPED** and closing its epic
-first list the offers left with the same buttons, and **Fix it here** among
-them keeps the task open for its session.
+**What waits for your decision.** A session's finding, its question and a stage
+handed over wait for you in one place: the task's row, card and tab say **TO
+DECIDE · 2** while a finding or a question waits, the acceptance of the stage
+counted with them, and a click on it opens the task at the first of them. A
+stage alone has no such pill: **WAITS FOR YOU** says it.
 
-The offers waiting on the tasks a session holds, and on every task of the epic
-it leads, also stand in one list at the foot of its Conversation, under the
-prompt: **▸ Offers · 3**. A click opens them over that line, an offer to a tab,
-with its title, the task it was made on (a click on the number opens the
-task), its text and the same three buttons. The list is no taller than a third
-of the Conversation, and a long text scrolls inside it. Decide them one after
-another: a decided offer leaves the list, the task **Make a task** adds does
-not open, and once the last is decided the list goes. While Claude Code's
-picker stands in the Conversation, the list stays folded under it. After a
-click in the list, ← and → go over the offers, ↑ and ↓ over the buttons, Enter
-presses the one lit, and Esc folds the list and gives the keys back to the
-prompt.
+**Findings.** What a session finds beyond the task it holds it does not put off
+by itself: it offers it to you, once a fresh agent, the judge, has found it
+worth your time by the project's rules. What the judge found stands in yellow
+over the session's words. The finding stands in the task's conversation with
+**Make a task**, **Fix it here** and **Drop** under it. **Make a task** adds a
+deferred task, here or in the other project the finding names, and the task
+opens with the judge's words; **Fix it here** tells the session to do it in this
+task; **Drop** takes the finding off. The one the judge recommends wears a
+yellow ★, and hovering it says why; any of the three is still yours to press. A
+task does not close while one of its findings waits: **Accept**, **DONE**,
+**DROPPED** and closing its epic first list the findings left with the same
+buttons, and **Fix it here** among them keeps the task open for its session.
+
+**Questions.** When the choice is yours, a session asks you with its own
+answers, each on a line of its own, the one it recommends with a ★ and the
+reason on hover. Press an answer, or type your own in the field under them and
+press Enter; what you type is kept until you send it. Until you answer, the
+session does not go on to the next stage and the stage is not accepted:
+**Accept** is quiet, and **Answer first: question 2** over it takes you to the
+question. Words in the session's console answer too: the session closes the
+question with them, quoting you. A question marked **no need to answer** holds
+nothing, and accepting the stage takes it off; that is how a session asks
+whether to show you the work on Trial. Closing the task yourself takes its
+questions off as well.
+
+All that waits on the tasks a session holds, and on every task of the epic it
+leads, also stands in one list at the foot of its Conversation, under the
+prompt: **▸ To decide · 3**. A click opens it over that line, a tab for each:
+the questions, the findings and the stage to accept, with the task each belongs
+to (a click on the number opens the task), the text and the same buttons. The
+list is no taller than a third of the Conversation, and a long text scrolls
+inside it. Decide them one after another: a decided one leaves the list, the
+task **Make a task** adds does not open, and once the last is decided the list
+goes. While Claude Code's picker stands in the Conversation, the list stays
+folded under it. After a click in the list, ← and → go over the tabs, ↑ and ↓
+over the buttons and into the field of your own answer, Enter presses the one
+lit, and Esc folds the list and gives the keys back to the prompt.
 
 **Tasks waiting on others.** A task that cannot go on until other tasks of the
 tracker close waits on them: **WAITS #10** on its pill. **Waits on…** among the
@@ -241,11 +259,13 @@ pressed on a row, in a card or in a tab keeps only that tag's tasks. The tasks
 are not dragged: the **Epic** line in a task's card and tab moves it into
 another epic or out of any. A task you create scrolls into view; if the filter
 hides it, a line under the heading says so and **Show** brings the usual filter
-back. An epic stands in its block as a section at the top of the Agents panel,
-on a ground of its block's colour, as at the top of the Conversation; each of
-its tasks stands in it as a section inside another, in that colour a step on,
-as a nested section of the Agents panel takes its parent's: a ground of it and
-a line of it round it, a little apart from the next. The words of a row lean toward the
+back. Every block wears the band and the ground of a section of the Agents
+panel in the same colour. An epic stands in its block as a section inside
+another there: in the block's colour a step on, its ground a step stronger, no
+line round it; its tasks are rows on that ground, one right under another, as
+sessions in a section. A release stands in the **Releases** block the same
+way. A line round anything in the tracker's blocks is the blue frame of where
+you are. The words of a row lean toward the
 colour of what it stands on, as a row's in a section of the Agents panel: its
 block's colour, its epic's, or, in a release's section, that of the
 **Releases** block. Nothing quiet on a coloured plate keeps the grey: the pills
@@ -273,7 +293,8 @@ go, its tab leaves the session's page, and if you were on that tab, the centre
 takes you to the item's own
 place. A task moved into another epic moves to that epic's page. The rows of
 the items the centre is at stand in a blue frame, as a session's row does among
-the agents. The window remembers the page over a restart.
+the agents: an epic's or a release's round its whole section. A task of an epic
+in that frame wears its own only while its tab is shown. The window remembers the page over a restart.
 
 **Stages.** A task goes through the stages of a workflow, and the session
 working on it moves along them with `set_stage`, told at each stage what to do
@@ -301,31 +322,31 @@ panel a task's status comes with its stage after a dot, as IN PROGRESS · Build,
 an epic at a gate says WAITS FOR YOU, and a task's tab shows its stages as
 pills right under its title, its pill saying the status alone: passed with a
 tick, skipped with a cross and the reason in a tooltip, the current one solid
-and those ahead in a contour. A task or epic waiting at a gate offers **Accept
-stage** in its card and its tab, which lets the session go on, and **Return
-▾**, which sends it back to the current stage or an earlier one, in the tab
-with what you have typed in its comment field. A task's gate opens on your
-words too, as the quiet line under **Accept stage** says: end a line of your
-last words in the session's console or in the task's feed with "accept" and
-the gate's name, as in "accept design", or the words of your language,
-«проектирование принимаю» in Russian, and the session goes on. A bare "accept"
-accepts nothing: the name says which gate you accept. Each line is read by
-itself, so the next line may say something else, "take #143" for another task.
-Saqlume reads the words itself, not the session: a question, "looks fine" or
-words after them on their line accept nothing. Before them, write the changes
-you want first, as in "option A, accept design"; after them, the stages ahead
-to skip, as in "accept requirements, skip design": gates, or an optional stage
-the task went to by mistake. The stage's name may be inflected, and its key
-will do too. When your words speak of accepting but do not count, the feed
-offers **Accept “Design”** right under them, which does what **Accept stage**
-does. On the last stage, **Accept** is your word that the work is done, and so
-are your words with a line ending with "accept task": the session cleans up
-after itself and closes the task. No session closes a task before its last
-stage; you may, at any stage, after a question. When you close, drop or return
-a task, its session hears what the workflow says to do then. A task made before
-the tracker had stages keeps the old rules until a session moves it onto a
-stage. The standard workflow comes in English and Russian, in the app's
-language.
+and those ahead in a contour. A task or epic waiting at a gate offers
+**Accept** in its card and its tab, which lets the session go on, **Accept and
+skip “Plan”** where the next stage is an optional one, and **Return ▾**, which
+sends it back to the current stage or an earlier one, in the tab with what you
+have typed in its comment field. A task's gate opens on your words too, as the
+quiet line under **Accept** says: end a line of your last words in the
+session's console or in the task's feed with "accept" and the gate's name, as
+in "accept design", or the words of your language, «проектирование принимаю» in
+Russian, and the session goes on. A bare "accept" accepts nothing: the name
+says which gate you accept. Each line is read by itself, so the next line may
+say something else, "take #143" for another task. Saqlume reads the words
+itself, not the session: a question, "looks fine" or words after them on their
+line accept nothing. Before them, write the changes you want first, as in
+"option A, accept design"; after them, the stages ahead to skip, as in "accept
+requirements, skip design": gates, or an optional stage the task went to by
+mistake. The stage's name may be inflected, and its key will do too. When your
+words speak of accepting but do not count, the feed offers **Accept “Design”**
+right under them, which does what **Accept** does. On the last stage,
+**Accept** is your word that the work is done, and so are your words with a
+line ending with "accept task": the session cleans up after itself and closes
+the task. No session closes a task before its last stage; you may, at any
+stage, after a question. When you close, drop or return a task, its session
+hears what the workflow says to do then. A task made before the tracker had
+stages keeps the old rules until a session moves it onto a stage. The standard
+workflow comes in English and Russian, in the app's language.
 
 **Limits of a stage.** A stage may limit its rounds and its time: mark its
 heading `rounds: 3` and `limit: 4h` (or `45m`, `1h30m`), as the standard Review
@@ -413,24 +434,23 @@ and `set_release` gives the release its version as its title and, on the last
 stage, closes it. Once the lead has moved it onto a stage, the release gathers
 no more tasks, and the next task done makes a new next release; until it has a
 version, a started release is called by its number, as Release 9. The gate
-before Publish holds in either mode: its **Accept stage** lists the tasks of
-the release, and your press accepts those very tasks. A task moved into the
-release or out of it after that takes the acceptance back, and the release
-waits for you again. A task of it that is not done holds the release: it is not
-accepted, published or closed, and its card offers **Move the unfinished to the
-next** instead. Closed, the release goes into the archive with the list of what
-it shipped. **Release: next ▾** in a task's card, the rocket on its tab's
-bar, moves the task into
-another open release, into a **New release…** named by a version or a word,
-such as hotfix 0.5.1, or out of any; set before the task is done, it sends the
-task there rather than into the next. A release's tab lists its tasks, each
-with **Take out of the release** and **To release ▾**. A task for a bug in a
-shipped version can say so with **Found in release ▾**, the magnifier on the
-tab's bar, a list of the closed
-releases, newest first. `{releases: none}` on the workflow's Release heading,
-or no Release section at all, turns releases off: no task goes into one, and
-the releases already open stay in the block marked releases off and take no
-change until they are on again.
+before Publish holds in either mode: its **Accept** lists the tasks of the
+release, and your press accepts those very tasks. A task moved into the release
+or out of it after that takes the acceptance back, and the release waits for
+you again. A task of it that is not done holds the release: it is not accepted,
+published or closed, and its card offers **Move the unfinished to the next**
+instead. Closed, the release goes into the archive with the list of what it
+shipped. **Release: next ▾** in a task's card, the rocket on its tab's bar,
+moves the task into another open release, into a **New release…** named by a
+version or a word, such as hotfix 0.5.1, or out of any; set before the task is
+done, it sends the task there rather than into the next. A release's tab lists
+its tasks, each with **Take out of the release** and **To release ▾**. A task
+for a bug in a shipped version can say so with **Found in release ▾**, the
+magnifier on the tab's bar, a list of the closed releases, newest first.
+`{releases: none}` on the workflow's Release heading, or no Release section at
+all, turns releases off: no task goes into one, and the releases already open
+stay in the block marked releases off and take no change until they are on
+again.
 
 ▶ on an epic starts a session in the project's folder that leads the epic, and
 asks how it works: **With me** (it waits for your word at every gate of the
@@ -595,12 +615,13 @@ Conversation asks whether conversations are kept in memory only or on disk
 At the top of the Conversation, over its page, the summary says what the
 session is doing: its goal, which the agent writes itself through saqlume's
 `set_summary` tool, and your messages of the turn in up to three lines. Over
-them stand the tracker's tasks, epics and releases the session holds, drawn as
-the panel draws them, in the colours of their blocks. An epic or a release is a
+them stand the tracker's tasks, epics and releases the session holds, in the
+colours of their blocks. An epic or a release is a
 section: its number and title on its band, an epic's progress at the band's
 right, its tasks under the band. A task in an epic's section stands as a
 section inside another on the Agents panel: in its epic's colour a step on,
-as a nested section takes its parent's, with a line of that colour round it; one of
+as a nested section takes its parent's, with a line of that colour round it,
+which the panel does not draw; one of
 no epic stands on a plate of that colour, as a section at the top. Their words
 lean toward the colour they stand on, as a row's in a section of the Agents
 panel. On it stand its kind sign, which a press turns to the next kind,

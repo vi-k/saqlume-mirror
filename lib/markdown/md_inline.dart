@@ -82,6 +82,11 @@ abstract final class MdInk {
   /// желтым», «желтый из нашей палитры панелей» (the owner's task 252,
   /// 2026-12-10).
   static const otherSession = 1 << 38;
+
+  /// In the same yellow over a frame's own colour: what the judge found of
+  /// an offer, in a task's feed, «текст судьи должен быть виден. пусть пока
+  /// будет жёлтый цвет» (the owner's task 266, 2026-12-12).
+  static const judge = 1 << 39;
 }
 
 /// A code block's text as drawn, its lines joined by `\n`, with each

@@ -41,4 +41,7 @@
 {"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"decide_offer","number":167,"offer":1,"decision":"task"}}}
 {"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"decide_offer","number":167,"offer":2,"decision":"fix"}}}
 {"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"decide_offer","number":167,"offer":3,"decision":"drop"}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"answer_question","number":267,"offer":2,"option":1}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"answer_question","number":267,"offer":3,"text":"Tabs, but the acceptance last."}}}
+{"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"accept_stage","number":14,"stage":"design","since":3,"skip":"plan"}}}
 {"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"comment","number":14,"text":"Refunds first."},"typing":"claude 019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b"}}

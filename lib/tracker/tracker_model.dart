@@ -185,7 +185,27 @@ enum TrackerOfferState {
   open,
   task,
   fix,
-  drop;
+  drop,
+
+  /// A question the owner has to answer: it keeps the item on its stage.
+  ask,
+
+  /// A question the owner may leave: the next acceptance takes it away.
+  may,
+  answered,
+  withdrawn,
+
+  /// A question nobody answered and nobody asks any more.
+  lapsed;
+
+  /// Whether it is of a session's question (task 267), not of a finding.
+  bool get isQuestion => switch (this) {
+    open || task || fix || drop => false,
+    ask || may || answered || withdrawn || lapsed => true,
+  };
+
+  /// Whether it still waits for the owner.
+  bool get waits => this == open || this == ask || this == may;
 
   /// The state the helper named; one this build does not know reads as
   /// [open], as the helper's file reads it: an offer is not lost.
@@ -483,6 +503,28 @@ final class TrackerItem {
   List<int> get openOffers => [
     for (final offer in offers)
       if (offer.state == TrackerOfferState.open) offer.number,
+  ];
+
+  /// The numbers of the questions the owner has to answer (task 267): while
+  /// any waits, the item goes to no next stage and its acceptance is held.
+  List<int> get openQuestions => [
+    for (final offer in offers)
+      if (offer.state == TrackerOfferState.ask) offer.number,
+  ];
+
+  /// The numbers of all the questions that wait for the owner's answer,
+  /// those they may leave among them.
+  List<int> get askedQuestions => [
+    for (final offer in offers)
+      if (offer.state == TrackerOfferState.ask ||
+          offer.state == TrackerOfferState.may)
+        offer.number,
+  ];
+
+  /// The numbers of the findings and questions that wait for the owner.
+  List<int> get waitingOffers => [
+    for (final offer in offers)
+      if (offer.state.waits) offer.number,
   ];
 
   /// Where offer [number] of the item stands; none for one [offers] does
@@ -1941,11 +1983,16 @@ final class TrackerAcceptStage extends TrackerChange {
     required this.stage,
     required this.since,
     this.composition,
+    this.skip,
   });
 
   final int number;
   final String stage;
   final int since;
+
+  /// The key of the next stage, when the owner lets the session pass it
+  /// over as they accept this one (task 267).
+  final String? skip;
 
   /// The tasks of a release the owner accepted the composition of, by
   /// number, when [stage] is one a release's composition is accepted at;
@@ -1959,6 +2006,7 @@ final class TrackerAcceptStage extends TrackerChange {
     'stage': stage,
     'since': since,
     'composition': ?composition,
+    'skip': ?skip,
   };
 }
 
@@ -2176,6 +2224,39 @@ final class TrackerDecideOffer extends TrackerChange {
     'number': number,
     'offer': offer,
     'decision': decision.name,
+    if (!delivered) 'delivered': false,
+  };
+}
+
+/// The owner's answer to question [offer] of item [number] (task 267): the
+/// option pressed, counted from 1, whose words [said] are, or their own
+/// words, [said] with no [option]. Told to the holder as a decision on an
+/// offer is ([TrackerDecideOffer]), `noted` and `note_for` in the answer
+/// meaning the same; a question that ended is refused
+/// (`tracker_offer_decided`).
+final class TrackerAnswerQuestion extends TrackerChange {
+  const TrackerAnswerQuestion({
+    required this.number,
+    required this.offer,
+    required this.said,
+    this.option,
+    this.delivered = true,
+  });
+
+  final int number;
+  final int offer;
+  final int? option;
+  final String said;
+
+  /// See [TrackerAddTask.delivered].
+  final bool delivered;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'answer_question',
+    'number': number,
+    'offer': offer,
+    if (option case final option?) 'option': option else 'text': said,
     if (!delivered) 'delivered': false,
   };
 }

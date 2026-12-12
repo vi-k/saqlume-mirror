@@ -5,6 +5,7 @@ import '../console/session_words.dart' show recommendedSign;
 import '../core/ipc/helper_client.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_text.dart' show mdColumns;
+import '../panel/blocks/section_colours.dart' show SectionHue, sectionHueColour;
 import 'tracker_book.dart';
 import 'tracker_model.dart';
 import 'tracker_row_parts.dart' show trackerTasksIn;
@@ -15,21 +16,26 @@ import 'tracker_row_parts.dart' show trackerTasksIn;
 // item does not close: the window asks for the decisions first, and the
 // helper refuses a close that comes without them (`tracker_offers_open`).
 
-/// The decision the session that made an offer recommends the owner, and
-/// why, one line (task 185). It decides nothing: the owner presses any.
+/// The decision the owner is recommended on an offer, and why, one line
+/// (task 185). It decides nothing: the owner presses any.
 final class TrackerOfferAdvice {
-  const TrackerOfferAdvice(this.decision, {this.reason});
+  const TrackerOfferAdvice(this.decision, {this.reason, this.judged = false});
 
   final TrackerOfferDecision decision;
 
   /// None when the session gave no reason.
   final String? reason;
+
+  /// Whether a judge recommends it (task 266), as in every offer with a
+  /// verdict; else the session itself, in an offer from before the verdicts.
+  final bool judged;
 }
 
 /// An offer as its entry in the feed says it: a note whose first line is
 /// `offer <N> by <session>: <title>`, then `into: <path>` when it is for
 /// another project, `recommend: <decision>[: <reason>]` when the session
-/// named one, a blank line and its [text].
+/// named one, `verdict: <what the judge found>`, a blank line and its
+/// [text].
 final class TrackerOffer {
   const TrackerOffer({
     required this.number,
@@ -38,6 +44,7 @@ final class TrackerOffer {
     required this.text,
     this.project,
     this.advice,
+    this.verdict,
   });
 
   /// Its number among the item's offers, counted from 1.
@@ -52,19 +59,25 @@ final class TrackerOffer {
   /// item's own.
   final String? project;
 
-  /// The decision the session recommends; none when it named none.
+  /// The decision recommended to the owner; none when the session named
+  /// none.
   final TrackerOfferAdvice? advice;
+
+  /// What the judge found, one line (task 266); none in an offer from
+  /// before the verdicts.
+  final String? verdict;
 }
 
 /// The session's name runs to the first «: », as the helper reads it.
 final _offerHead = RegExp(r'^offer ([0-9]+) by ((?:(?!: ).)+): (.+)$');
 
 const _recommend = 'recommend: ';
+const _verdict = 'verdict: ';
 
 /// The offer note [text] makes; none for any other entry's words. A
-/// `recommend:` line before the blank one leaves the text whatever it says;
-/// a word the window does not know is no recommendation, as the helper
-/// reads it.
+/// `recommend:` or a `verdict:` line before the blank one leaves the text
+/// whatever it says; a word the window does not know is no recommendation,
+/// as the helper reads it.
 TrackerOffer? trackerOfferOf(String text) {
   final lines = text.replaceAll('\r', '').split('\n');
   final head = _offerHead.firstMatch(lines.first.trimRight());
@@ -82,6 +95,19 @@ TrackerOffer? trackerOfferOf(String text) {
     advice = _adviceOf(lines[at].substring(_recommend.length));
     at++;
   }
+  String? verdict;
+  if (at < lines.length && lines[at].startsWith(_verdict)) {
+    final said = lines[at].substring(_verdict.length).trim();
+    if (said.isNotEmpty) verdict = said;
+    at++;
+  }
+  if (verdict != null && advice != null) {
+    advice = TrackerOfferAdvice(
+      advice.decision,
+      reason: advice.reason,
+      judged: true,
+    );
+  }
   return TrackerOffer(
     number: number,
     by: head[2]!,
@@ -89,8 +115,33 @@ TrackerOffer? trackerOfferOf(String text) {
     text: lines.skip(at).join('\n').trim(),
     project: project,
     advice: advice,
+    verdict: verdict,
   );
 }
+
+/// The colour of what the judge says of an offer: its verdict and the star
+/// of the decision it recommends. «текст судьи должен быть виден. пусть пока
+/// будет жёлтый цвет» (the owner's task 266, 2026-12-12).
+Color trackerJudgeColour(Brightness brightness) =>
+    sectionHueColour(SectionHue.yellow, brightness);
+
+/// The words [label] of a press under an offer, its star in the judge's
+/// colour when [judged].
+TextSpan trackerOfferPressSpan(
+  String label, {
+  required bool judged,
+  required Brightness brightness,
+}) => judged && label.startsWith(recommendedSign)
+    ? TextSpan(
+        children: [
+          TextSpan(
+            text: recommendedSign,
+            style: TextStyle(color: trackerJudgeColour(brightness)),
+          ),
+          TextSpan(text: label.substring(recommendedSign.length)),
+        ],
+      )
+    : TextSpan(text: label);
 
 /// The recommendation of a `recommend:` line's [rest]: its decision, the
 /// word before the first «: », and its reason, all after it, when not
@@ -156,8 +207,9 @@ trackerOfferPresses(
   return (presses: presses, lines: line + 1);
 }
 
-/// The tip over the press [decision] the session recommends with [advice]:
-/// its reason, or that it recommends it; none for any other press.
+/// The tip over the press [decision] that [advice] recommends: who does, the
+/// judge or the session, and the reason when there is one; none for any
+/// other press.
 String? trackerOfferPressTip(
   AppLocalizations words,
   TrackerOfferDecision decision,
@@ -165,7 +217,9 @@ String? trackerOfferPressTip(
 ) {
   if (advice == null || advice.decision != decision) return null;
   return switch (advice.reason) {
+    final reason? when advice.judged => words.trackerOfferJudgeTip(reason),
     final reason? => words.trackerOfferRecommendedTip(reason),
+    null when advice.judged => words.trackerOfferJudgeTipBare,
     null => words.trackerOfferRecommendedTipBare,
   };
 }
@@ -346,14 +400,24 @@ List<TrackerItem> trackerOffersHolding(TrackerList list, TrackerChange change) {
 
 /// The words a refusal of the tracker is said by: the helper's own, but for
 /// a close refused for its open offers, which the window says in [words]
-/// (task 167).
-String trackerRefusalSaid(AppLocalizations? words, Object error) =>
-    switch (error) {
-      HelperProtocolException(code: 'tracker_offers_open') when words != null =>
-        words.trackerOffersOpenRefused,
-      HelperProtocolException(:final message) => message,
-      _ => '$error',
-    };
+/// (task 167); [answering], the refusal is of an answer to a question.
+String trackerRefusalSaid(
+  AppLocalizations? words,
+  Object error, {
+  bool answering = false,
+}) => switch (error) {
+  HelperProtocolException(code: 'tracker_offers_open') when words != null =>
+    words.trackerOffersOpenRefused,
+  // An acceptance a question holds, and an answer come too late (task
+  // 267).
+  HelperProtocolException(code: 'tracker_question_open') when words != null =>
+    words.trackerQuestionOpenRefused,
+  HelperProtocolException(code: 'tracker_offer_decided')
+      when words != null && answering =>
+    words.trackerQuestionEndedRefused,
+  HelperProtocolException(:final message) => message,
+  _ => '$error',
+};
 
 /// One open offer the dialog asks of: the item's number, the offer's, its
 /// title and the decision its session recommends, none when the feed did
@@ -627,7 +691,11 @@ class _OffersDialogState extends State<_OffersDialog> {
                           'tracker-offer-dialog-${offer.item}-${offer.offer}-'
                           '${decision.name}',
                         ),
-                        trackerOfferPressLabel(words, decision, offer.advice),
+                        trackerOfferPressSpan(
+                          trackerOfferPressLabel(words, decision, offer.advice),
+                          judged: offer.advice?.judged ?? false,
+                          brightness: theme.brightness,
+                        ),
                         _sending == null
                             ? () => _decide(offer, decision)
                             : null,
@@ -653,7 +721,7 @@ class _OffersDialogState extends State<_OffersDialog> {
   static Widget _button(
     ThemeData theme,
     Key key,
-    String label,
+    TextSpan label,
     VoidCallback? onPressed,
   ) => TextButton(
     key: key,
@@ -665,7 +733,7 @@ class _OffersDialogState extends State<_OffersDialog> {
       side: BorderSide(color: theme.colorScheme.outlineVariant),
     ),
     onPressed: onPressed,
-    child: Text(label, style: theme.textTheme.bodySmall),
+    child: Text.rich(label, style: theme.textTheme.bodySmall),
   );
 }
 

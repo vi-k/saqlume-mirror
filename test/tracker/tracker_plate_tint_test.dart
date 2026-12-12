@@ -1110,8 +1110,9 @@ void main() {
                   )
                   .decoration
               as BoxDecoration;
-      expect(section.color, tintedGround(theme, grey, depth: 1));
-      expect(section.border, Border.all(color: tintedOutline(grey)));
+      final inside = defaultSectionPaint.nested.colour(b);
+      expect(section.color, tintedGround(theme, inside, depth: 1));
+      expect(section.border, isNull);
     }
     await _teardown(tester, env);
   });

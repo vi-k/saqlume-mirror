@@ -377,6 +377,43 @@ void main() {
       expect(it.launched, hasLength(2), reason: 'the helper refused');
     });
 
+    // Task 157: a deferred task goes back in the plan once «Start» is
+    // pressed, before its mode and the launch; refused, nothing starts.
+    test('what comes before the launch comes after «Start», and a refusal '
+        'launches nothing', () async {
+      final it = await _Case().load();
+      final before = <int>[];
+      var refuse = false;
+      NewSessionForTracker putting() => NewSessionForTracker(
+        folder: '$_home/work/panel',
+        name: 'Pay',
+        prompt: 'Do task 5',
+        mode: TrackerMode.interactive,
+        title: 'Pay',
+        beforeLaunch: () async {
+          before.add(it.launched.length);
+          return !refuse;
+        },
+      );
+
+      it.answer = (ask) async => null;
+      await it.flow.start(putting());
+      expect(before, isEmpty, reason: 'cancelled');
+
+      it.answer = (ask) async => NewSessionChoice(
+        login: ask.preselected ?? ask.logins.first,
+        name: ask.name,
+      );
+      await it.flow.start(putting());
+      expect(before, [0], reason: 'before the launch');
+      expect(it.launched, hasLength(1));
+
+      refuse = true;
+      await it.flow.start(putting());
+      expect(before, hasLength(2));
+      expect(it.launched, hasLength(1), reason: 'the helper refused');
+    });
+
     test('a launch made is told to the tracker once it is made; one '
         'cancelled or refused is not', () async {
       final it = await _Case().load();

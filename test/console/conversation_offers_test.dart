@@ -15,11 +15,14 @@ import 'package:saqlume/console/session_words.dart' show recommendedSign;
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_grid_view.dart';
 import 'package:saqlume/panel/blocks/agents_block.dart' show markCalling;
+import 'package:saqlume/tracker/tracker_answer.dart';
 import 'package:saqlume/tracker/tracker_feed.dart' show TrackerActionWord;
 import 'package:saqlume/tracker/tracker_grid.dart';
-import 'package:saqlume/tracker/tracker_model.dart' show TrackerOfferDecision;
+import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_offers.dart';
+import 'package:saqlume/tracker/tracker_questions.dart';
 import 'package:saqlume/tracker/tracker_session_offers.dart';
+import 'package:saqlume/tracker/tracker_stage_actions.dart';
 
 // The offers under the prompt of a session's Conversation (task 219): the
 // line, the tabs, the height, the presses and the keys.
@@ -52,7 +55,13 @@ final class _Offers extends ChangeNotifier implements SessionOffers {
 
   final decided = <(SessionOfferKey, TrackerOfferDecision)>[];
   final opened = <(String, int)>[];
-  Completer<String?>? answer;
+  final answered = <(SessionOfferKey, int?, String)>[];
+  final accepted = <(SessionOfferKey, TrackerChange)>[];
+  Completer<String?>? going;
+
+  /// The answers typed, by offer, as the window's book keeps them.
+  final answers = <SessionOfferKey, String>{};
+  final _typed = ValueNotifier(0);
 
   @override
   List<SessionOffer> get offers => _offers;
@@ -65,8 +74,30 @@ final class _Offers extends ChangeNotifier implements SessionOffers {
   @override
   Future<String?> decide(SessionOffer offer, TrackerOfferDecision decision) {
     decided.add((offer.key, decision));
-    return answer?.future ?? Future.value();
+    return going?.future ?? Future.value();
   }
+
+  @override
+  Future<String?> answer(SessionOffer offer, int? option, String said) {
+    answered.add((offer.key, option, said));
+    return going?.future ?? Future.value();
+  }
+
+  @override
+  Future<String?> accept(SessionOffer offer, TrackerChange change) {
+    accepted.add((offer.key, change));
+    return going?.future ?? Future.value();
+  }
+
+  @override
+  TrackerAnswerTyped typed(SessionOffer offer) => TrackerAnswerTyped(
+    changes: _typed,
+    read: () => answers[offer.key] ?? '',
+    keep: (text) {
+      answers[offer.key] = text;
+      _typed.value++;
+    },
+  );
 
   @override
   void open(String project, int item) => opened.add((project, item));
@@ -95,6 +126,79 @@ SessionOffer _offer(
         )
       : null,
 );
+
+const _question = TrackerQuestion(
+  number: 2,
+  by: 'saqlume#207',
+  title: 'How to show the list?',
+  text: 'A long list is longer.',
+  options: ['Tabs', 'One long list'],
+  recommended: 1,
+  reason: 'The findings are in tabs.',
+);
+
+SessionOffer _asked(
+  int item,
+  int number, {
+  TrackerQuestion? question = _question,
+  bool optional = false,
+}) => SessionOffer(
+  project: _project,
+  item: item,
+  itemTitle: 'Task $item',
+  offer: number,
+  kind: SessionOfferKind.question,
+  question: question,
+  optional: optional,
+);
+
+/// The acceptance of task [item] at «Design», before the optional «Plan»,
+/// the questions [asked] holding it.
+SessionOffer _handed(int item, {List<int> asked = const [], String? by}) {
+  final actions = trackerStageActions(
+    TrackerItem.fromJson({
+      'number': item,
+      'folder': '$item-task',
+      'is_epic': false,
+      'epic': null,
+      'title': 'Task $item',
+      'status': 'review',
+      'order': 1024,
+      'stage': 'design',
+      'entered': ['design'],
+      'marked': true,
+      'wait_since': 4,
+      'offers': [
+        for (final number in asked) {'number': number, 'state': 'ask'},
+      ],
+    }),
+    TrackerWorkflowRef.fromJson({
+      'origin': 'standard',
+      'problems': <Object?>[],
+      'cycles': {
+        'task': [
+          {
+            'id': 'design',
+            'name': 'Design',
+            'gate': true,
+            'accept': 'accept design',
+          },
+          {'id': 'plan', 'name': 'Plan', 'optional': true},
+          {'id': 'acceptance', 'name': 'Acceptance', 'gate': true},
+        ],
+      },
+    }),
+  );
+  return SessionOffer(
+    project: _project,
+    item: item,
+    itemTitle: 'Task $item',
+    offer: 0,
+    kind: SessionOfferKind.acceptance,
+    actions: actions,
+    by: by,
+  );
+}
 
 final _long = List.filled(14, 'A line of the long text.').join('\n\n');
 
@@ -193,7 +297,7 @@ void main() {
     expect(tester.getSize(find.byType(ConversationOffers)).height, 0);
   });
 
-  testWidgets('folded: ▸ and «Предложения · 3» in the colour that calls the '
+  testWidgets('folded: ▸ and «Ждут решения · 3» in the colour that calls the '
       'owner, the prompt\'s rule under them, nothing else', (tester) async {
     await show(tester, _three);
     final sign = tester.widget<Text>(_key('conversation-offers-sign'));
@@ -201,7 +305,7 @@ void main() {
     final brightness = Theme.of(tester.element(find.byType(ConversationOffers)))
         .brightness;
     expect(sign.style!.color, markCalling(brightness));
-    final words = tester.widget<Text>(find.text('Предложения · 3'));
+    final words = tester.widget<Text>(find.text('Ждут решения · 3'));
     expect(words.style!.color, markCalling(brightness));
     final rule = tester.widget<PromptRule>(find.byType(PromptRule));
     expect(rule.colour, drawerLineColours(brightness, historyPaint).line);
@@ -238,7 +342,7 @@ void main() {
     );
     expect(shown.color, markCalling(brightness));
     expect(find.text('Offer 209/1'), findsOneWidget);
-    expect(find.text('#209 Task 209 · от saqlume#207'), findsOneWidget);
+    expect(find.text('#209 Task 209 · находка от saqlume#207'), findsOneWidget);
     // A press on it again folds them.
     await tester.tap(_key('conversation-offers-line'));
     await tester.pump();
@@ -285,7 +389,7 @@ void main() {
       );
       expect(height(_three, no: {_three[0].key: 'Refused.'}), 8);
       expect(height(const []), 0);
-      // Unread: «Предложение 1», and no text.
+      // Unread: «Находка 1», and no text.
       expect(height([_offer(5, 1, read: false)]), 3);
     });
 
@@ -354,7 +458,7 @@ void main() {
     testWidgets('a press decides the offer shown; its presses are quiet and '
         'take no second press till it went', (tester) async {
       await show(tester, _three, start: const OffersPlace(open: true));
-      final answer = offers.answer = Completer<String?>();
+      final answer = offers.going = Completer<String?>();
       await tester.tap(_key('conversation-offer-drop'));
       await tester.pump();
       expect(offers.decided, [(_three[0].key, TrackerOfferDecision.drop)]);
@@ -382,7 +486,7 @@ void main() {
       tester,
     ) async {
       await show(tester, _three, start: const OffersPlace(open: true));
-      offers.answer = Completer<String?>()..complete('Already decided.');
+      offers.going = Completer<String?>()..complete('Already decided.');
       await tester.tap(_key('conversation-offer-task'));
       await tester.pump();
       final refusal = tester.widget<Text>(find.text('Already decided.'));
@@ -393,7 +497,7 @@ void main() {
         tester.getRect(_key('conversation-offer-presses')).bottom,
       );
       // The next press lets it go.
-      offers.answer = Completer<String?>();
+      offers.going = Completer<String?>();
       await tester.tap(_key('conversation-offer-drop'));
       await tester.pump();
       expect(find.text('Already decided.'), findsNothing);
@@ -432,12 +536,12 @@ void main() {
       );
     });
 
-    testWidgets('an offer not read yet is «Предложение 1», its presses '
+    testWidgets('an offer not read yet is «Находка 1», its presses '
         'work', (tester) async {
       await show(tester, [
         _offer(5, 1, read: false),
       ], start: const OffersPlace(open: true));
-      expect(find.text('Предложение 1'), findsOneWidget);
+      expect(find.text('Находка 1'), findsOneWidget);
       expect(find.text('#5 Task 5'), findsOneWidget);
       await tester.tap(_key('conversation-offer-fix'));
       await tester.pump();
@@ -459,7 +563,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.text('Offer 237/1'), findsOneWidget);
-      expect(find.text('Предложения · 2'), findsOneWidget);
+      expect(find.text('Ждут решения · 2'), findsOneWidget);
       expect(told.last, OffersPlace(open: true, shown: _three[2].key));
       offers.offers = [_three[0]];
       await tester.pump();
@@ -480,7 +584,7 @@ void main() {
       expect(told.last, const OffersPlace());
       offers.offers = [_three[1]];
       await tester.pump();
-      expect(find.text('Предложения · 1'), findsOneWidget);
+      expect(find.text('Ждут решения · 1'), findsOneWidget);
       expect(_key('conversation-offers-open'), findsNothing);
     });
   });
@@ -683,6 +787,285 @@ void main() {
       await tester.pump();
       expect(told, isEmpty);
       expect(keysBack, 1);
+    });
+  });
+
+  // Task 267: a session's questions and the acceptance of a stage beside
+  // the findings.
+  group('a question', () {
+    Finder field() => find.descendant(
+      of: _key('tracker-question-2-own'),
+      matching: find.byType(EditableText),
+    );
+    const open = OffersPlace(open: true);
+
+    testWidgets('its tab says who asks, its text, the answers on lines of '
+        'their own, and the field under them', (tester) async {
+      await show(tester, [
+        _asked(267, 2),
+        _asked(267, 3, optional: true),
+        _offer(267, 1),
+        _handed(267),
+      ], start: open);
+      expect(find.text('#267/2'), findsOneWidget);
+      expect(find.text('#267/3'), findsOneWidget);
+      expect(find.text('#267/1'), findsOneWidget);
+      expect(find.text('#267'), findsOneWidget);
+      expect(find.text('Ждут решения · 4'), findsOneWidget);
+      expect(find.text('How to show the list?'), findsOneWidget);
+      expect(
+        find.text('#267 Task 267 · вопрос от saqlume#207'),
+        findsOneWidget,
+      );
+      final first = tester.getRect(_key('tracker-question-2-1'));
+      final second = tester.getRect(_key('tracker-question-2-2'));
+      final own = tester.getRect(_key('tracker-question-2-own'));
+      expect(find.text('★ Tabs'), findsOneWidget);
+      expect(second.top, moreOrLessEquals(first.bottom));
+      expect(own.top, moreOrLessEquals(second.bottom));
+      expect(own.bottom, moreOrLessEquals(line(tester).top));
+
+      await tester.tap(_key('conversation-offers-tab-267-3'));
+      await tester.pump();
+      // The line wraps at the block's edge.
+      expect(
+        tester
+            .widgetList<Text>(
+              find.descendant(
+                of: _key('conversation-offer-from'),
+                matching: find.byType(Text),
+              ),
+            )
+            .map((text) => text.data ?? text.textSpan!.toPlainText())
+            .join(' '),
+        '#267 Task 267 · вопрос от saqlume#207 · можно не отвечать',
+      );
+    });
+
+    testWidgets('a press answers with its option', (tester) async {
+      await show(tester, [_asked(267, 2)], start: open);
+      await tester.tap(_key('tracker-question-2-2'));
+      await tester.pump();
+      expect(offers.answered, [
+        ((project: _project, item: 267, offer: 2), 2, 'One long list'),
+      ]);
+    });
+
+    testWidgets('the arrows go over the answers into the field and out of '
+        'it; Enter sends the one lit, or the words typed', (tester) async {
+      await show(tester, [_asked(267, 2)], start: open);
+      await tester.tap(find.text('How to show the list?'));
+      await tester.pump();
+      bool lit(int option) => tester
+          .widget<TrackerActionWord>(_key('tracker-question-2-$option'))
+          .lit;
+      FocusNode focus() => tester.widget<EditableText>(field()).focusNode;
+      Future<void> press(LogicalKeyboardKey key) async {
+        await tester.sendKeyEvent(key);
+        await tester.pump();
+      }
+
+      await press(LogicalKeyboardKey.arrowDown);
+      expect(lit(1), isTrue);
+      await press(LogicalKeyboardKey.arrowDown);
+      expect(lit(2), isTrue);
+      await press(LogicalKeyboardKey.arrowDown);
+      expect(lit(2), isFalse);
+      expect(focus().hasFocus, isTrue);
+      await press(LogicalKeyboardKey.arrowUp);
+      expect(focus().hasFocus, isFalse);
+      expect(lit(2), isTrue);
+      await press(LogicalKeyboardKey.enter);
+      expect(offers.answered.single.$2, 2);
+
+      offers.answered.clear();
+      await press(LogicalKeyboardKey.arrowDown);
+      await tester.enterText(field(), 'To decide');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      expect(offers.answered, [
+        ((project: _project, item: 267, offer: 2), null, 'To decide'),
+      ]);
+      expect(keysBack, 0);
+    });
+
+    testWidgets('←, → and the space in the field are the words\' own; Tab '
+        'leaves it for the next tab', (tester) async {
+      await show(tester, [_asked(267, 2), _offer(267, 1)], start: open);
+      await tester.tap(field());
+      await tester.pump();
+      told.clear();
+      await tester.enterText(field(), 'Two words');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      expect(told, isEmpty);
+      expect(offers.answered, isEmpty);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(told.last.shown, (project: _project, item: 267, offer: 1));
+      // The keys are in the list still.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(told.last.shown, (project: _project, item: 267, offer: 2));
+      expect(tester.widget<EditableText>(field()).controller.text, 'Two words');
+    });
+
+    testWidgets('answered, the tab goes and the keys stay in the list', (
+      tester,
+    ) async {
+      await show(tester, [_asked(267, 2), _offer(267, 1)], start: open);
+      await tester.tap(field());
+      await tester.enterText(field(), 'To decide');
+      offers.going = Completer();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      offers.offers = [_offer(267, 1)];
+      offers.going!.complete(null);
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Offer 267/1'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(
+        tester.widget<TrackerActionWord>(_key('conversation-offer-task')).lit,
+        isTrue,
+      );
+    });
+
+    testWidgets('refused, the words stay and it says why', (tester) async {
+      await show(tester, [_asked(267, 2)], start: open);
+      offers.going = Completer();
+      await tester.tap(field());
+      await tester.enterText(field(), 'To decide');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      offers.going!.complete('На вопрос уже ответили.');
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('На вопрос уже ответили.'), findsOneWidget);
+      expect(tester.widget<EditableText>(field()).controller.text, 'To decide');
+      expect(tester.widget<EditableText>(field()).focusNode.hasFocus, isTrue);
+    });
+
+    testWidgets('its feed not read, it is «Вопрос 2» with the field alone', (
+      tester,
+    ) async {
+      await show(tester, [_asked(267, 2, question: null)], start: open);
+      expect(find.text('Вопрос 2'), findsOneWidget);
+      expect(_key('tracker-question-2-1'), findsNothing);
+      expect(field(), findsOneWidget);
+      await tester.tap(find.text('Вопрос 2'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(tester.widget<EditableText>(field()).focusNode.hasFocus, isTrue);
+    });
+
+    testWidgets('Escape in the field folds the list, as anywhere in it', (
+      tester,
+    ) async {
+      await show(tester, [_asked(267, 2)], start: open);
+      await tester.tap(field());
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(told.last, const OffersPlace());
+      expect(keysBack, 1);
+    });
+
+    for (final locale in AppLocalizations.supportedLocales) {
+      testWidgets('six long answers stand in a narrow Conversation '
+          '($locale)', (tester) async {
+        await show(
+          tester,
+          [
+            _asked(
+              267,
+              2,
+              question: TrackerQuestion(
+                number: 2,
+                by: 'saqlume#207',
+                title: 'How to show the list?',
+                text: _long,
+                options: [
+                  for (var i = 1; i <= 6; i++)
+                    '$i. An answer which takes more than one line here',
+                ],
+                recommended: 3,
+              ),
+            ),
+            _handed(267, by: 'saqlume#207'),
+          ],
+          start: open,
+          width: 300,
+          locale: locale,
+        );
+        expect(tester.takeException(), isNull);
+        final own = tester.getRect(_key('tracker-question-2-own'));
+        expect(own.bottom, moreOrLessEquals(line(tester).top));
+        var above = double.negativeInfinity;
+        for (var i = 1; i <= 6; i++) {
+          final rect = tester.getRect(_key('tracker-question-2-$i'));
+          expect(rect.top, greaterThanOrEqualTo(above - 0.01));
+          above = rect.bottom;
+        }
+        expect(own.top, greaterThanOrEqualTo(above - 0.01));
+      });
+    }
+  });
+
+  group('the acceptance of a stage', () {
+    const open = OffersPlace(open: true);
+
+    testWidgets('says the stage, who handed it over and the words that '
+        'accept it; a press accepts, the other lets the next be skipped', (
+      tester,
+    ) async {
+      await show(tester, [_handed(267, by: 'saqlume')], start: open);
+      expect(find.text('Принять этап «Design»?'), findsOneWidget);
+      expect(
+        find.text('#267 Task 267 · приёмка, сдал saqlume'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('или напишите «'), findsOneWidget);
+      await tester.tap(_key('conversation-accept-accept'));
+      await tester.pump();
+      await tester.tap(_key('conversation-accept-acceptSkip'));
+      await tester.pump();
+      expect(
+        [for (final (_, change) in offers.accepted) change.toJson()['skip']],
+        [null, 'plan'],
+      );
+      expect(offers.accepted.first.$1, (
+        project: _project,
+        item: 267,
+        offer: 0,
+      ));
+    });
+
+    testWidgets('held by a question, its presses are quiet and the line over '
+        'them shows the question', (tester) async {
+      const handed = (project: _project, item: 267, offer: 0);
+      await show(tester, [
+        _asked(267, 2),
+        _handed(267, asked: const [2]),
+      ], start: const OffersPlace(open: true, shown: handed));
+      expect(
+        tester
+            .widget<TrackerActionWord>(_key('conversation-accept-accept'))
+            .enabled,
+        isFalse,
+      );
+      await tester.tap(_key('conversation-accept-accept'));
+      await tester.pump();
+      expect(offers.accepted, isEmpty);
+      // The keys go over what can be pressed alone.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(told.last.shown, (project: _project, item: 267, offer: 2));
+      expect(find.text('How to show the list?'), findsOneWidget);
     });
   });
 }

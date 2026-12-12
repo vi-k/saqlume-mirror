@@ -487,3 +487,50 @@ String mdSlug(String heading) => heading
     .toLowerCase()
     .replaceAll(_notInSlug, '')
     .replaceAll(' ', '-');
+
+/// [text] in lines of [columns] cells, as the console's grid sets them: a
+/// word that does not fit after another on the next line, one longer than
+/// a line cut at its edge. What lays its plain lines so counts them
+/// so too: its height is the same as what it draws.
+List<String> consoleWrap(String text, int columns) {
+  final most = math.max(1, columns);
+  final lines = <String>[];
+  for (final paragraph in text.split('\n')) {
+    var line = '';
+    var width = 0;
+    for (final word in paragraph.split(' ')) {
+      var rest = word;
+      var restWidth = mdColumns(rest);
+      final room = width == 0 ? most : most - width - 1;
+      if (restWidth <= room) {
+        line = width == 0 ? rest : '$line $rest';
+        width += (width == 0 ? 0 : 1) + restWidth;
+        continue;
+      }
+      if (width > 0) {
+        lines.add(line);
+        line = '';
+        width = 0;
+      }
+      // Longer than a line: cut at its edge.
+      while (restWidth > most) {
+        var cut = '';
+        var cutWidth = 0;
+        for (final rune in rest.runes) {
+          final char = String.fromCharCode(rune);
+          final charWidth = mdColumns(char);
+          if (cutWidth + charWidth > most && cut.isNotEmpty) break;
+          cut += char;
+          cutWidth += charWidth;
+        }
+        lines.add(cut);
+        rest = rest.substring(cut.length);
+        restWidth = mdColumns(rest);
+      }
+      line = rest;
+      width = restWidth;
+    }
+    lines.add(line);
+  }
+  return lines;
+}

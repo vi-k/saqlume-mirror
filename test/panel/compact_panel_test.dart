@@ -241,17 +241,13 @@ void main() {
       final grey = defaultSectionPaint.colour(theme.brightness);
       BoxDecoration of(Finder box) =>
           tester.widget<DecoratedBox>(box).decoration as BoxDecoration;
-      // Half way from the side's own colour to a section's grey: the
-      // owner's word of 2026-11-09, «цвета фона блоков правой панели сделай
-      // ближе к цвету панели».
-      expect(
-        of(grounds.first).color,
-        Color.lerp(theme.colorScheme.surface, tintedGround(theme, grey), 0.5),
-      );
+      // The ground and the band of a grey section of the agents: the
+      // owner's word of 2026-12-11, «и заголовок, и фон должны быть такими
+      // же, как в агентах» (task 268). Half way to the side's own colour
+      // till then.
+      expect(of(grounds.first).color, tintedGround(theme, grey));
       expect(of(grounds.first).borderRadius, BorderRadius.circular(6));
-      // The band in the section's colour over it: darker for a moment, and
-      // back at his word of that day, «верни цвет заголовков».
-      expect(of(bands.first).color, grey.withValues(alpha: 0.22));
+      expect(of(bands.first).color, headingBand(theme, grey));
 
       // The chevron at the right end of the band, as far in from it as the
       // name is from its left end.
@@ -300,11 +296,8 @@ void main() {
       // одинаково и на левой, и на правой панели».
       await open(tester, snapshot: snapshotJson());
       expect(grounds, findsWidgets);
-      expect(
-        of(grounds.first).color,
-        Color.lerp(theme.colorScheme.surface, tintedGround(theme, grey), 0.5),
-      );
-      expect(of(bands.first).color, grey.withValues(alpha: 0.22));
+      expect(of(grounds.first).color, tintedGround(theme, grey));
+      expect(of(bands.first).color, headingBand(theme, grey));
     });
 
     testWidgets('every block that folds wears a sign of its own', (
@@ -9970,7 +9963,11 @@ void main() {
         of: copy,
         matching: find.byType(IconButton),
       );
-      final shape = tester.widget<IconButton>(button).style!.shape!.resolve({});
+      final shape = tester
+          .widget<Material>(
+            find.descendant(of: button, matching: find.byType(Material)).first,
+          )
+          .shape;
       expect(shape, isA<RoundedRectangleBorder>());
       final line = tester.getRect(
         find.ancestor(of: copy, matching: find.byType(Row)).first,

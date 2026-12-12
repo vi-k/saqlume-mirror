@@ -10,13 +10,16 @@ import '../l10n/app_localizations.dart';
 import '../markdown/md_doc.dart' show MdLook;
 import '../markdown/md_glyphs.dart' show timeColour;
 import '../markdown/md_grid_view.dart';
-import '../markdown/md_text.dart' show mdColumns;
+import '../markdown/md_text.dart' show consoleWrap, mdColumns;
 import '../panel/blocks/agents_block.dart' show markCalling;
+import '../tracker/tracker_answer.dart';
 import '../tracker/tracker_feed.dart' show TrackerActionWord;
 import '../tracker/tracker_grid.dart';
-import '../tracker/tracker_model.dart' show TrackerOfferDecision;
+import '../tracker/tracker_model.dart' show TrackerChange, TrackerOfferDecision;
 import '../tracker/tracker_offers.dart';
+import '../tracker/tracker_questions.dart' show trackerQuestionPresses;
 import '../tracker/tracker_session_offers.dart';
+import '../tracker/tracker_stage_actions.dart';
 import 'console_font.dart';
 import 'console_link.dart';
 import 'console_palette.dart';
@@ -26,8 +29,9 @@ import 'drawer_line.dart';
 import 'offers_place.dart';
 import 'prompt_rule.dart';
 
-/// The open offers of the items a session holds or leads
-/// ([trackerSessionOffers]), for its Conversation to list under its prompt
+/// What waits for the owner's decision on the items a session holds or
+/// leads ([trackerSessionOffers]): its questions, its findings and the
+/// stages handed over, for its Conversation to list under its prompt
 /// ([ConversationOffers]), told anew as they change wherever they were
 /// decided (task 219).
 abstract interface class SessionOffers implements Listenable {
@@ -43,55 +47,19 @@ abstract interface class SessionOffers implements Listenable {
   /// feed does: the refusal in the owner's words, or none once it went.
   Future<String?> decide(SessionOffer offer, TrackerOfferDecision decision);
 
+  /// Sends the owner's answer to the question [offer] is: [option] pressed,
+  /// counted from 1, whose words [said] are, or [said], their own (task
+  /// 267). The refusal, or none, as [decide].
+  Future<String?> answer(SessionOffer offer, int? option, String said);
+
+  /// Sends [change], the acceptance [offer] is, the same.
+  Future<String?> accept(SessionOffer offer, TrackerChange change);
+
+  /// The owner's own answer typed to the question [offer] is, not sent.
+  TrackerAnswerTyped typed(SessionOffer offer);
+
   /// Opens the tab of item [item] of [project], as `#12` on the page does.
   void open(String project, int item);
-}
-
-/// [text] in lines of [columns] cells, as the console's grid sets them: a
-/// word that does not fit after another on the next line, one longer than
-/// a line cut at its edge. The block lays its plain lines so, and counts
-/// them so ([offersHeight]): its height is the same as what it draws.
-List<String> consoleWrap(String text, int columns) {
-  final most = math.max(1, columns);
-  final lines = <String>[];
-  for (final paragraph in text.split('\n')) {
-    var line = '';
-    var width = 0;
-    for (final word in paragraph.split(' ')) {
-      var rest = word;
-      var restWidth = mdColumns(rest);
-      final room = width == 0 ? most : most - width - 1;
-      if (restWidth <= room) {
-        line = width == 0 ? rest : '$line $rest';
-        width += (width == 0 ? 0 : 1) + restWidth;
-        continue;
-      }
-      if (width > 0) {
-        lines.add(line);
-        line = '';
-        width = 0;
-      }
-      // Longer than a line: cut at its edge.
-      while (restWidth > most) {
-        var cut = '';
-        var cutWidth = 0;
-        for (final rune in rest.runes) {
-          final char = String.fromCharCode(rune);
-          final charWidth = mdColumns(char);
-          if (cutWidth + charWidth > most && cut.isNotEmpty) break;
-          cut += char;
-          cutWidth += charWidth;
-        }
-        lines.add(cut);
-        rest = rest.substring(cut.length);
-        restWidth = mdColumns(rest);
-      }
-      line = rest;
-      width = restWidth;
-    }
-    lines.add(line);
-  }
-  return lines;
 }
 
 /// The lines the [labels] of [ConsoleTabs] take in [columns] cells: each a
@@ -111,21 +79,102 @@ int consoleTabsLines(List<String> labels, int columns) {
   return lines;
 }
 
-/// A tab's label: `#<item>/<offer>`.
-String offerTabLabel(SessionOffer offer) => '#${offer.item}/${offer.offer}';
+/// A tab's label: `#<item>/<offer>`; `#<item>` of an acceptance.
+String offerTabLabel(SessionOffer offer) =>
+    offer.kind == SessionOfferKind.acceptance
+    ? '#${offer.item}'
+    : '#${offer.item}/${offer.offer}';
 
-/// The title of [offer]'s tab: its note's, or «Offer 1» while the feed is
-/// not read.
+/// The title of [offer]'s tab: its note's, or «Finding 1» or «Question 1»
+/// while the feed is not read; the stage an acceptance is of.
 String offerTitle(AppLocalizations words, SessionOffer offer) =>
-    offer.note?.title ?? words.trackerOfferNumber(offer.offer);
+    switch (offer.kind) {
+      SessionOfferKind.question =>
+        offer.question?.title ?? words.trackerQuestionNumber(offer.offer),
+      SessionOfferKind.finding =>
+        offer.note?.title ?? words.trackerOfferNumber(offer.offer),
+      SessionOfferKind.acceptance => switch (offer.actions) {
+        final actions? when !actions.accept && actions.stage != null =>
+          words.conversationAcceptStage(actions.nameOf(actions.stage!)),
+        _ => words.conversationAcceptTask,
+      },
+    };
 
-/// Where [offer] comes from: `#209 The task · by saqlume#207`, the number
-/// the link to its task.
-String offerFrom(AppLocalizations words, SessionOffer offer) =>
-    '#${offer.item} ${switch (offer.note) {
-      final note? => words.conversationOfferFrom(offer.itemTitle, note.by),
-      null => offer.itemTitle,
-    }}';
+/// Where [offer] comes from: `#209 The task · finding from saqlume#207`,
+/// the number the link to its task.
+String offerFrom(AppLocalizations words, SessionOffer offer) {
+  final title = offer.itemTitle;
+  final from = switch (offer.kind) {
+    SessionOfferKind.question => switch (offer.question) {
+      final question? => words.conversationQuestionFrom(title, question.by),
+      null => title,
+    },
+    SessionOfferKind.finding => switch (offer.note) {
+      final note? => words.conversationOfferFrom(title, note.by),
+      null => title,
+    },
+    SessionOfferKind.acceptance => switch (offer.by) {
+      final by? => words.conversationAcceptanceFrom(title, by),
+      null => words.conversationAcceptanceOf(title),
+    },
+  };
+  return '#${offer.item} $from'
+      '${offer.optional ? ' · ${words.trackerQuestionOptional}' : ''}';
+}
+
+/// The quiet line under where [offer] comes from: the project a finding is
+/// for when another, or the words that accept the stage as its press does
+/// ([trackerStageByWordLine]); none for any other.
+String? offerAside(AppLocalizations words, SessionOffer offer) =>
+    switch (offer.kind) {
+      SessionOfferKind.question => null,
+      SessionOfferKind.finding => switch (offer.note?.project) {
+        final project? => words.trackerOfferInto(project),
+        null => null,
+      },
+      SessionOfferKind.acceptance => switch (offer.actions) {
+        final actions? => trackerStageByWordLine(words, actions),
+        null => null,
+      },
+    };
+
+/// The words [offer]'s session wrote under its title.
+String? offerText(SessionOffer offer) =>
+    offer.question?.text ?? offer.note?.text;
+
+/// The lines the presses of [offer] take, [columns] cells wide.
+int offerPressLines(AppLocalizations words, SessionOffer offer, int columns) =>
+    switch (offer.kind) {
+      SessionOfferKind.question => trackerQuestionPresses(
+        offer.question,
+        columns,
+      ).lines,
+      SessionOfferKind.finding => trackerOfferPresses(
+        words,
+        offer.note?.advice,
+        columns,
+      ).lines,
+      SessionOfferKind.acceptance => trackerAcceptancePresses(
+        words,
+        offer.actions ?? TrackerStageActions.none,
+        columns,
+      ).lines,
+    };
+
+/// What the judge found of the offer [note] says, in the lines it takes in
+/// [columns] cells, code's marks left out; none with no verdict (task 266).
+/// It stands over the text, which scrolls and gives way first.
+List<String> offerVerdictLines(
+  AppLocalizations words,
+  TrackerOffer? note,
+  int columns,
+) => switch (note?.verdict) {
+  final verdict? => consoleWrap(
+    '${words.trackerOfferJudge} ${verdict.replaceAll('`', '')}',
+    columns,
+  ),
+  null => const [],
+};
 
 /// The cells of the text of an offer [width] wide in [cell]s: as
 /// `RenderMdGrid` lays it a cell in, inside its insets.
@@ -158,19 +207,16 @@ int offersHeight({
         ], columns);
   var most = 0;
   for (final offer in offers) {
-    final note = offer.note;
     final lines =
         tabs +
         consoleWrap(offerTitle(words, offer), wide).length +
         consoleWrap(offerFrom(words, offer), wide).length +
-        switch (note?.project) {
-          final project? => consoleWrap(
-            words.trackerOfferInto(project),
-            wide,
-          ).length,
+        switch (offerAside(words, offer)) {
+          final aside? => consoleWrap(aside, wide).length,
           null => 0,
         } +
-        offerTextLines(note?.text, textColumns) +
+        offerVerdictLines(words, offer.note, wide).length +
+        offerTextLines(offerText(offer), textColumns) +
         presses +
         switch (refused[offer.key]) {
           final refusal? => consoleWrap(refusal, wide).length,
@@ -183,17 +229,14 @@ int offersHeight({
 
 /// The lines the presses of the offers take, [columns] cells wide: as
 /// many as those of the tab whose presses take the most
-/// ([trackerOfferPresses]).
+/// ([offerPressLines]).
 int offersPressLines(
   List<SessionOffer> offers,
   int columns,
   AppLocalizations words,
 ) => offers.fold(
   1,
-  (most, offer) => math.max(
-    most,
-    trackerOfferPresses(words, offer.note?.advice, columns).lines,
-  ),
+  (most, offer) => math.max(most, offerPressLines(words, offer, columns)),
 );
 
 /// The lines of an offer's [text] on the grid, [columns] cells wide
@@ -223,6 +266,12 @@ int offerTextLines(String? text, int columns) {
 /// on hover. As high as the longest tab, no higher than [place] lets it
 /// ([offersHeight], «Х-Б»): ←/→ move neither the prompt nor the page.
 ///
+/// A question's tab (task 267) has its answers at the foot, each on lines of
+/// its own, and under them the field for the owner's own, whose words its
+/// feed shows too ([SessionOffers.typed]); an acceptance's, the presses of
+/// the item's card, quiet under the line that names the question they wait
+/// for while one holds them.
+///
 /// A press decides as the feed's does ([SessionOffers.decide]), the offer's
 /// presses quiet till it went; then its tab goes with the list that says it
 /// decided, and the one that stood right of it is shown, or the one left
@@ -230,7 +279,8 @@ int offerTextLines(String? text, int columns) {
 /// the whole block goes, and is folded when the next comes («Н-А»).
 ///
 /// The keys come to it with a press in it ([focusNode]): ←/→ and Tab over
-/// the tabs, ↓/↑ over the presses, Enter or Space presses the one lit,
+/// the tabs, ↓/↑ over the presses, ↓ past a question's last answer into its
+/// field and ↑ out of it, Enter or Space presses the one lit,
 /// Escape folds them, open, and gives the keys back ([onKeysBack]), as a
 /// press on their line that folds them does, Command-C copies what the text has chosen. Nothing hints at them: «убери их» (the owner, 2026-12-10).
 class ConversationOffers extends StatefulWidget {
@@ -279,6 +329,9 @@ class _ConversationOffersState extends State<ConversationOffers> {
         skipTraversal: true,
       ));
 
+  /// The keys of the field for the owner's own answer, within [_focus]'s.
+  final _typing = FocusNode(debugLabel: 'conversation-answer');
+
   /// What the text has chosen, for Command-C: the text takes no keys.
   final _chosen = MdGridChosen();
 
@@ -291,8 +344,8 @@ class _ConversationOffersState extends State<ConversationOffers> {
   /// The refusals, by offer, till its next press or till it is decided.
   final _refused = <SessionOfferKey, String>{};
 
-  /// The press the keys lit.
-  TrackerOfferDecision? _lit;
+  /// The press the keys lit, by its place among those of the tab shown.
+  int? _lit;
 
   /// The offers as they were told last: the tab that stood right of one
   /// gone is found here.
@@ -307,6 +360,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
     super.initState();
     widget.offers.addListener(_changed);
     _focus.addListener(_keysMoved);
+    _typing.addListener(_keysMoved);
     _order = [for (final offer in widget.offers.offers) offer.key];
     _forgetDone(building: true);
   }
@@ -334,6 +388,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
     widget.offers.removeListener(_changed);
     _focus.removeListener(_keysMoved);
     _ownFocus?.dispose();
+    _typing.dispose();
     _chosen.dispose();
     _itemLink.dispose();
     super.dispose();
@@ -341,7 +396,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
 
   void _keysMoved() {
     if (!mounted) return;
-    if (!_focus.hasFocus) _lit = null;
+    if (!_focus.hasFocus || _typing.hasFocus) _lit = null;
     setState(() {});
   }
 
@@ -474,19 +529,83 @@ class _ConversationOffersState extends State<ConversationOffers> {
     _tell(OffersPlace(open: true, shown: offer.key));
   }
 
-  Future<void> _decide(
+  Future<void> _decide(SessionOffer offer, TrackerOfferDecision decision) =>
+      _send(offer, () => widget.offers.decide(offer, decision));
+
+  Future<void> _answer(SessionOffer offer, int? option, String said) async {
+    await _send(offer, () => widget.offers.answer(offer, option, said));
+    // The field goes with its question: the keys stay in the list.
+    if (mounted && _typing.hasFocus && !_refused.containsKey(offer.key)) {
+      _focus.requestFocus();
+    }
+  }
+
+  void _accept(SessionOffer offer, TrackerAcceptance press) {
+    final actions = offer.actions;
+    if (actions == null) return;
+    switch (press) {
+      case TrackerAcceptance.answerFirst:
+        final asked = actions.asked.firstOrNull;
+        for (final other in widget.offers.offers) {
+          if (other.project == offer.project &&
+              other.item == offer.item &&
+              other.offer == asked) {
+            _show(other);
+            return;
+          }
+        }
+      case TrackerAcceptance.accept || TrackerAcceptance.acceptSkip:
+        final change = press == TrackerAcceptance.accept
+            ? actions.accepted
+            : actions.acceptedSkipping;
+        if (change == null) return;
+        unawaited(_send(offer, () => widget.offers.accept(offer, change)));
+    }
+  }
+
+  /// The presses of [offer] the keys go over, in their order, each with
+  /// what it does.
+  List<VoidCallback> _pressesOf(SessionOffer offer) => switch (offer.kind) {
+    SessionOfferKind.question => [
+      for (final (index, option)
+          in (offer.question?.options ?? const <String>[]).indexed)
+        () => unawaited(_answer(offer, index + 1, option)),
+    ],
+    SessionOfferKind.finding => [
+      for (final decision in TrackerOfferDecision.values)
+        () => unawaited(_decide(offer, decision)),
+    ],
+    SessionOfferKind.acceptance => [
+      for (final press in trackerAcceptancePresses(
+        AppLocalizations.of(context)!,
+        offer.actions ?? TrackerStageActions.none,
+        1 << 20,
+      ).presses)
+        if (press.enabled) () => _accept(offer, press.kind),
+    ],
+  };
+
+  Future<void> _send(
     SessionOffer offer,
-    TrackerOfferDecision decision,
+    Future<String?> Function() send,
   ) async {
     final key = offer.key;
     if (!_deciding.add(key)) return;
     setState(() => _refused.remove(key));
-    final refused = await widget.offers.decide(offer, decision);
+    final refused = await send();
     if (!mounted) return;
     setState(() {
       _deciding.remove(key);
       if (refused != null) _refused[key] = refused;
     });
+  }
+
+  /// Open, they fold as a press on their line folds them: «пусть Esc
+  /// сворачивает предложения» (the owner, 2026-12-10).
+  void _escape() {
+    if (_open) _tell(const OffersPlace());
+    setState(() => _lit = null);
+    _keysBack();
   }
 
   KeyEventResult _key(FocusNode node, KeyEvent event) {
@@ -503,7 +622,13 @@ class _ConversationOffersState extends State<ConversationOffers> {
       setState(() {});
     }
 
-    const decisions = TrackerOfferDecision.values;
+    // The field takes its keys itself; Tab leaves it for the next tab.
+    if (_typing.hasFocus) {
+      if (key != LogicalKeyboardKey.tab) return KeyEventResult.ignored;
+      _focus.requestFocus();
+    }
+    final presses = open ? _pressesOf(offers[at]) : const <VoidCallback>[];
+    final asks = open && offers[at].kind == SessionOfferKind.question;
     if (key == LogicalKeyboardKey.arrowLeft) {
       go(at - 1);
     } else if (key == LogicalKeyboardKey.arrowRight) {
@@ -512,31 +637,23 @@ class _ConversationOffersState extends State<ConversationOffers> {
       go(HardwareKeyboard.instance.isShiftPressed ? at - 1 : at + 1);
     } else if (key == LogicalKeyboardKey.arrowDown) {
       if (!open) return KeyEventResult.handled;
-      final lit = _lit;
-      setState(
-        () => _lit = lit == null
-            ? decisions.first
-            : decisions[math.min(lit.index + 1, decisions.length - 1)],
-      );
+      final next = (_lit ?? -1) + 1;
+      if (next < presses.length) {
+        setState(() => _lit = next);
+      } else if (asks) {
+        _typing.requestFocus();
+      }
     } else if (key == LogicalKeyboardKey.arrowUp) {
       if (!open) return KeyEventResult.handled;
-      final lit = _lit;
-      setState(
-        () => _lit = lit == null
-            ? decisions.last
-            : decisions[math.max(lit.index - 1, 0)],
-      );
+      if (presses.isEmpty) return KeyEventResult.handled;
+      setState(() => _lit = math.max(0, (_lit ?? presses.length) - 1));
     } else if (key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.numpadEnter ||
         key == LogicalKeyboardKey.space) {
       final lit = _lit;
-      if (open && lit != null) unawaited(_decide(offers[at], lit));
+      if (lit != null && lit < presses.length) presses[lit]();
     } else if (key == LogicalKeyboardKey.escape) {
-      // Open, they fold as a press on their line folds them: «пусть Esc
-      // сворачивает предложения» (the owner, 2026-12-10).
-      if (_open) _tell(const OffersPlace());
-      setState(() => _lit = null);
-      _keysBack();
+      _escape();
     } else {
       return _chosen.copyOn(event) ?? KeyEventResult.ignored;
     }
@@ -648,7 +765,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
     );
     final at = _shownIn(offers);
     final offer = offers[at];
-    final note = offer.note;
+    final aside = offerAside(words, offer);
     final deciding = _deciding.contains(offer.key);
     final refused = _refused[offer.key];
     final lead = grid.across(PromptFrame.lead);
@@ -673,8 +790,8 @@ class _ConversationOffersState extends State<ConversationOffers> {
     _itemLink.onTap = () => widget.offers.open(offer.project, offer.item);
     final number = '#${offer.item}';
     final from = consoleWrap(offerFrom(words, offer), wide);
+    final verdict = offerVerdictLines(words, offer.note, wide);
     final presses = offersPressLines(offers, wide, words);
-    final laid = trackerOfferPresses(words, note?.advice, wide);
     final labels = [for (final each in offers) offerTabLabel(each)];
     final tabKeys = <String>[];
     for (final (index, each) in offers.indexed) {
@@ -733,34 +850,29 @@ class _ConversationOffersState extends State<ConversationOffers> {
           ],
         ),
       ),
-      if (note?.project case final project?)
-        plain(consoleWrap(words.trackerOfferInto(project), wide), ink.quiet),
+      if (aside != null) plain(consoleWrap(aside, wide), ink.quiet),
+      if (verdict.isNotEmpty)
+        plain(
+          verdict,
+          ink.type.copyWith(
+            color: trackerJudgeColour(Theme.of(context).brightness),
+          ),
+          key: const ValueKey('conversation-offer-verdict'),
+        ),
     ];
     final foot = <Widget>[
       SizedBox(
         height: presses * cell.height,
         child: Stack(
           key: const ValueKey('conversation-offer-presses'),
-          children: [
-            for (final press in laid.presses)
-              Positioned(
-                left: lead + press.column * cell.width,
-                top: press.line * cell.height,
-                height: cell.height,
-                child: trackerOfferTipped(
-                  trackerOfferPressTip(words, press.decision, note?.advice),
-                  TrackerActionWord(
-                    key: ValueKey('conversation-offer-${press.decision.name}'),
-                    word: press.label,
-                    lit: _lit == press.decision && _focus.hasFocus,
-                    enabled: !deciding,
-                    onPressed: deciding
-                        ? null
-                        : () => unawaited(_decide(offer, press.decision)),
-                  ),
-                ),
-              ),
-          ],
+          children: _footOf(
+            words,
+            offer,
+            grid: grid,
+            wide: wide,
+            lines: presses,
+            deciding: deciding,
+          ),
         ),
       ),
       if (refused != null)
@@ -770,7 +882,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
           key: const ValueKey('conversation-offer-refused'),
         ),
     ];
-    final text = note?.text ?? '';
+    final text = offerText(offer) ?? '';
     final body = text.isEmpty
         ? const SizedBox.shrink()
         : Padding(
@@ -793,13 +905,8 @@ class _ConversationOffersState extends State<ConversationOffers> {
             : 0) +
         (consoleWrap(offerTitle(words, offer), wide).length +
                 from.length +
-                switch (note?.project) {
-                  final project? => consoleWrap(
-                    words.trackerOfferInto(project),
-                    wide,
-                  ).length,
-                  null => 0,
-                } +
+                (aside == null ? 0 : consoleWrap(aside, wide).length) +
+                verdict.length +
                 presses +
                 (refused == null ? 0 : consoleWrap(refused, wide).length)) *
             cell.height;
@@ -822,6 +929,101 @@ class _ConversationOffersState extends State<ConversationOffers> {
         ),
       ),
     );
+  }
+
+  /// The presses of [offer] at the foot of its tab, on the last of the
+  /// [lines] the foot has, [wide] cells wide.
+  List<Widget> _footOf(
+    AppLocalizations words,
+    SessionOffer offer, {
+    required TrackerGrid grid,
+    required int wide,
+    required int lines,
+    required bool deciding,
+  }) {
+    final cell = grid.cell;
+    final lead = grid.across(PromptFrame.lead);
+    final over = lines - offerPressLines(words, offer, wide);
+    final lit = _focus.hasFocus ? _lit : null;
+    Widget at(int column, int line, Widget press) => Positioned(
+      left: lead + column * cell.width,
+      top: (over + line) * cell.height,
+      height: cell.height,
+      child: press,
+    );
+    switch (offer.kind) {
+      case SessionOfferKind.question:
+        return [
+          Positioned(
+            key: ValueKey(('conversation-question', offer.key)),
+            left: lead,
+            top: over * cell.height,
+            child: TrackerQuestionAnswers(
+              number: offer.offer,
+              question: offer.question,
+              columns: wide,
+              typed: widget.offers.typed(offer),
+              answering: deciding,
+              lit: lit == null ? null : lit + 1,
+              focusNode: _typing,
+              onAnswer: (option, said) =>
+                  unawaited(_answer(offer, option, said)),
+              onUp: () {
+                final options = offer.question?.options.length ?? 0;
+                _focus.requestFocus();
+                setState(() => _lit = options == 0 ? null : options - 1);
+              },
+              onEscape: _escape,
+              onTapOutside: _focus.requestFocus,
+            ),
+          ),
+        ];
+      case SessionOfferKind.finding:
+        final advice = offer.note?.advice;
+        final laid = trackerOfferPresses(words, advice, wide);
+        return [
+          for (final press in laid.presses)
+            at(
+              press.column,
+              press.line,
+              trackerOfferTipped(
+                trackerOfferPressTip(words, press.decision, advice),
+                TrackerActionWord(
+                  key: ValueKey('conversation-offer-${press.decision.name}'),
+                  word: press.label,
+                  judged: advice?.judged ?? false,
+                  lit: lit == press.decision.index,
+                  enabled: !deciding,
+                  onPressed: deciding
+                      ? null
+                      : () => unawaited(_decide(offer, press.decision)),
+                ),
+              ),
+            ),
+        ];
+      case SessionOfferKind.acceptance:
+        final laid = trackerAcceptancePresses(
+          words,
+          offer.actions ?? TrackerStageActions.none,
+          wide,
+        );
+        return [
+          for (final (index, press) in laid.presses.indexed)
+            at(
+              press.column,
+              press.line,
+              TrackerActionWord(
+                key: ValueKey('conversation-accept-${press.kind.name}'),
+                word: press.label,
+                lit: press.enabled && lit == index,
+                enabled: press.enabled && !deciding,
+                onPressed: press.enabled && !deciding
+                    ? () => _accept(offer, press.kind)
+                    : null,
+              ),
+            ),
+        ];
+    }
   }
 }
 

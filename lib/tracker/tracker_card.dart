@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/model/agent_session.dart' show AgentVendor;
 import '../l10n/app_localizations.dart';
-import '../panel/blocks/agents_block.dart' show markMoving;
 import '../panel/compact_block.dart' show panelRule;
 import '../panel/hover_card.dart';
 import 'tracker_model.dart';
@@ -12,6 +11,7 @@ import 'tracker_release_parts.dart';
 import 'tracker_row_parts.dart'
     show
         TrackerEpicChoice,
+        trackerBarDone,
         TrackerHolderLine,
         TrackerTags,
         TrackerTypeSign,
@@ -342,12 +342,12 @@ class TrackerTaskCard extends StatelessWidget {
           const SizedBox(height: 3),
         ],
         // Its open offers wait for the owner (task 167).
-        if (item.openOffers.isNotEmpty) ...[
+        if (item.waitingOffers.isNotEmpty) ...[
           Align(
             alignment: Alignment.centerLeft,
             child: TrackerOffersPill(
               key: const ValueKey('tracker-card-offers-pill'),
-              item: item,
+              count: trackerToDecide(item, workflow, heardLive: heardLive),
               onPressed: onOffers,
             ),
           ),
@@ -361,6 +361,7 @@ class TrackerTaskCard extends StatelessWidget {
           returnMenu,
           heardLive: heardLive,
           readOnly: readOnly,
+          onAsked: onOffers,
           // Its epic may take the owner's words naming none as well.
           around: epics ?? const [],
         ),
@@ -604,12 +605,12 @@ class TrackerEpicCard extends StatelessWidget {
         ),
         const SizedBox(height: 3),
         // Its own open offers wait for the owner, as a task's do (task 167).
-        if (epic.openOffers.isNotEmpty) ...[
+        if (epic.waitingOffers.isNotEmpty) ...[
           Align(
             alignment: Alignment.centerLeft,
             child: TrackerOffersPill(
               key: const ValueKey('tracker-card-offers-pill'),
-              item: epic,
+              count: trackerToDecide(epic, workflow),
               onPressed: onOffers,
             ),
           ),
@@ -622,6 +623,7 @@ class TrackerEpicCard extends StatelessWidget {
           onChange,
           returnMenu,
           readOnly: readOnly,
+          onAsked: onOffers,
           // A task of it on review may take the owner's words naming none
           // as well.
           around: tasks,
@@ -637,7 +639,8 @@ class TrackerEpicCard extends StatelessWidget {
               key: const ValueKey('tracker-card-epic-bar'),
               value: done / total,
               minHeight: 3,
-              color: markMoving(theme.brightness),
+              // Task 273: the plate's loud words, as the row's bar.
+              color: trackerBarDone(outer, tint),
               // Task 265: the card's rule, which under its plate's theme
               // ([trackerCardTheme]) is the plate's, as the row's bar.
               backgroundColor: panelRule(theme),
@@ -865,6 +868,7 @@ List<Widget> _stageLines(
   List<TrackerReleaseTask>? composition,
   List<int> unfinished = const [],
   void Function(List<TrackerChange> changes)? onMoves,
+  VoidCallback? onAsked,
   bool readOnly = false,
   Iterable<TrackerItem> around = const [],
 }) {
@@ -887,6 +891,8 @@ List<Widget> _stageLines(
   final listed = actions.publishes ? composition : null;
   final said = switch ((gone, waits, actions.stage)) {
     (true, _, _) => words.trackerStageGone(trackerStageOf(item)!),
+    // The buttons say what they wait for (task 267).
+    _ when actions.held => null,
     (false, true, final key?) => words.trackerStageWaits(actions.nameOf(key)),
     _ when actions.acceptedLast => words.trackerStageAcceptedLast,
     _ => null,
@@ -924,6 +930,7 @@ List<Widget> _stageLines(
           keyPrefix: 'tracker-card',
           menu: returnMenu,
           onMoves: onMoves,
+          onAsked: onAsked,
         ),
       ),
     ],
@@ -939,9 +946,3 @@ List<Widget> _stageLines(
 /// убрать, чтобы кнопки стали кнопками». The «Return ▾» menu goes along: its
 /// items are built under its button.
 Widget _buttons(Widget buttons) => SelectionContainer.disabled(child: buttons);
-
-/// Whether [item] is closed: a task done or dropped, an epic or a release
-/// closed.
-bool trackerIsClosedItem(TrackerItem item) => item.isEpic || item.isRelease
-    ? item.closed != null
-    : trackerStatusClosed(item.status);

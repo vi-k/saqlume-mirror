@@ -1393,6 +1393,28 @@ void main() {
     expect(jump, findsNothing);
   });
 
+  // «не показывать кнопку "Перейти вниз" на последних пустых строках»
+  // (the owner's task 87).
+  testWidgets("with only the room under the agent's state out of sight, no "
+      'button down, and the place is kept', (tester) async {
+    final places = <int?>[];
+    await show(tester, onPlace: places.add);
+    final view = find.byType(MdGridView);
+    final room = tester.widget<MdGridView>(view).endRoom;
+    final line = mdGridUnder(tester, view).cellSize.height;
+    final position = scrolled(tester);
+    expect(room, greaterThan(0));
+
+    position.jumpTo(textEnd(tester) - room * line);
+    await tester.pump();
+    expect(jump, findsNothing);
+    expect(places.last, isNotNull, reason: 'off the end, it is a place');
+
+    position.jumpTo(textEnd(tester) - (room + 1) * line);
+    await tester.pump();
+    expect(jump, findsOneWidget);
+  });
+
   // The owner's word of 2026-11-12: «не верх, а низ является началом для
   // текста».
   testWidgets('the page is held by its bottom', (tester) async {

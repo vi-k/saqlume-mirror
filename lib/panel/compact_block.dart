@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/model/agent_session.dart';
 import '../core/model/incident.dart';
 import '../l10n/app_localizations.dart';
+import '../shared/button_shape.dart';
 import '../shared/oklch.dart';
 import '../shared/path_cut_text.dart';
 import '../shared/saqlume_rule.dart';
@@ -827,12 +828,8 @@ const double _rowAfterSectionGap = 1;
 /// агента сейчас имеет внешние паддинги - убери их».
 const double _sectionInset = 4;
 
-/// [_sectionGap] and [_sectionInset] for a section of another block laid
-/// as the Agents block lays one inside another: a task in its epic on the
-/// tracker's blocks (task 260).
-const double sectionGap = _sectionGap;
-
-/// See [sectionGap].
+/// [_sectionInset] for a section of another block laid as the Agents block
+/// lays one inside another: an epic on the tracker's blocks (task 260).
 const double sectionInset = _sectionInset;
 
 /// How round a section's corners are.
@@ -1097,6 +1094,7 @@ class RowAction extends StatelessWidget {
         child: IconButton(
           padding: EdgeInsets.zero,
           constraints: const BoxConstraints(),
+          style: smallIconButtonStyle,
           iconSize: 14,
           // The row under it does the row's own thing; a press on the button
           // is not a press on the row.
@@ -1135,7 +1133,6 @@ class RowAction extends StatelessWidget {
           fixedSize: const Size.square(_cardButtonSize),
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           visualDensity: VisualDensity.compact,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
         ),
         icon: resting ? Opacity(opacity: _resting, child: sign) : sign,
       ),
@@ -1251,6 +1248,7 @@ class BlockAction extends StatelessWidget {
         // The block behind it opens a section; a press on the button is not a
         // press on the block.
         onTap: onPressed,
+        borderRadius: smallButtonCorners,
         child: SizedBox.fromSize(
           size: size,
           child: IconTheme(
@@ -1294,7 +1292,7 @@ class _HoverGroundState extends State<HoverGround> {
     child: DecoratedBox(
       decoration: BoxDecoration(
         color: _over ? HoverGround.colour(Theme.of(context)) : null,
-        borderRadius: BorderRadius.circular(3),
+        borderRadius: smallButtonCorners,
       ),
       child: widget.child,
     ),
@@ -1816,13 +1814,6 @@ const double blockGroundAir = _groundAir + 1;
 /// either hand: the block's padding less what its heading's ground spreads
 /// into it ([_headingSpread]).
 const double blockSideAir = panelSidePadding - _sectionInset;
-
-/// How far a block's ground lies from the side's own colour towards a
-/// section's grey: half way. Nearer the side than a section's, by the
-/// owner's word of 2026-11-09, «цвета фона блоков правой панели сделай ближе
-/// к цвету панели», on the left as much as on the right by his next,
-/// «блоки должны выглядеть одинаково и на левой, и на правой панели».
-const double _blockGround = 0.5;
 
 /// How large a block's own sign stands before its name: a little smaller
 /// than a section's folder, by the owner's word of 2026-11-09, «значки
@@ -2498,16 +2489,14 @@ class CompactBlock extends StatelessWidget {
       theme,
       theme.textTheme.bodySmall,
     )?.copyWith(color: paint.words(theme.brightness), fontSize: titleFontSize);
-    final ground = Color.lerp(
-      theme.colorScheme.surface,
-      tintedGround(theme, tint),
-      _blockGround,
-    )!;
-    // The band in a section's colour on either side, over whatever ground:
-    // darker on the right for a moment, by the owner's word of 2026-11-09,
-    // «заголовки блоков сделай тоже потемнее», and back at «верни цвет
-    // заголовков».
-    final band = tint.withValues(alpha: _tintBand);
+    // The ground and the band of a section at the top of the agents in the
+    // same colour, on either side: «и заголовок, и фон должны быть такими
+    // же, как в агентах. и это касается всех блоков во всех вкладках панели»
+    // (the owner, 2026-12-11, task 268). The ground lay half way to the
+    // side's own colour before, by the owner's word of 2026-11-09, and the
+    // band over it by alpha: one colour looked duller here than there.
+    final ground = tintedGround(theme, tint);
+    final band = headingBand(theme, tint);
     // The words stand where a row's mark does, as far in as the rows'.
     final inset = _headingSpread;
     final press = open ?? fold.turn;

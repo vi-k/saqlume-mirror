@@ -197,7 +197,11 @@ final class TrackerHeldTabs {
     if (_disposed) return;
     _seeEpics(again: false);
     window.showTrackerHere(
-      trackerItemsHere(window.layout, centreFilesKey(controller, consoles)),
+      trackerItemsHere(
+        window.layout,
+        centreFilesKey(controller, consoles),
+        epicOf: (path) => trackerEpicOf(book, path),
+      ),
     );
   }
 
@@ -276,13 +280,35 @@ final class TrackerHeldTabs {
 /// over it: the item of its page, the items its session holds or leads,
 /// and the item of the tab shown. Task 125: «задача становится выделенной
 /// в своём блоке»; on a combined page «выделены и сессия, и задача».
-Set<String> trackerItemsHere(WindowLayout layout, String? key) {
+///
+/// A task of an epic among them ([epicOf]) is not, unless it is the item of
+/// the page or of the tab shown: the epic's whole section wears the frame,
+/// and the task the session works at in it only on its own tab — «хочу,
+/// чтобы выделялся весь эпик целиком, а не только его шапка. текущую задачу
+/// в эпике при этом не выделяй. выделяй только, если я на вкладке задачи»
+/// (the owner, 2026-12-12, task 268).
+Set<String> trackerItemsHere(
+  WindowLayout layout,
+  String? key, {
+  int? Function(String path)? epicOf,
+}) {
   if (key == null) return const {};
   final tabs = layout.fileTabs[key];
+  final page = trackerPageOf(key);
+  final shown = switch (tabs?.shown) {
+    final shown? when trackerTabOf(shown) != null => shown,
+    _ => null,
+  };
+  final here = {?page, ...?tabs?.held, ?shown};
+  bool inEpicHere(String path) {
+    final epic = epicOf?.call(path);
+    return epic != null &&
+        here.contains(trackerTabPath(trackerTabOf(path)!.project, epic));
+  }
+
   return {
-    ?trackerPageOf(key),
-    ...?tabs?.held,
-    if (tabs?.shown case final shown? when trackerTabOf(shown) != null) shown,
+    for (final path in here)
+      if (path == page || path == shown || !inEpicHere(path)) path,
   };
 }
 

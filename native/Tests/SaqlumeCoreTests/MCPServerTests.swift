@@ -85,7 +85,7 @@ final class MCPServerTests: XCTestCase {
         let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
         XCTAssertEqual(
             tools.map { $0["name"] as? String },
-            ["take_device", "drop_device", "describe_devices", "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task", "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release", "set_summary", "ready_to_end"]
+            ["take_device", "drop_device", "describe_devices", "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task", "ask_owner", "set_question", "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release", "set_summary", "ready_to_end"]
         )
         // The tracker and the summary are loaded with the session, not
         // deferred behind Claude Code's tool search: «почему ты не
@@ -93,7 +93,7 @@ final class MCPServerTests: XCTestCase {
         // asked «прочитай задачу 1» read the task's files instead (2026-11-21).
         XCTAssertEqual(
             tools.map { ($0["_meta"] as? [String: Any])?["anthropic/alwaysLoad"] as? Bool },
-            [nil, nil, nil, true, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, true, true]
+            [nil, nil, nil, true, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, true, true]
         )
         // The tool names no folder for the agent to open instead.
         let tracker = try XCTUnwrap(tools.first { $0["name"] as? String == "describe_tracker" })
@@ -210,7 +210,7 @@ final class MCPServerTests: XCTestCase {
     /// taken and led its answer's lead says, and take_release's description.
     func testEverySessionIsToldHowAReleaseIsLed() {
         XCTAssertTrue(
-            SaqlumeTools.trackerInstructions.contains("call describe_tracker {epic} first; a release, {release}."),
+            SaqlumeTools.trackerInstructions.contains("describe_tracker {epic} first; a release, {release}."),
             SaqlumeTools.trackerInstructions)
         let take = SaqlumeTools.list.first { tool in
             guard case let .object(fields) = tool else { return false }
@@ -311,9 +311,20 @@ final class MCPServerTests: XCTestCase {
         let offerSchema = try XCTUnwrap(offer["inputSchema"] as? [String: Any])
         let offerProperties = try XCTUnwrap(offerSchema["properties"] as? [String: Any])
         XCTAssertEqual(
-            Set(offerProperties.keys), ["task", "epic", "title", "text", "project", "recommend", "reason"])
+            Set(offerProperties.keys), ["task", "epic", "title", "text", "project", "recommend", "reason", "verdict"])
         let offerText = try XCTUnwrap(offer["description"] as? String)
         XCTAssertTrue(offerText.contains("a task for later, fix it here, or drop it"), offerText)
+        // A fresh agent judges every offer, after the session looked for a
+        // task on it (task 266).
+        for phrase in [
+            "is judged first (tracker_no_verdict)", "describe_tracker: the open ones, deferred, archive",
+            "neither you nor whoever found it", "only if the judge says to",
+        ] {
+            XCTAssertTrue(offerText.contains(phrase), phrase)
+        }
+        let verdict = try XCTUnwrap(offerProperties["verdict"] as? [String: Any])
+        XCTAssertEqual(verdict["maxLength"] as? Int, 300)
+        XCTAssertEqual(verdict["minLength"] as? Int, 1)
         // The session names the decision it recommends, and why (task 185).
         XCTAssertTrue(offerText.contains("recommend"), offerText)
         let recommend = try XCTUnwrap(offerProperties["recommend"] as? [String: Any])
@@ -328,6 +339,7 @@ final class MCPServerTests: XCTestCase {
             let tool = try XCTUnwrap(tools.first { $0["name"] as? String == name }, name)
             let text = try XCTUnwrap(tool["description"] as? String, name)
             XCTAssertTrue(text.contains("recommend and reason"), name)
+            XCTAssertTrue(text.contains("verdict"), name)
         }
         let setTask = try XCTUnwrap(tools.first { $0["name"] as? String == "set_task" })
         XCTAssertTrue(try XCTUnwrap(setTask["description"] as? String).contains("saying those too"))
@@ -337,9 +349,37 @@ final class MCPServerTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(add["description"] as? String).contains("offer_task"))
         let describe = try XCTUnwrap(tools.first { $0["name"] as? String == "describe_tracker" })
         XCTAssertTrue(try XCTUnwrap(describe["description"] as? String).contains("offer_task"))
-        for code in ["tracker_offers_open", "tracker_owner_word", "tracker_offer_decided"] {
+        for code in [
+            "tracker_offers_open", "tracker_owner_word", "tracker_offer_decided", "tracker_no_verdict",
+            "tracker_question_open",
+        ] {
             XCTAssertNotNil(SaqlumeTools.advice(for: code), code)
         }
+    }
+
+    /// A session hears of ask_owner where it looks first: the instructions,
+    /// the reader's description and those of the tools it would call
+    /// instead (task 267).
+    func testASessionIsSentToAskOwner() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+        let result = try await resultOf(server.handle(request(2, "tools/list")))
+        let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+
+        XCTAssertTrue(SaqlumeTools.trackerInstructions.contains("ask_owner, not post_task"))
+        XCTAssertTrue(SaqlumeTools.leadInstructions.contains("ask_owner {epic}"))
+        for name in ["describe_tracker", "set_task", "set_stage"] {
+            let tool = try XCTUnwrap(tools.first { $0["name"] as? String == name }, name)
+            XCTAssertTrue(try XCTUnwrap(tool["description"] as? String).contains("ask_owner"), name)
+        }
+        let ask = try XCTUnwrap(tools.first { $0["name"] as? String == "ask_owner" })
+        let properties = try XCTUnwrap((ask["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])
+        XCTAssertEqual(
+            Set(properties.keys),
+            ["task", "epic", "question", "options", "text", "recommend", "reason", "optional"])
+        XCTAssertEqual((properties["options"] as? [String: Any])?["maxItems"] as? Int, 6)
     }
 
     /// add_task and put_file take another project's path (task 93).
@@ -458,7 +498,7 @@ final class MCPServerTests: XCTestCase {
         ] {
             for phrase in [
                 "take_task", "post_task", "set_task review", "add_task", "put_file",
-                "never by opening or editing its files",
+                "never through its files",
             ] {
                 XCTAssertTrue(told.contains(phrase), phrase)
             }
@@ -512,7 +552,7 @@ final class MCPServerTests: XCTestCase {
 
         _ = await initializing.value
         let tools = try resultOf(await listing.value)["tools"]
-        XCTAssertEqual((tools as? [Any])?.count, 24)
+        XCTAssertEqual((tools as? [Any])?.count, 26)
     }
 
     func testOwnSessionListsAllTwentyTwo() async throws {
@@ -545,7 +585,9 @@ final class MCPServerTests: XCTestCase {
             "set_task": ["status"],
             "set_stage": ["stage"],
             "add_task": ["title"],
-            "offer_task": ["title", "text"],
+            "offer_task": ["title", "text", "verdict", "recommend"],
+            "ask_owner": ["question"],
+            "set_question": ["question"],
             "add_epic": ["title"],
             "move_task": ["task", "epic"],
             "set_type": ["task", "type"],
@@ -615,7 +657,7 @@ final class MCPServerTests: XCTestCase {
         XCTAssertEqual(result["instructions"] as? String, SaqlumeTools.foreignInstructions)
         XCTAssertEqual(
             (tools as? [[String: Any]])?.map { $0["name"] as? String },
-            ["take_device", "drop_device", "describe_devices", "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task", "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release", "set_summary", "ready_to_end"]
+            ["take_device", "drop_device", "describe_devices", "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task", "ask_owner", "set_question", "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release", "set_summary", "ready_to_end"]
         )
         XCTAssertEqual(next, .seconds(1))
     }
@@ -624,7 +666,7 @@ final class MCPServerTests: XCTestCase {
     /// it is, and the polls slow down to their usual pace.
     func testTheHelpersFirstWordAfterSilenceSetsTheList() async throws {
         let outside = JSONValue.object(["standing": .string("outside")])
-        for (caller, count) in [(ownCaller, 24), (outside, 0)] {
+        for (caller, count) in [(ownCaller, 26), (outside, 0)] {
             let helper = FakeHelperLine()
             let clock = InstantClock()
             let server = MCPServer(helper: helper, clock: clock)
@@ -658,7 +700,7 @@ final class MCPServerTests: XCTestCase {
 
         XCTAssertTrue(polled.isEmpty)
         let tools = try await resultOf(server.handle(request(2, "tools/list")))["tools"]
-        XCTAssertEqual((tools as? [Any])?.count, 19)
+        XCTAssertEqual((tools as? [Any])?.count, 21)
         XCTAssertEqual(next, .seconds(1))
     }
 
@@ -681,7 +723,7 @@ final class MCPServerTests: XCTestCase {
         XCTAssertNil(try changed.map(object).first?["id"])
         XCTAssertTrue(again.isEmpty)
         let tools = try await resultOf(server.handle(request(2, "tools/list")))["tools"]
-        XCTAssertEqual((tools as? [Any])?.count, 24)
+        XCTAssertEqual((tools as? [Any])?.count, 26)
     }
 
     /// The owner flipping the session back is a change too.
@@ -697,7 +739,7 @@ final class MCPServerTests: XCTestCase {
 
         XCTAssertEqual(changed.count, 1)
         let tools = try await resultOf(server.handle(request(2, "tools/list")))["tools"]
-        XCTAssertEqual((tools as? [Any])?.count, 19)
+        XCTAssertEqual((tools as? [Any])?.count, 21)
     }
 
     /// A helper restarting between two polls is not the owner changing their
@@ -717,7 +759,7 @@ final class MCPServerTests: XCTestCase {
 
         XCTAssertTrue(polled.isEmpty)
         let tools = try await resultOf(server.handle(request(2, "tools/list")))["tools"]
-        XCTAssertEqual((tools as? [Any])?.count, 24)
+        XCTAssertEqual((tools as? [Any])?.count, 26)
     }
 
     /// A session the window launched is foreign for a moment after its server
@@ -1040,7 +1082,7 @@ final class MCPServerTests: XCTestCase {
     /// longer carry the lead's own waiting points.
     func testInstructionsSendTheAgentToTheStagesText() {
         let tracker = SaqlumeTools.trackerInstructions
-        XCTAssertTrue(tracker.contains("follow the text take_task and set_stage return"), tracker)
+        XCTAssertTrue(tracker.contains("take_task first, then follow the text it and set_stage return"), tracker)
         XCTAssertTrue(tracker.contains("gate"), tracker)
         XCTAssertTrue(tracker.contains("interactive"), tracker)
         XCTAssertTrue(tracker.contains("auto"), tracker)
@@ -1089,7 +1131,7 @@ final class MCPServerTests: XCTestCase {
 
     func testInstructionsTellALeadHowToWorkInEachMode() {
         // Every session is told where a lead reads how to work.
-        XCTAssertTrue(SaqlumeTools.trackerInstructions.contains("call describe_tracker {epic} first"))
+        XCTAssertTrue(SaqlumeTools.trackerInstructions.contains("On an epic, describe_tracker {epic} first"))
         // What a session needs only at a tool is in that tool's description.
         let described = SaqlumeTools.list.compactMap { tool -> String? in
             guard case let .object(fields) = tool, case let .string(name)? = fields["name"],
@@ -1226,7 +1268,7 @@ final class MCPServerTests: XCTestCase {
         XCTAssertEqual(instructions, SaqlumeTools.threadInstructions)
         XCTAssertTrue(instructions.contains("foreign_session"))
         XCTAssertTrue(instructions.hasSuffix(SaqlumeTools.foreignInstructions))
-        XCTAssertEqual((tools as? [Any])?.count, 24)
+        XCTAssertEqual((tools as? [Any])?.count, 26)
         XCTAssertEqual(helper.asked.last?.route, "describe_app")
         XCTAssertEqual(helper.asked.last?.arguments, [
             "thread": .string("019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b"),
@@ -1312,7 +1354,7 @@ final class MCPServerTests: XCTestCase {
         ])
         XCTAssertTrue(again.isEmpty)
         let tools = try await resultOf(server.handle(request(3, "tools/list")))["tools"]
-        XCTAssertEqual((tools as? [Any])?.count, 19)
+        XCTAssertEqual((tools as? [Any])?.count, 21)
     }
 
     /// A caller the helper has not placed yet is told outside, settling: it
@@ -1334,11 +1376,11 @@ final class MCPServerTests: XCTestCase {
         let placed = try await resultOf(server.handle(request(3, "tools/list")))["tools"]
 
         XCTAssertEqual(result["instructions"] as? String, SaqlumeTools.foreignInstructions)
-        XCTAssertEqual(names?.count, 19)
+        XCTAssertEqual(names?.count, 21)
         XCTAssertTrue(names?.contains("set_summary") ?? false)
         XCTAssertEqual(quick, .seconds(1))
         XCTAssertEqual(changed.count, 1)
-        XCTAssertEqual((placed as? [Any])?.count, 24)
+        XCTAssertEqual((placed as? [Any])?.count, 26)
     }
 
     /// The loop's first sleep is taken as the process starts, before

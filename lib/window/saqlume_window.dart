@@ -451,6 +451,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       _host,
       widget.native,
       openRow: _openSessionRow,
+      showConversation: _showConversationOf,
     );
     _hasWorld = widget.world.world != null;
     _seenCreations = widget.world.creations;
@@ -2892,6 +2893,16 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         ),
       ),
     );
+  }
+
+  /// The row [key] on its Conversation, as a press on its tab puts it: a
+  /// holder's ▶ shows its session there (task 157).
+  void _showConversationOf(String key) {
+    final drawer = widget.window.layout.historyDrawerOf(key);
+    if (!drawer.full) {
+      widget.window.setHistoryDrawerOf(key, drawer.copyWith(full: true));
+    }
+    widget.window.showFileTab(key, null);
   }
 
   /// What a press on the row of the session [id] does, asking first when it

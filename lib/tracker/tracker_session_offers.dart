@@ -4,7 +4,9 @@ import 'package:flutter/foundation.dart';
 
 import 'tracker_model.dart';
 import 'tracker_offers.dart';
+import 'tracker_questions.dart';
 import 'tracker_row_parts.dart' show trackerTasksIn;
+import 'tracker_stage_actions.dart';
 
 // The offers a session's Conversation lists under its prompt (task 219):
 // «нужен где-то в Беседе в одном месте список предложений, чтобы не искать
@@ -12,15 +14,30 @@ import 'tracker_row_parts.dart' show trackerTasksIn;
 // and of every live task of the epic it leads, whoever holds that one: the
 // owner's answer (б) to the requirements' first question.
 
+/// What of an item waits for the owner's decision (task 267).
+enum SessionOfferKind {
+  /// A session's question, to be answered.
+  question,
+
+  /// A finding beyond the task, offered to the owner.
+  finding,
+
+  /// The stage the item was handed over at, to be accepted.
+  acceptance,
+}
+
 /// An offer by where it lies: the project of the item's tab, the item's
-/// number and the offer's.
+/// number and the offer's; 0 for the acceptance of the item's stage.
 typedef SessionOfferKey = ({String project, int item, int offer});
 
-/// An open offer of an item a session holds or leads, for its Conversation
-/// to list ([trackerSessionOffers]): the [project] as the item's tab names
+/// What waits for the owner on an item a session holds or leads, for its
+/// Conversation to list ([trackerSessionOffers]), of one [kind]: the [project] as the item's tab names
 /// it, the [item]'s number and [itemTitle], the [offer]'s number among the
 /// item's, the item's [stamp] as the list said it, and the offer's [note]
-/// as its feed says it, none while the feed is not read or does not read.
+/// as its feed says it, none while the feed is not read or does not read;
+/// a [question]'s the same, [optional] when it may be left. An acceptance
+/// has the item's [actions], and the name of the session that handed it
+/// over, [by], when the window knows it.
 @immutable
 final class SessionOffer {
   const SessionOffer({
@@ -28,9 +45,16 @@ final class SessionOffer {
     required this.item,
     required this.itemTitle,
     required this.offer,
+    this.kind = SessionOfferKind.finding,
     this.stamp = '',
     this.note,
+    this.question,
+    this.optional = false,
+    this.actions,
+    this.by,
   });
+
+  final SessionOfferKind kind;
 
   final String project;
   final int item;
@@ -38,6 +62,10 @@ final class SessionOffer {
   final int offer;
   final String stamp;
   final TrackerOffer? note;
+  final TrackerQuestion? question;
+  final bool optional;
+  final TrackerStageActions? actions;
+  final String? by;
 
   SessionOfferKey get key => (project: project, item: item, offer: offer);
 
@@ -49,32 +77,57 @@ final class SessionOffer {
       other.itemTitle == itemTitle &&
       other.offer == offer &&
       other.stamp == stamp &&
+      other.kind == kind &&
+      other.optional == optional &&
+      other.by == by &&
+      other.actions?.stage == actions?.stage &&
+      identical(other.question, question) &&
       identical(other.note, note);
 
   @override
-  int get hashCode => Object.hash(project, item, itemTitle, offer, stamp, note);
+  int get hashCode =>
+      Object.hash(project, item, itemTitle, offer, stamp, note, question, kind);
 
   @override
   String toString() => 'SessionOffer($project #$item/$offer)';
 }
 
-/// The open offers of the items the tabs [held] name — the tasks a session
+/// What waits for the owner's decision on the items the tabs [held] name — the tasks a session
 /// holds and the epics it leads ([FileTabs.held]), in the order of their
 /// tabs — and, after each epic, of every live task in it as its list has
 /// them, whoever holds it. An item named twice — a task the session holds
 /// in the epic it leads — counts once, where it came first. Each item's
-/// offers by number: as many as the offers pills of those items count.
-/// Their notes are [notes]' (`TrackerOfferNotes.of`). A list [listOf] has
+/// questions by number, then its findings, then the acceptance of the stage it
+/// was handed over at (task 267), which its card's «Accept» is too
+/// ([trackerStageActions]): [heardLive] says whether the session that heard
+/// the last one lives, [nameOf] names the one that holds the item. Their
+/// notes are [notes]' (`TrackerOfferNotes.of`). A list [listOf] has
 /// not read yet names none.
 List<SessionOffer> trackerSessionOffers({
   required TrackerList? Function(String project) listOf,
   required List<String> held,
   TrackerOfferNotes? notes,
+  bool Function(TrackerItem item)? heardLive,
+  String? Function(TrackerItem item)? nameOf,
 }) {
   final seen = <(String, int)>{};
   final offers = <SessionOffer>[];
   void take(String project, TrackerList list, TrackerItem item) {
     if (!seen.add((list.project, item.number))) return;
+    for (final number in [...item.askedQuestions]..sort()) {
+      offers.add(
+        SessionOffer(
+          project: project,
+          item: item.number,
+          itemTitle: item.title,
+          offer: number,
+          kind: SessionOfferKind.question,
+          stamp: item.stamp,
+          question: notes?.questionOf(project, item.number, number),
+          optional: item.offerState(number) == TrackerOfferState.may,
+        ),
+      );
+    }
     for (final number in [...item.openOffers]..sort()) {
       offers.add(
         SessionOffer(
@@ -87,6 +140,33 @@ List<SessionOffer> trackerSessionOffers({
         ),
       );
     }
+    // A release goes to everyone who uses the app: it is accepted where its
+    // whole composition stands, on its tab.
+    if (item.isRelease ||
+        item.duplicate ||
+        item.headerBroken ||
+        trackerIsClosedItem(item)) {
+      return;
+    }
+    final actions = trackerStageActions(
+      item,
+      list.workflow,
+      heardLive: heardLive?.call(item) ?? true,
+      around: list.items,
+    );
+    if (!actions.accepts) return;
+    offers.add(
+      SessionOffer(
+        project: project,
+        item: item.number,
+        itemTitle: item.title,
+        offer: 0,
+        kind: SessionOfferKind.acceptance,
+        stamp: item.stamp,
+        actions: actions,
+        by: nameOf?.call(item),
+      ),
+    );
   }
 
   for (final path in held) {
@@ -135,7 +215,14 @@ final class TrackerOfferNotes extends ChangeNotifier {
   final Future<TrackerTask> Function(String project, int number) _read;
 
   final _kept =
-      <(String, int), ({String stamp, Map<int, TrackerOffer> notes})>{};
+      <
+        (String, int),
+        ({
+          String stamp,
+          Map<int, TrackerOffer> notes,
+          Map<int, TrackerQuestion> questions,
+        })
+      >{};
   final _reading = <(String, int)>{};
   var _disposed = false;
 
@@ -143,6 +230,10 @@ final class TrackerOfferNotes extends ChangeNotifier {
   /// none before it is read, or when it does not read.
   TrackerOffer? of(String project, int item, int offer) =>
       _kept[(project, item)]?.notes[offer];
+
+  /// Question [question] of item [item] of [project], the same.
+  TrackerQuestion? questionOf(String project, int item, int question) =>
+      _kept[(project, item)]?.questions[question];
 
   /// Reads the feeds of the items of [offers] whose stamps are not the ones
   /// read, after the current task: asked from a build. Forgets those of the
@@ -155,7 +246,9 @@ final class TrackerOfferNotes extends ChangeNotifier {
     TrackerList? Function(String project)? listOf,
   }) {
     final items = <(String, int), String>{
-      for (final offer in offers) (offer.project, offer.item): offer.stamp,
+      for (final offer in offers)
+        if (offer.kind != SessionOfferKind.acceptance)
+          (offer.project, offer.item): offer.stamp,
     };
     _kept.removeWhere((item, _) {
       if (items.containsKey(item)) return false;
@@ -165,7 +258,7 @@ final class TrackerOfferNotes extends ChangeNotifier {
       final listed = list.items
           .where((each) => each.number == item.$2)
           .firstOrNull;
-      return listed == null || listed.openOffers.isEmpty;
+      return listed == null || listed.waitingOffers.isEmpty;
     });
     for (final MapEntry(key: item, value: stamp) in items.entries) {
       if (_reading.contains(item) || _kept[item]?.stamp == stamp) continue;
@@ -176,19 +269,25 @@ final class TrackerOfferNotes extends ChangeNotifier {
 
   Future<void> _readOne((String, int) item, String stamp) async {
     Map<int, TrackerOffer>? notes;
+    Map<int, TrackerQuestion>? questions;
     try {
       final task = await _read(item.$1, item.$2);
       notes = {
         for (final offer in trackerOffersOf(task))
           offer.offer.number: offer.offer,
       };
+      questions = trackerQuestionsOf(task);
     } on Object {
       // What was read before, or the numbers alone, till the next stamp.
     }
     if (_disposed) return;
     _reading.remove(item);
     final was = _kept[item];
-    _kept[item] = (stamp: stamp, notes: notes ?? was?.notes ?? const {});
+    _kept[item] = (
+      stamp: stamp,
+      notes: notes ?? was?.notes ?? const {},
+      questions: questions ?? was?.questions ?? const {},
+    );
     if (notes != null) notifyListeners();
   }
 

@@ -42,13 +42,11 @@ import '../panel/compact_block.dart'
 import '../window/edit_menu.dart';
 import '../window/file_drop.dart';
 import '../window/window_controller.dart';
+import 'tracker_answer.dart' show TrackerAnswerTyped;
 import 'tracker_bar.dart';
 import 'tracker_book.dart';
 import 'tracker_card.dart'
-    show
-        trackerIsClosedItem,
-        trackerOwnersStatusWords,
-        trackerOwnersStatusesFrom;
+    show trackerOwnersStatusWords, trackerOwnersStatusesFrom;
 import 'tracker_feed.dart';
 import 'tracker_filter.dart' show TrackerPlacing, TrackerShelf;
 import 'tracker_grid.dart';
@@ -1744,6 +1742,47 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     }
   }
 
+  /// The owner's answer to question [question] of item [number], from its
+  /// card in the feed: [option] pressed, whose words [said] are, or [said],
+  /// their own (task 267). A refusal is said as [_change] says it, the
+  /// words typed left where they are.
+  Future<void> _answerQuestion(
+    int number,
+    int question,
+    int? option,
+    String said,
+  ) async {
+    if (!_decidingOffers.add((number, question))) return;
+    setState(() {});
+    final book = widget.book;
+    final project = widget.project;
+    Object? refused;
+    try {
+      await book.answerQuestion(
+        project,
+        TrackerAnswerQuestion(
+          number: number,
+          offer: question,
+          option: option,
+          said: said,
+        ),
+        words: _words,
+      );
+    } on Object catch (error) {
+      refused = error;
+    }
+    if (!mounted) {
+      if (refused != null) book.noteRefusal(project, refused);
+      return;
+    }
+    setState(() {
+      _decidingOffers.remove((number, question));
+      _refused = refused == null
+          ? null
+          : trackerRefusalSaid(_words, refused, answering: true);
+    });
+  }
+
   /// Shows the first open offer once the feed is up, when an offers pill on
   /// a row or a card asked for it ([TrackerBook.askOffers]); draws nothing.
   Widget? _offersAsked() {
@@ -1769,10 +1808,10 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
           .where((item) => item.number == widget.number)
           .firstOrNull;
       final shown = _task?.item;
-      if (listed == null || listed.openOffers.isEmpty) {
+      if (listed == null || listed.waitingOffers.isEmpty) {
         book.offersShown(tab);
       } else if (shown != null &&
-          listEquals(shown.openOffers, listed.openOffers)) {
+          listEquals(shown.waitingOffers, listed.waitingOffers)) {
         book.offersShown(tab);
         if (_writable) _toOffers(shown);
       }
@@ -1958,10 +1997,16 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
         item,
         trackerStageName(item, _workflow) ?? '',
         underWay: underWay,
+        lapsing: item.askedQuestions.length,
       );
       if (!asked || !mounted) return;
     } else if (underWay) {
-      if (!await trackerCloseUnderWay(context, item) || !mounted) return;
+      final asked = await trackerCloseUnderWay(
+        context,
+        item,
+        lapsing: item.askedQuestions.length,
+      );
+      if (!asked || !mounted) return;
     }
     await _change(TrackerSetStatus(number: item.number, status: status));
   }
@@ -2081,6 +2126,9 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final key = actions.stage;
     final said = trackerStageGone(task.item, _workflow)
         ? words.trackerStageGone(trackerStageOf(task.item)!)
+        // The buttons say what they wait for (task 267).
+        : actions.held
+        ? null
         : (actions.accept || actions.acceptStage || actions.heldBack) &&
               key != null
         ? words.trackerStageWaits(actions.nameOf(key))
@@ -2092,29 +2140,30 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       child: Padding(
         key: const ValueKey('tracker-tab-stage-line'),
         padding: EdgeInsets.only(left: grid.across(MdFrame.lead)),
-        child: Row(
-          // The buttons may bring a second line under them (task 170):
-          // the words before them stay on the first.
-          crossAxisAlignment: CrossAxisAlignment.start,
+        // The words before the buttons on their line, and what stands over
+        // or under the buttons with them (task 170); in a narrow tab the
+        // buttons go under the words.
+        child: Wrap(
+          spacing: grid.across(2),
           children: [
-            if (said != null) ...[
-              Flexible(
-                child: Text(
-                  said,
-                  style: quiet,
-                  strutStyle: grid.strut,
-                  maxLines: 1,
-                  softWrap: false,
-                  overflow: TextOverflow.ellipsis,
-                ),
+            if (said != null)
+              Text(
+                said,
+                style: quiet,
+                strutStyle: grid.strut,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
               ),
-              SizedBox(width: grid.across(2)),
-            ],
             TrackerStageButtons(
               actions: actions,
               onChange: (change) => unawaited(_change(change)),
               onReturn: (key) => unawaited(_returnToStage(actions, key)),
               onMoves: (changes) => unawaited(_changeAll(changes)),
+              // To the question that holds the acceptance (task 267).
+              onAsked: actions.held
+                  ? () => _feed.currentState?.goToQuestion(actions.asked.first)
+                  : null,
               keyPrefix: 'tracker-tab',
               onGrid: true,
             ),
@@ -2885,6 +2934,20 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                 },
                 // «Accept» under the owner's words the tracker did not
                 // count, a task's in its epic's feed too (task 256).
+                // A session's question is answered under its card (task
+                // 267).
+                onAnswerQuestion: readOnly || !_writable
+                    ? null
+                    : (question, option, said) => unawaited(
+                        _answerQuestion(
+                          task.item.number,
+                          question,
+                          option,
+                          said,
+                        ),
+                      ),
+                answerTyped: (question) =>
+                    TrackerAnswerTyped.of(widget.book, _tab, question),
                 acceptNear: readOnly ? const {} : _acceptNears(task),
                 acceptingNear: _acceptingNear,
                 request: _requestShown(task),
@@ -3649,10 +3712,14 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       alignment: WrapAlignment.end,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        if (item.openOffers.isNotEmpty && _writable)
+        if (item.waitingOffers.isNotEmpty && _writable)
           TrackerOffersPill(
             key: const ValueKey('tracker-task-offers-pill'),
-            item: item,
+            count: trackerToDecide(
+              item,
+              _workflow,
+              heardLive: trackerHeardLive(item, widget.book.sessions),
+            ),
             onPressed: () => _toOffers(item),
           ),
         KeyedSubtree(

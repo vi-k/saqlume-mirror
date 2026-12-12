@@ -728,8 +728,8 @@ void main() {
         findsOneWidget,
       );
       expect(find.text(' · Plan'), findsOneWidget);
-      expect(find.text(ru.trackerStageAcceptStage), findsOneWidget);
-      expect(ru.trackerStageAcceptStage, 'Принять этап');
+      expect(find.text(ru.trackerStageAccept), findsOneWidget);
+      expect(ru.trackerStageAccept, 'Принять');
       // Its gate before the last goes on on the owner's word too (task
       // 213).
       expect(
@@ -835,7 +835,7 @@ void main() {
         await handOver('tracker-card-status-${status.name}', word);
       }
       for (final (key, word) in [
-        ('tracker-card-stage-accept-stage', words.trackerStageAcceptStage),
+        ('tracker-card-stage-accept-stage', words.trackerStageAccept),
         ('tracker-card-stage-return', words.trackerStageReturn),
       ]) {
         expect(taskWords, isNot(contains(word)), reason: key);
@@ -891,7 +891,7 @@ void main() {
       );
       expect(epicWords, contains(epic.title));
       for (final (key, word) in [
-        ('tracker-card-stage-accept-stage', words.trackerStageAcceptStage),
+        ('tracker-card-stage-accept-stage', words.trackerStageAccept),
         ('tracker-card-stage-return', words.trackerStageReturn),
       ]) {
         expect(epicWords, isNot(contains(word)), reason: 'epic $key');

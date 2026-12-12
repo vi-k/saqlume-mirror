@@ -10,6 +10,12 @@
 (* setStatus, acceptStage, closeTasks and agentAddTask in                  *)
 (* native/Sources/SaqlumeCore/Runtime/TrackerDesk.swift.                   *)
 (*                                                                         *)
+(* Beside the findings a session asks the owner questions (task 267,       *)
+(* ask_owner), in the same numbered slots. One to be answered ("ask")      *)
+(* holds the step forward, the owner's acceptance and the session's done;  *)
+(* one the owner may leave ("may") holds nothing and lapses with the       *)
+(* acceptance. The owner closes a task over both: they lapse.              *)
+(*                                                                         *)
 (* Abstractions:                                                           *)
 (*  - one session A; tasks Tasks, all of the one epic; a task works at     *)
 (*    stage 0 and is handed over at the last stage Top, as the stages      *)
@@ -18,8 +24,9 @@
 (*    alive, as acceptStage asks), stage, spoke (the owner's word on the   *)
 (*    task since its handing over), offers (each offer slot of a task:    *)
 (*    "none" before it is made, "open", or the owner's decision "task",   *)
-(*    "fix", "drop"), heard (the owner said words to the session, in a     *)
-(*    feed it writes or a prompt), later (the deferred tasks the session   *)
+(*    "fix", "drop"; or a question: "ask", "may", "answered",              *)
+(*    "withdrawn", "lapsed"), heard (the owner said words to the session,  *)
+(*    in a feed it writes or a prompt), later (the deferred tasks the session   *)
 (*    added, up to a bound) and epic (the epic's status);                  *)
 (*  - ghosts, which the desk never reads: unbidden (a session added a      *)
 (*    deferred task with no word of the owner's), byAgent (the slot a     *)
@@ -44,6 +51,8 @@ CONSTANTS
 Statuses == {"open", "working", "review", "done", "dropped"}
 Closed == {"done", "dropped"}
 Decisions == {"task", "fix", "drop"}
+Asked == {"ask", "may"}
+Ended == {"answered", "withdrawn", "lapsed"}
 Stages == {0, Top}
 
 VARIABLES
@@ -61,7 +70,7 @@ TypeOK ==
     /\ live \in [Tasks -> BOOLEAN]
     /\ stage \in [Tasks -> Stages]
     /\ spoke \in [Tasks -> BOOLEAN]
-    /\ offers \in [Tasks -> [Slots -> {"none", "open"} \cup Decisions]]
+    /\ offers \in [Tasks -> [Slots -> {"none", "open"} \cup Decisions \cup Asked \cup Ended]]
     /\ heard \in [Sessions -> BOOLEAN]
     /\ later \in 0..Bound
     /\ epic \in {"open", "done"}
@@ -93,6 +102,13 @@ Quiet == byAgent' = [t \in Tasks |-> [o \in Slots |-> None]]
 (* to close asks first (tracker_offers_open).                             *)
 NoOpenOffers(t) == \A o \in Slots : offers[t][o] # "open"
 
+(* No question of the task holds it: what a step forward, the owner's     *)
+(* acceptance and the session's done ask (tracker_question_open).          *)
+NoHoldingQuestion(t) == \A o \in Slots : offers[t][o] # "ask"
+
+(* The slots of a task with its unanswered questions lapsed. *)
+Lapsed(t) == [o \in Slots |-> IF offers[t][o] \in Asked THEN "lapsed" ELSE offers[t][o]]
+
 (* The first offer slot not yet used: the desk numbers a task's offers in *)
 (* the order made.                                                         *)
 FreeSlots(t) == {o \in Slots : offers[t][o] = "none"}
@@ -113,6 +129,7 @@ Take(s, t) ==
 (* The session works its way to the last stage. *)
 Step(s, t) ==
     /\ holder[t] = s /\ status[t] = "working" /\ stage[t] # Top
+    /\ NoHoldingQuestion(t)
     /\ stage' = [stage EXCEPT ![t] = Top]
     /\ UNCHANGED <<status, holder, live, spoke, offers, heard, later, epic, unbidden, closedBy>>
     /\ Quiet
@@ -135,6 +152,24 @@ Offer(s, t) ==
                            IF u = t /\ x = o THEN s ELSE None]]
     /\ UNCHANGED <<status, holder, live, stage, spoke, heard, later, epic, unbidden, closedBy>>
 
+(* ask_owner: the session that holds the task asks the owner, a question  *)
+(* to be answered or one they may leave.                                   *)
+Ask(s, t, kind) ==
+    /\ holder[t] = s /\ live[t] /\ status[t] \in {"working", "review"}
+    /\ FreeSlots(t) # {}
+    /\ LET o == CHOOSE x \in FreeSlots(t) : \A y \in FreeSlots(t) : x <= y
+       IN offers' = [offers EXCEPT ![t][o] = kind]
+    /\ UNCHANGED <<status, holder, live, stage, spoke, heard, later, epic, unbidden, closedBy>>
+    /\ Quiet
+
+(* set_question withdraw: the session takes its question back. *)
+Withdraw(s, t, o) ==
+    /\ holder[t] = s /\ live[t] /\ status[t] \in {"working", "review"}
+    /\ offers[t][o] \in Asked
+    /\ offers' = [offers EXCEPT ![t][o] = "withdrawn"]
+    /\ UNCHANGED <<status, holder, live, stage, spoke, heard, later, epic, unbidden, closedBy>>
+    /\ Quiet
+
 (* add_task with deferred: true (or into another project): on the owner's *)
 (* word to the session only (tracker_owner_word).                          *)
 AddLater(s) ==
@@ -151,11 +186,13 @@ AgentDone(s, t) ==
     /\ holder[t] = s /\ live[t] /\ status[t] = "review" /\ stage[t] = Top
     /\ spoke[t]
     /\ NoOpenOffers(t)
+    /\ NoHoldingQuestion(t)
     /\ status' = [status EXCEPT ![t] = "done"]
     /\ holder' = [holder EXCEPT ![t] = None]
     /\ live' = [live EXCEPT ![t] = FALSE]
     /\ closedBy' = [closedBy EXCEPT ![t] = "session"]
-    /\ UNCHANGED <<stage, spoke, offers, heard, later, epic, unbidden>>
+    /\ offers' = [offers EXCEPT ![t] = Lapsed(t)]
+    /\ UNCHANGED <<stage, spoke, heard, later, epic, unbidden>>
     /\ Quiet
 
 (* The holder's session ends: the task stays where it is with no live     *)
@@ -190,7 +227,14 @@ Decide(t, o, d) ==
     /\ UNCHANGED <<status, holder, live, stage, spoke, heard, later, epic, unbidden, closedBy>>
     /\ Quiet
 
-(* "Done" or "Dropped" from the task's status menu. *)
+(* An answer under a question, pressed or typed. *)
+Answer(t, o) ==
+    /\ offers[t][o] \in Asked
+    /\ offers' = [offers EXCEPT ![t][o] = "answered"]
+    /\ UNCHANGED <<status, holder, live, stage, spoke, heard, later, epic, unbidden, closedBy>>
+    /\ Quiet
+
+(* "Done" or "Dropped" from the task's status menu: its questions lapse. *)
 Close(t, kind) ==
     /\ status[t] \notin Closed
     /\ NoOpenOffers(t)
@@ -198,13 +242,17 @@ Close(t, kind) ==
     /\ holder' = [holder EXCEPT ![t] = None]
     /\ live' = [live EXCEPT ![t] = FALSE]
     /\ closedBy' = [closedBy EXCEPT ![t] = "menu"]
-    /\ UNCHANGED <<stage, spoke, offers, heard, later, epic, unbidden>>
+    /\ offers' = [offers EXCEPT ![t] = Lapsed(t)]
+    /\ UNCHANGED <<stage, spoke, heard, later, epic, unbidden>>
     /\ Quiet
 
 (* "Accept" on the last stage: with a live holder it is the owner's word, *)
-(* and the session closes the task; with none the desk closes it.          *)
+(* and the session closes the task; with none the desk closes it. Either   *)
+(* way a question to be answered holds it, and one left lapses.            *)
 Accept(t) ==
     /\ status[t] = "review" /\ stage[t] = Top
+    /\ NoHoldingQuestion(t)
+    /\ offers' = [offers EXCEPT ![t] = Lapsed(t)]
     /\ IF holder[t] # None /\ live[t]
          THEN /\ spoke' = [spoke EXCEPT ![t] = TRUE]
               /\ UNCHANGED <<status, holder, live, closedBy>>
@@ -214,7 +262,7 @@ Accept(t) ==
               /\ live' = [live EXCEPT ![t] = FALSE]
               /\ closedBy' = [closedBy EXCEPT ![t] = "accept"]
               /\ UNCHANGED spoke
-    /\ UNCHANGED <<stage, offers, heard, later, epic, unbidden>>
+    /\ UNCHANGED <<stage, heard, later, epic, unbidden>>
     /\ Quiet
 
 (* The owner closes the epic: its tasks on review close with it, the      *)
@@ -229,12 +277,16 @@ CloseEpic ==
     /\ holder' = [t \in Tasks |-> IF status[t] = "review" THEN None ELSE holder[t]]
     /\ live' = [t \in Tasks |-> IF status[t] = "review" THEN FALSE ELSE live[t]]
     /\ closedBy' = [t \in Tasks |-> IF status[t] = "review" THEN "epic" ELSE closedBy[t]]
-    /\ UNCHANGED <<stage, spoke, offers, heard, later, unbidden>>
+    /\ offers' = [t \in Tasks |-> IF status[t] = "review" THEN Lapsed(t) ELSE offers[t]]
+    /\ UNCHANGED <<stage, spoke, heard, later, unbidden>>
     /\ Quiet
 
 Next ==
     \/ \E s \in Sessions, t \in Tasks :
          Take(s, t) \/ Step(s, t) \/ HandOver(s, t) \/ Offer(s, t) \/ AgentDone(s, t)
+    \/ \E s \in Sessions, t \in Tasks, kind \in Asked : Ask(s, t, kind)
+    \/ \E s \in Sessions, t \in Tasks, o \in Slots : Withdraw(s, t, o)
+    \/ \E t \in Tasks, o \in Slots : Answer(t, o)
     \/ \E s \in Sessions : AddLater(s) \/ Tell(s)
     \/ \E t \in Tasks : Say(t) \/ Accept(t) \/ Die(t)
     \/ \E t \in Tasks, o \in Slots, d \in Decisions : Decide(t, o, d)
@@ -250,6 +302,23 @@ Spec == Init /\ [][Next]_vars
 (* closed, every offer of it was decided first.                            *)
 ClosedHoldsNoOpenOffer ==
     \A t \in Tasks : status[t] \in Closed => \A o \in Slots : offers[t][o] # "open"
+
+(* Nor does it hold a question still asked. *)
+ClosedAsksNothing ==
+    \A t \in Tasks : status[t] \in Closed => \A o \in Slots : offers[t][o] \notin Asked
+
+(* A question to be answered holds the stage: no step, no acceptance and   *)
+(* no done of the session goes past it.                                    *)
+QuestionHoldsTheStage ==
+    [][\A t \in Tasks :
+         (\E o \in Slots : offers[t][o] = "ask") =>
+           /\ stage'[t] = stage[t]
+           /\ closedBy'[t] = closedBy[t] \/ closedBy'[t] \in {"menu", "epic"}]_vars
+
+(* A question that ended stays as it ended. *)
+QuestionEndStands ==
+    [][\A t \in Tasks, o \in Slots :
+         offers[t][o] \in Ended => offers'[t][o] = offers[t][o]]_vars
 
 (* An offer once made is never lost: it stays open or decided. *)
 OfferNeverLost ==
@@ -282,10 +351,11 @@ LaterOnlyOnOwnersWord == ~unbidden
 RightClosesGoThrough ==
     \A s \in Sessions, t \in Tasks :
         (holder[t] = s /\ live[t] /\ status[t] = "review" /\ stage[t] = Top
-           /\ spoke[t] /\ NoOpenOffers(t)) => ENABLED AgentDone(s, t)
+           /\ spoke[t] /\ NoOpenOffers(t) /\ NoHoldingQuestion(t)) => ENABLED AgentDone(s, t)
 
 (* Every open offer can be decided: a task is never stuck. *)
 OfferHasAWayOut ==
     \A t \in Tasks, o \in Slots :
-        offers[t][o] = "open" => \A d \in Decisions : ENABLED Decide(t, o, d)
+        /\ offers[t][o] = "open" => \A d \in Decisions : ENABLED Decide(t, o, d)
+        /\ offers[t][o] \in Asked => ENABLED Answer(t, o)
 =============================================================================

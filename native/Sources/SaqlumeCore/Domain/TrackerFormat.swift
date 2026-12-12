@@ -27,17 +27,25 @@ enum TrackerTaskType: String, Codable, Sendable, CaseIterable {
 
 /// Where a session's offer to the owner stands (task 167): `open` until the
 /// owner's press, then the owner's decision, which stands: a task for later
-/// (`task`), fix it in this task (`fix`), or drop it (`drop`).
+/// (`task`), fix it in this task (`fix`), or drop it (`drop`). A session's
+/// question stands in the same list (task 267) with states of its own:
+/// `ask` until the owner answers it, `may` the same for one that may go
+/// unanswered, then `answered`, `withdrawn` by the session, or `lapsed`.
 enum TrackerOfferState: String, Codable, Sendable, CaseIterable {
     case open
     case task
     case fix
     case drop
+    case ask
+    case may
+    case answered
+    case withdrawn
+    case lapsed
 }
 
-/// The decision a session recommends the owner on its offer (task 185):
-/// `task`, `fix` or `drop`, never `open`, and why, one line. It decides
-/// nothing: the owner presses any of the three.
+/// The decision recommended to the owner on an offer (task 185), by the
+/// judge of it since task 266: `task`, `fix` or `drop`, never `open`, and
+/// why, one line. It decides nothing: the owner presses any of the three.
 struct TrackerOfferAdvice: Equatable, Sendable {
     let decision: TrackerOfferState
     var reason: String? = nil
@@ -46,7 +54,8 @@ struct TrackerOfferAdvice: Equatable, Sendable {
 /// A session's offer to the owner, as its note in the feed says it (task
 /// 167): `offer <number> by <by>: <title>`, then `into: <project>` for a
 /// task of another project, `recommend: <decision>[: <reason>]` when the
-/// session named one (task 185), a blank line and the text.
+/// session named one (task 185), `verdict: <the judge's words>` (task 266),
+/// a blank line and the text.
 struct TrackerOffer: Equatable, Sendable {
     let number: Int
     let title: String
@@ -58,6 +67,22 @@ struct TrackerOffer: Equatable, Sendable {
     let project: String?
     /// The decision the session recommends; nil when it named none.
     var advice: TrackerOfferAdvice? = nil
+    /// What the judge found of it, one line; nil for an offer from before
+    /// task 266.
+    var verdict: String? = nil
+
+    /// The request of a task the owner makes of it: what the judge found,
+    /// named in the user's [language], then the session's text. The request
+    /// is read weeks later, when the feed the offer was made in may be in
+    /// the archive (the owner's choice, task 266).
+    func taskBody(_ language: AppLanguage.Resolved) -> String {
+        guard let verdict else { return text }
+        let judge = switch language {
+        case .ru: "Судья"
+        case .en: "Judge"
+        }
+        return text.isEmpty ? "\(judge): \(verdict)" : "\(judge): \(verdict)\n\n\(text)"
+    }
 }
 
 /// The owner's decision on an offer, as its note in the feed says it (task
@@ -279,8 +304,8 @@ struct TrackerDocument: Equatable, Sendable {
         return states
     }
 
-    /// The numbers of the offers still waiting for the owner's decision, in
-    /// order: what keeps the item from closing (`tracker_offers_open`).
+    /// The numbers of the findings still waiting for the owner's decision, in
+    /// order, its questions apart (`openQuestions`): what keeps the item from closing (`tracker_offers_open`).
     var openOffers: [Int] { offers.filter { $0.value == .open }.keys.sorted() }
 
     /// Names `states` in `offers`; none takes the key away.
@@ -438,10 +463,19 @@ struct TrackerDocument: Equatable, Sendable {
         }
     }
 
-    /// Drops the owner's acceptance: `accepted`, and with it `heard`, the
-    /// session told of it.
+    /// Drops the owner's acceptance: `accepted`, and with it the stage they
+    /// let pass (`acceptedSkip`) and `heard`, the session told of it.
     mutating func dropAcceptance() {
-        header.removeAll { ["accepted", "heard", "heard_process"].contains($0.key) }
+        header.removeAll { ["accepted", "accepted_skips", "heard", "heard_process"].contains($0.key) }
+    }
+
+    /// The stage after the accepted one that the owner let the session pass
+    /// over with the acceptance (the header's `accepted_skips`, task 267).
+    var acceptedSkip: String? {
+        get { nonEmpty("accepted_skips") }
+        set {
+            if let newValue { set("accepted_skips", newValue) } else { header.removeAll { $0.key == "accepted_skips" } }
+        }
     }
 
     /// Sets a key, keeping the order of the others; a new key goes last. `nil`
@@ -594,7 +628,7 @@ enum TrackerFormat {
         "## \(at) · \(singleLine(author))"
     }
 
-    fileprivate static func singleLine(_ text: String) -> String {
+    static func singleLine(_ text: String) -> String {
         text.replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ")
     }
 
@@ -903,9 +937,11 @@ extension TrackerFormat {
     /// after `into:`, `recommend: <decision>` with `: <reason>` when it
     /// gave one (task 185): `into:` stays the second line, where a reader
     /// from before the recommendation looks for it, and the header is not
-    /// touched, since nobody decides a recommendation.
+    /// touched, since nobody decides a recommendation. What the judge found
+    /// is the last line before the blank one, `verdict: <words>` (task 266).
     static func offerNote(
-        number: Int, by: String, title: String, text: String, project: String?, advice: TrackerOfferAdvice? = nil
+        number: Int, by: String, title: String, text: String, project: String?, advice: TrackerOfferAdvice? = nil,
+        verdict: String? = nil
     ) -> String {
         let name = singleLine(by).replacingOccurrences(of: ": ", with: " - ")
         var note = "offer \(number) by \(name): \(singleLine(title).trimmingCharacters(in: .whitespaces))\n"
@@ -915,10 +951,12 @@ extension TrackerFormat {
             let reason = advice.reason.map { singleLine($0).trimmingCharacters(in: .whitespaces) } ?? ""
             note += reason.isEmpty ? "\n" : ": \(reason)\n"
         }
+        if let verdict { note += "\(verdictPrefix)\(singleLine(verdict).trimmingCharacters(in: .whitespaces))\n" }
         return note + "\n" + text.trimmingCharacters(in: .whitespacesAndNewlines) + "\n"
     }
 
     private static let recommendPrefix = "recommend: "
+    private static let verdictPrefix = "verdict: "
 
     /// The recommendation a `recommend:` line names: its decision when the
     /// tracker knows it and it is not `open`, and its reason, the rest after
@@ -934,7 +972,7 @@ extension TrackerFormat {
             word = line
         }
         guard let decision = TrackerOfferState(rawValue: word.trimmingCharacters(in: .whitespaces)),
-              decision != .open
+              TrackerOfferState.decisions.contains(decision)
         else { return nil }
         return TrackerOfferAdvice(decision: decision, reason: reason)
     }
@@ -965,10 +1003,16 @@ extension TrackerFormat {
             advice = Self.advice(in: line.dropFirst(recommendPrefix.count))
             lines.removeFirst()
         }
+        var verdict: String?
+        if let line = lines.first, line.hasPrefix(verdictPrefix) {
+            let said = line.dropFirst(verdictPrefix.count).trimmingCharacters(in: .whitespaces)
+            if !said.isEmpty { verdict = said }
+            lines.removeFirst()
+        }
         return TrackerOffer(
             number: number, title: String(first[title]),
             text: lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines),
-            by: String(first[by]), project: project, advice: advice)
+            by: String(first[by]), project: project, advice: advice, verdict: verdict)
     }
 
     /// The item's offers in the order their notes stand in the feed, each
@@ -986,7 +1030,7 @@ extension TrackerFormat {
         case .task:
             said = "task #\(decision.task ?? 0)" + (decision.project.map { " in \(singleLine($0))" } ?? "")
         case .fix: said = "fix it here"
-        case .drop, .open: said = "dropped"
+        default: said = "dropped"
         }
         return "offer \(decision.offer) decided by the owner: \(said)"
     }

@@ -34,7 +34,9 @@ import 'package:saqlume/core/model/pending_picker.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_find_bar.dart';
 import 'package:saqlume/markdown/md_grid_view.dart';
-import 'package:saqlume/tracker/tracker_model.dart' show TrackerOfferDecision;
+import 'package:saqlume/tracker/tracker_answer.dart' show TrackerAnswerTyped;
+import 'package:saqlume/tracker/tracker_model.dart'
+    show TrackerChange, TrackerOfferDecision;
 import 'package:saqlume/tracker/tracker_offers.dart' show TrackerOffer;
 import 'package:saqlume/tracker/tracker_session_offers.dart';
 import 'package:saqlume/window/history_drawer.dart';
@@ -3190,6 +3192,18 @@ final class _Offers extends ChangeNotifier implements SessionOffers {
     SessionOffer offer,
     TrackerOfferDecision decision,
   ) async => null;
+
+  @override
+  Future<String?> answer(SessionOffer offer, int? option, String said) async =>
+      null;
+
+  @override
+  Future<String?> accept(SessionOffer offer, TrackerChange change) async =>
+      null;
+
+  @override
+  TrackerAnswerTyped typed(SessionOffer offer) =>
+      TrackerAnswerTyped(changes: this, read: () => '', keep: (_) {});
 
   @override
   void open(String project, int item) {}

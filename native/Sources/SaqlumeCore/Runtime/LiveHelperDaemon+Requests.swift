@@ -547,9 +547,14 @@ extension LiveHelperDaemon {
             return try await addTask(
                 epic: epic, title: title, text: text, slug: slug, type: type, tags: tags, deferred: deferred,
                 project: project, quote: quote, context: context)
-        case let .offerTask(target, title, text, project, advice):
+        case let .offerTask(target, title, text, project, advice, verdict):
             return try await offerTask(
-                target, title: title, text: text, project: project, advice: advice, context: context)
+                target, title: title, text: text, project: project, advice: advice, verdict: verdict,
+                context: context)
+        case let .askOwner(target, question, optional):
+            return try await askOwner(target, question: question, optional: optional, context: context)
+        case let .setQuestion(target, number, end):
+            return try await setQuestion(target, question: number, end: end, context: context)
         case let .putFile(target, name, source, project):
             return try await putFile(target, name: name, source: source, project: project, context: context)
         case let .trackerChange(project, change, delivered, typing, typingProcess):

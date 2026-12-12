@@ -141,6 +141,15 @@ struct TrackerCycle: Equatable, Sendable {
 
     var last: TrackerStage { stages[stages.count - 1] }
 
+    /// The stage after the one at [index] when the owner may let a session
+    /// pass it over as they accept that one (task 267): an optional one,
+    /// and not the last, which every cycle ends with.
+    func skippable(after index: Int) -> TrackerStage? {
+        let next = index + 1
+        guard next < stages.count - 1, stages[next].optional else { return nil }
+        return stages[next]
+    }
+
     /// The cycle a task of [type] goes by (task 104): without the stages
     /// whose `except` names the type, each stage's text followed, through an
     /// empty line, by its text for the type. A task without a type goes by

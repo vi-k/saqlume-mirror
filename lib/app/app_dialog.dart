@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../shared/button_shape.dart';
+
 /// Dialogs share their content and actions across both windows. The dashboard
 /// arranges actions in a row; the narrow panel keeps full-width stacked actions.
 class AppDialog extends StatelessWidget {
@@ -35,6 +37,7 @@ class AppDialog extends StatelessWidget {
         theme.visualDensity == VisualDensity.compact &&
         MediaQuery.sizeOf(context).width >= 500;
     final compact = ButtonStyle(
+      shape: WidgetStatePropertyAll(buttonShape),
       padding: const WidgetStatePropertyAll(
         EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       ),

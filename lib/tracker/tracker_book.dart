@@ -373,10 +373,21 @@ final class TrackerBook extends ChangeNotifier {
 
   /// Keeps [draft] as [tab]'s; an empty one, or none, is none. The view
   /// keeps it current as it changes, and deletes a picture it lets go of
-  /// itself. A file is the owner's own and is never deleted.
+  /// itself. A file is the owner's own and is never deleted. The answers
+  /// typed under the item's questions stay as they are: they are
+  /// [keepAnswer]'s, not the comment field's.
   void putDraft(String tab, TrackerDraft? draft) {
     if (_disposed) return;
-    _draftsKnown.add(tab);
+    final answers = this.draft(tab)?.answers ?? const <int, String>{};
+    _putDraft(
+      tab,
+      answers.isEmpty
+          ? draft?.withAnswers(const {})
+          : (draft ?? const TrackerDraft()).withAnswers(answers),
+    );
+  }
+
+  void _putDraft(String tab, TrackerDraft? draft) {
     final kept = draft == null || draft.isEmpty ? null : draft;
     if (_drafts[tab] == kept) return;
     if (kept == null) {
@@ -385,6 +396,55 @@ final class TrackerBook extends ChangeNotifier {
       _drafts[tab] = kept;
     }
     _draftsChanged.add(tab);
+  }
+
+  /// What the owner typed as their own answer to question [question] of the
+  /// item of [tab] and did not send (task 267): one for its feed and its
+  /// session's Conversation, kept as the tab's draft is.
+  String answerDraft(String tab, int question) =>
+      draft(tab)?.answers[question] ?? '';
+
+  /// Told when an answer typed changes ([answerDraft]): the field under the
+  /// same question elsewhere shows it too.
+  Listenable get answersTyped => _answersTyped;
+  final _answersTyped = _Typed();
+
+  /// Keeps [text] as [answerDraft] of [question]; empty, there is none.
+  void keepAnswer(String tab, int question, String text) {
+    if (_disposed || answerDraft(tab, question) == text) return;
+    final kept = draft(tab) ?? const TrackerDraft();
+    _putDraft(
+      tab,
+      kept.withAnswers(<int, String>{
+        for (final MapEntry(:key, :value) in kept.answers.entries)
+          if (key != question) key: value,
+        if (text.isNotEmpty) question: text,
+      }),
+    );
+    _answersTyped.tell();
+  }
+
+  /// Forgets the answers typed to the questions of [list] that wait for
+  /// none any more: answered, taken back, or gone with their item.
+  void _forgetAnswers(String key, TrackerList list) {
+    for (final MapEntry(key: tab, value: draft) in [..._drafts.entries]) {
+      if (draft.answers.isEmpty) continue;
+      final at = trackerTabOf(tab);
+      if (at == null || _keyOf(at.project) != key) continue;
+      final asked = {
+        for (final item in list.items)
+          if (item.number == at.number) ...item.askedQuestions,
+      };
+      if (draft.answers.keys.every(asked.contains)) continue;
+      _putDraft(
+        tab,
+        draft.withAnswers(<int, String>{
+          for (final MapEntry(:key, :value) in draft.answers.entries)
+            if (asked.contains(key)) key: value,
+        }),
+      );
+      _answersTyped.tell();
+    }
   }
 
   /// Keeps [text], [pictures] and [files] as [tab]'s comment, no entry
@@ -835,6 +895,18 @@ final class TrackerBook extends ChangeNotifier {
     );
   }
 
+  /// Makes [change], the owner's answer to a session's question, as
+  /// [TrackerBook.change] does, and forgets the one typed there once it
+  /// went (task 267).
+  Future<void> answerQuestion(
+    String project,
+    TrackerAnswerQuestion change, {
+    AppLocalizations? words,
+  }) async {
+    await _change(project, change, words: words);
+    keepAnswer(trackerTabPath(project, change.number), change.offer, '');
+  }
+
   /// «New release…» of task [number]: makes release [title], then moves the
   /// task into the number it got. A refused release moves nothing: the
   /// refusal is thrown as [TrackerBook.change] throws it, as is the move's.
@@ -894,6 +966,9 @@ final class TrackerBook extends ChangeNotifier {
     final key = _keyOf(project);
     final before = _lists[key];
     final about = _toldAbout(change);
+    // A decision on a finding or an answer to a question (tasks 167, 267).
+    final decides =
+        change is TrackerDecideOffer || change is TrackerAnswerQuestion;
     // Decided before the change goes: the helper leaves its note, or not,
     // as it takes it. Any change a session hears of the window does not
     // type goes as not typed: the list may lag the helper's, which leaves
@@ -959,14 +1034,14 @@ final class TrackerBook extends ChangeNotifier {
       if (words == null || _disposed) return answer;
       // A decision the helper left its note of is typed nowhere besides,
       // whatever the window asked (codex review of task 181, round 4).
-      if (change is TrackerDecideOffer && answer['noted'] == true) {
+      if (decides && answer['noted'] == true) {
         return answer;
       }
       // A decision the window sent untyped, the helper having nobody it
       // knew to leave the note for, goes to the holder the window sees in
       // the answer, a press before the first list read among them (codex
       // review of task 181, rounds 3 and 4).
-      final untold = change is TrackerDecideOffer && answer['noted'] == false;
+      final untold = decides && answer['noted'] == false;
       if (typing == null && !untold) return answer;
       final was = before ?? after;
       // The helper knows another session to hear the words, one the window
@@ -980,7 +1055,7 @@ final class TrackerBook extends ChangeNotifier {
       // meanwhile hears it here when the window has its console ready
       // (codex review of task 181, rounds 1 to 3). The helper, told the
       // window typed it or knowing nobody, left no note.
-      if (change is TrackerDecideOffer) {
+      if (decides) {
         // The holder the helper chose and could not leave the note for is
         // the one to hear it, whoever else the window sees live (codex
         // review of task 181, round 5).
@@ -1494,6 +1569,8 @@ final class TrackerBook extends ChangeNotifier {
     // the item may close: it hears of each, as of a close, woken if it
     // waits (tasks 167, 181).
     TrackerDecideOffer(:final number) => number,
+    // The session waits for it (task 267).
+    TrackerAnswerQuestion(:final number) => number,
     TrackerLetGo(:final epic) => epic,
     TrackerRemove(:final number) => number,
     TrackerAddTask(:final epic?) => epic,
@@ -1557,6 +1634,13 @@ final class TrackerBook extends ChangeNotifier {
       number: change.number,
       offer: change.offer,
       decision: change.decision,
+      delivered: false,
+    ),
+    TrackerAnswerQuestion() => TrackerAnswerQuestion(
+      number: change.number,
+      offer: change.offer,
+      option: change.option,
+      said: change.said,
       delivered: false,
     ),
     TrackerSetWaits() => TrackerSetWaits(
@@ -1684,6 +1768,21 @@ final class TrackerBook extends ChangeNotifier {
                     there,
                   );
         }
+      case TrackerAnswerQuestion(:final number, :final offer, :final said):
+        final told = item(number);
+        if (told == null) return null;
+        final kind = _toldKind(told);
+        // As the helper's note says it: an answer of one short line whole.
+        final long = said.contains('\n') || said.length > _longestAnswerSaid;
+        final left = told.openQuestions;
+        return [
+          long
+              ? words.trackerToldAnswerLong(kind, offer, number, told.title)
+              : words.trackerToldAnswer(kind, offer, number, told.title, said),
+          left.isEmpty
+              ? words.trackerToldAnswersAll
+              : words.trackerToldAnswersLeft(left.join(', ')),
+        ].join(' ');
       case TrackerLetGo(:final epic):
         final told = _numbered(before, epic);
         if (told == null) return null;
@@ -1715,6 +1814,10 @@ final class TrackerBook extends ChangeNotifier {
         return null;
     }
   }
+
+  /// The longest answer typed into a console whole, as the helper's note
+  /// has it.
+  static const _longestAnswerSaid = 300;
 
   static TrackerItem? _numbered(TrackerList list, int number) =>
       list.items.where((item) => item.number == number).firstOrNull;
@@ -1801,6 +1904,7 @@ final class TrackerBook extends ChangeNotifier {
   void _accept(String key, TrackerList list, {bool created = false}) {
     _lists[key] = list;
     _forgetTaken(key);
+    if (list.exists) _forgetAnswers(key, list);
     // A folder just made is there, whatever the list says of it.
     _folders[key] = list.exists || created;
     _followArchive(key, list.archiveVersion);
@@ -1997,8 +2101,16 @@ final class TrackerBook extends ChangeNotifier {
     }
     _starting.clear();
     _controller.removeListener(_onController);
+    _answersTyped.dispose();
     super.dispose();
   }
+}
+
+/// Tells that an answer typed under a question changed
+/// ([TrackerBook.answersTyped]): not the whole book, which would draw the
+/// window anew with every letter.
+final class _Typed extends ChangeNotifier {
+  void tell() => notifyListeners();
 }
 
 /// A lead the owner ends ([TrackerBook._ending]): [text] to tell it, none

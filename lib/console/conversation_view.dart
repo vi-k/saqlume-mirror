@@ -787,8 +787,9 @@ class _ConversationViewState extends State<ConversationView> {
   /// after it is let go.
   var _asked = 0;
 
-  /// Whether the page is at its end: no button to take it there.
-  late var _atEnd = widget.place == null;
+  /// Whether nothing but the room under the agent's state is out of sight
+  /// under the page ([MdGridView.onRoomEnd]): no button to take it down.
+  late var _atRoomEnd = widget.place == null;
 
   final _grid = GlobalKey<MdGridViewState>();
 
@@ -1479,15 +1480,18 @@ class _ConversationViewState extends State<ConversationView> {
       }
       widget.onPlace?.call(null);
     }
-    if (end == _atEnd) return;
+  }
+
+  void _roomEnded(bool end) {
+    if (end == _atRoomEnd) return;
     // A scroll the layout makes is said while the frame is drawn.
     if (SchedulerBinding.instance.schedulerPhase ==
         SchedulerPhase.persistentCallbacks) {
       SchedulerBinding.instance.addPostFrameCallback((_) {
-        if (mounted) setState(() => _atEnd = end);
+        if (mounted) setState(() => _atRoomEnd = end);
       });
     } else {
-      setState(() => _atEnd = end);
+      setState(() => _atRoomEnd = end);
     }
   }
 
@@ -2020,7 +2024,7 @@ class _ConversationViewState extends State<ConversationView> {
                   ],
                 ),
               ),
-              if (!_atEnd)
+              if (!_atRoomEnd)
                 Positioned(
                   left: 0,
                   right: 0,
@@ -2157,6 +2161,7 @@ class _ConversationViewState extends State<ConversationView> {
     place: _placeOpened(page, _pageOf ?? const []),
     flash: _flashOf(page),
     onEnd: _ended,
+    onRoomEnd: _roomEnded,
     onPlace: (place) {
       _moved.value++;
       if (!(_grid.currentState?.atEnd ?? true)) {

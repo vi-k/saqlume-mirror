@@ -706,6 +706,17 @@ extension LiveHelperDaemon {
         })
     }
 
+    /// The offer or question [change] decides with the owner's press, and
+    /// how it then stands; nil for any other change. One path for both: one
+    /// decision at a time, and its holder told of it (tasks 167 and 267).
+    static func decided(by change: TrackerChange) -> (number: Int, offer: Int, state: TrackerOfferState)? {
+        switch change {
+        case let .decideOffer(number, offer, decision, _, _): (number, offer, decision)
+        case let .answerQuestion(number, offer, _): (number, offer, .answered)
+        default: nil
+        }
+    }
+
     /// Where offer [offer] of item [number] stands in [index]; nil when the
     /// item or the offer is not there.
     static func offerState(_ offer: Int, of number: Int, in index: TrackerIndex) -> TrackerOfferState? {
@@ -714,9 +725,11 @@ extension LiveHelperDaemon {
 
     /// The offers of a feed's notes, in their order, each `{number, title,
     /// state, by}`, with `project` for another project's task, `task`, the
-    /// task the owner's decision made (task 167), and `recommend` and
-    /// `reason`, the session's recommendation (task 185). The state is the
-    /// header's ([states]); an offer it does not name is open.
+    /// task the owner's decision made (task 167), `recommend` and `reason`,
+    /// the recommendation (task 185), and `verdict`, what its judge found
+    /// (task 266). The state is the header's ([states]); an offer it does
+    /// not name is open. A session's questions stand among them (task 267),
+    /// told apart by `kind`, `finding` or `question`.
     static func offerObjects(of entries: [TrackerEntry], states: [TrackerItemOffer]?) -> [JSONValue] {
         let doc = TrackerDocument(header: [], headerBroken: false, body: "", entries: entries)
         var made: [Int: Int] = [:]
@@ -724,39 +737,78 @@ extension LiveHelperDaemon {
             if let task = decision.task { made[decision.offer] = task }
         }
         let state = Dictionary((states ?? []).map { ($0.number, $0.state) }) { _, last in last }
-        return TrackerFormat.offers(in: doc).map { offer in
+        var answers: [Int: TrackerQuestionEnd] = [:]
+        for end in entries.compactMap(TrackerFormat.questionEnd(in:)) { answers[end.question] = end.end }
+        let questions = TrackerFormat.questions(in: doc).map { question in
+            (number: question.number, object: questionObject(
+                question, state: state[question.number] ?? .answered, end: answers[question.number]))
+        }
+        let findings = TrackerFormat.offers(in: doc).map { offer -> (number: Int, object: JSONValue) in
             var fields: [String: JSONValue] = [
+                "kind": .string("finding"),
                 "number": .number(Double(offer.number)), "title": .string(offer.title),
                 "state": .string((state[offer.number] ?? .open).rawValue), "by": .string(offer.by),
             ]
             if let project = offer.project { fields["project"] = .string(project) }
             if let task = made[offer.number] { fields["task"] = .number(Double(task)) }
-            adding(offer.advice, to: &fields)
-            return .object(fields)
+            adding(offer, to: &fields)
+            return (offer.number, .object(fields))
         }
+        return (findings + questions).sorted { $0.number < $1.number }.map(\.object)
+    }
+
+    /// A question as a session reads it: what it asked, the answers it
+    /// offered, the one it recommended, counted from 1; while open, whether
+    /// it may go unanswered; then the owner's answer.
+    private static func questionObject(
+        _ question: TrackerQuestion, state: TrackerOfferState, end: TrackerQuestionEnd?
+    ) -> JSONValue {
+        var fields: [String: JSONValue] = [
+            "kind": .string("question"), "number": .number(Double(question.number)),
+            "title": .string(question.title), "state": .string(state.isOpen ? "open" : state.rawValue),
+            "by": .string(question.by),
+        ]
+        if !question.options.isEmpty { fields["options"] = .array(question.options.map(JSONValue.string)) }
+        if let recommended = question.recommended { fields["recommend"] = .number(Double(recommended)) }
+        if let reason = question.reason { fields["reason"] = .string(reason) }
+        if state.isOpen { fields["optional"] = .bool(state == .may) }
+        switch end {
+        case .option(_, let option): fields["answer"] = .string(option)
+        case .words(let words): fields["answer"] = .string(words)
+        case .onWord(_, let answer, _): fields["answer"] = .string(answer)
+        case .withdrawn, .lapsed, nil: break
+        }
+        return .object(fields)
     }
 
     /// The offers of [doc] that wait for the owner's decision, each
-    /// `{number, title}`, with `recommend` and `reason` when the session
-    /// named them (task 185): what a session lists to the owner before the
+    /// `{kind, number, title}`, with `recommend`, `reason` and `verdict`
+    /// when the offer has them (tasks 185 and 266): what a session lists to the owner before the
     /// task can close (task 167). One whose note is gone keeps a title of
     /// its own.
     static func openOfferObjects(of doc: TrackerDocument) -> [JSONValue] {
         let notes = TrackerFormat.offers(in: doc)
-        return doc.openOffers.map { number in
+        let questions = TrackerFormat.questions(in: doc)
+        return doc.offers.filter(\.value.isOpen).keys.sorted().map { number in
+            if let state = doc.offers[number], state.isQuestion {
+                let question = questions.first { $0.number == number }
+                    ?? TrackerQuestion(number: number, title: "Question \(number)", text: "", by: "")
+                return questionObject(question, state: state, end: nil)
+            }
             let note = notes.first { $0.number == number }
             var fields: [String: JSONValue] = [
-                "number": .number(Double(number)), "title": .string(note?.title ?? "Offer \(number)"),
+                "kind": .string("finding"), "number": .number(Double(number)), "title": .string(note?.title ?? "Offer \(number)"),
             ]
-            adding(note?.advice, to: &fields)
+            if let note { adding(note, to: &fields) }
             return .object(fields)
         }
     }
 
     /// An offer's recommendation in its answer: `recommend`, and `reason`
-    /// when there is one.
-    private static func adding(_ advice: TrackerOfferAdvice?, to fields: inout [String: JSONValue]) {
-        guard let advice else { return }
+    /// when there is one; and `verdict`, its judge's.
+    private static func adding(_ offer: TrackerOffer, to fields: inout [String: JSONValue]) {
+        if let verdict = offer.verdict { fields["verdict"] = .string(verdict) }
+        guard let advice = offer.advice else { return }
         fields["recommend"] = .string(advice.decision.rawValue)
         if let reason = advice.reason { fields["reason"] = .string(reason) }
     }
@@ -1142,7 +1194,7 @@ extension LiveHelperDaemon {
         // decision is refused as decided, and never makes a second task
         // there (codex review of task 167, P3-2).
         let deciding: TrackerOfferKey?
-        if case let .decideOffer(number, offer, _, _, _) = change {
+        if let (number, offer, _) = Self.decided(by: change) {
             let key = TrackerOfferKey(project: deskProject, number: number, offer: offer)
             guard trackerState.decidingOffers.insert(key).inserted else {
                 throw TrackerRefusal.offerDecided(number, offer)
@@ -1181,6 +1233,7 @@ extension LiveHelperDaemon {
         // two never heard of the change (tool/delivery_model, world desk).
         let (before, outcome, events, standing) = await desk.attempting(
             withTrackerWorkflow(change, project: deskProject))
+        let answered = await Self.answerSaid(by: change, on: desk)
         let applied: (index: TrackerIndex, revision: Int, archived: TrackerArchived?)
         do {
             applied = try outcome.get()
@@ -1204,11 +1257,12 @@ extension LiveHelperDaemon {
             // press again is refused as decided, and the window, refused,
             // typed nothing. The holder hears of it here, once (codex review
             // of task 167, round 2, P2-4; every decision since task 181).
-            if case let .decideOffer(number, offer, decision, _, _) = change,
+            if let (number, offer, decision) = Self.decided(by: change),
                Self.offerState(offer, of: number, in: before) != decision,
                Self.offerState(offer, of: number, in: standing) == decision,
                let note = trackerNote(
-                   for: change, before: before, after: standing, archived: nil, typing: typing) {
+                   for: change, before: before, after: standing, archived: nil, typing: typing,
+                   answered: answered) {
                 tellTracker(note.holder, note.text, process: note.process)
             }
             throw error
@@ -1233,7 +1287,9 @@ extension LiveHelperDaemon {
         // archive, ruling 19).
         var note =
             index == before
-            ? nil : trackerNote(for: change, before: before, after: index, archived: archived, typing: typing)
+            ? nil
+            : trackerNote(
+                for: change, before: before, after: index, archived: archived, typing: typing, answered: answered)
         // The console's session is the holder by `heldBy`: another running
         // process under its id is not (task 179). When it is, the note is
         // for the console's process.
@@ -1251,8 +1307,14 @@ extension LiveHelperDaemon {
         // from before it was typed sends it so, with nothing said of
         // delivery, and the holder would hear of it nowhere (codex review of
         // task 167, round 2, P2-3; every decision since task 181).
+        // Nor does the window type of a question gone with its entry (task
+        // 267).
         let untypedDecision: Bool
-        if case .decideOffer = change { untypedDecision = typing == nil } else { untypedDecision = false }
+        if case .deleteEntry = change {
+            untypedDecision = true
+        } else {
+            untypedDecision = Self.decided(by: change) != nil && typing == nil
+        }
         var noted = false
         var refused: LeaseHolder?
         var word: JSONValue?
@@ -1313,8 +1375,7 @@ extension LiveHelperDaemon {
         // A decision's note the box would not take is named to nobody: the
         // window then types it where it can (codex review of task 181,
         // round 4).
-        let decision: Bool
-        if case .decideOffer = change { decision = true } else { decision = false }
+        let decision = Self.decided(by: change) != nil
         if elsewhere, noted || !decision, case let .session(vendor, sessionID)? = note?.holder {
             payload["recipient"] = .string("\(vendor.rawValue) \(sessionID)")
         }
@@ -1322,7 +1383,7 @@ extension LiveHelperDaemon {
         // nobody to give it to, the window types into the holder it sees,
         // a session the helper has not heard of yet (codex review of task
         // 181, round 3).
-        if case .decideOffer = change { payload["noted"] = .bool(noted) }
+        if decision { payload["noted"] = .bool(noted) }
         // The holder a decision's note was for when the box would not take
         // it: the window types it into that one's console, not one of its
         // own choosing (codex review of task 181, round 5).
@@ -1367,7 +1428,7 @@ extension LiveHelperDaemon {
         let desk = try sessionTrackerDesk(project: target)
         let written = try await desk.applyingForAgent(
             .offeredTask(
-                title: offer.title, body: offer.text,
+                title: offer.title, body: offer.taskBody(trackerLanguage()()),
                 note: "added from offer \(offer.number) of #\(number) in \(project) by the owner"),
             number: nil)
         await noteTrackerRevision(project: written.index.project, revision: written.revision)
@@ -1600,10 +1661,10 @@ extension LiveHelperDaemon {
             .setStatus(number: number, status: status, seen: seen, workflow: trackerWorkflow(project: project))
         case let .setMode(number, mode, nil):
             .setMode(number: number, mode: mode, workflow: trackerWorkflow(project: project))
-        case let .acceptStage(number, stage, since, composition, nil):
+        case let .acceptStage(number, stage, since, composition, nil, skip):
             .acceptStage(
                 number: number, stage: stage, since: since, composition: composition,
-                workflow: trackerWorkflow(project: project))
+                workflow: trackerWorkflow(project: project), skip: skip)
         case let .returnToStage(number, stage, text, nil):
             .returnToStage(number: number, stage: stage, text: text, workflow: trackerWorkflow(project: project))
         case let .stageLimit(number, stage, since, action, nil):
@@ -1837,12 +1898,41 @@ extension LiveHelperDaemon {
         "Nothing to do here: it no longer holds the \(item.isEpic ? "epic" : "task") open."
     }
 
+    /// The longest answer a note says itself, in characters.
+    static let longestAnswerSaid = 300
+
+    /// The owner's answer as the note to the session says it: the option's
+    /// words, or their own when they are one line of at most
+    /// `longestAnswerSaid`; nil for a longer one, which the session reads
+    /// with describe_tracker, and for any other change (task 267).
+    private static func answerSaid(by change: TrackerChange, on desk: TrackerDesk) async -> String? {
+        guard case let .answerQuestion(number, offer, answer) = change else { return nil }
+        switch answer {
+        case .words(let words):
+            return words.contains("\n") || words.count > longestAnswerSaid ? nil : words
+        case .option(let option):
+            guard let entries = try? await desk.task(number).entries else { return nil }
+            let question = entries.lazy.compactMap(TrackerFormat.question(in:)).first { $0.number == offer }
+            return question.flatMap { $0.options.indices.contains(option - 1) ? $0.options[option - 1] : nil }
+        }
+    }
+
+    /// What an answer leaves [item]'s holder to wait for: the questions the
+    /// owner has to answer still, or nothing more (task 267). The session
+    /// takes the answers in together, once the last has come.
+    private static func questionsLeft(_ item: TrackerItem) -> String {
+        let left = (item.offers ?? []).filter { $0.state == .ask }.map(\.number)
+        if left.isEmpty { return " No other question waits for an answer." }
+        return " Still waiting for an answer: \(left.map(String.init).joined(separator: ", ")); "
+            + "wait for the last before you take them in."
+    }
+
     /// The session to tell and what to tell it, for a change of the owner's;
     /// nil when the change is not one a session needs to hear. `typing`, the
     /// session the window types into, is live (`trackerRecipient`).
     private func trackerNote(
         for change: TrackerChange, before: TrackerIndex, after: TrackerIndex, archived: TrackerArchived?,
-        typing: LeaseHolder? = nil
+        typing: LeaseHolder? = nil, answered: String? = nil
     ) -> (holder: LeaseHolder, text: String, process: ProcessIdentity?)? {
         func recipient(_ number: Int, in index: TrackerIndex) -> (holder: LeaseHolder, process: ProcessIdentity?)? {
             trackerRecipient(of: number, in: index, typing: typing)
@@ -1930,7 +2020,7 @@ extension LiveHelperDaemon {
                 guard let made = task ?? after.lastNumber else { return nil }
                 let there = project.map { " in \($0)" } ?? ""
                 what = { "a task for later, #\(made)\(there). " + Self.offerLetsGo($0) }
-            case .open:
+            default:
                 return nil
             }
             // For whoever holds the item once decided: a decision leaves
@@ -1941,6 +2031,26 @@ extension LiveHelperDaemon {
             return (
                 holder.holder, "Saqlume: the owner decided offer \(offer) of \(label(item)): " + what(item),
                 holder.process)
+        case let .answerQuestion(number, offer, _):
+            guard let item = after.item(number), let holder = recipient(number, in: after) else { return nil }
+            return (
+                holder.holder,
+                "Saqlume: the owner answered question \(offer) of \(label(item))"
+                    + (answered.map { ": \"\($0)\"." }
+                        ?? ". Read the answer with describe_tracker, \(item.isEpic ? "epic" : "task") \(number).")
+                    + Self.questionsLeft(item),
+                holder.process)
+        case let .deleteEntry(number, _, _, _):
+            // Only a question that went with its entry: the session may be
+            // waiting for its answer (task 267).
+            func open(_ item: TrackerItem?) -> Set<Int> {
+                Set((item?.offers ?? []).filter { $0.state.isQuestion && $0.state.isOpen }.map(\.number))
+            }
+            guard let gone = open(before.item(number)).subtracting(open(after.item(number))).min() else { return nil }
+            return note(number) {
+                "Saqlume: the owner deleted question \(gone) of \(label($0)): no answer will come."
+                    + Self.questionsLeft($0)
+            }
         case let .letGo(epic):
             return note(epic) {
                 "Saqlume: the owner released epic \($0.number) \"\($0.title)\": stop working on it and its tasks."

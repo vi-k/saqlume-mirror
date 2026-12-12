@@ -240,13 +240,16 @@ typedef _Placed = ({int number, String key, List<TrackerRowEntry> rows});
 /// Whether [item] waits for the owner (task 82): a task on review they have
 /// not accepted on its last stage while the session that heard it lives —
 /// «waits for you» on its pill, [trackerAcceptedLast] — an open epic or
-/// release at a gate of its cycle, any gate, or a task whose wait on others
-/// ended with no epic's lead alive to hear it ([trackerMayGoOn], task 135).
+/// release at a gate of its cycle, any gate, a task whose wait on others
+/// ended with no epic's lead alive to hear it ([trackerMayGoOn], task 135),
+/// or one whose session asks what they have to answer ([trackerAsksOwner],
+/// task 267).
 bool trackerWaitsForOwner(
   TrackerItem item,
   TrackerWorkflowRef? workflow, {
   bool heardLive = true,
 }) {
+  if (trackerAsksOwner(item)) return true;
   if (item.isEpic || item.isRelease) {
     return item.atGate != null && item.closed == null;
   }
@@ -257,6 +260,17 @@ bool trackerWaitsForOwner(
   return item.status == TrackerStatus.review &&
       !trackerAcceptedLast(item, workflow, heardLive: heardLive);
 }
+
+/// Whether [item] is a live task or epic with a question the owner has to
+/// answer ([TrackerItem.openQuestions], task 267): it goes no further till
+/// they do. One put off or closed asks nothing.
+bool trackerAsksOwner(TrackerItem item) =>
+    item.openQuestions.isNotEmpty &&
+    (item.isEpic
+        ? item.closed == null
+        : item.status != TrackerStatus.deferred &&
+              item.status != TrackerStatus.done &&
+              item.status != TrackerStatus.dropped);
 
 /// Whether [item] is a task whose wait on others ended with nobody to hear
 /// it (`woke`, task 135): open, nobody holds it, the owner may hand it to a

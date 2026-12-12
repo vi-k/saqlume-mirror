@@ -1,0 +1,749 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:saqlume/app/app_controller.dart';
+import 'package:saqlume/app/localization_delegates.dart';
+import 'package:saqlume/console/console_link.dart';
+import 'package:saqlume/core/ipc/helper_client.dart';
+import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/tracker/tracker_book.dart';
+import 'package:saqlume/tracker/tracker_feed.dart';
+import 'package:saqlume/tracker/tracker_model.dart';
+import 'package:saqlume/tracker/tracker_page.dart';
+import 'package:saqlume/tracker/tracker_questions.dart';
+import 'package:saqlume/tracker/tracker_row_entries.dart';
+import 'package:saqlume/tracker/tracker_stage_actions.dart';
+import 'package:saqlume/tracker/tracker_task_view.dart';
+
+import '../support/fake_helper.dart';
+import '../support/hand_ticker.dart';
+import '../support/snapshot_fixtures.dart';
+import '../support/tracker_sessions_fakes.dart';
+
+// A session's questions to the owner (task 267): their cards in the feed,
+// the answers pressed and typed, and what an unanswered one holds.
+
+const _project = '/Users/owner/dev/app';
+
+const _question =
+    'question 2 by claude app: How to show the list?\n'
+    'option: Tabs\n'
+    'option: One long list that shows everything at once\n'
+    'recommend: 1: The findings are in tabs already.\n'
+    '\n'
+    'A long list is longer, but shows all.';
+
+const _show =
+    'question 3 by claude app: Show it in the window?\n'
+    'option: Show it\n'
+    'option: Not now';
+
+const _workflow = <String, Object?>{
+  'origin': 'standard',
+  'problems': <Object?>[],
+  'cycles': {
+    'task': [
+      {'id': 'design', 'name': 'Design', 'gate': true},
+      {'id': 'plan', 'name': 'Plan', 'optional': true},
+      {'id': 'build', 'name': 'Build'},
+      {'id': 'trial', 'name': 'Trial', 'gate': true},
+      {'id': 'acceptance', 'name': 'Acceptance', 'gate': true},
+    ],
+    'epic': [
+      {'id': 'plan', 'name': 'Plan', 'gate': true},
+    ],
+    'release': [
+      {'id': 'changes', 'name': 'Changes'},
+    ],
+  },
+};
+
+final _ref = TrackerWorkflowRef.fromJson(_workflow);
+
+Map<String, Object?> _item(
+  int number, {
+  String? status = 'review',
+  String stage = 'design',
+  List<(int, String)> offers = const [(2, 'ask')],
+  Map<String, Object?> more = const {},
+}) => {
+  'number': number,
+  'folder': '$number-task',
+  'is_epic': false,
+  'epic': null,
+  'title': 'Task $number',
+  'status': status,
+  'order': 1024 * number,
+  'created': '2026-12-12T10:00:00+05:00',
+  'closed': null,
+  'entries': 0,
+  'images': 0,
+  'header_broken': false,
+  'duplicate': false,
+  'stage': stage,
+  'entered': [stage],
+  'marked': true,
+  'wait_since': 4,
+  'offers': [
+    for (final (number, state) in offers) {'number': number, 'state': state},
+  ],
+  ...more,
+};
+
+TrackerItem _of(Map<String, Object?> json) => TrackerItem.fromJson(json);
+
+Map<String, Object?> _list(List<Map<String, Object?>> items, {int rev = 1}) => {
+  'project': _project,
+  'exists': true,
+  'revision': rev,
+  'items': items,
+  'aliases': <String, Object?>{},
+  'notes': null,
+  'workflow': _workflow,
+};
+
+Map<String, Object?> _note(String text) => {
+  'at': '2026-12-12 10:10',
+  'author': 'note',
+  'text': text,
+};
+
+TrackerTask _task(Map<String, Object?> item, List<String> notes) =>
+    TrackerTask.fromJson({
+      'item': item,
+      'folder': '/tmp/13-task',
+      'body': 'The request.',
+      'entries': [for (final text in notes) _note(text)],
+      'files': <Object?>[],
+    });
+
+final _links = ConsoleLinks(
+  opener: _Opener(),
+  home: '/tmp',
+  hostNames: const {},
+  note: (_) {},
+  beep: () {},
+);
+
+final class _Opener implements LinkOpener {
+  @override
+  Future<bool> open(Uri target) async => true;
+
+  @override
+  Future<bool> select(String path) async => true;
+}
+
+Finder _key(String key) => find.byKey(ValueKey(key));
+
+void main() {
+  final en = lookupAppLocalizations(const Locale('en'));
+  final ru = lookupAppLocalizations(const Locale('ru'));
+
+  group('reading', () {
+    test('a question with its options, recommendation and text', () {
+      final question = trackerQuestionOf('$_question\n')!;
+      expect(question.number, 2);
+      expect(question.by, 'claude app');
+      expect(question.title, 'How to show the list?');
+      expect(question.options, [
+        'Tabs',
+        'One long list that shows everything at once',
+      ]);
+      expect(question.recommended, 1);
+      expect(question.reason, 'The findings are in tabs already.');
+      expect(question.text, 'A long list is longer, but shows all.');
+    });
+
+    test('a question of no options, and a recommendation of none of them', () {
+      final bare = trackerQuestionOf('question 4 by a: What name?')!;
+      expect(bare.options, isEmpty);
+      expect(bare.recommended, isNull);
+      final past = trackerQuestionOf(
+        'question 4 by a: What name?\noption: One\nrecommend: 3: No reason\n\n'
+        'Text.',
+      )!;
+      expect(past.options, ['One']);
+      expect(past.recommended, isNull);
+      expect(past.reason, isNull);
+      expect(past.text, 'Text.');
+      expect(trackerQuestionOf('question 2 answered by the owner'), isNull);
+      expect(trackerQuestionOf('offer 2 by a: Title'), isNull);
+    });
+
+    test('how it ended, and what the window says of it', () {
+      String said(AppLocalizations words, String text) => trackerNoted(
+        words,
+        text,
+        epic: false,
+        stageName: (key) => key == 'trial' ? 'Проба' : null,
+      );
+      for (final (text, russian, english) in [
+        (
+          'question 2 answered by the owner: option 1: Tabs',
+          'владелец ответил на вопрос 2: Tabs',
+          'the owner answered question 2: Tabs',
+        ),
+        (
+          'question 2 answered by the owner in words:\nTabs, but later',
+          'владелец ответил на вопрос 2: Tabs, but later',
+          'the owner answered question 2: Tabs, but later',
+        ),
+        (
+          "question 2 answered by claude app on the owner's word: Tabs\n"
+              '«tabs»',
+          'сессия claude app закрыла вопрос 2 по словам владельца: Tabs',
+          "session claude app closed question 2 on the owner's words: Tabs",
+        ),
+        (
+          'question 2 withdrawn by claude app: No list any more',
+          'сессия claude app отозвала вопрос 2: No list any more',
+          'session claude app took back question 2: No list any more',
+        ),
+        (
+          'question 2 lapsed: stage trial accepted',
+          'вопрос 2 снят: этап «Проба» принят',
+          'question 2 is no longer asked: stage “Проба” accepted',
+        ),
+        (
+          'question 2 lapsed: closed',
+          'вопрос 2 снят: закрыто без ответа',
+          'question 2 is no longer asked: closed unanswered',
+        ),
+        (
+          'question 2 lapsed: deleted',
+          'владелец удалил вопрос 2',
+          'the owner deleted question 2',
+        ),
+        (
+          'stage trial may be skipped, by owner',
+          'владелец разрешил пропустить этап «Проба»',
+          'the owner lets stage “Проба” be skipped',
+        ),
+      ]) {
+        expect(said(ru, text), russian);
+        expect(said(en, text), english);
+      }
+    });
+
+    test('an item tells the questions from the findings', () {
+      final item = _of(
+        _item(
+          13,
+          offers: [
+            (1, 'open'),
+            (2, 'ask'),
+            (3, 'may'),
+            (4, 'answered'),
+            (5, 'withdrawn'),
+            (6, 'lapsed'),
+            (7, 'drop'),
+          ],
+        ),
+      );
+      expect(item.openOffers, [1]);
+      expect(item.openQuestions, [2]);
+      expect(item.askedQuestions, [2, 3]);
+      expect(item.waitingOffers, [1, 2, 3]);
+    });
+  });
+
+  group('what waits for the owner', () {
+    test('a question to be answered makes a task at work wait for them; one '
+        'they may leave, and a finding, do not', () {
+      bool waits(List<(int, String)> offers, {String status = 'working'}) =>
+          trackerWaitsForOwner(
+            _of(_item(13, status: status, stage: 'build', offers: offers)),
+            _ref,
+          );
+      expect(waits([(2, 'ask')]), isTrue);
+      expect(waits([(2, 'may')]), isFalse);
+      expect(waits([(2, 'open')]), isFalse);
+      expect(waits([(2, 'answered')]), isFalse);
+      expect(waits([(2, 'ask')], status: 'deferred'), isFalse);
+      expect(waits([(2, 'ask')], status: 'done'), isFalse);
+    });
+
+    test('the pill counts the acceptance beside a question or a finding, '
+        'and is none for the acceptance alone', () {
+      int count(List<(int, String)> offers, {String status = 'review'}) =>
+          trackerToDecide(_of(_item(13, status: status, offers: offers)), _ref);
+      expect(count([]), 0);
+      expect(count([(2, 'answered')]), 0);
+      expect(count([(2, 'ask')]), 2);
+      expect(count([(1, 'open'), (2, 'ask'), (3, 'may')]), 4);
+      expect(count([(1, 'open'), (3, 'may')], status: 'working'), 2);
+    });
+
+    test('a question to be answered holds the acceptance; one they may '
+        'leave does not', () {
+      final held = trackerStageActions(_of(_item(13)), _ref);
+      expect(held.accepts, isTrue);
+      expect(held.held, isTrue);
+      expect(held.asked, [2]);
+      expect(held.accepted, isNull);
+      expect(held.acceptedSkipping, isNull);
+      expect(trackerStageByWordLine(en, held), isNull);
+      final free = trackerStageActions(
+        _of(_item(13, offers: [(3, 'may')])),
+        _ref,
+      );
+      expect(free.held, isFalse);
+      expect(free.accepted, isNotNull);
+    });
+
+    test('«Accept and skip» only before an optional stage', () {
+      final design = trackerStageActions(_of(_item(13, offers: [])), _ref);
+      expect(design.skip, 'plan');
+      expect(design.acceptedSkipping!.toJson(), {
+        'kind': 'accept_stage',
+        'number': 13,
+        'stage': 'design',
+        'since': 4,
+        'skip': 'plan',
+      });
+      expect(design.accepted!.toJson(), isNot(contains('skip')));
+      final trial = trackerStageActions(
+        _of(_item(13, stage: 'trial', offers: [])),
+        _ref,
+      );
+      expect(trial.accepted, isNotNull);
+      expect(trial.skip, isNull);
+      expect(trial.acceptedSkipping, isNull);
+    });
+
+    test('the questions a close takes away: the task\'s own, and an epic\'s '
+        'with its tasks on review', () {
+      final list = TrackerList.fromJson(
+        _list([
+          _item(13, offers: [(1, 'open'), (2, 'ask'), (3, 'may')]),
+          _item(
+            20,
+            status: null,
+            stage: 'plan',
+            offers: [(1, 'ask')],
+            more: {'is_epic': true},
+          ),
+          _item(21, offers: [(1, 'may')], more: {'epic': 20}),
+          _item(22, status: 'working', more: {'epic': 20}),
+        ]),
+      );
+      int lapsing(int number, TrackerStatus status) => trackerQuestionsLapsing(
+        list,
+        TrackerSetStatus(number: number, status: status),
+      );
+      expect(lapsing(13, TrackerStatus.done), 2);
+      expect(lapsing(13, TrackerStatus.dropped), 2);
+      expect(lapsing(13, TrackerStatus.deferred), 0);
+      expect(lapsing(20, TrackerStatus.done), 2);
+    });
+  });
+
+  group('the page', () {
+    TrackerPage pageOf(
+      TrackerTask task, {
+      AppLocalizations? words,
+      int columns = 60,
+      bool readOnly = false,
+    }) => trackerPage(
+      task,
+      words: words ?? ru,
+      columns: columns,
+      pictureRows: (_, _) => 0,
+      when: (at) => '10:10',
+      readOnly: readOnly,
+      stageName: (key) => key == 'trial' ? 'Проба' : null,
+    );
+    int blanks(TrackerPage page) =>
+        trackerPictureFill.allMatches(page.text).length;
+
+    test('an open question leaves a line for each answer and one for the '
+        'owner\'s own', () {
+      final page = pageOf(_task(_item(13), [_question]));
+      expect(page.text, contains('Вопрос 2 от claude app'));
+      expect(page.text, isNot(contains('можно не отвечать')));
+      expect(page.text, contains('**How to show the list?**'));
+      expect(page.text, contains('A long list is longer, but shows all.'));
+      expect(page.text, isNot(contains('option:')));
+      expect(page.entries.single.question?.number, 2);
+      // The session's words, not a note of the tracker's.
+      expect(page.frames.single.mark, trackerSessionSign);
+      expect(page.frames.single.ink, 0);
+      expect(page.entries.single.offer, isNull);
+      expect(blanks(page), 3);
+    });
+
+    test('an answer that does not fit takes the lines it wraps to', () {
+      final page = pageOf(_task(_item(13), [_question]), columns: 24);
+      final laid = trackerQuestionPresses(trackerQuestionOf(_question), 22);
+      expect(laid.presses.first.lines, ['★ Tabs']);
+      expect(laid.presses.last.lines.length, greaterThan(1));
+      expect(
+        laid.presses.last.lines.join(' '),
+        'One long list that shows everything at once',
+      );
+      expect(blanks(page), laid.lines);
+      expect(laid.lines, 1 + laid.presses.last.lines.length + 1);
+    });
+
+    test('one the owner may leave says so while it waits', () {
+      final page = pageOf(_task(_item(13, offers: [(3, 'may')]), [_show]));
+      expect(page.text, contains('Вопрос 3 от claude app · можно не отвечать'));
+    });
+
+    test('answered, taken back or no longer asked, it says how, with nothing '
+        'to press', () {
+      for (final (state, end, said) in [
+        (
+          'answered',
+          'question 2 answered by the owner: option 1: Tabs',
+          'Ответ: Tabs',
+        ),
+        (
+          'answered',
+          'question 2 answered by the owner in words:\nTo decide',
+          'Ответ: To decide',
+        ),
+        (
+          'withdrawn',
+          'question 2 withdrawn by claude app: No list',
+          'Отозван: No list',
+        ),
+        (
+          'lapsed',
+          'question 2 lapsed: stage trial accepted',
+          'Снят: этап «Проба» принят',
+        ),
+        ('lapsed', 'question 2 lapsed: closed', 'Снят: закрыто без ответа'),
+      ]) {
+        final page = pageOf(
+          _task(_item(13, offers: [(2, state)]), [_question, end]),
+        );
+        final card = page.entries.first;
+        expect(page.text, contains(said));
+        expect(card.question, isNull);
+        expect(blanks(page), 0);
+      }
+    });
+
+    test('archived, an unanswered question offers nothing', () {
+      final page = pageOf(_task(_item(13), [_question]), readOnly: true);
+      expect(page.entries.single.question, isNull);
+      expect(blanks(page), 0);
+    });
+  });
+
+  group('drafts', () {
+    test('an answer typed is kept with the tab\'s draft, over the disk and '
+        'over the comment\'s own changes', () {
+      const draft = TrackerDraft(text: 'A comment', answers: {2: 'Mine'});
+      expect(TrackerDraft.fromJson(draft.toJson()), draft);
+      expect(const TrackerDraft(answers: {2: 'Mine'}).isEmpty, isFalse);
+      expect(draft.withAnswers(const {}).answers, isEmpty);
+      expect(draft.withAnswers(const {}).text, 'A comment');
+    });
+  });
+
+  group('the tab', () {
+    late FakeHelper helper;
+    setUp(() => helper = FakeHelper());
+
+    Future<TrackerBook> pumpTab(
+      WidgetTester tester, {
+      Map<String, Object?>? item,
+      List<String> notes = const [_question],
+      Locale locale = const Locale('en'),
+      Size size = const Size(800, 600),
+    }) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final row = item ?? _item(13);
+      helper.reply('tracker_list', _list([row]));
+      helper.reply('tracker_task', {
+        'item': row,
+        'folder': '/tmp/13-task',
+        'body': 'The request.',
+        'entries': [for (final text in notes) _note(text)],
+        'files': <Object?>[],
+      });
+      helper.reply('tracker_change', _list([row], rev: 2));
+      final controller = AppController(
+        client: HelperClient(
+          transport: helper,
+          delay: helper.waitBeforeReconnect,
+        ),
+        clock: () => DateTime.parse(fixedCapturedAt),
+        ticker: noTicker,
+      );
+      addTearDown(controller.dispose);
+      final book = TrackerBook(controller);
+      addTearDown(book.dispose);
+      await tester.runAsync(() async {
+        await controller.start();
+        await book.watch(_project);
+        await pumpEventQueue();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: locale,
+          localizationsDelegates: localizationDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Material(
+            child: TrackerTaskView(
+              project: _project,
+              number: 13,
+              book: book,
+              links: _links,
+              pasteFolder: '/tmp/tracker-questions-paste',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return book;
+    }
+
+    Future<void> settle(WidgetTester tester) async {
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+    }
+
+    List<Map<String, Object?>> changes() => [
+      for (final request in helper.requests)
+        if (request.type == 'tracker_change')
+          (request.payload['change']! as Map).cast<String, Object?>(),
+    ];
+
+    Finder field() => find.descendant(
+      of: _key('tracker-question-2-own'),
+      matching: find.byType(EditableText),
+    );
+
+    testWidgets('an answer pressed goes to the helper by its number, and is '
+        'typed whole into the holder\'s console', (tester) async {
+      final console = FakeSessionInput();
+      final book = await pumpTab(
+        tester,
+        item: _item(13, more: {'session': 'claude a1'}),
+      );
+      book.sessions = fakeSessions(inputs: {'claude a1': console});
+
+      expect(find.text('★ Tabs'), findsOneWidget);
+      await tester.tap(_key('tracker-question-2-1'));
+      await settle(tester);
+
+      expect(changes().single, {
+        'kind': 'answer_question',
+        'number': 13,
+        'offer': 2,
+        'option': 1,
+      });
+      expect(console.sent, [
+        '$trackerToldMark'
+            '${en.trackerToldAnswer('task', 2, 13, 'Task 13', 'Tabs')} '
+            '${en.trackerToldAnswersLeft('2')}',
+      ]);
+    });
+
+    testWidgets('the owner\'s own answer goes with Enter, and its draft '
+        'with it', (tester) async {
+      final book = await pumpTab(tester);
+      final tab = trackerTabPath(_project, 13);
+
+      await tester.tap(field());
+      await tester.pump();
+      await tester.enterText(field(), 'To decide');
+      expect(book.answerDraft(tab, 2), 'To decide');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settle(tester);
+
+      expect(changes().single, {
+        'kind': 'answer_question',
+        'number': 13,
+        'offer': 2,
+        'text': 'To decide',
+        'delivered': false,
+      });
+      expect(book.answerDraft(tab, 2), '');
+    });
+
+    testWidgets('an empty field sends nothing', (tester) async {
+      await pumpTab(tester);
+      await tester.tap(field());
+      await tester.enterText(field(), '   ');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settle(tester);
+      expect(changes(), isEmpty);
+    });
+
+    testWidgets('refused, the words stay in the field and the tab says why', (
+      tester,
+    ) async {
+      final book = await pumpTab(tester);
+      helper.refuse(
+        'tracker_change',
+        code: 'tracker_offer_decided',
+        message: 'Question 2 ended.',
+      );
+      await tester.tap(field());
+      await tester.enterText(field(), 'To decide');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settle(tester);
+      expect(
+        tester.widget<Text>(_key('tracker-task-problem')).data,
+        en.trackerQuestionEndedRefused,
+      );
+      expect(tester.widget<EditableText>(field()).controller.text, 'To decide');
+      expect(book.answerDraft(trackerTabPath(_project, 13), 2), 'To decide');
+    });
+
+    testWidgets('words typed elsewhere under the same question show here', (
+      tester,
+    ) async {
+      final book = await pumpTab(tester);
+      book.keepAnswer(trackerTabPath(_project, 13), 2, 'From the talk');
+      await tester.pump();
+      expect(
+        tester.widget<EditableText>(field()).controller.text,
+        'From the talk',
+      );
+    });
+
+    testWidgets('a comment typed keeps the answer typed, and the other way', (
+      tester,
+    ) async {
+      final book = await pumpTab(tester);
+      final tab = trackerTabPath(_project, 13);
+      book
+        ..keepAnswer(tab, 2, 'Mine')
+        ..putDraft(tab, const TrackerDraft(text: 'A comment'));
+      expect(book.draft(tab)?.text, 'A comment');
+      expect(book.answerDraft(tab, 2), 'Mine');
+      book.putDraft(tab, null);
+      expect(book.answerDraft(tab, 2), 'Mine');
+      book.keepAnswer(tab, 2, '');
+      expect(book.draft(tab), isNull);
+    });
+
+    testWidgets('a question that ended takes its typed answer with it', (
+      tester,
+    ) async {
+      final book = await pumpTab(tester);
+      final tab = trackerTabPath(_project, 13);
+      book.keepAnswer(tab, 2, 'Mine');
+      helper.reply(
+        'tracker_change',
+        _list([
+          _item(13, offers: [(2, 'withdrawn')]),
+        ], rev: 3),
+      );
+      await tester.runAsync(
+        () => book.change(
+          _project,
+          const TrackerComment(number: 13, text: 'Anything.'),
+        ),
+      );
+      expect(book.answerDraft(tab, 2), '');
+      await settle(tester);
+    });
+
+    testWidgets('while a question waits, the stage is not accepted: the '
+        'buttons are quiet, and the line over them leads to the question', (
+      tester,
+    ) async {
+      await pumpTab(
+        tester,
+        notes: [
+          _question,
+          for (var i = 0; i < 30; i++) 'stage build by claude app',
+        ],
+      );
+      final accept = tester.widget<TrackerActionWord>(
+        _key('tracker-tab-stage-accept-stage'),
+      );
+      expect(accept.word, 'Accept');
+      expect(accept.enabled, isFalse);
+      expect(
+        tester
+            .widget<TrackerActionWord>(_key('tracker-tab-stage-accept-skip'))
+            .enabled,
+        isFalse,
+      );
+      await tester.tap(_key('tracker-tab-stage-accept-stage'));
+      await settle(tester);
+      expect(changes(), isEmpty);
+
+      expect(_key('tracker-question-2-1'), findsNothing);
+      expect(find.text(en.trackerStageAnswerFirst(2)), findsOneWidget);
+      await tester.tap(_key('tracker-tab-stage-answer-first'));
+      await tester.pumpAndSettle();
+      expect(_key('tracker-question-2-1').hitTestable(), findsOneWidget);
+      expect(field().hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('«Accept and skip» sends the stage let be skipped', (
+      tester,
+    ) async {
+      await pumpTab(
+        tester,
+        item: _item(13, offers: []),
+        notes: const [],
+      );
+      expect(find.text('Accept and skip “Plan”'), findsOneWidget);
+      await tester.tap(_key('tracker-tab-stage-accept-skip'));
+      await settle(tester);
+      expect(changes().single['skip'], 'plan');
+      expect(changes().single['kind'], 'accept_stage');
+    });
+
+    for (final locale in AppLocalizations.supportedLocales) {
+      testWidgets('a narrow tab holds six long answers, the field and the '
+          'stage\'s buttons ($locale)', (tester) async {
+        final long = [
+          'question 2 by claude app: How to show the list?',
+          for (var i = 1; i <= 6; i++)
+            'option: $i. An answer of some length, which takes more than one '
+                'line of a narrow tab',
+          'recommend: 2',
+        ].join('\n');
+        await pumpTab(
+          tester,
+          item: _item(13, offers: [(2, 'may')]),
+          notes: [long],
+          locale: locale,
+          size: const Size(360, 900),
+        );
+        expect(tester.takeException(), isNull);
+        Rect? above;
+        for (var i = 1; i <= 6; i++) {
+          final rect = tester.getRect(_key('tracker-question-2-$i'));
+          expect(rect.right, lessThanOrEqualTo(360));
+          if (above != null) {
+            expect(rect.top, greaterThanOrEqualTo(above.bottom - 0.01));
+          }
+          above = rect;
+        }
+        final own = tester.getRect(_key('tracker-question-2-own'));
+        expect(own.top, greaterThanOrEqualTo(above!.bottom - 0.01));
+        expect(own.right, lessThanOrEqualTo(360));
+        expect(
+          tester.getRect(_key('tracker-tab-stage-accept-skip')).right,
+          lessThanOrEqualTo(360),
+        );
+      });
+    }
+
+    testWidgets('Escape lets the keys of the field go', (tester) async {
+      await pumpTab(tester);
+      await tester.tap(field());
+      await tester.pump();
+      final focus = tester.widget<EditableText>(field()).focusNode;
+      expect(focus.hasFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(focus.hasFocus, isFalse);
+    });
+  });
+}

@@ -444,13 +444,16 @@ extension LiveHelperDaemon {
     /// (task 167); the owner decides it with a press. The holder checks are
     /// those of `setTaskStatus`. `project`, a path of another project with a
     /// tracker, is where the task would go; one into this project is this
-    /// one. `advice` is the decision the session recommends (task 185). The
-    /// answer names the offer and every offer of the item still waiting for
-    /// the owner.
+    /// one. An offer goes to the owner only judged: without `verdict`, what
+    /// a fresh agent found of it, and `advice`, the decision that judge
+    /// recommends (task 185), it is refused before anything else is read,
+    /// and the refusal says how to get one (task 266). The answer names the
+    /// offer and every offer of the item still waiting for the owner.
     func offerTask(
         _ target: TrackerTarget, title: String, text: String, project: String?, advice: TrackerOfferAdvice?,
-        context: RequestContext
+        verdict: String?, context: RequestContext
     ) async throws -> HelperRouteResponse {
+        guard let verdict, let advice else { throw TrackerRefusal.noVerdict }
         let number = target.number
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
@@ -471,13 +474,58 @@ extension LiveHelperDaemon {
         let written = try await agentWrite(
             .agentOffer(
                 number: number, by: agent, title: title, text: text, project: into, advice: advice,
-                expecting: held),
+                verdict: verdict, expecting: held),
             number: number, place: place
         )
         return HelperRouteResponse(type: "tracker_offered", payload: [
             "number": .number(Double(written.item.number)),
             "offer": .number(Double(written.doc.offers.keys.max() ?? 0)),
-            "open_offers": .array(written.doc.openOffers.map { .number(Double($0)) }),
+            "open_offers": .array(Self.openNumbers(of: written.doc)),
+        ])
+    }
+
+    /// The numbers of all that waits for the owner's decision on [doc], its
+    /// findings and questions, those that may go unanswered too.
+    private static func openNumbers(of doc: TrackerDocument) -> [JSONValue] {
+        doc.offers.filter(\.value.isOpen).keys.sorted().map { .number(Double($0)) }
+    }
+
+    /// `ask_owner`: a question to the owner on the task the session holds,
+    /// or the epic it leads, with the answers to press (task 267). The
+    /// answer names the question and all that waits for the owner.
+    func askOwner(
+        _ target: TrackerTarget, question: TrackerQuestion, optional: Bool, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        let agent = try await trackerAgent(context)
+        let place = try await agentTrackerDesk(context)
+        try Self.check(target, in: place.index)
+        let held = try await heldElsewhere(target.number, by: agent, place: place)
+        let written = try await agentWrite(
+            .agentAsk(number: target.number, by: agent, question: question, optional: optional, expecting: held),
+            number: target.number, place: place)
+        return HelperRouteResponse(type: "tracker_asked", payload: [
+            "number": .number(Double(written.item.number)),
+            "question": .number(Double(written.doc.offers.keys.max() ?? 0)),
+            "open_offers": .array(Self.openNumbers(of: written.doc)),
+        ])
+    }
+
+    /// `set_question`: the session closes its question with the owner's
+    /// words, or takes it back (task 267).
+    func setQuestion(
+        _ target: TrackerTarget, question: Int, end: TrackerSessionsEnd, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        let agent = try await trackerAgent(context)
+        let place = try await agentTrackerDesk(context)
+        try Self.check(target, in: place.index)
+        let held = try await heldElsewhere(target.number, by: agent, place: place)
+        let written = try await agentWrite(
+            .agentEndQuestion(number: target.number, by: agent, offer: question, end: end, expecting: held),
+            number: target.number, place: place)
+        return HelperRouteResponse(type: "tracker_question", payload: [
+            "number": .number(Double(written.item.number)),
+            "question": .number(Double(question)),
+            "open_offers": .array(Self.openNumbers(of: written.doc)),
         ])
     }
 

@@ -38,7 +38,8 @@ abstract interface class TrackerSessionInput {
   /// at once (task 180).
   bool get drafting;
 
-  /// Shows the session in the centre.
+  /// Shows the session in the centre, on its Conversation where it has one
+  /// (task 157).
   void open();
 
   /// Types [text] into the session and sends it; false when it did not take
