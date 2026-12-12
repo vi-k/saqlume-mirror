@@ -131,12 +131,20 @@ class ImageFileViewState extends State<ImageFileView> {
   Timer? _settle;
   int _reads = 0;
 
+  /// The number of the read shown last ([_shows]).
+  int _lastShown = 0;
+
   /// How many reads of the file have ended, overtaken or not: what a test
   /// waits on, rather than on time.
   int _readsEnded = 0;
 
   @visibleForTesting
   int get readsEnded => _readsEnded;
+
+  /// How many reads of the file have begun: a test waits for all of them
+  /// to end, the read at once and the one once the watch hears among them.
+  @visibleForTesting
+  int get readsBegun => _reads;
 
   /// How much the picture was shrunk to fit the view, 1 when it fits at its
   /// actual size; null before it is laid out. The line under it reads it
@@ -202,10 +210,13 @@ class ImageFileViewState extends State<ImageFileView> {
               event.path == widget.path || event.destination == widget.path,
         )
         .listen((_) => _changed(), onError: (Object _, StackTrace _) {});
-    // Read once the watch hears: a change between a read and the watch's
-    // first look is told by no event when macOS loses it, nor by the look,
-    // for a file gone or a link led elsewhere (codex review of task 210,
-    // round 3).
+    // Read at once, and again once the watch hears: a change between a
+    // read and the watch's first look is told by no event when macOS loses
+    // it, nor by the look, for a file gone or a link led elsewhere (codex
+    // review of task 210, round 3). Not only then: the watch starts in the
+    // watcher's isolate, which waits for a busy fseventsd seconds a watch,
+    // and the picture showed nothing all that while (2026-12-12).
+    unawaited(_read());
     final watching = _watch;
     unawaited(
       watcher.ready(folder).then((_) {
@@ -226,8 +237,10 @@ class ImageFileViewState extends State<ImageFileView> {
     _settle = Timer(widget.settle, () => unawaited(_read()));
   }
 
-  /// Reads the file and what size it says it is; a read overtaken by a
-  /// later one is let go.
+  /// Reads the file and what size it says it is; a read that ends after a
+  /// later one was shown is let go. One begun later and still under way
+  /// does not let it go: the read at once would wait, for nothing, for the
+  /// one once the watch hears, which begins before it ends.
   Future<void> _read() async {
     try {
       await _readNow();
@@ -244,7 +257,7 @@ class ImageFileViewState extends State<ImageFileView> {
     try {
       bytes = await File(path).readAsBytes();
     } on FileSystemException {
-      if (!mounted || number != _reads || path != widget.path) return;
+      if (!_shows(number, path)) return;
       setState(() {
         if (_picture is _Read) {
           _gone = true;
@@ -254,14 +267,38 @@ class ImageFileViewState extends State<ImageFileView> {
       });
       return;
     }
+    // The same bytes read again, as once the watch hears, are the picture
+    // shown: its size is not read anew, nor the picture drawn anew. The line
+    // under it is: the pictures beside it may have changed meanwhile.
+    if (_picture case _Read(bytes: final shown) when _same(shown, bytes)) {
+      if (!_shows(number, path)) return;
+      setState(() => _gone = false);
+      return;
+    }
     final size = await _sizeOf(bytes);
-    if (!mounted || number != _reads || path != widget.path) return;
+    if (!_shows(number, path)) return;
     setState(() {
       _gone = false;
       _picture = size == null
           ? const _Unreadable()
           : _Read(bytes, size.width, size.height);
     });
+  }
+
+  /// Whether the read [number] of [path], ended now, is shown: none later
+  /// was, and the view still shows [path]. It counts as shown from here.
+  bool _shows(int number, String path) {
+    if (!mounted || number < _lastShown || path != widget.path) return false;
+    _lastShown = number;
+    return true;
+  }
+
+  static bool _same(Uint8List a, Uint8List b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   /// Zooms by [factor] around the middle of the view, within the scales the

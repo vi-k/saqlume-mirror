@@ -4,16 +4,18 @@ import '../../l10n/app_localizations.dart';
 import '../../shared/section_page.dart';
 
 /// The page of a project in the centre (task 41): its name with a button for
-/// a new session in it, and where it is. What else it shows is to be thought
-/// of later, by the owner's word of 2026-12-10: «пока убери задачи и сессии.
+/// a new session in it, and where it is, and under them how the work of its
+/// tracker goes ([analytics], task 269). Its tasks and sessions are not
+/// here, by the owner's word of 2026-12-10: «пока убери задачи и сессии.
 /// о наполнении подумаем потом … данные git тоже не надо». The right panel
-/// shows the project meanwhile: its tracker, To Do, git and files.
+/// shows them: its tracker, To Do, git and files.
 class ProjectPage extends StatelessWidget {
   const ProjectPage({
     super.key,
     required this.name,
     required this.folder,
     this.onNewSession,
+    this.analytics,
   });
 
   /// The project's name, its folder's last part: the page's heading.
@@ -24,6 +26,10 @@ class ProjectPage extends StatelessWidget {
 
   /// A new session in the project's folder; null hides the button.
   final VoidCallback? onNewSession;
+
+  /// The analytics of the project's tracker; none for a project without
+  /// one.
+  final Widget? analytics;
 
   @override
   Widget build(BuildContext context) {
@@ -48,6 +54,10 @@ class ProjectPage extends StatelessWidget {
             color: theme.colorScheme.onSurfaceVariant,
           ),
         ),
+        if (analytics case final analytics?) ...[
+          const SizedBox(height: 24),
+          analytics,
+        ],
       ],
     );
   }

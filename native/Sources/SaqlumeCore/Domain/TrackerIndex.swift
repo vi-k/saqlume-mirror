@@ -125,6 +125,9 @@ struct TrackerItemLimits: Equatable, Sendable, Codable {
     let extraRounds: Int
     let extraSeconds: Int
     let over: String?
+    /// The results of review handed on the stage (task 269), nil for a
+    /// stage without findings or a task from before them.
+    var reviewed: Int? = nil
 
     /// The counts of task [doc], nil when it has none on its stage and has
     /// not stopped.
@@ -139,6 +142,7 @@ struct TrackerItemLimits: Equatable, Sendable, Codable {
         extraRounds = count?.extraRounds ?? 0
         extraSeconds = count?.extraSeconds ?? 0
         over = stop?.reason.rawValue
+        reviewed = count?.reviewed
     }
 }
 

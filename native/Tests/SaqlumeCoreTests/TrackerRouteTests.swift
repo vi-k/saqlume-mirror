@@ -1280,6 +1280,8 @@ final class TrackerRouteTests: XCTestCase {
             // is left unread.
             .setStage(.task(14), stage: "build", skip: "A one-line fix needs no plan."),
             .setStage(.release(5), stage: "version", skip: nil),
+            // The owner asked for a change at the gate (task 269).
+            .setStage(.task(14), stage: "trial", skip: nil, rework: true),
             .addTask(epic: nil, title: "Fix the logout", text: nil, slug: nil),
             .addTask(epic: 3, title: "Refunds", text: nil, slug: nil),
             .addTask(epic: nil, title: "Fix the logout", text: "It keeps the session.", slug: nil),
@@ -1330,6 +1332,25 @@ final class TrackerRouteTests: XCTestCase {
                 text: "A test of another task fails on main too.",
                 advice: TrackerOfferAdvice(decision: .task, reason: "The model is another task's work."),
                 verdict: "A defect, the code bears it out: no branch gets a green check."),
+            // The results of rounds of review (task 269).
+            .postReview(
+                task: 14,
+                review: TrackerReviewPost(
+                    round: 2, reviewer: "codex", model: "gpt-6.2-sol", effort: "xhigh", judge: "claude-opus-5-5",
+                    author: "claude-opus-5-5",
+                    findings: [
+                        TrackerFinding(title: "The count is wrong after Anew", verdict: .defect, rule: "Д1", fate: .fix),
+                        TrackerFinding(title: "The strip is grey", verdict: .notDefect, rule: "Н1", fate: .none),
+                        TrackerFinding(title: "The card closes by itself", verdict: .unconfirmed, rule: nil, fate: .none),
+                    ],
+                    bar: ["Н1", "Д1"])),
+            .postReview(
+                task: 14, review: TrackerReviewPost(round: 1, reviewer: "человек", model: "unknown", findings: [])),
+            .postReview(
+                task: 14,
+                review: TrackerReviewPost(
+                    round: 2, reviewer: "codex", model: "gpt-6.2-sol", findings: [], corrected: true)),
+            .postReview(task: 14, review: TrackerReviewPost(noRound: "A one-line fix closed by a test.")),
         ])
     }
 
@@ -1380,6 +1401,90 @@ final class TrackerRouteTests: XCTestCase {
         ] {
             XCTAssertThrowsError(try end(bad), "\(bad)")
         }
+    }
+
+
+    /// post_review (task 269): a verdict or a fate the route does not know,
+    /// a finding with a field it does not know, or no task, is refused
+    /// before the desk; what the fields say, the desk checks.
+    func testAReviewReadsItsFindings() throws {
+        func decoded(_ payload: [String: JSONValue]) throws -> HelperRouteRequest {
+            try HelperRouteRequest.decode(kind: .postReview, payload: payload)
+        }
+        func finding(_ verdict: String, _ fate: String, more: [String: JSONValue] = [:]) -> JSONValue {
+            .object(["title": .string("X"), "verdict": .string(verdict), "fate": .string(fate)].merging(more) { $1 })
+        }
+        XCTAssertEqual(
+            try decoded(["task": .number(1), "round": .number(1), "findings": .array([finding("defect", "fix")])]),
+            .postReview(
+                task: 1,
+                review: TrackerReviewPost(
+                    round: 1, findings: [TrackerFinding(title: "X", verdict: .defect, rule: nil, fate: .fix)])))
+        for bad: [String: JSONValue] in [
+            ["round": .number(1)],
+            ["task": .number(1), "findings": .array([finding("bug", "fix")])],
+            ["task": .number(1), "findings": .array([finding("defect", "later")])],
+            ["task": .number(1), "findings": .array([finding("defect", "fix", more: ["why": .string("y")])])],
+            ["task": .number(1), "findings": .string("none")],
+            ["task": .number(1), "corrected": .string("yes")],
+            ["task": .number(1), "what": .string("x")],
+        ] {
+            XCTAssertThrowsError(try decoded(bad), "\(bad)")
+        }
+    }
+
+    /// post_review through the helper (task 269): the round set_stage opened
+    /// is open in its answer, forward is refused till its result, the
+    /// result closes it, and the answer counts both.
+    func testAReviewGoesThroughTheHelper() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try """
+            # Task
+            ## Build {id: build}
+            Build.
+            ## Review {id: review, rounds: 2, findings}
+            Review.
+            ## Done {id: done, gate}
+            Hand over.
+            """.write(toFile: project + "/.tracker/workflow.md", atomically: true, encoding: .utf8)
+        await running.daemon.runSamplingCycle()
+        let router = RequestRouter(runtimeHandler: running.daemon)
+        func session(_ type: String, _ payload: [String: JSONValue]) async -> ResponseEnvelope {
+            await router.handle(
+                RequestEnvelope(requestID: "req-3", type: type, payload: payload), context: Self.sessionCaller)
+        }
+        let took = await session("take_task", ["task": .number(1)])
+        XCTAssertNil(took.error)
+        let built = await session("set_stage", ["task": .number(1), "stage": .string("build")])
+        XCTAssertNil(built.error)
+        let entered = await session("set_stage", ["task": .number(1), "stage": .string("review")])
+        XCTAssertNil(entered.error)
+        guard case let .string(word)? = entered.payload?["review"] else { return XCTFail("no review word") }
+        XCTAssertTrue(word.contains("post_review {task: 1, round: 1}"), word)
+        let owed = await session("set_stage", ["task": .number(1), "stage": .string("done")])
+        XCTAssertEqual(owed.error?.code, "tracker_review_owed")
+        let first = await session("post_review", ["task": .number(1), "no_round": .string("мелочь")])
+        XCTAssertEqual(first.error?.code, "tracker_review_first")
+        let bad = await session(
+            "post_review", ["task": .number(1), "round": .number(1), "reviewer": .string("codex"), "findings": .array([])])
+        XCTAssertEqual(bad.error?.code, "tracker_bad_review")
+        let handed = await session(
+            "post_review",
+            [
+                "task": .number(1), "round": .number(1), "reviewer": .string("codex"),
+                "model": .string("gpt-6.2-sol"), "findings": .array([]),
+            ])
+        XCTAssertNil(handed.error)
+        XCTAssertEqual(handed.type, "tracker_reviewed")
+        XCTAssertEqual(handed.payload?["rounds"], .number(1))
+        XCTAssertEqual(handed.payload?["reviewed"], .number(1))
+        let done = await session("set_stage", ["task": .number(1), "stage": .string("done")])
+        XCTAssertNil(done.error)
+        await running.runtime.shutdown()
     }
 
     /// The recommendation of offer_task (task 185): a decision of the three
@@ -5962,9 +6067,10 @@ final class TrackerRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
-    /// The stage figures count live tasks and archived ones, the newest
-    /// first, for the owner alone; an archived feed is read once (task 102).
-    func testStageStatsCountLiveAndArchivedTasks() async throws {
+    /// Task 269: the analytics count live tasks and archived ones, for the
+    /// owner alone, over the last days, all time or since a change; an
+    /// archived feed is read once.
+    func testAnalyticsCountLiveAndArchivedTasks() async throws {
         let project = try Self.projectPath()
         defer { Self.removeProject(project) }
         let (fixture, running) = try await Self.start(agentCwd: project)
@@ -5984,44 +6090,49 @@ final class TrackerRouteTests: XCTestCase {
         let desks = await running.daemon.trackerState.desks
         let index = try await XCTUnwrap(desks[project]).index()
         XCTAssertNotNil(index.archive?.row(1))
-        func stats(_ fields: [String: JSONValue]) throws -> HelperRouteRequest {
+        func analytics(_ fields: [String: JSONValue]) throws -> HelperRouteRequest {
             try HelperRouteRequest.decode(
-                kind: .trackerStageStats, payload: fields.merging(["project": .string(project)]) { $1 })
+                kind: .trackerAnalytics, payload: fields.merging(["project": .string(project)]) { $1 })
         }
 
-        let all = try await running.daemon.handle(try stats(["last": .null]), context: Self.windowCaller)
+        let all = try await running.daemon.handle(try analytics(["days": .null]), context: Self.windowCaller)
 
-        XCTAssertEqual(all.type, "tracker_stage_stats")
-        XCTAssertEqual(all.payload["taken"], .number(2))
-        XCTAssertEqual(all.payload["total"], .number(2))
+        XCTAssertEqual(all.type, "tracker_analytics")
+        XCTAssertEqual(all.payload["tasks"], .number(2))
+        XCTAssertEqual(all.payload["unread"], .number(0))
+        XCTAssertEqual(all.payload["previous"], .null, "all time has none before")
         guard case let .array(stages)? = all.payload["stages"],
-            case let .object(first)? = stages.first
-        else { return XCTFail("no stages") }
+            case let .object(first)? = stages.first,
+            case let .object(figures)? = all.payload["figures"],
+            case let .object(closed)? = figures["closed_all"]
+        else { return XCTFail("no stages or figures: \(all.payload)") }
         XCTAssertEqual(first["stage"], .string("requirements"))
         XCTAssertEqual(first["name"], .string("Requirements"))
         XCTAssertEqual(first["gate"], .bool(true))
-        XCTAssertEqual(first["passed"], .number(2))
-        // The archived one the owner closed on it, not its last stage: the
-        // gate nobody judged (codex review of task 102, finding 1); the
-        // live one is on it.
-        XCTAssertEqual(first["decided"], .number(0))
-        XCTAssertEqual(first["first_time"], .number(0))
-        XCTAssertEqual(first["hint"], .null)
-        XCTAssertEqual(first["skips"], .array([]))
+        XCTAssertEqual(closed["items"], .array([.number(1)]))
+        XCTAssertEqual(all.payload["gates"], .array([.string("trial"), .string("acceptance")]))
         let feeds = await running.daemon.trackerState.archivedFeeds
         XCTAssertEqual(feeds.count, 1)
         // Its reading waits on the history: the socket's next line does not
-        // wait on it (finding 5).
-        XCTAssertTrue(HelperRouteKind.trackerStageStats.leavesTheLine)
+        // wait on it (codex review of task 102, finding 5).
+        XCTAssertTrue(HelperRouteKind.trackerAnalytics.leavesTheLine)
 
-        let one = try await running.daemon.handle(try stats(["last": .number(1)]), context: Self.windowCaller)
-        XCTAssertEqual(one.payload["taken"], .number(1))
-        let bugs = try await running.daemon.handle(
-            try stats(["last": .null, "type": .string("bug")]), context: Self.windowCaller)
-        XCTAssertEqual(bugs.payload["taken"], .number(0))
+        let week = try await running.daemon.handle(try analytics(["days": .number(7)]), context: Self.windowCaller)
+        XCTAssertEqual(week.payload["step"], .string("day"))
+        guard case .object? = week.payload["previous"] else { return XCTFail("no period before") }
+        let since = try await running.daemon.handle(
+            try analytics(["since": .string(ProtocolCodec.wireMoment(fixture.clock.now().addingTimeInterval(-3600)))]),
+            context: Self.windowCaller)
+        XCTAssertEqual(since.type, "tracker_analytics")
+        for wrong: [String: JSONValue] in [
+            [:], ["days": .number(5)], ["days": .number(7), "since": .string("2026-12-12T10:00:00Z")],
+            ["since": .string("yesterday")],
+        ] {
+            XCTAssertThrowsError(try analytics(wrong), "\(wrong)")
+        }
 
         let refused = await Self.failureCode {
-            try await running.daemon.handle(try stats(["last": .null]), context: Self.sessionCaller)
+            try await running.daemon.handle(try analytics(["days": .null]), context: Self.sessionCaller)
         }
         XCTAssertEqual(refused, "owner_only")
         await running.runtime.shutdown()
@@ -6058,17 +6169,17 @@ final class TrackerRouteTests: XCTestCase {
         }
     }
 
-    private static func stageStats(_ project: String, _ fields: [String: JSONValue] = [:]) throws
+    private static func analytics(_ project: String, _ fields: [String: JSONValue] = [:]) throws
         -> HelperRouteRequest
     {
         try HelperRouteRequest.decode(
-            kind: .trackerStageStats,
-            payload: ["project": .string(project), "last": .null].merging(fields) { $1 })
+            kind: .trackerAnalytics,
+            payload: ["project": .string(project), "days": .null].merging(fields) { $1 })
     }
 
     /// Task 165: a second asking while the first still reads the archive
     /// waits on that reading: each archived feed is read once.
-    func testTwoStageStatsAskingsReadAnArchivedFeedOnce() async throws {
+    func testTwoAnalyticsAskingsReadAnArchivedFeedOnce() async throws {
         let project = try Self.projectPath()
         defer { Self.removeProject(project) }
         let (fixture, running) = try await Self.start(agentCwd: project)
@@ -6083,13 +6194,13 @@ final class TrackerRouteTests: XCTestCase {
             return TrackerHistory.shown(root, revision: revision, path: path)
         }
         let daemon = running.daemon
-        let request = try Self.stageStats(project)
+        let request = try Self.analytics(project)
 
         async let first = daemon.handle(request, context: Self.windowCaller)
         async let second = daemon.handle(request, context: Self.windowCaller)
         let answers = try await [first, second]
 
-        XCTAssertEqual(answers.map { $0.payload["taken"] }, [.number(2), .number(2)])
+        XCTAssertEqual(answers.map { $0.payload["tasks"] }, [.number(2), .number(2)])
         XCTAssertEqual(reads.paths.count, 2, "\(reads.paths)")
         XCTAssertEqual(Set(reads.paths).count, 2)
         _ = try await daemon.handle(request, context: Self.windowCaller)
@@ -6132,19 +6243,19 @@ final class TrackerRouteTests: XCTestCase {
         // file (codex review of task 165, round 4, finding 4).
         func absent() -> Int { count("10-task/") + count("11-task/") }
 
-        let first = try await daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        let first = try await daemon.handle(try Self.analytics(project), context: Self.windowCaller)
         XCTAssertEqual(first.payload["unread"], .number(3))
-        XCTAssertEqual(first.payload["taken"], .number(2))
+        XCTAssertEqual(first.payload["tasks"], .number(2))
         XCTAssertEqual(count("9-task/"), 1)
         XCTAssertEqual(absent(), 1)
-        let again = try await daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        let again = try await daemon.handle(try Self.analytics(project), context: Self.windowCaller)
         XCTAssertEqual(again.payload["unread"], .number(3))
         XCTAssertEqual(count("9-task/"), 1, "not read again")
         XCTAssertEqual(absent(), 2, "read again")
 
         // A write moves the history on: the lost one stays lost.
         try await Self.owner(project, running, ["kind": .string("add_task"), "title": .string("Later")])
-        let moved = try await daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        let moved = try await daemon.handle(try Self.analytics(project), context: Self.windowCaller)
         XCTAssertEqual(moved.payload["unread"], .number(3))
         XCTAssertEqual(count("9-task/"), 1)
         XCTAssertEqual(reads.paths.count, 6, "the others stay read: \(reads.paths)")
@@ -6152,8 +6263,8 @@ final class TrackerRouteTests: XCTestCase {
     }
 
     /// Task 165: an old archive row without its type takes it from the
-    /// snapshot's header the figures read anyway: the filter by type counts
-    /// it before the index is filled.
+    /// snapshot's header the analytics read anyway: the closed are counted
+    /// by it before the index is filled.
     func testAnArchivedRowWithoutATypeTakesItFromTheSnapshot() async throws {
         let project = try Self.projectPath()
         defer { Self.removeProject(project) }
@@ -6171,10 +6282,12 @@ final class TrackerRouteTests: XCTestCase {
             return row
         })
 
-        let bugs = try await running.daemon.handle(
-            try Self.stageStats(project, ["type": .string("bug")]), context: Self.windowCaller)
+        let answer = try await running.daemon.handle(try Self.analytics(project), context: Self.windowCaller)
 
-        XCTAssertEqual(bugs.payload["taken"], .number(1))
+        guard case let .object(figures)? = answer.payload["figures"], case let .object(closed)? = figures["closed"],
+            case let .object(bugs)? = closed["bug"]
+        else { return XCTFail("no bugs closed: \(answer.payload)") }
+        XCTAssertEqual(bugs["items"], .array([.number(2)]))
         await running.runtime.shutdown()
     }
 
@@ -6293,11 +6406,13 @@ final class TrackerRouteTests: XCTestCase {
         try Self.archivedTaskOfAnEpic(project, epicCommit: String(repeating: "a", count: 40))
         let daemon = running.daemon
 
-        let once = try await daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
-        XCTAssertEqual(once.payload["unread"], .number(1))
+        let once = try await daemon.handle(try Self.analytics(project), context: Self.windowCaller)
+        // The task and its epic, whose feed the offers are read from too
+        // (task 269).
+        XCTAssertEqual(once.payload["unread"], .number(2))
         let words = try await Self.buildWords(project, running)
         XCTAssertEqual(words, [.string("#51 note a")])
-        let again = try await daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        let again = try await daemon.handle(try Self.analytics(project), context: Self.windowCaller)
         XCTAssertEqual(again.payload["unread"], .number(0))
         await running.runtime.shutdown()
     }
@@ -6318,9 +6433,9 @@ final class TrackerRouteTests: XCTestCase {
                 created: nil, closed: nil, commit: String(repeating: "c", count: 40))
         ])
 
-        let answer = try await running.daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        let answer = try await running.daemon.handle(try Self.analytics(project), context: Self.windowCaller)
         XCTAssertEqual(answer.payload["unread"], .number(1))
-        XCTAssertEqual(answer.payload["taken"], .number(0))
+        XCTAssertEqual(answer.payload["tasks"], .number(0))
         await running.runtime.shutdown()
     }
 
@@ -6351,13 +6466,13 @@ final class TrackerRouteTests: XCTestCase {
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file) }
         let daemon = running.daemon
 
-        let unread = try await daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        let unread = try await daemon.handle(try Self.analytics(project), context: Self.windowCaller)
         XCTAssertEqual(unread.payload["unread"], .number(1))
-        XCTAssertEqual(unread.payload["taken"], .number(0))
+        XCTAssertEqual(unread.payload["tasks"], .number(0))
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file)
-        let read = try await daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        let read = try await daemon.handle(try Self.analytics(project), context: Self.windowCaller)
         XCTAssertEqual(read.payload["unread"], .number(0))
-        XCTAssertEqual(read.payload["taken"], .number(1))
+        XCTAssertEqual(read.payload["tasks"], .number(1))
         await running.runtime.shutdown()
     }
 
@@ -6460,9 +6575,9 @@ final class TrackerRouteTests: XCTestCase {
                 created: nil, closed: nil, commit: commit)
         })
 
-        let answer = try await running.daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        let answer = try await running.daemon.handle(try Self.analytics(project), context: Self.windowCaller)
         XCTAssertEqual(answer.payload["unread"], .number(1))
-        XCTAssertEqual(answer.payload["taken"], .number(1))
+        XCTAssertEqual(answer.payload["tasks"], .number(1))
         await running.runtime.shutdown()
     }
 
@@ -6486,17 +6601,16 @@ final class TrackerRouteTests: XCTestCase {
                 created: nil, closed: nil, commit: String(repeating: "c", count: 40))
         }
         try Self.writeArchive(project, [row(1)])
-        _ = try await running.daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        _ = try await running.daemon.handle(try Self.analytics(project), context: Self.windowCaller)
         XCTAssertEqual(reads.paths.count, 1)
         try Self.writeArchive(project, [row(2)])
-        _ = try await running.daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        _ = try await running.daemon.handle(try Self.analytics(project), context: Self.windowCaller)
         XCTAssertEqual(reads.paths.count, 2, "read again for its right number")
         await running.runtime.shutdown()
     }
 
-    /// Codex review of task 165, round 4, findings 2 and 6: an archived
-    /// task whose epic's snapshot the history lacks is unread, its way not
-    /// whole, and counted by the type its own snapshot says.
+    /// Codex review of task 165, round 4, finding 2: an archived task whose
+    /// epic's snapshot the history lacks is unread, its way not whole.
     func testAnEpicTheHistoryLacksLeavesItsTaskUnread() async throws {
         let project = try Self.projectPath()
         defer { Self.removeProject(project) }
@@ -6510,16 +6624,14 @@ final class TrackerRouteTests: XCTestCase {
         try Self.archivedTaskOfAnEpic(project, epicCommit: String(repeating: "a", count: 40))
         let daemon = running.daemon
         func answer(_ fields: [String: JSONValue]) async throws -> [String: JSONValue] {
-            try await daemon.handle(try Self.stageStats(project, fields), context: Self.windowCaller).payload
+            try await daemon.handle(try Self.analytics(project, fields), context: Self.windowCaller).payload
         }
 
         let all = try await answer([:])
-        XCTAssertEqual(all["unread"], .number(1))
-        XCTAssertEqual(all["taken"], .number(0))
-        let bugs = try await answer(["type": .string("bug")])
-        XCTAssertEqual(bugs["unread"], .number(1))
-        let features = try await answer(["type": .string("feature")])
-        XCTAssertEqual(features["unread"], .number(0))
+        // The task and its epic, whose feed the offers are read from too
+        // (task 269).
+        XCTAssertEqual(all["unread"], .number(2))
+        XCTAssertEqual(all["tasks"], .number(0))
         await running.runtime.shutdown()
     }
 
@@ -6551,12 +6663,12 @@ final class TrackerRouteTests: XCTestCase {
             path.hasSuffix("/epic.md") ? .file(epic) : Self.epicWordsShow(root, revision, path)
         }
         let daemon = running.daemon
-        let request = try Self.stageStats(project, ["last": .number(10)])
+        let request = try Self.analytics(project)
         _ = try await daemon.handle(request, context: Self.windowCaller)
 
         let began = Date()
         let warm = try await daemon.handle(request, context: Self.windowCaller)
-        XCTAssertEqual(warm.payload["taken"], .number(10))
+        XCTAssertEqual(warm.payload["tasks"], .number(Double(tasks)))
         XCTAssertLessThan(Date().timeIntervalSince(began), 3, "a warm asking")
         await running.runtime.shutdown()
     }
@@ -6583,16 +6695,17 @@ final class TrackerRouteTests: XCTestCase {
             return TrackerHistory.shown(root, revision: revision, path: path)
         }
         let daemon = running.daemon
-        async let held = daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        async let held = daemon.handle(try Self.analytics(project), context: Self.windowCaller)
         try await Self.untilBegun(hold)
         try await Self.owner(project, running, ["kind": .string("add_task"), "title": .string("Later")])
         try Self.writeArchive(project, [first])
 
-        async let next = daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        async let next = daemon.handle(try Self.analytics(project), context: Self.windowCaller)
         try await Task.sleep(nanoseconds: 300_000_000)
         hold.letGo()
         let answers = try await [held, next]
-        XCTAssertEqual(answers.map { $0.payload["taken"] }, [.number(1), .number(1)])
+        // The archived one and, of the second asking, the live one added.
+        XCTAssertEqual(answers.map { $0.payload["tasks"] }, [.number(1), .number(2)])
         XCTAssertEqual(reads.paths.filter { $0.hasPrefix(first.path + "/") }.count, 1, "\(reads.paths)")
         await running.runtime.shutdown()
     }
@@ -6611,11 +6724,11 @@ final class TrackerRouteTests: XCTestCase {
             return TrackerHistory.shown(root, revision: revision, path: path)
         }
         let daemon = running.daemon
-        let once = try await daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        let once = try await daemon.handle(try Self.analytics(project), context: Self.windowCaller)
         XCTAssertEqual(once.payload["unread"], .number(1))
-        let again = try await daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        let again = try await daemon.handle(try Self.analytics(project), context: Self.windowCaller)
         XCTAssertEqual(again.payload["unread"], .number(0))
-        XCTAssertEqual(again.payload["taken"], .number(2))
+        XCTAssertEqual(again.payload["tasks"], .number(2))
         await running.runtime.shutdown()
     }
 
@@ -6805,29 +6918,29 @@ final class TrackerRouteTests: XCTestCase {
             return TrackerHistory.shown(root, revision: revision, path: path)
         }
         let daemon = running.daemon
-        async let held = daemon.handle(try Self.stageStats(other), context: Self.windowCaller)
+        async let held = daemon.handle(try Self.analytics(other), context: Self.windowCaller)
         try await Self.untilBegun(hold)
 
-        async let mine = daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        async let mine = daemon.handle(try Self.analytics(project), context: Self.windowCaller)
         // Mine does not wait on the other's reading: let the other go only
         // after a while, and mine has its answer by then or right after.
         try await Task.sleep(nanoseconds: 300_000_000)
         hold.letGo()
         let answer = try await mine
         XCTAssertEqual(answer.payload["unread"], .number(0))
-        XCTAssertEqual(answer.payload["taken"], .number(2))
+        XCTAssertEqual(answer.payload["tasks"], .number(2))
         _ = try await held
         // Mine read, theirs still lacks it: the feed mine read is not
         // theirs (codex review of task 165, round 2, finding 2).
-        let again = try await daemon.handle(try Self.stageStats(other), context: Self.windowCaller)
+        let again = try await daemon.handle(try Self.analytics(other), context: Self.windowCaller)
         XCTAssertEqual(again.payload["unread"], .number(1))
-        XCTAssertEqual(again.payload["taken"], .number(0))
+        // Its own live task alone.
+        XCTAssertEqual(again.payload["tasks"], .number(1))
         await running.runtime.shutdown()
     }
 
     /// Codex review of task 165, finding 4: the lost are counted of the
-    /// choice: not of another type their row says, nor closed before the
-    /// oldest of the newest taken.
+    /// period: not closed before it and the one before it.
     func testTheUnreadAreOfTheChoice() async throws {
         let project = try Self.projectPath()
         defer { Self.removeProject(project) }
@@ -6854,17 +6967,13 @@ final class TrackerRouteTests: XCTestCase {
         try Self.writeArchive(project, rows)
         let daemon = running.daemon
         func unread(_ fields: [String: JSONValue]) async throws -> JSONValue? {
-            try await daemon.handle(try Self.stageStats(project, fields), context: Self.windowCaller).payload["unread"]
+            try await daemon.handle(try Self.analytics(project, fields), context: Self.windowCaller).payload["unread"]
         }
 
         try await XCTAssertEqualAsync(try await unread([:]), .number(3))
-        // Not a bug: 9, whose type no row says.
-        try await XCTAssertEqualAsync(try await unread(["type": .string("feature")]), .number(1))
-        try await XCTAssertEqualAsync(try await unread(["type": .string("bug")]), .number(3))
-        // The newest one taken: 7, closed in 2020, would not have been.
-        try await XCTAssertEqualAsync(try await unread(["last": .number(1)]), .number(2))
-        // The newest ten, two taken: all would have been.
-        try await XCTAssertEqualAsync(try await unread(["last": .number(10)]), .number(3))
+        // 7, closed in 2020, is of neither the last 30 days nor the 30
+        // before.
+        try await XCTAssertEqualAsync(try await unread(["days": .number(30)]), .number(2))
         await running.runtime.shutdown()
     }
 
@@ -6896,7 +7005,7 @@ final class TrackerRouteTests: XCTestCase {
             return TrackerHistory.shown(root, revision: revision, path: path)
         }
         let daemon = running.daemon
-        async let held = daemon.handle(try Self.stageStats(project), context: Self.windowCaller)
+        async let held = daemon.handle(try Self.analytics(project), context: Self.windowCaller)
         try await Self.untilBegun(hold)
         // Back to the standard's names, with a rule under Build.
         let ruled = standard.replacingOccurrences(
@@ -6914,10 +7023,11 @@ final class TrackerRouteTests: XCTestCase {
         guard case let .array(stages)? = answer.payload["stages"],
             case let .object(build)? = stages.first(where: {
                 if case let .object(fields) = $0 { fields["stage"] == .string("build") } else { false }
-            })
+            }),
+            case let .array(rules)? = answer.payload["rules"]
         else { return XCTFail("no build: \(answer.payload)") }
         // The rule and the name of one file.
-        if case let .array(rules)? = build["rules"], !rules.isEmpty {
+        if !rules.isEmpty {
             XCTAssertEqual(build["name"], .string("Build"))
         } else {
             XCTAssertEqual(build["name"], .string("Making"))
@@ -6927,7 +7037,7 @@ final class TrackerRouteTests: XCTestCase {
 
     /// Codex review of task 102, finding 11: an archived task's steps are
     /// read by the order its row keeps, not today's.
-    func testAnArchivedSampleReadsByItsRowsOrder() throws {
+    func testAnArchivedTaskReadsByItsRowsOrder() throws {
         guard case let .success(workflow) = TrackerWorkflow.parse(TrackerWorkflowStandard.text(.en)),
             let cycle = workflow.cycles[.task]
         else { return XCTFail("the standard workflow does not parse") }
@@ -6939,13 +7049,15 @@ final class TrackerRouteTests: XCTestCase {
         }
         let zone = TimeZone(identifier: "UTC")!
 
-        let sample = LiveHelperDaemon.archivedSample(row, entries: entries, cycle: cycle, zone: zone)
+        let journey = TrackerStageJourney.read(
+            entries, order: LiveHelperDaemon.archivedOrder(row, cycle: cycle), zone: zone)
 
-        XCTAssertEqual(sample.journey.returns, [])
+        XCTAssertEqual(journey.returns, [])
         // Today's order has the trial before the check: a step back.
         row.cycle = nil
-        let today = LiveHelperDaemon.archivedSample(row, entries: entries, cycle: cycle, zone: zone)
-        XCTAssertEqual(today.journey.returns.map(\.to), ["trial"])
+        let today = TrackerStageJourney.read(
+            entries, order: LiveHelperDaemon.archivedOrder(row, cycle: cycle), zone: zone)
+        XCTAssertEqual(today.returns.map(\.to), ["trial"])
     }
 
     /// Codex review of task 102, finding 6: a task's way hears the owner's
@@ -8183,7 +8295,7 @@ final class TrackerRouteTests: XCTestCase {
     /// The twelve routes a session writes through.
     private static let agentRoutes: [HelperRouteKind] = [
         .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile, .takeRelease, .setRelease, .setType,
-        .addEpic, .moveTask, .offerTask,
+        .addEpic, .moveTask, .offerTask, .postReview,
     ]
 
     private static func agent(_ kind: HelperRouteKind, _ payload: [String: JSONValue]) throws -> HelperRouteRequest {
@@ -11131,22 +11243,37 @@ extension TrackerRouteTests {
         ]
     }
 
+    /// The owner's words before a return to [stage] and its rules, as the
+    /// analytics of all time give them: `comments` and `rules`, each
+    /// without its stage.
     private static func stageFigures(
         _ project: String, _ running: RunningDaemon, _ stage: String
     ) async throws -> [String: JSONValue] {
-        let answer = try await running.daemon.handle(
-            try HelperRouteRequest.decode(
-                kind: .trackerStageStats, payload: ["project": .string(project), "last": .null]),
-            context: windowCaller)
-        guard case let .array(stages)? = answer.payload["stages"],
-            case let .object(found)? = stages.first(where: {
-                if case let .object(fields) = $0 { fields["stage"] == .string(stage) } else { false }
-            })
-        else {
-            XCTFail("no stage \(stage)")
-            return [:]
+        let answer = try await running.daemon.handle(try analytics(project), context: windowCaller)
+        func of(_ key: String) -> JSONValue {
+            guard case let .array(all)? = answer.payload[key] else {
+                XCTFail("no \(key): \(answer.payload)")
+                return .array([])
+            }
+            return .array(
+                all.compactMap { item in
+                    guard case var .object(fields) = item, fields["stage"] == .string(stage) else { return nil }
+                    fields["stage"] = nil
+                    fields["rework"] = nil
+                    return .object(fields)
+                })
         }
-        return found
+        return ["comments": of("words"), "rules": of("rules")]
+    }
+
+    /// Task 1 closed by the owner now, and the hours from its taking to
+    /// its close the analytics read of all time.
+    private static func hoursToTheClose(_ project: String, _ running: RunningDaemon) async throws -> JSONValue? {
+        try await owner(
+            project, running, ["kind": .string("set_status"), "number": .number(1), "status": .string("done")])
+        let answer = try await running.daemon.handle(try analytics(project), context: windowCaller)
+        guard case let .object(figures)? = answer.payload["figures"] else { return nil }
+        return figures["hours"]
     }
 
     /// The owner's words before a return are offered as a comment; made a
@@ -11321,9 +11448,10 @@ extension TrackerRouteTests {
         XCTAssertEqual(figures["comments"], .array([]), "\(figures)")
     }
 
-    // Task 163: the figures read the feed in the desk's zone, which wrote
-    // it. A wait across the night the desk's clocks go forward is two
-    // minutes, not the hour and two a zone without the change would read.
+    // Task 163: the analytics read the feed in the desk's zone, which
+    // wrote it. A task taken and closed across the night the desk's clocks
+    // go forward took two minutes, not the hour and two a zone without the
+    // change would read.
     func testTheFiguresReadTheFeedInTheDesksZone() async throws {
         guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
         let project = try Self.projectPath()
@@ -11341,14 +11469,13 @@ extension TrackerRouteTests {
         fixture.clock.advance(by: 120)
         _ = try await running.daemon.handle(
             try Self.accept(project, stage: "requirements", since: wait), context: Self.windowCaller)
-        let figures = try await Self.stageFigures(project, running, "requirements")
-        guard case let .object(waited)? = figures["waited"] else { return XCTFail("no wait: \(figures)") }
-        XCTAssertEqual(waited["longest"], .number(120), "\(figures)")
+        let hours = try await Self.hoursToTheClose(project, running)
+        XCTAssertEqual(hours, .number(120.0 / 3600))
     }
 
     // Task 163: the autumn's hour comes twice, and a feed's time with its
-    // offset tells the two apart: a wait handed over in the first and
-    // accepted in the second is half an hour, not none.
+    // offset tells the two apart: a task taken in the first and closed in
+    // the second took half an hour, not none.
     func testAWaitOverTheRepeatedHourIsItsTime() async throws {
         guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
         let project = try Self.projectPath()
@@ -11365,9 +11492,8 @@ extension TrackerRouteTests {
         fixture.clock.advance(by: 1800)
         _ = try await running.daemon.handle(
             try Self.accept(project, stage: "requirements", since: wait), context: Self.windowCaller)
-        let figures = try await Self.stageFigures(project, running, "requirements")
-        guard case let .object(waited)? = figures["waited"] else { return XCTFail("no wait: \(figures)") }
-        XCTAssertEqual(waited["longest"], .number(1800), "\(figures)")
+        let hours = try await Self.hoursToTheClose(project, running)
+        XCTAssertEqual(hours, .number(0.5))
     }
 
     func testAWorkflowWithAByteOrderMarkTakesARule() async throws {

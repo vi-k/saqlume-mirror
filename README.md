@@ -350,27 +350,35 @@ workflow comes in English and Russian, in the app's language.
 
 **Limits of a stage.** A stage may limit its rounds and its time: mark its
 heading `rounds: 3` and `limit: 4h` (or `45m`, `1h30m`), as the standard Review
-is marked, `## Review {id: review, rounds: 3, limit: 4h}`. A round is each
-entry into the stage and each start of it over again, as after fixing what a
-review found. The time runs while the session holding the task is busy, its
-background jobs included. The app keeps the count, not the session: a round
-past the limit is refused, and the task waits for you on review, its card
-saying the stage used its rounds. When the time runs out, the session finishes
-what it is doing but starts no new round, and the task waits for you while it
-works: **Stop** tells the session to stop and wait, and **Continue ▾** gives
-the stage **One more round** (half an hour more with it where the stage has a
-time limit), **30 more minutes** when its time ran out, or counts it **Anew**.
-A notification tells you when a stage's time runs out. A session that sees it
-will not finish within the limits calls you itself, and **Continue** lets it go
-on. Ending a line of your last words in the task's feed or the session's
-console with «continue» (in Russian «продолжай» or «продолжи») works as **Anew**, as the
-quiet line under **Continue** says, and **Return ▾** counts the stage anew
-too. Accepting a gate and going on past a limit are two words, each said once,
-in either order, even in one line («accept trial, continue»): a trial you
-accepted stays accepted when Review is out of rounds, and only «continue» is
-left. When a session calls you at a gate, **Accept stage** stands beside
-**Continue**: accepting the stage answers the call too. The counts are shown after the current stage in the task's
-tab and on its card, as round 2 of 3 · 40 min of 2 h.
+is marked, `## Review {id: review, rounds: 3, limit: 4h, findings}`. A round is
+each entry into the stage and each start of it over again, as after fixing what
+a review found. On a stage marked `findings`, as the standard Review is, a round
+ends with its result: the session hands what the review found with
+`post_review`, each finding with the judge's verdict, the point of the bar and
+what was done with it, and the task's feed shows it as «Review, round 2 (codex):
+4 defects, 1 not a defect», the findings under it. Until the result comes, the
+round stays open: the task does not leave the stage forward, and coming back to
+the stage goes on with the same round. The time runs while the session holding
+the task is busy, its background jobs included. The app keeps the count, not the
+session: a round past the limit is refused, and the task waits for you on
+review, its card saying the stage used its rounds. When the time runs out, the
+session finishes what it is doing but starts no new round, and the task waits
+for you while it works: **Stop** tells the session to stop and wait, and
+**Continue ▾** gives the stage **One more round** (half an hour more with it
+where the stage has a time limit), **30 more minutes** when its time ran out, or
+counts it **Anew**. A notification tells you when a stage's time runs out. A
+session that sees it will not finish within the limits calls you itself, and
+**Continue** lets it go on. Ending a line of your last words in the task's feed
+or the session's console with «continue» (in Russian «продолжай» or «продолжи»)
+works as **Anew**, as the quiet line under **Continue** says, and **Return ▾**
+counts the stage anew too. Accepting a gate and going on past a limit are two
+words, each said once, in either order, even in one line («accept trial,
+continue»): a trial you accepted stays accepted when the stage after it, one not
+marked `findings`, is out of rounds, and only «continue» is left. Out of rounds,
+the standard Review lets the task in without a stop and begins no round. When a
+session calls you at a gate, **Accept stage** stands beside **Continue**:
+accepting the stage answers the call too. The counts are shown after the current
+stage in the task's tab and on its card, as round 2 of 3 · 40 min of 2 h.
 
 **Your own workflow.** **Tracker workflow** in Settings changes the workflow
 for every project, and **Project workflow…** in the ⋯ of In progress for one
@@ -410,22 +418,37 @@ saqlume brings a newer standard, the window offers to show it and to replace
 your full copy with it; an addition has nothing to replace, since the new
 standard reaches it by itself.
 
-**How stages go.** Under its buttons, **Project workflow…** counts how each
-stage of the task cycle went over the newest tasks, 10, 20, 50 or all, of one
-kind or all: how many tasks went through it and passed it over, how many passed
-it the first time, the returns to it and where they came from, and the time
-worked on it and spent waiting for you, the median and the longest, whose task
-a click opens. A gate nearly every task passes the first time **may be let
-go**; a stage tasks return to often **comes back often**. When you sent a task
-back to a stage with words, a click on its count of returns shows them under
-the table. **To a rule** puts them in a field to edit into a rule, and **Add**
-writes it: one line under **Owner's notes** of that stage in the project's
-workflow file, which sessions get with the stage's text from then on. **Not
-needed** stops showing them. Each rule shows when it was added and how many
-returns came after it, and **Remove** takes it out. A project without a file of
-its own gets an addition that holds the rule; a project whose file does not
-apply takes no rule until the file is fixed. A stage has at most ten rules of
-up to 500 characters each.
+**How the work goes.** A project with a tracker shows on its page, under the
+folder, how its work went over the last 7 or 30 days or all time, each number
+with the period before's under it. **Review**: how many tasks passed review at
+the first round, how many took two or three and more, how many met the limit of
+rounds, and how many defects first rounds and later ones found. **The bar**: how
+the judge sorted the findings, defects, not defects and unconfirmed, by point of
+the bar, how often the bar said nothing, and which points caught nothing. **What
+reached you**: at Trial and Acceptance, how many times work was handed to you,
+how much of it you accepted at the first handing, and how often you asked for
+changes there or sent it back. **Offers**: how you decided them, how often as
+the session advised, and how many wait for you now. **Times**: the tasks closed,
+by kind, how long a usual one took from its first take to its close, and how
+much of that it waited for you. **Reviewers** sets the models that reviewed side
+by side, once there are two. A click on a number lists its tasks, and its
+findings where it counts findings; a task in the list opens. **Over time** draws
+the same as charts by day, week or month, with the changes marked on each: a new
+model of the reviewer, the judge or the author, three results in a row, a rule
+added to a stage, a point new to the bar. The pointer on a point says what it
+came of, a click lists its tasks, and **Before and after** in a change's row
+counts the numbers from that change, beside as long before it. Under what
+reached you stand the rules of each stage and your words before returns and
+changes asked. **To a rule** puts the words in a field to edit into a rule, and
+**Add** writes it: one line under **Owner's notes** of that stage in the
+project's workflow file, which sessions get with the stage's text from then on.
+**Not needed** stops showing them. Each rule shows when it was added and how
+many returns came after it, and **Remove** takes it out. A project without a
+file of its own gets an addition that holds the rule; a project whose file does
+not apply takes no rule until the file is fixed. A stage has at most ten rules
+of up to 500 characters each. Results of review gather from this version on, and
+changes asked at a gate are told apart from it too; before it, only steps back
+count.
 
 **Releases.** With the standard workflow, a task that is done goes into the
 next release: the first one done makes it, and the **Releases** block shows it
@@ -707,9 +730,9 @@ A project's section starts with a **Project** row: a folder you pinned, or one
 where a session works that is the main checkout of a repository or keeps a
 tracker. The row wears GitHub's or GitLab's mark when the repository's `origin`
 is there and shows the project's page in the centre: its name, its folder and
-**New session**. While the page is shown, the right panel shows that project,
-even with no session in it. In a pinned section with no session, the **Project**
-row is the only one.
+**New session**, and for a project with a tracker how its work goes. While the
+page is shown, the right panel shows that project, even with no session in it.
+In a pinned section with no session, the **Project** row is the only one.
 
 A section of the **Agents** block can wear a colour of its own, so that you
 find a project by eye: its ground, the band under its heading, and its name and

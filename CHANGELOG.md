@@ -137,20 +137,35 @@ and this project uses
   or no longer, unless another live session holds it. The feed notes which
   session changed it and why, and shows only what changed: the words that went
   struck through, those that came in green.
-- **How stages go, and rules from your returns.** Under its buttons, **Project
-  workflow…** counts how each stage of the task cycle went over the newest
-  tasks: passed and passed over, the first time, the returns and where they
-  came from, the time worked and spent waiting for you, with a hint for a gate
-  that may be let go and a stage tasks come back to often. A click on a stage's
-  returns shows the words you sent tasks back with: **To a rule** puts them in
-  a field, and **Add** writes the rule as one line under **Owner's notes** of
-  the stage in the project's workflow file, which sessions then get with the
-  stage's text; **Not needed** stops showing them. Each rule shows when it was
-  added and the returns after it, and **Remove** takes it out. A closed task
-  whose snapshot the tracker's history no longer has is counted as unread
-  from the archive. When stages have more words or skips than the window
-  takes at once, each shows the newest and says how many older ones are
-  left out.
+- **How the work goes, on a project's page.** A project with a tracker shows
+  under its folder how its work went over the last 7 or 30 days or all time,
+  each number with the period before's under it: how many tasks passed review
+  at the first round and how many rounds the rest took, the defects first and
+  later rounds found, how the bar sorted the findings and which of its points
+  caught nothing, what reached you at Trial and Acceptance and how much of it
+  you accepted at the first handing, the offers you decided and how often as
+  advised, and how long a usual task took and how much of it waited for you.
+  A click on a number lists its tasks and findings. **Over time** draws the
+  same as charts, with the changes marked on them: a new model of the
+  reviewer, the judge or the author, a rule added to a stage, a point new to
+  the bar; **Before and after** counts the numbers from a change.
+  **Reviewers** sets the models side by side. Your words before returns and
+  changes asked stand there too: **To a rule** writes a rule of the stage
+  under **Owner's notes** in the project's workflow file, **Not needed** stops
+  showing them, and each rule shows the returns after it, with **Remove**. A
+  closed task whose feed the tracker's history no longer has is counted as
+  unread from the archive.
+- **The result of a round of review.** Sessions hand what a round of review
+  found with `post_review`: the models of the reviewer, the judge and the
+  author, the points of the bar, and each finding with its verdict, point and
+  what was done with it. The task's feed shows it as «Review, round 2 (codex):
+  4 defects, 1 not a defect», the findings under it. A stage marked
+  `findings`, as the standard Review now is, counts a round by its result: the
+  round stays open until the result comes, the task does not leave the stage
+  forward before it, and a step forgotten or a round begun before the stage is
+  counted all the same. When you ask for a change at a gate, the session takes
+  the work back with `rework`, and it counts as a change asked rather than a
+  second handing.
 - **A task waiting on others.** A tracker task that cannot go on until other
   tasks close waits on them: **WAITS #10** on its pill, a link to #10, its
   stage kept and a bar of the stages it has gone through, held by nobody. You
@@ -541,8 +556,8 @@ and this project uses
   owner`. Entries written before keep their headings and are read as before.
   The conversation still shows the hours and minutes, the offset only beside
   an entry written in another zone. A change of clocks or of the Mac's zone
-  no longer mixes up which entry came first, and **How stages go** puts your
-  words in an epic's feed with the return they asked for. An older version
+  no longer mixes up which entry came first, and **How the work goes** puts
+  your words in an epic's feed with the return they asked for. An older version
   of Saqlume does not know the new headings: it shows a new entry run into
   the one before it.
 - **A task's number without its title.** In a task's conversation and in a

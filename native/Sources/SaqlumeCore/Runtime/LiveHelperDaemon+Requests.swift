@@ -510,8 +510,8 @@ extension LiveHelperDaemon {
             return try await trackerArchive(project: project, page: page, context: context)
         case let .trackerArchivedTask(project, number):
             return try await trackerArchivedTask(project: project, number: number, context: context)
-        case let .trackerStageStats(project, last, type):
-            return try await trackerStageStats(project: project, last: last, type: type, context: context)
+        case let .trackerAnalytics(project, asked):
+            return try await trackerAnalytics(project: project, asked: asked, context: context)
         case let .trackerEventsSeen(project, ids):
             return try await trackerEventsSeen(project: project, ids: ids, context: context)
         case let .trackerEventsMissed(project, ids):
@@ -541,8 +541,10 @@ extension LiveHelperDaemon {
             return try await setTaskStatus(
                 target, status: status, slug: nil, quote: quote, waits: waits, reason: reason,
                 context: context)
-        case let .setStage(target, stage, skip):
-            return try await setStage(target, stage: stage, skip: skip, context: context)
+        case let .setStage(target, stage, skip, rework):
+            return try await setStage(target, stage: stage, skip: skip, rework: rework, context: context)
+        case let .postReview(task, review):
+            return try await postReview(task: task, review: review, context: context)
         case let .addTask(epic, title, text, slug, type, tags, deferred, project, quote):
             return try await addTask(
                 epic: epic, title: title, text: text, slug: slug, type: type, tags: tags, deferred: deferred,

@@ -144,7 +144,7 @@ extension LiveHelperDaemon {
     /// session holds (coupling after the archive, rulings 7 and 25). The
     /// answer says where the item stands now and the stage's text.
     func setStage(
-        _ target: TrackerTarget, stage: String, skip: String?,
+        _ target: TrackerTarget, stage: String, skip: String?, rework: Bool = false,
         context: RequestContext
     ) async throws -> HelperRouteResponse {
         let number = target.number
@@ -155,7 +155,8 @@ extension LiveHelperDaemon {
         let workflow = trackerWorkflow(project: place.index.project)
         let written = try await agentWrite(
             .agentStage(
-                number: number, by: agent, stage: stage, skip: skip, workflow: workflow, expecting: held),
+                number: number, by: agent, stage: stage, skip: skip, workflow: workflow, expecting: held,
+                rework: rework),
             number: number, place: place
         )
         var payload: [String: JSONValue] = [
@@ -166,7 +167,50 @@ extension LiveHelperDaemon {
             payload["status"] = .string(status.rawValue)
         }
         payload.merge(Self.stageFields(of: written.item, by: workflow)) { $1 }
+        if let review = Self.reviewWord(of: written.item, by: workflow) { payload["review"] = .string(review) }
         return HelperRouteResponse(type: "tracker_stage", payload: payload)
+    }
+
+    /// What `set_stage` tells of the round of review on a stage with
+    /// `findings` the task stands on (task 269): the round open, whose
+    /// result `post_review` hands, or none begun past the limit.
+    static func reviewWord(of item: TrackerItem, by choice: TrackerWorkflowChoice) -> String? {
+        guard let limits = item.limits, limits.stage == item.stage, let reviewed = limits.reviewed,
+            let stage = TrackerDesk.cycle(of: item, in: choice)?.stage(limits.stage), stage.limits.findings
+        else { return nil }
+        if limits.round > reviewed {
+            return "Round \(limits.round) of stage \(stage.id) is open: when it is reviewed and judged, hand its "
+                + "result with post_review {task: \(item.number), round: \(limits.round)}, before fixing; "
+                + "the task goes on only after it."
+        }
+        return "No round of stage \(stage.id) begun: its \(limits.round) rounds are spent. A small fix closed "
+            + "by a test goes on to the next stage; for a round more, set_stage onto this stage again, and "
+            + "the owner decides."
+    }
+
+    /// `post_review` (task 269): the holder of a task, or its epic's lead,
+    /// hands the result of a round of review (`TrackerDesk.agentReview`).
+    /// The answer says the stage's rounds begun and handed.
+    func postReview(task number: Int, review: TrackerReviewPost, context: RequestContext) async throws
+        -> HelperRouteResponse
+    {
+        let agent = try await trackerAgent(context)
+        let place = try await agentTrackerDesk(context)
+        try Self.check(.task(number), in: place.index)
+        let held = try await heldElsewhere(number, by: agent, place: place)
+        let workflow = trackerWorkflow(project: place.index.project)
+        let written = try await agentWrite(
+            .agentReview(number: number, by: agent, review: review, workflow: workflow, expecting: held),
+            number: number, place: place
+        )
+        var payload: [String: JSONValue] = ["number": .number(Double(written.item.number))]
+        if let status = written.item.status { payload["status"] = .string(status.rawValue) }
+        if let limits = written.item.limits {
+            payload["stage"] = .string(limits.stage)
+            payload["rounds"] = .number(Double(limits.round))
+            if let reviewed = limits.reviewed { payload["reviewed"] = .number(Double(reviewed)) }
+        }
+        return HelperRouteResponse(type: "tracker_reviewed", payload: payload)
     }
 
     /// `take_release`: the caller becomes the release's lead, as `take_task

@@ -131,6 +131,11 @@ void main() {
       tester,
       () => find.byType(TodoRows).evaluate().isNotEmpty,
     );
+    // The file is read at once and again once its folder's watch hears: a
+    // deletion in the middle of that read has it try again after a pause,
+    // which the fake clock never lets pass.
+    final document = book.open(taken.path);
+    await settleTodoIo(tester, () => document.reads >= 2);
 
     taken.deleteSync();
     await settleTodoIo(

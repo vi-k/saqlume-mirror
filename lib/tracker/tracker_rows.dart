@@ -483,6 +483,7 @@ class _TrackerHeldCardsState extends State<TrackerHeldCards>
     final cards = widget.book == null || widget.project == null ? null : this;
     return TrackerCardsScope(
       cards: cards,
+      send: widget.onSend,
       child: Builder(builder: (context) => widget.builder(context, cards)),
     );
   }
@@ -496,10 +497,18 @@ final class TrackerCardsScope extends InheritedWidget {
   const TrackerCardsScope({
     super.key,
     required this.cards,
+    this.send,
     required super.child,
   });
 
   final TrackerCardsOf? cards;
+
+  /// «To the current session» the cards give now ([TrackerHeldCards.onSend]).
+  /// The same [cards] hand a new one when the centre shows another console,
+  /// and a task's page built before kept the old one's ▶ in its bar: the
+  /// owner's words went to a console not shown (the review of task 157,
+  /// finding 1). A new one tells those under it, as new cards do.
+  final TodoSend? send;
 
   /// The cards over [context]; none without a book or a project, or with
   /// no [TrackerHeldCards] over it.
@@ -508,7 +517,7 @@ final class TrackerCardsScope extends InheritedWidget {
 
   @override
   bool updateShouldNotify(TrackerCardsScope old) =>
-      !identical(old.cards, cards);
+      !identical(old.cards, cards) || !identical(old.send, send);
 }
 
 /// A card of [TrackerHeldCards] over a line of the summary, with why the

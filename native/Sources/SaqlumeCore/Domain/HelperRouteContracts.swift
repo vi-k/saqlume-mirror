@@ -78,7 +78,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case trackerChange = "tracker_change"
     case trackerArchive = "tracker_archive"
     case trackerArchivedTask = "tracker_archived_task"
-    case trackerStageStats = "tracker_stage_stats"
+    case trackerAnalytics = "tracker_analytics"
     case trackerEventsSeen = "tracker_events_seen"
     case trackerEventsMissed = "tracker_events_missed"
     case trackerWorkflow = "tracker_workflow"
@@ -98,6 +98,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case offerTask = "offer_task"
     case askOwner = "ask_owner"
     case setQuestion = "set_question"
+    case postReview = "post_review"
 
     /// Whether the answer waits on a daemon that is not Saqlume's — the adb
     /// server or `usbmuxd` — and so is given outside the connection's line.
@@ -145,12 +146,12 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              // Reads every task's feed and, the first time, an archived
              // task's from the history; nothing on the socket waits on its
              // answer (codex review of task 102, finding 5).
-             .trackerStageStats,
+             .trackerAnalytics,
              // A session's writes: each finds its caller in the process
              // table, and a file put may copy twenty megabytes.
              .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile,
              .takeRelease, .setRelease, .setType, .addEpic, .moveTask, .setRequest, .offerTask,
-             .askOwner, .setQuestion:
+             .askOwner, .setQuestion, .postReview:
             true
         default:
             false
@@ -588,9 +589,9 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// An archived task or epic, read from its snapshot unpacked into the
     /// cache.
     case trackerArchivedTask(project: String, number: Int)
-    /// How each stage of the task cycle goes over the `last` newest tasks
-    /// (all when nil), of `type` when one is given (task 102).
-    case trackerStageStats(project: String, last: Int?, type: TrackerTaskType?)
+    /// The analytics of the project's tracker over a period (task 269):
+    /// the last `days` (all time when nil), or `since` a change.
+    case trackerAnalytics(project: String, asked: TrackerAnalyticsAsked)
     /// The window printed the events `ids` of a project's tracker into
     /// their holders' consoles, as a change's answer gave them: the helper
     /// does not tell them itself. Refused to any caller but the window.
@@ -633,7 +634,9 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// leads) onto stage `stage` of its workflow; the optional stages passed
     /// over are skipped for the reason `skip`. The owner's words that pass
     /// a gate or go on past a stop the tracker reads itself (task 170).
-    case setStage(TrackerTarget, stage: String, skip: String?)
+    /// `rework` (task 269): the step onto the gate the task waits at is the
+    /// owner's asking to change the work there.
+    case setStage(TrackerTarget, stage: String, skip: String?, rework: Bool = false)
     /// A session adds a task, last in `epic` or at the top level. With
     /// `project`, a path of another project's folder, the task goes into
     /// that project's tracker, deferred (task 93). `quote`, with deferred or
@@ -678,6 +681,9 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// A session closes its question `number` with the owner's words, or
     /// takes it back (task 267).
     case setQuestion(TrackerTarget, number: Int, end: TrackerSessionsEnd)
+    /// A session hands the result of a round of review of task `task`, or
+    /// why the round was none (task 269); the desk checks the fields.
+    case postReview(task: Int, review: TrackerReviewPost)
 
     var kind: HelperRouteKind {
         switch self {
@@ -758,7 +764,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .trackerChange: .trackerChange
         case .trackerArchive: .trackerArchive
         case .trackerArchivedTask: .trackerArchivedTask
-        case .trackerStageStats: .trackerStageStats
+        case .trackerAnalytics: .trackerAnalytics
         case .trackerEventsSeen: .trackerEventsSeen
         case .trackerEventsMissed: .trackerEventsMissed
         case .trackerWorkflow: .trackerWorkflow
@@ -777,6 +783,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .offerTask: .offerTask
         case .askOwner: .askOwner
         case .setQuestion: .setQuestion
+        case .postReview: .postReview
         case .setRequest: .setRequest
         }
     }

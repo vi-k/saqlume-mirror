@@ -9,7 +9,7 @@
 enum TrackerWorkflowStandard {
     /// The version a copy records in its first line. Raise it when the texts
     /// change in a way a copy should hear about.
-    static let version = 19
+    static let version = 20
 
     static func text(_ language: AppLanguage.Resolved) -> String {
         switch language {
@@ -183,8 +183,8 @@ In interactive mode a trial you entered is a gate: show the owner what came
 out, hand over and wait for their word; go on only once they accept. A
 request to redo is no acceptance: redo it here, show it again and wait
 again. A task handed over goes back to work by set_stage to this same
-stage. When showing needs the owner's permission by the project's
-rules, ask for it here with ask_owner, optional ("Show it", "Not now"), and
+stage, with rework: true when the owner asked for a change. When showing needs the owner's permission by
+the project's rules, ask for it here with ask_owner, optional ("Show it", "Not now"), and
 hand over at once: the owner answers or accepts the trial without a showing.
 "Show it": set_stage to this stage, show it and hand over again. A trial with nothing to look at, such as a change to
 documents only, is skipped from Build with the reason; once you are here,
@@ -193,7 +193,7 @@ say so to the owner and wait for their word.
 Before you leave the trial, cover with tests what the owner looked at and
 what you changed here, and have the tests of what changed green.
 
-## Review {id: review, rounds: 3, limit: 4h}
+## Review {id: review, rounds: 3, limit: 4h, findings}
 Give the work for review, by the project's rules, to a fresh agent without
 the history of your work, with the diff, the requirements and the design.
 The reviewer holds the work against them and looks for bugs and for what
@@ -207,6 +207,14 @@ decides by the three lines whether it is a defect, checks only defects
 against the code or with a test, and gives a verdict and a
 recommendation. Put the reviewer's and the judge's reports into the task
 with put_file.
+
+Once the findings are judged, before fixing, hand the round's result with
+post_review: the round set_stage named, who reviewed and on which model,
+each finding with its verdict, the point of the bar and its fate, and
+every point of the bar; a clean round is findings: []. The task goes on
+from this stage only after it. When a verdict or a fate changes later,
+hand the last round again with corrected: true. A round begun that is
+none, such as a small fix closed by a test, says why in no_round.
 
 The project's rules set the bar. Where there is none or it says nothing,
 ask the owner about the kind of finding with ask_owner, optional: "Is it a
@@ -495,9 +503,9 @@ Graphviz, Mermaid. Лента показывает картинкой PNG, JPEG,
 Проба, на которую вошли, в интерактивном режиме — ворота: покажи владельцу,
 что получилось, сдай и жди его слова; дальше — только после его принятия.
 Просьба переделать — не принятие: переделай здесь же, покажи снова и снова
-жди. Сданную задачу возвращают в работу шагом set_stage на этот же этап.
-Если по правилам проекта показу нужно разрешение владельца, спроси его здесь
-же через ask_owner с optional («Показать», «Не сейчас») и сразу сдай:
+жди. Сданную задачу возвращают в работу шагом set_stage на этот же этап,
+с rework: true, когда владелец просил изменить. Если по правилам проекта показу нужно
+разрешение владельца, спроси его здесь же через ask_owner с optional («Показать», «Не сейчас») и сразу сдай:
 владелец ответит или примет пробу без показа. «Показать» — set_stage на этот
 же этап, покажи и сдай снова. Пробу, на которой смотреть нечего, например при правке одних
 документов, пропускают с реализации, назвав причину; раз уж ты здесь, скажи
@@ -506,7 +514,7 @@ Graphviz, Mermaid. Лента показывает картинкой PNG, JPEG,
 Перед уходом с пробы покрой тестами то, что смотрел владелец и что ты
 правил здесь, и тесты изменённого должны быть зелёными.
 
-## Ревью {id: review, rounds: 3, limit: 4h}
+## Ревью {id: review, rounds: 3, limit: 4h, findings}
 Отдай работу на ревью по правилам проекта свежему агенту без истории
 твоей работы — с диффом, требованиями и проектным решением. Ревьюер сверяет
 работу с ними, ищет ошибки и упущенное. Каждую находку он описывает тремя
@@ -518,6 +526,14 @@ Graphviz, Mermaid. Лента показывает картинкой PNG, JPEG,
 и планку проекта. По каждой находке он сначала по трём строкам решает,
 дефект ли это, только дефекты проверяет по коду или тестом и даёт вердикт
 и рекомендацию. Отчёты ревьюера и судьи положи в задачу через put_file.
+
+Когда находки рассужены, до правок, сдай итог круга через post_review:
+номер круга из ответа set_stage, кто ревьюил и на какой модели, каждую
+находку с вердиктом, пунктом планки и судьбой, и все пункты планки;
+чистый круг — findings: []. Дальше этапа задача идёт только после итога.
+Изменился потом вердикт или судьба находки — сдай последний круг заново
+с corrected: true. Начатый круг, которого не будет, например мелкая
+правка закрыта тестом, — no_round с причиной.
 
 Планку задают правила проекта. Если её нет или она молчит, спроси
 владельца о классе находок через ask_owner с optional: «Считать ли дефектом,

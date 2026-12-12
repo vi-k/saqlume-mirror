@@ -1783,7 +1783,7 @@ extension TrackerDesk {
         doc.header.removeAll {
             [
                 "closed", "session", "session_process", "accepted", "accepted_skips", "heard", "heard_process", "at_gate",
-                "rounds", "worked", "extra", "over",
+                "rounds", "worked", "extra", "reviewed", "over",
             ]
                 .contains($0.key)
         }

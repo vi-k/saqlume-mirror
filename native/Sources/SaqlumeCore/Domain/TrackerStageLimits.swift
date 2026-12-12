@@ -6,13 +6,25 @@ import Foundation
 /// Rounds nil are rounds not counted: a task that stood on the stage before
 /// the limits, whose clock wrote only its time; 0 is the count "Anew" left
 /// after a refused round (the codex review of task 72, finding 1).
+///
+/// On a stage with `findings` (task 269) `reviewed` is how many of the
+/// rounds begun the session handed a result of with `post_review`: a round
+/// is open while fewer are handed than begun. nil is a task from before
+/// findings, whose rounds owe nothing.
 struct TrackerStageCount: Equatable, Sendable {
     var rounds: Int?
     var worked = 0
     var extraRounds = 0
     var extraSeconds = 0
+    var reviewed: Int?
 
     static let zero = TrackerStageCount()
+
+    /// A round begun whose result is not handed yet.
+    var isOpen: Bool {
+        guard let reviewed else { return false }
+        return (rounds ?? 0) > reviewed
+    }
 }
 
 /// Why a stage stopped: its rounds ran out (a round was refused), its time
@@ -90,8 +102,17 @@ enum TrackerStageLimits {
     /// "Anew": the stage's count from nothing. The round the session is in
     /// (the time ran out in it, or it called the owner) stays one; a round
     /// the limit refused was never begun.
-    static func anew(over: TrackerOverReason) -> TrackerStageCount {
-        TrackerStageCount(rounds: over == .rounds ? 0 : 1)
+    ///
+    /// On a stage with `findings` (task 269) the round the session is in is
+    /// the one whose result is not handed: [count] open stays one begun and
+    /// none handed, closed is nothing begun, whatever stopped it (the review
+    /// of task 269's design, finding 6).
+    static func anew(
+        over: TrackerOverReason, findings: Bool = false, count: TrackerStageCount? = nil
+    ) -> TrackerStageCount {
+        guard findings else { return TrackerStageCount(rounds: over == .rounds ? 0 : 1) }
+        return count?.isOpen == true
+            ? TrackerStageCount(rounds: 1, reviewed: 0) : TrackerStageCount(rounds: 0, reviewed: 0)
     }
 }
 
@@ -112,12 +133,16 @@ extension TrackerDocument {
             counts[key, default: .zero].extraRounds = numbers[0]
             counts[key, default: .zero].extraSeconds = numbers[1]
         }
+        for (key, numbers) in pairs("reviewed") where numbers.count == 1 {
+            counts[key, default: .zero].reviewed = numbers[0]
+        }
         return counts
     }
 
     /// Writes [counts] into `rounds`, `worked` and `extra`, each stage in
     /// [order] first and the rest by key; a key with nothing to say goes.
-    /// Rounds counted are written, 0 too; rounds not counted are not.
+    /// Rounds counted are written, 0 too; rounds not counted are not, nor
+    /// results not counted (`reviewed`, task 269).
     mutating func setStageCounts(_ counts: [String: TrackerStageCount], order: [String]) {
         let keys =
             order.filter { counts[$0] != nil }
@@ -133,6 +158,9 @@ extension TrackerDocument {
                 $0.extraRounds > 0 || $0.extraSeconds > 0
                     ? "\(key) \($0.extraRounds) \($0.extraSeconds)" : nil
             }
+        })
+        setKeys("reviewed", keys.compactMap { key in
+            counts[key]?.reviewed.map { "\(key) \($0)" }
         })
     }
 

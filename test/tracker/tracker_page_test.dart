@@ -485,6 +485,31 @@ void main() {
           words.trackerNoteReviewWithdrawn('claude 1'),
           ru.trackerNoteReviewWithdrawn('claude 1'),
         ),
+        // A change the owner asked at the gate, a round of review begun
+        // and one that was none (task 269).
+        (
+          'review withdrawn for rework by claude 1',
+          words.trackerNoteReviewWithdrawnForRework('claude 1'),
+          ru.trackerNoteReviewWithdrawnForRework('claude 1'),
+        ),
+        (
+          'round 2 of stage design by claude 1',
+          words.trackerNoteRoundBegun('claude 1', 2, 'Design'),
+          ru.trackerNoteRoundBegun('claude 1', 2, 'Design'),
+        ),
+        (
+          'no round at stage design by claude 1: codex: out of its limit',
+          words.trackerNoteNoRound(
+            'claude 1',
+            'Design',
+            'codex: out of its limit',
+          ),
+          ru.trackerNoteNoRound(
+            'claude 1',
+            'Design',
+            'codex: out of its limit',
+          ),
+        ),
         (
           'gate design passed: mode auto',
           words.trackerNoteGatePassed('Design'),
@@ -523,6 +548,57 @@ void main() {
         ru.trackerNoteStageAccepted('Design'),
         'владелец принял этап «Design»',
       );
+    });
+
+    // Task 269: the result of a round, its line with what the findings
+    // came to, the models, and the findings with their verdicts.
+    test('a round\'s result is said with its findings', () {
+      const note =
+          'findings of round 2 at stage review by sq-#207: codex\n'
+          'models: reviewer gpt-6.2-sol xhigh, judge claude-opus-5-5, '
+          'author claude-opus-5-5\n'
+          'bar: Н1 Д1\n'
+          '- defect Д1 fix: Карточка мигает\n'
+          '- defect - task: Счёт врёт\n'
+          '- not_defect Н1 none: Серый выпуск\n'
+          '- unconfirmed - offer: Сама закрывается\n'
+          'a line it does not know\n';
+      final said = trackerNoted(ru, note, epic: false);
+      expect(
+        said,
+        'Ревью, круг 2 (codex): 2 дефекта, 1 не дефект, 1 не подтвердилась  \n'
+        'модели: ревьюер gpt-6.2-sol xhigh, судья claude-opus-5-5, '
+        'автор claude-opus-5-5\n\n'
+        '- дефект, Д1, чинится здесь: Карточка мигает\n'
+        '- дефект, в задачу: Счёт врёт\n'
+        '- не дефект, Н1: Серый выпуск\n'
+        '- не подтвердилась, предложена вам: Сама закрывается',
+      );
+      expect(
+        trackerNoted(words, note, epic: false).split('\n').first,
+        'Review, round 2 (codex): 2 defects, 1 not a defect, 1 unconfirmed  ',
+      );
+      // Corrected, with no findings and no models.
+      expect(
+        trackerNoted(
+          ru,
+          'findings corrected of round 1 at stage review by a: claude\n',
+          epic: false,
+        ),
+        'Ревью, круг 1 (claude), исправлено: находок нет',
+      );
+      // A verdict it does not know is shown as written.
+      expect(
+        trackerNoted(
+          words,
+          'findings of round 1 at stage review by a: codex\n- odd - none: x',
+          epic: false,
+        ),
+        'Review, round 1 (codex): no findings\n\n- odd - none: x',
+      );
+      // A head that does not read leaves the note as it is.
+      const crooked = 'findings of round zero at stage review by a: codex';
+      expect(trackerNoted(words, crooked, epic: false), crooked);
     });
 
     test('a key the workflow no longer has is said as it is', () {

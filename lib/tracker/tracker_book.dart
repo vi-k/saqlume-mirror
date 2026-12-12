@@ -8,6 +8,7 @@ import '../console/project_history.dart';
 import '../core/ipc/helper_client.dart';
 import '../core/native/native_control.dart';
 import '../l10n/app_localizations.dart';
+import 'tracker_analytics.dart';
 import 'tracker_drafts.dart';
 import 'tracker_filter.dart' show TrackerShelf;
 import 'tracker_model.dart';
@@ -809,19 +810,13 @@ final class TrackerBook extends ChangeNotifier {
     },
   );
 
-  /// How each stage of [project]'s task cycle goes over its [last] newest
-  /// tasks (all when null), of [type] when one is given (task 102).
-  /// Refusals are thrown as [HelperProtocolException].
-  Future<TrackerStageStats> stageStats(
-    String project, {
-    int? last,
-    TrackerTaskType? type,
-  }) async => TrackerStageStats.fromJson(
-    await _controller.trackerStageStats(
-      _keyOf(project),
-      last: last,
-      type: type?.name,
-    ),
+  /// The analytics of [project]'s tracker over the period [ask] names
+  /// (task 269). Refusals are thrown as [HelperProtocolException].
+  Future<TrackerAnalytics> analytics(
+    String project,
+    TrackerAnalyticsAsk ask,
+  ) async => TrackerAnalytics.fromJson(
+    await _controller.trackerAnalytics(_keyOf(project), ask.payload),
   );
 
   /// One task or epic as its folder holds it. Refusals are thrown as

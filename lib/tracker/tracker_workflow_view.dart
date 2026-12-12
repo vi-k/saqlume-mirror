@@ -12,7 +12,6 @@ import '../app/app_dialog.dart';
 import '../core/ipc/helper_client.dart';
 import '../l10n/app_localizations.dart';
 import 'tracker_model.dart';
-import 'tracker_stage_stats_view.dart';
 
 /// One `tracker_workflow` request: [action], with [scope] for
 /// `replace_with_standard`; answers the files after it.
@@ -486,10 +485,9 @@ Future<bool> confirmTrackerWorkflow(
 }
 
 /// «Project workflow…» of the tracker block's ⋯: the panel over the
-/// project's copy, with «Close», and under it how the stages go
-/// ([stageStats], task 102). A file shown in a tab of the window closes it,
-/// for the tab under it to be seen; one opened anywhere else leaves it
-/// standing; so does a task opened from the figures ([openTask]).
+/// project's copy, with «Close». A file shown in a tab of the window closes
+/// it, for the tab under it to be seen; one opened anywhere else leaves it
+/// standing. How the stages go is the project page's now (task 269).
 Future<void> showTrackerWorkflowDialog(
   BuildContext context, {
   required TrackerWorkflowCall call,
@@ -497,9 +495,6 @@ Future<void> showTrackerWorkflowDialog(
   Future<void> Function(String path)? editFile,
   Listenable? changes,
   Object? Function()? mark,
-  TrackerStageStatsCall? stageStats,
-  TrackerStageNoteCall? stageNote,
-  ValueChanged<int>? openTask,
 }) {
   final words = AppLocalizations.of(context)!;
   return showDialog<void>(
@@ -529,22 +524,6 @@ Future<void> showTrackerWorkflowDialog(
           changes: changes,
           mark: mark,
         ),
-        if (stageStats != null) ...[
-          const Divider(height: 24),
-          TrackerStageStatsSection(
-            call: stageStats,
-            note: stageNote,
-            onOpenTask: switch (openTask) {
-              final open? => (number) {
-                if (dialog.mounted) Navigator.of(dialog).pop();
-                open(number);
-              },
-              null => null,
-            },
-            changes: changes,
-            mark: mark,
-          ),
-        ],
       ],
     ),
   );

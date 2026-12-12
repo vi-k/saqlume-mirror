@@ -1054,6 +1054,7 @@ extension LiveHelperDaemon {
             if let limits = item.limits, limits.stage == stage.id {
                 marks["round"] = .number(Double(limits.round))
                 marks["worked"] = .number(Double(limits.worked))
+                if let reviewed = limits.reviewed { marks["reviewed"] = .number(Double(reviewed)) }
                 if let over = limits.over { marks["over"] = .string(over) }
             }
             return .object(marks)
@@ -2275,6 +2276,8 @@ extension LiveHelperDaemon {
         // The stage's limits (task 72): its rounds, its time in seconds.
         if let rounds = stage.limits.rounds { marks["rounds"] = .number(Double(rounds)) }
         if let seconds = stage.limits.seconds { marks["limit"] = .number(Double(seconds)) }
+        // A review whose result the tracker asks (task 269).
+        if stage.limits.findings { marks["findings"] = .bool(true) }
         return marks
     }
 

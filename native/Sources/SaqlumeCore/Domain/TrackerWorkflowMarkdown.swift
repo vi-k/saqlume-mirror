@@ -102,6 +102,7 @@ enum TrackerWorkflowMarkdown {
                 if let seconds = stage.limits.seconds {
                     tags.append("limit: " + TrackerStageLimit.duration(seconds))
                 }
+                if stage.limits.findings { tags.append("findings") }
                 // A `<!--` in the name is kept as the texts' (task 169's review).
                 let name = TrackerWorkflowScan.escapingOpeners(stage.name)
                 sections.append(

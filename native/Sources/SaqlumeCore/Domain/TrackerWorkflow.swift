@@ -14,7 +14,8 @@ import Foundation
 /// cycle alone: an epic and a release have no type.
 ///
 /// `limits` (`rounds: 3, limit: 2h`) are the stage's limits, of the task
-/// cycle alone too (task 72).
+/// cycle alone too (task 72); `findings` among them asks a result of each
+/// round of review (task 269).
 ///
 /// `acceptName` (`accept: ручную проверку`) is a gate's name as the
 /// owner's word of acceptance says it, which the tracker's phrase takes
@@ -59,10 +60,15 @@ struct TrackerStage: Equatable, Sendable {
 struct TrackerStageLimit: Equatable, Sendable {
     var rounds: Int?
     var seconds: Int?
+    /// `findings` (task 269): a round of the stage is a review whose result
+    /// the session hands over with `post_review`, and the stage is not left
+    /// with a round open.
+    var findings = false
 
     static let none = TrackerStageLimit()
 
-    var isEmpty: Bool { rounds == nil && seconds == nil }
+    /// No limit and no findings: the stage counts no rounds.
+    var isEmpty: Bool { rounds == nil && seconds == nil && !findings }
 
     static let mostRounds = 99
     static let shortest = 60
@@ -70,10 +76,15 @@ struct TrackerStageLimit: Equatable, Sendable {
 
     /// `rounds`/`limit` of a section with [tags] over [old]: a tag a
     /// section names sets or clears its limit, an unnamed one keeps it.
-    func over(rounds: TrackerLimitTag?, limit: TrackerLimitTag?) -> TrackerStageLimit {
+    /// `findings` only sets: a section of an addition that wants none
+    /// replaces the stage.
+    func over(
+        rounds: TrackerLimitTag?, limit: TrackerLimitTag?, findings: Bool = false
+    ) -> TrackerStageLimit {
         var next = self
         if let rounds { next.rounds = rounds.value }
         if let limit { next.seconds = limit.value }
+        if findings { next.findings = true }
         return next
     }
 
@@ -746,8 +757,10 @@ enum TrackerWorkflowReading {
         /// `rounds` and `limit`, nil without the tag (task 72).
         var rounds: TrackerLimitTag?
         var limit: TrackerLimitTag?
+        /// `findings` (task 269).
+        var findings = false
 
-        var limits: Bool { rounds != nil || limit != nil }
+        var limits: Bool { rounds != nil || limit != nil || findings }
         /// The form of `accept`, nil without the tag or with an empty or
         /// too long one (task 256).
         var accept: String?
@@ -827,7 +840,8 @@ enum TrackerWorkflowReading {
         return any && rest.isEmpty ? total : nil
     }
 
-    static let limitsOutsideTasks = "rounds and limit are read in the task cycle alone; ignored."
+    static let limitsOutsideTasks =
+        "rounds, limit and findings are read in the task cycle alone; ignored."
 
     /// The task types a tag's value names, by space and in any case. An
     /// unknown one warns and is left out; no value warns.
@@ -948,6 +962,11 @@ enum TrackerWorkflowReading {
                 if let tagged = limit(tag.value, line: heading.line, warn: warn) {
                     result.limit = tagged
                 }
+            case "findings":
+                if tag.value != nil {
+                    warn(heading.line, "The findings tag takes no value; it is read as findings.")
+                }
+                result.findings = true
             case "accept": result.accept = accept(tag.value, line: heading.line, warn: warn)
             case "on":
                 result.isEvent = true
@@ -1139,7 +1158,8 @@ private struct Parser {
                     text: text, line: heading.line,
                     except: typed ? tags.except ?? [] : [], typeTexts: texts.types,
                     limits: typed
-                        ? TrackerStageLimit.none.over(rounds: tags.rounds, limit: tags.limit)
+                        ? TrackerStageLimit.none.over(
+                            rounds: tags.rounds, limit: tags.limit, findings: tags.findings)
                         : .none,
                     acceptName: TrackerWorkflowReading.accept(
                         tags.accept, gate: tags.gate, line: heading.line, warn: { warn($0, $1) })))

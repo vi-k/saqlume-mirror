@@ -22,10 +22,11 @@ enum SaqlumeTools {
     /// its console shows, and its word that it may be ended.
     static let everyoneNames: [String] = leaseNames + trackerNames + ["set_summary", "ready_to_end"]
 
-    /// The tracker's tools: one to read, fifteen to write.
+    /// The tracker's tools: one to read, sixteen to write.
     static let trackerNames: [String] = [
         "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task",
         "ask_owner", "set_question", "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release",
+        "post_review",
     ]
 
     /// Every tool a call may name; the helper decides who may use which.
@@ -309,7 +310,8 @@ enum SaqlumeTools {
             + "your task, ask_owner for a decision you need of them (not post_task), set_question to close "
             + "such a question, add_epic for a new epic, move_task to move a "
             + "task into an epic or out of one, set_type for a task's kind, set_request to correct "
-            + "the request of a task or an epic, and put_file for a design, plan or report.",
+            + "the request of a task or an epic, put_file for a design, plan or report, and post_review "
+            + "for the result of a round of review.",
         properties: [
             "epic": .object([
                 "type": .string("integer"),
@@ -355,6 +357,7 @@ enum SaqlumeTools {
         [
             trackerTool, postTaskTool, takeTaskTool, setTaskTool, setStageTool, addTaskTool, offerTaskTool,
             askOwnerTool, setQuestionTool, addEpicTool, moveTaskTool, setTypeTool, setRequestTool, putFileTool, takeReleaseTool, setReleaseTool,
+            postReviewTool,
         ]
     }
 
@@ -550,7 +553,11 @@ enum SaqlumeTools {
             + "Back is open, and on review it takes the task back to working. A stage with rounds "
             + "counts each step onto it, onto the stage you stand on too, as a round; one past its "
             + "rounds is refused (tracker_stage_limit) and the task waits for the owner, every step "
-            + "held until they answer. When a stage's time ran out, finish what runs and start no "
+            + "held until they answer. On a stage that asks the result of each round (review names "
+            + "the round), the round stays open till post_review hands its result: a step onto the "
+            + "stage meanwhile begins none, and forward is refused (tracker_review_owed). When the "
+            + "owner asks at a gate you handed over to change the work there, set_stage onto that "
+            + "gate with rework: true. When a stage's time ran out, finish what runs and start no "
             + "new round: going on to the next stage is open. The owner's last words since the stop go on as their "
             + "Continue › Anew does when a line of them ends with \"continue\" or its word in the user's "
             + "language («продолжай», «продолжи»): the tracker reads them itself. The owner's acceptance "
@@ -573,8 +580,116 @@ enum SaqlumeTools {
                 "maxLength": .number(500),
                 "description": .string("Why the optional stages passed over are skipped."),
             ]),
+            "rework": .object([
+                "type": .string("boolean"),
+                "description": .string(
+                    "true on the step onto the gate the task waits at when the owner asks to change the "
+                        + "work there; not for an answer to a question of yours."),
+            ]),
         ],
         required: ["stage"]
+    )
+
+    /// `post_review` (task 269): the result of a round of review, which the
+    /// tracker counts rounds by and the project page's analytics read.
+    private static let postReviewTool = tool(
+        "post_review",
+        "Hands the result of a round of review of the task you hold, once the findings are judged and "
+            + "before fixing: the round set_stage named (review), who reviewed and on which model, and "
+            + "each finding with its verdict, the point of the bar that decided it and its fate. Hand "
+            + "every round, a clean one with findings: []; the task goes on from its review stage only "
+            + "after it (tracker_review_owed). With no round open, the next number is taken as a step "
+            + "onto the stage you forgot. When a finding's verdict or fate changes later, hand the last "
+            + "round again with corrected: true. A round begun that is none, as a small fix closed by "
+            + "a test, says why in no_round, with task alone, and only after a review (tracker_review_first). "
+            + "The answer says the rounds begun and handed.",
+        properties: [
+            "task": taskNumber,
+            "round": .object([
+                "type": .string("integer"),
+                "minimum": .number(1),
+                "description": .string("The round's number, as set_stage's answer named it."),
+            ]),
+            "reviewer": .object([
+                "type": .string("string"),
+                "maxLength": .number(40),
+                "description": .string("Who reviewed: codex, claude, or another word; one line."),
+            ]),
+            "model": .object([
+                "type": .string("string"),
+                "maxLength": .number(60),
+                "description": .string(
+                    "The reviewer's full model id as it was run (gpt-6.2-sol, claude-opus-5-5), not an alias; "
+                        + "unknown for a person or a model not known."),
+            ]),
+            "effort": .object([
+                "type": .string("string"),
+                "maxLength": .number(12),
+                "description": .string("The reviewer's effort, such as xhigh, when one was set."),
+            ]),
+            "judge": .object([
+                "type": .string("string"),
+                "maxLength": .number(60),
+                "description": .string("The judge's model id, when a judge ruled on the findings."),
+            ]),
+            "author": .object([
+                "type": .string("string"),
+                "maxLength": .number(60),
+                "description": .string("The model you run on, when you know it."),
+            ]),
+            "findings": .object([
+                "type": .string("array"),
+                "maxItems": .number(Double(TrackerReviewPost.mostFindings)),
+                "description": .string("Every finding of the round; [] for a clean one."),
+                "items": .object([
+                    "type": .string("object"),
+                    "properties": .object([
+                        "title": .object([
+                            "type": .string("string"),
+                            "minLength": .number(1),
+                            "maxLength": .number(Double(TrackerReviewPost.longestTitle)),
+                            "description": .string("Its gist on one line, in the owner's language."),
+                        ]),
+                        "verdict": .object([
+                            "type": .string("string"),
+                            "enum": .array([.string("defect"), .string("not_defect"), .string("unconfirmed")]),
+                        ]),
+                        "rule": .object([
+                            "type": .string("string"),
+                            "maxLength": .number(Double(TrackerReviewPost.longestRule)),
+                            "description": .string(
+                                "The point of the project's bar that decided it (Н5); left out when the bar "
+                                    + "said nothing or there is none."),
+                        ]),
+                        "fate": .object([
+                            "type": .string("string"),
+                            "enum": .array([.string("fix"), .string("task"), .string("offer"), .string("none")]),
+                            "description": .string(
+                                "fix, fixed in this task; task, written into another task; offer, offered to "
+                                    + "the owner; none."),
+                        ]),
+                    ]),
+                    "required": .array([.string("title"), .string("verdict"), .string("fate")]),
+                ]),
+            ]),
+            "bar": .object([
+                "type": .string("array"),
+                "items": .object(["type": .string("string")]),
+                "description": .string(
+                    "Every point of the project's bar by its key, so the points that caught nothing show; "
+                        + "needed when a finding names a rule, left out when the project has no bar."),
+            ]),
+            "corrected": .object([
+                "type": .string("boolean"),
+                "description": .string("true: this result stands in for the last round's you handed."),
+            ]),
+            "no_round": .object([
+                "type": .string("string"),
+                "maxLength": .number(Double(TrackerReviewPost.longestReason)),
+                "description": .string("Why the round begun is none; with task alone."),
+            ]),
+        ],
+        required: ["task"]
     )
 
     /// `set_type`: the kind of a live task (the owner, 2026-12-04).
@@ -1259,6 +1374,15 @@ enum SaqlumeTools {
                 + "decision it recommends."
         case "tracker_offer_decided":
             "Read the item again with describe_tracker: the owner's decision stands."
+        case "tracker_review_owed":
+            "Hand the round's result with post_review, or say in no_round why the round is none; if "
+                + "post_review is not among your tools, ask the owner to restart this session."
+        case "tracker_no_round":
+            "Hand the round the refusal names, or the last one with corrected: true."
+        case "tracker_review_first":
+            "Review the task first and hand the result with post_review."
+        case "tracker_bad_review":
+            "Fix the field the refusal names and hand the result again."
         default: nil
         }
     }

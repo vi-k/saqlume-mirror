@@ -490,7 +490,39 @@ final class TrackerWorkflowTests: XCTestCase {
                 "6: The rounds tag takes a number from 1 to 99 or none; ignored.",
                 "6: The limit tag takes a time from 1m to 24h, such as 2h or 1h30m, or none; ignored.",
                 "8: Stage tags on an event section are ignored.",
-                "10: rounds and limit are read in the task cycle alone; ignored.",
+                "10: rounds, limit and findings are read in the task cycle alone; ignored.",
+            ])
+    }
+
+    // Task 269: `findings` asks a result of each round of review. It is a
+    // limit of the task cycle: alone it makes the stage count its rounds,
+    // a value warns and is read as the tag, and outside the task cycle it
+    // warns and is gone.
+    func testAStageCarriesFindings() {
+        let text = """
+            # Task
+            ## Review {id: review, rounds: 3, findings}
+            ## Look {id: look, findings}
+            ## Odd {id: odd, findings: yes}
+            ## Build {id: build}
+            ## Accept {id: accept, gate}
+            # Epic
+            ## Plan {id: plan, findings}
+            """
+        let workflow = parsed(text)
+        let task = workflow.cycles[.task]!
+        XCTAssertEqual(
+            task.stage("review")?.limits, TrackerStageLimit(rounds: 3, seconds: nil, findings: true))
+        XCTAssertEqual(task.stage("look")?.limits, TrackerStageLimit(findings: true))
+        XCTAssertEqual(task.stage("look")?.limits.isEmpty, false)
+        XCTAssertEqual(task.stage("odd")?.limits, TrackerStageLimit(findings: true))
+        XCTAssertEqual(task.stage("build")?.limits.isEmpty, true)
+        XCTAssertEqual(workflow.cycles[.epic]?.stage("plan")?.limits, TrackerStageLimit.none)
+        XCTAssertEqual(
+            workflow.warnings.map { "\($0.line): \($0.message)" },
+            [
+                "4: The findings tag takes no value; it is read as findings.",
+                "8: rounds, limit and findings are read in the task cycle alone; ignored.",
             ])
     }
 
@@ -554,7 +586,7 @@ final class TrackerWorkflowTests: XCTestCase {
                 for stage in cycle.stages {
                     let expected =
                         kind == .task && stage.id == "review"
-                        ? TrackerStageLimit(rounds: 3, seconds: 14400) : .none
+                        ? TrackerStageLimit(rounds: 3, seconds: 14400, findings: true) : .none
                     XCTAssertEqual(stage.limits, expected, "\(language) \(kind) \(stage.id)")
                 }
             }
@@ -672,7 +704,12 @@ final class TrackerWorkflowTests: XCTestCase {
                     "unless the point of the bar says otherwise",
                     "if it is archived or there is none, offer_task",
                     "finish what is running and start no new round",
+                    "before fixing, hand the round's result with post_review",
+                    "a clean round is findings: []",
+                    "hand the last round again with corrected: true",
+                    "says why in no_round",
                 ],
+                "trial": ["with rework: true when the owner asked for a change"],
                 "build": ["you do not weigh yourself", "give it to the judge at Review"],
                 "verify": ["all of them green but for failures not yours", "it is not yours",
                            "if that task is archived, give the failure to a fresh judge"],
@@ -695,7 +732,12 @@ final class TrackerWorkflowTests: XCTestCase {
                     "если пункт планки не велит иного",
                     "в архиве или нет её — offer_task",
                     "доведи начатое и нового круга не начинай",
+                    "до правок, сдай итог круга через post_review",
+                    "чистый круг — findings: []",
+                    "сдай последний круг заново с corrected: true",
+                    "no_round с причиной",
                 ],
+                "trial": ["с rework: true, когда владелец просил изменить"],
                 "build": ["сам не меряй", "отдай судье на этапе «Ревью»"],
                 "verify": ["все они зелёные, кроме чужих падений", "оно чужое",
                            "если она в архиве — отдай падение свежему судье"],

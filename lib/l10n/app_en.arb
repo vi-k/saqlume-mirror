@@ -8839,6 +8839,166 @@
       "name": {"type": "String"}
     }
   },
+  "trackerNoteReviewWithdrawnForRework": "session {name} took it back to change what the owner asked",
+  "@trackerNoteReviewWithdrawnForRework": {
+    "description": "A service entry of a tracker feed (note review withdrawn for rework by <session>): at a gate the task waited at, the owner asked for a change, and the session named {name} took the task back to make it there (task 269).",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerNoteRoundBegun": "session {name} began round {round} of stage “{stage}”",
+  "@trackerNoteRoundBegun": {
+    "description": "A service entry of a tracker feed (note round <N> of stage <key> by <session>): the session named {name} began round {round} of review on the stage named {stage} (task 269).",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "round": {
+        "type": "int"
+      },
+      "stage": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerNoteNoRound": "session {name}: there was no round of stage “{stage}”: {reason}",
+  "@trackerNoteNoRound": {
+    "description": "A service entry of a tracker feed (note no round at stage <key> by <session>: <reason>): the round of review the session named {name} began on the stage named {stage} was none, for {reason}, in the session's words (task 269).",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "stage": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerNoteReview": "Review, round {round} ({reviewer}): {findings}",
+  "@trackerNoteReview": {
+    "description": "The first line of a tracker feed's note of the result of a round of review (task 269): its round {round}, who reviewed, {reviewer} (codex, claude), and {findings}, what the findings came to, as trackerNoteReviewDefects and its kin say it, or trackerNoteReviewNone.",
+    "placeholders": {
+      "round": {
+        "type": "int"
+      },
+      "reviewer": {
+        "type": "String"
+      },
+      "findings": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerNoteReviewCorrected": "Review, round {round} ({reviewer}), corrected: {findings}",
+  "@trackerNoteReviewCorrected": {
+    "description": "As trackerNoteReview, for a result the session corrected: it stands in for the last one before it (task 269).",
+    "placeholders": {
+      "round": {
+        "type": "int"
+      },
+      "reviewer": {
+        "type": "String"
+      },
+      "findings": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerNoteReviewDefects": "{count, plural, one{{count} defect} other{{count} defects}}",
+  "@trackerNoteReviewDefects": {
+    "description": "How many findings of a round of review the judge found defects, in trackerNoteReview.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "trackerNoteReviewNotDefects": "{count, plural, one{{count} not a defect} other{{count} not defects}}",
+  "@trackerNoteReviewNotDefects": {
+    "description": "How many findings of a round of review the judge found no defect by the project's bar, in trackerNoteReview.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "trackerNoteReviewUnconfirmed": "{count} unconfirmed",
+  "@trackerNoteReviewUnconfirmed": {
+    "description": "How many findings of a round of review did not stand when checked, in trackerNoteReview.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "trackerNoteReviewNone": "no findings",
+  "@trackerNoteReviewNone": {
+    "description": "trackerNoteReview's findings when the round found none."
+  },
+  "trackerNoteReviewModels": "models: {models}",
+  "@trackerNoteReviewModels": {
+    "description": "The line under trackerNoteReview naming the models of the round: {models} is trackerNoteReviewReviewer and, when named, trackerNoteReviewJudge and trackerNoteReviewAuthor, joined by commas.",
+    "placeholders": {
+      "models": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerNoteReviewReviewer": "reviewer {model}",
+  "@trackerNoteReviewReviewer": {
+    "description": "The reviewer's model of a round of review, with its effort when named, in trackerNoteReviewModels.",
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerNoteReviewJudge": "judge {model}",
+  "@trackerNoteReviewJudge": {
+    "description": "The model of the judge of a round's findings, in trackerNoteReviewModels.",
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerNoteReviewAuthor": "author {model}",
+  "@trackerNoteReviewAuthor": {
+    "description": "The model of the session whose work was reviewed, in trackerNoteReviewModels.",
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerNoteFindingDefect": "defect",
+  "@trackerNoteFindingDefect": {
+    "description": "A finding's verdict in a line of a round's result: a defect by the project's bar."
+  },
+  "trackerNoteFindingNotDefect": "not a defect",
+  "@trackerNoteFindingNotDefect": {
+    "description": "A finding's verdict in a line of a round's result: no defect by the project's bar."
+  },
+  "trackerNoteFindingUnconfirmed": "unconfirmed",
+  "@trackerNoteFindingUnconfirmed": {
+    "description": "A finding's verdict in a line of a round's result: it did not stand when checked."
+  },
+  "trackerNoteFindingFix": "fixed here",
+  "@trackerNoteFindingFix": {
+    "description": "What became of a finding of a round of review: it is fixed in the task."
+  },
+  "trackerNoteFindingTask": "into a task",
+  "@trackerNoteFindingTask": {
+    "description": "What became of a finding of a round of review: it was written into another task."
+  },
+  "trackerNoteFindingOffer": "offered to you",
+  "@trackerNoteFindingOffer": {
+    "description": "What became of a finding of a round of review: it was offered to the owner."
+  },
   "trackerNoteGatePassed": "gate “{stage}” passed: the mode is on its own",
   "@trackerNoteGatePassed": {
     "description": "A service entry of a tracker feed (note gate <key> passed: mode auto in the file): the item passed the gate {stage} without the owner, since it works on its own.",
@@ -9061,90 +9221,11 @@
   "@trackerWorkflowClose": {
     "description": "Button closing the project workflow dialog."
   },
-  "trackerStagesTitle": "How stages go",
-  "@trackerStagesTitle": {
-    "description": "Heading of the section of the project workflow dialog that counts how each stage of the task cycle goes over the newest tasks (task 102)."
-  },
-  "trackerStagesLast": "Last {count}",
-  "@trackerStagesLast": {
-    "description": "Choice of how many newest tasks the stage figures take.",
-    "placeholders": {
-      "count": {"type": "int"}
-    }
-  },
-  "trackerStagesAll": "All tasks",
-  "@trackerStagesAll": {
-    "description": "Choice: the stage figures take every task."
-  },
-  "trackerStagesType": "{type, select, feature{Features} bug{Bugs} debt{Tech debt} other{All types}}",
-  "@trackerStagesType": {
-    "description": "Choice of the kind of tasks the stage figures take; other is every kind.",
-    "placeholders": {
-      "type": {"type": "String"}
-    }
-  },
-  "trackerStagesTaken": "Taken {taken} of {total}",
-  "@trackerStagesTaken": {
-    "description": "How many tasks the stage figures took, of how many went by a stage.",
-    "placeholders": {
-      "taken": {"type": "int"},
-      "total": {"type": "int"}
-    }
-  },
-  "trackerStagesNone": "No task has gone by a stage yet.",
-  "@trackerStagesNone": {
-    "description": "The stage figures have no task to count."
-  },
   "trackerStagesUnread": "Could not count: {reason}",
   "@trackerStagesUnread": {
     "description": "The stage figures could not be read from the helper.",
     "placeholders": {
       "reason": {"type": "String"}
-    }
-  },
-  "trackerStagesStage": "Stage",
-  "@trackerStagesStage": {
-    "description": "Column heading of the stage figures: the stage."
-  },
-  "trackerStagesPassed": "Passed",
-  "@trackerStagesPassed": {
-    "description": "Column heading: how many tasks entered the stage."
-  },
-  "trackerStagesFirstTime": "First time",
-  "@trackerStagesFirstTime": {
-    "description": "Column heading: how many tasks passed the stage the first time, without coming back to it and with one handing over at most."
-  },
-  "trackerStagesReturns": "Returns",
-  "@trackerStagesReturns": {
-    "description": "Column heading: how many times tasks came back to the stage."
-  },
-  "trackerStagesWork": "Work",
-  "@trackerStagesWork": {
-    "description": "Column heading: the time worked on the stage per task, waits for the owner left out; median / longest."
-  },
-  "trackerStagesWaited": "Waited for you",
-  "@trackerStagesWaited": {
-    "description": "Column heading: the time the stage waited for the owner per task; median / longest."
-  },
-  "trackerStagesSkipped": "{count} skipped",
-  "@trackerStagesSkipped": {
-    "description": "Under the count of tasks that passed a stage: how many passed it over.",
-    "placeholders": {
-      "count": {"type": "int"}
-    }
-  },
-  "trackerStagesSkipsMore": "and {count} older {count, plural, one{skip} other{skips}}",
-  "@trackerStagesSkipsMore": {
-    "description": "Last line of the tooltip of a stage's skips: how many older ones the answer left out to stay within its size.",
-    "placeholders": {
-      "count": {"type": "int"}
-    }
-  },
-  "trackerStagesArchiveUnread": "· unread from the archive: {count}",
-  "@trackerStagesArchiveUnread": {
-    "description": "After how many tasks the stage figures took: closed tasks whose snapshot could not be read from the tracker's history, lost from it or not given by git this time.",
-    "placeholders": {
-      "count": {"type": "int"}
     }
   },
   "trackerStagesArchiveUnreadHint": "These closed tasks are not counted: the tracker's history did not give the snapshot of the task or of its epic. A snapshot git failed to give is asked for again on the next count.",
@@ -9159,52 +9240,6 @@
       "total": {"type": "int"}
     }
   },
-  "trackerStagesLetGo": "may be let go",
-  "@trackerStagesLetGo": {
-    "description": "Hint under the first-time count: nine of ten or more passed this gate the first time."
-  },
-  "trackerStagesLetGoTip": "Nine of ten tasks or more passed this gate the first time: it may need no gate.",
-  "@trackerStagesLetGoTip": {
-    "description": "Tooltip of the hint that a gate may be let go."
-  },
-  "trackerStagesHold": "comes back often",
-  "@trackerStagesHold": {
-    "description": "Hint under the first-time count: more than a third of tasks came back to this stage."
-  },
-  "trackerStagesHoldTip": "More than a third of tasks came back to this stage: its text may need what it was returned for.",
-  "@trackerStagesHoldTip": {
-    "description": "Tooltip of the hint that tasks come back to the stage often."
-  },
-  "trackerStagesReturnsFromTip": "Where tasks came back from",
-  "@trackerStagesReturnsFromTip": {
-    "description": "Tooltip over the stages tasks came back from."
-  },
-  "trackerStagesSpreadTip": "Median / longest",
-  "@trackerStagesSpreadTip": {
-    "description": "Tooltip over a time cell of the stage figures."
-  },
-  "trackerStagesLongestTip": "Longest: #{number} — open it",
-  "@trackerStagesLongestTip": {
-    "description": "Tooltip over the longest time: the task it was, opened on a press.",
-    "placeholders": {
-      "number": {"type": "int"}
-    }
-  },
-  "trackerStagesReturnsTip": "Your words before returns, and the stage's rules",
-  "@trackerStagesReturnsTip": {
-    "description": "Tooltip over a stage's count of returns: a press shows the owner's words before them and the stage's rules (task 103)."
-  },
-  "trackerStagesNotesTitle": "Returns to «{stage}»",
-  "@trackerStagesNotesTitle": {
-    "description": "Heading of the block under the stage figures: the returns to one stage, its rules and the owner's words.",
-    "placeholders": {
-      "stage": {"type": "String"}
-    }
-  },
-  "trackerStagesRules": "Rules of the stage",
-  "@trackerStagesRules": {
-    "description": "Subheading over the rules a stage has in the project's workflow file."
-  },
   "trackerStagesRuleAdded": "added {date} · returns after: {count}",
   "@trackerStagesRuleAdded": {
     "description": "Under a rule of a stage: when it was written, and how many returns to the stage there were after it among the tasks taken.",
@@ -9217,27 +9252,15 @@
   "@trackerStagesRuleDrop": {
     "description": "Button of a rule of a stage: takes it out of the project's workflow file."
   },
-  "trackerStagesComments": "Your words before returns",
+  "trackerStagesComments": "Your words before a redo",
   "@trackerStagesComments": {
     "description": "Subheading over the owner's words before returns to a stage, not yet made a rule."
-  },
-  "trackerStagesNoComments": "No words before returns to this stage wait for you.",
-  "@trackerStagesNoComments": {
-    "description": "Under the rules of a stage when no words before a return are left to look at."
   },
   "trackerStagesCommentsMore": "and {count} older {count, plural, one{return with words} other{returns with words}}",
   "@trackerStagesCommentsMore": {
     "description": "Under the owner's words before returns to a stage: how many older ones the answer left out to stay within its size.",
     "placeholders": {
       "count": {"type": "int"}
-    }
-  },
-  "trackerStagesCommentFrom": "{at} · back from «{stage}»",
-  "@trackerStagesCommentFrom": {
-    "description": "Line of a comment: when the task came back, and from which stage.",
-    "placeholders": {
-      "at": {"type": "String"},
-      "stage": {"type": "String"}
     }
   },
   "trackerStagesToRule": "To a rule",
@@ -9409,6 +9432,490 @@
     "description": "The tip of the sign of the mode on the bar of a task in an epic: it works in its epic's mode, which its epic's tab sets.",
     "placeholders": {
       "mode": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerAnalyticsTitle": "Tracker's work",
+  "@trackerAnalyticsTitle": {
+    "description": "The heading of the analytics of the project's tracker on its page."
+  },
+  "trackerAnalyticsDays": "{count, plural, one{{count} day} other{{count} days}}",
+  "@trackerAnalyticsDays": {
+    "description": "A period of the analytics: the last days.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "trackerAnalyticsAll": "All time",
+  "@trackerAnalyticsAll": {
+    "description": "A period of the analytics: all of it."
+  },
+  "trackerAnalyticsNumbers": "Numbers",
+  "@trackerAnalyticsNumbers": {
+    "description": "The view of the analytics with the numbers of the period."
+  },
+  "trackerAnalyticsOverTime": "Over time",
+  "@trackerAnalyticsOverTime": {
+    "description": "The view of the analytics with charts over time."
+  },
+  "trackerAnalyticsSinceClear": "Back to the period",
+  "@trackerAnalyticsSinceClear": {
+    "description": "The tip of the cross that takes the period from a change away."
+  },
+  "trackerAnalyticsBeforeAfter": "Before and after",
+  "@trackerAnalyticsBeforeAfter": {
+    "description": "The button of a change: the numbers from it, beside as long before it."
+  },
+  "trackerAnalyticsUnread": "Unread from the archive: {count}",
+  "@trackerAnalyticsUnread": {
+    "description": "Closed tasks whose feed the history did not give: not counted.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "trackerAnalyticsPercent": "{value}%",
+  "@trackerAnalyticsPercent": {
+    "description": "A share in percent.",
+    "placeholders": {
+      "value": {
+        "type": "int"
+      }
+    }
+  },
+  "trackerAnalyticsWas": "was {value}",
+  "@trackerAnalyticsWas": {
+    "description": "The number of the period before, under a number.",
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerAnalyticsReview": "Review",
+  "@trackerAnalyticsReview": {
+    "description": "The block of the results of review."
+  },
+  "trackerAnalyticsReviewNone": "No results of review yet: they gather from this version on.",
+  "@trackerAnalyticsReviewNone": {
+    "description": "The review block with no results."
+  },
+  "trackerAnalyticsFirstPass": "From the first round:",
+  "@trackerAnalyticsFirstPass": {
+    "description": "The share of reviewed tasks whose longest series of rounds was one."
+  },
+  "trackerAnalyticsLimited": "hit the limit",
+  "@trackerAnalyticsLimited": {
+    "description": "Tasks reviewed that met their stage's limit of rounds."
+  },
+  "trackerAnalyticsFirstDefects": "Defects per first round:",
+  "@trackerAnalyticsFirstDefects": {
+    "description": "The mean of defects a first round of a series found."
+  },
+  "trackerAnalyticsDefectsOver": "{defects} in {rounds, plural, one{{rounds} first round} other{{rounds} first rounds}}",
+  "@trackerAnalyticsDefectsOver": {
+    "description": "What the mean of defects a first round came of.",
+    "placeholders": {
+      "defects": {
+        "type": "int"
+      },
+      "rounds": {
+        "type": "int"
+      }
+    }
+  },
+  "trackerAnalyticsBar": "The bar",
+  "@trackerAnalyticsBar": {
+    "description": "The block of how the bar sorted the findings."
+  },
+  "trackerAnalyticsBarNone": "No findings in the period.",
+  "@trackerAnalyticsBarNone": {
+    "description": "The bar's block with no findings."
+  },
+  "trackerAnalyticsVerdict": "{verdict, select, defect{Defects} not_defect{Not defects} other{Unconfirmed}}",
+  "@trackerAnalyticsVerdict": {
+    "description": "Findings by the judge's verdict.",
+    "placeholders": {
+      "verdict": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerAnalyticsDefectShare": "Findings that were defects:",
+  "@trackerAnalyticsDefectShare": {
+    "description": "The share of findings that were defects."
+  },
+  "trackerAnalyticsSilent": "The bar said nothing",
+  "@trackerAnalyticsSilent": {
+    "description": "The share of findings no point of the bar decided, where the bar is known."
+  },
+  "trackerAnalyticsUnused": "Caught nothing in the period: {points}",
+  "@trackerAnalyticsUnused": {
+    "description": "The points of the bars handed in the period that decided no finding.",
+    "placeholders": {
+      "points": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerAnalyticsNoRule": "no point",
+  "@trackerAnalyticsNoRule": {
+    "description": "A finding no point of the bar decided."
+  },
+  "trackerAnalyticsFindingsMore": "and {count} older {count, plural, one{finding} other{findings}}",
+  "@trackerAnalyticsFindingsMore": {
+    "description": "The older findings the answer left out.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "trackerAnalyticsGates": "What reached you",
+  "@trackerAnalyticsGates": {
+    "description": "The block of the gates the owner looks at the work at."
+  },
+  "trackerAnalyticsGatesNone": "Nothing was handed to you in the period.",
+  "@trackerAnalyticsGatesNone": {
+    "description": "The gates' block with no handing over."
+  },
+  "trackerAnalyticsReworksSince": "Changes asked at a gate are seen from this version on; before it only steps back count.",
+  "@trackerAnalyticsReworksSince": {
+    "description": "Under the gates' numbers."
+  },
+  "trackerAnalyticsWordsReturn": "{at} · back to «{stage}»",
+  "@trackerAnalyticsWordsReturn": {
+    "description": "When the owner's words before a return were, and the stage returned to.",
+    "placeholders": {
+      "at": {
+        "type": "String"
+      },
+      "stage": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerAnalyticsWordsRework": "{at} · change asked at «{stage}»",
+  "@trackerAnalyticsWordsRework": {
+    "description": "When the owner's words asking a change at a gate were, and the gate.",
+    "placeholders": {
+      "at": {
+        "type": "String"
+      },
+      "stage": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerAnalyticsOffers": "Offers",
+  "@trackerAnalyticsOffers": {
+    "description": "The block of the offers the owner decided."
+  },
+  "trackerAnalyticsOffersNone": "No offers in the period.",
+  "@trackerAnalyticsOffersNone": {
+    "description": "The offers' block with none."
+  },
+  "trackerAnalyticsDecision": "{decision, select, task{a task} fix{fix here} other{drop}}",
+  "@trackerAnalyticsDecision": {
+    "description": "Offers by the owner's decision.",
+    "placeholders": {
+      "decision": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerAnalyticsAdvised": "As the session advised:",
+  "@trackerAnalyticsAdvised": {
+    "description": "The share of offers with advice decided as advised."
+  },
+  "trackerAnalyticsOpenOffers": "Waiting for you now:",
+  "@trackerAnalyticsOpenOffers": {
+    "description": "Offers waiting for the owner's decision now."
+  },
+  "trackerAnalyticsTimes": "Times",
+  "@trackerAnalyticsTimes": {
+    "description": "The block of tasks closed and how long they took."
+  },
+  "trackerAnalyticsTimesNone": "No task was closed in the period.",
+  "@trackerAnalyticsTimesNone": {
+    "description": "The times' block with no task closed."
+  },
+  "trackerAnalyticsHours": "A usual task takes",
+  "@trackerAnalyticsHours": {
+    "description": "The median time from a task's first take to its close."
+  },
+  "trackerAnalyticsTimed": "{count, plural, one{of {count} task} other{of {count} tasks}}",
+  "@trackerAnalyticsTimed": {
+    "description": "How many tasks a median time came of.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "trackerAnalyticsWaitShare": "Waiting for you of it",
+  "@trackerAnalyticsWaitShare": {
+    "description": "The median share of a task's time it waited for the owner."
+  },
+  "trackerAnalyticsReviewers": "Reviewers",
+  "@trackerAnalyticsReviewers": {
+    "description": "The block of the results by the reviewer's model and effort."
+  },
+  "trackerAnalyticsReviewersHint": "Models that took turns mix in «Before and after»; here each is on its own.",
+  "@trackerAnalyticsReviewersHint": {
+    "description": "Under the reviewers' figures."
+  },
+  "trackerAnalyticsChanges": "What changed",
+  "@trackerAnalyticsChanges": {
+    "description": "The heading of the list of changes over time."
+  },
+  "trackerAnalyticsNoChanges": "No changes in the period.",
+  "@trackerAnalyticsNoChanges": {
+    "description": "The list of changes with none."
+  },
+  "trackerAnalyticsChangeModel": "{kind, select, reviewer{Reviewer} judge{Judge} other{Author}}: {was} → {what}",
+  "@trackerAnalyticsChangeModel": {
+    "description": "A change of the model of the reviewer, the judge or the author.",
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      },
+      "was": {
+        "type": "String"
+      },
+      "what": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerAnalyticsChangeRule": "Rule of «{stage}»: {what}",
+  "@trackerAnalyticsChangeRule": {
+    "description": "A rule added to a stage.",
+    "placeholders": {
+      "stage": {
+        "type": "String"
+      },
+      "what": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerAnalyticsChangeBar": "New point of the bar: {what}",
+  "@trackerAnalyticsChangeBar": {
+    "description": "A point new to the bar.",
+    "placeholders": {
+      "what": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerAnalyticsRow": "{key, select, first_pass{Passed review at the first round, %} first_defects{Defects a first round} defect_share{Findings that were defects, %} bar_silent{The bar said nothing, %} advised{Decided as advised, %} other{A usual task, hours}}",
+  "@trackerAnalyticsRow": {
+    "description": "The heading of a chart over time.",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerAnalyticsRowGate": "«{stage}» accepted the first time, %",
+  "@trackerAnalyticsRowGate": {
+    "description": "The heading of a gate's chart over time.",
+    "placeholders": {
+      "stage": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerAnalyticsStep": "{step, select, day{{date}} month{30 days from {date}} other{Week from {date}}}",
+  "@trackerAnalyticsStep": {
+    "description": "The step of a point over time.",
+    "placeholders": {
+      "step": {
+        "type": "String"
+      },
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerAnalyticsPointNone": "{when}: nothing to count",
+  "@trackerAnalyticsPointNone": {
+    "description": "A point of a step without cases.",
+    "placeholders": {
+      "when": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerAnalyticsPointMean": "{value} — {of}",
+  "@trackerAnalyticsPointMean": {
+    "description": "A point's value and what it came of.",
+    "placeholders": {
+      "value": {
+        "type": "String"
+      },
+      "of": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerAnalyticsSince": "Since {date}: {change}",
+  "@trackerAnalyticsSince": {
+    "description": "«Before and after»: the day the numbers count from and the change on it.",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      },
+      "change": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerAnalyticsSinceWas": "«was» is as many days before it",
+  "@trackerAnalyticsSinceWas": {
+    "description": "Beside «Before and after»: what «was» counts."
+  },
+  "trackerAnalyticsFindingLine": "round {round} · {rule}: {title}",
+  "@trackerAnalyticsFindingLine": {
+    "description": "A finding under its task in the list a number opens.",
+    "placeholders": {
+      "round": {
+        "type": "int"
+      },
+      "rule": {
+        "type": "String"
+      },
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerAnalyticsReviewHint": "Which round the closed tasks passed at",
+  "@trackerAnalyticsReviewHint": {
+    "description": "Under the heading of the block Review."
+  },
+  "trackerAnalyticsFrom": "{round, plural, =1{at the first} =2{at the second} other{at the third}}",
+  "@trackerAnalyticsFrom": {
+    "description": "A bar of Review: the tasks that passed at this round (the third, at it or later).",
+    "placeholders": {
+      "round": {
+        "type": "int"
+      }
+    }
+  },
+  "trackerAnalyticsDefectsFound": "Defects a round found",
+  "@trackerAnalyticsDefectsFound": {
+    "description": "Over the bars of the defects by round."
+  },
+  "trackerAnalyticsRoundsOf": "{round, plural, =1{first rounds} =2{second} other{third and later}}",
+  "@trackerAnalyticsRoundsOf": {
+    "description": "A bar of the defects found by the rounds of this number.",
+    "placeholders": {
+      "round": {
+        "type": "int"
+      }
+    }
+  },
+  "trackerAnalyticsBarHint": "What the judge said of review's findings",
+  "@trackerAnalyticsBarHint": {
+    "description": "Under the heading of the block Bar."
+  },
+  "trackerAnalyticsWhy": "{verdict, select, defect{Why a defect} other{Why not a defect}}",
+  "@trackerAnalyticsWhy": {
+    "description": "Over the bars of the bar's points of one verdict.",
+    "placeholders": {
+      "verdict": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerAnalyticsGatesHint": "How many handovers you accepted the first time",
+  "@trackerAnalyticsGatesHint": {
+    "description": "Under the heading of the block of the gates."
+  },
+  "trackerAnalyticsGateReworks": "«{stage}»:",
+  "@trackerAnalyticsGateReworks": {
+    "description": "Before the redos and returns of a gate.",
+    "placeholders": {
+      "stage": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerAnalyticsReworksReturns": "redone {reworks}, back {returns}",
+  "@trackerAnalyticsReworksReturns": {
+    "description": "The redos asked at a gate and the returns from it.",
+    "placeholders": {
+      "reworks": {
+        "type": "int"
+      },
+      "returns": {
+        "type": "int"
+      }
+    }
+  },
+  "trackerAnalyticsRulesTitle": "Rules from your words",
+  "@trackerAnalyticsRulesTitle": {
+    "description": "Over the stages' rules."
+  },
+  "trackerAnalyticsOffersHint": "What you decided of findings beyond the tasks",
+  "@trackerAnalyticsOffersHint": {
+    "description": "Under the heading of the block Offers."
+  },
+  "trackerAnalyticsTimesHint": "Closed tasks",
+  "@trackerAnalyticsTimesHint": {
+    "description": "Under the heading of the block Times."
+  },
+  "trackerAnalyticsType": "{type, select, feature{features} bug{bugs} other{tech debt}}",
+  "@trackerAnalyticsType": {
+    "description": "A bar of the closed tasks of a type.",
+    "placeholders": {
+      "type": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerAnalyticsReviewersBy": "By model, over the period",
+  "@trackerAnalyticsReviewersBy": {
+    "description": "Under the heading of the block Reviewers."
+  },
+  "trackerAnalyticsReviewerColumn": "{column, select, rounds{rounds} first{defects per 1st round} share{findings that were defects} other{next round found more}}",
+  "@trackerAnalyticsReviewerColumn": {
+    "description": "A column of the reviewers' table.",
+    "placeholders": {
+      "column": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerAnalyticsMore": "and {count} more",
+  "@trackerAnalyticsMore": {
+    "description": "Under the first tasks a number opens: a press shows the rest.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "trackerAnalyticsMoreTasks": "{count, plural, one{and {count} more task} other{and {count} more tasks}}",
+  "@trackerAnalyticsMoreTasks": {
+    "description": "Under the first tasks of the findings a number opens: a press shows the rest.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "trackerAnalyticsNow": "now {value}",
+  "@trackerAnalyticsNow": {
+    "description": "By a chart's heading: its last value.",
+    "placeholders": {
+      "value": {
         "type": "String"
       }
     }

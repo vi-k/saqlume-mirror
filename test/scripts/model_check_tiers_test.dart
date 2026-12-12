@@ -258,13 +258,14 @@ void main() {
       // 144 was its fast tier with the stages worlds; the lease's, its fast
       // tier. Task 179 adds resume_before to the tracker's fast tier and
       // resume to its full one. Task 143 puts the small worlds of the stages
-      // model in the fast tier; its whole worlds run by name only.
+      // model in the fast tier; its whole worlds run by name only. Task 269
+      // adds limits_findings, the limits with the results of review.
       const trackerFast =
           'worlds: claude claude_restart codex codex_rules codex_restart '
           'codex_forgetful before resume_before stages_l stages_l_trial '
           'stages_l_gone stages_t stages_t_trial stages_e stages_broken '
           'stages_selfclose stages_earlyword releases releases_broken waits '
-          'offers limits';
+          'offers limits limits_findings';
       const leaseFast =
           'worlds: no_restart restart coverage patient late writes_fail '
           'lost_drop lost_take lost_rekey forgetful two_callers traces';

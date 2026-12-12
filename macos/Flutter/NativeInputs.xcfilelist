@@ -56,6 +56,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/Snapshot.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/SpokenSpan.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TelegramChannelState.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerAcceptance.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerAnalytics.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerArchive.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerComposition.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerFormat.swift
@@ -65,7 +66,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerSlug.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerStageJourney.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerStageLimits.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerStageRules.swift
-$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerStageStats.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerReview.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerWorkflow.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerWorkflowMarkdown.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerWorkflowNotes.swift
@@ -226,7 +227,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Telegram.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Tracker.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+TrackerAgent.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+TrackerPrompt.swift
-$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+TrackerStageStats.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+TrackerAnalytics.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+TrackerWorkflow.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperState.swift

@@ -281,7 +281,7 @@ run_mutants() {
 # mutant after (task 144). The two whole worlds of the stages model, stages
 # and stages_trial, run by name only: the small ones check what they do
 # (task 143).
-FAST_WORLDS=(claude claude_restart codex codex_rules codex_restart codex_forgetful before resume_before "${SMALL_STAGES[@]}" stages_broken stages_selfclose stages_earlyword releases releases_broken waits offers limits)
+FAST_WORLDS=(claude claude_restart codex codex_rules codex_restart codex_forgetful before resume_before "${SMALL_STAGES[@]}" stages_broken stages_selfclose stages_earlyword releases releases_broken waits offers limits limits_findings)
 FULL_WORLDS=("${FAST_WORLDS[@]}" resume)
 model_tier_configs "$@"
 

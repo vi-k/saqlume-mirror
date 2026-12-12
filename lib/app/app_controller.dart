@@ -1596,17 +1596,15 @@ final class AppController extends ChangeNotifier {
     payload: {'project': ?project, 'action': action, 'scope': ?scope, ...note},
   );
 
-  /// How each stage of [project]'s task cycle goes over its [last] newest
-  /// tasks (all when null), of [type] (`feature`, `bug`, `debt`) when one
-  /// is given: `tracker_stage_stats` (task 102). Refusals reach the caller
-  /// as [HelperProtocolException].
-  Future<Map<String, Object?>> trackerStageStats(
-    String project, {
-    int? last,
-    String? type,
-  }) => _client.request<Map<String, Object?>>(
-    type: 'tracker_stage_stats',
-    payload: {'project': project, 'last': last, 'type': ?type},
+  /// The analytics of [project]'s tracker over a period, [ask] the rest of
+  /// the payload (`days` or `since`): `tracker_analytics` (task 269).
+  /// Refusals reach the caller as [HelperProtocolException].
+  Future<Map<String, Object?>> trackerAnalytics(
+    String project,
+    Map<String, Object?> ask,
+  ) => _client.request<Map<String, Object?>>(
+    type: 'tracker_analytics',
+    payload: {'project': project, ...ask},
   );
 
   /// Tells the helper the window printed the events [ids] of [project]'s

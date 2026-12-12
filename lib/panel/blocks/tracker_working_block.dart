@@ -231,29 +231,6 @@ class _TrackerWorkingBlockState extends State<TrackerWorkingBlock> {
                           tracker.workflowMark,
                           tracker.list(project)?.revision,
                         ),
-                        stageStats: ({last, type}) =>
-                            tracker.stageStats(project, last: last, type: type),
-                        stageNote:
-                            (
-                              action, {
-                              required stage,
-                              required task,
-                              required at,
-                              nth = 1,
-                              text,
-                            }) => tracker.stageNote(
-                              project,
-                              action,
-                              stage: stage,
-                              task: task,
-                              at: at,
-                              nth: nth,
-                              text: text,
-                            ),
-                        openTask: (number) => links.trackerItem?.call(
-                          tracker.list(project)?.project ?? project,
-                          number,
-                        ),
                       ),
                     );
                   }

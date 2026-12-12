@@ -1,18 +1,21 @@
 import Foundation
 
-// The window's route to the stage figures (`tracker_stage_stats`, task 102):
-// how each stage of the task cycle goes over the newest tasks. See
-// `docs/records/2026-12-05-stage-stats-design.md`.
+// The window's route to the analytics of a project's tracker
+// (`tracker_analytics`, task 269): what review, the bar, the gates, the
+// offers and the times came to over a period, and how they changed. The
+// reading of feeds, live and archived, came of the stage figures (task
+// 102, `docs/records/2026-12-05-stage-stats-design.md`).
 
-/// An archived file as the stage figures keep it, once a run: of a task,
-/// the entries of its feed said to it and the type its header says; of an
-/// epic, the owner's words it said, by the task they were said to. Nothing
-/// else of either is kept (codex review of task 165, round 4, finding 7),
-/// and an epic's words are sorted out once a snapshot, not once a task an
-/// asking (round 4, finding 1).
+/// An archived file as the analytics keep it, once a run: of a task, the
+/// entries of its feed said to it and the type its header says; of an
+/// epic, the owner's words it said, by the task they were said to, and its
+/// notes of offers and their decisions. Nothing else of either is kept
+/// (codex review of task 165, round 4, finding 7), and an epic's words are
+/// sorted out once a snapshot, not once a task an asking (round 4,
+/// finding 1).
 enum TrackerArchivedFile: Sendable {
     case task(entries: [TrackerEntry], type: TrackerTaskType?)
-    case epic(words: [Int: [TrackerEntry]])
+    case epic(words: [Int: [TrackerEntry]], offers: [TrackerEntry])
 }
 
 /// What a reading of archived files found, by key.
@@ -29,28 +32,32 @@ struct TrackerArchivedReading: Sendable {
     let feeds: [String: Found]
 }
 
+/// The period the window asks the analytics of: the last days (7, 30) or
+/// all time (nil), or from a change to now.
+enum TrackerAnalyticsAsked: Equatable, Sendable {
+    case days(Int?)
+    case since(Date)
+}
+
 extension LiveHelperDaemon {
-    /// The stage figures of `project`, for the owner's window alone. Read on
-    /// the asking, outside the desk's queue: the live tasks from their files,
-    /// as `tracker_task` reads them, the archived ones from the history of
-    /// the tracker, each once a run (`TrackerState.archivedFeeds`), with
-    /// the owner's words their epics' feeds said to them.
-    func trackerStageStats(
-        project: String, last: Int?, type: TrackerTaskType?, context: RequestContext
+    /// The analytics of `project`, for the owner's window alone. Read on
+    /// the asking, outside the desk's queue: the live items from their
+    /// files, as `tracker_task` reads them, the archived ones from the
+    /// history of the tracker, each once a run (`TrackerState.archivedFeeds`),
+    /// with the owner's words their epics' feeds said to them. Dropped tasks
+    /// and epics count too: their results and offers do.
+    func trackerAnalytics(
+        project: String, asked: TrackerAnalyticsAsked, context: RequestContext
     ) async throws -> HelperRouteResponse {
         guard try await passesOwnersLocks(context) else { throw TrackerRouteRefusal.ownerOnly }
         let desk = try await trackerDesk(for: project)
         let index = await desk.listing().index
         guard index.exists else { throw TrackerRefusal.noTracker }
-        guard trackerWorkflow(project: index.project).workflow.cycles[.task] != nil else {
-            return HelperRouteResponse(
-                type: "tracker_stage_stats", payload: Self.stageStatsPayload(nil, cycle: nil, notes: [:], zone: desk.zone))
-        }
         let root = desk.root
         // The zone a time written without its offset is read in (task 163).
         let zone = desk.zone
         let archive = index.archive?.rows ?? []
-        let rows = archive.filter { $0.kind == .task && $0.status != .dropped }
+        let rows = archive.filter { $0.kind == .task }
         let archivedEpics = Dictionary(
             archive.filter { $0.kind == .epic }.map { ($0.number, $0) }, uniquingKeysWith: { first, _ in first })
         let liveEpics = Dictionary(
@@ -77,14 +84,9 @@ extension LiveHelperDaemon {
         // this one has (codex review of task 165, finding 3).
         func place(_ key: String) -> String { root + "\n" + key }
         func file(_ row: TrackerArchiveRow) -> String { row.path + (row.kind == .epic ? "/epic.md" : "/task.md") }
-        // The archived files to read: the tasks', and the archived epics'
-        // whose words their tasks, archived or live, hold.
-        var epicsAsked = Set<Int>()
-        let epicRows = (rows.compactMap(\.epic) + index.items.filter { !$0.isEpic }.compactMap(\.epic))
-            .compactMap { number -> TrackerArchiveRow? in
-                guard liveEpics[number] == nil, epicsAsked.insert(number).inserted else { return nil }
-                return archivedEpics[number]
-            }
+        // The archived files to read: the tasks' and the epics', whose
+        // words their tasks hold and whose offers count.
+        let epicRows = archive.filter { $0.kind == .epic && liveEpics[$0.number] == nil }
         let unknown = (rows + epicRows).filter {
             let key = place(Self.archivedFeedKey($0))
             return trackerState.archivedFeeds[key] == nil && !trackerState.archivedLost.contains(key)
@@ -128,7 +130,7 @@ extension LiveHelperDaemon {
                                 let doc = TrackerFormat.parse(String(decoding: data, as: UTF8.self))
                                 read[key] = .feed(
                                     row.kind == .epic
-                                        ? .epic(words: Self.epicWords(doc))
+                                        ? .epic(words: Self.epicWords(doc), offers: Self.offerNotes(doc))
                                         : .task(
                                             entries: Self.ownEntries(of: row.number, feed: doc), type: doc.taskType))
                             case .missing: read[key] = .missing
@@ -177,7 +179,7 @@ extension LiveHelperDaemon {
                     return (words != nil, words ?? [:])
                 }
                 guard let row = archivedEpics[number] else { return (false, [:]) }
-                guard case let .epic(words)? = feeds[place(Self.archivedFeedKey(row))] else { return (false, [:]) }
+                guard case let .epic(words, _)? = feeds[place(Self.archivedFeedKey(row))] else { return (false, [:]) }
                 return (true, words)
             }
         }
@@ -185,81 +187,98 @@ extension LiveHelperDaemon {
         // gives them, after the archive (codex review of task 165, finding
         // 6; round 2, finding 7).
         let (current, file) = consistentWorkflow(project: index.project)
-        guard let cycle = current.workflow.cycles[.task] else {
-            return HelperRouteResponse(
-                type: "tracker_stage_stats", payload: Self.stageStatsPayload(nil, cycle: nil, notes: [:], zone: zone))
-        }
-        let read = await Task.detached { () -> (samples: [TrackerStageSample], unread: [TrackerArchiveRow]) in
+        let cycle = current.workflow.cycles[.task]
+        let read = await Task.detached { () -> (items: [TrackerAnalyticsItem], unread: [TrackerArchiveRow]) in
             let epic = epicWords()
-            let live = index.items.filter { !$0.isEpic && !$0.isRelease && !$0.duplicate }.compactMap {
-                item -> TrackerStageSample? in
-                guard let feed = Self.liveFeed(of: item, in: index) else { return nil }
+            var items: [TrackerAnalyticsItem] = []
+            for item in index.items where !item.isRelease && !item.duplicate {
+                guard let feed = Self.liveFeed(of: item, in: index) else { continue }
+                if item.isEpic {
+                    items.append(
+                        TrackerAnalyticsItem(
+                            number: item.number, title: item.title, isEpic: true, entries: Self.offerNotes(feed)))
+                    continue
+                }
                 let entries = Self.stageFeed(
                     of: item.number, entries: Self.ownEntries(of: item.number, feed: feed),
                     words: epic(item.epic).words[item.number] ?? [], zone: zone)
                 // By the whole cycle's order: a step from a stage its type
                 // has since left out is still a step back (review of task
-                // 104); the figures pick the stages of its type.
-                return TrackerStageSample(
-                    number: item.number, type: item.type,
-                    journey: TrackerStageJourney.read(entries, cycle: cycle, zone: zone))
+                // 104).
+                items.append(
+                    TrackerAnalyticsItem(
+                        number: item.number, title: item.title, type: item.type, entries: entries,
+                        order: cycle?.order))
             }
-            var archived: [TrackerStageSample] = []
             var unread: [TrackerArchiveRow] = []
+            for row in epicRows {
+                guard case let .epic(_, offers)? = feeds[place(Self.archivedFeedKey(row))] else {
+                    unread.append(row)
+                    continue
+                }
+                items.append(TrackerAnalyticsItem(number: row.number, title: row.title, isEpic: true, entries: offers))
+            }
             for row in rows {
                 guard case let .task(entries, type)? = feeds[place(Self.archivedFeedKey(row))] else {
                     unread.append(row)
                     continue
                 }
-                // A row from before task 104 says no type: its snapshot's
-                // header does (task 165), for the unread too (codex review
-                // of task 165, round 4, finding 6).
-                var row = row
-                if row.type == nil { row.type = type }
                 let words = epic(row.epic)
                 guard words.read else {
                     unread.append(row)
                     continue
                 }
                 let way = Self.stageFeed(of: row.number, entries: entries, words: words.words[row.number] ?? [], zone: zone)
-                archived.append(Self.archivedSample(row, entries: way, cycle: cycle, zone: zone))
+                // A row from before task 104 says no type: its snapshot's
+                // header does (task 165). Its way by the order it went by,
+                // which its row keeps (`archivedOrder`).
+                items.append(
+                    TrackerAnalyticsItem(
+                        number: row.number, title: row.title, type: row.type ?? type, entries: way,
+                        order: Self.archivedOrder(row, cycle: cycle)))
             }
-            return (live + archived, unread)
+            return (items, unread)
         }.value
-        let samples = read.samples
-        let stats = TrackerStageStats.count(samples, cycle: cycle, last: last, type: type)
-        // The archived tasks of the choice the history lost: of the type
-        // chosen, or of none their row says; of the newest chosen, closed
-        // no earlier than the oldest taken (codex review of task 165,
-        // finding 4).
-        let unread: Int
-        if let last, last <= 0 {
-            unread = 0
-        } else {
-            let oldest = last.flatMap { stats.taken >= $0 ? stats.oldest : nil }
-            // The desk writes `closed` as ISO 8601 (`TrackerDesk.stamp`);
-            // a feed's time is read too (codex review of task 165, round 2,
-            // finding 3).
-            let reader = ISO8601DateFormatter()
-            unread = read.unread.filter { row in
-                if let type, let its = row.type, its != type { return false }
-                guard let oldest,
-                    let closed = row.closed.flatMap({ reader.date(from: $0) ?? TrackerStageJourney.time($0, zone: zone) })
-                else { return true }
-                return closed >= oldest
-            }.count
-        }
         // The rules and the returns let go, read from the project's own file
         // on every asking: it is small (task 103). Only from a file that
         // applies: one passed over gives the sessions none of its rules,
         // and its marks hide nothing (review of task 103, finding 4).
         var notes: [String: TrackerWorkflowNotes.Marks] = [:]
-        if let file {
+        if let file, let cycle {
             for stage in cycle.stages { notes[stage.id] = TrackerWorkflowNotes.marks(in: file, stage: stage) }
         }
-        var payload = Self.stageStatsPayload(stats, cycle: cycle, notes: notes, zone: zone)
+        let rules = (cycle?.stages ?? []).flatMap { stage in
+            (notes[stage.id]?.rules ?? []).compactMap { rule in
+                TrackerStageJourney.time(rule.added, zone: zone).map {
+                    TrackerAnalyticsRule(stage: stage.id, text: rule.text, added: $0)
+                }
+            }
+        }
+        let now = dependencies.clock()
+        let period: TrackerAnalyticsPeriod =
+            switch asked {
+            case let .days(days?): .days(days)
+            case .days(nil): .all
+            case let .since(date): .since(date)
+            }
+        let analytics = TrackerAnalytics.count(
+            read.items, cycle: cycle, rules: rules, period: period, now: now, zone: zone)
+        // The archived files the history lost of the period: closed in it,
+        // or of no known close (codex review of task 165, finding 4).
+        let reader = ISO8601DateFormatter()
+        let unread = read.unread.filter { row in
+            guard let from = analytics.before ?? analytics.from,
+                let closed = row.closed.flatMap({ reader.date(from: $0) ?? TrackerStageJourney.time($0, zone: zone) })
+            else { return true }
+            return closed >= from
+        }.count
+        let titles = Dictionary(read.items.map { ($0.number, $0.title) }, uniquingKeysWith: { first, _ in first })
+        var payload = Self.analyticsPayload(
+            analytics, cycle: cycle, notes: notes, titles: titles, zone: zone)
         payload["unread"] = .number(Double(unread))
-        return HelperRouteResponse(type: "tracker_stage_stats", payload: payload)
+        // The tasks read, live and archived, dropped ones too.
+        payload["tasks"] = .number(Double(read.items.filter { !$0.isEpic }.count))
+        return HelperRouteResponse(type: "tracker_analytics", payload: payload)
     }
 
     /// The workflow that applies to [project] and the text of its own file
@@ -272,11 +291,8 @@ extension LiveHelperDaemon {
         return (choice, choice.origin == .project ? text : nil)
     }
 
-    /// The most comments a stage's answer carries, the newest.
-    static let stageCommentsShown = 50
     /// The most characters of a comment's words the answer carries: a rule
-    /// is no longer, and fifty long ones a stage stay well under a line the
-    /// window takes (review of task 103, finding 18).
+    /// is no longer (review of task 103, finding 18).
     static let stageCommentLength = TrackerWorkflowNotes.maximumLength
     /// The most bytes a comment's words, a skip's reason and a rule's text
     /// take in the answer, as a JSON string, its quotes and escapes
@@ -284,21 +300,11 @@ extension LiveHelperDaemon {
     /// kilobytes, of control characters three (codex review of task 165,
     /// finding 5; round 2, findings 1 and 6).
     static let stageCommentBytes = 2000
-    /// The most stages a stage's returns are counted from by name: an
-    /// archive of old cycles names many (codex review of task 165,
-    /// finding 1). Only names a stage may have: a hand-edited feed may
-    /// name anything.
-    static let stageReturnSourcesShown = 20
     /// The bytes the answer may take, as JSON: the line the window takes is
-    /// 1 MiB, and the envelope around the answer is the rest. A stage of
-    /// the answer without its words and reasons takes at most some 30 KB
-    /// (ten rules of [stageCommentBytes], twenty sources: 27.6 KB with a
-    /// name of 60 characters as round 3 of the review measured; the name,
-    /// cut as a word is, adds at most [stageCommentBytes] more), twenty of
-    /// them some 60 percent of this; the returns' words and the skips'
-    /// reasons take turns in the rest, the newest of each stage first
-    /// (task 165; codex review, round 2, findings 1 and 6; round 3,
-    /// finding 10; round 4, finding 9).
+    /// 1 MiB, and the envelope around the answer is the rest. The numbers
+    /// go in first, then the lists take turns in the rest, the newest of
+    /// each first (task 165; codex review, round 2, findings 1 and 6;
+    /// round 3, finding 10; round 4, finding 9; task 269).
     static let stageAnswerBytes = (1 << 20) - 32 * 1024
 
     /// Of each of [lists], its first items, taken in turns: the first of
@@ -378,18 +384,19 @@ extension LiveHelperDaemon {
     }
 
     /// The returns to [stage] the live tasks' feeds have in the minute of
-    /// [at], a rule's time as a feed writes one: what the rule names as
-    /// seen, so that a return of the minute after it counts as after (task
-    /// 163). [zone] reads a time written without its offset. A task closed
-    /// since the minute began is read from the archive's commit in [root]:
-    /// the figures count its returns too (review of task 163, finding 4).
+    /// [at], a rule's time as a feed writes one, the changes asked at it
+    /// too (task 269): what the rule names as seen, so that a return of the
+    /// minute after it counts as after (task 163). [zone] reads a time
+    /// written without its offset. A task closed since the minute began is
+    /// read from the archive's commit in [root]: the analytics count its
+    /// returns too (review of task 163, finding 4).
     static func returnsSeen(
         to stage: String, at: String, index: TrackerIndex, root: String, cycle: TrackerCycle, zone: TimeZone
     ) -> Set<TrackerWorkflowNotes.Key> {
         var seen: Set<TrackerWorkflowNotes.Key> = []
         guard let moment = TrackerStageJourney.time(at, zone: zone) else { return seen }
         func look(_ number: Int, _ journey: TrackerStageJourney) {
-            for (back, nth) in journey.returns(to: stage) where back.at == moment {
+            for (back, nth) in journey.returnsAndReworks(to: stage) where back.at == moment {
                 seen.insert(TrackerWorkflowNotes.Key(task: number, at: at, nth: nth))
             }
         }
@@ -409,24 +416,18 @@ extension LiveHelperDaemon {
             let feed = TrackerFormat.parse(String(decoding: data, as: UTF8.self))
             look(
                 row.number,
-                archivedSample(
-                    row, entries: stageFeed(of: row.number, feed: feed, epic: nil, zone: zone), cycle: cycle,
-                    zone: zone
-                ).journey)
+                TrackerStageJourney.read(
+                    stageFeed(of: row.number, feed: feed, epic: nil, zone: zone),
+                    order: archivedOrder(row, cycle: cycle), zone: zone))
         }
         return seen
     }
 
-    /// Archived [row]'s task, its way read from [entries] by the order it
-    /// went by, which its row keeps: the workflow may have moved its stages
-    /// since; [cycle], today's whole order, for a row from before the order
-    /// was kept.
-    static func archivedSample(
-        _ row: TrackerArchiveRow, entries: [TrackerEntry], cycle: TrackerCycle, zone: TimeZone
-    ) -> TrackerStageSample {
-        let order = row.cycle?.map(\.id) ?? cycle.order
-        return TrackerStageSample(
-            number: row.number, type: row.type, journey: TrackerStageJourney.read(entries, order: order, zone: zone))
+    /// The order archived [row]'s task went by, which its row keeps: the
+    /// workflow may have moved its stages since; [cycle]'s, today's whole
+    /// order, for a row from before the order was kept.
+    static func archivedOrder(_ row: TrackerArchiveRow, cycle: TrackerCycle?) -> [String]? {
+        row.cycle?.map(\.id) ?? cycle?.order
     }
 
     /// The file of live [item] in [index], parsed; nil when it cannot be read.
@@ -515,118 +516,207 @@ extension LiveHelperDaemon {
         return merged + entries[next...]
     }
 
-    /// The answer: the stages of the cycle in order, each with its name, its
-    /// gate and its figures, and how many tasks were taken of how many. No
-    /// cycle of tasks is no stages and nothing taken. Of task 103: a stage's
-    /// `comments`, returns to it with the owner's words that [notes] neither
-    /// makes a rule nor lets go, the newest [stageCommentsShown]; and its
-    /// `rules`, each with the returns to the stage after it was written.
-    /// Times are as a feed writes them, in [zone].
-    static func stageStatsPayload(
-        _ stats: TrackerStageStats?, cycle: TrackerCycle?, notes: [String: TrackerWorkflowNotes.Marks],
-        zone: TimeZone
+    /// The notes of [feed] that make offers and decide them: all an epic's
+    /// feed counts for.
+    static func offerNotes(_ feed: TrackerDocument) -> [TrackerEntry] {
+        feed.entries.filter { TrackerFormat.offer(in: $0) != nil || TrackerFormat.offerDecision(in: $0) != nil }
+    }
+
+    /// The most findings, words and offers decided the answer lists of a
+    /// period, the newest: what does not fit [analyticsAnswerBytes] is cut
+    /// before.
+    static let analyticsListed = 500
+
+    /// The answer (task 269): the period and the one before it, each
+    /// period's figures with the tasks behind each number, the rows over
+    /// steps, the changes, the reviewers, the owner's words before a return
+    /// that [notes] neither makes a rule nor lets go, the rules of each
+    /// stage with the returns after each, and the titles of the items
+    /// named. Numbers and the items behind them go in whole; the findings,
+    /// the words, the offers decided and the titles share the rest of
+    /// [stageAnswerBytes], the newest of each first. Moments are ISO 8601;
+    /// a return's `at` is as its feed writes it, which a rule's marks name
+    /// it by.
+    static func analyticsPayload(
+        _ analytics: TrackerAnalytics, cycle: TrackerCycle?, notes: [String: TrackerWorkflowNotes.Marks],
+        titles: [Int: String], zone: TimeZone
     ) -> [String: JSONValue] {
-        func spread(_ spread: TrackerTimeSpread?) -> JSONValue {
-            guard let spread else { return .null }
+        let iso = ISO8601DateFormatter()
+        func moment(_ date: Date?) -> JSONValue { date.map { .string(iso.string(from: $0)) } ?? .null }
+        func number(_ value: Int) -> JSONValue { .number(Double(value)) }
+        // The most items behind a number, the newest: none but a huge
+        // archive meets it, and then the numbers still go in whole.
+        var cap: Int?
+        func items(_ list: [Int]) -> JSONValue {
+            let sorted = list.sorted(by: >)
+            return .array((cap.map { Array(sorted.prefix($0)) } ?? sorted).map(number))
+        }
+        func count(_ count: TrackerAnalyticsCount?) -> JSONValue {
+            .object(["count": number(count?.count ?? 0), "items": items(count?.items ?? [])])
+        }
+        func share(_ share: TrackerAnalyticsShare) -> JSONValue {
+            .object(["hits": number(share.hits), "cases": number(share.cases), "items": items(share.items)])
+        }
+        func counts<Key>(_ map: [Key: TrackerAnalyticsCount], _ name: (Key) -> String) -> JSONValue {
+            .object(Dictionary(uniqueKeysWithValues: map.map { (name($0.key), count($0.value)) }))
+        }
+        func figures(_ figures: TrackerAnalyticsFigures) -> JSONValue {
+            let rules = figures.byRule.filter { $0.key.count <= TrackerReviewPost.longestRule }
             return .object([
-                "median": .number(spread.median.rounded()), "longest": .number(spread.longest.rounded()),
-                "longest_task": .number(Double(spread.longestTask)),
+                "reviewed": count(figures.reviewed),
+                "by_rounds": counts(figures.byRounds) { String($0) },
+                "limited": count(figures.limited),
+                "defects_by_round": counts(figures.defectsByRound) { String($0) },
+                "first_rounds": count(figures.firstRounds),
+                "verdicts": counts(figures.byVerdict) { $0.rawValue },
+                "rules": .object(
+                    Dictionary(
+                        uniqueKeysWithValues: rules.map { rule, verdicts in
+                            (rule, .object(Dictionary(uniqueKeysWithValues: verdicts.map { ($0.key.rawValue, number($0.value)) })))
+                        })),
+                "silent": count(figures.silent),
+                "with_bar": number(figures.withBar),
+                "findings_count": number(figures.findings.count),
+                "unused": .array(figures.unused.map(JSONValue.string)),
+                "gates": .array(
+                    figures.gates.map { gate in
+                        .object([
+                            "stage": .string(gate.stage), "handed": count(gate.handed),
+                            "first_time": share(gate.firstTime), "reworks": count(gate.reworks),
+                            "returns": count(gate.returns),
+                        ])
+                    }),
+                "offers": counts(figures.offers) { $0.rawValue },
+                "advised": share(figures.advised),
+                "closed": counts(figures.closed) { $0.rawValue },
+                "closed_all": count(figures.closedAll),
+                "hours": figures.hours.map(JSONValue.number) ?? .null,
+                "wait_share": figures.waitShare.map(JSONValue.number) ?? .null,
+                "timed": number(figures.timed),
             ])
         }
-        let figuresOfStages = stats?.stages ?? []
-        // The returns with words the marks leave, by stage: a cheap filter
-        // over all, the JSON of the newest fifty alone (codex review of
-        // task 165, finding 7).
-        let openComments = figuresOfStages.map { figures -> [TrackerStageComment] in
-            let marks = notes[figures.stage] ?? TrackerWorkflowNotes.Marks()
-            return figures.comments.filter { comment in
-                // As the feed writes it: the mark names the return so.
-                let at = comment.stamp
-                if marks.knows(TrackerWorkflowNotes.Key(task: comment.task, at: at, nth: comment.nth)) { return false }
-                // Before task 163 a mark named a return by the minute it was
-                // read as, the hour an autumn clock change repeats taken as
-                // the minute before it; such a mark still names it (review of
-                // task 163, finding 5).
-                if !TrackerFormat.hasOffset(at) {
-                    let read = String(TrackerFormat.entryTime(comment.at, zone: zone).prefix(16))
-                    if read != at, marks.knows(TrackerWorkflowNotes.Key(task: comment.task, at: read)) { return false }
-                }
-                return true
+        // The returns with words the marks leave: as the feed writes the
+        // time, the mark names it so; before task 163 a mark named a return
+        // by the minute it was read as (review of task 163, finding 5).
+        let words = analytics.figures.words.filter { said in
+            let marks = notes[said.stage] ?? TrackerWorkflowNotes.Marks()
+            if marks.knows(TrackerWorkflowNotes.Key(task: said.task, at: said.stamp, nth: said.nth)) { return false }
+            if !TrackerFormat.hasOffset(said.stamp) {
+                let read = String(TrackerFormat.entryTime(said.at, zone: zone).prefix(16))
+                if read != said.stamp, marks.knows(TrackerWorkflowNotes.Key(task: said.task, at: read)) { return false }
             }
+            return true
         }
-        let shownComments = openComments.map { comments in
-            comments.prefix(stageCommentsShown).map { comment -> JSONValue in
-                .object([
-                    "task": .number(Double(comment.task)), "at": .string(comment.stamp),
-                    "nth": .number(Double(comment.nth)), "from": comment.from.map(JSONValue.string) ?? .null,
-                    "words": .string(cutWords(comment.words)),
-                ])
-            }
+        let shownWords = words.prefix(analyticsListed).map { said -> JSONValue in
+            .object([
+                "stage": .string(said.stage), "task": number(said.task), "at": .string(said.stamp),
+                "nth": number(said.nth), "from": said.from.map(JSONValue.string) ?? .null,
+                "rework": .bool(said.rework), "words": .string(cutWords(said.words)),
+            ])
         }
-        let shownSkips = figuresOfStages.map { figures in
-            figures.skips.prefix(stageCommentsShown).map {
-                JSONValue.object(["task": .number(Double($0.task)), "reason": .string(cutWords($0.reason))])
-            }
+        let findings = analytics.figures.findings.sorted { ($0.at, $0.task) > ($1.at, $1.task) }
+        let shownFindings = findings.prefix(analyticsListed).map { found -> JSONValue in
+            .object([
+                "task": number(found.task), "round": number(found.round), "at": moment(found.at),
+                "title": .string(cutWords(found.finding.title)), "verdict": .string(found.finding.verdict.rawValue),
+                "rule": found.finding.rule.map(JSONValue.string) ?? .null,
+                "fate": .string(found.finding.fate.rawValue),
+            ])
         }
-        func stage(_ place: Int, comments: [JSONValue], skips: [JSONValue]) -> JSONValue {
-            let figures = figuresOfStages[place]
-            let stage = cycle?.stages.first { $0.id == figures.stage }
-            let marks = notes[figures.stage] ?? TrackerWorkflowNotes.Marks()
-            let rules = marks.rules.prefix(TrackerWorkflowNotes.maximum).map { rule -> JSONValue in
+        let shownOffers = analytics.figures.decided.prefix(analyticsListed).map { offer -> JSONValue in
+            .object([
+                "item": number(offer.item), "offer": number(offer.offer), "title": .string(cutWords(offer.title)),
+                "decision": .string(offer.decision.rawValue),
+                "advice": offer.advice.map { .string($0.rawValue) } ?? .null,
+            ])
+        }
+        let named = Set(titles.keys)
+        let shownTitles = named.sorted(by: >).map { item -> JSONValue in
+            .object(["item": number(item), "title": .string(cutWords(titles[item] ?? ""))])
+        }
+        // The rules of each stage, all of them, with the returns to the
+        // stage after each was written (task 103).
+        let rules = (cycle?.stages ?? []).flatMap { stage -> [JSONValue] in
+            let backs = analytics.returns[stage.id] ?? []
+            return (notes[stage.id]?.rules ?? []).prefix(TrackerWorkflowNotes.maximum).map { rule -> JSONValue in
                 let added = TrackerStageJourney.time(rule.added, zone: zone)
                 let after =
                     added.map { added in
-                        figures.returnTimes.filter { back in
+                        backs.filter { back in
                             rule.isAfter(
                                 TrackerWorkflowNotes.Key(task: back.task, at: back.stamp, nth: back.nth),
                                 at: back.at, added: added)
                         }.count
                     } ?? 0
                 return .object([
-                    "text": .string(cutWords(rule.text)), "task": .number(Double(rule.key.task)),
-                    "at": .string(rule.key.at), "nth": .number(Double(rule.key.nth)),
-                    "added": .string(rule.added), "returns_after": .number(Double(after)),
+                    "stage": .string(stage.id), "text": .string(cutWords(rule.text)),
+                    "task": number(rule.key.task), "at": .string(rule.key.at), "nth": number(rule.key.nth),
+                    "added": .string(rule.added), "returns_after": number(after),
                 ])
             }
-            // The stages most returns came from, as many as a row shows:
-            // the count of all stays in `returns` (codex review of task
-            // 165, finding 1).
-            let sources = figures.returnsFrom.filter { TrackerWorkflow.isValidID($0.key) }
-                .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
-                .prefix(stageReturnSourcesShown)
-            return .object([
-                "stage": .string(figures.stage),
-                "name": .string(cutWords(stage?.name ?? figures.stage)),
-                "gate": .bool(stage?.gate ?? false),
-                "passed": .number(Double(figures.passed)),
-                "skipped": .number(Double(figures.skipped)),
-                "skips": .array(skips),
-                "skips_more": .number(Double(figures.skips.count - skips.count)),
-                "decided": .number(Double(figures.decided)),
-                "first_time": .number(Double(figures.firstTime)),
-                "returns": .number(Double(figures.returns)),
-                "returns_from": .object(Dictionary(uniqueKeysWithValues: sources.map { ($0.key, .number(Double($0.value))) })),
-                "returned_tasks": .number(Double(figures.returnedTasks)),
-                "work": spread(figures.work),
-                "waited": spread(figures.waited),
-                "hint": figures.hint.map { .string($0.rawValue) } ?? .null,
-                "comments": .array(comments),
-                "comments_more": .number(Double(openComments[place].count - comments.count)),
-                "rules": .array(rules),
-            ])
         }
-        // What the answer takes without the words and the reasons: they
-        // share the rest (task 165, codex review finding 1).
-        let bare = figuresOfStages.indices.map { stage($0, comments: [], skips: []) }
-        let rest = stageAnswerBytes - ((try? JSONEncoder().encode(JSONValue.array(bare)).count) ?? stageAnswerBytes)
-        let kept = fill(shownComments + shownSkips, budget: rest)
-        let stages = figuresOfStages.indices.map {
-            stage($0, comments: kept[$0], skips: kept[figuresOfStages.count + $0])
+        let stages = (cycle?.stages ?? []).map { stage -> JSONValue in
+            .object(["stage": .string(stage.id), "name": .string(cutWords(stage.name)), "gate": .bool(stage.gate)])
         }
-        return [
+        func numbers() -> [String: JSONValue] { [
+            "from": moment(analytics.from), "to": moment(analytics.to), "before": moment(analytics.before),
+            "step": .string(analytics.step.rawValue),
+            "figures": figures(analytics.figures),
+            "previous": analytics.previous.map(figures) ?? .null,
+            "open_offers": count(analytics.openOffers),
+            "rows": .array(
+                analytics.rows.map { row in
+                    .object([
+                        "key": .string(row.key),
+                        "points": .array(
+                            row.points.map { point in
+                                .object([
+                                    "start": moment(point.start), "value": point.value.map(JSONValue.number) ?? .null,
+                                    "hits": number(point.hits), "cases": number(point.cases), "items": items(point.items),
+                                ])
+                            }),
+                    ])
+                }),
+            "changes": .array(
+                analytics.changes.map { change in
+                    .object([
+                        "kind": .string(change.kind.rawValue), "at": moment(change.at),
+                        "task": change.task.map(number) ?? .null, "what": .string(cutWords(change.what)),
+                        "was": change.was.map { .string(cutWords($0)) } ?? .null,
+                        "stage": change.stage.map(JSONValue.string) ?? .null,
+                    ])
+                }),
+            "reviewers": .array(
+                analytics.reviewers.map { reviewer in
+                    .object([
+                        "model": .string(cutWords(reviewer.model)), "rounds": number(reviewer.rounds),
+                        "first_rounds": number(reviewer.firstRounds), "first_defects": number(reviewer.firstDefects),
+                        "findings": number(reviewer.findings), "defects": number(reviewer.defects),
+                        "followed": number(reviewer.followed), "found_more": number(reviewer.foundMore),
+                        "items": items(reviewer.items),
+                    ])
+                }),
+            "gates": .array(analytics.gates.map(JSONValue.string)),
             "stages": .array(stages),
-            "taken": .number(Double(stats?.taken ?? 0)),
-            "total": .number(Double(stats?.total ?? 0)),
-        ]
+            "bar_known": .bool(analytics.barKnown),
+            "rules": .array(rules),
+        ] }
+        // What the answer takes without the lists: they share the rest.
+        var payload = numbers()
+        var size = (try? JSONEncoder().encode(JSONValue.object(payload)).count) ?? stageAnswerBytes
+        for less in [100, 10, 0] where size > stageAnswerBytes / 2 {
+            cap = less
+            payload = numbers()
+            size = (try? JSONEncoder().encode(JSONValue.object(payload)).count) ?? stageAnswerBytes
+        }
+        let rest = stageAnswerBytes - size
+        let kept = fill([shownFindings, shownWords, shownOffers, shownTitles], budget: rest)
+        payload["findings"] = .array(kept[0])
+        payload["findings_more"] = number(findings.count - kept[0].count)
+        payload["words"] = .array(kept[1])
+        payload["words_more"] = number(words.count - kept[1].count)
+        payload["offers_decided"] = .array(kept[2])
+        payload["titles"] = .array(kept[3])
+        return payload
     }
 }

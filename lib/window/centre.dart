@@ -46,6 +46,7 @@ import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/agents_block.dart' show panelLabel;
 import '../panel/panel_host.dart';
 import '../todo/todo_book.dart';
+import '../tracker/tracker_analytics_view.dart';
 import '../tracker/tracker_answer.dart' show TrackerAnswerTyped;
 import '../tracker/tracker_book.dart';
 import '../tracker/tracker_model.dart';
@@ -1529,10 +1530,51 @@ class _CentrePagesState extends State<CentrePages> {
       );
     }
     if (controller.centreProject case final folder?) {
+      final tracker = widget.tracker;
+      final whole = absoluteFolder(folder, home: widget.links.home);
       return ProjectPage(
         name: _lastPart(folder) ?? folder,
         folder: folder,
         onNewSession: () => widget.host.newSession(NewSessionInFolder(folder)),
+        // How the work of the project's tracker goes (task 269), once it
+        // has one: the book tells when its folder comes.
+        analytics: tracker == null || whole == null
+            ? null
+            : ListenableBuilder(
+                listenable: tracker,
+                builder: (context, _) => !tracker.hasFolder(whole)
+                    ? const SizedBox.shrink()
+                    : TrackerAnalyticsView(
+                        key: ValueKey('tracker-analytics:$whole'),
+                        call: (ask) => tracker.analytics(whole, ask),
+                        note:
+                            (
+                              action, {
+                              required stage,
+                              required task,
+                              required at,
+                              nth = 1,
+                              text,
+                            }) => tracker.stageNote(
+                              whole,
+                              action,
+                              stage: stage,
+                              task: task,
+                              at: at,
+                              nth: nth,
+                              text: text,
+                            ),
+                        onOpenTask: (number) => _openItem(
+                          tracker.list(whole)?.project ?? whole,
+                          number,
+                        ),
+                        changes: tracker,
+                        mark: () => (
+                          tracker.workflowMark,
+                          tracker.list(whole)?.revision,
+                        ),
+                      ),
+              ),
       );
     }
     return switch (controller.section) {

@@ -48,6 +48,31 @@ void main() {
     expect(identical(book.open(path), book.open('$dir/other.md')), isFalse);
   }, timeout: bookWait);
 
+  // A watch whose start keeps it from hearing for 30 s, as a busy fseventsd
+  // kept it 15 s on 2026-12-12: its first look waits that long.
+  FolderWatcher slowWatcher() => FolderWatcher(
+    events: false,
+    every: const Duration(milliseconds: 100),
+    firstLookAfter: const Duration(seconds: 30),
+  );
+
+  test('a document is read before its folder\'s watch hears', () async {
+    final book = newBook(watcher: slowWatcher());
+    final took = Stopwatch()..start();
+    final doc = await loaded(book.open(path));
+    expect(took.elapsed, lessThan(const Duration(seconds: 10)));
+    expect(doc.state, isA<TodoReady>());
+    expect(doc.text, '- [ ] a\n');
+  }, timeout: bookWait);
+
+  test('a change before the watch hears is read once it does', () async {
+    final book = newBook(watcher: slowWatcher());
+    final doc = await loaded(book.open(path));
+    File(path).writeAsStringSync('- [ ] b\n');
+    await settleWatch(() => doc.text == '- [ ] b\n');
+    expect(doc.state, isA<TodoReady>());
+  }, timeout: bookWait);
+
   test('a held document is let go with its last hold', () {
     final book = newBook();
     final held = book.hold(path);

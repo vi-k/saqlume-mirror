@@ -2346,6 +2346,100 @@ void main() {
       expect(cards.onSend, todo.shownSend);
     });
 
+    // The review of task 157, finding 1: with the same task's tab over both
+    // consoles, the tab's page outlived the move from one to the other, and
+    // its ▶ kept the «To the current session» of the console left: the
+    // owner's words went to a console not shown.
+    testWidgets("«To the current session» of a task's tab goes to the console "
+        'shown, its tab over the console left too', (tester) async {
+      const project = '/Users/owner/dev/app';
+      replyTracker(project);
+      late TrackerBook book;
+      final todo = TodoBook();
+      addTearDown(todo.dispose);
+      final consoles = tabConsoles();
+      final controller = await open(
+        tester,
+        consoles: consoles,
+        window: window,
+        todo: todo,
+        tracker: (controller) =>
+            book = TrackerBook(controller)..sessions = fakeSessions(),
+        snapshot: snapshotJson(
+          agents: [
+            agentSessionJson(id: 'it', jobId: '975e0f1b', cwd: '~/dev/app'),
+            agentSessionJson(id: 'other', jobId: 'aaaaaaaa', cwd: '~/dev/app'),
+          ],
+        ),
+      );
+      await tester.runAsync(() => book.watch(project));
+      for (final job in ['975e0f1b', 'aaaaaaaa']) {
+        window.openFileTab('job:$job', trackerTabPath(project, 13));
+      }
+      await show(tester, controller, consoles, '975e0f1b');
+      await show(tester, controller, consoles, 'aaaaaaaa');
+      await show(tester, controller, consoles, '975e0f1b');
+      expect(todo.shownJob, '975e0f1b');
+
+      await tester.tap(find.byKey(const ValueKey('tracker-play-13')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(words.trackerToCurrentSession));
+      await tester.pump();
+      final conductor = consoles.conductor;
+      expect(conductor.consoleShowing('975e0f1b')!.typingWaits, isTrue);
+      expect(
+        conductor.consoleShowing('aaaaaaaa')!.typingWaits,
+        isFalse,
+        reason: 'the console left',
+      );
+      // The words wait for a prompt no fake console draws, and are given up.
+      await tester.pump(const Duration(seconds: 11));
+    });
+
+    // The same with the console of another project left: ▶ of the task's
+    // tab over its own project's console has the menu, not the dialog.
+    testWidgets("▶ of a task's tab has the menu once the console of its "
+        "project is shown, another project's left", (tester) async {
+      const project = '/Users/owner/dev/app';
+      replyTracker(project);
+      late TrackerBook book;
+      final todo = TodoBook();
+      addTearDown(todo.dispose);
+      final consoles = tabConsoles();
+      final started = <NewSessionStart>[];
+      final controller = await open(
+        tester,
+        consoles: consoles,
+        window: window,
+        todo: todo,
+        tracker: (controller) =>
+            book = TrackerBook(controller)
+              ..sessions = fakeSessions(started: started),
+        snapshot: snapshotJson(
+          agents: [
+            agentSessionJson(id: 'it', jobId: '975e0f1b', cwd: '~/dev/app'),
+            agentSessionJson(
+              id: 'other',
+              jobId: 'aaaaaaaa',
+              cwd: '~/dev/other',
+            ),
+          ],
+        ),
+      );
+      await tester.runAsync(() => book.watch(project));
+      for (final job in ['975e0f1b', 'aaaaaaaa']) {
+        window.openFileTab('job:$job', trackerTabPath(project, 13));
+      }
+      await show(tester, controller, consoles, '975e0f1b');
+      await show(tester, controller, consoles, 'aaaaaaaa');
+      await show(tester, controller, consoles, '975e0f1b');
+
+      await tester.tap(find.byKey(const ValueKey('tracker-play-13')));
+      await tester.pumpAndSettle();
+      expect(find.text(words.trackerToCurrentSession), findsOneWidget);
+      expect(started, isEmpty, reason: 'no dialog');
+    });
+
     // «нужен где-то в Беседе в одном месте список предложений, чтобы не
     // искать их по задачам» (the owner's task 219, 2026-12-08).
     testWidgets('the open offers of the task a session holds stand under '
@@ -4240,6 +4334,47 @@ void main() {
           findsNothing,
         );
         expect(todo.shownProject, isNull);
+      });
+
+      // Task 269: a project that keeps a tracker shows how its work goes
+      // under its folder, asked of the helper by the project's folder.
+      testWidgets('a project with a tracker shows its analytics', (
+        tester,
+      ) async {
+        final room = Directory.systemTemp.createTempSync('saqlume-analytics');
+        addTearDown(() => room.deleteSync(recursive: true));
+        Directory('${room.path}/.tracker').createSync();
+        helper.reply('tracker_analytics', {
+          'from': '2026-11-12T12:00:00Z',
+          'to': '2026-12-12T12:00:00Z',
+          'step': 'week',
+          'figures': <String, Object?>{},
+          'gates': <Object?>[],
+          'stages': <Object?>[],
+        });
+        final consoles = tabConsoles();
+        final controller = await open(
+          tester,
+          consoles: consoles,
+          window: window,
+          tracker: TrackerBook.new,
+        );
+
+        controller.showProject(room.path);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('tracker-analytics')), findsOneWidget);
+        final asked = [
+          for (final request in helper.requests)
+            if (request.type == 'tracker_analytics') request.payload,
+        ];
+        expect(asked, [
+          {'project': room.path, 'days': 30},
+        ]);
+
+        // A project without one shows its page alone.
+        controller.showProject(folder);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('tracker-analytics')), findsNothing);
       });
 
       testWidgets('a file opened over it goes by the page, and stays with it', (

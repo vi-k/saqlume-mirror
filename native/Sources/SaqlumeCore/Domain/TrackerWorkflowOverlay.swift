@@ -43,6 +43,8 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
         /// without `replace`: a limit is the stage's setting, not its shape.
         let rounds: TrackerLimitTag?
         let limit: TrackerLimitTag?
+        /// `findings` (task 269), like a limit set without `replace`.
+        var findings = false
         /// `accept`, nil without the tag (task 256). Like a limit, a
         /// section sets it without `replace`: how the name is said is the
         /// stage's setting too.
@@ -56,11 +58,13 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
         var isEmpty: Bool {
             text.isEmpty && !gate && !optional && !replace && !drop && after == nil
                 && before == nil && except == nil && typeTexts.isEmpty && rounds == nil
-                && limit == nil && accept == nil
+                && limit == nil && !findings && accept == nil
         }
 
         /// The limits the section gives a stage of its own.
-        var limits: TrackerStageLimit { TrackerStageLimit.none.over(rounds: rounds, limit: limit) }
+        var limits: TrackerStageLimit {
+            TrackerStageLimit.none.over(rounds: rounds, limit: limit, findings: findings)
+        }
     }
 
     fileprivate struct Event: Equatable, Sendable {
@@ -189,7 +193,8 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
                     optional: tags.optional, replace: replace, drop: drop, after: after,
                     before: before, text: text, except: typed ? tags.except : nil,
                     typeTexts: texts.types, rounds: typed ? tags.rounds : nil,
-                    limit: typed ? tags.limit : nil, accept: tags.accept))
+                    limit: typed ? tags.limit : nil, findings: typed && tags.findings,
+                    accept: tags.accept))
             current = open
         }
         if let done = current { cycles[done.kind] = done.cycle }
@@ -415,7 +420,8 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
                         text: TrackerWorkflowOverlay.append(old.text, section.text),
                         line: section.line, except: old.except.union(section.except ?? []),
                         typeTexts: typeTexts,
-                        limits: old.limits.over(rounds: section.rounds, limit: section.limit),
+                        limits: old.limits.over(
+                            rounds: section.rounds, limit: section.limit, findings: section.findings),
                         acceptName: TrackerWorkflowReading.accept(
                             section.accept, gate: old.gate, line: section.line, warn: warn)
                             ?? old.acceptName)

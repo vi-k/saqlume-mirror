@@ -85,7 +85,7 @@ final class MCPServerTests: XCTestCase {
         let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
         XCTAssertEqual(
             tools.map { $0["name"] as? String },
-            ["take_device", "drop_device", "describe_devices", "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task", "ask_owner", "set_question", "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release", "set_summary", "ready_to_end"]
+            ["take_device", "drop_device", "describe_devices", "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task", "ask_owner", "set_question", "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release", "post_review", "set_summary", "ready_to_end"]
         )
         // The tracker and the summary are loaded with the session, not
         // deferred behind Claude Code's tool search: «почему ты не
@@ -93,7 +93,7 @@ final class MCPServerTests: XCTestCase {
         // asked «прочитай задачу 1» read the task's files instead (2026-11-21).
         XCTAssertEqual(
             tools.map { ($0["_meta"] as? [String: Any])?["anthropic/alwaysLoad"] as? Bool },
-            [nil, nil, nil, true, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, true, true]
+            [nil, nil, nil, true, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, true, true]
         )
         // The tool names no folder for the agent to open instead.
         let tracker = try XCTUnwrap(tools.first { $0["name"] as? String == "describe_tracker" })
@@ -552,7 +552,7 @@ final class MCPServerTests: XCTestCase {
 
         _ = await initializing.value
         let tools = try resultOf(await listing.value)["tools"]
-        XCTAssertEqual((tools as? [Any])?.count, 26)
+        XCTAssertEqual((tools as? [Any])?.count, 27)
     }
 
     func testOwnSessionListsAllTwentyTwo() async throws {
@@ -595,6 +595,7 @@ final class MCPServerTests: XCTestCase {
             "put_file": ["name"],
             "take_release": ["release"],
             "set_release": ["release"],
+            "post_review": ["task"],
             "set_summary": [],
             "ready_to_end": [],
         ])
@@ -657,7 +658,7 @@ final class MCPServerTests: XCTestCase {
         XCTAssertEqual(result["instructions"] as? String, SaqlumeTools.foreignInstructions)
         XCTAssertEqual(
             (tools as? [[String: Any]])?.map { $0["name"] as? String },
-            ["take_device", "drop_device", "describe_devices", "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task", "ask_owner", "set_question", "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release", "set_summary", "ready_to_end"]
+            ["take_device", "drop_device", "describe_devices", "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task", "ask_owner", "set_question", "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release", "post_review", "set_summary", "ready_to_end"]
         )
         XCTAssertEqual(next, .seconds(1))
     }
@@ -666,7 +667,7 @@ final class MCPServerTests: XCTestCase {
     /// it is, and the polls slow down to their usual pace.
     func testTheHelpersFirstWordAfterSilenceSetsTheList() async throws {
         let outside = JSONValue.object(["standing": .string("outside")])
-        for (caller, count) in [(ownCaller, 26), (outside, 0)] {
+        for (caller, count) in [(ownCaller, 27), (outside, 0)] {
             let helper = FakeHelperLine()
             let clock = InstantClock()
             let server = MCPServer(helper: helper, clock: clock)
@@ -700,7 +701,7 @@ final class MCPServerTests: XCTestCase {
 
         XCTAssertTrue(polled.isEmpty)
         let tools = try await resultOf(server.handle(request(2, "tools/list")))["tools"]
-        XCTAssertEqual((tools as? [Any])?.count, 21)
+        XCTAssertEqual((tools as? [Any])?.count, 22)
         XCTAssertEqual(next, .seconds(1))
     }
 
@@ -723,7 +724,7 @@ final class MCPServerTests: XCTestCase {
         XCTAssertNil(try changed.map(object).first?["id"])
         XCTAssertTrue(again.isEmpty)
         let tools = try await resultOf(server.handle(request(2, "tools/list")))["tools"]
-        XCTAssertEqual((tools as? [Any])?.count, 26)
+        XCTAssertEqual((tools as? [Any])?.count, 27)
     }
 
     /// The owner flipping the session back is a change too.
@@ -739,7 +740,7 @@ final class MCPServerTests: XCTestCase {
 
         XCTAssertEqual(changed.count, 1)
         let tools = try await resultOf(server.handle(request(2, "tools/list")))["tools"]
-        XCTAssertEqual((tools as? [Any])?.count, 21)
+        XCTAssertEqual((tools as? [Any])?.count, 22)
     }
 
     /// A helper restarting between two polls is not the owner changing their
@@ -759,7 +760,7 @@ final class MCPServerTests: XCTestCase {
 
         XCTAssertTrue(polled.isEmpty)
         let tools = try await resultOf(server.handle(request(2, "tools/list")))["tools"]
-        XCTAssertEqual((tools as? [Any])?.count, 26)
+        XCTAssertEqual((tools as? [Any])?.count, 27)
     }
 
     /// A session the window launched is foreign for a moment after its server
@@ -995,7 +996,7 @@ final class MCPServerTests: XCTestCase {
         let properties = try XCTUnwrap(schema["properties"] as? [String: Any])
         // No quote: the tracker reads the owner's acceptance and their
         // "continue" itself (task 170).
-        XCTAssertEqual(Set(properties.keys), ["task", "epic", "release", "stage", "skip"])
+        XCTAssertEqual(Set(properties.keys), ["task", "epic", "release", "stage", "skip", "rework"])
         XCTAssertEqual(schema["required"] as? [String], ["stage"])
         XCTAssertEqual((properties["stage"] as? [String: Any])?["type"] as? String, "string")
         XCTAssertEqual((properties["skip"] as? [String: Any])?["type"] as? String, "string")
@@ -1268,7 +1269,7 @@ final class MCPServerTests: XCTestCase {
         XCTAssertEqual(instructions, SaqlumeTools.threadInstructions)
         XCTAssertTrue(instructions.contains("foreign_session"))
         XCTAssertTrue(instructions.hasSuffix(SaqlumeTools.foreignInstructions))
-        XCTAssertEqual((tools as? [Any])?.count, 26)
+        XCTAssertEqual((tools as? [Any])?.count, 27)
         XCTAssertEqual(helper.asked.last?.route, "describe_app")
         XCTAssertEqual(helper.asked.last?.arguments, [
             "thread": .string("019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b"),
@@ -1354,7 +1355,7 @@ final class MCPServerTests: XCTestCase {
         ])
         XCTAssertTrue(again.isEmpty)
         let tools = try await resultOf(server.handle(request(3, "tools/list")))["tools"]
-        XCTAssertEqual((tools as? [Any])?.count, 21)
+        XCTAssertEqual((tools as? [Any])?.count, 22)
     }
 
     /// A caller the helper has not placed yet is told outside, settling: it
@@ -1376,11 +1377,11 @@ final class MCPServerTests: XCTestCase {
         let placed = try await resultOf(server.handle(request(3, "tools/list")))["tools"]
 
         XCTAssertEqual(result["instructions"] as? String, SaqlumeTools.foreignInstructions)
-        XCTAssertEqual(names?.count, 21)
+        XCTAssertEqual(names?.count, 22)
         XCTAssertTrue(names?.contains("set_summary") ?? false)
         XCTAssertEqual(quick, .seconds(1))
         XCTAssertEqual(changed.count, 1)
-        XCTAssertEqual((placed as? [Any])?.count, 26)
+        XCTAssertEqual((placed as? [Any])?.count, 27)
     }
 
     /// The loop's first sleep is taken as the process starts, before

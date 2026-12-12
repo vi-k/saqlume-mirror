@@ -283,10 +283,12 @@ enum TrackerChange: Equatable, Sendable {
     /// `expecting` is the holder the caller saw, as for `agentStatus`. A
     /// step forward from a gate the task waits at, or one past a stop at a
     /// stage's limit, goes on the owner's words the tracker reads itself
-    /// (tasks 72 and 170).
+    /// (tasks 72 and 170). `rework` marks a step onto the gate the task
+    /// waits at as the owner's asking to change the work there (task 269):
+    /// its note says so, and a step anywhere else passes it over.
     case agentStage(
         number: Int, by: TrackerAgent, stage: String, skip: String?,
-        workflow: TrackerWorkflowChoice, expecting: TrackerHeld? = nil)
+        workflow: TrackerWorkflowChoice, expecting: TrackerHeld? = nil, rework: Bool = false)
     /// The owner's "Accept stage" (and "Accept" on a task's last stage):
     /// taken only while the item still waits at gate `stage` in the wait
     /// numbered `since` (`TrackerDocument.waitSince`), else `stageStale`
@@ -367,6 +369,13 @@ enum TrackerChange: Equatable, Sendable {
     case agentOffer(
         number: Int, by: TrackerAgent, title: String, text: String, project: String? = nil,
         advice: TrackerOfferAdvice? = nil, verdict: String? = nil, expecting: TrackerHeld? = nil)
+    /// `post_review` of a session (task 269): the result of a round of
+    /// review of task `number` on its stage with `findings`, or why the
+    /// round was none (`TrackerDesk.agentReview`). `expecting` is the holder
+    /// the caller saw, as for `agentStage`.
+    case agentReview(
+        number: Int, by: TrackerAgent, review: TrackerReviewPost, workflow: TrackerWorkflowChoice,
+        expecting: TrackerHeld? = nil)
     /// The owner's press under offer `offer` of item `number` (task 167):
     /// `task` makes a deferred task of it in this project, `fix` asks its
     /// holder to fix it in the item, `drop` drops it. Only an open offer is
@@ -503,7 +512,7 @@ extension TrackerChange {
         case let .post(number, _, _, _): "Session post on #\(number)"
         case let .ownerSaid(number, _, _, _, _, _): "Owner's words in #\(number)"
         case let .agentStatus(number, _, status, _, _, _, _, _, _): "#\(number) is \(status.rawValue) by a session"
-        case let .agentStage(number, _, stage, _, _, _): "#\(number) on stage \(stage) by a session"
+        case let .agentStage(number, _, stage, _, _, _, _): "#\(number) on stage \(stage) by a session"
         case let .acceptStage(number, stage, _, _, _, _): "Stage \(stage) of #\(number) accepted"
         case let .closeRelease(number, _, _): "Close release #\(number) by a session"
         case let .takeRelease(number, _, _, _): "Release #\(number) led by a session"
@@ -514,6 +523,10 @@ extension TrackerChange {
         case let .agentAddTask(_, title, _, _, _, _, _, _, from, _, _):
             from == nil ? "Add task by a session: \(title)" : "Add task by a session of another project: \(title)"
         case let .agentOffer(number, _, title, _, _, _, _, _): "Offer on #\(number) by a session: \(title)"
+        case let .agentReview(number, _, review, _, _):
+            review.noRound != nil
+                ? "No round of review of #\(number) by a session"
+                : "Review of #\(number), round \(review.round ?? 0), by a session"
         case let .decideOffer(number, offer, decision, _, _):
             "Offer \(offer) of #\(number) decided: \(decision.rawValue)"
         case let .agentAsk(number, _, question, _, _): "Question on #\(number) by a session: \(question.title)"
@@ -673,6 +686,17 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     case stageLimit(
         Int, String, TrackerOverReason, counted: Int?, allowed: Int?, accepted: String? = nil,
         acceptPhrase: String? = nil)
+    /// Task `Int` steps forward from stage `String`, whose round of review
+    /// `round` has no result handed yet (task 269).
+    case reviewOwed(Int, String, round: Int)
+    /// `post_review` names a round task `Int` has no result to hand for:
+    /// `accepts` is the one it takes, `last` the last handed, 0 for none
+    /// (task 269). `corrected` says the session asked to correct one.
+    case noRound(Int, accepts: Int?, last: Int, corrected: Bool)
+    /// `no_round` before any review of task `Int` (task 269).
+    case reviewFirst(Int)
+    /// A field of `post_review` that does not read (the field, then why).
+    case badReview(String, String)
     case badFileName
     case fileTooLarge
     /// The file to copy is not a regular file.
@@ -825,6 +849,10 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .ownerOnlyStatus: "owner_only"
         case .noAccept: "tracker_no_accept"
         case .stageLimit: "tracker_stage_limit"
+        case .reviewOwed: "tracker_review_owed"
+        case .noRound: "tracker_no_round"
+        case .reviewFirst: "tracker_review_first"
+        case .badReview: "tracker_bad_review"
         case .badFileName: "tracker_bad_file_name"
         case .fileTooLarge: "tracker_file_too_large"
         case .notAFile, .noSuchFile: "tracker_not_a_file"
@@ -1003,6 +1031,26 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                     + "word: Continue in the window, or one of \(Self.continueWords) last on a line of their "
                     + "words in the task's feed, after which set_stage goes on."
             }
+        case let .reviewOwed(number, key, round):
+            "Round \(round) of stage \(key) of task \(number) has no result: hand it with post_review "
+                + "{task: \(number), round: \(round)} before going on, or post_review with no_round saying "
+                + "why the round is not done. If post_review is not among your tools, this session started "
+                + "before Saqlume had it: ask the owner to restart the session."
+        case let .noRound(number, accepts, last, corrected):
+            (corrected
+                ? (last == 0
+                    ? "Task \(number) has no result of review to correct yet"
+                    : "Only the last result handed, round \(last), is corrected")
+                : "Task \(number) has no such round of review")
+                + (accepts.map { ": post_review takes round \($0)" + (corrected ? " without corrected" : "") } ?? "")
+                + (last > 0 && !corrected ? ", or round \(last) with corrected: true to correct its result" : "")
+                + (accepts == nil && last == 0 ? ": no round is open, and the task is not on a stage that asks one" : "")
+                + "."
+        case let .reviewFirst(number):
+            "Task \(number) had no review yet: no_round skips a round only after one. Review it, "
+                + "and hand the result with post_review."
+        case let .badReview(field, why):
+            "\(field) of post_review \(why)."
         case .badFileName:
             "The file name must be 1 to 100 characters of letters, digits, dots, dashes and "
                 + "underscores, start with a letter or a digit, and not be task.md, epic.md, "
@@ -2172,9 +2220,10 @@ actor TrackerDesk {
         case let .stageLimit(number, stage, since, action, workflow):
             try answerStop(number: number, stage: stage, since: since, action: action, workflow: workflow)
             return true
-        case let .agentStage(number, by, stage, skip, workflow, expecting):
+        case let .agentStage(number, by, stage, skip, workflow, expecting, rework):
             return try agentStage(
-                number: number, by: by, stage: stage, skip: skip, workflow: workflow, expecting: expecting)
+                number: number, by: by, stage: stage, skip: skip, workflow: workflow, expecting: expecting,
+                rework: rework)
         case let .acceptStage(number, stage, since, composition, workflow, skip):
             return try acceptStage(
                 number: number, stage: stage, since: since, composition: composition, workflow: workflow, skip: skip)
@@ -2215,6 +2264,9 @@ actor TrackerDesk {
             try agentOffer(
                 number: number, by: by, title: title, text: text, project: project, advice: advice,
                 verdict: verdict, expecting: expecting)
+            return true
+        case let .agentReview(number, by, review, workflow, expecting):
+            try agentReview(number: number, by: by, review: review, workflow: workflow, expecting: expecting)
             return true
         case let .decideOffer(number, offer, decision, task, project):
             try decideOffer(number: number, offer: offer, decision: decision, task: task, project: project)
@@ -2767,6 +2819,210 @@ actor TrackerDesk {
             TrackerFormat.appending(
                 entry(author: "note", text: note), to: TrackerFormat.replacingHeader(in: source, with: changed)),
             file: file, folder: item.folder)
+    }
+
+    // MARK: - Results of review (task 269)
+
+    /// `post_review`: the holder of task [number], or its epic's lead as in
+    /// `set_stage`, hands the result of a round of review on the stage with
+    /// `findings` the task stands on, or whose round is open behind it. The
+    /// result of the open round closes it; with none open the next round's
+    /// is a step onto the stage the session forgot, begun and closed at
+    /// once, past the limit the stop of `set_stage` with nothing counted,
+    /// and with a stop standing the owner's "continue" read first. A result
+    /// `corrected` stands in for the last one handed; `no_round` undoes the
+    /// open round, or says why none, only after a review. A task that waits
+    /// for the owner hands it too. The design is task 269's `design.md`,
+    /// parts 1 and 2.
+    private func agentReview(
+        number: Int, by caller: TrackerAgent, review: TrackerReviewPost, workflow: TrackerWorkflowChoice,
+        expecting: TrackerHeld?
+    ) throws {
+        let by = caller
+        let item = try item(number)
+        guard !item.isEpic, !item.isRelease else { throw TrackerRefusal.noSuchItem(number) }
+        let (file, text, doc) = try readHeader(of: item)
+        if doc.status == .done || doc.status == .dropped { throw TrackerRefusal.closed(number) }
+        let held = doc.held
+        if let held, !isHeld(held, by: by), held != expecting { throw TrackerRefusal.taken(number) }
+        let mayHand =
+            isHeld(held, by: by) || (isHeld(epicDoc(of: item)?.held, by: by) && (held == nil || held == expecting))
+        guard mayHand, doc.status == .working || doc.status == .review else { throw TrackerRefusal.notHeld(number) }
+        guard let cycle = Self.cycle(of: .task, type: doc.taskType, in: workflow) else {
+            throw TrackerRefusal.noRound(number, accepts: nil, last: 0, corrected: review.corrected)
+        }
+        let results = TrackerFormat.reviewResults(in: doc)
+        let post = try Self.checked(review, lastBar: results.last?.bar ?? [])
+        var counts = doc.stageCounts
+        // The stage: the one the task stands on when it asks results, else
+        // the one whose round is open behind it.
+        let asking = cycle.stages.filter(\.limits.findings)
+        guard let stage = asking.first(where: { $0.id == doc.stage })
+            ?? asking.first(where: { counts[$0.id]?.isOpen == true })
+        else {
+            if post.noRound != nil, results.isEmpty { throw TrackerRefusal.reviewFirst(number) }
+            throw TrackerRefusal.noRound(number, accepts: nil, last: 0, corrected: post.corrected)
+        }
+        let key = stage.id
+        let onIt = doc.stage == key
+        // A task from before findings: its round under way is open.
+        func state(_ counts: [String: TrackerStageCount]) -> (begun: Int, handed: Int) {
+            let begun = TrackerStageLimits.rounds(counts[key], onIt: onIt)
+            return (begun, counts[key]?.reviewed ?? max(begun - 1, 0))
+        }
+        var (begun, handed) = state(counts)
+        var changed = doc
+        var notes: [String] = []
+        var over = doc.over
+        var anewStage: String?
+
+        if let reason = post.noRound {
+            guard !results.isEmpty || (counts[key]?.reviewed ?? 0) > 0 else {
+                throw TrackerRefusal.reviewFirst(number)
+            }
+            if begun > handed {
+                counts[key, default: .zero].rounds = handed
+                counts[key, default: .zero].reviewed = handed
+            }
+            notes.append(TrackerFormat.noRoundNote(stage: key, by: by.name, reason: reason))
+        } else if post.corrected {
+            guard handed > 0, post.round == handed else {
+                throw TrackerRefusal.noRound(
+                    number, accepts: begun > handed ? begun : nil, last: handed, corrected: true)
+            }
+        } else if begun > handed {
+            guard post.round == begun else {
+                throw TrackerRefusal.noRound(number, accepts: begun, last: handed, corrected: false)
+            }
+            counts[key, default: .zero].reviewed = begun
+        } else {
+            // A step onto the stage the session forgot: the next round,
+            // begun and closed at once, on the stage the task stands on.
+            guard onIt, post.round == begun + 1 || (doc.over != nil && post.round != nil) else {
+                throw TrackerRefusal.noRound(number, accepts: onIt ? begun + 1 : nil, last: handed, corrected: false)
+            }
+            if let stop = doc.over {
+                // Only the owner's "continue" answers it: a result is no step
+                // past a gate.
+                guard let words = try stopAnswer(by, task: item, doc: doc, gate: nil, cycle: cycle).goesOn else {
+                    throw stopRefusal(number, stop, counts: counts, workflow: workflow, doc: doc)
+                }
+                if doc.status == .review { notes.append("review withdrawn by \(by.name)") }
+                notes.append(
+                    anewNote(number, doc: doc, stage: stop.stage, onIt: doc.stage == stop.stage, cycle: cycle,
+                        by: by, words: words))
+                counts[stop.stage] = TrackerStageLimits.anew(
+                    over: stop.reason, findings: cycle.stage(stop.stage)?.limits.findings == true,
+                    count: counts[stop.stage])
+                anewStage = stop.stage
+                over = nil
+                changed.set("status", TrackerStatus.working.rawValue)
+                if doc.status == .review { clockStart[number] = clock() }
+                (begun, handed) = state(counts)
+                // The session could not know the count the owner's word
+                // began anew: the round it named is the next.
+                guard begun == handed else {
+                    throw TrackerRefusal.noRound(number, accepts: begun, last: handed, corrected: false)
+                }
+            }
+            let next = begun + 1
+            let limits = stage.limits
+            guard TrackerStageLimits.mayBegin(round: next, count: counts[key], limit: limits) else {
+                // Past the limit: the stop of set_stage, nothing counted; the
+                // result is handed again once the owner gives one more.
+                changed.set("status", TrackerStatus.review.rawValue)
+                changed.set("wait", String(doc.wait + 1))
+                changed.dropAcceptance()
+                changed.setOver(TrackerStageOver(stage: key, reason: .rounds))
+                foldClock(number, into: &counts, dropping: anewStage)
+                changed.setStageCounts(counts, order: cycle.order)
+                let allowed = (limits.rounds ?? 0) + (counts[key]?.extraRounds ?? 0)
+                notes.append("ready for review by \(by.name): stage \(key) reached its limit of \(allowed) rounds")
+                var out = TrackerFormat.replacingHeader(in: text, with: changed)
+                for note in notes { out = TrackerFormat.appending(entry(author: "note", text: note), to: out) }
+                try commit(out, file: file, folder: item.folder)
+                keptBeforeRefusal = true
+                throw TrackerRefusal.stageLimit(number, key, .rounds, counted: begun, allowed: allowed)
+            }
+            counts[key, default: .zero].rounds = next
+            counts[key, default: .zero].reviewed = next
+            notes.append("round \(next) of stage \(key) by \(by.name)")
+        }
+        if post.noRound == nil {
+            let round = post.corrected ? handed : counts[key]?.reviewed ?? begun
+            notes.append(
+                TrackerFormat.reviewNote(
+                    TrackerReviewResult(
+                        round: round, stage: key, by: by.name, reviewer: post.reviewer ?? "",
+                        models: TrackerReviewModels(
+                            reviewer: post.model ?? "unknown", effort: post.effort, judge: post.judge,
+                            author: post.author),
+                        bar: post.bar ?? [], findings: post.findings ?? [], corrected: post.corrected)))
+        }
+        foldClock(number, into: &counts, dropping: anewStage)
+        changed.setStageCounts(counts, order: cycle.order)
+        changed.setOver(over)
+        var out = TrackerFormat.replacingHeader(in: text, with: changed)
+        for note in notes { out = TrackerFormat.appending(entry(author: "note", text: note), to: out) }
+        try commit(out, file: file, folder: item.folder)
+    }
+
+    /// [review] as `post_review` takes it, or the field that does not read.
+    /// A rule outside the bar is refused, the bar the result gives or else
+    /// [lastBar], the last one handed: a slip and a list forgotten alike.
+    static func checked(_ review: TrackerReviewPost, lastBar: [String]) throws -> TrackerReviewPost {
+        func bad(_ field: String, _ why: String) -> TrackerRefusal { .badReview(field, why) }
+        func word(_ text: String?, _ field: String, longest: Int, spaces: Bool = false) throws -> String? {
+            guard let text else { return nil }
+            let trimmed = text.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty else { throw bad(field, "is empty") }
+            guard trimmed.count <= longest else { throw bad(field, "is longer than \(longest) characters") }
+            guard !trimmed.contains(where: \.isNewline) else { throw bad(field, "is more than one line") }
+            if !spaces, trimmed.contains(where: \.isWhitespace) { throw bad(field, "has a space in it") }
+            return trimmed
+        }
+        var post = review
+        if let reason = review.noRound {
+            guard review.round == nil, review.reviewer == nil, review.model == nil, review.findings == nil,
+                review.bar == nil, !review.corrected
+            else { throw bad("no_round", "goes alone, with task only") }
+            post.noRound = try word(reason, "no_round", longest: TrackerReviewPost.longestReason, spaces: true)
+            return post
+        }
+        guard let round = review.round, round >= 1 else { throw bad("round", "is a number from 1") }
+        post.round = round
+        guard review.reviewer != nil else { throw bad("reviewer", "is missing") }
+        post.reviewer = try word(review.reviewer, "reviewer", longest: TrackerReviewPost.longestReviewer, spaces: true)
+        guard review.model != nil else { throw bad("model", "is missing: the reviewer's model, or unknown") }
+        post.model = try word(review.model, "model", longest: TrackerReviewPost.longestModel)
+        post.effort = try word(review.effort, "effort", longest: TrackerReviewPost.longestEffort)
+        post.judge = try word(review.judge, "judge", longest: TrackerReviewPost.longestModel)
+        post.author = try word(review.author, "author", longest: TrackerReviewPost.longestModel)
+        guard let findings = review.findings else { throw bad("findings", "is missing: [] for a clean round") }
+        guard findings.count <= TrackerReviewPost.mostFindings else {
+            throw bad("findings", "has more than \(TrackerReviewPost.mostFindings)")
+        }
+        if let bar = review.bar {
+            guard !bar.isEmpty, bar.count <= TrackerReviewPost.mostBar else {
+                throw bad("bar", "takes 1 to \(TrackerReviewPost.mostBar) points")
+            }
+            post.bar = try bar.map { try word($0, "bar", longest: TrackerReviewPost.longestRule)! }
+        }
+        let known = post.bar ?? lastBar
+        post.findings = try findings.enumerated().map { place, finding in
+            var finding = finding
+            let field = "findings[\(place)]"
+            finding.title = try word(finding.title, field + ".title", longest: TrackerReviewPost.longestTitle,
+                spaces: true)!
+            if let rule = finding.rule {
+                let rule = try word(rule, field + ".rule", longest: TrackerReviewPost.longestRule)!
+                guard !known.isEmpty else { throw bad("bar", "is missing: a finding names a rule") }
+                guard known.contains(rule) else { throw bad(field + ".rule", "\(rule) is not a point of the bar") }
+                finding.rule = rule
+            }
+            return finding
+        }
+        return post
     }
 
     /// Offer [offer] of item [number] as its note says it, while it waits
@@ -4303,8 +4559,9 @@ actor TrackerDesk {
         guard entry.author == "note" else { return false }
         let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let steps = [
-            "taken by ", "stage ", "gate ", "returned to stage ", "review withdrawn by ", "done by ", "closed ",
-            "dropped by ", "deferred by ", "put back in the plan ", "reopened by ",
+            "taken by ", "stage ", "gate ", "returned to stage ", "review withdrawn by ",
+            "review withdrawn for rework by ", "done by ", "closed ", "dropped by ", "deferred by ",
+            "put back in the plan ", "reopened by ",
         ]
         return steps.contains { text.hasPrefix($0) }
     }
@@ -4447,9 +4704,16 @@ actor TrackerDesk {
     /// the last stage needs every task of it done (`releaseUnfinished`),
     /// the owner's acceptance and the composition accepted, the same as
     /// the tasks naming it now (`gate`; PublishOnlyAsAccepted).
+    ///
+    /// On a stage with `findings` (task 269) a round is a review whose
+    /// result `post_review` hands: the step onto the stage begins one only
+    /// when none is open, the step forward from it is refused while one is
+    /// (`reviewOwed`), and a step onto it from another stage past its
+    /// rounds begins none instead of stopping. The design is task 269's
+    /// `design.md`, part 2.
     private func agentStage(
         number: Int, by caller: TrackerAgent, stage key: String, skip: String?,
-        workflow: TrackerWorkflowChoice, expecting: TrackerHeld?
+        workflow: TrackerWorkflowChoice, expecting: TrackerHeld?, rework: Bool = false
     ) throws -> Bool {
         let by = caller
         let item = try item(number)
@@ -4515,7 +4779,9 @@ actor TrackerDesk {
             if ownStop, answer.accepted != nil, doc.status == .review {
                 over = nil
             } else if let words = answer.goesOn {
-                counts[stop.stage] = TrackerStageLimits.anew(over: stop.reason)
+                counts[stop.stage] = TrackerStageLimits.anew(
+                    over: stop.reason, findings: cycle.stage(stop.stage)?.limits.findings == true,
+                    count: counts[stop.stage])
                 anewStage = stop.stage
                 over = nil
                 resumed = words
@@ -4544,6 +4810,14 @@ actor TrackerDesk {
                     },
                     acceptPhrase: ownStop ? acceptPhrase(item, doc: doc, workflow: workflow) : nil)
             }
+        }
+        // A round of review open on the stage the task leaves forward: its
+        // result first (task 269). Back is open, and the round stays open.
+        if isTask, let left = before.stage, left != key,
+            cycle.stage(left)?.limits.findings == true, counts[left]?.isOpen == true,
+            !TrackerStageRules.isBack(from: before, to: key, cycle: cycle)
+        {
+            throw TrackerRefusal.reviewOwed(number, left, round: counts[left]?.rounds ?? 1)
         }
         // A new round of a stage whose time ran out, the clock not having
         // ticked yet: the task stops for time here, as the tick would stop it.
@@ -4677,9 +4951,16 @@ actor TrackerDesk {
         // nothing. One past the limit is not taken: the task waits for the
         // owner instead, and the session hears why.
         var round: Int?
-        if isTask, !limits.isEmpty {
-            let next = TrackerStageLimits.rounds(counts[key], onIt: before.stage == key) + 1
-            guard TrackerStageLimits.mayBegin(round: next, count: counts[key], limit: limits) else {
+        // On a stage with findings (task 269) a round open goes on, and a
+        // step onto the stage from another past its rounds begins none: the
+        // session goes on with a small fix tested, or steps onto it again
+        // for the owner to decide.
+        let goesOn = limits.findings && counts[key]?.isOpen == true
+        let next = TrackerStageLimits.rounds(counts[key], onIt: before.stage == key) + 1
+        let mayBegin = TrackerStageLimits.mayBegin(round: next, count: counts[key], limit: limits)
+        let beginsNone = limits.findings && before.stage != key && !mayBegin
+        if isTask, !limits.isEmpty, !goesOn, !beginsNone {
+            guard mayBegin else {
                 var stopped = doc
                 let stop = TrackerStageOver(stage: key, reason: .rounds)
                 stopped.set("status", TrackerStatus.review.rawValue)
@@ -4707,6 +4988,10 @@ actor TrackerDesk {
                 throw TrackerRefusal.stageLimit(
                     number, key, .rounds, counted: next - 1, allowed: allowed,
                     accepted: gateAhead.flatMap { from.accepted == $0 ? $0 : nil })
+            }
+            // A task from before findings: the rounds it had are handed.
+            if limits.findings, counts[key]?.reviewed == nil {
+                counts[key, default: .zero].reviewed = next - 1
             }
             counts[key, default: .zero].rounds = next
             round = next
@@ -4746,7 +5031,11 @@ actor TrackerDesk {
         if before.stage == key {
             if withdraws {
                 if isTask { changed.set("status", TrackerStatus.working.rawValue) }
-                notes.append("review withdrawn by \(by.name)")
+                // The owner asked for a change at the gate (task 269): the
+                // session says so, as their words alone do not tell it
+                // from an answer to a question.
+                let gate = isTask && rework && TrackerStageRules.isGate(key, in: cycle)
+                notes.append("review withdrawn \(gate ? "for rework " : "")by \(by.name)")
             }
             if let round { notes.append("round \(round) of stage \(key) by \(by.name)") }
             guard after != before || started || !notes.isEmpty || changed != doc else { return false }
@@ -4834,7 +5123,8 @@ actor TrackerDesk {
             let was = Self.countBeforeAnew(
                 counts[key], worked: (counts[key]?.worked ?? 0) + pendingSeconds(number, stage: key),
                 onIt: doc.stage == key, limits: limits)
-            counts[key] = TrackerStageLimits.anew(over: stop.reason)
+            counts[key] = TrackerStageLimits.anew(
+                over: stop.reason, findings: limits.findings, count: counts[key])
             changed.setOver(nil)
             changed.set("status", TrackerStatus.working.rawValue)
             note = "stage \(key) limits anew by owner" + (was.isEmpty ? "" : " (was \(was))")
@@ -5378,7 +5668,11 @@ actor TrackerDesk {
             var all = doc.stageCounts
             foldClock(number, into: &all)
             var counts = TrackerStageLimits.reset(all, from: key, order: cycle.order)
-            if cycle.stage(key)?.limits.isEmpty == false { counts[key] = TrackerStageCount(rounds: 1) }
+            // On a stage with findings the round is open: its result is
+            // what the owner asked for (task 269).
+            if let limits = cycle.stage(key)?.limits, !limits.isEmpty {
+                counts[key] = TrackerStageCount(rounds: 1, reviewed: limits.findings ? 0 : nil)
+            }
             changed.setStageCounts(counts, order: cycle.order)
             changed.setOver(nil)
         }

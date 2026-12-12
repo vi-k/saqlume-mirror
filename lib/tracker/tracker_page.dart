@@ -772,6 +772,7 @@ String trackerNoted(
 }) {
   final said = text.trim();
   if (_stageNoted(words, said, stageName) case final stage?) return stage;
+  if (_reviewNoted(words, said) case final review?) return review;
   if (said == 'created') return words.todoTrackerNoteCreated;
   if (said == 'released by owner') {
     return words.todoTrackerNoteReleasedByOwner;
@@ -944,6 +945,17 @@ final _stageAcceptedQuoting = RegExp(
 );
 final _stageReturned = RegExp('^returned to stage $_stageKey by owner\$');
 final _reviewWithdrawn = RegExp(r'^review withdrawn by (.+)$');
+// At a gate the task waited at, the session took the task back to make the
+// change the owner asked for there (task 269).
+final _reviewWithdrawnForRework = RegExp(
+  r'^review withdrawn for rework by (.+)$',
+);
+// A round of review begun, and one that was none (task 269): the name of
+// the latter runs to the first «: », as the helper reads it.
+final _roundBegun = RegExp(
+  '^round ([1-9][0-9]{0,3}) of stage $_stageKey by (.+)\$',
+);
+final _noRound = RegExp('^no round at stage $_stageKey by (.+?): (.+)\$');
 final _gatePassed = RegExp('^gate $_stageKey passed: mode auto\$');
 final _closedAtStage = RegExp('^closed at stage $_stageKey\$');
 final _atGate = RegExp('^at gate $_stageKey by (.+)\$');
@@ -998,6 +1010,15 @@ String? _stageNoted(
   if (_reviewWithdrawn.firstMatch(said) case final m?) {
     return words.trackerNoteReviewWithdrawn(m[1]!);
   }
+  if (_reviewWithdrawnForRework.firstMatch(said) case final m?) {
+    return words.trackerNoteReviewWithdrawnForRework(m[1]!);
+  }
+  if (_roundBegun.firstMatch(said) case final m?) {
+    return words.trackerNoteRoundBegun(m[3]!, int.parse(m[1]!), name(m[2]!));
+  }
+  if (_noRound.firstMatch(said) case final m?) {
+    return words.trackerNoteNoRound(m[2]!, name(m[1]!), m[3]!);
+  }
   if (_gatePassed.firstMatch(said) case final m?) {
     return words.trackerNoteGatePassed(name(m[1]!));
   }
@@ -1030,6 +1051,109 @@ String? _stageNoted(
     return words.trackerNoteStage(m[2]!, name(m[1]!));
   }
   return null;
+}
+
+/// The first line of a note of a round's result (task 269), the name
+/// running to the first «: »:
+/// `findings [corrected ]of round <N> at stage <key> by <name>: <who>`.
+final _reviewHead = RegExp(
+  '^findings( corrected)? of round ([1-9][0-9]{0,3}) at stage $_stageKey '
+  'by (.+?): (.+)\$',
+);
+// A finding of it: `- <verdict> <rule or -> <fate>: <title>`.
+final _reviewFinding = RegExp(r'^- (\S+) (\S+) (\S+): (.+)$');
+
+/// What a note of a round's result says (task 269), in [words]: a line
+/// with what the findings came to, the models under it, and the findings
+/// one a line, each with its verdict, the point of the bar that decided
+/// it and what became of it. A line it does not know is passed over, as
+/// the helper reads it; a finding of a verdict it does not know is shown
+/// as written. None for any other note.
+String? _reviewNoted(AppLocalizations words, String said) {
+  final lines = said.replaceAll('\r', '').split('\n');
+  final head = _reviewHead.firstMatch(lines.first.trimRight());
+  if (head == null) return null;
+  var defects = 0, notDefects = 0, unconfirmed = 0;
+  String? models;
+  final findings = <String>[];
+  for (final line in lines.skip(1).map((line) => line.trimRight())) {
+    if (line.startsWith('models: ')) {
+      models = _reviewModels(words, line.substring('models: '.length));
+      continue;
+    }
+    final m = _reviewFinding.firstMatch(line);
+    if (m == null) continue;
+    final verdict = switch (m[1]!) {
+      'defect' => words.trackerNoteFindingDefect,
+      'not_defect' => words.trackerNoteFindingNotDefect,
+      'unconfirmed' => words.trackerNoteFindingUnconfirmed,
+      _ => null,
+    };
+    switch (m[1]!) {
+      case 'defect':
+        defects++;
+      case 'not_defect':
+        notDefects++;
+      case 'unconfirmed':
+        unconfirmed++;
+    }
+    if (verdict == null) {
+      findings.add(line);
+      continue;
+    }
+    final fate = switch (m[3]!) {
+      'fix' => words.trackerNoteFindingFix,
+      'task' => words.trackerNoteFindingTask,
+      'offer' => words.trackerNoteFindingOffer,
+      _ => null,
+    };
+    final marks = [verdict, if (m[2] != '-') m[2]!, ?fate].join(', ');
+    findings.add('- $marks: ${m[4]!}');
+  }
+  final counts = [
+    if (defects > 0) words.trackerNoteReviewDefects(defects),
+    if (notDefects > 0) words.trackerNoteReviewNotDefects(notDefects),
+    if (unconfirmed > 0) words.trackerNoteReviewUnconfirmed(unconfirmed),
+  ];
+  final found = counts.isEmpty
+      ? words.trackerNoteReviewNone
+      : counts.join(', ');
+  final round = int.parse(head[2]!);
+  final reviewer = head[5]!;
+  final title = head[1] != null
+      ? words.trackerNoteReviewCorrected(round, reviewer, found)
+      : words.trackerNoteReview(round, reviewer, found);
+  return [
+    [title, ?models].join('  \n'),
+    if (findings.isNotEmpty) findings.join('\n'),
+  ].join('\n\n');
+}
+
+/// The models of a round in [words]; none when no reviewer is named. The
+/// line says `reviewer <model> [<effort>], judge <model>, author <model>`.
+String? _reviewModels(AppLocalizations words, String line) {
+  String? reviewer, judge, author;
+  for (final part in line.split(', ')) {
+    final named = part.split(' ').where((word) => word.isNotEmpty).toList();
+    if (named.length < 2) continue;
+    final model = named.skip(1).join(' ');
+    switch (named.first) {
+      case 'reviewer':
+        reviewer = model;
+      case 'judge':
+        judge = model;
+      case 'author':
+        author = model;
+    }
+  }
+  if (reviewer == null) return null;
+  return words.trackerNoteReviewModels(
+    [
+      words.trackerNoteReviewReviewer(reviewer),
+      if (judge != null) words.trackerNoteReviewJudge(judge),
+      if (author != null) words.trackerNoteReviewAuthor(author),
+    ].join(', '),
+  );
 }
 
 /// How a line of a request fared in a session's edit of it.

@@ -101,6 +101,12 @@ void main() {
       .map((element) => (element.widget as Text).data)
       .firstOrNull;
 
+  String? place() => find
+      .byKey(const ValueKey('image-file-place'))
+      .evaluate()
+      .map((element) => (element.widget as Text).data)
+      .firstOrNull;
+
   String? note() => find
       .byKey(const ValueKey('image-file-note'))
       .evaluate()
@@ -159,13 +165,99 @@ void main() {
     await show(
       tester,
       meanwhile: () async {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        // The read at once, of the picture before the change.
+        await _read(tester);
         // Before the watch's first look, told by no event.
         File(path).writeAsBytesSync(larger);
         watcher.heard!.complete();
+        await _read(tester, ended: 1);
       },
     );
     expect(size(), '5 × 4');
+  });
+
+  testWidgets('the picture is shown before its watch hears: a busy '
+      'fseventsd held the watch\'s start for seconds', (tester) async {
+    File(path).writeAsBytesSync(small);
+    watcher.holdReady = true;
+    await show(tester);
+    expect(note(), isNull);
+    expect(size(), '3 × 2');
+  });
+
+  testWidgets('the same picture read again once its watch hears says the '
+      'pictures beside it come meanwhile (codex review, round 1)', (
+    tester,
+  ) async {
+    File(path).writeAsBytesSync(small);
+    watcher.holdReady = true;
+    await show(tester);
+    expect(size(), '3 × 2');
+    expect(place(), isNull);
+    await tester.runAsync(() async {
+      File('${room.path}/after.png').writeAsBytesSync(small);
+      watcher.heard!.complete();
+      await _read(tester, ended: 1);
+    });
+    await tester.pump();
+    expect(place(), '2 of 2 · ');
+  });
+
+  testWidgets('the read at once shows the picture though the read once the '
+      'watch hears began meanwhile (codex review, round 3)', (tester) async {
+    File(path).writeAsBytesSync(small);
+    watcher.holdReady = true;
+    final reads = <Completer<Uint8List>>[];
+    final outside = Zone.current;
+    Future<void> until(bool Function() done) async {
+      for (var i = 0; i < 2500 && !done(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 2));
+      }
+      expect(done(), isTrue);
+    }
+
+    ImageFileViewState view() =>
+        tester.state<ImageFileViewState>(find.byType(ImageFileView));
+    tester.view
+      ..physicalSize = const Size(400, 300)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(
+      () => IOOverrides.runZoned(
+        () async {
+          await tester.pumpWidget(
+            MaterialApp(
+              locale: const Locale('en'),
+              localizationsDelegates: localizationDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: Material(
+                child: ImageFileView(
+                  path: path,
+                  watcher: watcher,
+                  settle: Duration.zero,
+                ),
+              ),
+            ),
+          );
+          await until(() => reads.length == 1);
+          // The watch hears while the read at once is under way, as a watch
+          // kept from before hears at once.
+          watcher.heard!.complete();
+          await until(() => reads.length == 2);
+          reads[0].complete(small);
+          await until(() => view().readsEnded == 1);
+        },
+        createFile: (name) => name == path
+            ? _HeldFile(name, reads)
+            : outside.run(() => File(name)),
+      ),
+    );
+    await tester.pump();
+    expect(size(), '3 × 2');
+    await tester.runAsync(() async {
+      reads[1].complete(small);
+      await until(() => view().readsEnded == 2);
+    });
   });
 
   testWidgets('no file says so', (tester) async {
@@ -367,14 +459,20 @@ void main() {
 
 /// Real reads and decodes take real time.
 /// Lets the view read its file, in real time: until it has ended more than
-/// [ended] reads, five seconds at the most. A fixed 200 ms fell short under
-/// the full check's load (2026-11-30, 2026-12-04): «Command-0 shows a large
-/// picture…» found no picture to measure.
+/// [ended] reads and every read begun, five seconds at the most. A fixed
+/// 200 ms fell short under the full check's load (2026-11-30, 2026-12-04):
+/// «Command-0 shows a large picture…» found no picture to measure. Every
+/// read begun, not only one more: the file is read at once and again once
+/// the watch hears, and a change waited for the second, of the bytes
+/// before it, and looked before its own read ended.
 Future<void> _read(WidgetTester tester, {int ended = 0}) async {
   final view = find.byType(ImageFileView);
   for (var i = 0; i < 250; i++) {
     await Future<void>.delayed(const Duration(milliseconds: 20));
-    if (tester.state<ImageFileViewState>(view).readsEnded > ended) return;
+    final state = tester.state<ImageFileViewState>(view);
+    if (state.readsEnded > ended && state.readsEnded == state.readsBegun) {
+      return;
+    }
   }
 }
 
@@ -403,4 +501,24 @@ class _Watcher extends FolderWatcher {
       holdReady ? (heard ??= Completer<void>()).future : Future.value();
 
   void close() => unawaited(_changes.close());
+}
+
+/// A file whose reads wait for the case: each read is a completer in
+/// [reads], completed when the case says.
+class _HeldFile implements File {
+  _HeldFile(this.path, this.reads);
+
+  @override
+  final String path;
+  final List<Completer<Uint8List>> reads;
+
+  @override
+  Future<Uint8List> readAsBytes() {
+    final read = Completer<Uint8List>();
+    reads.add(read);
+    return read.future;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

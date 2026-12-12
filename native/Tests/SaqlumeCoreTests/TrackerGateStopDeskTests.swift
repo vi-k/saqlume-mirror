@@ -18,8 +18,18 @@ final class TrackerGateStopDeskTests: XCTestCase {
     private let a = TrackerAgent(holder: "claude A", author: "session a")
 
     /// The standard cycle: requirements and design gates, the trial a gate
-    /// on entry, review three rounds.
-    private let workflow = TrackerWorkflowChoice.standard(.en)
+    /// on entry, review three rounds; review asks no result of its rounds,
+    /// so that a step onto it past its limit stops there. With `findings`,
+    /// as the standard review has since task 269, the step goes on and
+    /// begins no round (`testAnAcceptedTrialGoesOntoASpentReviewWithFindings`).
+    private let workflow: TrackerWorkflowChoice = {
+        let text = TrackerWorkflowStandard.text(.en)
+            .replacingOccurrences(of: "rounds: 3, limit: 4h, findings}", with: "rounds: 3, limit: 4h}")
+        guard case let .success(parsed) = TrackerWorkflow.parse(text),
+            parsed.cycles[.task]?.stage("review")?.limits.findings == false
+        else { fatalError("the workflow without findings does not parse") }
+        return TrackerWorkflowChoice(workflow: parsed, origin: .project, files: [], standardIsNewer: false)
+    }()
 
     override func setUp() {
         super.setUp()
@@ -150,6 +160,21 @@ final class TrackerGateStopDeskTests: XCTestCase {
         try await say(desk, "#1 продолжай")
         _ = try await desk.apply(step("review"))
         assertOnReview()
+    }
+
+    // Task 269: the standard review asks a result of each round; spent and
+    // closed, the step onto it from the accepted trial goes on with no
+    // round begun and no stop, and no "continue" is asked.
+    func testAnAcceptedTrialGoesOntoASpentReviewWithFindings() async throws {
+        let desk = try await onTrialPastReview()
+        _ = try await desk.apply(handOver())
+        try await say(desk, "#1 trial принимаю")
+        _ = try await desk.apply(
+            .agentStage(number: 1, by: a, stage: "review", skip: nil, workflow: .standard(.en), expecting: nil))
+        assertOnReview()
+        XCTAssertEqual(value("rounds"), "review 3")
+        // A task from before findings: no round begun, none owed.
+        XCTAssertNil(value("reviewed"))
     }
 
     // Task 86: "continue" before the stop counts for nothing (В1), the

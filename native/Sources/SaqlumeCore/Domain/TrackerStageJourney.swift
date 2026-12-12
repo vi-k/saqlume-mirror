@@ -2,9 +2,10 @@ import Foundation
 
 /// How a wait for the owner ended: their word in the feed, an acceptance
 /// (pressed, on their words or by a change to auto), the handing over
-/// withdrawn, the task sent back, or the task closed or let go.
+/// withdrawn, withdrawn for the owner's asking to change the work there
+/// (`rework`, task 269), the task sent back, or the task closed or let go.
 enum TrackerWaitEnd: String, Equatable, Sendable {
-    case word, accepted, withdrawn, returned, closed
+    case word, accepted, withdrawn, rework, returned, closed
 }
 
 /// One wait for the owner: from a handing over to its end; open while the
@@ -62,6 +63,17 @@ struct TrackerStageReturn: Equatable, Sendable {
     let words: [String]
 }
 
+/// A return to a stage, or a change asked at it: its task, its time, and
+/// its number among the task's returns to the stage in that minute (task
+/// 163).
+struct TrackerStageReturnTime: Equatable, Sendable {
+    let task: Int
+    let at: Date
+    let nth: Int
+    /// Its time as the feed writes it, which a rule's marks name it by.
+    var stamp = ""
+}
+
 /// A task's way through the stages of its cycle, read from its feed: the
 /// notes the desk writes (`agentStage`, `acceptStage`, `returnToStage`,
 /// `setTaskStatus`, `setMode`) and the owner's entries. Minutes are all the
@@ -70,6 +82,10 @@ struct TrackerStageReturn: Equatable, Sendable {
 struct TrackerStageJourney: Equatable, Sendable {
     var visits: [TrackerStageVisit] = []
     var returns: [TrackerStageReturn] = []
+    /// The changes the owner asked for at a gate the task waited at, made
+    /// there (`review withdrawn for rework by`, task 269): a return to the
+    /// stage from itself, apart from [returns], which read as before.
+    var reworks: [TrackerStageReturn] = []
     /// The stages passed over, each with its reason.
     var skipped: [String: String] = [:]
     /// When it was closed done; nil while it is not.
@@ -89,6 +105,21 @@ struct TrackerStageJourney: Equatable, Sendable {
             counted[back.at, default: 0] += 1
             return (back, counted[back.at] ?? 1)
         }
+    }
+
+    /// The returns to [stage] and then its reworks, numbered as
+    /// `returns(to:)` numbers them: a rework goes after the returns of its
+    /// minute, so a rule's marks name the returns they named before (task
+    /// 269).
+    func returnsAndReworks(to stage: String) -> [(back: TrackerStageReturn, nth: Int)] {
+        var list = returns(to: stage)
+        var counted: [Date: Int] = [:]
+        for (back, nth) in list { counted[back.at] = max(counted[back.at] ?? 0, nth) }
+        for back in reworks where back.to == stage {
+            counted[back.at, default: 0] += 1
+            list.append((back, counted[back.at] ?? 1))
+        }
+        return list
     }
 
     /// The stage it is on, still under way.
@@ -183,6 +214,8 @@ struct TrackerStageJourney: Equatable, Sendable {
                 handOver(at)
             } else if text.hasPrefix("review withdrawn by ") {
                 endWait(at, .withdrawn)
+            } else if text.hasPrefix("review withdrawn for rework by ") {
+                rework(at)
             } else if text == "released by owner" {
                 // The owner's release of a session leaves its task on review
                 // (`TrackerDesk.letGo(epic:)`): the wait goes on (codex
@@ -240,6 +273,17 @@ struct TrackerStageJourney: Equatable, Sendable {
             journey.visits.append(TrackerStageVisit(stage: key, entered: at))
             words = []
             journey.lastEvent = at
+        }
+
+        /// The owner asked to change the work at the gate the task waits at,
+        /// and the session took it up there (task 269): their words since
+        /// the handing over are its reason, as a return's are.
+        mutating func rework(_ at: Date) {
+            guard let stage = journey.current?.stage else { return }
+            journey.reworks.append(
+                TrackerStageReturn(to: stage, from: stage, at: moment, stamp: stamp, byOwner: false, words: words))
+            endWait(at, .rework)
+            words = []
         }
 
         mutating func handOver(_ at: Date) {

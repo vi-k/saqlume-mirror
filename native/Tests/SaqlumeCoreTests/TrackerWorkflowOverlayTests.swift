@@ -90,22 +90,33 @@ final class TrackerWorkflowOverlayTests: XCTestCase {
         let task = try XCTUnwrap(composed.cycles[.task])
         // The section changes the rounds and keeps the standard's time.
         let time = try XCTUnwrap(base.cycles[.task]?.stage("review")?.limits.seconds)
-        XCTAssertEqual(task.stage("review")?.limits, TrackerStageLimit(rounds: 5, seconds: time))
+        XCTAssertEqual(
+            task.stage("review")?.limits, TrackerStageLimit(rounds: 5, seconds: time, findings: true))
         XCTAssertEqual(task.stage("build")?.limits, TrackerStageLimit(rounds: nil, seconds: 10800))
         XCTAssertEqual(task.stage("verify")?.limits, TrackerStageLimit.none)
         XCTAssertEqual(task.stage("demo")?.limits, TrackerStageLimit(rounds: 1, seconds: nil))
         XCTAssertTrue(
             composed.warnings.contains {
-                $0.message == "rounds and limit are read in the task cycle alone; ignored."
+                $0.message == "rounds, limit and findings are read in the task cycle alone; ignored."
             })
 
         let cleared = try compose("# Задача\n## Ревью {id: review, limit: none}\n", over: base)
             .get()
         XCTAssertEqual(
             cleared.cycles[.task]?.stage("review")?.limits,
-            TrackerStageLimit(rounds: 3, seconds: nil))
+            TrackerStageLimit(rounds: 3, seconds: nil, findings: true))
         let replaced = try compose("# Задача\n## Ревью {id: review, replace}\n", over: base).get()
         XCTAssertEqual(replaced.cycles[.task]?.stage("review")?.limits, TrackerStageLimit.none)
+
+        // Task 269: a section sets findings on a stage of its own or on the
+        // base's without replace; it cannot take them off, replace does.
+        let findings = try compose(
+            "# Задача\n## Проверка {id: verify, findings}\n## Демо {id: demo, after: verify, findings}\n",
+            over: base
+        ).get()
+        XCTAssertEqual(findings.cycles[.task]?.stage("verify")?.limits, TrackerStageLimit(findings: true))
+        XCTAssertEqual(findings.cycles[.task]?.stage("demo")?.limits, TrackerStageLimit(findings: true))
+        XCTAssertEqual(findings.cycles[.task]?.stage("review")?.limits.findings, true)
     }
 
     // Task 256: `accept` goes as a limit does: a section sets it without

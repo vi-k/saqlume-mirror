@@ -76,6 +76,53 @@ final class TrackerStageLimitsTests: XCTestCase {
         XCTAssertEqual(TrackerStageLimits.anew(over: .stuck), TrackerStageCount(rounds: 1))
     }
 
+    // Task 269: on a stage with findings "Anew" keeps the round whose
+    // result is not handed, and none when every round begun was handed,
+    // whatever stopped the stage; a stage without findings goes as before.
+    func testAnewOnAStageWithFindingsKeepsOnlyAnOpenRound() {
+        let open = TrackerStageCount(rounds: 2, reviewed: 1)
+        let closed = TrackerStageCount(rounds: 2, reviewed: 2)
+        for over in [TrackerOverReason.rounds, .time, .stuck] {
+            XCTAssertEqual(
+                TrackerStageLimits.anew(over: over, findings: true, count: open),
+                TrackerStageCount(rounds: 1, reviewed: 0), "\(over)")
+            XCTAssertEqual(
+                TrackerStageLimits.anew(over: over, findings: true, count: closed),
+                TrackerStageCount(rounds: 0, reviewed: 0), "\(over)")
+        }
+        // A task from before findings owes nothing: no round of it is open.
+        XCTAssertEqual(
+            TrackerStageLimits.anew(over: .time, findings: true, count: TrackerStageCount(rounds: 2)),
+            TrackerStageCount(rounds: 0, reviewed: 0))
+        XCTAssertEqual(
+            TrackerStageLimits.anew(over: .time, findings: false, count: open),
+            TrackerStageCount(rounds: 1))
+    }
+
+    func testARoundIsOpenWhileFewerResultsAreHandedThanRoundsBegun() {
+        XCTAssertTrue(TrackerStageCount(rounds: 1, reviewed: 0).isOpen)
+        XCTAssertFalse(TrackerStageCount(rounds: 1, reviewed: 1).isOpen)
+        XCTAssertFalse(TrackerStageCount(rounds: 0, reviewed: 0).isOpen)
+        XCTAssertFalse(TrackerStageCount(rounds: 3).isOpen)
+        XCTAssertFalse(TrackerStageCount.zero.isOpen)
+    }
+
+    func testTheResultsHandedReadAndWriteTheirKey() {
+        var doc = document("status: working\nstage: review")
+        doc.setStageCounts(
+            ["review": TrackerStageCount(rounds: 2, reviewed: 1), "build": TrackerStageCount(rounds: 1)],
+            order: ["build", "review"])
+        XCTAssertEqual(
+            doc.header.map { "\($0.key)=\($0.value)" },
+            ["status=working", "stage=review", "rounds=build 1, review 2", "reviewed=review 1"])
+        XCTAssertEqual(doc.stageCounts["review"], TrackerStageCount(rounds: 2, reviewed: 1))
+        XCTAssertNil(doc.stageCounts["build"]?.reviewed)
+        // None handed is written: it is not a task from before findings.
+        doc.setStageCounts(["review": TrackerStageCount(rounds: 1, reviewed: 0)], order: ["review"])
+        XCTAssertEqual(doc.stageCounts["review"], TrackerStageCount(rounds: 1, reviewed: 0))
+        XCTAssertEqual(document("reviewed: review x, verify 1").stageCounts, ["verify": TrackerStageCount(reviewed: 1)])
+    }
+
     func testTheCountsReadAndWriteTheirKeysInPlace() {
         var doc = document("status: working\nstage: review\nowner: me")
         XCTAssertEqual(doc.stageCounts, [:])

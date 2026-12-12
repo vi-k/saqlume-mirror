@@ -336,19 +336,42 @@ final class TodoDocument extends ChangeNotifier {
     return done;
   }
 
+  /// Reads the file at once, and again once its folder's watch hears.
+  ///
+  /// The watch starts in the watcher's isolate, which asks `fseventsd` and
+  /// waits for its answer, one watch after another: with `fseventsd` busy
+  /// that took 0.1 to 5 s a folder and 15 s a project's tree on 2026-12-12,
+  /// at a load of 140, and a file opened only after it showed nothing all
+  /// that while. A change before the watch hears is not heard: the second
+  /// read takes it, and takes in nothing when the file is as read.
   Future<void> _open() async {
-    await _watchFolder();
+    final watching = await _startWatch();
     await _reread();
+    if (!watching) return;
+    unawaited(_watcher.ready(todoParent(path)).then((_) => _rereadSoon()));
   }
 
   /// Watches the file's folder, or tries again in [_rewatch] if it is not
   /// there: on macOS a watch of a missing folder hears nothing ever, and
   /// says nothing of it either.
   Future<void> _watchFolder() async {
+    if (!await _startWatch()) return;
+    // The watch starts in the watcher's isolate: a change before that would
+    // not be heard, and the read that follows would miss it.
+    await _watcher.ready(todoParent(path));
+  }
+
+  /// Starts the watch of the file's folder, or tries again in [_rewatch] if
+  /// it is not there; whether a watch was started now, which hears once
+  /// [FolderWatcher.ready] says so.
+  Future<bool> _startWatch() async {
     _rewatchTimer?.cancel();
     final folder = Directory(todoParent(path));
-    if (!await folder.exists()) return _watchLater();
-    if (_closed || _watch != null) return;
+    if (!await folder.exists()) {
+      _watchLater();
+      return false;
+    }
+    if (_closed || _watch != null) return false;
     try {
       _watch = _watcher
           .watch(folder.path)
@@ -358,11 +381,10 @@ final class TodoDocument extends ChangeNotifier {
             onDone: _watchLost,
           );
     } on FileSystemException {
-      return _watchLater();
+      _watchLater();
+      return false;
     }
-    // The watch starts in the watcher's isolate: a change before that would
-    // not be heard, and the read that follows would miss it.
-    await _watcher.ready(folder.path);
+    return true;
   }
 
   /// The watch ended: the folder went, which ends a watch on macOS, or the
