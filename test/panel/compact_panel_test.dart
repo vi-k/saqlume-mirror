@@ -43,6 +43,7 @@ import 'package:saqlume/panel/compact_panel.dart';
 import 'package:saqlume/panel/height_hold.dart';
 import 'package:saqlume/panel/hover_card.dart';
 import 'package:saqlume/panel/panel_host.dart';
+import 'package:saqlume/panel/session_presses.dart' show SessionPresses;
 import 'package:saqlume/shared/charts/metric_chart.dart';
 import 'package:saqlume/shared/charts/state_chart.dart';
 import 'package:saqlume/shared/dialogs/show_session_dialog.dart';
@@ -18037,7 +18038,65 @@ void main() {
         {'session_id': 'a', 'muted': true},
       );
       expect(host.closedConsoles, ['ttys012']);
+      expect(host.closedProjects, [isNull], reason: 'a row with no folder');
       expect(host.activations, isEmpty, reason: 'the press was not on the row');
+    });
+
+    /// The console that goes leaves the page of the session's project in the
+    /// centre (task 299): the main checkout of a worktree, else the folder;
+    /// none for the home folder.
+    test('the project a session not watched leaves its page of', () {
+      AgentSession row({String? cwd, String? project}) => AgentSession.fromJson(
+        agentSessionJson(id: 'a', cwd: cwd, project: project),
+      );
+      expect(SessionPresses.projectOf(row(cwd: '~/dev/kj')), '~/dev/kj');
+      expect(
+        SessionPresses.projectOf(
+          row(cwd: '~/dev/kj/.claude/worktrees/x', project: '~/dev/kj'),
+        ),
+        '~/dev/kj',
+      );
+      expect(SessionPresses.projectOf(row(cwd: '~')), isNull);
+      expect(SessionPresses.projectOf(row(cwd: '~/')), isNull);
+      expect(SessionPresses.projectOf(row(cwd: '  ')), isNull);
+      expect(SessionPresses.projectOf(row()), isNull);
+    });
+
+    testWidgets('stopping to watch a worktree session leaves its project', (
+      tester,
+    ) async {
+      helper.reply('set_session_tracking', {});
+      final host = _RecordingHost();
+      await open(
+        tester,
+        snapshot: snapshotJson(
+          agents: [
+            agentSessionJson(
+              id: 'a',
+              name: 'kj',
+              vendor: 'claude',
+              tty: 'ttys012',
+              jobId: '975e0f1b',
+              cwd: '~/dev/kj/.claude/worktrees/x',
+              project: '~/dev/kj',
+            ),
+          ],
+        ),
+        host: host,
+        withCentre: true,
+      );
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(_row('kj')));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('row-tracking-a')));
+      await tester.pump();
+
+      expect(host.closedConsoles, ['ttys012']);
+      expect(host.closedProjects, ['~/dev/kj']);
     });
 
     /// The owner's word of 2026-10-30: «сразу делать то, что ожидаем. и только
@@ -20844,6 +20903,9 @@ class _RecordingHost implements PanelHost {
   /// The terminal of each conversation the console was asked to close for.
   final List<String> closedConsoles = [];
 
+  /// The project each of [closedConsoles] was to leave its page of.
+  final List<String?> closedProjects = [];
+
   /// The job of each conversation whose console was asked to close.
   final List<String> closedJobs = [];
 
@@ -20911,8 +20973,9 @@ class _RecordingHost implements PanelHost {
   final List<void Function()?> drops = [];
 
   @override
-  Future<bool> closeConsole(String tty) async {
+  Future<bool> closeConsole(String tty, {String? project}) async {
     closedConsoles.add(tty);
+    closedProjects.add(project);
     return true;
   }
 

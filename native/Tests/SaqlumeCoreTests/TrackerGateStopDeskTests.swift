@@ -335,8 +335,8 @@ final class TrackerGateStopDeskTests: XCTestCase {
 
     // The same with the owner's word instead of the button (the comparison
     // of reviewers, N3): their «продолжай» answers the call, the session
-    // steps onto the gate again and the note says the stage counted anew on
-    // the owner's word; the acceptance said after it counts.
+    // steps onto the gate again and the note says it goes on on the owner's
+    // word (task 288); the acceptance said after it counts.
     func testAnAcceptanceAfterAContinueWordOnTheSameGateCounts() async throws {
         let desk = try await working(on: "trial", entered: "requirements, design, build, trial")
         _ = try await desk.apply(handOver(reason: "какой знак взять?"))
@@ -344,7 +344,27 @@ final class TrackerGateStopDeskTests: XCTestCase {
         _ = try await desk.apply(step("trial"))
         XCTAssertEqual(value("status"), "working")
         XCTAssertNil(value("over"))
-        XCTAssertTrue(notes().contains { $0.contains("counted anew") }, "\(notes())")
+        XCTAssertTrue(notes().contains("stage trial goes on by a on the owner's word: #1 продолжай"), "\(notes())")
+        try await say(desk, "#1 trial принимаю")
+        _ = try await desk.apply(step("review"))
+        XCTAssertEqual(value("stage"), "review")
+    }
+
+    // A task file from before task 288 notes the word «counted anew»: the
+    // acceptance said after it counts as well.
+    func testAnAcceptanceAfterAnOldContinueNoteCounts() async throws {
+        let desk = try await working(on: "trial", entered: "requirements, design, build, trial")
+        _ = try await desk.apply(handOver(reason: "какой знак взять?"))
+        try await say(desk, "#1 продолжай")
+        _ = try await desk.apply(step("trial"))
+        let file = tracker + "/1-zadacha/task.md"
+        let text = try String(contentsOfFile: file, encoding: .utf8)
+        let new = "stage trial goes on by a on the owner's word: #1 продолжай"
+        XCTAssertTrue(text.contains(new), text)
+        try text.replacingOccurrences(
+            of: new, with: "stage trial counted anew by a on the owner's word: #1 продолжай"
+        ).write(toFile: file, atomically: false, encoding: .utf8)
+        await desk.rescan()
         try await say(desk, "#1 trial принимаю")
         _ = try await desk.apply(step("review"))
         XCTAssertEqual(value("stage"), "review")
@@ -387,8 +407,8 @@ final class TrackerGateStopDeskTests: XCTestCase {
 
     // The same stop of review answered in words (the review of task 291,
     // round 1, finding 2): «продолжай», the session's step onto the trial
-    // notes review counted anew on the owner's word, and the acceptance
-    // said after it counts, as after the button.
+    // notes half an hour more for review on the owner's word (task 288), and
+    // the acceptance said after it counts, as after the button.
     func testAnAcceptanceAfterAContinueWordOnAStopAheadCounts() async throws {
         let desk = try await taskDesk([
             "status": "working", "session": a.holder, "mode": "interactive", "workflow": "1",
@@ -401,7 +421,8 @@ final class TrackerGateStopDeskTests: XCTestCase {
         try await say(desk, "#1 продолжай")
         _ = try await desk.apply(step("trial"))
         XCTAssertNil(value("over"))
-        XCTAssertTrue(notes().contains { $0.hasPrefix("stage review counted anew") }, "\(notes())")
+        XCTAssertTrue(
+            notes().contains { $0.hasPrefix("stage review half an hour more by a on the owner's word") }, "\(notes())")
         try await say(desk, "#1 trial принимаю")
         _ = try await desk.apply(step("review"))
         XCTAssertEqual(value("stage"), "review")

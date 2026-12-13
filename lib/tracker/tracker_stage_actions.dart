@@ -544,6 +544,17 @@ TrackerStageActions _limitActions(
   );
 }
 
+/// What the owner's «continue» gives at a stop of [actions] (task 288),
+/// the selector of `trackerLimitByWordGives`: `round` where the first item
+/// of «Continue ▾» is «One more round», `minutes` where it is «30 more
+/// minutes», `other` at the session's call, whose «Continue» only goes on.
+String trackerLimitWordGives(TrackerStageActions actions) =>
+    switch (actions.over) {
+      TrackerOverReason.stuck || null => 'other',
+      _ when actions.moreTimeOnly => 'minutes',
+      _ => 'round',
+    };
+
 /// The line over the buttons of a task stopped at a stage's limit (task
 /// 72): its rounds used, its time run out, or its session calling; none
 /// when it did not stop.
@@ -862,12 +873,16 @@ class _TrackerStageButtonsState extends State<TrackerStageButtons> {
     // (task 231), unless a question holds it (task 267), named with the
     // task's number: the session may wait at another gate as well (the
     // first review of task 231, finding 10).
+    // The word gives what the first item of «Continue ▾» does, and the
+    // line says which (task 288): one more round, half an hour more, or,
+    // at the session's call, just going on.
     final byWord = actions.over != null
         ? (actions.byWord && actions.phrase != null && !actions.held
-              ? words.trackerLimitAcceptOrContinueByWord(
-                  '#${actions.number} ${actions.phrase}',
-                )
-              : words.trackerLimitContinueByWord)
+                  ? words.trackerLimitAcceptOrContinueByWord(
+                      '#${actions.number} ${actions.phrase}',
+                    )
+                  : words.trackerLimitContinueByWord) +
+              words.trackerLimitByWordGives(trackerLimitWordGives(actions))
         : trackerStageByWordLine(words, actions);
     final asked = actions.held
         ? words.trackerStageAnswerFirst(actions.asked.first)

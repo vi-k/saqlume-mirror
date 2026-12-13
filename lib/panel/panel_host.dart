@@ -71,8 +71,10 @@ abstract interface class PanelHost {
     void Function()? onDropped,
   });
 
-  /// Closes the console when it shows this terminal.
-  Future<bool> closeConsole(String tty);
+  /// Closes the console when it shows this terminal. When it was the one in
+  /// the centre, the centre shows the page of [project], a folder as the
+  /// snapshot writes it, or the overview with none (task 299).
+  Future<bool> closeConsole(String tty, {String? project});
 
   /// Closes the console that shows this job, when one does: the job works on
   /// with no terminal. True when one closed.
@@ -447,12 +449,20 @@ final class WindowPanelHost implements PanelHost {
   }
 
   /// «Не отслеживать»: the console on [tty] goes; when it was the one in the
-  /// centre, the centre shows the overview. The page under the console is not
-  /// what the owner was looking at.
+  /// centre, the centre shows the page of the session's [project], and the
+  /// overview when it has none. The page under the console is not what the
+  /// owner was looking at; the session's project is (task 299: «показывать
+  /// страницу проекта, когда я перевожу сессию в неотслеживаемые»).
   @override
-  Future<bool> closeConsole(String tty) async {
+  Future<bool> closeConsole(String tty, {String? project}) async {
     final wasShown = await _consoles.close(tty);
-    if (wasShown) _controller.openSection(DashboardSection.overview);
+    if (wasShown) {
+      if (project != null) {
+        _controller.showProject(project);
+      } else {
+        _controller.openSection(DashboardSection.overview);
+      }
+    }
     return wasShown;
   }
 

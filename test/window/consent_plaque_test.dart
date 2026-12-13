@@ -1530,7 +1530,7 @@ class _RecordingHost implements PanelHost {
   }
 
   @override
-  Future<bool> closeConsole(String tty) async => false;
+  Future<bool> closeConsole(String tty, {String? project}) async => false;
 
   @override
   Future<bool> closeConsoleShowing(String jobId) async => false;

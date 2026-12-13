@@ -3154,7 +3154,6 @@ actor TrackerDesk {
         var changed = doc
         var notes: [String] = []
         var over = doc.over
-        var anewStage: String?
 
         if let reason = post.noRound {
             guard !results.isEmpty || (counts[key]?.reviewed ?? 0) > 0 else {
@@ -3189,19 +3188,16 @@ actor TrackerDesk {
                     throw stopRefusal(number, stop, counts: counts, workflow: workflow, doc: doc)
                 }
                 if doc.status == .review { notes.append("review withdrawn by \(by.name)") }
-                notes.append(
-                    anewNote(number, doc: doc, stage: stop.stage, onIt: doc.stage == stop.stage, cycle: cycle,
-                        by: by, words: words))
-                counts[stop.stage] = TrackerStageLimits.anew(
-                    over: stop.reason, findings: cycle.stage(stop.stage)?.limits.findings == true,
-                    count: counts[stop.stage])
-                anewStage = stop.stage
+                notes.append(wordNote(number, doc: doc, stop: stop, cycle: cycle, by: by, words: words))
+                // As their Continue › One more round (task 288).
+                counts[stop.stage] = TrackerStageLimits.goOn(
+                    counts[stop.stage], over: stop.reason, limit: cycle.stage(stop.stage)?.limits ?? .none)
                 over = nil
                 changed.set("status", TrackerStatus.working.rawValue)
                 if doc.status == .review { clockStart[number] = clock() }
                 (begun, handed) = state(counts)
-                // The session could not know the count the owner's word
-                // began anew: the round it named is the next.
+                // A round open after the owner's word, of another stage's
+                // stop: its result first.
                 guard begun == handed else {
                     throw TrackerRefusal.noRound(number, accepts: begun, last: handed, corrected: false)
                 }
@@ -3217,7 +3213,7 @@ actor TrackerDesk {
                 changed.set("wait", String(doc.wait + 1))
                 changed.dropAcceptance()
                 changed.setOver(TrackerStageOver(stage: key, reason: .rounds))
-                foldClock(number, into: &counts, dropping: anewStage)
+                foldClock(number, into: &counts)
                 changed.setStageCounts(counts, order: cycle.order)
                 let allowed = (limits.rounds ?? 0) + (counts[key]?.extraRounds ?? 0)
                 notes.append("ready for review by \(by.name): stage \(key) reached its limit of \(allowed) rounds")
@@ -3242,7 +3238,7 @@ actor TrackerDesk {
                             author: post.author),
                         bar: post.bar ?? [], findings: post.findings ?? [], corrected: post.corrected)))
         }
-        foldClock(number, into: &counts, dropping: anewStage)
+        foldClock(number, into: &counts)
         changed.setStageCounts(counts, order: cycle.order)
         changed.setOver(over)
         var out = TrackerFormat.replacingHeader(in: text, with: changed)
@@ -5091,16 +5087,16 @@ actor TrackerDesk {
         var status = isTask ? doc.status ?? .open : nil
         // Task 72: the limits of the stage stepped onto, the counts and the
         // stop the owner has not answered yet. Their "continue", which the
-        // tracker reads itself (task 170), counts the stopped stage anew, as
-        // their Continue › Anew does; else
+        // tracker reads itself (task 170), gives the stopped stage what
+        // their Continue › One more round does (task 288); else
         // a stop on review holds every step, and one for time holds a new
         // round of its stage.
         let limits = isTask ? cycle.stage(key)?.limits ?? .none : .none
         var counts = isTask ? doc.stageCounts : [:]
         var over = isTask ? doc.over : nil
         var resumed: String?
-        // The clock's seconds the step writes: none of a stage counted anew.
-        var anewStage: String?
+        // The stop the owner's "continue" answered (task 288).
+        var answered: TrackerStageOver?
         // The gate the task stands on, forward from which the step goes: the
         // owner's acceptance of it decides the step (task 170).
         let gateAhead: String? = before.stage.flatMap { gate in
@@ -5128,10 +5124,9 @@ actor TrackerDesk {
             if ownStop, answer.accepted != nil || doc.accepted == gateAhead, doc.status == .review {
                 over = nil
             } else if let words = answer.goesOn {
-                counts[stop.stage] = TrackerStageLimits.anew(
-                    over: stop.reason, findings: cycle.stage(stop.stage)?.limits.findings == true,
-                    count: counts[stop.stage])
-                anewStage = stop.stage
+                counts[stop.stage] = TrackerStageLimits.goOn(
+                    counts[stop.stage], over: stop.reason, limit: cycle.stage(stop.stage)?.limits ?? .none)
+                answered = stop
                 over = nil
                 resumed = words
                 if status == .review { status = .working }
@@ -5176,22 +5171,27 @@ actor TrackerDesk {
         // task 72, finding 2). The session's own call does not end it: a
         // task let go after it and taken again stops here too (the model's
         // SpentHoldsARound).
-        // The owner's word counts the stopped stage anew, not the one the
-        // step goes to, and the time of another stage running out stops no
-        // stage but its own (the codex review of task 72, round 2).
-        if isTask, anewStage != key, over.map({ $0.reason == .stuck || $0.stage != key }) ?? true,
+        // The owner's word answers the stopped stage, not the one the step
+        // goes to, and the time of another stage running out stops no stage
+        // but its own (the codex review of task 72, round 2). Their word
+        // for time gives half an hour, which the step onto that stage is
+        // held to as after their button (task 288). Their word at the
+        // session's call, the session stepping back onto the stage it
+        // stands on, goes on with the work begun and begins no round
+        // (task 288, the review of its design, finding 3): the clock's tick
+        // holds it to the time as after Continue.
+        let resumesWork = answered.map { $0.reason == .stuck && $0.stage == key } == true && before.stage == key
+        if isTask, !resumesWork, over.map({ $0.reason == .stuck || $0.stage != key }) ?? true,
             doc.status == .working || doc.status == .review,
             limits.seconds != nil
         {
             let worked = (counts[key]?.worked ?? 0) + pendingSeconds(number, stage: key)
             if TrackerStageLimits.timeIsOut(worked: worked, count: counts[key], limit: limits) {
-                // The owner's word for another stop is taken all the same:
-                // its stage counted anew, written with the stop (the codex
-                // review of task 72, round 3).
-                let taken = resumed.map { words in
-                    (counts: counts, dropping: anewStage, note: anewNote(
-                        number, doc: doc, stage: anewStage ?? key, onIt: before.stage == anewStage,
-                        cycle: cycle, by: by, words: words))
+                // The owner's word for a stop is taken all the same, written
+                // with the stop (the codex review of task 72, round 3).
+                var taken: (counts: [String: TrackerStageCount], dropping: String?, note: String)?
+                if let words = resumed, let stop = answered {
+                    taken = (counts, nil, wordNote(number, doc: doc, stop: stop, cycle: cycle, by: by, words: words))
                 }
                 // The gate the step leaves, accepted, stays accepted for the
                 // owner's "continue" alone (task 231), as at a limit of rounds.
@@ -5321,12 +5321,9 @@ actor TrackerDesk {
             try requirePublishable(item, doc, accepted: after.accepted, cycle: cycle)
         }
         var notes: [String] = []
-        if let resumed {
+        if let resumed, let answered {
             if doc.status == .review { notes.append("review withdrawn by \(by.name)") }
-            let stage = doc.over?.stage ?? key
-            notes.append(
-                anewNote(number, doc: doc, stage: stage, onIt: before.stage == stage, cycle: cycle, by: by,
-                    words: resumed))
+            notes.append(wordNote(number, doc: doc, stop: answered, cycle: cycle, by: by, words: resumed))
             // Work goes on from the owner's word: the time before it waited.
             if doc.status == .review { clockStart[number] = clock() }
         }
@@ -5343,7 +5340,7 @@ actor TrackerDesk {
         let next = TrackerStageLimits.rounds(counts[key], onIt: before.stage == key) + 1
         let mayBegin = TrackerStageLimits.mayBegin(round: next, count: counts[key], limit: limits)
         let beginsNone = limits.findings && before.stage != key && !mayBegin
-        if isTask, !limits.isEmpty, !goesOn, !beginsNone {
+        if isTask, !limits.isEmpty, !goesOn, !beginsNone, !resumesWork {
             guard mayBegin else {
                 var stopped = doc
                 let stop = TrackerStageOver(stage: key, reason: .rounds)
@@ -5363,7 +5360,7 @@ actor TrackerDesk {
                     stopped.dropAcceptance()
                 }
                 stopped.setOver(stop)
-                foldClock(number, into: &counts, dropping: anewStage)
+                foldClock(number, into: &counts)
                 stopped.setStageCounts(counts, order: cycle.order)
                 let allowed = (limits.rounds ?? 0) + (counts[key]?.extraRounds ?? 0)
                 notes.append(
@@ -5397,7 +5394,7 @@ actor TrackerDesk {
         // same stage too: a withdrawal (codex review of task 267, round 2).
         changed.advice = nil
         if isTask {
-            foldClock(number, into: &counts, dropping: anewStage)
+            foldClock(number, into: &counts)
             // A task from before the limits leaving the stage it stood on
             // takes its first round there with it (the codex review of task
             // 72, round 2).
@@ -5497,20 +5494,16 @@ actor TrackerDesk {
             said = "stopped \(Self.label(item, doc)) at stage \"\(name)\", whose time ran out: stop what "
                 + "runs and wait for their word."
         case .oneMore:
-            if stop.reason != .stuck {
-                counts[key] = TrackerStageLimits.oneMore(counts[key], over: stop.reason, limit: limits)
-            }
+            counts[key] = TrackerStageLimits.goOn(counts[key], over: stop.reason, limit: limits)
             changed.setOver(nil)
             changed.set("status", TrackerStatus.working.rawValue)
-            let more =
-                stop.reason == .stuck
-                ? "goes on" : stop.reason == .time || limits.rounds == nil ? "half an hour more" : "one more round"
+            let more = Self.goOnWords(stop.reason, limits: limits)
             note = "stage \(key) \(more) by owner"
             said = stop.reason == .stuck
                 ? "let \(Self.label(item, doc)) go on at stage \"\(name)\": go on with it."
                 : "gave stage \"\(name)\" of \(Self.label(item, doc)) \(more): go on with it."
         case .anew:
-            let was = Self.countBeforeAnew(
+            let was = Self.countBefore(
                 counts[key], worked: (counts[key]?.worked ?? 0) + pendingSeconds(number, stage: key),
                 onIt: doc.stage == key, limits: limits)
             counts[key] = TrackerStageLimits.anew(
@@ -5683,15 +5676,30 @@ actor TrackerDesk {
     /// so and the live holder hears to finish what runs and begin nothing
     /// new. The events, which the caller gives `lastEvents`.
     @discardableResult
-    /// The note of the owner's word taken as "Anew" for stage [stage].
-    private func anewNote(
-        _ number: Int, doc: TrackerDocument, stage: String, onIt: Bool, cycle: TrackerCycle, by: TrackerAgent,
+    /// What the owner's go on gives at a stop for [reason] (task 288), the
+    /// words of its note: as the first item of their Continue says it.
+    static func goOnWords(_ reason: TrackerOverReason, limits: TrackerStageLimit) -> String {
+        reason == .stuck ? "goes on" : reason == .time || limits.rounds == nil ? "half an hour more" : "one more round"
+    }
+
+    /// What the notes of the owner's go on in words say after the stage's
+    /// key, [goOnWords] and, in task files from before task 288, «counted
+    /// anew»: [resumedOnGate] reads them.
+    static let wordAnswers = ["goes on", "half an hour more", "one more round", "counted anew"]
+
+    /// The note of the owner's «continue» answering stop [stop] (task 288):
+    /// what it gives, as their Continue does, and the count before it, but
+    /// at the session's call, which changes no count.
+    private func wordNote(
+        _ number: Int, doc: TrackerDocument, stop: TrackerStageOver, cycle: TrackerCycle, by: TrackerAgent,
         words: String
     ) -> String {
-        let was = Self.countBeforeAnew(
+        let stage = stop.stage
+        let limits = cycle.stage(stage)?.limits ?? .none
+        let was = stop.reason == .stuck ? "" : Self.countBefore(
             doc.stageCounts[stage], worked: (doc.stageCounts[stage]?.worked ?? 0) + pendingSeconds(number, stage: stage),
-            onIt: onIt, limits: cycle.stage(stage)?.limits ?? .none)
-        return "stage \(stage) counted anew by \(by.name) on the owner's word"
+            onIt: doc.stage == stage, limits: limits)
+        return "stage \(stage) \(Self.goOnWords(stop.reason, limits: limits)) by \(by.name) on the owner's word"
             + (was.isEmpty ? "" : " (was \(was))") + ": \(words)"
     }
 
@@ -5703,7 +5711,7 @@ actor TrackerDesk {
         // The seconds of another stage, the one the task stands on when the
         // step back to [stage] is refused, are written (the codex review of
         // task 72, round 2); [worked] holds those of [stage]. The owner's
-        // word taken on the way keeps its stage counted anew.
+        // word taken on the way keeps what it gave its stage (task 288).
         var counts = taken?.counts ?? doc.stageCounts
         foldClock(item.number, into: &counts, dropping: taken?.dropping)
         counts[stage, default: .zero].worked = worked
@@ -5881,13 +5889,16 @@ actor TrackerDesk {
         // The answer to a stop of the gate's own, or of the stage ahead the
         // step met (the first review of task 231, finding 2).
         // The owner's «continue» in words is the button's answer too: the
-        // session's step on it notes the stage of the stop counted anew on
-        // their word, the gate's own or the one ahead ([anewNote]; the
-        // comparison of reviewers, N3, and the review of task 291, round 1,
-        // finding 2).
+        // session's step on it notes what it gave the stage of the stop on
+        // their word, the gate's own or the one ahead ([wordNote], task 288;
+        // «counted anew» in a task file from before it; the comparison of
+        // reviewers, N3, and the review of task 291, round 1, finding 2).
         let answers = ["goes on", "half an hour more", "one more round", "limits anew"]
         let pressed = answers.contains(where: { text.contains(" \($0) by owner") })
-        let said = text.contains(" counted anew by ") && text.contains(" on the owner's word")
+        // What follows the stage's key: «stage review one more round by …».
+        let afterKey = text.split(separator: " ", maxSplits: 2).dropFirst(2).first ?? ""
+        let said = text.contains(" on the owner's word")
+            && wordAnswers.contains(where: { afterKey.hasPrefix("\($0) by ") })
         guard text.hasPrefix("stage "), pressed || said else { return nil }
         // The handing over of this visit to the gate: one before the task
         // last stepped onto it does not count (the first review of task 231,
@@ -5954,9 +5965,10 @@ actor TrackerDesk {
         counts[pending.stage, default: .zero].worked += Int(pending.seconds)
     }
 
-    /// What a stage counted before "Anew", for its note: the rounds it is
-    /// in or had and the time it worked, each with the limit it had.
-    static func countBeforeAnew(
+    /// What a stage counted before the owner's "Anew" or «continue», for its
+    /// note: the rounds it is in or had and the time it worked, each with
+    /// the limit it had.
+    static func countBefore(
         _ count: TrackerStageCount?, worked: Int, onIt: Bool, limits: TrackerStageLimit
     ) -> String {
         [

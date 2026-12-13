@@ -650,7 +650,7 @@ class _Host implements PanelHost {
   }) async => true;
 
   @override
-  Future<bool> closeConsole(String tty) async => true;
+  Future<bool> closeConsole(String tty, {String? project}) async => true;
 
   @override
   Future<bool> closeConsoleShowing(String jobId) async => true;

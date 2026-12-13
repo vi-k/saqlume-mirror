@@ -1824,11 +1824,12 @@ ConsoleSession? _consoleShown(
 ) => controller.centreHoldsConsole ? conductor.shown : null;
 
 /// Whether the centre shows the «World» page: its section, with no
-/// terminal or console over it. The panels keep folds of their own there.
+/// terminal, console, item's page or project's page over it
+/// ([centrePageShown]). The panels keep folds of their own there. A page
+/// shown over the World keeps it as its section, and the panel follows the
+/// page (task 299, review round 1).
 bool centreShowsWorld(AppController controller, ConsoleConductor conductor) =>
-    controller.section == DashboardSection.world &&
-    _terminalShown(controller, conductor) == null &&
-    _consoleShown(controller, conductor) == null;
+    centrePageShown(controller, conductor) == DashboardSection.world;
 
 /// The name the window's title starts with: the app's, with its tagline in
 /// English on both languages (the owner's word of 2026-10-28).

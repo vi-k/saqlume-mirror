@@ -481,14 +481,19 @@ void main() {
         reason: 'the line over the buttons says the counts',
       );
       expect(_key('tracker-card-stage-accept-stage'), findsNothing);
-      // The owner's word goes on too, and the window says it (task 170).
+      // The owner's word goes on too, and the window says it (task 170):
+      // half an hour more, as the first item of the menu (task 288).
       expect(
         find.descendant(
           of: _key('tracker-card-stage-continue-by-word'),
-          matching: find.text(words.trackerLimitContinueByWord),
+          matching: find.text(
+            words.trackerLimitContinueByWord +
+                words.trackerLimitByWordGives('minutes'),
+          ),
         ),
         findsOneWidget,
       );
+      expect(words.trackerLimitByWordGives('minutes'), ' — 30 more minutes');
       expect(_key('tracker-card-stage-accept-by-word'), findsNothing);
 
       await tester.tap(_key('tracker-card-stage-stop'));
@@ -534,7 +539,18 @@ void main() {
         ),
       );
       expect(_key('tracker-card-stage-stop'), findsNothing);
-      expect(_key('tracker-card-stage-continue-by-word'), findsOneWidget);
+      // The word gives one more round, and the line says so (task 288).
+      expect(
+        find.descendant(
+          of: _key('tracker-card-stage-continue-by-word'),
+          matching: find.text(
+            words.trackerLimitContinueByWord +
+                words.trackerLimitByWordGives('round'),
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(words.trackerLimitByWordGives('round'), ' — one more round');
       await tester.tap(_key('tracker-card-stage-continue'));
       await tester.pumpAndSettle();
       expect(find.text(words.trackerLimitOneMore), findsOneWidget);
@@ -554,7 +570,15 @@ void main() {
         ),
       );
       expect(find.text(words.trackerLimitGoOn), findsOneWidget);
-      expect(_key('tracker-card-stage-continue-by-word'), findsOneWidget);
+      // At the session's call the word only goes on: no tail (task 288).
+      expect(
+        find.descendant(
+          of: _key('tracker-card-stage-continue-by-word'),
+          matching: find.text(words.trackerLimitContinueByWord),
+        ),
+        findsOneWidget,
+      );
+      expect(words.trackerLimitByWordGives('other'), isEmpty);
       await tester.tap(_key('tracker-card-stage-continue'));
       await tester.pumpAndSettle();
       expect(changes.single.toJson(), containsPair('action', 'one_more'));

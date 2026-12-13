@@ -394,8 +394,10 @@ counts it **Anew**. A notification tells you when a stage's time runs out. A
 session that sees it will not finish within the limits calls you itself, and
 **Continue** lets it go on. Ending a line of your last words in the task's feed
 or the session's console with «continue» (in Russian «продолжай» or «продолжи»)
-works as **Anew**, as the quiet line under **Continue** says, and **Return ▾**
-counts the stage anew too. Accepting a gate and going on past a limit are two
+works as the first item of **Continue ▾**: one more round, 30 more minutes, or,
+when the session called you itself, just going on, as the quiet line under
+**Continue** says. **Anew** is the button's alone, and **Return ▾** counts the
+stage anew too. Accepting a gate and going on past a limit are two
 words. When a session calls you at a gate, they count in either order, even in
 one line («accept trial, continue»). Said before the stage after the gate stops,
 «continue» counts for nothing: a trial you accepted stays accepted when the

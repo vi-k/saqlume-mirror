@@ -99,6 +99,16 @@ enum TrackerStageLimits {
         return next
     }
 
+    /// The owner's go on at a stop for [over], pressed or said (task 288):
+    /// the first item of Continue, "One more round" or "30 more minutes",
+    /// or at the session's call its one Continue, which leaves the count as
+    /// it is. The button and the owner's «continue» both go through it.
+    static func goOn(
+        _ count: TrackerStageCount?, over: TrackerOverReason, limit: TrackerStageLimit
+    ) -> TrackerStageCount? {
+        over == .stuck ? count : oneMore(count, over: over, limit: limit)
+    }
+
     /// "Anew": the stage's count from nothing. The round the session is in
     /// (the time ran out in it, or it called the owner) stays one; a round
     /// the limit refused was never begun.

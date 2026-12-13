@@ -534,6 +534,36 @@ void main() {
     expect(host.calls, isEmpty);
   });
 
+  /// «Не отслеживать» on the session in the console in the centre, told its
+  /// project: the centre shows the project's page, not the overview (task
+  /// 299). A console out of sight leaves the centre as it was.
+  test(
+    'stopping to watch the console in the centre shows its project',
+    () async {
+      final controller = controllerFor(FakeHelper());
+      final world = FakeConsoleWorld()..leavesOnWrite = {'\x1a'};
+      final consoles = windowConsoles(world: world);
+      final side = WindowPanelHost(controller, consoles.conductor);
+      controller.openSection(DashboardSection.settings);
+      await side.openConsole('975e0f1b');
+      final tty = await ttyOf(consoles.conductor.shown!);
+
+      expect(await side.closeConsole(tty, project: '~/dev/kj'), isTrue);
+      expect(consoles.conductor.consoles, isEmpty);
+      expect(controller.centreJob, isNull);
+      expect(controller.centreProject, '~/dev/kj');
+      expect(controller.section, DashboardSection.settings);
+
+      await side.openConsole('ab12cd34');
+      final hidden = await ttyOf(consoles.conductor.shown!);
+      controller.openSection(DashboardSection.overview);
+      consoles.conductor.hide();
+      expect(await side.closeConsole(hidden, project: '~/dev/other'), isFalse);
+      expect(controller.centreProject, isNull);
+      expect(controller.section, DashboardSection.overview);
+    },
+  );
+
   /// «Не отслеживать» asks first what the console's bottom terminal runs:
   /// closing the console ends it.
   test('what a console\'s bottom terminal runs is asked by its tty', () async {

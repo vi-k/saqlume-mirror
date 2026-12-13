@@ -1,0 +1,6 @@
+# The owner's «продолжай» counts the stage anew, as before task 288: a new series of
+# rounds on one word, not the one round their «One more round» gives.
+in: Step
+property: WordGivesOneRound
+-            r0 == rounds
++            r0 == IF counted THEN AnewOf(over) ELSE rounds

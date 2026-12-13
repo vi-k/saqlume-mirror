@@ -203,18 +203,24 @@ final class TrackerStageLimitDeskTests: XCTestCase {
         try await say(desk, "хотя подожди")
         let takenBack = await refusal(desk, step("review"))
         XCTAssertEqual(takenBack?.routeFailureCode, "tracker_stage_limit")
+        // The word gives one round more, as «Continue › One more round»
+        // does, not a count from nothing (task 288): the third round.
         try await say(desk, "ладно, продолжай")
         _ = try await desk.apply(step("review"))
         XCTAssertEqual(value("status"), "working")
         XCTAssertNil(value("over"))
-        XCTAssertEqual(value("rounds"), "review 1")
+        XCTAssertEqual(value("rounds"), "review 3")
+        XCTAssertEqual(value("extra"), "review 1 1800")
         XCTAssertEqual(
             notes().suffix(3),
             [
                 "review withdrawn by a",
-                "stage review counted anew by a on the owner's word (was 2 of 2 rounds, 0m of 1h): ладно, продолжай",
-                "round 1 of stage review by a",
+                "stage review one more round by a on the owner's word (was 2 of 2 rounds, 0m of 1h): ладно, продолжай",
+                "round 3 of stage review by a",
             ])
+        // And only one: the round after it stops again.
+        let next = await refusal(desk, step("review"))
+        XCTAssertEqual(next, .stageLimit(1, "review", .rounds, counted: 3, allowed: 3))
     }
 
     // A task that stood on the stage before the limits is in its first
@@ -525,8 +531,8 @@ final class TrackerStageLimitDeskTests: XCTestCase {
     }
 
     // The owner's word for another stage, refused for this one's time, is
-    // taken all the same: its stage is counted anew with the stop (the codex
-    // review of task 72, round 3).
+    // taken all the same: written with the stop (the codex review of task
+    // 72, round 3), going on from the session's call as Continue does.
     func testAWordForAnotherStageIsTakenWithTheStop() async throws {
         workflow = Self.choice(verify: "{id: verify, limit: 1h}")
         let desk = try await reviewing(worked: 3600)
@@ -543,10 +549,11 @@ final class TrackerStageLimitDeskTests: XCTestCase {
         _ = try await desk.apply(.comment(number: 1, text: "продолжай", images: []))
         let refused = await refusal(desk, step("review"))
         XCTAssertEqual(refused, .stageLimit(1, "review", .time, counted: nil, allowed: nil))
-        XCTAssertEqual(value("worked"), "review 3600")
+        // Verify's time stays counted, as after Continue (task 288).
+        XCTAssertEqual(value("worked"), "review 3600, verify 60")
         XCTAssertEqual(value("over"), "review time")
         let last = notes().suffix(2)
-        XCTAssertEqual(last.first?.hasPrefix("stage verify counted anew by a on the owner's word"), true)
+        XCTAssertEqual(last.first, "stage verify goes on by a on the owner's word: продолжай")
         XCTAssertEqual(last.last, "stage review time limit 1h reached")
     }
 
@@ -750,9 +757,9 @@ final class TrackerStageLimitDeskTests: XCTestCase {
         XCTAssertEqual(value("stage"), "review")
     }
 
-    // The owner's word for the stop of another stage counts that stage
-    // anew, not the one whose time ran out: the step back onto it stops for
-    // time (the codex review of task 72, round 2).
+    // The owner's word for the stop of another stage answers that stop, not
+    // the time of the one whose time ran out: the step back onto it stops
+    // for time (the codex review of task 72, round 2).
     func testAWordForAnotherStageLetsNoRoundOfASpentOne() async throws {
         let desk = try await reviewing(worked: 3600)
         _ = await refusal(desk, step("review"))
@@ -767,8 +774,10 @@ final class TrackerStageLimitDeskTests: XCTestCase {
         let refused = await refusal(desk, step("review"))
         XCTAssertEqual(refused, .stageLimit(1, "review", .time, counted: nil, allowed: nil))
         XCTAssertEqual(value("stage"), "verify")
-        // The word itself is taken: verify counted anew (round 3).
-        XCTAssertEqual(value("rounds"), "review 1, verify 1")
+        // The word itself is taken: the call answered, verify, which has no
+        // limits, uncounted, as after Continue (task 288).
+        XCTAssertEqual(value("rounds"), "review 1")
+        XCTAssertTrue(notes().contains("stage verify goes on by a on the owner's word: продолжай"), "\(notes())")
         XCTAssertEqual(value("over"), "review time")
     }
 
@@ -826,17 +835,65 @@ final class TrackerStageLimitDeskTests: XCTestCase {
         XCTAssertEqual(notes().last, "mode auto by owner")
     }
 
-    // The owner's "continue" after the time ran out counts the stage anew:
-    // the round under way is the first, the time from nothing.
-    func testContinueAfterTheTimeCountsAnew() async throws {
+    // The owner's "continue" after the time ran out gives half an hour
+    // more, as «Continue › 30 more minutes» does (task 288): the time and
+    // the rounds stay counted.
+    func testContinueAfterTheTimeGivesHalfAnHour() async throws {
         let desk = try await reviewing(worked: 3600)
         _ = await refusal(desk, step("review"))
         try await say(desk, "Продолжи!")
         _ = try await desk.apply(step("review"))
         XCTAssertNil(value("over"))
-        XCTAssertNil(value("worked"))
+        XCTAssertEqual(value("worked"), "review 3600")
+        XCTAssertEqual(value("extra"), "review 0 1800")
         XCTAssertEqual(value("rounds"), "review 2")
         XCTAssertEqual(value("status"), "working")
+        XCTAssertTrue(
+            notes().contains("stage review half an hour more by a on the owner's word (was 1 of 2 rounds, 1h of 1h): Продолжи!"),
+            "\(notes())")
+    }
+
+    // Half an hour the session spent already is no more time: the step
+    // onto the stage stops for time again, the word taken with the stop
+    // (task 288), as after the button.
+    func testContinueAfterTheTimeSpentAgainStopsAgain() async throws {
+        let desk = try await reviewing(worked: 5400)
+        _ = await refusal(desk, step("review"))
+        try await say(desk, "продолжай")
+        let refused = await refusal(desk, step("review"))
+        XCTAssertEqual(refused, .stageLimit(1, "review", .time, counted: nil, allowed: nil))
+        XCTAssertEqual(value("over"), "review time")
+        XCTAssertEqual(value("extra"), "review 0 1800")
+        XCTAssertEqual(value("rounds"), "review 1")
+        let last = notes().suffix(2)
+        XCTAssertEqual(last.first?.hasPrefix("stage review half an hour more by a on the owner's word"), true, "\(last)")
+        XCTAssertEqual(last.last, "stage review time limit 1h30m reached")
+    }
+
+    // The session's call on the stage's last round, answered by the word:
+    // the session's step back onto the stage it stands on goes on with its
+    // work and begins no round, as after Continue it works on with no step
+    // (task 288; the review of its design, finding 3).
+    func testContinueAtACallOnTheLastRoundBeginsNone() async throws {
+        let desk = try await working("review")
+        _ = try await desk.apply(step("review"))
+        XCTAssertEqual(value("rounds"), "review 2")
+        _ = try await desk.apply(
+            .agentStatus(
+                number: 1, by: a, status: .review, slug: nil, expecting: nil, workflow: workflow,
+                reason: "править без ревью?"))
+        XCTAssertEqual(value("over"), "review stuck")
+        try await say(desk, "продолжай")
+        _ = try await desk.apply(step("review"))
+        XCTAssertEqual(value("status"), "working")
+        XCTAssertNil(value("over"))
+        XCTAssertEqual(value("rounds"), "review 2")
+        XCTAssertNil(value("extra"))
+        XCTAssertEqual(notes().last, "stage review goes on by a on the owner's word: продолжай")
+        // The session's next step onto it is a round by the rules: past the
+        // limit, a stop.
+        let next = await refusal(desk, step("review"))
+        XCTAssertEqual(next, .stageLimit(1, "review", .rounds, counted: 2, allowed: 2))
     }
 
     // MARK: The owner's answers
@@ -994,9 +1051,9 @@ final class TrackerStageLimitDeskTests: XCTestCase {
         try await say(desk, "prodolzhay")
         _ = try await desk.apply(step("review"))
         XCTAssertNil(value("over"))
-        let anew = try XCTUnwrap(notes().suffix(2).first)
-        XCTAssertTrue(anew.hasPrefix("stage review counted anew by a on the owner's word"), anew)
-        XCTAssertTrue(anew.hasSuffix(": prodolzhay"), anew)
+        let more = try XCTUnwrap(notes().suffix(2).first)
+        XCTAssertTrue(more.hasPrefix("stage review half an hour more by a on the owner's word"), more)
+        XCTAssertTrue(more.hasSuffix(": prodolzhay"), more)
     }
 
     // The refusal names the words that go on, for the session to tell the

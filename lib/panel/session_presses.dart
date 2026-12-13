@@ -17,6 +17,7 @@ import '../shared/dialogs/session_held_lines.dart';
 import '../shared/dialogs/show_session_dialog.dart';
 import '../shared/dialogs/stop_dialog.dart';
 import '../shared/dialogs/wake_under_dialog.dart';
+import 'blocks/agent_sections.dart' show sameAgentFolder;
 import 'blocks/agents_block.dart' show isAtWork, panelLabel;
 import 'compact_panel.dart' show openSession;
 import 'panel_host.dart';
@@ -424,15 +425,16 @@ mixin SessionPresses<T extends StatefulWidget> on State<T> {
 
   /// «Не отслеживать»: the session's consoles close, and with them what their
   /// bottom terminals run; the owner is asked about that first. With nothing
-  /// running, nothing is waited for.
+  /// running, nothing is waited for. The one in the centre leaves the page of
+  /// the session's project there (task 299).
   Future<void> _stopWatching(String id, List<AgentSession> rows) async {
     final ttys = [
       for (final session in rows)
         if (session.tty case final tty? when session.id == id)
-          (tty: tty, name: panelLabel(session)),
+          (tty: tty, name: panelLabel(session), project: projectOf(session)),
     ];
     final busy = <({String agent, List<String> programs})>[];
-    for (final (:tty, :name) in ttys) {
+    for (final (:tty, :name, project: _) in ttys) {
       final programs = await sessionsHost
           .busyCommandsOn(tty)
           .onError((_, _) => const <String>[]);
@@ -448,10 +450,27 @@ mixin SessionPresses<T extends StatefulWidget> on State<T> {
       if (!stop || !mounted) return;
     }
     unawaited(sessionsController.setSessionTracking(id, muted: true));
-    for (final (:tty, name: _) in ttys) {
-      unawaited(sessionsHost.closeConsole(tty).catchError((Object _) => false));
+    for (final (:tty, name: _, :project) in ttys) {
+      unawaited(
+        sessionsHost
+            .closeConsole(tty, project: project)
+            .catchError((Object _) => false),
+      );
     }
   }
+
+  /// The project whose page stands in for the console of [session] once it is
+  /// not watched: the main checkout its folder is a worktree of, or its folder
+  /// itself; none for a session with no folder or in the home one, which has
+  /// no project's page in the panel either (task 299).
+  @visibleForTesting
+  static String? projectOf(AgentSession session) =>
+      switch (session.project ?? session.cwd) {
+        final folder?
+            when folder.trim().isNotEmpty && !sameAgentFolder(folder, '~') =>
+          folder,
+        _ => null,
+      };
 }
 
 /// A session as a question about it sees it, from the press until the

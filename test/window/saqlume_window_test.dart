@@ -1493,6 +1493,59 @@ void main() {
     await runner.close();
   });
 
+  /// «Не отслеживать» on a console the owner opened over the World: the
+  /// centre shows the session's project, and the right panel follows that
+  /// project, not the World under it (task 299, review round 1).
+  testWidgets('a console not watched over the World leaves its project in '
+      'both the centre and the panel', (tester) async {
+    helper.reply('set_session_tracking', {});
+    final opened = await openWindow(
+      tester,
+      helper,
+      layout: WindowLayout.initial.showing(
+        DashboardSection.world,
+        job: '975e0f1b',
+      ),
+      snapshot: snapshotJson(
+        agents: [
+          agentSessionJson(
+            id: 'a',
+            name: 'kj',
+            vendor: 'claude',
+            jobId: '975e0f1b',
+            cwd: '~/work/panel',
+            tty: 'ttys010',
+            own: true,
+          ),
+        ],
+      ),
+      world: FakeConsoleWorld()..leavesOnWrite = {'\x1a'},
+    );
+    expect(opened.consoles.conductor.shown?.tty, 'ttys010');
+    expect(opened.controller.section, DashboardSection.world);
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(
+      tester.getCenter(find.byKey(const ValueKey('session-status-name'))),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey('session-status-card')),
+        matching: find.byKey(const ValueKey('row-tracking-a')),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(opened.controller.centreJob, isNull);
+    expect(opened.controller.centreProject, '~/work/panel');
+    expect(find.byType(ConsoleView), findsNothing);
+    expect(opened.window.layout.place, '/Users/owner/work/panel');
+  });
+
   /// Review focus 2 of the plan: a tab that cannot be drawn is never the
   /// panel's, so the panel is never left empty.
   testWidgets('a World tab remembered after the world is gone opens '

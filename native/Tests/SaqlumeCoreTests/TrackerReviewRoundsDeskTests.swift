@@ -241,7 +241,8 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
         XCTAssertEqual(refused?.routeFailureCode, "tracker_review_owed")
     }
 
-    // The owner's "continue" in the feed counts the stage anew the same way.
+    // The owner's "continue" in the feed answers the call as Continue does
+    // (task 288): the open round goes on, its count as it was.
     func testContinueKeepsAnOpenRound() async throws {
         let desk = try await taskDesk([
             "status": "review", "session": a.holder, "mode": "interactive", "workflow": "1",
@@ -255,9 +256,32 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
         _ = try await desk.apply(.comment(number: 1, text: "продолжай", images: []))
         _ = try await desk.apply(step("review"))
         XCTAssertEqual(value("status"), "working")
-        XCTAssertEqual(value("rounds"), "review 1")
-        XCTAssertEqual(value("reviewed"), "review 0")
-        XCTAssertEqual(notes().suffix(2).first, "review withdrawn by a")
+        XCTAssertEqual(value("rounds"), "review 2")
+        XCTAssertEqual(value("reviewed"), "review 1")
+        XCTAssertEqual(
+            notes().suffix(2), ["review withdrawn by a", "stage review goes on by a on the owner's word: продолжай"])
+    }
+
+    // The session calls the owner with every round of review handed: their
+    // «продолжай» and the session's step back onto review go on with the
+    // work, no round begun and no stop for rounds (task 288; the review of
+    // its design, finding 3).
+    func testContinueAtACallWithEveryRoundHandedBeginsNone() async throws {
+        let desk = try await taskDesk([
+            "status": "working", "session": a.holder, "mode": "interactive", "workflow": "1",
+            "stage": "review", "entered": "build, review", "rounds": "review 2", "reviewed": "review 2",
+        ])
+        _ = try await desk.apply(
+            .agentStatus(
+                number: 1, by: a, status: .review, slug: nil, expecting: nil, workflow: workflow,
+                reason: "править без ревью?"))
+        _ = try await desk.apply(.comment(number: 1, text: "продолжай", images: []))
+        _ = try await desk.apply(step("review"))
+        XCTAssertEqual(value("status"), "working")
+        XCTAssertNil(value("over"))
+        XCTAssertEqual(value("rounds"), "review 2")
+        XCTAssertEqual(value("reviewed"), "review 2")
+        XCTAssertNil(value("extra"))
     }
 
     // MARK: Rework
@@ -470,8 +494,9 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
     }
 
     // With a stop standing the owner's "continue" is read first: no word,
-    // nothing written; with it the stage is counted anew and the result is
-    // its first round, whatever number the session could know.
+    // nothing written; with it the stage has one round more, as after «One
+    // more round» (task 288), and the result is that round: the third of
+    // two and one more.
     func testAForgottenStepAtAStopReadsTheOwnersWordFirst() async throws {
         let desk = try await taskDesk([
             "status": "review", "session": a.holder, "mode": "interactive", "workflow": "1",
@@ -490,9 +515,10 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
         _ = try await desk.apply(review(3))
         XCTAssertEqual(value("status"), "working")
         XCTAssertNil(value("over"))
-        XCTAssertEqual(value("rounds"), "review 1")
-        XCTAssertEqual(value("reviewed"), "review 1")
-        XCTAssertEqual(results().map(\.round), [1])
+        XCTAssertEqual(value("rounds"), "review 3")
+        XCTAssertEqual(value("reviewed"), "review 3")
+        XCTAssertEqual(value("extra"), "review 1 0")
+        XCTAssertEqual(results().map(\.round), [3])
     }
 
     // A task that waits for the owner hands the result of its open round,

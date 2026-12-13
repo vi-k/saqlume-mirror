@@ -8276,6 +8276,15 @@
       }
     }
   },
+  "trackerLimitByWordGives": "{gives, select, round{ — one more round} minutes{ — 30 more minutes} other{}}",
+  "@trackerLimitByWordGives": {
+    "description": "The tail of the quiet line «or write “continue”» (and of «or write “{phrase}” or “continue”») under «Continue ▾» of a tracker task stopped at a stage's limit, task 288: what the owner's «continue» gives, as the first item of the menu does. {gives}: round for a stop for rounds, minutes for a stop for time, other for the session's call (no tail). It starts with a space and a dash.",
+    "placeholders": {
+      "gives": {
+        "type": "String"
+      }
+    }
+  },
   "trackerStageReturn": "Return ▾",
   "@trackerStageReturn": {
     "description": "A button of a tracker task's or epic's hover card and of its tab that opens a menu of the workflow's stages: the owner sends the item back to the stage chosen. The ▾ says it opens a menu."

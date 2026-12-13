@@ -142,7 +142,7 @@ Init ==
     /\ acceptWord = FALSE
     /\ resumedAt = FALSE
 
-(* The count after the owner's "Anew" or "continue" (TrackerStageLimits.anew): *)
+(* The count after the owner's "Anew" (TrackerStageLimits.anew):            *)
 (* the round the session is in stays one; a round the limit refused was never  *)
 (* begun.                                                                      *)
 Anew(reason) == IF reason = "rounds" THEN 0 ELSE 1
@@ -159,7 +159,11 @@ AnewOf(reason) == IF Findings THEN (IF Open THEN 1 ELSE 0) ELSE Anew(reason)
 (* set_stage k (TrackerDesk.agentStage). A stop the owner has not answered *)
 (* holds every step while the task waits for them or they pressed Stop,    *)
 (* and a new round of the stage whose time ran out; the owner's "continue" *)
-(* the desk reads counts the stopped stage anew and lets the step go. A    *)
+(* the desk reads gives the stopped stage what their "One more round"    *)
+(* gives (task 288: a round and half an hour past rounds, half an hour     *)
+(* past time, nothing at the session's call) and lets the step go; the     *)
+(* step back onto the stage the task stands on, answering the call, goes   *)
+(* on with the work and begins no round. A                                 *)
 (* new round                                                               *)
 (* of Limited whose time is used up stops the task for time, a step back   *)
 (* onto it from another stage too (the codex review of task 72, finding    *)
@@ -178,12 +182,17 @@ Step(k) ==
            held == over # "none" /\ ~word /\ ~answered
                    /\ (status = "review" \/ halted \/ (over = "time" /\ k = overStage))
            counted == resume /\ overStage = Limited
-           r0 == IF counted THEN AnewOf(over) ELSE rounds
-           v0 == IF counted THEN 0 ELSE reviewed
-           x0 == IF counted THEN 0 ELSE extra
-           s0 == IF counted THEN FALSE ELSE spent
+           \* The owner's word as their More (task 288): the count stays.
+           r0 == rounds
+           v0 == reviewed
+           x0 == IF counted /\ over = "rounds" THEN extra + 1 ELSE extra
+           s0 == IF counted /\ over # "stuck" THEN FALSE ELSE spent
            o0 == IF resume \/ answered THEN "none" ELSE over
-           timeOut == o0 \in {"none", "stuck"} /\ k = Limited /\ s0
+           \* Their word at the session's call, the step back onto the stage
+           \* it stands on: work goes on, no round (task 288, finding 3 of
+           \* the review of its design); the clock holds it to the time.
+           resumes == resume /\ over = "stuck" /\ k = stage /\ k = overStage
+           timeOut == o0 \in {"none", "stuck"} /\ k = Limited /\ s0 /\ ~resumes
            \* The gate is the owner's: their acceptance, kept or in their
            \* words read on review or after their Continue at it.
            accepted == kept \/ (acceptWord /\ (status = "review" \/ resumedAt))
@@ -194,7 +203,7 @@ Step(k) ==
            owed == open0 /\ stage = Limited /\ k # Limited /\ Idx(k) > Idx(stage)
            goesOn == k = Limited /\ open0
            beginsNone == Findings /\ k = Limited /\ stage # Limited /\ pastLimit
-           begins == k = Limited /\ ~goesOn /\ ~beginsNone
+           begins == k = Limited /\ ~goesOn /\ ~beginsNone /\ ~resumes
        IN
        IF held
        THEN /\ acted' = "held"
@@ -213,8 +222,8 @@ Step(k) ==
                            begun, granted, kept, acceptWord, resumedAt>>
        ELSE
          /\ halted' = FALSE
-         \* The ghosts: "continue" counts anew as the design says.
-         /\ granted' = IF resume /\ overStage = Limited THEN Rounds ELSE granted
+         \* The ghosts: "continue" grants one round past a limit of rounds.
+         /\ granted' = IF counted /\ over = "rounds" THEN granted + 1 ELSE granted
          /\ IF timeOut
             THEN /\ over' = "time"
                  /\ overStage' = Limited
@@ -237,7 +246,7 @@ Step(k) ==
                  /\ word' = FALSE
                  /\ said' = FALSE
                  /\ acted' = "stop"
-                 /\ begun' = IF counted THEN AnewOf(over) ELSE begun
+                 /\ begun' = begun
                  /\ kept' = (accepted /\ forward)
                  /\ acceptWord' = FALSE
                  /\ resumedAt' = FALSE
@@ -254,8 +263,7 @@ Step(k) ==
                  /\ word' = IF resume THEN FALSE ELSE word
                  /\ said' = IF resume THEN FALSE ELSE said
                  /\ acted' = "step"
-                 /\ begun' = (IF counted THEN AnewOf(over) ELSE begun)
-                             + (IF begins THEN 1 ELSE 0)
+                 /\ begun' = begun + (IF begins THEN 1 ELSE 0)
                  \* An acceptance belongs to the stage it accepts.
                  /\ kept' = (k = stage /\ kept)
                  /\ acceptWord' = (k = stage /\ acceptWord)
@@ -401,6 +409,8 @@ GateTick ==
 (* acceptance in words before it.                                          *)
 Say(acc) ==
     /\ acc => over # "none"
+    \* The bound of the world, as More's: the word gives a round too.
+    /\ (acc /\ over = "rounds" /\ overStage = Limited) => extra < MostExtra
     /\ over # "none" \/ acceptWord
     /\ said' = acc
     /\ word' = acc
@@ -640,6 +650,15 @@ ReturnResets ==
 SessionKeepsTheCount ==
     [][acted' \in {"step", "stop", "held"} /\ ~(over # "none" /\ said)
        => rounds' >= rounds]_vars
+
+(* The owner's "continue" read at a stop for rounds of Limited gives one   *)
+(* round more, as their "One more round" does, and keeps the count: no     *)
+(* count from nothing (task 288).                                          *)
+WordGivesOneRound ==
+    [][(acted' \in {"step", "stop"} /\ word /\ ~word' /\ over = "rounds" /\ overStage = Limited)
+       => /\ extra' = extra + 1
+          /\ rounds' >= rounds
+          /\ reviewed' >= reviewed]_vars
 
 (***************************************************************************)
 (* The gate and the stop (task 231)                                        *)

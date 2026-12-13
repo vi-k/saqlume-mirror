@@ -1,0 +1,6 @@
+# The owner's «продолжай» at a stop for rounds gives no round: the step it lets go
+# stops at the limit again. Task 288.
+in: Step
+property: WordGivesOneRound
+-            x0 == IF counted /\ over = "rounds" THEN extra + 1 ELSE extra
++            x0 == extra
