@@ -1318,14 +1318,9 @@ void main() {
       // «высоту Истории и фильтр тоже храни для каждой сессии» (the owner,
       // 2026-11-17).
       test("each row's History has its own tab and filter", () {
-        final asked = DateTime.utc(2026, 11, 17);
         final first = WindowLayout.initial.withHistoryDrawerOf(
           a,
-          HistoryDrawerPlace(
-            full: true,
-            askedAt: asked,
-            filter: HistoryFilter.tasks,
-          ),
+          const HistoryDrawerPlace(full: true, filter: HistoryFilter.tasks),
         );
         // As History sends it: b's own, filtered.
         final layout = first.withHistoryDrawerOf(
@@ -1338,10 +1333,6 @@ void main() {
         );
         expect((ofA.full, ofA.filter), (true, HistoryFilter.tasks));
         expect((ofB.full, ofB.filter), (false, HistoryFilter.prompts));
-        // The asking is the window's.
-        for (final key in [a, b, null]) {
-          expect(layout.historyDrawerOf(key).askedAt, asked);
-        }
       });
 
       // «новая сессия пусть берёт высоту и фильтр по умолчанию, а не
@@ -1411,12 +1402,15 @@ void main() {
       // kept History's drawer under the console, open or not, at its share
       // or its lines, the summary alone, put away from over the whole
       // agent. Read as nothing, and not written again; a row that had
-      // nothing else is not kept.
+      // nothing else is not kept. So when the owner was last told what
+      // History is, and whether to tell again, till «Беседу хранить всегда
+      // на диске» (the owner's task 296, 2026-12-13).
       test('what a build before wrote of the drawer under the console is '
           'read as nothing', () {
         final read = WindowLayout.decode(
           '{"history_drawer": {"open": true, "share": 0.5, "lines": 12, '
           '"bare": true, "kept_full": true, "full": true, '
+          '"asked_at": "2026-11-12T10:00:00.000Z", '
           '"ask_no_more": true}, "session_panes": '
           '{"$a": {"history_open": true, "history_share": 0.4, '
           '"history_lines": 17, "history_bare": true, '
@@ -1426,14 +1420,14 @@ void main() {
         expect(read.sessionPanes, {
           a: const SessionPanes(historyFilter: HistoryFilter.tasks),
         });
-        expect(
-          read.historyDrawer,
-          const HistoryDrawerPlace(full: true, askNoMore: true),
-        );
+        expect(read.historyDrawer, const HistoryDrawerPlace(full: true));
         final written = read.encode();
         for (final gone in ['open', 'share', 'lines', 'bare', 'kept_full']) {
           expect(written, isNot(contains('"$gone"')), reason: gone);
           expect(written, isNot(contains('"history_$gone"')), reason: gone);
+        }
+        for (final gone in ['asked_at', 'ask_no_more']) {
+          expect(written, isNot(contains('"$gone"')), reason: gone);
         }
       });
 

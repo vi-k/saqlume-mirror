@@ -535,9 +535,8 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// What sessions said about their own work, kept beside the settings.
     /// See `LiveHelperDaemon+Summary.swift`.
     nonisolated let sessionSummaries: SessionSummaryBook
-    /// Each session's own conversation, kept beside the summaries while the
-    /// owner keeps it so (`Settings.keepConversations`). See
-    /// `LiveHelperDaemon+Summary.swift`.
+    /// Each session's own conversation, kept on disk beside the summaries.
+    /// See `LiveHelperDaemon+Summary.swift`.
     nonisolated let sessionConversations: SessionConversationBook
     /// The pickers of Claude Code sessions the picker guard holds for the
     /// owner's answer from the window. See `LiveHelperDaemon+Picker.swift`.
@@ -1047,7 +1046,6 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         let logger = try DiagnosticsLogger(logsDirectory: paths.logsURL)
         do {
             try loadSettings(from: paths.baseDirectory.appendingPathComponent("settings.json"))
-            sessionConversations.setSaving(shared.settings().keepConversations)
         } catch {
             // Unreadable settings must not keep the helper out of service: launchd
             // restarts a failed start forever, and the log would stay empty because

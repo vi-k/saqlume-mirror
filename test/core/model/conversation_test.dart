@@ -80,16 +80,15 @@ void main() {
     ]);
   });
 
-  test('the conversations stay in memory unless the owner keeps them', () {
-    final absent = Settings.fromJson(const {'sleep_mode': 'off'});
-    expect(absent.keepConversations, isFalse);
-    expect(absent.toJson()['keep_conversations'], isFalse);
-
-    final kept = absent.copyWith(keepConversations: true);
-    expect(kept.keepConversations, isTrue);
-    expect(Settings.fromJson(kept.toJson()).keepConversations, isTrue);
-    expect(kept == absent, isFalse);
-    expect(kept.copyWith(telegramEnabled: true).keepConversations, isTrue);
+  test('the settings keep no switch of the conversations on disk', () {
+    // «Беседу хранить всегда на диске» (the owner's task 296): the helper
+    // keeps them so always, and a key an older window wrote is not read.
+    final read = Settings.fromJson(const {
+      'sleep_mode': 'off',
+      'keep_conversations': true,
+    });
+    expect(read.toJson().containsKey('keep_conversations'), isFalse);
+    expect(read, Settings.fromJson(const {'sleep_mode': 'off'}));
   });
 
   /// One page of markdown, each entry in a frame of its own: the owner's

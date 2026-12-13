@@ -205,7 +205,6 @@ class Settings {
     this.sectionColours = const [],
     this.agentCapturePolicy = AgentRunPolicy.ask,
     this.agentRunPolicy = AgentRunPolicy.ask,
-    this.keepConversations = false,
   });
 
   final SleepMode sleepMode;
@@ -235,10 +234,6 @@ class Settings {
   final bool telegramEnabled;
   final bool updateChecksEnabled;
 
-  /// Whether each session's conversation is kept on disk while it lives, not
-  /// in the helper's memory alone. Off by default: the first open of History
-  /// offers to turn it on («по умолчанию в памяти», the owner, 2026-11-12).
-  final bool keepConversations;
   final AppLanguage language;
 
   /// What the windows are painted with. See [AppTheme].
@@ -371,7 +366,6 @@ class Settings {
     monitoringEnabled: _flag(json, 'monitoring_enabled', orElse: true),
     telegramEnabled: _flag(json, 'telegram_enabled', orElse: false),
     updateChecksEnabled: _flag(json, 'update_checks_enabled', orElse: false),
-    keepConversations: _flag(json, 'keep_conversations', orElse: false),
     language: _language(json),
     theme: _theme(json),
     telegramUpdateInterval: _updateInterval(json),
@@ -399,7 +393,6 @@ class Settings {
     'monitoring_enabled': monitoringEnabled,
     'telegram_enabled': telegramEnabled,
     'update_checks_enabled': updateChecksEnabled,
-    'keep_conversations': keepConversations,
     'language': language.name,
     'theme': theme.name,
     'telegram_update_seconds': telegramUpdateInterval.inSeconds,
@@ -426,7 +419,6 @@ class Settings {
     bool? monitoringEnabled,
     bool? telegramEnabled,
     bool? updateChecksEnabled,
-    bool? keepConversations,
     AppLanguage? language,
     AppTheme? theme,
     Duration? telegramUpdateInterval,
@@ -452,7 +444,6 @@ class Settings {
     monitoringEnabled: monitoringEnabled ?? this.monitoringEnabled,
     telegramEnabled: telegramEnabled ?? this.telegramEnabled,
     updateChecksEnabled: updateChecksEnabled ?? this.updateChecksEnabled,
-    keepConversations: keepConversations ?? this.keepConversations,
     language: language ?? this.language,
     theme: theme ?? this.theme,
     telegramUpdateInterval:
@@ -493,7 +484,6 @@ class Settings {
       other.monitoringEnabled == monitoringEnabled &&
       other.telegramEnabled == telegramEnabled &&
       other.updateChecksEnabled == updateChecksEnabled &&
-      other.keepConversations == keepConversations &&
       other.language == language &&
       other.theme == theme &&
       other.telegramUpdateInterval == telegramUpdateInterval &&
@@ -520,8 +510,7 @@ class Settings {
     lidHoldTimeLimit,
     monitoringEnabled,
     telegramEnabled,
-    // Twenty is as many as Object.hash takes.
-    Object.hash(updateChecksEnabled, keepConversations),
+    updateChecksEnabled,
     language,
     theme,
     telegramUpdateInterval,

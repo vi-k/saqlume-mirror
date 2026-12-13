@@ -82,14 +82,16 @@ struct ConversationSlice: Equatable, Sendable {
 /// drops it ([drop]). An agent that leaves keeps its conversation: it may
 /// take it up again under the same id.
 ///
-/// While [saving], each conversation is a file of its own in [folder], a
+/// Each conversation is a file of its own in [folder], a
 /// line a message after a line of its own ([Head]): a new message is one
 /// more line at the end, and the file is written whole only when the lines
 /// of the messages gone past the most are many ([compactPast]). Read once,
 /// when the book is made. A conversation nobody added to for `keptFor` is
 /// forgotten, its file with it: when the book is made, and when another one
-/// is added to. Not saving, the files go and the conversations live in
-/// memory only. «не слишком ли маленькое ограничение в 1000?» (the owner,
+/// is added to. With no folder, the conversations live in memory only.
+/// «Беседу хранить всегда на диске» (the owner's task 296, 2026-12-13):
+/// whether to keep them so was a setting till then, off by default.
+/// «не слишком ли маленькое ограничение в 1000?» (the owner,
 /// 2026-11-26): written whole at every message, a long one cost the helper
 /// its whole file at every step.
 ///
@@ -121,7 +123,6 @@ final class SessionConversationBook: @unchecked Sendable {
     private let folder: URL?
     private let lock = NSLock()
     private var kept: [String: Kept] = [:]
-    private var saving: Bool
     /// Conversations the book has none of, as their agent's own record
     /// holds them ([borrow]), by key: neither saved nor forgotten in time.
     private var borrowed: [String: (stamp: ConversationSource.Stamp, conversation: Kept, order: Int)] = [:]
@@ -137,12 +138,11 @@ final class SessionConversationBook: @unchecked Sendable {
         var lines: Int
     }
 
-    /// The book whose conversations are saved in `folder` while `saving`,
-    /// the ones saved there before read now; none, in memory only.
-    init(folder: URL?, saving: Bool, now: Date = Date()) {
+    /// The book whose conversations are saved in `folder`, the ones saved
+    /// there before read now; none, in memory only.
+    init(folder: URL?, now: Date = Date()) {
         self.folder = folder
-        self.saving = saving
-        guard saving, let folder,
+        guard let folder,
               let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return }
         for name in names where !name.hasPrefix(".") {
             let url = folder.appendingPathComponent(name)
@@ -225,7 +225,7 @@ final class SessionConversationBook: @unchecked Sendable {
             }
             conversation.lines += 1
             kept[key] = conversation
-            if saving {
+            if folder != nil {
                 if conversation.lines == 1 || conversation.lines - conversation.entries.count > Self.compactPast {
                     try? writeWhole(key)
                 } else if (try? append(entry, to: key)) == nil {
@@ -357,23 +357,6 @@ final class SessionConversationBook: @unchecked Sendable {
     /// Under the lock.
     private func found(_ key: String) -> Kept? {
         kept[key] ?? borrowed[key]?.conversation
-    }
-
-    /// Whether conversations are kept on disk from now: every one is written
-    /// at once, or every file goes.
-    func setSaving(_ saving: Bool) {
-        lock.withLock {
-            guard self.saving != saving else { return }
-            self.saving = saving
-            guard let folder else { return }
-            if saving {
-                for key in kept.keys { try? writeWhole(key) }
-            } else if let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) {
-                for name in names where name.hasSuffix(".jsonl") || name.hasSuffix(".json") {
-                    try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
-                }
-            }
-        }
     }
 
     /// Forgets the conversations nobody added to for `keptFor`, and their

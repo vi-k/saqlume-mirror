@@ -42,7 +42,6 @@ void main() {
   // «убери Беседу из Консоли» (the owner, 2026-12-04).
   final filters = find.byKey(const Key('history-filters'));
   final placed = <HistoryDrawerPlace>[];
-  final kept = <bool>[];
   const sessionSection = SectionPaint(
     hue: SectionHue.violet,
     step: 0,
@@ -63,11 +62,9 @@ void main() {
     WidgetTester tester, {
     Map<DrawerKind, DrawerColour> chosen = const {},
     bool scope = true,
-    bool? keepsOnDisk,
     bool follows = false,
     HistoryDrawerPlace place = const HistoryDrawerPlace(full: true),
   }) async {
-    kept.clear();
     tester.view
       ..physicalSize = const Size(800, 600)
       ..devicePixelRatio = 1;
@@ -77,7 +74,7 @@ void main() {
     addTearDown(sections.dispose);
     var current = chosen;
     // Where the drawer asked to be, given back as the window gives it when
-    // it [follows]: open, History shows its intro over the window.
+    // it [follows].
     var where = place;
     Widget drawer(StateSetter setState) => HistoryDrawer(
       session: session,
@@ -86,8 +83,6 @@ void main() {
         placed.add(place);
         if (follows) setState(() => where = place);
       },
-      keepsOnDisk: keepsOnDisk,
-      onKeep: kept.add,
       read: (_) async => const <ConversationEntry>[],
       links: links,
       child: const HistoryUnder(child: SizedBox.expand()),
@@ -161,7 +156,6 @@ void main() {
     expect(line(tester), orange);
 
     await rightClick(tester, filters);
-    expect(find.byKey(const Key('history-menu-keep')), findsOneWidget);
     expect(find.byKey(const Key('history-menu-filter-all')), findsOneWidget);
     expect(find.byKey(const Key('history-menu-tasks-heading')), findsNothing);
     for (final name in ['history', 'tasks']) {
@@ -335,7 +329,7 @@ void main() {
     await mouse.up();
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('history-menu-keep')), findsOneWidget);
+    expect(find.byKey(const Key('history-menu-filter-all')), findsOneWidget);
     expect(placed, isEmpty);
 
     // Without Control the press is the filter's again.
@@ -346,25 +340,16 @@ void main() {
     expect(placed, isNotEmpty);
   });
 
-  /// «добавь пункты как рекомендуешь» (the owner, 2026-11-13). Its
-  /// heights and what ⌘Y turned it between, there from «надо придумать как
-  /// через саму ручку беседы разворачивать до полной» (2026-11-28), gave way
-  /// to the buttons beside its handle: «вместо меню сделай кнопки на самой
-  /// беседе» (2026-11-28), and those to its tab (2026-12-03).
-  testWidgets('History\'s menu switches the keeping of conversations', (
+  /// «Беседу хранить всегда на диске» (the owner's task 296, 2026-12-13):
+  /// the switch of keeping conversations on disk, there since «добавь пункты
+  /// как рекомендуешь» (2026-11-13), is gone from History's menu.
+  testWidgets('History\'s menu has no switch of keeping conversations', (
     tester,
   ) async {
-    await show(tester, keepsOnDisk: true);
+    await show(tester);
     await rightClick(tester, filters);
-    final keep = find.byKey(const Key('history-menu-keep'));
-    expect(
-      find.descendant(of: keep, matching: find.byType(AgentMark)),
-      findsOneWidget,
-      reason: 'a tick: kept',
-    );
-    await tester.tap(keep);
-    await tester.pumpAndSettle();
-    expect(kept, [false]);
+    expect(find.byKey(const Key('history-menu-filter-all')), findsOneWidget);
+    expect(find.byKey(const Key('history-menu-keep')), findsNothing);
   });
 
   /// «добавить в Историю фильтрацию», «размещение - ок» (the owner,
@@ -427,27 +412,14 @@ void main() {
     );
   });
 
-  testWidgets('before the settings are known the switch is greyed out', (
-    tester,
-  ) async {
-    await show(tester);
-    await rightClick(tester, filters);
-    expect(
-      tester
-          .widget<MenuItemButton>(find.byKey(const Key('history-menu-keep')))
-          .onPressed,
-      isNull,
-    );
-  });
-
   // The colours History chose lived only where they could be chosen; its
-  // menu, the filters' and the keeping's, is everywhere.
+  // menu, the filters', is everywhere.
   testWidgets('with no scope the filters have History\'s menu all the same', (
     tester,
   ) async {
     await show(tester, scope: false);
     await rightClick(tester, filters);
-    expect(find.byKey(const Key('history-menu-keep')), findsOneWidget);
+    expect(find.byKey(const Key('history-menu-filter-all')), findsOneWidget);
     expect(line(tester), orange);
   });
 

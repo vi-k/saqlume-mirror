@@ -10,13 +10,11 @@ extension LiveHelperDaemon {
         baseDirectory.appendingPathComponent("summaries.json")
     }
 
-    /// The conversations, a file each in a folder beside the summaries. Made
-    /// saving, so that the ones kept before are read: the settings, read
-    /// later, may let them go (`startPaths`).
+    /// The conversations, a file each in a folder beside the summaries,
+    /// always: «Беседу хранить всегда на диске» (the owner's task 296,
+    /// 2026-12-13).
     nonisolated static func conversationBook(in baseDirectory: URL) -> SessionConversationBook {
-        SessionConversationBook(
-            folder: baseDirectory.appendingPathComponent("conversations", isDirectory: true), saving: true
-        )
+        SessionConversationBook(folder: baseDirectory.appendingPathComponent("conversations", isDirectory: true))
     }
 
     func setSummary(

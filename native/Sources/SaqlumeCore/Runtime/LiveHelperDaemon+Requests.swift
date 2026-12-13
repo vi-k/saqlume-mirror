@@ -285,7 +285,6 @@ extension LiveHelperDaemon {
                 try persist(settings: settings)
                 shared.set(settings: settings)
             }
-            sessionConversations.setSaving(settings.keepConversations)
             let activeAgentCount = settings.monitoringEnabled
                 ? shared.snapshot()?.agents.count ?? 0
                 : 0

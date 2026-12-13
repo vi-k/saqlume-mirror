@@ -937,33 +937,24 @@ final class WindowLayout {
 
   /// History of the row [key], or of the centre with no row's console for
   /// null: its tab shown or not and its filter as the row left them
-  /// ([sessionPanes]), the asking the window's ([historyDrawer]). A row
-  /// with none of its own has the filter History starts with: «новая
-  /// сессия пусть берёт высоту и фильтр по умолчанию, а не последние» (the
-  /// owner, 2026-11-17).
+  /// ([sessionPanes]). A row with none of its own has the filter History
+  /// starts with: «новая сессия пусть берёт высоту и фильтр по умолчанию,
+  /// а не последние» (the owner, 2026-11-17).
   HistoryDrawerPlace historyDrawerOf(String? key) {
     if (key == null) return historyDrawer;
     final own = sessionPanes[key];
     return HistoryDrawerPlace(
-      askedAt: historyDrawer.askedAt,
-      askNoMore: historyDrawer.askNoMore,
       filter: own?.historyFilter ?? HistoryFilter.all,
       full: own?.historyFull ?? false,
     );
   }
 
   /// [drawer] as History of the row [key], or of the centre with no row's
-  /// console for null. Its tab shown and its filter are the row's, the
-  /// asking the window's; «Всё» written as none, as it is read, and a row
-  /// at the defaults so not kept.
+  /// console for null. Its tab shown and its filter are the row's; «Всё»
+  /// written as none, as it is read, and a row at the defaults so not kept.
   WindowLayout withHistoryDrawerOf(String? key, HistoryDrawerPlace drawer) {
     if (key == null) return withHistoryDrawer(drawer);
-    return withHistoryDrawer(
-      historyDrawer.copyWith(
-        askedAt: drawer.askedAt,
-        askNoMore: drawer.askNoMore,
-      ),
-    )._withPanes(
+    return _withPanes(
       key,
       SessionPanes(
         historyFilter: drawer.filter == HistoryFilter.all
@@ -2434,29 +2425,16 @@ final class WindowLayout {
 /// its share of the height, «иметь перед собой одновременно всегда готовую
 /// сводку и часть консоли» (the owner, 2026-11-12), until «убери Беседу
 /// из Консоли» (2026-12-04): what a build before it wrote of the drawer
-/// is read as nothing.
+/// is read as nothing. It kept when the owner was last told what History
+/// is, and whether to tell again, till «Беседу хранить всегда на диске»
+/// (the owner's task 296, 2026-12-13) took the telling away: what a build
+/// before it wrote of that is read as nothing too.
 @immutable
 final class HistoryDrawerPlace {
   const HistoryDrawerPlace({
-    this.askedAt,
-    this.askNoMore = false,
     this.filter = HistoryFilter.all,
     this.full = false,
   });
-
-  /// How long after the owner was asked History asks again, while he has
-  /// not ticked «Больше не спрашивать»: «через какое-то время переспрашивать»,
-  /// then «срок повторного открытия - сутки» (the owner, 2026-11-12).
-  static const askAgainAfter = Duration(days: 1);
-
-  /// When the owner was last told what History is and asked where its
-  /// conversations are kept: the owner's word of 2026-11-12, «при первом
-  /// открытии Истории показывать сообщение о том, что это такое»; none
-  /// before the first time.
-  final DateTime? askedAt;
-
-  /// The owner ticked «Больше не спрашивать».
-  final bool askNoMore;
 
   /// Which entries its page shows, chosen in the row of filters in its
   /// header or in its menu.
@@ -2469,29 +2447,13 @@ final class HistoryDrawerPlace {
   /// come back to.
   final bool full;
 
-  /// Whether an open at [now] asks: the first one, and one [askAgainAfter]
-  /// past the last ask, unless the owner said not to.
-  bool asksAt(DateTime now) {
-    final asked = askedAt;
-    if (askNoMore) return false;
-    return asked == null || !now.isBefore(asked.add(askAgainAfter));
-  }
-
-  HistoryDrawerPlace copyWith({
-    DateTime? askedAt,
-    bool? askNoMore,
-    HistoryFilter? filter,
-    bool? full,
-  }) => HistoryDrawerPlace(
-    askedAt: askedAt ?? this.askedAt,
-    askNoMore: askNoMore ?? this.askNoMore,
-    filter: filter ?? this.filter,
-    full: full ?? this.full,
-  );
+  HistoryDrawerPlace copyWith({HistoryFilter? filter, bool? full}) =>
+      HistoryDrawerPlace(
+        filter: filter ?? this.filter,
+        full: full ?? this.full,
+      );
 
   Map<String, Object?> toJson() => {
-    if (askedAt case final asked?) 'asked_at': asked.toUtc().toIso8601String(),
-    if (askNoMore) 'ask_no_more': true,
     if (filter != HistoryFilter.all) 'filter': filter.name,
     if (full) 'full': true,
   };
@@ -2501,11 +2463,6 @@ final class HistoryDrawerPlace {
   static HistoryDrawerPlace fromJson(Object? value) {
     if (value is! Map) return const HistoryDrawerPlace();
     return HistoryDrawerPlace(
-      askedAt: switch (value['asked_at']) {
-        final String asked => DateTime.tryParse(asked),
-        _ => null,
-      },
-      askNoMore: value['ask_no_more'] == true,
       filter: HistoryFilter.fromName(value['filter']),
       full: value['full'] == true,
     );
@@ -2514,18 +2471,14 @@ final class HistoryDrawerPlace {
   @override
   bool operator ==(Object other) =>
       other is HistoryDrawerPlace &&
-      other.askedAt == askedAt &&
-      other.askNoMore == askNoMore &&
       other.filter == filter &&
       other.full == full;
 
   @override
-  int get hashCode => Object.hash(askedAt, askNoMore, filter, full);
+  int get hashCode => Object.hash(filter, full);
 
   @override
-  String toString() =>
-      'HistoryDrawerPlace(filter: $filter, full: $full, '
-      'asked at: $askedAt, ask no more: $askNoMore)';
+  String toString() => 'HistoryDrawerPlace(filter: $filter, full: $full)';
 }
 
 /// History of one row as the owner left it ([WindowLayout.sessionPanes]):

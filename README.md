@@ -663,8 +663,7 @@ all its entries; it finds in a markdown file opened in a tab as well: every
 match is marked, Return and ⌘G go to the next one, Shift-Return and ⇧⌘G to the
 one before, and Esc closes the search with the match selected. In the
 Conversation and in a task the search goes from the bottom up: the first match
-is the lowest one, and the next is above it. The first time it opens, the
-Conversation asks whether conversations are kept in memory only or on disk
+is the lowest one, and the next is above it. Conversations are kept on disk
 ([Privacy](#privacy)).
 
 At the top of the Conversation, over its page, the summary says what the
@@ -1407,10 +1406,7 @@ diagnostics export, the log and Telegram:
   answers after it, which the agent's hooks bring, in `summaries.json`; a
   session that has said nothing for three days is forgotten;
 - the Conversation: each session's prompts, the agent's answers and its goal
-  and steps. It lives in memory until the helper restarts, unless you choose to
-  keep it on disk when the Conversation first opens or in **Settings →
-  Conversations**;
-  then it is in `conversations/`, a file a session. `/clear` erases it, and
+  and steps, in `conversations/`, a file a session. `/clear` erases it, and
   one nobody adds to goes after three days. Leaving the agent keeps it, since
   a resumed session goes on with the same conversation;
 - the run journal of [agent requests](#agent-requests) keeps each of the last

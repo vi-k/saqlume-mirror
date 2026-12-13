@@ -218,7 +218,6 @@ void main() {
       'monitoring_enabled': false,
       'telegram_enabled': false,
       'update_checks_enabled': false,
-      'keep_conversations': false,
       'language': 'system',
       'theme': 'system',
       'telegram_update_seconds': 900,
@@ -252,22 +251,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(payloadOf('update_settings')['lid_hold_enabled'], true);
-  });
-
-  /// «по умолчанию только в памяти, но можно включить сохранение» (the
-  /// owner, 2026-11-12), then «по умолчанию в памяти»: in memory, and kept
-  /// on disk here.
-  testWidgets('carries the choice to keep conversations to the helper', (
-    tester,
-  ) async {
-    helper.reply('update_settings', settingsJson());
-    await openSettings(tester);
-    await reveal(tester, find.byKey(const Key('setting-keep-conversations')));
-
-    await tester.tap(find.byKey(const Key('setting-keep-conversations')));
-    await tester.pumpAndSettle();
-
-    expect(payloadOf('update_settings')['keep_conversations'], true);
   });
 
   /// The clock is the only guard that keeps working when the readings the other

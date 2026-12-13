@@ -373,6 +373,11 @@ and this project uses
 
 ### Changed
 
+- **Conversations are always kept on disk.** A session's conversation is in
+  `conversations/` from its first message and outlives a restart of the
+  helper. The Conversation no longer asks where to keep it on its first open,
+  the **Conversations** card is gone from Settings, and its switch from the
+  Conversation's menu.
 - **No scrollbar in the panel's blocks.** The rows of a block scroll with the
   wheel and the trackpad as before, but no thumb shows over them, in the long
   blocks too: the row cut at the edge says there are more. A view inside a

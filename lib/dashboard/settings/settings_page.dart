@@ -259,24 +259,6 @@ class SettingsPage extends StatelessWidget {
             ),
           ],
         ),
-        // The History tab beside each session's console, and whether what
-        // it shows is kept on disk: «по умолчанию только в памяти, но можно
-        // включить сохранение» (the owner, 2026-11-12).
-        _Section(
-          title: words.settingsConversationsTitle,
-          description: words.settingsConversationsDescription,
-          children: [
-            DesktopSwitchTile(
-              key: const Key('setting-keep-conversations'),
-              contentPadding: EdgeInsets.zero,
-              value: settings.keepConversations,
-              title: Text(words.settingsKeepConversations),
-              onChanged: (kept) => _controller.updateSettings(
-                (settings) => settings.copyWith(keepConversations: kept),
-              ),
-            ),
-          ],
-        ),
         _Section(
           title: words.settingsCodeEditorTitle,
           description: words.settingsCodeEditorDescription,

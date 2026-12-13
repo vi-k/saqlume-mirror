@@ -1039,10 +1039,6 @@
   "@drawerRestartShell": {
     "description": "Item of the menu of the bottom terminal's handle, while its shell runs: the shell is hung up, killed if it does not leave, and a new one starts in the terminal."
   },
-  "drawerKeepConversations": "Keep conversations on disk",
-  "@drawerKeepConversations": {
-    "description": "Switch in the menu of the History drawer's handle, with a tick while on: whether the sessions' conversations are kept on disk, the same setting as in Settings."
-  },
   "compactSectionApart": "Set the folders inside apart",
   "@compactSectionApart": {
     "description": "Tooltip of a button on the heading of a folder's section in the agents block of the compact panel that holds sections of folders inside it, under the pointer: the folder stands on its own, and the sections it held stand right after it, in the order they stood in it."
@@ -7800,62 +7796,6 @@
   "historyFilterEmpty": "Nothing of this kind yet",
   "@historyFilterEmpty": {
     "description": "The History page under a filter that leaves nothing of the conversation."
-  },
-  "settingsConversationsTitle": "Conversations",
-  "@settingsConversationsTitle": {
-    "description": "Title of the settings card about the History drawer over each session's console."
-  },
-  "settingsConversationsDescription": "The Conversation drawer over a session's console (⌘Y) shows its prompts, its agent's answers, and the agent's goal and step. Kept on disk, a conversation outlives a restart of saqlume; /clear and leaving the agent erase it, and one left behind goes after three days. Not kept, it lives in memory until the helper restarts.",
-  "@settingsConversationsDescription": {
-    "description": "Description of the settings card about the History drawer."
-  },
-  "settingsKeepConversations": "Keep on disk",
-  "@settingsKeepConversations": {
-    "description": "Switch on the settings card about the History drawer: whether conversations are written to disk."
-  },
-  "historyIntroTitle": "Conversation",
-  "@historyIntroTitle": {
-    "description": "Title of the dialog shown on the History drawer's first open: what the drawer is and where conversations are kept."
-  },
-  "historyIntroWhat": "The session's conversation: your prompts and the agent's answers.",
-  "@historyIntroWhat": {
-    "description": "First line of the History dialog: what the drawer shows."
-  },
-  "historyIntroTask": "Goal: what the session works on as a whole.",
-  "@historyIntroTask": {
-    "description": "The History dialog's line behind ◆, in the console's type and green, as the page draws the session's Goal."
-  },
-  "historyIntroNow": "Step: what the session is doing right now.",
-  "@historyIntroNow": {
-    "description": "The History dialog's line behind ◇, in the console's type and green, as the page draws the session's Step."
-  },
-  "historyIntroByAgent": "The agent writes both lines itself.",
-  "@historyIntroByAgent": {
-    "description": "Under the ◆ and ◇ lines of the History dialog."
-  },
-  "historyIntroInMemory": "The conversation is kept in memory now and is gone when the helper restarts. You can keep it on disk instead, and then it outlives a restart (/clear and leaving the agent erase it, and one left behind goes after three days). Settings → «Conversations» changes this later.",
-  "@historyIntroInMemory": {
-    "description": "Paragraph of the History dialog while conversations are not kept on disk. «Conversation history» is the title of the settings card."
-  },
-  "historyIntroOnDisk": "The conversation is kept on disk now and outlives a restart (/clear and leaving the agent erase it, and one left behind goes after three days). You can keep it in memory only instead, and then it is gone when the helper restarts. Settings → «Conversations» changes this later.",
-  "@historyIntroOnDisk": {
-    "description": "Paragraph of the History dialog while conversations are kept on disk. «Conversation history» is the title of the settings card."
-  },
-  "historyIntroStay": "Leave as is",
-  "@historyIntroStay": {
-    "description": "Button of the History dialog: leave where conversations are kept as it is."
-  },
-  "historyIntroToDisk": "Keep on disk",
-  "@historyIntroToDisk": {
-    "description": "Button of the History dialog while conversations are kept only in memory: start keeping them on disk."
-  },
-  "historyIntroToMemory": "Memory only",
-  "@historyIntroToMemory": {
-    "description": "Button of the History dialog while conversations are kept on disk: keep them only in memory."
-  },
-  "historyIntroAskNoMore": "Don't ask again",
-  "@historyIntroAskNoMore": {
-    "description": "Tick box of the History dialog, off at first: unticked, the dialog comes again a week later."
   },
   "trackerLeadEpicPrompt": "Lead epic {number} \u201c{title}\u201d of this project's tracker: read it with describe_tracker and take it with take_task.",
   "@trackerLeadEpicPrompt": {

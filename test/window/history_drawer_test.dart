@@ -8,6 +8,7 @@ import 'package:flutter/gestures.dart'
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:saqlume/app/app_dialog.dart';
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/console/chosen_ways.dart' show chosenWays;
 import 'package:saqlume/console/console_keys.dart' show FindInHistoryIntent;
@@ -16,14 +17,8 @@ import 'package:saqlume/console/console_palette.dart';
 import 'package:saqlume/console/conversation_offers.dart';
 import 'package:saqlume/console/conversation_prompt.dart';
 import 'package:saqlume/console/conversation_view.dart'
-    show
-        ConversationShow,
-        WindowWays,
-        conversationPage,
-        historyStepWords,
-        historyTaskWords;
-import 'package:saqlume/console/drawer_colour.dart'
-    show historyPaint, tasksPaint;
+    show ConversationShow, WindowWays, conversationPage;
+import 'package:saqlume/console/drawer_colour.dart' show historyPaint;
 import 'package:saqlume/console/drawer_line.dart';
 import 'package:saqlume/console/history_slot.dart';
 import 'package:saqlume/console/offers_place.dart';
@@ -43,7 +38,6 @@ import 'package:saqlume/tracker/tracker_model.dart'
 import 'package:saqlume/tracker/tracker_offers.dart' show TrackerOffer;
 import 'package:saqlume/tracker/tracker_session_offers.dart';
 import 'package:saqlume/window/history_drawer.dart';
-import 'package:saqlume/window/history_intro_dialog.dart';
 import 'package:saqlume/window/window_layout.dart';
 
 import '../markdown/md_grid_helpers.dart';
@@ -75,7 +69,6 @@ void main() {
   final drawer = find.byKey(const Key('history-drawer'));
   final filters = find.byKey(const Key('history-filters'));
   // The centre's tabs over it, as the stand lays them.
-  final consoleTab = find.byKey(const Key('stand-console-tab'));
   final historyTab = find.byKey(const Key('stand-history-tab'));
 
   /// History round a console, as [place] says, its filters on its page,
@@ -86,9 +79,6 @@ void main() {
     HistoryDrawerPlace place = const HistoryDrawerPlace(),
     AgentSession? row,
     bool noRow = false,
-    bool? keepsOnDisk,
-    List<bool>? kept,
-    DateTime Function()? now,
     Future<bool> Function(PendingPicker picker, List<String?> answers)?
     onAnswerPicker,
     Future<bool?> Function(PendingPicker picker)? onDeclinePicker,
@@ -130,9 +120,6 @@ void main() {
                   onPlace: place,
                   read: (_) async => page ?? entries,
                   links: links,
-                  keepsOnDisk: keepsOnDisk,
-                  onKeep: kept?.add,
-                  now: now,
                   onAnswerPicker: onAnswerPicker,
                   onDeclinePicker: onDeclinePicker,
                   promptDrafts: promptDrafts,
@@ -279,7 +266,7 @@ void main() {
     });
 
     testWidgets('a way pressed moves nothing', (tester) async {
-      final told = await show(tester, place: over, now: () => asked);
+      final told = await show(tester, place: over);
       expect(chosenWays.press(session.id, 'да', send: true), isTrue);
       await tester.pump();
       await tester.pump();
@@ -293,16 +280,10 @@ void main() {
         tester,
         place: over,
         row: at('waitingPermission', asking: asked),
-        now: () => asked,
       );
       await tester.pump();
       expect(asking, isEmpty);
-      final answered = await show(
-        tester,
-        place: over,
-        row: at('waitingInput'),
-        now: () => asked,
-      );
+      final answered = await show(tester, place: over, row: at('waitingInput'));
       await tester.pump();
       expect(answered, isEmpty);
     });
@@ -2206,234 +2187,16 @@ void main() {
 
   group('filters', _filters);
 
-  group('the first show says what History is', () {
-    // «при первом открытии Истории показывать сообщение о том, что это
-    // такое (в том числе о Задаче и Сейчас), и что история сохраняется
-    // только в памяти, если не включено сохранение на диск. предложить
-    // оставить так или включить сохранение на диск» (`TODO.md`,
-    // 2026-11-12).
-    final intro = find.byType(HistoryIntroDialog, skipOffstage: false);
-    final stay = find.byKey(const Key('history-intro-stay'));
-    final change = find.byKey(const Key('history-intro-switch'));
-    final noMore = find.byKey(const Key('history-intro-ask-no-more'));
-    final asked = DateTime.utc(2026, 11, 12, 18);
-
-    /// The console's tab shown, then History's again.
-    Future<void> reopen(WidgetTester tester) async {
-      await tester.tap(consoleTab);
-      await tester.pump();
-      await tester.tap(historyTab);
-      await tester.pumpAndSettle();
-    }
-
-    testWidgets('kept in memory, it says so and turns keeping on disk on '
-        'when asked; it is not said again for a week', (tester) async {
-      final kept = <bool>[];
-      var now = asked;
-      final told = await show(
-        tester,
-        keepsOnDisk: false,
-        kept: kept,
-        now: () => now,
-      );
-      await tester.tap(historyTab);
-      await tester.pumpAndSettle();
-      expect(drawer, findsOneWidget);
-      // The Task and the Now in the console's type, as the page draws them:
-      // «Задачу и Сейчас показать шрифтом консоли и зеленым цветом» (the
-      // owner, 2026-11-12), then «Задачи и Сейчас без фона» and «у Задач
-      // цвет должен быть тусклее» (2026-11-27).
-      final family = consoleTextStyle.toTextStyle().fontFamily;
-      // «Сейчас» in the steps' own words (2026-11-27).
-      final tasks = drawerLineColours(Brightness.light, tasksPaint).words;
-      for (final (line, words) in [
-        (
-          '◆ Цель — над чем сессия работает в целом.',
-          historyTaskWords(Brightness.light, tasks),
-        ),
-        (
-          '◇ Шаг — что сессия делает прямо сейчас.',
-          historyStepWords(Brightness.light, tasks),
-        ),
-      ]) {
-        final text = tester.widget<Text>(find.text(line));
-        expect(text.style?.fontFamily, family);
-        expect(text.style?.color, words);
-        expect(text.style?.fontWeight, isNot(FontWeight.bold));
-        expect(
-          find.ancestor(of: find.text(line), matching: find.byType(ColoredBox)),
-          findsNothing,
-        );
-      }
-      expect(find.textContaining('хранится в памяти'), findsOneWidget);
-      expect(
-        find.descendant(of: stay, matching: find.text('Оставить так')),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(of: change, matching: find.text('Сохранять на диск')),
-        findsOneWidget,
-      );
-      await tester.tap(change);
-      await tester.pumpAndSettle();
-      expect(stay, findsNothing);
-      expect(kept, [true]);
-      expect(told.last, HistoryDrawerPlace(full: true, askedAt: asked));
-
-      // «через какое-то время переспрашивать» (the owner, 2026-11-12).
-      now = asked.add(const Duration(hours: 23));
-      await reopen(tester);
-      expect(told.last.full, isTrue);
-      expect(stay, findsNothing);
-      now = asked.add(HistoryDrawerPlace.askAgainAfter);
-      await reopen(tester);
-      expect(stay, findsOneWidget);
-      await tester.tap(stay);
-      await tester.pumpAndSettle();
-      expect(told.last.askedAt, now);
-      expect(kept, [true]);
-    });
-
-    testWidgets('«Больше не спрашивать», off at first, ticked, it is not said '
-        'again', (tester) async {
-      var now = asked;
-      final told = await show(tester, keepsOnDisk: false, now: () => now);
-      await tester.tap(historyTab);
-      await tester.pumpAndSettle();
-      expect(tester.widget<CheckboxListTile>(noMore).value, isFalse);
-      expect(
-        find.descendant(
-          of: noMore,
-          matching: find.text('Больше не спрашивать'),
-        ),
-        findsOneWidget,
-      );
-      await tester.tap(noMore);
-      await tester.pump();
-      await tester.tap(stay);
-      await tester.pumpAndSettle();
-      expect(
-        told.last,
-        HistoryDrawerPlace(full: true, askedAt: asked, askNoMore: true),
-      );
-      now = asked.add(const Duration(days: 365));
-      await reopen(tester);
-      expect(stay, findsNothing);
-    });
-
-    testWidgets('kept on disk, it says so and can keep it in memory only', (
-      tester,
-    ) async {
-      final kept = <bool>[];
-      final told = await show(
-        tester,
-        keepsOnDisk: true,
-        kept: kept,
-        now: () => asked,
-      );
-      await tester.tap(historyTab);
-      await tester.pumpAndSettle();
-      expect(find.textContaining('сохраняется на диск'), findsOneWidget);
-      expect(
-        find.descendant(of: change, matching: find.text('Только в памяти')),
-        findsOneWidget,
-      );
-      await tester.tap(change);
-      await tester.pumpAndSettle();
-      expect(kept, [false]);
-      expect(told.last.askedAt, asked);
-    });
-
-    testWidgets('leaving it as it is changes no setting', (tester) async {
-      final kept = <bool>[];
-      final told = await show(
-        tester,
-        keepsOnDisk: false,
-        kept: kept,
-        now: () => asked,
-      );
-      await tester.tap(historyTab);
-      await tester.pumpAndSettle();
-      await tester.tap(stay);
-      await tester.pumpAndSettle();
-      expect(kept, isEmpty);
-      expect(told.last.askedAt, asked);
-    });
-
-    testWidgets('sent away with Escape, it changes nothing and is asked '
-        'again in time', (tester) async {
-      final kept = <bool>[];
-      final told = await show(
-        tester,
-        keepsOnDisk: true,
-        kept: kept,
-        now: () => asked,
-      );
-      await tester.tap(historyTab);
-      await tester.pumpAndSettle();
-      expect(change, findsOneWidget);
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pumpAndSettle();
-      expect(change, findsNothing);
-      expect(kept, isEmpty);
-      expect(told.last, HistoryDrawerPlace(full: true, askedAt: asked));
-    });
-
-    testWidgets('asked a while ago, or with the settings not known yet, it '
-        'is not said', (tester) async {
-      var told = await show(
-        tester,
-        keepsOnDisk: false,
-        now: () => asked,
-        place: HistoryDrawerPlace(
-          askedAt: asked.subtract(const Duration(hours: 12)),
-        ),
-      );
-      await tester.tap(historyTab);
-      await tester.pumpAndSettle();
-      expect(told.single.full, isTrue);
-      expect(stay, findsNothing);
-
-      told = await show(
-        tester,
-        now: () => asked,
-        place: const HistoryDrawerPlace(),
-      );
-      await tester.tap(historyTab);
-      await tester.pumpAndSettle();
-      expect(stay, findsNothing);
-      expect(told.single, const HistoryDrawerPlace(full: true));
-    });
-
-    testWidgets('a tab the window starts shown is not «shown»', (tester) async {
-      await show(
-        tester,
-        keepsOnDisk: false,
-        now: () => asked,
-        place: const HistoryDrawerPlace(full: true),
-      );
-      await tester.pumpAndSettle();
-      expect(stay, findsNothing);
-      expect(intro, findsNothing);
-    });
-
-    test('when it was asked, and not to ask again, are kept with the '
-        'layout', () {
-      final said = HistoryDrawerPlace(askedAt: asked, askNoMore: true);
-      final layout = WindowLayout(chartRows: const []).withHistoryDrawer(said);
-      expect(WindowLayout.decode(layout.encode())!.historyDrawer, said);
-      final first = WindowLayout.decode(
-        WindowLayout(chartRows: const []).encode(),
-      )!.historyDrawer;
-      expect(first.askedAt, isNull);
-      expect(first.asksAt(asked), isTrue);
-      // The first build's flag is not read: whoever answered it is asked
-      // the shorter words once more.
-      expect(
-        HistoryDrawerPlace.fromJson({'introduced': true}).asksAt(asked),
-        isTrue,
-      );
-    });
+  // «Беседу хранить всегда на диске» (the owner's task 296, 2026-12-13):
+  // the first show no longer says what History is nor asks where it keeps
+  // the conversations, and the owner's place is all it sends.
+  testWidgets('the first show asks nothing', (tester) async {
+    final told = await show(tester);
+    await tester.tap(historyTab);
+    await tester.pumpAndSettle();
+    expect(drawer, findsOneWidget);
+    expect(find.byType(AppDialog, skipOffstage: false), findsNothing);
+    expect(told.single, const HistoryDrawerPlace(full: true));
   });
 }
 
@@ -3372,7 +3135,7 @@ void _filters() {
           home: Material(
             child: HistoryDrawer(
               session: session,
-              place: HistoryDrawerPlace(full: full, askNoMore: true),
+              place: HistoryDrawerPlace(full: full),
               onPlace: (_) {},
               read: (_) async => said,
               links: links,
@@ -3445,7 +3208,7 @@ void _filters() {
           home: Material(
             child: HistoryDrawer(
               session: session,
-              place: const HistoryDrawerPlace(askNoMore: true),
+              place: const HistoryDrawerPlace(),
               onPlace: (_) {},
               read: (key) => (reads[key] = Completer()).future,
               links: links,

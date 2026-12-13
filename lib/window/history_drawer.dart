@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart' show HitTestResult;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
@@ -9,7 +8,6 @@ import 'package:flutter/services.dart'
 import 'package:material_ui/material_ui.dart';
 
 import '../console/chosen_ways.dart' show agentAtWork;
-import '../console/console_font.dart';
 import '../console/console_keys.dart' show FindInHistoryIntent;
 import '../console/console_link.dart';
 import '../console/console_palette.dart' show consoleTheme, panelGround;
@@ -33,7 +31,6 @@ import '../core/model/pending_picker.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_grid_view.dart' show MdGridChosen;
 import '../panel/block_menu.dart' show panelMenuDivider;
-import 'history_intro_dialog.dart';
 import 'window_layout.dart' show HistoryDrawerPlace;
 
 /// Where the keys go back to in History's drawer and the console under
@@ -54,8 +51,8 @@ final class HistoryKeys {
 /// отдельной вкладкой наравне с Консолью» (the owner's task 74,
 /// 2026-12-03). The frame round the agent places its page, its filters and
 /// its prompt ([HistorySlot]); this widget keeps what they hold. Its first
-/// show says what it is and asks where the conversations are kept
-/// ([showHistoryIntro]).
+/// show said what it is and asked where the conversations are kept till
+/// «Беседу хранить всегда на диске» (the owner's task 296, 2026-12-13).
 ///
 /// It stood under the console as a drawer too, between the summary and the
 /// bottom terminal's strip, its handle there, a drag of its line sizing it:
@@ -71,9 +68,6 @@ class HistoryDrawer extends StatefulWidget {
     required this.links,
     this.conversationPlace,
     this.onConversationPlace,
-    this.keepsOnDisk,
-    this.onKeep,
-    this.now,
     this.trackerTasks,
     this.heldTasks,
     this.heldView = HeldView.full,
@@ -171,18 +165,6 @@ class HistoryDrawer extends StatefulWidget {
   /// [ConversationView.place].
   final int? conversationPlace;
   final ValueChanged<int?>? onConversationPlace;
-
-  /// Whether conversations are kept on disk (`Settings.keepConversations`);
-  /// none while the settings are not known, and then History's first show
-  /// does not say what it is yet: it would name a choice it cannot read.
-  final bool? keepsOnDisk;
-
-  /// Told the owner's answer to the first open's question, when it changes
-  /// [keepsOnDisk].
-  final ValueChanged<bool>? onKeep;
-
-  /// The clock the question is asked again by; the wall's when none.
-  final DateTime Function()? now;
 
   /// The console, or the terminal codex runs in.
   final Widget child;
@@ -434,52 +416,6 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
         if (mounted && widget.place.full) _keysToPrompt();
       });
     }
-    // Its tab shown by the owner — its press, ⌘Y, its menu, Command-F — for
-    // the first time, or a while after the last ask: what it is and where it
-    // keeps the conversations, over its page already shown. One the window
-    // starts with shown is not «shown» so, nor is another session's shown
-    // with its own: each keeps its own ([WindowLayout.sessionPanes]).
-    if (!old.place.full &&
-        widget.place.full &&
-        old.session?.id == widget.session?.id) {
-      _introduce();
-    }
-  }
-
-  /// The intro is up: a second open under it does not ask again, and the
-  /// page under it takes no keys.
-  var _introducing = false;
-
-  void _introduce() {
-    final keepsOnDisk = widget.keepsOnDisk;
-    final asked = (widget.now?.call() ?? clock.now()).toUtc();
-    if (!widget.place.asksAt(asked) ||
-        widget.session == null ||
-        keepsOnDisk == null ||
-        _introducing) {
-      return;
-    }
-    _introducing = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted) return;
-      // The console's type is above the drawer, not above the dialog.
-      final answer = await showHistoryIntro(
-        context,
-        keepsOnDisk: keepsOnDisk,
-        font: ConsoleFont.of(context),
-      );
-      if (!mounted) return;
-      setState(() => _introducing = false);
-      // Sent away unanswered, it asks again in time all the same.
-      widget.onPlace(
-        widget.place.copyWith(
-          askedAt: asked,
-          askNoMore: answer?.askNoMore ?? false,
-        ),
-      );
-      final kept = answer?.keepOnDisk;
-      if (kept != null && kept != widget.keepsOnDisk) widget.onKeep?.call(kept);
-    });
   }
 
   @override
@@ -621,9 +557,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
       child: Focus(
         focusNode: _drawerArea,
         // The page takes no keys ([ConversationView.chosen]) but its
-        // find bar's: under the intro it would take them from the
-        // intro's buttons and its Escape.
-        descendantsAreFocusable: !_introducing,
+        // find bar's.
         child: Listener(
           key: _pageArea,
           behavior: HitTestBehavior.translucent,
@@ -870,13 +804,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
 
   /// History's menu ([historyMenu]), on its filters.
   DrawerMenuBuilder _menu(BuildContext context, AppLocalizations words) =>
-      historyMenu(
-        context,
-        filter: widget.place.filter,
-        onFilter: _filter,
-        keepsOnDisk: widget.keepsOnDisk,
-        onKeep: widget.onKeep,
-      );
+      historyMenu(context, filter: widget.place.filter, onFilter: _filter);
 
   /// History's colours, the palette's orange ([historyPaint]): «у Истории
   /// сделай цвета из палитры» (the owner, 2026-11-13); the owner's choice
@@ -928,8 +856,6 @@ DrawerMenuBuilder historyMenu(
   BuildContext context, {
   required HistoryFilter filter,
   required ValueChanged<HistoryFilter> onFilter,
-  bool? keepsOnDisk,
-  ValueChanged<bool>? onKeep,
 }) {
   final words = AppLocalizations.of(context)!;
   return (context, close) {
@@ -947,19 +873,6 @@ DrawerMenuBuilder historyMenu(
           on: filter == each,
           onPressed: () => onFilter(each),
         )),
-      panelMenuDivider(theme),
-      // Whether the conversations are kept on disk, a switch greyed out
-      // until the settings are known. «добавь пункты как рекомендуешь»
-      // (the owner, 2026-11-13).
-      item((
-        key: 'keep',
-        label: words.drawerKeepConversations,
-        shortcut: null,
-        on: keepsOnDisk ?? false,
-        onPressed: keepsOnDisk == null || onKeep == null
-            ? null
-            : () => onKeep(!keepsOnDisk),
-      )),
       if (drawerMenu(
             context,
             DrawerKind.historyTab,

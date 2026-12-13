@@ -2281,7 +2281,6 @@ void main() {
       'monitoring_enabled': false,
       'telegram_enabled': true,
       'update_checks_enabled': true,
-      'keep_conversations': false,
       'language': 'system',
       'theme': 'system',
       'telegram_update_seconds': 900,

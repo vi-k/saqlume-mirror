@@ -327,12 +327,6 @@ enum AppTheme: String, Codable, Equatable, Sendable, CaseIterable {
     /// See `AgentRunPolicy`.
     private(set) var agentRunPolicy: AgentRunPolicy
 
-    /// Whether each session's conversation is kept on disk while it lives,
-    /// not in memory alone (`SessionConversationBook`). Off by default: the
-    /// first open of History offers to turn it on («по умолчанию в памяти»,
-    /// the owner, 2026-11-12).
-    private(set) var keepConversations: Bool
-
     /// The sessions the owner made Saqlume's, and the ones Saqlume launched.
     /// Written by the helper alone — see `keepingOwnSessions(of:)`.
     var ownSessions: [OwnSessionEntry]
@@ -362,7 +356,6 @@ enum AppTheme: String, Codable, Equatable, Sendable, CaseIterable {
         sectionColours: [SectionColourEntry] = [],
         agentCapturePolicy: AgentRunPolicy = .ask,
         agentRunPolicy: AgentRunPolicy = .ask,
-        keepConversations: Bool = false,
         ownSessions: [OwnSessionEntry] = []
     ) {
         self.sleepMode = sleepMode
@@ -401,7 +394,6 @@ enum AppTheme: String, Codable, Equatable, Sendable, CaseIterable {
         self.sectionColours = sectionColours
         self.agentCapturePolicy = agentCapturePolicy
         self.agentRunPolicy = agentRunPolicy
-        self.keepConversations = keepConversations
         self.ownSessions = ownSessions
     }
 
@@ -522,14 +514,6 @@ enum AppTheme: String, Codable, Equatable, Sendable, CaseIterable {
         } else {
             settings.pinnedPrograms.removeAll { $0 == programName }
         }
-        return settings
-    }
-
-    /// The same settings with the conversations kept on disk or not, and
-    /// nothing else touched.
-    func withConversationsKept(_ kept: Bool) -> Settings {
-        var settings = self
-        settings.keepConversations = kept
         return settings
     }
 
@@ -788,7 +772,6 @@ enum AppTheme: String, Codable, Equatable, Sendable, CaseIterable {
         case sectionColours
         case agentCapturePolicy
         case agentRunPolicy
-        case keepConversations
         case ownSessions
     }
 
@@ -931,9 +914,6 @@ enum AppTheme: String, Codable, Equatable, Sendable, CaseIterable {
         // one answer that lends nothing without him.
         agentRunPolicy = Self.known(AgentRunPolicy.self, in: container, forKey: .agentRunPolicy)
             ?? .ask
-        // Absent is settings from before conversations could be kept: in
-        // memory alone, the default.
-        keepConversations = try container.decodeIfPresent(Bool.self, forKey: .keepConversations) ?? false
         // Absent is a settings file from before a session could be Saqlume's,
         // and none was then.
         ownSessions = try container.decodeIfPresent(

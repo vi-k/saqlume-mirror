@@ -945,8 +945,6 @@ class _CentrePagesState extends State<CentrePages> {
               context,
               filter: drawer.filter,
               onFilter: (filter) => _showConversation(key, filter: filter),
-              keepsOnDisk: _keepsOnDisk,
-              onKeep: _keep,
             ),
       onShow: (path) => path == null ? _showConsole(key) : _pressTab(key, path),
       onMove: (path, to) => widget.window.moveFileTab(key, path, to),
@@ -998,20 +996,6 @@ class _CentrePagesState extends State<CentrePages> {
     }
     _pressTab(key, null);
   }
-
-  /// Whether conversations are kept on disk, none before the first
-  /// snapshot: the settings are only the defaults standing in for them
-  /// until then.
-  bool? get _keepsOnDisk => controller.snapshot == null
-      ? null
-      : controller.settings.keepConversations;
-
-  /// The owner's answer to where conversations are kept.
-  void _keep(bool kept) => unawaited(
-    controller.updateSettings(
-      (settings) => settings.copyWith(keepConversations: kept),
-    ),
-  );
 
   /// The bottom terminals of the sessions the helper lists with a console
   /// or with codex, by the keys they go by ([BottomMemory]) while the window
@@ -1189,7 +1173,6 @@ class _CentrePagesState extends State<CentrePages> {
                                     : (place) => place == null
                                           ? _drawerPlaces.remove(key)
                                           : _drawerPlaces[key] = place,
-                                keepsOnDisk: _keepsOnDisk,
                                 trackerTasks: switch ((
                                   widget.tracker,
                                   folder,
@@ -1241,7 +1224,6 @@ class _CentrePagesState extends State<CentrePages> {
                                     ? null
                                     : (place) =>
                                           widget.window.setOffersOf(key, place),
-                                onKeep: _keep,
                                 onConsole: key == null
                                     ? null
                                     : () => _showConsole(key),

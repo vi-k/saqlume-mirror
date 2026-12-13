@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/app_controller.dart';
+import 'package:saqlume/app/app_dialog.dart';
 import 'package:saqlume/app/dashboard_section.dart';
 import 'package:saqlume/console/chosen_ways.dart' show chosenWays;
 import 'package:saqlume/console/console_launch.dart';
@@ -192,11 +193,9 @@ void main() {
     final consoles = windowConsoles();
     // The summary stands in History as its header: History's tab shown
     // (the owner, 2026-11-27, and task 74, 2026-12-03).
-    final window = WindowController(memory: ListMemory())
-      ..setHistoryDrawerOf(
-        'job:975e0f1b',
-        const HistoryDrawerPlace(full: true, askNoMore: true),
-      );
+    final window = WindowController(
+      memory: ListMemory(),
+    )..setHistoryDrawerOf('job:975e0f1b', const HistoryDrawerPlace(full: true));
     addTearDown(window.dispose);
     final controller = await open(
       tester,
@@ -616,18 +615,9 @@ void main() {
       await _pressHistoryTab(tester);
       await tester.pumpAndSettle();
       expect(window.layout.historyDrawerOf('job:975e0f1b').full, isTrue);
-      // The first open says what History is and asks where it is kept; the
-      // answer goes to the helper's settings, and it is not asked again.
-      expect(window.layout.historyDrawer.askedAt, isNull);
-      await tester.tap(find.byKey(const Key('history-intro-switch')));
-      await tester.pumpAndSettle();
-      expect(window.layout.historyDrawer.askedAt, isNotNull);
-      expect(
-        helper.requests
-            .lastWhere((r) => r.type == 'update_settings')
-            .payload['keep_conversations'],
-        isTrue,
-      );
+      // The first open asks nothing: the conversations are kept on disk
+      // always, «Беседу хранить всегда на диске» (the owner's task 296).
+      expect(find.byType(AppDialog), findsNothing);
       final page = find.byType(ConversationView);
       expect(page, findsOneWidget);
       expect(
@@ -682,7 +672,6 @@ void main() {
             key,
             window.layout.historyDrawerOf(key).copyWith(filter: filter),
           );
-      window.setHistoryDrawer(const HistoryDrawerPlace(askNoMore: true));
       final (controller, consoles) = await console(tester);
       await _pressHistoryTab(tester);
       await tester.pumpAndSettle();
@@ -748,23 +737,7 @@ void main() {
       );
     });
 
-    /// A session shown with History's tab shown is not the owner showing
-    /// it: no intro over it.
-    testWidgets("a session shown with History's tab shown does not ask", (
-      tester,
-    ) async {
-      window.setHistoryDrawerOf(
-        'job:975e0f1b',
-        const HistoryDrawerPlace(full: true),
-      );
-      await console(tester);
-      expect(find.byKey(const Key('history-drawer')), findsOneWidget);
-      expect(find.byKey(const Key('history-intro-switch')), findsNothing);
-      expect(window.layout.historyDrawer.askedAt, isNull);
-    });
-
     testWidgets('a file shown covers History', (tester) async {
-      window.setHistoryDrawer(const HistoryDrawerPlace(askNoMore: true));
       final (_, consoles) = await console(tester);
       await _pressHistoryTab(tester);
       await tester.pumpAndSettle();
@@ -1381,7 +1354,6 @@ void main() {
     // вкладки, даже если она одна» (2026-11-28).
     testWidgets("a session's row has the console's tab and History's always, "
         'the tabs over the centre, not over the console', (tester) async {
-      window.setHistoryDrawer(const HistoryDrawerPlace(askNoMore: true));
       await console(tester);
       final bar = find.byType(FileTabsBar);
       final history = find.byKey(const ValueKey('file-tab-history'));
@@ -1450,7 +1422,6 @@ void main() {
     testWidgets("History's page shows the console as the console's tab does", (
       tester,
     ) async {
-      window.setHistoryDrawer(const HistoryDrawerPlace(askNoMore: true));
       await console(tester);
       await tester.tap(find.byKey(const ValueKey('file-tab-history')));
       await tester.pumpAndSettle();
@@ -1470,7 +1441,6 @@ void main() {
 
     testWidgets("History's tab over a file shown shows History, and the "
         "console's tab the console", (tester) async {
-      window.setHistoryDrawer(const HistoryDrawerPlace(askNoMore: true));
       final (_, consoles) = await console(tester);
       await cmdClick(tester, consoles, a);
       expect(find.byType(MarkdownView), findsOneWidget);
@@ -1495,14 +1465,12 @@ void main() {
     // Беседы» (the owner's task 74, 2026-12-03).
     testWidgets("the right button on History's tab opens its handle's menu, "
         'whose filter shows History with its entries', (tester) async {
-      window.setHistoryDrawer(const HistoryDrawerPlace(askNoMore: true));
       await console(tester);
       await tester.tap(
         find.byKey(const ValueKey('file-tab-history')),
         buttons: kSecondaryButton,
       );
       await tester.pumpAndSettle();
-      expect(find.text(words.drawerKeepConversations), findsOneWidget);
       // No colours in it: «закрепи цвета Беседы и Задач и убери настройки
       // из меню» (the owner's task 74, 2026-12-04).
       expect(find.byKey(const Key('history-menu-tasks-heading')), findsNothing);
@@ -1528,7 +1496,6 @@ void main() {
         'gives the keys to its prompt, not to the console under it', (
       tester,
     ) async {
-      window.setHistoryDrawer(const HistoryDrawerPlace(askNoMore: true));
       final (controller, consoles) = await console(tester);
       await tester.tap(find.byKey(const ValueKey('file-tab-history')));
       await tester.pumpAndSettle();
@@ -1566,7 +1533,6 @@ void main() {
     // owner, 2026-12-03).
     testWidgets("History's tab stays shown, its prompt with the keys and its "
         "way, while the session's row is gone for a while", (tester) async {
-      window.setHistoryDrawer(const HistoryDrawerPlace(askNoMore: true));
       await console(tester);
       await tester.tap(find.byKey(const ValueKey('file-tab-history')));
       await tester.pumpAndSettle();
@@ -1601,7 +1567,6 @@ void main() {
     // after a press on its header.
     testWidgets("the console's tab pressed from History's gives the console "
         'the keys, wherever they stood', (tester) async {
-      window.setHistoryDrawer(const HistoryDrawerPlace(askNoMore: true));
       await console(tester);
       final history = find.byKey(const ValueKey('file-tab-history'));
       final consoleTab = find.text(words.fileTabConsole);
@@ -1661,7 +1626,6 @@ void main() {
     // console keeps the keys and its height.
     testWidgets("on the console's tab the session's row gone for a while and "
         'back keeps the keys with the console', (tester) async {
-      window.setHistoryDrawer(const HistoryDrawerPlace(askNoMore: true));
       await console(tester);
       expect(FocusManager.instance.primaryFocus?.debugLabel, 'console');
       final area = areaHeight(tester);
@@ -1684,7 +1648,6 @@ void main() {
     // session's not kept for ever.
     testWidgets("a row missed for the files' patience takes History's tab "
         'with it', (tester) async {
-      window.setHistoryDrawer(const HistoryDrawerPlace(askNoMore: true));
       await console(tester);
       final tab = find.byKey(const ValueKey('file-tab-history'));
       final start = DateTime.parse(fixedCapturedAt);
@@ -1707,7 +1670,6 @@ void main() {
         'though they were elsewhere as the file was shown', (tester) async {
       final elsewhere = FocusNode(debugLabel: 'elsewhere');
       addTearDown(elsewhere.dispose);
-      window.setHistoryDrawer(const HistoryDrawerPlace(askNoMore: true));
       final (_, consoles) = await console(
         tester,
         aside: Focus(focusNode: elsewhere, child: const SizedBox(height: 4)),
@@ -1728,7 +1690,6 @@ void main() {
 
     testWidgets("from History's tab to a file and on to the console's tab, "
         'the console has the keys', (tester) async {
-      window.setHistoryDrawer(const HistoryDrawerPlace(askNoMore: true));
       final (_, consoles) = await console(tester);
       await tester.tap(find.byKey(const ValueKey('file-tab-history')));
       await tester.pumpAndSettle();
@@ -2021,9 +1982,6 @@ void main() {
       );
       await tester.runAsync(() => book.watch(project));
       await _pressHistoryTab(tester);
-      await tester.pumpAndSettle();
-      // The first open asks where History is kept.
-      await tester.tap(find.byKey(const Key('history-intro-switch')));
       await tester.pumpAndSettle();
       // Its plate at the top of the Conversation since task 237: the title
       // as written, its number apart.
@@ -2506,8 +2464,6 @@ void main() {
       await tester.runAsync(() => book.watch(project));
       await _pressHistoryTab(tester);
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('history-intro-switch')));
-      await tester.pumpAndSettle();
       final line = find.byKey(const ValueKey('conversation-offers-line'));
       expect(line, findsNothing);
 
@@ -2649,8 +2605,6 @@ void main() {
       await tester.runAsync(() => book.watch(project));
       await _pressHistoryTab(tester);
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('history-intro-switch')));
-      await tester.pumpAndSettle();
       final path = trackerTabPath(project, 13);
       window.holdTrackerTabs({
         job: [path],
@@ -2736,7 +2690,6 @@ void main() {
 
       testWidgets('History shown again, they are forgotten open; the next '
           'comes folded', (tester) async {
-        window.setHistoryDrawer(const HistoryDrawerPlace(askNoMore: true));
         listed(1, {1: 'open'});
         late TrackerBook book;
         await console(
@@ -2783,7 +2736,6 @@ void main() {
         WidgetTester tester,
         Future<void> Function(AppController, WindowConsoles) away,
       ) async {
-        window.setHistoryDrawer(const HistoryDrawerPlace(askNoMore: true));
         listed(1, {1: 'open'});
         late TrackerBook book;
         final (controller, consoles) = await console(
@@ -2873,7 +2825,6 @@ void main() {
       testWidgets('kept open, they stay so till the list is read, and come '
           'open', (tester) async {
         window
-          ..setHistoryDrawer(const HistoryDrawerPlace(askNoMore: true))
           ..holdTrackerTabs({
             job: [path],
           })
@@ -3014,8 +2965,6 @@ void main() {
       helper.hold('tracker_archived_task');
       await _pressHistoryTab(tester);
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('history-intro-switch')));
-      await tester.pumpAndSettle();
       // The snapshots the line asked for, awaited by a Command-click until
       // the helper answers (the second review of task 182, finding 1).
       final pending = tester
@@ -3138,8 +3087,6 @@ void main() {
       });
       await tester.pumpAndSettle();
       await _pressHistoryTab(tester);
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('history-intro-switch')));
       await tester.pumpAndSettle();
       await tester.runAsync(pumpEventQueue);
       await tester.pumpAndSettle();
@@ -3275,8 +3222,6 @@ void main() {
         job: [trackerTabPath(project, 30), trackerTabPath(project, 31)],
       });
       await _pressHistoryTab(tester);
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('history-intro-switch')));
       await tester.pumpAndSettle();
       await tester.runAsync(pumpEventQueue);
       await tester.pumpAndSettle();
@@ -3974,9 +3919,6 @@ void main() {
 
         await _pressHistoryTab(tester);
         await tester.pumpAndSettle();
-        // The first open asks where History is kept.
-        await tester.tap(find.byKey(const Key('history-intro-switch')));
-        await tester.pumpAndSettle();
         String heldTitle(int number) =>
             tester.widget<Text>(find.byKey(ValueKey('held-$number'))).data!;
         expect([heldTitle(13), heldTitle(14)], ['Feed', 'Card']);
@@ -4015,8 +3957,6 @@ void main() {
         });
         await tester.pumpAndSettle();
         await _pressHistoryTab(tester);
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('history-intro-switch')));
         await tester.pumpAndSettle();
         HeldView drawn() => tester
             .widget<HeldHeader>(find.byKey(const ValueKey('held-header')))
@@ -4657,7 +4597,6 @@ void main() {
         Map<String, Object?>? summary,
         String state = 'idleInferred',
       }) async {
-        window.setHistoryDrawer(const HistoryDrawerPlace(askNoMore: true));
         helper.reply('describe_conversation', {
           'key': 'claude:failed',
           'entries': entries,

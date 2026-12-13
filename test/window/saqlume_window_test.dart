@@ -746,8 +746,6 @@ void main() {
         await controlTab(tester);
         expect(opened.controller.centreItem, isNull);
         expect(opened.window.layout.historyDrawerOf('job:aaaa0001').full, true);
-        await tester.tap(find.byKey(const Key('history-intro-stay')));
-        await tester.pumpAndSettle();
 
         await hostAsks(tester, 'openItem', {'item': task});
         await tester.pumpAndSettle();
@@ -807,11 +805,7 @@ void main() {
               .showing(DashboardSection.overview, job: 'aaaa0001')
               .withFileOpened(job, notes)
               .withFileOpened(job, task)
-              .withFileShown(job, null)
-              .withHistoryDrawerOf(
-                job,
-                const HistoryDrawerPlace(askNoMore: true),
-              ),
+              .withFileShown(job, null),
         );
         final window = opened.window;
         window.showFileTab(job, notes);
@@ -6209,7 +6203,6 @@ void main() {
         snapshot: snapshotJson(),
         world: consoles,
       );
-      opened.window.setHistoryDrawer(const HistoryDrawerPlace(askNoMore: true));
       await hostSays(tester, 'newTerminal', {});
       final terminal = opened.consoles.conductor.shellTerminals.last;
       for (var turn = 0; turn < 10 && terminal.shell.tty == null; turn++) {
@@ -8637,8 +8630,6 @@ void main() {
   group("Control-Tab through a session's tabs", () {
     const a = 'job:aaaa0001';
     const b = 'job:bbbb0002';
-    // The Conversation shown asks nothing: no intro over the window.
-    const quiet = HistoryDrawerPlace(askNoMore: true);
     late Directory room;
     late String notes;
 
@@ -8653,9 +8644,7 @@ void main() {
       final opened = await openWindow(
         tester,
         helper,
-        layout: layout
-            .withHistoryDrawerOf(a, quiet)
-            .withHistoryDrawerOf(b, quiet),
+        layout: layout,
         snapshot: snapshotJson(
           agents: [
             agentSessionJson(name: 'a', vendor: 'claude', jobId: 'aaaa0001'),

@@ -945,17 +945,13 @@ final class SessionSummaryTests: XCTestCase {
         let again = try await Self.row(of: running)
         XCTAssertEqual(again.conversation?.length, 2)
 
-        // In memory alone by default («по умолчанию в памяти», the owner,
-        // 2026-11-12); on disk once the owner keeps it so, and not once he
-        // lets go.
+        // On disk always («Беседу хранить всегда на диске», the owner's
+        // task 296, 2026-12-13), and an update of the settings keeps it.
         let file = fixture.root.appendingPathComponent("conversations/codex-\(Self.sessionA.lowercased()).jsonl")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
-        let settings = await running.daemon.shared.settings()
-        XCTAssertFalse(settings.keepConversations)
-        _ = try await running.daemon.handle(.updateSettings(settings.withConversationsKept(true)))
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
-        _ = try await running.daemon.handle(.updateSettings(settings.withConversationsKept(false)))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        let settings = await running.daemon.shared.settings()
+        _ = try await running.daemon.handle(.updateSettings(settings))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
 
         // The agent leaving keeps it: it may take the conversation up again
         // under the same id, as `--resume` does («старых записей нет», the
