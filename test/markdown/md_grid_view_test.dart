@@ -2682,6 +2682,201 @@ void main() {
     expect(render.topSource, source);
   });
 
+  // The owner's task 95: «прокрутка md может резко остановиться посреди»,
+  // «машина при этом нагружена. но это не должно влиять». A fling on a
+  // Mac's trackpad goes up to 64 000 points a second.
+  const flings = [(48000.0, 150), (16000.0, 500), (4000.0, 150)];
+
+  /// The speed of a fling on a trackpad at [speed], a frame [late] after a
+  /// new text came ([fresh]) or the same text again; 0 when it stopped.
+  /// Each text its own: laid-out texts are kept between cases.
+  Future<double> flungUp(
+    WidgetTester tester,
+    double speed,
+    int late, {
+    required bool fresh,
+  }) async {
+    List<MdFrame> framesOf(List<String> entries) {
+      final frames = <MdFrame>[];
+      var at = 0;
+      for (final entry in entries) {
+        frames.add(MdFrame(start: at, mark: '⏺', aside: '10:00'));
+        at += entry.length + 2;
+      }
+      return frames;
+    }
+
+    Future<void> say(List<String> entries) => show(
+      tester,
+      entries.join('\n\n'),
+      frames: framesOf(entries),
+      followEnd: true,
+      endHolds: true,
+    );
+
+    final tag = '$speed $late $fresh';
+    final entries = [
+      for (var i = 0; i < 1500; i++) 'turn $i ${'word ' * 20}$tag',
+    ];
+    await say(entries);
+    final render = mdGridUnder(tester, grid);
+    render.mdLayout!.firstLineOf(0);
+    await tester.pump(Duration.zero);
+    final position = scrolled(tester);
+    position.jumpTo(position.maxScrollExtent / 2);
+    await tester.pump();
+    await tester.trackpadFling(grid, const Offset(0, 480), speed);
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(position.activity!.velocity, lessThan(-speed / 2));
+
+    // A new entry: laid out anew, counted from the end and up to the line
+    // at the top. Then a frame of a loaded machine.
+    await say(fresh ? [...entries, 'turn new'] : entries);
+    expect(render.mdLayout!.complete, !fresh);
+    await tester.pump(Duration(milliseconds: late));
+    final activity = position.activity;
+    final velocity = activity is BallisticScrollActivity
+        ? activity.velocity
+        : 0.0;
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+    return velocity;
+  }
+
+  /// As [flungUp], down a file in the source look that grew ([fresh]).
+  Future<double> flungDown(
+    WidgetTester tester,
+    double speed,
+    int late, {
+    required bool fresh,
+  }) async {
+    final tag = '$speed $late $fresh';
+    final lines = [
+      for (var i = 0; i < 20000; i++) 'line $i ${'word ' * 8}$tag',
+    ];
+    Future<void> open(List<String> lines) =>
+        show(tester, lines.join('\n'), look: MdLook.source, plain: true);
+    await open(lines);
+    final render = mdGridUnder(tester, grid);
+    for (var i = 0; i < 2000 && !render.mdLayout!.complete; i++) {
+      await tester.pump(Duration.zero);
+    }
+    final position = scrolled(tester);
+    position.jumpTo(position.maxScrollExtent / 2);
+    await tester.pump();
+    await tester.trackpadFling(grid, const Offset(0, -480), speed);
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(position.activity!.velocity, greaterThan(speed / 2));
+
+    // The file grew: laid out anew, counted from its start and down to the
+    // line at the top. Then a frame of a loaded machine.
+    await open(fresh ? [...lines, 'line new'] : lines);
+    expect(render.mdLayout!.complete, !fresh);
+    await tester.pump(Duration(milliseconds: late));
+    final activity = position.activity;
+    final velocity = activity is BallisticScrollActivity
+        ? activity.velocity
+        : 0.0;
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+    return velocity;
+  }
+
+  for (final (speed, late) in flings) {
+    testWidgets('a fling up at $speed keeps its speed when a new text comes '
+        'and a frame is ${late}ms late: it does not run into the lines not '
+        'counted yet', (tester) async {
+      final free = await flungUp(tester, speed, late, fresh: false);
+      final fling = await flungUp(tester, speed, late, fresh: true);
+      expect(free, lessThan(0));
+      expect(fling, closeTo(free, free.abs() * 0.05));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('a fling down a file at $speed keeps its speed when the file '
+        'changes and a frame is ${late}ms late: it does not run into the '
+        'lines not counted yet', (tester) async {
+      final free = await flungDown(tester, speed, late, fresh: false);
+      final fling = await flungDown(tester, speed, late, fresh: true);
+      expect(free, greaterThan(0));
+      expect(fling, closeTo(free, free * 0.05));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+  }
+
+  // A fling counts its way ahead only where the lines wait, and none once
+  // a finger catches it: the frame would wait on lines it never reaches.
+  group('the way of a fling counted ahead', () {
+    List<MdFrame> framesOf(List<String> entries) {
+      final frames = <MdFrame>[];
+      var at = 0;
+      for (final entry in entries) {
+        frames.add(MdFrame(start: at, mark: '⏺', aside: '10:00'));
+        at += entry.length + 2;
+      }
+      return frames;
+    }
+
+    Future<void> say(WidgetTester tester, List<String> entries) => show(
+      tester,
+      entries.join('\n\n'),
+      frames: framesOf(entries),
+      followEnd: true,
+      endHolds: true,
+    );
+
+    /// The lines the reserve at rest counts at most: its way, and an entry
+    /// counted whole at its edge.
+    int atRest(RenderMdGrid render) =>
+        (kMaxFlingVelocity / 2 / render.cellSize.height).ceil() + 10;
+
+    testWidgets('is not counted on the other side when the fling goes to an '
+        'end counted already', (tester) async {
+      final entries = [
+        for (var i = 0; i < 1500; i++) 'turn $i ${'word ' * 20}to the end',
+      ];
+      await say(tester, entries);
+      final render = mdGridUnder(tester, grid);
+      expect(render.mdLayout!.complete, isFalse);
+      final position = scrolled(tester);
+      expect(position.pixels, position.maxScrollExtent);
+      // Down to the end the view is at, as fast as a trackpad goes.
+      await tester.trackpadFling(grid, const Offset(0, -480), 48000);
+      expect(position.activity, isA<BallisticScrollActivity>());
+      await say(tester, [...entries, 'turn new']);
+      expect(render.mdLayout!.complete, isFalse);
+      expect(render.countedAhead, lessThanOrEqualTo(atRest(render)));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('is not counted once a finger catches the fling and drags '
+        'on', (tester) async {
+      final entries = [
+        for (var i = 0; i < 1500; i++) 'turn $i ${'word ' * 20}caught',
+      ];
+      await say(tester, entries);
+      final render = mdGridUnder(tester, grid);
+      final position = scrolled(tester);
+      position.jumpTo(position.maxScrollExtent / 2);
+      await tester.pump();
+      await tester.trackpadFling(grid, const Offset(0, 480), 48000);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(position.activity, isA<BallisticScrollActivity>());
+      // Caught, and dragged on up.
+      final finger = await tester.startGesture(tester.getCenter(grid));
+      await finger.moveBy(const Offset(0, 40));
+      await tester.pump();
+      await finger.moveBy(const Offset(0, 40));
+      await tester.pump();
+      expect(position.activity, isA<DragScrollActivity>());
+      await say(tester, [...entries, 'turn new']);
+      expect(render.mdLayout!.complete, isFalse);
+      expect(render.countedAhead, lessThanOrEqualTo(atRest(render)));
+      await finger.up();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+  });
+
   // The owner's task 55, 2026-12-01: «который раз вижу, что беседа
   // оказалась где-то далеко от того места, где я был».
   testWidgets('a new text right after frames counted above keeps what is at '
@@ -2821,17 +3016,19 @@ void main() {
     entries = [...entries, 'item newer'];
     await say(entries);
     fresh = render.mdLayout!;
-    expect(fresh.countedAt(frames[50].start), isFalse);
-    view.scrollTo(fresh.placeOf(frames[50].start)!.line * line);
-    expect(told, fresh.sourceAtLine(fresh.lineNear(frames[50].start)));
+    expect(fresh.countedAt(frames[10].start), isFalse);
+    view.scrollTo(fresh.placeOf(frames[10].start)!.line * line);
+    expect(told, fresh.sourceAtLine(fresh.lineNear(frames[10].start)));
     entries = [...entries, 'item newest'];
     await say(entries);
-    expect(render.drawn.first, startsWith('⏺ item 50 '));
+    expect(render.drawn.first, startsWith('⏺ item 10 '));
     for (var i = 0; i < 2000 && !render.mdLayout!.complete; i++) {
       await tester.pump(Duration.zero);
     }
-    await tester.pump();
-    expect(render.drawn.first, startsWith('⏺ item 50 '));
+    // The count asked between frames, left after the layout counted the
+    // rest ahead of the lines in sight.
+    await tester.pump(Duration.zero);
+    expect(render.drawn.first, startsWith('⏺ item 10 '));
   });
 
   // Home as the lines above are counted: the text's top as it is counted

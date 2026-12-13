@@ -175,6 +175,10 @@ final class MdLayout {
   /// Whether every node is counted.
   bool get complete => _down ? _last == doc.nodes.length : _first == 0;
 
+  /// Whether the nodes waiting are below the ones counted, the source
+  /// look's, rather than above them.
+  bool get countsDown => _down;
+
   /// Grows by the lines counted above the ones there were, by which those
   /// moved down: by every line counted but when counting down, which adds
   /// them below.

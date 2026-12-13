@@ -601,6 +601,11 @@ class MdGridViewState extends State<MdGridView>
   final _focus = FocusNode(debugLabel: 'markdown grid');
   final _scroll = ScrollController();
 
+  /// The fling in flight, told by the view's physics to the grid, which
+  /// counts the lines it will go over ([RenderMdGrid._countAhead]).
+  final _fling = MdFling();
+  late final _flingPhysics = _FlingPhysics(_fling);
+
   final _gridKey = GlobalKey();
   final _menu = MenuController();
 
@@ -2686,6 +2691,7 @@ class MdGridViewState extends State<MdGridView>
       _keysOver(
         Scrollable(
           controller: _scroll,
+          physics: _flingPhysics,
           scrollBehavior: widget.scrollbar
               ? null
               : ScrollConfiguration.of(context).copyWith(scrollbars: false),
@@ -2708,6 +2714,7 @@ class MdGridViewState extends State<MdGridView>
               covered: widget.covered,
               endHolds: widget.endHolds,
               startsAtEnd: widget.followEnd && widget.place == null,
+              fling: _fling,
               onLaidOut: _laidOut,
               sideways: _sideways,
               selection: _selection,
@@ -2784,6 +2791,7 @@ class _Grid extends LeafRenderObjectWidget {
     this.covered,
     required this.endHolds,
     required this.startsAtEnd,
+    required this.fling,
     this.onLaidOut,
     required this.sideways,
     required this.selection,
@@ -2836,6 +2844,9 @@ class _Grid extends LeafRenderObjectWidget {
   /// ([RenderMdGrid.startsAtEnd]).
   final bool startsAtEnd;
 
+  /// The fling in flight ([RenderMdGrid.fling]).
+  final MdFling fling;
+
   /// Told after each layout ([RenderMdGrid.onLaidOut]).
   final VoidCallback? onLaidOut;
 
@@ -2855,6 +2866,7 @@ class _Grid extends LeafRenderObjectWidget {
     covered: covered,
     endHolds: endHolds,
     startsAtEnd: startsAtEnd,
+    fling: fling,
     onLaidOut: onLaidOut,
     sideways: sideways,
     selection: selection,
@@ -2918,6 +2930,7 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     this._covered,
     this.endHolds = false,
     this.startsAtEnd = false,
+    MdFling? fling,
     this.onLaidOut,
     this._sideways = const {},
     this._selection,
@@ -2931,7 +2944,8 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     this.moved,
     this._found = const [],
     this._foundShown,
-  }) : _hold = place,
+  }) : _fling = fling ?? MdFling(),
+       _hold = place,
        _holdLines = place == null ? 0 : placeLines,
        _holdPlaced = place != null && placeLines == 0;
 
@@ -3151,6 +3165,9 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   /// страницы всегда есть дёргание» (the owner's word of 2026-11-20 about
   /// the tracker's feed). Read once, at that layout.
   final bool startsAtEnd;
+
+  /// The fling in flight, as the view's physics tells it.
+  final MdFling _fling;
 
   /// Told at the end of each layout, which moves the view's ends with no
   /// scroll to tell it: a text grown or cut, a view sized, a place held
@@ -3508,6 +3525,13 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   @visibleForTesting
   List<String> get numbers => _numbers;
 
+  var _countedAhead = 0;
+
+  /// The lines its last layout counted ahead of the lines in sight
+  /// ([_countAhead]).
+  @visibleForTesting
+  int get countedAhead => _countedAhead;
+
   @override
   final isRepaintBoundary = true;
 
@@ -3535,6 +3559,81 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
 
   /// How long a count of the frames left may take, between frames.
   static const _countFor = Duration(milliseconds: 6);
+
+  /// How far ahead of the lines in sight the lines are counted while some
+  /// wait, the view at rest: as far as the fastest fling of a finger goes
+  /// in half a second, for a wheel too. A fling in flight has the rest of
+  /// its way counted on top of it ([MdFling.way]).
+  ///
+  /// The edge of the lines counted is the edge of the scroll, and a fling
+  /// that reaches it stops there, thrown back, in the middle of the text:
+  /// «прокрутка md может резко остановиться посреди», «машина при этом
+  /// нагружена. но это не должно влиять» (the owner's task 95). A new text
+  /// is counted only up to the line at the top ([_hold]), and a count
+  /// between frames ([_countLater]) adds what it has time for: a frame late
+  /// on a loaded machine, a fling went past both. A fling on a Mac's
+  /// trackpad goes eight times the speed of [kMaxFlingVelocity]
+  /// ([BouncingScrollPhysics.maxFlingVelocity]) and more as flicks add up,
+  /// so no fixed way is enough: the fling's own way is.
+  static const _aheadAtRest = kMaxFlingVelocity / 2;
+
+  /// How far ahead the lines are counted now, on the side the lines wait,
+  /// below or ([down] false) above: [_aheadAtRest], and the way left of
+  /// the fling in flight when it goes that way. A fling towards an end
+  /// already counted, as to the end of a conversation just opened, has
+  /// nothing to count on its way.
+  double _aheadOn({required bool down}) {
+    final offset = _offset;
+    final flying = offset is ScrollPosition && offset.isScrollingNotifier.value;
+    final way = flying ? _fling.way : 0.0;
+    return _aheadAtRest + math.max(0.0, down ? way : -way);
+  }
+
+  /// Counts the lines waiting ahead of the lines in sight, the ones above
+  /// them or, counting down, below, till [_aheadOn] of them are counted;
+  /// whether it counted any.
+  bool _countAhead(MdLayout layout) {
+    _countedAhead = 0;
+    if (layout.complete || !_offset.hasPixels) return false;
+    final cell = cellSize.height;
+    final count = layout.lineCount;
+    final ahead = _aheadOn(down: layout.countsDown);
+    if (layout.countsDown) {
+      final bottom = _offset.pixels + size.height;
+      while (!layout.complete && layout.lineCount * cell - bottom < ahead) {
+        layout.countMore(Duration.zero);
+      }
+    } else {
+      final above = layout.linesAbove;
+      final top = _offset.pixels;
+      while (!layout.complete &&
+          top + (layout.linesAbove - above) * cell < ahead) {
+        layout.countMore(Duration.zero);
+      }
+    }
+    _countedAhead = layout.lineCount - count;
+    return _countedAhead > 0;
+  }
+
+  /// Sets [_textEnd] and [_roomEnd] for [layout] in a view of [size]; the
+  /// furthest the text scrolls.
+  double _measure(MdLayout layout) {
+    final cell = cellSize.height;
+    final content = (layout.lineCount + _endLines) * cell;
+    _textEnd = math.max(0.0, content - size.height);
+    if (_endRoom > 0) {
+      _textEnd = math.min(_textEnd, layout.lineCount * cell);
+    }
+    _roomEnd = math.max(
+      0.0,
+      (layout.lineCount + _endLines - _endRoom) * cell - size.height,
+    );
+    // A view as short as its text ([maxHeight]) keeps it in place: the
+    // text would only slide up inside it.
+    return _pastEnd && (_maxHeight == null || content > size.height)
+        ? math.max(_textEnd, (layout.lineCount - 1) * cell - _pastEndCover)
+        : _textEnd;
+  }
 
   /// Counts the frames above the ones counted, a little at a time, so a
   /// long text shows its end at once and fills in above it; a file in the
@@ -3616,22 +3715,7 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
       height = content;
     }
     size = constraints.constrain(Size(width, height));
-    _textEnd = math.max(0.0, content - size.height);
-    if (_endRoom > 0) {
-      _textEnd = math.min(_textEnd, layout.lineCount * cellSize.height);
-    }
-    _roomEnd = math.max(
-      0.0,
-      (layout.lineCount + _endLines - _endRoom) * cellSize.height - size.height,
-    );
-    // A view as short as its text ([maxHeight]) keeps it in place: the
-    // text would only slide up inside it.
-    final most = _pastEnd && (_maxHeight == null || content > size.height)
-        ? math.max(
-            _textEnd,
-            (layout.lineCount - 1) * cellSize.height - _pastEndCover,
-          )
-        : _textEnd;
+    var most = _measure(layout);
     _offset.applyViewportDimension(size.height);
     // Kept over a text not read yet: a file opens empty, then reads.
     if (hold != null && layout.doc.text.isNotEmpty && _offset.hasPixels) {
@@ -3691,6 +3775,14 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
         if (target != _offset.pixels) _broughtMoved = true;
         _offset.correctBy(target - _offset.pixels);
       }
+    }
+    if (_countAhead(layout)) {
+      // Counted above: what is in sight stays, as for a count between
+      // frames.
+      final above = layout.linesAbove - _seenAbove;
+      if (above > 0) _offset.correctBy(above * cellSize.height);
+      _seenAbove = layout.linesAbove;
+      most = _measure(layout);
     }
     _offset.applyContentDimensions(0, most);
     _settleSideways();
@@ -3995,4 +4087,66 @@ String mdLinkPath(String target, {required String folder}) {
     }
   }
   return '/${parts.join('/')}';
+}
+
+/// The fling in flight in a [MdGridView], as its physics tells it.
+final class MdFling {
+  /// How far the fling goes from where it was last started, with nothing
+  /// in its way: down the text above 0, up below; 0 with none, and once a
+  /// finger drags the view. Read while the view scrolls.
+  double way = 0;
+}
+
+/// The physics of the platform, telling [MdFling] how far each fling goes.
+///
+/// A fling is started anew, at its speed then, each time the scroll's
+/// extent changes ([ScrollPosition.applyNewDimensions]): every layout while
+/// lines are counted, so the way told shrinks as the fling slows down.
+class _FlingPhysics extends ScrollPhysics {
+  const _FlingPhysics(this._fling, {super.parent});
+
+  final MdFling _fling;
+
+  @override
+  _FlingPhysics applyTo(ScrollPhysics? ancestor) =>
+      _FlingPhysics(_fling, parent: buildParent(ancestor));
+
+  @override
+  Simulation? createBallisticSimulation(
+    ScrollMetrics position,
+    double velocity,
+  ) {
+    final simulation = super.createBallisticSimulation(position, velocity);
+    _fling.way = simulation == null ? 0 : _wayOf(position, velocity);
+    return simulation;
+  }
+
+  /// A finger drags the view: a fling it caught has no way left. The drag
+  /// scrolls, so the way told last would still be read.
+  @override
+  double applyPhysicsToUserOffset(ScrollMetrics position, double offset) {
+    _fling.way = 0;
+    return super.applyPhysicsToUserOffset(position, offset);
+  }
+
+  /// How far a fling at [velocity] goes when no edge is near, down above
+  /// 0: the same physics asked with the edges far off, its stop found by
+  /// steps.
+  double _wayOf(ScrollMetrics position, double velocity) {
+    const far = 1e9;
+    final free = super.createBallisticSimulation(
+      position.copyWith(
+        minScrollExtent: position.pixels - far,
+        maxScrollExtent: position.pixels + far,
+      ),
+      velocity,
+    );
+    if (free == null) return 0;
+    const step = 1 / 60;
+    var time = 0.0;
+    while (!free.isDone(time) && time < 10) {
+      time += step;
+    }
+    return free.x(time) - position.pixels;
+  }
 }
