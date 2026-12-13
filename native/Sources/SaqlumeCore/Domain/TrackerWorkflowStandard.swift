@@ -9,7 +9,7 @@
 enum TrackerWorkflowStandard {
     /// The version a copy records in its first line. Raise it when the texts
     /// change in a way a copy should hear about.
-    static let version = 26
+    static let version = 27
 
     static func text(_ language: AppLanguage.Resolved) -> String {
         switch language {
@@ -375,8 +375,10 @@ and give the reason.
 ## Acceptance {id: acceptance, gate}
 Hand the release to the owner: the version, the changes, how it was checked,
 and what you saw on the trial or why it was skipped. The owner accepts it
-with Accept on the release's card in the window, not with words: tell
-them so. Nothing is published before it; wait for it.
+with Accept on the release's card in the window or with the phrase
+set_task review answers ("#7 accept release"): give them both. Their
+words accept only the composition you handed over; if it changed since,
+hand the release over again. Nothing is published before it; wait for it.
 
 ## Publish {id: publish}
 First check whether the version in the release title is already out: a tag,
@@ -727,8 +729,10 @@ take_task. Сначала прочти комментарий владельца
 ## Приёмка {id: acceptance, gate}
 Сдай выпуск владельцу: версия, изменения, как проверено и что увидел
 на пробе или почему её пропустил. Владелец принимает его кнопкой
-«Принять» в карточке выпуска в окне, а не словами: скажи ему это. До неё
-ничего не публикуется — жди её.
+«Принять» в карточке выпуска в окне или фразой из ответа set_task review
+(«#7 выпуск принимаю»): назови ему и то и другое. Слова принимают только
+тот состав, что ты сдал; изменился с тех пор — сдай выпуск заново. До
+приёмки ничего не публикуется — жди её.
 
 ## Публикация {id: publish}
 Сначала проверь, не вышла ли уже версия из заголовка выпуска: тег, запись

@@ -1919,6 +1919,14 @@ extension TrackerDesk {
         }
         try rewriteArchive(updated)
         current = scanned()
+        // A done task of an open release lives in the archive until the
+        // release closes: its row gone, the release's composition changed,
+        // its acceptance or handing over no longer holds (task 290).
+        var seen = Set<Int>()
+        for row in archive.rows where row.kind == .task && gone.contains(row.number) {
+            guard let release = row.release, seen.insert(release).inserted else { continue }
+            try withdrawAcceptance(release: release, moved: row.number, cause: .forgotten)
+        }
     }
 
     // MARK: A closing cut short

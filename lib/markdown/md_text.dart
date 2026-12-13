@@ -102,7 +102,7 @@ List<MdBlock> readMarkdown(String text) {
       if (closes) fence = null;
       continue;
     }
-    if (_fence.firstMatch(line) case final open?) {
+    if (_opening(line) case final open?) {
       fence = (mark: open[2]![0], length: open[2]!.length);
       blocks.add(_whole(i, line, MdLineKind.fence));
       continue;
@@ -118,6 +118,18 @@ List<MdBlock> readMarkdown(String text) {
 }
 
 final _fence = RegExp(r'^(\s*)(`{3,}|~{3,})(.*)$');
+
+/// The fence [line] opens code with, if it does: a fence of backticks has
+/// none in its info string, as in CommonMark, so that ```` ```bash x``` ````
+/// is words with code in them, not code to the end of the file (the README's
+/// install line, joined into one by a reflow, was drawn so).
+RegExpMatch? _opening(String line) {
+  final open = _fence.firstMatch(line);
+  if (open == null) return null;
+  if (open[2]![0] == '`' && open[3]!.contains('`')) return null;
+  return open;
+}
+
 final _heading = RegExp(r'^ {0,3}(#{1,6})(\s|$)');
 final _rule = RegExp(r'^ {0,3}([-*_])(\s*\1){2,}\s*$');
 final _quote = RegExp(r'^\s*(>\s?)+');
@@ -182,7 +194,7 @@ MdTable? _tableAt(List<String> lines, int at) {
   while (end < lines.length &&
       lines[end].trim().isNotEmpty &&
       lines[end].contains('|') &&
-      _fence.firstMatch(lines[end]) == null) {
+      _opening(lines[end]) == null) {
     rows.add(mdCells(lines[end]));
     end++;
   }

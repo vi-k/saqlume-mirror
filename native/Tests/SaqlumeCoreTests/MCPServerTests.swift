@@ -1011,21 +1011,27 @@ final class MCPServerTests: XCTestCase {
         XCTAssertTrue(description.contains("take_task"), description)
         XCTAssertTrue(description.contains("tracker_no_accept"), description)
         XCTAssertTrue(description.contains("accept_word"), description)
-        // An epic's gate goes on on the owner's words too (task 213).
-        XCTAssertTrue(description.contains("on a task's or an epic's gate before the last stage, their last words"), description)
-        // A release's gate takes the press alone (the owner's word 2026-12-13).
-        XCTAssertTrue(description.contains("a release's gate takes only that press, never words"), description)
+        // An epic's gate goes on on the owner's words too (task 213), and a
+        // release's (task 290), with the composition handed over.
+        XCTAssertTrue(
+            description.contains("on a task's, an epic's or a release's gate before the last stage, their last words"),
+            description)
+        XCTAssertTrue(description.contains("\"#7 accept release\""), description)
+        XCTAssertTrue(description.contains("tracker_release_changed"), description)
         // Both rules of whom words naming none go to (the review of task
         // 213, Minor-2): the console's and a comment's in the epic's feed.
         XCTAssertTrue(description.contains("to an epic at a gate before its last stage"), description)
         XCTAssertTrue(description.contains("in a comment in the epic's feed, any task of it"), description)
         let lead = SaqlumeTools.leadInstructions
         XCTAssertTrue(lead.contains("their words in the epic's feed"), lead)
-        // A release passes its gate on the press alone, and the lead says so
-        // (the owner's word 2026-12-13).
+        // A release passes its gate on the press or the owner's words, and
+        // the lead names both (task 290).
         let releaseLead = SaqlumeTools.releaseLeadInstructions
-        XCTAssertTrue(releaseLead.contains("with the press on its card in the window, never with words"), releaseLead)
-        XCTAssertTrue(releaseLead.contains("accept_with"), releaseLead)
+        let flatLead = releaseLead.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        XCTAssertTrue(flatLead.contains("or with the phrase its answer's accept_word names"), flatLead)
+        XCTAssertTrue(flatLead.contains("give them both"), flatLead)
+        XCTAssertTrue(flatLead.contains("tracker_release_changed"), flatLead)
+        XCTAssertFalse(releaseLead.contains("accept_with"), releaseLead)
         XCTAssertTrue(lead.contains("in a comment on the epic, any task of it"), lead)
     }
 
@@ -1043,14 +1049,19 @@ final class MCPServerTests: XCTestCase {
         let tool = try XCTUnwrap(tools.first { $0["name"] as? String == "set_task" })
         let description = try XCTUnwrap(tool["description"] as? String)
         XCTAssertFalse(description.contains("on an epic only open"), description)
-        XCTAssertTrue(description.contains("review on a release at its gate answers accept_with"), description)
+        XCTAssertTrue(description.contains("review on a release at its gate before publishing answers accept_word"), description)
+        XCTAssertTrue(description.contains("name the owner both it and their Accept on the release's card"), description)
         XCTAssertTrue(description.contains("review on an epic"), description)
         XCTAssertTrue(description.contains("gate"), description)
         // Words naming none: the console's rule and a comment's in the
         // epic's feed, and none of them a task's while the epic waits at a
         // gate before its last stage (the review of task 213, Minor-2).
         XCTAssertTrue(description.contains("in a comment in its epic's feed, the epic's one task"), description)
-        XCTAssertTrue(description.contains("waits at a gate before its last stage, they could go to it"), description)
+        XCTAssertTrue(
+            description.contains(
+                "waits at a gate before its last stage, or in your console a release you lead at its gate, they "
+                    + "could go to it"),
+            description)
     }
 
     /// The places where words naming none go to a task, as set_task lists

@@ -30,7 +30,9 @@ you say so. Three steps, once:
 1. Move `saqlume.app` to `/Applications`.
 2. Clear the quarantine flag the download put on it:
 
-   ```bash xattr -dr com.apple.quarantine /Applications/saqlume.app ```
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/saqlume.app
+   ```
 
    Without this macOS refuses to open it, and on recent versions the
    right-click-Open way around that is gone.
@@ -417,8 +419,8 @@ another. Mark it `except: bug` to leave the stage out of bugs (or `feature`,
 `debt`), and write a `### Bug {type: bug}` heading under it for text that only
 bugs get. Mark a gate `accept:` with its name as the words that accept it say
 it: `## Ручная проверка {id: manual, gate, accept: ручную проверку}` gives
-«ручную проверку принимаю» (a release's gates take only the **Accept** press,
-never words). The quiet line and the sessions name the gate so,
+«ручную проверку принимаю» (at a release's gate before Publish your words
+name the release: «#7 accept release»). The quiet line and the sessions name the gate so,
 and your words may use either this form or the name; in an addition the mark
 works without `replace` too. In an addition, name a stage by its `id`, as the
 starting file does: the workflow beneath may be in the other language, and a
@@ -487,9 +489,12 @@ stage, closes it. Once the lead has moved it onto a stage, the release gathers
 no more tasks, and the next task done makes a new next release; until it has a
 version, a started release is called by its number, as Release 9. The gate
 before Publish holds in either mode: its **Accept** lists the tasks of the
-release, and your press accepts those very tasks. A task moved into the release
-or out of it after that takes the acceptance back, and the release waits for
-you again. A task of it that is not done holds the release: it is not accepted,
+release, and your press accepts those very tasks. Your words accept it too,
+«#7 accept release» in its card or in the lead's console, but only the tasks
+it was handed over with: once one has moved in or out since, they accept
+nothing, and the lead hands the release over again. A task moved into the
+release or out of it after your acceptance takes it back, and the release waits
+for you again. A task of it that is not done holds the release: it is not accepted,
 published or closed, and its card offers **Move the unfinished to the next**
 instead. Closed, the release goes into the archive with the list of what it
 shipped. **Release: next ▾** in a task's card, the rocket on its tab's bar,

@@ -9,6 +9,9 @@ enum TrackerReleaseLeaving: String, Sendable {
     case dropped
     /// A task of the release came back from the archive.
     case reopened
+    /// A task of the release, its row in the archive, was deleted from it
+    /// («Удалить из архива», task 290).
+    case forgotten
 }
 
 /// A task of a release as the desk reads it now (`releaseTasks`): live, or
@@ -128,12 +131,95 @@ extension TrackerDesk {
         } catch TrackerRefusal.headerBroken {
             return
         }
-        guard doc.accepted != nil else { return }
+        guard doc.accepted != nil else {
+            // Handed over and not accepted: the handing no longer holds,
+            // and the owner's words accept nothing until the lead hands it
+            // over again (task 290), even when a second move puts the same
+            // tasks back.
+            guard let gate = doc.atGate, gate == doc.stage else { return }
+            let out = TrackerFormat.appending(
+                entry(author: "note", text: "\(Self.staleHanding) #\(moved) \(cause.rawValue)"), to: text)
+            try commit(out, file: file, folder: item.folder)
+            current = scanned()
+            return
+        }
         var changed = doc
         changed.dropAcceptance()
         let out = TrackerFormat.appending(
-            entry(author: "note", text: "acceptance withdrawn: #\(moved) \(cause.rawValue)"),
+            entry(author: "note", text: "\(Self.withdrawnAcceptance) #\(moved) \(cause.rawValue)"),
             to: TrackerFormat.replacingHeader(in: text, with: changed))
+        try commit(out, file: file, folder: item.folder)
+        current = scanned()
+    }
+
+    /// The note that a release's handing over no longer holds: its
+    /// composition changed while it waited at its gate (task 290).
+    static let staleHanding = "handing stale:"
+
+    /// The note that an acceptance of a release was taken away.
+    static let withdrawnAcceptance = "acceptance withdrawn:"
+
+    /// The second line of a release's handing over at its gate (task 290):
+    /// `composition: #14, #15`, its tasks then.
+    static func compositionLine(_ numbers: [Int]) -> String {
+        (["composition:"] + [numbers.sorted().map { "#\($0)" }.joined(separator: ", ")])
+            .filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    /// The last handing over of release [doc] at gate [gate] (task 290):
+    /// its place in the feed, the composition it named (nil for one
+    /// written before handings named it), and whether it is stale: a note
+    /// after it says the composition changed or an acceptance was taken
+    /// away. Nil when it was never handed over there.
+    static func releaseHanding(
+        in doc: TrackerDocument, at gate: String
+    ) -> (place: Int, composition: [Int]?, stale: Bool)? {
+        guard let place = doc.entries.lastIndex(where: { isEpicHandingOver($0, at: gate) }) else { return nil }
+        let line = doc.entries[place].text.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { $0.hasPrefix("composition:") }
+        let composition = line.map { line in
+            line.dropFirst("composition:".count).split(separator: ",").compactMap { piece in
+                Int(piece.trimmingCharacters(in: .whitespaces).drop { $0 == "#" })
+            }
+        }
+        let stale = doc.entries[(place + 1)...].contains { entry in
+            entry.author == "note" && [staleHanding, withdrawnAcceptance].contains { entry.text.hasPrefix($0) }
+        }
+        return (place, composition, stale)
+    }
+
+    /// The owner's words accept release [item] at gate [gate], [doc] its
+    /// file [file] read as [text] (task 290), as their Accept does: only
+    /// with the composition its handing over named, not changed since
+    /// (`releaseChanged`), and every task of it done (`releaseUnfinished`).
+    /// Writes `accepted`, the section `## Composition`, and the note of the
+    /// acceptance with their [words]; `at_gate` goes.
+    func acceptReleaseOnWords(
+        _ item: TrackerItem, file: String, text: String, doc: TrackerDocument, gate: String, by: TrackerAgent,
+        words: String
+    ) throws {
+        let members = releaseTasks(item.number)
+        let now = members.map(\.number)
+        let handing = Self.releaseHanding(in: doc, at: gate)
+        guard let handing, let handed = handing.composition, !handing.stale, Set(handed) == Set(now) else {
+            throw TrackerRefusal.releaseChanged(item.number, handed: handing?.composition, now: now)
+        }
+        let unfinished = members.filter { !$0.done }.map(\.number)
+        guard unfinished.isEmpty else { throw TrackerRefusal.releaseUnfinished(item.number, unfinished) }
+        var changed = doc
+        changed.set("accepted", gate)
+        changed.acceptedSkips = []
+        changed.advice = nil
+        changed.header.removeAll { $0.key == "at_gate" }
+        let lapsed = Self.lapse(&changed, .accepted(stage: gate))
+        var out = TrackerFormat.replacingHeader(in: text, with: changed)
+        out = try Self.withComposition(
+            members.map { TrackerComposition.Line(number: $0.number, commit: nil, title: $0.title) }, in: out,
+            number: item.number)
+        out = TrackerFormat.appending(
+            entry(author: "note", text: Self.acceptedNote(gate, by: by, words: words)), to: out)
+        for note in lapsed { out = TrackerFormat.appending(entry(author: "note", text: note), to: out) }
         try commit(out, file: file, folder: item.folder)
         current = scanned()
     }

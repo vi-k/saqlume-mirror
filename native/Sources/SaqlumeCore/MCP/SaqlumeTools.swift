@@ -126,9 +126,11 @@ enum SaqlumeTools {
         follow the text set_stage returns on each stage. Leave the release's tasks as they \
         are: they are done, and moving one to another release is the owner's. At the gate \
         before the last stage, set_task {release, status: review} and wait, in auto mode \
-        too: there the owner accepts the release's composition with the press on its card \
-        in the window, never with words, and its answer's accept_with names the press: tell \
-        them to press it. Set the version with \
+        too: there the owner accepts the composition it has then, with the press on its card \
+        in the window or with the phrase its answer's accept_word names ("#7 accept \
+        release"): give them both. Their words count only while the composition is the one \
+        you handed over: changed since, set_stage refuses tracker_release_changed, and you \
+        hand the release over again with set_task review. Set the version with \
         set_release {release, title} when a stage's text asks for it; on the last stage, \
         once its work is done, close the release with set_release {release, closed: true}. \
         A comment of the owner's is told, not quoted: read it with describe_tracker. After \
@@ -458,7 +460,8 @@ enum SaqlumeTools {
             + "in your console, the one task on review you may "
             + "close; in a comment in its epic's feed, the epic's one task on review. While an epic "
             + "you lead (for a comment in its epic's feed, that epic) waits at a gate before its "
-            + "last stage, they could go to it too: no task gets them there, and the owner names "
+            + "last stage, or in your console a release you lead at its gate, they could go to it "
+            + "too: no task gets them there, and the owner names "
             + "the one they mean. "
             + "Its answer's event_text says what is left to do. Before that done, like dropped and "
             + "returned, is the owner's: refused with owner_only. review on a task, or on an epic at "
@@ -466,9 +469,10 @@ enum SaqlumeTools {
             + "the item's number and the gate's name in it (\"#207 accept plan\", on a task's last "
             + "stage \"#48 accept task\"): a bare word accepts nothing; give it to them word for word "
             + "when you ask them to look. "
-            + "review on a release at its gate answers accept_with instead: the owner accepts it "
-            + "with the press on its card in the window, which accept_with names in the user's "
-            + "language, and no words of theirs pass it; tell them so, with no phrase to say. "
+            + "review on a release at its gate before publishing answers accept_word too (\"#7 "
+            + "accept release\"): name the owner both it and their Accept on the release's card; "
+            + "the words accept only the composition it was handed over with; "
+            + "changed since, review it again. "
             + "One stopped there (your call with reason, a stage's limit) answers continue_word "
             + "instead, the phrase that lets it go on (\"#48 continue\"); your call at a gate both: "
             + "the owner's acceptance answers the call too, and continue lets you work on at the gate. "
@@ -562,21 +566,23 @@ enum SaqlumeTools {
             + "(the workflow changed) is gone through first (tracker_stage_missed). "
             + "A gate you entered in interactive mode waits for the owner: "
             + "set_task review there, and move on once they accept (tracker_gate): their Accept "
-            + "stage (a release's gate takes only that press, never words: set_task review "
-            + "answers accept_with), or, on a task's or an epic's gate before the last stage, "
+            + "stage, or, on a task's, an epic's or a release's gate before the last stage, "
             + "their last words since you handed it "
             + "over, in its feed (your console's words land there; for a task, its epic's feed "
             + "too), if they accept by their form, which the tracker reads itself "
             + "(tracker_no_accept), each line by itself: a line's last piece, between commas, "
             + "full stops, semicolons or dashes, is the word of acceptance beside the gate's name, "
-            + "before or after it (on a task's last stage the word for a task serves too), as "
+            + "before or after it (on a task's last stage the word for a task serves too, at a "
+            + "release's gate the word for a release: \"#7 accept release\"; a release's only with "
+            + "the composition you handed it over with, else tracker_release_changed), as "
             + "set_task review answered accept_word, in the user's language or English (\"accept "
             + "design\"); a bare word accepts nothing; before it come the changes you make first. "
             + "After it, a skip may name stages ahead to pass over: gates, and optional stages "
             + "the task entered before (\"вариант А, требования принимаю, пропусти проектирование\"). "
             + "A comment in a task's own feed counts for it whole, another task's number there a "
-            + "reference. Other words count for the task or epic they name (#48), words naming "
-            + "none only when said to it: to an epic at a gate before its last stage while no task that could take "
+            + "reference. Other words count for the task, epic or release they name (#48), words "
+            + "naming none only when said to it: to an epic at a gate before its last stage, or a "
+            + "release you lead at its gate, while no task that could take "
             + "them is on review (in your console, one you may close; in a comment in the epic's "
             + "feed, any task of it). "
             + "While a question of yours the owner has to answer is open (ask_owner), no step forward "

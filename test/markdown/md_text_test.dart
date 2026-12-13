@@ -202,6 +202,22 @@ void main() {
     );
   });
 
+  // Task 297: the README's install line, a fence and its command joined
+  // into one, held the rest of the file as code.
+  test("a backtick in a fence's info string makes it no fence", () {
+    final blocks = readMarkdown('```bash x -y```\n# after\n~~~ a`b\ncode\n~~~');
+    expect(
+      [for (final block in blocks) (block as MdLine).kind],
+      [
+        MdLineKind.plain,
+        MdLineKind.heading,
+        MdLineKind.fence,
+        MdLineKind.code,
+        MdLineKind.fence,
+      ],
+    );
+  });
+
   // Review focus 4.
   test('widths count columns, not characters', () {
     expect(mdColumns('日本'), 4);

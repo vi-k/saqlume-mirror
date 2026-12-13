@@ -57,6 +57,12 @@ enum TrackerAcceptance {
             self.last = last
             self.kind = kind
         }
+
+        /// Whether the word naming the item accepts the gate too: on the
+        /// cycle's last stage («задачу принимаю»), and at every gate of a
+        /// release (task 290: «выпуск принимаю»), whose words the tracker
+        /// reads only at its gate before publishing.
+        var namesItem: Bool { last || kind == .release }
     }
 
     /// The words of one language.
@@ -72,6 +78,9 @@ enum TrackerAcceptance {
         /// its stem, as a stage's name.
         let task: String
         let epic: String
+        /// The word that names a release at its gate (task 290): «выпуск
+        /// принимаю».
+        let release: String
         /// The words that deny what follows them in a piece («не
         /// принимаю», «do not accept»): a word of acceptance after one is
         /// no acceptance meant (task 256).
@@ -82,6 +91,15 @@ enum TrackerAcceptance {
         let nameFirst: Bool
         /// Written in Cyrillic: read in Latin letters too.
         let cyrillic: Bool
+
+        /// The word naming an item of [kind].
+        func item(_ kind: TrackerCycleKind) -> String {
+            switch kind {
+            case .task: task
+            case .epic: epic
+            case .release: release
+            }
+        }
     }
 
     /// The words of [language]. A new language of the app brings its own
@@ -91,11 +109,13 @@ enum TrackerAcceptance {
         case .ru:
             Words(
                 accept: "принимаю", skip: ["пропусти", "пропускай"], and: ["и"],
-                goOn: ["продолжай", "продолжи"], task: "задачу", epic: "эпик", not: ["не"], nameFirst: true,
+                goOn: ["продолжай", "продолжи"], task: "задачу", epic: "эпик", release: "выпуск", not: ["не"],
+                nameFirst: true,
                 cyrillic: true)
         case .en:
             Words(
                 accept: "accept", skip: ["skip"], and: ["and"], goOn: ["continue"], task: "task", epic: "epic",
+                release: "release",
                 not: [
                     "not", "don't", "don’t", "dont", "doesn't", "doesn’t", "won't", "won’t", "can't", "can’t",
                     "cannot",
@@ -123,9 +143,9 @@ enum TrackerAcceptance {
     /// it, always.
     static func phrase(number: Int? = nil, gate: Gate, language: AppLanguage.Resolved) -> String {
         let words = words(language)
-        let item = gate.kind == .epic ? words.epic : words.task
+        let item = words.item(gate.kind)
         var subjects: [String] = []
-        if gate.last { subjects.append(item) }
+        if gate.namesItem { subjects.append(item) }
         if let stage = gate.stage {
             if let form = stage.acceptName { subjects.append(form.lowercased()) }
             let name = stage.name.lowercased()
@@ -380,11 +400,11 @@ enum TrackerAcceptance {
         var named: [[String]] = []
         if isWord(last) { named.append(Array(words.dropLast())) }
         if isWord(first) { named.append(Array(words.dropFirst())) }
-        let items: [TrackerStage] = gate.last
+        let items: [TrackerStage] = gate.namesItem
             ? read.map { language in
                 TrackerStage(
-                    id: gate.kind.rawValue, name: gate.kind == .epic ? language.epic : language.task, gate: true,
-                    optional: false, text: "", line: 0)
+                    id: gate.kind.rawValue, name: language.item(gate.kind), gate: true, optional: false, text: "",
+                    line: 0)
             }
             : []
         return named.contains { phrase in

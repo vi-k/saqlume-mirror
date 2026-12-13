@@ -921,12 +921,244 @@ final class TrackerReleasesTests: XCTestCase {
         let release = doc("3-release/release.md")
         XCTAssertEqual(release.atGate, "acceptance")
         XCTAssertEqual(release.wait, 1)
-        XCTAssertEqual(notes(release).last, "at gate acceptance by lead")
+        XCTAssertEqual(notes(release).last, "at gate acceptance by lead\ncomposition: #1, #2")
         XCTAssertEqual(index.item(3)?.waitSince, 1)
         refused = await refusal { try await desk.apply(self.review(3)) }
         XCTAssertEqual(refused, .gate(3, "acceptance", kind: .release))
         refused = await refusal { try await desk.apply(self.stage(3, "publish")) }
         XCTAssertEqual(refused?.routeFailureCode, "tracker_gate")
+    }
+
+    // Task 290: the handing over of a release names its composition in
+    // its note, and nowhere else: the body takes no `## Composition`, the
+    // request stays the owner's to edit.
+    func testAReleasesHandingNamesItsComposition() async throws {
+        let desk = try await releaseDesk()
+        try await walk(desk, 3)
+        let body = doc("3-release/release.md").body
+
+        _ = try await desk.apply(review(3))
+
+        let release = doc("3-release/release.md")
+        XCTAssertEqual(notes(release).last, "at gate acceptance by lead\ncomposition: #1, #2")
+        XCTAssertEqual(release.body, body)
+        XCTAssertNil(TrackerComposition.parse(release.body))
+        let handing = try XCTUnwrap(TrackerDesk.releaseHanding(in: release, at: "acceptance"))
+        XCTAssertEqual(handing.composition, [1, 2])
+        XCTAssertFalse(handing.stale)
+    }
+
+    // Task 290: a change of the composition while the release waits at its
+    // gate, not accepted, stales the handing over: a note says so, even
+    // when a second move puts the same tasks back, and the lead hands it
+    // over again with the composition now; a handing that holds is not
+    // handed over twice.
+    func testAMoveWhileHandedOverStalesTheHanding() async throws {
+        let desk = try await releaseDesk()
+        try await addTask(desk, "c")
+        _ = try await desk.apply(done(4))
+        _ = try await desk.apply(.moveToRelease(number: 4, release: .none))
+        try await walk(desk, 3)
+        _ = try await desk.apply(review(3))
+
+        _ = try await desk.apply(.moveToRelease(number: 4, release: .number(3)))
+        _ = try await desk.apply(.moveToRelease(number: 4, release: .none))
+
+        var release = doc("3-release/release.md")
+        XCTAssertEqual(Array(notes(release).suffix(2)), ["handing stale: #4 moved", "handing stale: #4 moved"])
+        XCTAssertEqual(release.atGate, "acceptance")
+        let stale = try XCTUnwrap(TrackerDesk.releaseHanding(in: release, at: "acceptance"))
+        XCTAssertEqual(stale.composition, [1, 2])
+        XCTAssertTrue(stale.stale)
+
+        _ = try await desk.apply(.moveToRelease(number: 4, release: .number(3)))
+        let index = try await desk.apply(review(3))
+
+        release = doc("3-release/release.md")
+        XCTAssertEqual(notes(release).last, "at gate acceptance by lead\ncomposition: #1, #2, #4")
+        XCTAssertEqual(release.wait, 2)
+        XCTAssertEqual(index.item(3)?.waitSince, 2)
+        XCTAssertEqual(TrackerDesk.releaseHanding(in: release, at: "acceptance")?.stale, false)
+        let refused = await refusal { try await desk.apply(self.review(3)) }
+        XCTAssertEqual(refused, .gate(3, "acceptance", kind: .release))
+    }
+
+    // Task 290: a release handed over before handings named their
+    // composition is handed over again; one not at its gate takes no note
+    // of a move.
+    func testAnOldHandingIsHandedOverAgain() async throws {
+        let desk = try await releaseDesk()
+        _ = try await desk.apply(.moveToRelease(number: 2, release: .none))
+        _ = try await desk.apply(.moveToRelease(number: 2, release: .number(3)))
+        XCTAssertFalse(notes(doc("3-release/release.md")).contains { $0.hasPrefix("handing stale") })
+        try await walk(desk, 3)
+        _ = try await desk.apply(review(3))
+        let text = read("3-release/release.md")
+        XCTAssertTrue(text.contains("composition: #1, #2"))
+        write("3-release/release.md", text.replacingOccurrences(of: "\ncomposition: #1, #2", with: ""))
+        await desk.rescan()
+        XCTAssertNil(TrackerDesk.releaseHanding(in: doc("3-release/release.md"), at: "acceptance")?.composition)
+
+        _ = try await desk.apply(review(3))
+
+        XCTAssertEqual(notes(doc("3-release/release.md")).last, "at gate acceptance by lead\ncomposition: #1, #2")
+    }
+
+    // Task 290: a done task of an open release lives in the archive; its
+    // row deleted («Удалить из архива») changes the composition as a move
+    // does: the handing over goes stale, the words held, the release
+    // handed over again; and an acceptance standing is withdrawn.
+    func testAForgottenRowStalesTheHandingAndWithdrawsTheAcceptance() async throws {
+        let desk = try await releaseDesk()
+        try await addTask(desk, "c")
+        _ = try await desk.apply(done(4))
+        try await walk(desk, 3)
+        _ = try await desk.apply(review(3))
+
+        _ = try await desk.apply(.forget(number: 2, withTasks: false))
+
+        var release = doc("3-release/release.md")
+        XCTAssertEqual(notes(release).last, "handing stale: #2 forgotten")
+        XCTAssertEqual(TrackerDesk.releaseHanding(in: release, at: "acceptance")?.stale, true)
+        _ = try await desk.apply(say(3, "accept release"))
+        let changed = await refusal { try await desk.apply(self.stage(3, "publish")) }
+        XCTAssertEqual(changed, .releaseChanged(3, handed: [1, 2, 4], now: [1, 4]))
+        _ = try await desk.apply(review(3))
+        XCTAssertEqual(notes(doc("3-release/release.md")).last, "at gate acceptance by lead\ncomposition: #1, #4")
+        _ = try await desk.apply(say(3, "accept release"))
+        _ = try await desk.apply(stage(3, "publish"))
+        XCTAssertEqual(doc("3-release/release.md").accepted, "acceptance")
+
+        // Accepted, then a row forgotten: the acceptance goes.
+        _ = try await desk.apply(.forget(number: 4, withTasks: false))
+
+        release = doc("3-release/release.md")
+        XCTAssertNil(release.accepted)
+        XCTAssertEqual(notes(release).last, "acceptance withdrawn: #4 forgotten")
+    }
+
+    /// The owner's comment [text] on item [number].
+    private func say(_ number: Int, _ text: String) -> TrackerChange {
+        .comment(number: number, text: text, images: [], workflow: on)
+    }
+
+    // Task 290: the owner's words in the release's feed accept it at its
+    // gate as their Accept does: `accepted`, `## Composition`, the note with
+    // their words, and the step onto publishing goes on from there.
+    func testTheOwnersWordsAcceptTheRelease() async throws {
+        let desk = try await releaseDesk()
+        try await walk(desk, 3)
+        _ = try await desk.apply(review(3))
+        let refused = await refusal { try await desk.apply(self.stage(3, "publish")) }
+        XCTAssertEqual(refused?.routeFailureCode, "tracker_gate")
+
+        _ = try await desk.apply(say(3, "Looked at both, accept release"))
+        _ = try await desk.apply(stage(3, "publish"))
+
+        let release = doc("3-release/release.md")
+        XCTAssertEqual(release.stage, "publish")
+        XCTAssertEqual(release.accepted, "acceptance")
+        XCTAssertNil(release.atGate)
+        XCTAssertEqual(
+            composition(release),
+            [.init(number: 1, commit: nil, title: "a"), .init(number: 2, commit: nil, title: "b")])
+        XCTAssertTrue(
+            notes(release).contains {
+                $0.hasPrefix("stage acceptance accepted by lead on the owner's word: ")
+                    && $0.contains("accept release")
+            }, notes(release).joined(separator: "\n"))
+    }
+
+    // Task 290: the words accept only the composition handed over: a move
+    // after the handing, or a move and a move back, holds the release with
+    // tracker_release_changed, nothing written; handed over again, the
+    // words said before count no more, and new ones accept.
+    func testTheOwnersWordsAcceptOnlyTheCompositionHandedOver() async throws {
+        let desk = try await releaseDesk()
+        try await addTask(desk, "c")
+        _ = try await desk.apply(done(4))
+        _ = try await desk.apply(.moveToRelease(number: 4, release: .none))
+        try await walk(desk, 3)
+        _ = try await desk.apply(review(3))
+        _ = try await desk.apply(.moveToRelease(number: 4, release: .number(3)))
+        _ = try await desk.apply(say(3, "accept release"))
+        let before = snapshot()
+
+        var refused = await refusal { try await desk.apply(self.stage(3, "publish")) }
+
+        XCTAssertEqual(refused, .releaseChanged(3, handed: [1, 2], now: [1, 2, 4]))
+        XCTAssertEqual(refused?.routeFailureCode, "tracker_release_changed")
+        XCTAssertTrue(refused?.routeFailureMessage.contains("set_task review") == true)
+        XCTAssertEqual(snapshot(), before)
+
+        // Out again: the same tasks as handed over, and the handing still
+        // does not hold.
+        _ = try await desk.apply(.moveToRelease(number: 4, release: .none))
+        refused = await refusal { try await desk.apply(self.stage(3, "publish")) }
+        XCTAssertEqual(refused, .releaseChanged(3, handed: [1, 2], now: [1, 2]))
+
+        _ = try await desk.apply(review(3))
+        refused = await refusal { try await desk.apply(self.stage(3, "publish")) }
+        XCTAssertEqual(refused?.routeFailureCode, "tracker_gate")
+        _ = try await desk.apply(say(3, "#3 accept release"))
+        _ = try await desk.apply(stage(3, "publish"))
+        XCTAssertEqual(doc("3-release/release.md").stage, "publish")
+    }
+
+    // Task 290: a task not done holds the words as it holds the press; a
+    // later entry of the owner's takes their words back, and the lead hears
+    // the phrase.
+    func testTheOwnersWordsWaitForEveryTaskAndTheirLastEntry() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "a")
+        try await addTask(desk, "b")
+        _ = try await desk.apply(done(1))
+        _ = try await desk.apply(.moveToRelease(number: 2, release: .number(3)))
+        takeLead("3-release/release.md")
+        await desk.rescan()
+        try await walk(desk, 3)
+        _ = try await desk.apply(review(3))
+        _ = try await desk.apply(say(3, "accept release"))
+
+        var refused = await refusal { try await desk.apply(self.stage(3, "publish")) }
+
+        XCTAssertEqual(refused, .releaseUnfinished(3, [2]))
+        XCTAssertNil(doc("3-release/release.md").accepted)
+
+        // Words naming another task are that task's.
+        _ = try await desk.apply(say(3, "#2 is not finished"))
+        refused = await refusal { try await desk.apply(self.stage(3, "publish")) }
+        XCTAssertEqual(refused, .releaseUnfinished(3, [2]))
+        _ = try await desk.apply(say(3, "not yet, wait"))
+        refused = await refusal { try await desk.apply(self.stage(3, "publish")) }
+        XCTAssertEqual(refused?.routeFailureCode, "tracker_no_accept")
+        _ = try await desk.apply(say(3, "accept release?"))
+        refused = await refusal { try await desk.apply(self.stage(3, "publish")) }
+        XCTAssertEqual(refused?.routeFailureCode, "tracker_no_accept")
+        let message = refused?.routeFailureMessage ?? ""
+        XCTAssertTrue(["«#3 accept release»", "«#3 выпуск принимаю»"].contains(where: message.contains), message)
+    }
+
+    // Task 290: only the gate before publishing waits on the owner's words:
+    // at a gate of its own as «Version», and with releases off, only the
+    // press passes it.
+    func testOnlyThePublishingGateWaitsOnWords() async throws {
+        let desk = try await releaseDesk()
+        for key in ["changes", "version"] { _ = try await desk.apply(stage(3, key, gated)) }
+        _ = try await desk.apply(review(3, gated))
+        _ = try await desk.apply(say(3, "accept version"))
+
+        let refused = await refusal { try await desk.apply(self.stage(3, "verify", self.gated)) }
+
+        XCTAssertEqual(refused?.routeFailureCode, "tracker_gate")
+        let index = await desk.index()
+        let atVersion = try XCTUnwrap(index.item(3))
+        XCTAssertFalse(TrackerDesk.waitsOnWords(atVersion, in: gated))
+        var atAcceptance = atVersion
+        atAcceptance.stage = "acceptance"
+        atAcceptance.atGate = "acceptance"
+        XCTAssertTrue(TrackerDesk.waitsOnWords(atAcceptance, in: on))
+        XCTAssertFalse(TrackerDesk.waitsOnWords(atAcceptance, in: off))
     }
 
     // The design's «Приёмка держит состав»: "Accept stage" at the release's

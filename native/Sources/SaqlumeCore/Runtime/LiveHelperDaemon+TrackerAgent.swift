@@ -105,9 +105,9 @@ extension LiveHelperDaemon {
         // the owner at on a gate, or whose time ran out there, both: the
         // acceptance answers the stop too (task 231). An epic at a gate before
         // its last stage goes on on the owner's words as a task does (task
-        // 213): the lead names the phrase too.
-        if status == .review, written.item.status == .review || TrackerDesk.waitsOnWords(written.item, in: workflow),
-           !written.item.isRelease
+        // 213), and a release at its gate before publishing (task 290): the
+        // lead names the phrase too.
+        if status == .review, written.item.status == .review || TrackerDesk.waitsOnWords(written.item, in: workflow)
         {
             let language = trackerLanguage()()
             let stopped = !written.item.isEpic && written.doc.over != nil
@@ -118,17 +118,10 @@ extension LiveHelperDaemon {
             if !stopped || TrackerDesk.acceptanceAnswersStop(written.item, in: workflow) {
                 payload["accept_word"] = .string(
                     TrackerDesk.acceptPhrase(
-                        written.item, stage: written.item.isEpic ? written.item.atGate : written.item.stage,
+                        written.item,
+                        stage: written.item.isEpic || written.item.isRelease ? written.item.atGate : written.item.stage,
                         workflow: workflow, language: language))
             }
-        }
-        // A release at its gate passes only on the owner's Accept in
-        // the window, where they see its composition (the owner's word
-        // 2026-12-10, «выпуск оставь на кнопке»): the lead tells them so,
-        // for no words of theirs count there (the owner's word 2026-12-13,
-        // after release 7 of hisbible waited on their words twice).
-        if status == .review, written.item.isRelease, written.item.atGate != nil {
-            payload["accept_with"] = .string(Self.releaseAcceptWith(trackerLanguage()()))
         }
         // Set to wait: on what, as the desk took the list (task 135).
         if written.item.status == .waiting {
@@ -982,7 +975,7 @@ extension LiveHelperDaemon {
         let task = { (item: TrackerItem) in !item.isEpic && !item.isRelease }
         let waiting = index.items.filter { item in
             mine(item) && item.closed == nil
-                && (item.isEpic
+                && (item.isEpic || item.isRelease
                     ? TrackerDesk.waitsOnWords(item, in: workflow)
                     : task(item) && item.status == .review
                         && (item.limits?.over == nil || TrackerDesk.acceptanceAnswersStop(item, in: workflow))
@@ -993,7 +986,7 @@ extension LiveHelperDaemon {
                         && TrackerDesk.acceptanceOpenAfterContinue(item, in: workflow))
         }
         let stopped = index.items.filter { task($0) && mine($0) && $0.limits?.over != nil }
-        func stage(of item: TrackerItem) -> String? { item.isEpic ? item.atGate : item.stage }
+        func stage(of item: TrackerItem) -> String? { item.isEpic || item.isRelease ? item.atGate : item.stage }
         func phrase(_ item: TrackerItem) -> String {
             TrackerDesk.acceptPhrase(item, stage: stage(of: item), workflow: workflow, language: language)
         }
@@ -1009,7 +1002,7 @@ extension LiveHelperDaemon {
                     let cycle = TrackerDesk.cycle(of: item, in: workflow)
                     let key = stage(of: item)
                     let gate = TrackerAcceptance.Gate(
-                        key, of: cycle, kind: TrackerDesk.kind(of: item), closing: !item.isEpic)
+                        key, of: cycle, kind: TrackerDesk.kind(of: item), closing: !item.isEpic && !item.isRelease)
                     let ahead = cycle.flatMap { cycle in
                         key.flatMap(cycle.index(of:)).map { Array(cycle.stages[($0 + 1)...]) }
                     } ?? []
@@ -1032,21 +1025,6 @@ extension LiveHelperDaemon {
                 }
             }
         }
-    }
-}
-
-extension LiveHelperDaemon {
-    /// What set_task review on a release at its gate answers in
-    /// `accept_with`: how the owner accepts it, the press named as the
-    /// window in [language] labels it (`trackerStageAccept`).
-    static func releaseAcceptWith(_ language: AppLanguage.Resolved) -> String {
-        let press = switch language {
-        case .en: "Accept"
-        case .ru: "Принять"
-        }
-        return "The owner accepts the release's gate with «\(press)» on its card in the window; no "
-            + "words of theirs, in a feed or in your console, pass it. Tell them to press it, with no "
-            + "phrase to say."
     }
 }
 

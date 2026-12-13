@@ -257,6 +257,7 @@ class MdGridView extends StatefulWidget {
     this.tones,
     this.symbols = false,
     this.looks,
+    this.numbered = false,
   });
 
   final String text;
@@ -374,6 +375,12 @@ class MdGridView extends StatefulWidget {
   /// A text file's looks of its ANSI escape codes, when [plain]
   /// ([MdDoc.looks]): the codes are gone from [text].
   final Uint16List? looks;
+
+  /// Whether its source lines are numbered in a column on the left in the
+  /// [MdLook.source] look ([RenderMdGrid.gutter]): a markdown file's tab.
+  /// A code file's are numbered whatever it says. The owner on 2026-12-13:
+  /// «в md в режиме исходника показывать номера строк».
+  final bool numbered;
 
   /// Whether headings are in the window theme's green: a file's are, a
   /// session's answer's are not ([MdPaint.accentHeadings]).
@@ -1485,12 +1492,14 @@ class MdGridViewState extends State<MdGridView>
     return mdCaretAt(layout, line, math.max(0, column));
   }
 
-  /// Where [global] falls in a table; null off the tables.
+  /// Where [global] falls in a table; null off the tables, and on the line
+  /// numbers' column, which a table scrolled sideways goes under.
   _Place? _placeAt(Offset global) {
     final grid = _grid;
     final layout = grid?.mdLayout;
     if (grid == null || layout == null) return null;
     final local = grid.globalToLocal(global);
+    if (local.dx < grid.left) return null;
     final index = grid.lineAt(local);
     if (index == null) return null;
     final line = layout.line(index);
@@ -1728,8 +1737,11 @@ class MdGridViewState extends State<MdGridView>
         _ => null,
       };
     }
+    // Over the line numbers, the column shown first: not one that went
+    // sideways under them.
     final x =
-        ((local.dx - grid.left + grid.sidewaysOf(node)) / grid.cellSize.width)
+        ((math.max(local.dx, grid.left) - grid.left + grid.sidewaysOf(node)) /
+                grid.cellSize.width)
             .floor();
     for (var c = 0; c < table.columns.length; c++) {
       final span = table.columns[c];
@@ -2121,12 +2133,15 @@ class MdGridViewState extends State<MdGridView>
   /// it, not the whole of a day's conversation.
   static const _aboveReach = 16 * 1024;
 
-  /// The drawn line under [global] and its unit there; null off the text.
+  /// The drawn line under [global] and its unit there; null off the text,
+  /// and on the line numbers' column, which text scrolled sideways goes
+  /// under.
   (MdScreenLine, int)? _unitAt(Offset global) {
     final grid = _grid;
     final layout = grid?.mdLayout;
     if (grid == null || layout == null) return null;
     final local = grid.globalToLocal(global);
+    if (local.dx < grid.left) return null;
     final index = grid.lineAt(local);
     if (index == null) return null;
     final line = layout.line(index);
@@ -2681,6 +2696,7 @@ class MdGridViewState extends State<MdGridView>
               key: _gridKey,
               doc: _doc,
               look: widget.look,
+              numbered: widget.numbered,
               offset: offset,
               glyphs: glyphs,
               maxHeight: widget.maxHeight,
@@ -2756,6 +2772,7 @@ class _Grid extends LeafRenderObjectWidget {
     super.key,
     required this.doc,
     required this.look,
+    this.numbered = false,
     required this.offset,
     required this.glyphs,
     required this.maxHeight,
@@ -2784,6 +2801,7 @@ class _Grid extends LeafRenderObjectWidget {
 
   final MdDoc doc;
   final MdLook look;
+  final bool numbered;
   final ViewportOffset offset;
   final MdGlyphs glyphs;
   final double? maxHeight;
@@ -2825,6 +2843,7 @@ class _Grid extends LeafRenderObjectWidget {
   RenderMdGrid createRenderObject(BuildContext context) => RenderMdGrid(
     doc: doc,
     look: look,
+    numbered: numbered,
     offset: offset,
     glyphs: glyphs,
     maxHeight: maxHeight,
@@ -2857,6 +2876,7 @@ class _Grid extends LeafRenderObjectWidget {
     ..moved = moved
     ..doc = doc
     ..look = look
+    ..numbered = numbered
     ..offset = offset
     ..glyphs = glyphs
     ..maxHeight = maxHeight
@@ -2886,6 +2906,7 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   RenderMdGrid({
     required this._doc,
     required this._look,
+    this._numbered = false,
     required this._offset,
     required this._glyphs,
     this._maxHeight,
@@ -2924,13 +2945,19 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   /// символах от края»).
   double get side => _doc.frames.isEmpty ? inset : 0;
 
-  /// The column of a code file's line numbers, on the left of its text:
-  /// as wide as the last number and two cells after it, none for other
-  /// text. The owner on 2026-11-22: «добавь номера строк в файлах с
-  /// кодом». It does not scroll sideways, and no selection takes it.
-  double get gutter => _doc.language == null
-      ? 0
-      : ('${_doc.sourceLines.length}'.length + 2) * cellSize.width;
+  /// The column of the source line numbers, on the left of its text: a
+  /// code file's, and a [numbered] markdown file's in the source look. As
+  /// wide as the last number and two cells after it, none for other text.
+  /// The owner on 2026-11-22: «добавь номера строк в файлах с кодом». It
+  /// does not scroll sideways, and no selection takes it.
+  double get gutter => _numbersLines
+      ? ('${_doc.sourceLines.length}'.length + 2) * cellSize.width
+      : 0;
+
+  /// Whether [gutter] numbers the source lines.
+  bool get _numbersLines =>
+      _doc.language != null ||
+      (_numbered && _look == MdLook.source && !_doc.plain);
 
   /// Where the text starts from the left edge: [side] and [gutter].
   double get left => side + gutter;
@@ -3074,6 +3101,17 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     if (value == _look) return;
     _keepTop();
     _look = value;
+    _layout = null;
+    markNeedsLayout();
+  }
+
+  /// Whether its source lines are numbered in the source look
+  /// ([MdGridView.numbered]).
+  bool _numbered;
+  set numbered(bool value) {
+    if (value == _numbered) return;
+    _keepTop();
+    _numbered = value;
     _layout = null;
     markNeedsLayout();
   }
@@ -3673,9 +3711,10 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     return indents;
   }
 
-  /// A code file's line numbers in [gutter], for the lines [first] to
-  /// [last]: quiet, from 1, to the right of their column. A line of a
-  /// code file is a line of its source, never wrapped.
+  /// The source line numbers in [gutter], for the lines [first] to
+  /// [last]: quiet, from 1, to the right of their column, on the first
+  /// line a source line is drawn on; none on the lines it wraps into. A
+  /// line of a code file is a line of its source, never wrapped.
   void _paintNumbers(
     Canvas canvas,
     Offset offset,
@@ -3687,8 +3726,14 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     final cell = cellSize;
     final digits = '${_doc.sourceLines.length}'.length;
     final numbers = <String>[];
+    var source = first < last ? layout.sourceLineOf(first) : first;
     for (var i = first; i < last; i++) {
-      final number = '${i + 1}';
+      if (layout.line(i).continues) {
+        numbers.add(' ' * digits);
+        continue;
+      }
+      if (i > first) source++;
+      final number = '${source + 1}';
       numbers.add(number.padLeft(digits));
       final y = offset.dy + i * cell.height - top;
       final x = offset.dx + side + (digits - number.length) * cell.width;

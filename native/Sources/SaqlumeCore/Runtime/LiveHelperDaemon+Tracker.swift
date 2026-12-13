@@ -2127,8 +2127,11 @@ extension LiveHelperDaemon {
             else { return nil }
             return (holder.holder, text(item), holder.process)
         }
+        func kind(_ item: TrackerItem) -> String {
+            item.isRelease ? "release" : item.isEpic ? "epic" : "task"
+        }
         func label(_ item: TrackerItem) -> String {
-            "\(item.isEpic ? "epic" : "task") \(item.number) \"\(item.title)\""
+            "\(kind(item)) \(item.number) \"\(item.title)\""
         }
         switch change {
         case let .comment(number, _, _, _, _), let .reply(number, _, _, _, _, _, _, _):
@@ -2138,7 +2141,7 @@ extension LiveHelperDaemon {
             // no check by it).
             return note(number) { item in
                 "Saqlume: the owner commented on \(label(item)). Read it with describe_tracker, "
-                    + "\(item.isEpic ? "epic" : "task") \(item.number)."
+                    + "\(kind(item)) \(item.number)."
             }
         case let .setStatus(number, status, _, _):
             // Back from deferred, the task is free to take (task 76).

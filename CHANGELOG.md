@@ -311,6 +311,11 @@ and this project uses
   after the text, cut away from the window; a file over 1 MiB, or one that
   takes longer than two seconds, stays in one colour. **Open in Code
   Editor** of the right button's menu still opens it there.
+- **Line numbers in a markdown file's source.** A markdown file's tab in the
+  **Source** look numbers its lines in a quiet column on the left, as a code
+  file's tab does. A line too long for the tab wraps with no number on the
+  lines it wraps into, so the numbers are the file's own, as in an editor and
+  in a link like `notes.md:12`. The **Text** look has none.
 - **Copy Path.** The right button's menu on a file or folder named in a
   console or a markdown view, and on a file's tab, has **Copy Path**: the
   whole path, to paste elsewhere. **Copy Relative Path** next to it copies
@@ -728,6 +733,11 @@ and this project uses
 
 ### Fixed
 
+- **A line of code between backticks is not a code block.** A markdown line
+  like ```` ```bash xattr -dr …``` ```` drew the rest of the file as code in a
+  markdown file's tab; it is words with code in them, as on GitHub. The
+  README's install command, which had been joined into such a line, is a code
+  block of its own again.
 - **Pictures copied in the Finder, all of them.** ⌘V in a task's comment took
   only the first of several pictures copied in the Finder; it takes them all,
   a TIFF or HEIC among them as a picture. A picture that could not be written

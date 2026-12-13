@@ -7210,6 +7210,96 @@ void main() {
       helper.reply('tracker_change', {...list, 'revision': 2});
     }
 
+    // Task 290: under the owner's words that meant to accept release 13 at
+    // its gate before publishing and did not, «Accept» accepts as the one at
+    // the gate does, with the composition the owner sees; with a task of it
+    // not done there is none, as at the gate. The quiet line at the gate
+    // names the phrase with the release's number.
+    for (final undone in [false, true]) {
+      testWidgets('the owner\'s near words on a release at its gate'
+          '${undone ? ', a task not done' : ''}', (tester) async {
+        final flow = {
+          ...workflow(),
+          'cycles': {
+            ...(workflow()['cycles']! as Map<String, Object?>),
+            'release': [
+              {'id': 'changes', 'name': 'Changes'},
+              {
+                'id': 'acceptance',
+                'name': 'Acceptance',
+                'gate': true,
+                'accept': 'accept release',
+              },
+              {'id': 'publish', 'name': 'Publishing'},
+            ],
+          },
+        };
+        final atGate = {
+          ...release(13, '0.6'),
+          'stage': 'acceptance',
+          'at_gate': 'acceptance',
+          'wait_since': 4,
+          'entered': ['changes', 'acceptance'],
+        };
+        final list = _list(
+          items: [
+            atGate,
+            member(14, 'Login', undone ? 'working' : 'done', 13),
+            member(15, 'Logout', 'done', 13, stage: 'acceptance'),
+          ],
+          workflow: flow,
+        );
+        await pumpTab(
+          tester,
+          list: list,
+          answer: {
+            ...task(
+              entries: [
+                {
+                  'at': '2026-12-13 21:40',
+                  'author': 'note',
+                  'text': 'at gate acceptance by lead\ncomposition: #14, #15',
+                },
+                {
+                  'at': '2026-12-13 21:45',
+                  'author': 'owner',
+                  'text': 'accept release, close it',
+                },
+              ],
+            ),
+            'item': atGate,
+            'near_accepts': [
+              {'entry': 1, 'stage': 'acceptance', 'item': 13},
+            ],
+          },
+        );
+        helper.reply('tracker_change', {...list, 'revision': 2});
+        final line = find.text(
+          words.trackerStageAcceptByPhrase('#13 accept release'),
+        );
+        final press = _key('tracker-accept-near-13-1');
+        if (undone) {
+          // Held back at the gate too: no press, no line.
+          expect(press, findsNothing);
+          expect(line, findsNothing);
+          return;
+        }
+        expect(line, findsOneWidget);
+        await tester.tap(press);
+        await tester.runAsync(pumpEventQueue);
+        await tester.pumpAndSettle();
+        expect(changes(), [
+          {
+            'kind': 'accept_stage',
+            'number': 13,
+            'stage': 'acceptance',
+            'since': 4,
+            'composition': [14, 15],
+          },
+        ]);
+      });
+    }
+
     /// The tab of task 13 at work, beside the next release 20 and release
     /// 21 [title], open; the index at v1 has [rows] when given.
     Future<void> pumpTask(

@@ -79,6 +79,9 @@ VARIABLES
     composition, \* "## Composition": the tasks the owner's press wrote
     snapshot,    \* the composition the closing wrote, with its snapshots
     mode,        \* header mode of a release
+    handed,      \* the composition the lead's handing over at the gate named
+                 \* (its note's "composition:" line, task 290); None once a
+                 \* change of the composition stales it, or never handed
     on,          \* the project has releases ({releases: accumulate})
     \* Ghosts: what happened, by the design's words.
     pressed,     \* the tasks the owner saw pressing "Accept stage" on the
@@ -87,7 +90,7 @@ VARIABLES
 
 taskVars == <<done, dropped, release, marked>>
 releaseVars == <<created, next, closed, stage, accepted, composition,
-                 snapshot, mode>>
+                 snapshot, mode, handed>>
 ghosts == <<pressed, started>>
 vars == <<taskVars, releaseVars, on, ghosts>>
 
@@ -105,6 +108,7 @@ TypeOK ==
     /\ composition \in [Releases -> SUBSET Tasks]
     /\ snapshot \in [Releases -> SUBSET Tasks]
     /\ mode \in [Releases -> Modes]
+    /\ \A r \in Releases : handed[r] = None \/ handed[r] \subseteq Tasks
     /\ on \in BOOLEAN
     /\ \A r \in Releases : pressed[r] = None \/ pressed[r] \subseteq Tasks
     /\ started \in [Releases -> BOOLEAN]
@@ -122,6 +126,7 @@ Init ==
     /\ composition = [r \in Releases |-> {}]
     /\ snapshot = [r \in Releases |-> {}]
     /\ mode = [r \in Releases |-> "interactive"]
+    /\ handed = [r \in Releases |-> None]
     /\ on = TRUE
     /\ pressed = [r \in Releases |-> None]
     /\ started = [r \in Releases |-> FALSE]
@@ -180,7 +185,7 @@ Done(t) ==
     /\ IF on /\ marked[t] /\ Unassigned(t)
        THEN Gather(t)
        ELSE UNCHANGED <<release, created, next>>
-    /\ UNCHANGED snapshot
+    /\ UNCHANGED <<snapshot, handed>>
     /\ UNCHANGED <<dropped, marked, closed, stage, accepted, composition, mode,
                    on, ghosts>>
 
@@ -198,6 +203,9 @@ Drop(t) ==
     \* The ghost: the open release the task left stands unaccepted.
     /\ pressed' = IF Placed(t)
                   THEN [pressed EXCEPT ![release[t]] = None] ELSE pressed
+    \* The handing over stales ("handing stale: #N dropped", task 290).
+    /\ handed' = IF InOpen(t)
+                 THEN [handed EXCEPT ![release[t]] = None] ELSE handed
     /\ UNCHANGED <<done, marked, created, next, closed, stage, composition,
                    snapshot, mode, on, started>>
 
@@ -216,6 +224,8 @@ Reopen(t) ==
     \* The ghost: the open release the task left stands unaccepted.
     /\ pressed' = IF Placed(t)
                   THEN [pressed EXCEPT ![release[t]] = None] ELSE pressed
+    /\ handed' = IF InOpen(t)
+                 THEN [handed EXCEPT ![release[t]] = None] ELSE handed
     /\ UNCHANGED snapshot
     /\ UNCHANGED <<marked, created, next, closed, stage, composition, mode, on,
                    started>>
@@ -244,6 +254,10 @@ Move(t, r) ==
     \* unaccepted.
     /\ pressed' = [x \in Releases |->
                      IF x \in {from, r} /\ IsOpen(x) THEN None ELSE pressed[x]]
+    \* The handing over of a release it left or entered stales, even when a
+    \* second move puts the same tasks back (task 290).
+    /\ handed' = [x \in Releases |->
+                    IF x \in {from, r} /\ Open(x) THEN None ELSE handed[x]]
     /\ UNCHANGED <<done, dropped, marked, closed, stage, composition, snapshot,
                    mode, on, started>>
 
@@ -252,7 +266,7 @@ NewRelease(r) ==
     /\ on /\ ~created[r]
     /\ Create(r, FALSE)
     /\ UNCHANGED <<taskVars, closed, stage, accepted, composition, snapshot,
-                   mode, on, ghosts>>
+                   mode, handed, on, ghosts>>
 
 (* "Accept stage" on the gate, by the composition the window shows: the    *)
 (* desk writes accepted and "## Composition"; a task not done refuses it   *)
@@ -267,8 +281,33 @@ Accept(r) ==
        THEN /\ accepted' = [accepted EXCEPT ![r] = Gate]
             /\ composition' = [composition EXCEPT ![r] = Members(r)]
        ELSE UNCHANGED <<accepted, composition>>
-    /\ UNCHANGED <<taskVars, created, next, closed, stage, snapshot, mode, on,
-                   started>>
+    /\ UNCHANGED <<taskVars, created, next, closed, stage, snapshot, mode,
+                   handed, on, started>>
+
+(* set_task {release, review} at the gate (task 290): the handing over     *)
+(* names the composition now, "at gate ... composition: #1, #2". A handing *)
+(* that holds is not handed over again; a stale one, or none, is.          *)
+Hand(r) ==
+    /\ on /\ Open(r) /\ stage[r] = Gate /\ accepted[r] = "none"
+    /\ handed[r] = None
+    /\ handed' = [handed EXCEPT ![r] = Members(r)]
+    /\ UNCHANGED <<taskVars, created, next, closed, stage, accepted,
+                   composition, snapshot, mode, on, ghosts>>
+
+(* The owner's words at the gate, read on the lead's step forward (task    *)
+(* 290): they accept as the press does, but only the composition the       *)
+(* handing over named, not staled since (tracker_release_changed), and     *)
+(* every task of it done (tracker_release_unfinished). The ghost: what the *)
+(* owner saw is what was handed over to them.                             *)
+AcceptWord(r) ==
+    /\ on /\ Open(r) /\ stage[r] = Gate /\ accepted[r] = "none"
+    /\ handed[r] # None /\ Members(r) = handed[r]
+    /\ \A t \in Members(r) : done[t]
+    /\ accepted' = [accepted EXCEPT ![r] = Gate]
+    /\ composition' = [composition EXCEPT ![r] = Members(r)]
+    /\ pressed' = [pressed EXCEPT ![r] = handed[r]]
+    /\ UNCHANGED <<taskVars, created, next, closed, stage, snapshot, mode,
+                   handed, on, started>>
 
 (* The release's mode. The gate before publishing holds in auto too: a     *)
 (* mode change does not pass it.                                           *)
@@ -278,7 +317,7 @@ Mode(r) ==
                   IF @ = "interactive" THEN "auto" ELSE "interactive"]
     /\ UNCHANGED accepted
     /\ UNCHANGED <<taskVars, created, next, closed, stage, composition,
-                   snapshot, on, ghosts>>
+                   snapshot, handed, on, ghosts>>
 
 (* {releases: accumulate | none}: off freezes the releases, on brings them *)
 (* back as they were.                                                      *)
@@ -314,6 +353,9 @@ Stage(r, s) ==
     /\ started' = [started EXCEPT ![r] = TRUE]
     /\ pressed' = IF forward /\ s = Last THEN pressed
                   ELSE [pressed EXCEPT ![r] = None]
+    \* A step stands the release at another stage: a handing over at the
+    \* gate holds no more.
+    /\ handed' = [handed EXCEPT ![r] = None]
     /\ UNCHANGED <<taskVars, created, closed, composition, snapshot, mode, on>>
 
 (* set_release {release, closed: true}: on the last stage, with the        *)
@@ -327,7 +369,7 @@ Close(r) ==
     /\ closed' = [closed EXCEPT ![r] = TRUE]
     /\ snapshot' = [snapshot EXCEPT ![r] = composition[r]]
     /\ UNCHANGED <<taskVars, created, next, stage, accepted, composition, mode,
-                   on, ghosts>>
+                   handed, on, ghosts>>
 
 ----------------------------------------------------------------------------
 
@@ -335,6 +377,7 @@ Next ==
     \/ \E t \in Tasks : Done(t) \/ Drop(t) \/ Reopen(t)
     \/ \E t \in Tasks, r \in Releases \cup {None, "next"} : Move(t, r)
     \/ \E r \in Releases : NewRelease(r) \/ Accept(r) \/ Mode(r) \/ Close(r)
+    \/ \E r \in Releases : Hand(r) \/ AcceptWord(r)
     \/ \E r \in Releases, s \in Keys : Stage(r, s)
     \/ Switch
 

@@ -764,17 +764,20 @@ final class TrackerWorkflowTests: XCTestCase {
         }
     }
 
-    // The release's acceptance says the owner accepts it with the press on
-    // its card, not with words (the owner's word 2026-12-10, «выпуск оставь
-    // на кнопке», and 2026-12-13: release 7 of hisbible waited on their
-    // words twice); a copy hears of it by the version.
-    func testTheReleasesAcceptanceNamesThePress() throws {
-        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 25)
-        let words: [AppLanguage.Resolved: (said: String, old: String)] = [
-            .en: ("The owner accepts it with Accept on the release's card in the window, not with words: tell them so.",
-                  "without the owner's word"),
-            .ru: ("Владелец принимает его кнопкой «Принять» в карточке выпуска в окне, а не словами: скажи ему это.",
-                  "Без слова владельца"),
+    // The release's acceptance names both ways the owner accepts it, the
+    // press on its card and the phrase set_task review answers, and that
+    // their words accept only the composition handed over (task 290: the
+    // owner's word 2026-12-13 after release 7 of hisbible waited on their
+    // words twice); a copy hears of it by version 27.
+    func testTheReleasesAcceptanceNamesThePressAndThePhrase() throws {
+        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 27)
+        let words: [AppLanguage.Resolved: (said: [String], old: String)] = [
+            .en: (["with Accept on the release's card in the window or with the phrase set_task review answers",
+                   "\"#7 accept release\"", "hand the release over again"],
+                  "not with words"),
+            .ru: (["кнопкой «Принять» в карточке выпуска в окне или фразой из ответа set_task review",
+                   "«#7 выпуск принимаю»", "сдай выпуск заново"],
+                  "а не словами"),
         ]
         for language in AppLanguage.Resolved.allCases {
             let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
@@ -782,7 +785,7 @@ final class TrackerWorkflowTests: XCTestCase {
             let acceptance = try XCTUnwrap(release.stages.first { $0.id == "acceptance" }).text
             let flat = acceptance.split(whereSeparator: \.isWhitespace).joined(separator: " ")
             let expected = try XCTUnwrap(words[language])
-            XCTAssertTrue(flat.contains(expected.said), "\(language): \(flat)")
+            for said in expected.said { XCTAssertTrue(flat.contains(said), "\(language): \(said) in \(flat)") }
             XCTAssertFalse(flat.contains(expected.old), "\(language): \(flat)")
         }
     }

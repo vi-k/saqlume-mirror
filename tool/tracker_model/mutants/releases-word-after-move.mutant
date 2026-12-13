@@ -1,0 +1,5 @@
+# The owner's words accept a release whose handing over a change of its composition staled (tracker_release_changed missing, task 290).
+in: AcceptWord
+property: PublishOnlyAsAccepted
+-     /\ handed[r] # None /\ Members(r) = handed[r]
++     /\ TRUE

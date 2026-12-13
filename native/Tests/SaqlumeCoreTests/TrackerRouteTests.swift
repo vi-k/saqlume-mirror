@@ -2778,8 +2778,6 @@ final class TrackerRouteTests: XCTestCase {
             context: Self.sessionCaller)
         let language = await running.daemon.trackerLanguage()()
         XCTAssertEqual(handed.payload["accept_word"], .string(language == .ru ? "#1 план принимаю" : "#1 accept plan"))
-        // Only a release's gate answers the press alone.
-        XCTAssertNil(handed.payload["accept_with"])
         await running.runtime.shutdown()
     }
 
@@ -11054,16 +11052,18 @@ extension TrackerRouteTests {
         _ = try await ask(running, .setStage, ["release": .number(3), "stage": .string("publish")])
     }
 
-    /// set_task review on a release at its gate answers accept_with, how the
-    /// owner accepts it: Accept on its card, no words (the owner's word
-    /// 2026-12-13: release 7 of hisbible waited on their words twice, and
-    /// no phrase came); no accept_word, which no words of theirs would meet.
-    func testAReleaseAtItsGateAnswersTheOwnerAcceptsWithThePress() async throws {
+    /// set_task review on a release at its gate answers accept_word, the
+    /// phrase that accepts it (task 290: release 7 of hisbible waited on the
+    /// owner's words twice, and no phrase came); the words, typed into the
+    /// lead's console without a number, are said to the release, the one
+    /// thing of the lead's waiting, and the step onto publishing goes on
+    /// them with the composition it was handed over with.
+    func testAReleaseAtItsGateGoesOnOnTheOwnersWords() async throws {
         let project = try Self.projectPath()
         defer { Self.removeProject(project) }
         let (fixture, running) = try await Self.start(agentCwd: project)
         defer { fixture.remove() }
-        _ = try await Self.releaseWithTwoTasks(project, running)
+        let desk = try await Self.releaseWithTwoTasks(project, running)
         await running.daemon.runSamplingCycle()
         _ = try await Self.ask(running, .takeRelease, ["release": .number(3)])
         for key in ["changes", "version", "verify", "build"] {
@@ -11076,12 +11076,60 @@ extension TrackerRouteTests {
         let handed = try await Self.ask(running, .setTask, ["release": .number(3), "status": .string("review")])
 
         let language = await running.daemon.trackerLanguage()()
-        XCTAssertEqual(handed.payload["accept_with"], .string(LiveHelperDaemon.releaseAcceptWith(language)))
-        XCTAssertNil(handed.payload["accept_word"])
+        let word = language == .ru ? "#3 выпуск принимаю" : "#3 accept release"
+        XCTAssertEqual(handed.payload["accept_word"], .string(word))
+        XCTAssertNil(handed.payload["accept_with"])
         XCTAssertNil(handed.payload["continue_word"])
-        // The press as the window labels it (`trackerStageAccept`).
-        XCTAssertTrue(LiveHelperDaemon.releaseAcceptWith(.en).contains("with «Accept» on its card in the window"))
-        XCTAssertTrue(LiveHelperDaemon.releaseAcceptWith(.ru).contains("with «Принять» on its card in the window"))
+        // set_summary knows the release at its gate (task 256's check).
+        func suggest(_ ways: [String]) async -> SummaryWordsRefusal? {
+            do {
+                _ = try await running.daemon.handle(
+                    .setSummary(overall: nil, now: nil, suggestions: ways, drafts: nil), context: Self.sessionCaller)
+                return nil
+            } catch let refusal as SummaryWordsRefusal {
+                return refusal
+            } catch {
+                XCTFail("\(error)")
+                return nil
+            }
+        }
+        var refused = await suggest([word])
+        XCTAssertNil(refused, "the release's phrase")
+        refused = await suggest(["#3 accept"])
+        XCTAssertEqual(refused, SummaryWordsRefusal("#3 accept", .notCounted(3), right: [word]))
+        // Words that mean to accept and do not are marked for the window's
+        // «Accept» under them (task 256), in the release's feed.
+        try await Self.ownerAsked(running, language == .ru ? "принимаю выпуск, закрывай" : "accept release, close it")
+        let card = try await running.daemon.handle(
+            try HelperRouteRequest.decode(
+                kind: .trackerTask, payload: ["project": .string(project), "number": .number(3)]),
+            context: Self.windowCaller)
+        guard case let .array(near)? = card.payload["near_accepts"], case let .object(mark)? = near.first else {
+            return XCTFail("no near_accepts: \(card.payload)")
+        }
+        XCTAssertEqual(mark["item"], .number(3))
+        XCTAssertEqual(mark["stage"], .string("acceptance"))
+        do {
+            _ = try await Self.ask(running, .setStage, ["release": .number(3), "stage": .string("publish")])
+            XCTFail("the near words passed the gate")
+        } catch {
+            XCTAssertEqual((error as? any HelperRouteFailure)?.routeFailureCode, "tracker_no_accept", "\(error)")
+        }
+        try await Self.ownerAsked(running, String(word.dropFirst("#3 ".count)))
+        _ = try await Self.ask(running, .setStage, ["release": .number(3), "stage": .string("publish")])
+        let release = await desk.index().item(3)
+        XCTAssertEqual(release?.stage, "publish")
+        XCTAssertEqual(release?.accepted, "acceptance")
+        // A comment in the release's feed the window could not deliver: the
+        // helper's note names the release and how to read it (task 290).
+        _ = await Self.notice(running)
+        try await Self.owner(project, running, [
+            "kind": .string("comment"), "number": .number(3), "text": .string("Published?"),
+        ])
+        let told = await Self.notice(running)
+        let note = try XCTUnwrap(told)
+        XCTAssertTrue(note.hasPrefix("Saqlume: the owner commented on release 3 "), note)
+        XCTAssertTrue(note.hasSuffix(". Read it with describe_tracker, release 3."), note)
         await running.runtime.shutdown()
     }
 

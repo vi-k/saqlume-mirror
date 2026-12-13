@@ -338,18 +338,18 @@ TrackerStageActions trackerStageActions(
   // The helper reads the owner's words at a gate of the task's cycle
   // only: on a stage the cycle lost, only the press accepts. A task's last
   // stage too, «задачу принимаю» (task 256); an epic's gate before its
-  // last stage (task 213), its last the owner closes.
+  // last stage (task 213), its last the owner closes; a release's gate
+  // before publishing (task 290), its other gates only the press passes.
   final phrase = inCycle ? cycle[at].accept : null;
   final skip = accepts && !last && !item.isRelease && inCycle
       ? _skippable(cycle, at)
       : null;
   final byWord =
-      !item.isRelease &&
       inCycle &&
       cycle[at].gate &&
       accepts &&
       phrase != null &&
-      (isTask || at != cycle.length - 1);
+      (item.isRelease ? publishes : isTask || at != cycle.length - 1);
   return TrackerStageActions(
     number: item.number,
     accept: accepts && last,
@@ -357,10 +357,14 @@ TrackerStageActions trackerStageActions(
     byWord: byWord,
     // Let go on, the task is at work: the console gives bare words only
     // to one on review, so they carry its number (the second review of
-    // task 231, finding 3).
+    // task 231, finding 3). A release's always: its lead's console may hold
+    // a task on review or another release besides, which the window does
+    // not see whole (task 290).
     byNumber:
         byWord &&
-        (resumed || around.any((other) => _sharesTheWords(item, other, ref))),
+        (item.isRelease ||
+            resumed ||
+            around.any((other) => _sharesTheWords(item, other, ref))),
     phrase: byWord ? phrase : null,
     acceptedLast: acceptedLast,
     // Let go on, the task is at work: «Return ▾» is no answer here.

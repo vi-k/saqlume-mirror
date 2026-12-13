@@ -640,6 +640,52 @@ void main() {
       expect(actions.isEmpty, isFalse);
     });
 
+    // Task 290: at its gate before publishing the owner's words accept a
+    // release too, and the quiet line names the phrase with its number
+    // always; at another gate of its own only the press passes it.
+    test('at its acceptance the phrase with its number; at another gate '
+        'none', () {
+      const phrased = [
+        TrackerStageMark(id: 'changes', name: 'Changes'),
+        TrackerStageMark(
+          id: 'check',
+          name: 'Check',
+          gate: true,
+          accept: 'accept release',
+        ),
+        TrackerStageMark(id: 'build', name: 'Build'),
+        TrackerStageMark(
+          id: 'acceptance',
+          name: 'Acceptance',
+          gate: true,
+          accept: 'accept release',
+        ),
+        TrackerStageMark(id: 'publish', name: 'Publishing'),
+      ];
+      const ref = TrackerWorkflowRef(
+        origin: 'standard',
+        cycles: (task: _task, epic: _epic),
+        releaseCycle: phrased,
+        releasesOn: true,
+      );
+      final atAcceptance = trackerStageActions(
+        release(),
+        ref,
+        composition: const [3, 5],
+      );
+      expect(atAcceptance.byWord, isTrue);
+      expect(atAcceptance.byNumber, isTrue, reason: 'with no one around');
+      expect(atAcceptance.phrase, 'accept release');
+      final en = lookupAppLocalizations(const Locale('en'));
+      expect(
+        trackerStageByWordLine(en, atAcceptance),
+        en.trackerStageAcceptByPhrase('#9 accept release'),
+      );
+      final atCheck = trackerStageActions(release(gate: 'check'), ref);
+      expect(atCheck.byWord, isFalse);
+      expect(trackerStageByWordLine(en, atCheck), isNull);
+    });
+
     test('releases off: nothing to press', () {
       expect(
         trackerStageActions(

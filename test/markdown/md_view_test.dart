@@ -117,14 +117,13 @@ void main() {
 
   List<String> drawn(WidgetTester tester) => mdGridDrawn(tester, grid);
 
-  /// The middle of [column] of the drawn [line].
+  /// The middle of [column] of the drawn [line], past the line numbers'
+  /// column.
   Offset at(WidgetTester tester, int line, double column) {
-    final cell = mdGridUnder(tester, grid).cellSize;
+    final render = mdGridUnder(tester, grid);
+    final cell = render.cellSize;
     return tester.getTopLeft(grid) +
-        Offset(
-          RenderMdGrid.inset + column * cell.width,
-          (line + 0.5) * cell.height,
-        );
+        Offset(render.left + column * cell.width, (line + 0.5) * cell.height);
   }
 
   Future<void> cmdTap(WidgetTester tester, Offset where) async {
@@ -383,11 +382,98 @@ void main() {
     expect(shown, greaterThan(text.indexOf('var long')));
     expect(view.sourceAt(origin + Offset(render.side + 5, y)), shown);
 
-    await show(tester, 'plain\n');
+    await show(tester, 'plain\n', plain: true);
     final plain = mdGridUnder(tester, grid);
     expect(plain.gutter, 0);
     expect(plain.numbers, isEmpty);
   });
+
+  // The owner, 2026-12-13: «в md в режиме исходника показывать номера
+  // строк».
+  viewTest('a markdown file numbers its source lines in the source look', (
+    tester,
+  ) async {
+    final text = [
+      '# Title',
+      '',
+      'word ' * 60,
+      '',
+      for (var i = 5; i <= 12; i++) '- item $i',
+    ].join('\n');
+    await show(tester, text, size: const Size(300, 600));
+    final render = mdGridUnder(tester, grid);
+    final cell = render.cellSize;
+    expect(render.gutter, 4 * cell.width, reason: 'two digits, two cells');
+    expect(drawn(tester).first, '# Title', reason: 'not in the text');
+    final lines = drawn(tester).length;
+    final wraps = lines - 12;
+    expect(wraps, greaterThan(1), reason: 'the long line wraps');
+    // A source line's number is on its first line, none on its wraps.
+    expect(render.numbers, [
+      ' 1',
+      ' 2',
+      ' 3',
+      for (var i = 0; i < wraps; i++) '  ',
+      for (var i = 4; i <= 12; i++) '$i'.padLeft(2),
+    ]);
+
+    // Scrolled into the wraps, the line under them has its own number.
+    final origin = tester.getTopLeft(grid);
+    final pointer = TestPointer(1, PointerDeviceKind.mouse);
+    await tester.sendEventToBinding(
+      pointer.hover(origin + const Offset(50, 50)),
+    );
+    await tester.sendEventToBinding(pointer.scroll(Offset(0, cell.height * 3)));
+    await tester.pump();
+    expect(render.viewTop, cell.height * 3);
+    expect(render.numbers.first, '  ', reason: 'a wrap of line 3');
+    expect(render.numbers.firstWhere((n) => n.trim().isNotEmpty), ' 4');
+
+    // A press on the numbers is at the start of the line beside them.
+    final view = tester.state<MdGridViewState>(grid);
+    final y = cell.height * (wraps + 1.5);
+    final item = text.indexOf('- item 5');
+    expect(view.sourceAt(origin + Offset(render.left + 1, y)), item);
+    expect(view.sourceAt(origin + Offset(render.side + 1, y)), item);
+
+    await show(tester, text, size: const Size(300, 600), look: MdLook.text);
+    final rich = mdGridUnder(tester, grid);
+    expect(rich.gutter, 0, reason: 'the text look has none');
+    expect(rich.numbers, isEmpty);
+  });
+
+  // A table scrolled sideways goes under the line numbers: a press on them
+  // takes nothing hidden there, neither a link nor a cell.
+  viewTest('a press on the line numbers takes nothing gone under them', (
+    tester,
+  ) async {
+    File('$dir/b.md').writeAsStringSync('');
+    await show(
+      tester,
+      '| f | g |\n|---|---|\n| [x](b.md) | ${'y' * 200} |\n',
+      size: const Size(300, 400),
+    );
+    final render = mdGridUnder(tester, grid);
+    final cell = render.cellSize;
+    final origin = tester.getTopLeft(grid);
+    final pointer = TestPointer(1, PointerDeviceKind.mouse);
+    await tester.sendEventToBinding(
+      pointer.hover(origin + Offset(150, cell.height * 2.5)),
+    );
+    await tester.sendEventToBinding(pointer.scroll(Offset(cell.width * 6, 0)));
+    await tester.pump();
+    expect(render.sidewaysOf(0), cell.width * 6);
+    // Under the numbers' middle: column 4 of the table, `]` of the link.
+    final numbers = origin + Offset(render.side + 1.5 * cell.width, 0);
+    await cmdTap(tester, numbers + Offset(0, cell.height * 2.5));
+    expect(tabbed, isEmpty);
+    // At the numbers' left edge on the header: column 3, inside its cell `f`.
+    await cmdTap(tester, numbers + Offset(-1.3 * cell.width, cell.height * .5));
+    expect(render.cells, isEmpty);
+    // The link where it shows, its `b` at column 6, still opens.
+    await cmdTap(tester, at(tester, 2, 0.5));
+    expect(tabbed, ['$dir/b.md']);
+  }, variant: macOS);
 
   // The owner, 2026-11-30: «да, делай коды ANSI в журналах».
   viewTest('a log is drawn in its escape codes\' colours, not with them', (

@@ -809,6 +809,11 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     /// Release (the first) still has these tasks not done: it is not
     /// accepted, published or closed with them.
     case releaseUnfinished(Int, [Int])
+    /// The owner's words accept release (the first) at its gate, and its
+    /// handing over no longer holds (task 290): the composition it named
+    /// (nil: one handed over before handings named it) is not the
+    /// composition now, or it changed since. The lead hands it over again.
+    case releaseChanged(Int, handed: [Int]?, now: [Int])
     /// Release (the first) has these tasks, live or archived: deleting it
     /// would leave them naming a release that is gone.
     case releaseHasTasks(Int, [Int])
@@ -923,6 +928,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .releasesOff: "tracker_releases_off"
         case .releaseClosed: "tracker_closed"
         case .releaseUnfinished: "tracker_release_unfinished"
+        case .releaseChanged: "tracker_release_changed"
         case .releaseHasTasks: "tracker_release_has_tasks"
         case .offersOpen: "tracker_offers_open"
         case .offerDecided: "tracker_offer_decided"
@@ -1244,6 +1250,16 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                 + tasks.map { "#\($0)" }.joined(separator: ", ")
                 + ". It is not accepted, published or closed with them: finish them, "
                 + "or ask the owner to move them to another release."
+        case let .releaseChanged(number, handed, now):
+            "The owner's words accept release \(number), but not the composition it has now ("
+                + (now.isEmpty ? "no tasks" : now.map { "#\($0)" }.joined(separator: ", ")) + "): "
+                + (handed.map { handed in
+                    "it was handed over with "
+                        + (handed.isEmpty ? "no tasks" : handed.map { "#\($0)" }.joined(separator: ", "))
+                        + ", and its composition changed since"
+                } ?? "it was handed over before a handing over named its composition")
+                + ". Their words accepted nothing: hand it over again (set_task review), and the owner "
+                + "accepts the composition it has then."
         case let .releaseHasTasks(number, tasks):
             "Release \(number) has \(tasks.count == 1 ? "a task" : "tasks"): "
                 + tasks.map { "#\($0)" }.joined(separator: ", ")
@@ -4176,13 +4192,16 @@ actor TrackerDesk {
     }
 
     /// The open tasks on review [holder] may close: those it holds and
-    /// those of the epics it leads; and the epics it leads waiting where
-    /// the owner's words pass them in [workflow] (`waitsOnWords`, task 213).
+    /// those of the epics it leads; and the epics and releases it leads
+    /// waiting where the owner's words pass them in [workflow]
+    /// (`waitsOnWords`, tasks 213 and 290).
     private func onReview(closableBy holder: TrackerHeld, workflow: TrackerWorkflowChoice) -> [Int] {
         let led = Set(current.items.filter { $0.isEpic && isHeld($0.held, by: holder) }.map(\.number))
         return current.items.filter { item in
             item.closed == nil
-                && (item.isEpic
+                && (item.isRelease
+                    ? isHeld(item.held, by: holder) && Self.waitsOnWords(item, in: workflow)
+                    : item.isEpic
                     ? led.contains(item.number) && Self.waitsOnWords(item, in: workflow)
                     : item.status == .review
                         && (isHeld(item.held, by: holder) || (item.epic.map(led.contains) ?? false)))
@@ -4304,15 +4323,25 @@ actor TrackerDesk {
             guard let cycle else {
                 throw TrackerRefusal.gate(number, stages.stage ?? "", kind: Self.kind(of: item))
             }
+            // A release handed over whose handing no longer holds is
+            // handed over again (task 290).
+            let anew = item.isRelease
+                && stages.atGate.flatMap { Self.releaseHanding(in: doc, at: $0) }.map {
+                    $0.stale || $0.composition == nil
+                } == true
             let next = try Self.ruled(
-                TrackerStageRules.review(stages, mode: doc.mode, cycle: cycle, kind: Self.kind(of: item)),
+                TrackerStageRules.review(
+                    stages, mode: doc.mode, cycle: cycle, kind: Self.kind(of: item), anew: anew),
                 number, kind: Self.kind(of: item))
             Self.write(next, over: stages, into: &changed)
             changed.set("wait", String(doc.wait + 1))
             // An acceptance belongs to the wait it was pressed in.
             changed.dropAcceptance()
             changed.advice = advice
+            // A release's handing over names its composition: the owner's
+            // words accept only that (task 290).
             note = "at gate \(next.atGate ?? "") by \(by.name)"
+                + (item.isRelease ? "\n" + Self.compositionLine(releaseTasks(number).map(\.number)) : "")
         case .review:
             // A session hands over only what it holds (the model's
             // HandOverHeld): the holder, or the epic's lead a task nobody
@@ -4664,8 +4693,8 @@ actor TrackerDesk {
     /// and the helper's `addressee`). Lines naming only
     /// tasks are the tasks' words. The epic's own feed keeps its order:
     /// nothing in it is of a doubtful moment.
-    private func epicAcceptance(
-        epic: TrackerItem, doc: TrackerDocument, gate: String, cycle: TrackerCycle
+    private func gateAcceptance(
+        of epic: TrackerItem, doc: TrackerDocument, gate: String, cycle: TrackerCycle
     ) -> OwnersAcceptance {
         guard let handed = doc.entries.lastIndex(where: { Self.isEpicHandingOver($0, at: gate) }) else {
             return .silent
@@ -4683,7 +4712,7 @@ actor TrackerDesk {
         }
         guard let last = said.last else { return .silent }
         let ahead = cycle.index(of: gate).map { Array(cycle.stages[($0 + 1)...]) } ?? []
-        let at = TrackerAcceptance.Gate(gate, of: cycle, kind: .epic)
+        let at = TrackerAcceptance.Gate(gate, of: cycle, kind: Self.kind(of: epic))
         guard let accepted = TrackerAcceptance.parse(last.words, language: language(), gate: at, ahead: ahead)
         else {
             return .notAccepted
@@ -4702,7 +4731,12 @@ actor TrackerDesk {
     func nearAcceptances(
         of item: TrackerItem, doc: TrackerDocument, workflow: TrackerWorkflowChoice
     ) -> [TrackerNearAcceptance] {
-        guard !item.isRelease else { return [] }
+        // A release's own, at its gate before publishing (task 290).
+        if item.isRelease {
+            return Self.epicNearAcceptance(item, doc: doc, workflow: workflow, language: language()).map {
+                [TrackerNearAcceptance(entry: $0.entry, stage: $0.stage, item: item.number)]
+            } ?? []
+        }
         guard item.isEpic else {
             guard let near = nearAcceptance(task: item, doc: doc, workflow: workflow), !near.inEpic else { return [] }
             return [TrackerNearAcceptance(entry: near.place, stage: near.stage, item: item.number)]
@@ -4768,7 +4802,8 @@ actor TrackerDesk {
     static func epicNearAcceptance(
         _ epic: TrackerItem, doc: TrackerDocument, workflow: TrackerWorkflowChoice, language: AppLanguage.Resolved
     ) -> (entry: Int, stage: String)? {
-        guard epic.isEpic, let cycle = cycle(of: epic, in: workflow), waitsOnWords(epic, in: workflow),
+        guard epic.isEpic || epic.isRelease, let cycle = cycle(of: epic, in: workflow),
+              waitsOnWords(epic, in: workflow),
               let key = epic.atGate,
               let handed = doc.entries.lastIndex(where: { isEpicHandingOver($0, at: key) })
         else { return nil }
@@ -4784,7 +4819,7 @@ actor TrackerDesk {
             last = (place, lines.map(\.text).joined(separator: "\n"))
         }
         guard let last, TrackerAcceptance.mentionsAccepting(last.words, language: language) else { return nil }
-        let gate = TrackerAcceptance.Gate(key, of: cycle, kind: .epic)
+        let gate = TrackerAcceptance.Gate(key, of: cycle, kind: kind(of: epic))
         let ahead = cycle.index(of: key).map { Array(cycle.stages[($0 + 1)...]) } ?? []
         guard TrackerAcceptance.parse(last.words, language: language, gate: gate, ahead: ahead) == nil else {
             return nil
@@ -4820,10 +4855,17 @@ actor TrackerDesk {
     /// said to (the review of task 213, P2-1): on its last stage, or at a
     /// key its cycle no longer has as a gate, their words pass nothing, and
     /// the one task on review keeps them.
+    /// A release waits on them at its gate before publishing, with
+    /// releases on (task 290): at another gate of its own, as «Версия»,
+    /// and frozen with releases off, only the press passes it.
     static func waitsOnWords(_ epic: TrackerItem, in workflow: TrackerWorkflowChoice) -> Bool {
-        guard epic.isEpic, epic.closed == nil, let gate = epic.atGate, epic.stage == gate,
-              let cycle = cycle(of: epic, in: workflow)
+        guard epic.isEpic || epic.isRelease, epic.closed == nil, let gate = epic.atGate, epic.stage == gate,
+              let cycle = cycle(of: epic, in: workflow), let index = cycle.index(of: gate)
         else { return false }
+        if epic.isRelease {
+            return workflow.workflow.releases == .accumulate
+                && TrackerStageRules.publishes(index, cycle: cycle, kind: .release)
+        }
         return TrackerStageRules.isGate(gate, in: cycle) && gate != cycle.last.id
     }
 
@@ -5233,7 +5275,7 @@ actor TrackerDesk {
            TrackerStageRules.isGate(gate, in: cycle), gate != cycle.last.id,
            let at = cycle.index(of: gate), let to = cycle.index(of: key), to > at
         {
-            switch epicAcceptance(epic: item, doc: doc, gate: gate, cycle: cycle) {
+            switch gateAcceptance(of: item, doc: doc, gate: gate, cycle: cycle) {
             case .silent:
                 break
             case .notAccepted:
@@ -5246,6 +5288,28 @@ actor TrackerDesk {
                 from.atGate = nil
                 from.accepted = gate
                 for key in accepted.skips { ownerSkips[key] = entry }
+            }
+        }
+        // A release waiting at its gate before publishing goes on on the
+        // owner's words in its feed as an epic does (task 290), but only
+        // with the composition it was handed over with: their words accept
+        // as their Accept does, and the step goes on from there.
+        if item.isRelease, let gate = before.atGate, before.stage == gate, Self.waitsOnWords(item, in: workflow),
+           let at = cycle.index(of: gate), let to = cycle.index(of: key), to > at
+        {
+            switch gateAcceptance(of: item, doc: doc, gate: gate, cycle: cycle) {
+            case .silent:
+                break
+            case .notAccepted:
+                throw TrackerRefusal.noAccept(
+                    number, gate, phrase: acceptPhrase(item, doc: doc, workflow: workflow), kind: .release,
+                    near: Self.epicNearAcceptance(
+                        item, doc: doc, workflow: workflow, language: language()) != nil)
+            case let .accepted(entry, _):
+                try acceptReleaseOnWords(item, file: file, text: text, doc: doc, gate: gate, by: by, words: entry)
+                return try agentStage(
+                    number: number, by: caller, stage: key, skip: skip, workflow: workflow, expecting: expecting,
+                    rework: rework)
             }
         }
         let after = try Self.ruled(

@@ -375,6 +375,30 @@ final class TrackerAcceptanceTests: XCTestCase {
         XCTAssertNil(parse("принимаю задачу", .en))
     }
 
+    /// A release at its gate is accepted by the gate's name or by its own
+    /// word (task 290): «#7 выпуск принимаю», «#7 приёмку принимаю»,
+    /// «accept release»; the word that names a task or an epic is not its,
+    /// and the past tense («выпуск принял») is no acceptance, here as for
+    /// tasks and epics (the owner's answer to the design's question 1).
+    func testAReleaseIsAcceptedByItsWord() {
+        let acceptance = TrackerStage(id: "acceptance", name: "Приёмка", gate: true, optional: false, text: "", line: 1)
+        for said in ["#7 выпуск принимаю", "выпуск принимаю", "принимаю выпуск", "#7 приёмку принимаю",
+                     "accept release", "release accept", "Хорошо, выпуск принимаю.", "vypusk prinimayu"] {
+            XCTAssertNotNil(parse(said, at: acceptance, last: false, kind: .release), said)
+        }
+        for said in ["выпуск принял", "принял выпуск, закрывай", "не принимаю выпуск", "выпуск принимаю?",
+                     "задачу принимаю", "эпик принимаю", "принимаю"] {
+            XCTAssertNil(parse(said, at: acceptance, last: false, kind: .release), said)
+        }
+        XCTAssertNil(parse("выпуск принимаю", at: acceptance, last: false), "a task's gate takes no release word")
+        XCTAssertNil(parse("выпуск принимаю", at: acceptance, last: true, kind: .epic))
+        let gate = TrackerAcceptance.Gate(stage: acceptance, last: false, kind: .release)
+        XCTAssertEqual(TrackerAcceptance.phrase(number: 7, gate: gate, language: .ru), "#7 выпуск принимаю")
+        XCTAssertEqual(TrackerAcceptance.phrase(number: 7, gate: gate, language: .en), "#7 accept release")
+        XCTAssertTrue(TrackerAcceptance.mentionsAccepting("принимаю выпуск, закрывай", language: .ru))
+        XCTAssertFalse(TrackerAcceptance.mentionsAccepting("выпуск принял", language: .ru))
+    }
+
     /// The phrase the tracker names is the one it reads, always (task 256):
     /// the number after «#», the gate's name in lower case and the word, in
     /// the order of the language; on the last stage the item's word.

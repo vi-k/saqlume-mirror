@@ -2048,10 +2048,25 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
           ? task.item
           : around.where((item) => item.number == near.item).firstOrNull;
       if (item == null) continue;
+      // A release's press takes the composition the owner sees and its
+      // tasks not done, as «Accept» at its gate does (task 290).
+      final composition = item.isRelease && list != null
+          ? trackerReleaseComposition(
+              list,
+              item.number,
+              widget.book.archive(widget.project),
+            )
+          : null;
       final actions = trackerStageActions(
         item,
         _workflow,
         heardLive: trackerHeardLive(item, widget.book.sessions),
+        composition: composition == null
+            ? null
+            : [for (final task in composition) task.number],
+        unfinished: item.isRelease && list != null
+            ? trackerReleaseUnfinished(list, item.number)
+            : const [],
         around: around,
       );
       final accepted = actions.accepted;

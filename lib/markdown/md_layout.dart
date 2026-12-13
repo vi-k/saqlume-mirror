@@ -435,6 +435,22 @@ final class MdLayout {
     return math.max(0, lineCount - 1);
   }
 
+  /// The source line drawn line [index] is drawn for, in the source look:
+  /// the one it starts, or the one it wraps when it [MdScreenLine.continues].
+  /// A code file's line is its source line, never wrapped.
+  int sourceLineOf(int index) {
+    assert(look == MdLook.source);
+    if (doc.language != null) return index;
+    RangeError.checkValidIndex(index, this, 'index', lineCount);
+    final node = _nodeAt(index);
+    final lines = _linesOf(node);
+    var source = _sourceRange(node).from;
+    for (var at = index - _top(node); at > 0; at--) {
+      if (!lines[at].continues) source++;
+    }
+    return source;
+  }
+
   /// The same doc and look at another width, its parsed runs reused.
   MdLayout at(int columns) =>
       MdLayout(doc, look: look, columns: columns, startLines: startLines);

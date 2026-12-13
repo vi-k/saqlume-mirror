@@ -14,10 +14,11 @@ import 'md_grid_view.dart';
 import 'md_inline.dart' show MdRange;
 
 /// A markdown file, or a plain text file ([plain]), read only, on the
-/// console's grid ([MdGridView]), as its [look] says: the source, every mark kept and quiet, tables aligned;
-/// or the text, the marks gone, tables in frames. The owner's word of
-/// 2026-11-10: «я хочу, чтобы saqlume сам мог открывать md без сторонних
-/// инструментов. только чтение». See
+/// console's grid ([MdGridView]), as its [look] says: the source, every
+/// mark kept and quiet, tables aligned, a markdown file's lines numbered
+/// ([MdGridView.numbered]); or the text, the marks gone, tables in frames.
+/// The owner's word of 2026-11-10: «я хочу, чтобы saqlume сам мог
+/// открывать md без сторонних инструментов. только чтение». See
 /// `docs/records/2026-11-10-md-viewer-design.md` and
 /// `docs/records/2026-11-10-md-grid-design.md`.
 ///
@@ -347,6 +348,7 @@ class _MarkdownViewState extends State<MarkdownView> {
               accentHeadings: true,
               findable: true,
               pastEnd: true,
+              numbered: true,
             ),
           ),
         ],

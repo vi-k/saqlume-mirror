@@ -146,8 +146,9 @@ extension LiveHelperDaemon {
     /// that [holder] may close: one it holds, or one of an epic it leads
     /// that no other live session holds; an epic it leads waiting where the
     /// owner's words pass it (`TrackerDesk.waitsOnWords`: at a gate of its
-    /// cycle before its last stage) counts as one more (task 213). Nil when
-    /// there are none or more.
+    /// cycle before its last stage) counts as one more (task 213), and so
+    /// does a release it leads waiting at its gate before publishing (task
+    /// 290). Nil when there are none or more.
     /// Words [continuing], a «продолжай» by its form, go to the one such
     /// task on review or at work stopped at a stage's limit, whose
     /// «продолжай» the desk reads, when there are any (task 170, the codex
@@ -169,6 +170,13 @@ extension LiveHelperDaemon {
             let workflow = trackerWorkflow(project: index.project)
             for epic in items where led.contains(epic.number) && TrackerDesk.waitsOnWords(epic, in: workflow) {
                 found.append((desk, epic.number))
+            }
+            // A release it leads waiting at its gate before publishing, as
+            // an epic (task 290).
+            for release in items where release.isRelease && holder(release)
+                && TrackerDesk.waitsOnWords(release, in: workflow)
+            {
+                found.append((desk, release.number))
             }
             for item in items where !item.isEpic && (item.status == .review || item.status == .working) {
                 let mine = holder(item)

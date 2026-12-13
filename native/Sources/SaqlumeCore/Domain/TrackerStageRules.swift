@@ -315,15 +315,21 @@ enum TrackerStageRules {
     /// interactive or on the last stage; an epic or a release waits at a
     /// gate (`atGate`), once, on the last stage in auto too, and a release
     /// at its gate before the last in auto too (`holdsInAuto`). A task
-    /// without the mark or a stage hands over as before the stages.
+    /// without the mark or a stage hands over as before the stages. A
+    /// release whose handing over no longer holds ([anew]: its composition
+    /// changed since, or it was handed over before the handing named one,
+    /// task 290) is handed over at its gate again.
     static func review(
-        _ state: TrackerStageState, mode: TrackerMode, cycle: TrackerCycle, kind: TrackerCycleKind
+        _ state: TrackerStageState, mode: TrackerMode, cycle: TrackerCycle, kind: TrackerCycleKind,
+        anew: Bool = false
     ) -> Result<TrackerStageState, TrackerStageRefusal> {
         let atGate = kind != .task
         if !atGate, !signed(state) { return .success(state) }
         // An at_gate on a key no longer a gate holds nothing (the file
         // changed): the epic hands over anew.
-        if atGate, let gate = state.atGate, isGate(gate, in: cycle) { return .failure(.gate(gate)) }
+        if atGate, let gate = state.atGate, isGate(gate, in: cycle), !(kind == .release && anew && state.stage == gate) {
+            return .failure(.gate(gate))
+        }
         guard let key = state.stage, let index = cycle.index(of: key) else {
             return .failure(.gate(state.stage ?? ""))
         }
