@@ -9,7 +9,7 @@
 enum TrackerWorkflowStandard {
     /// The version a copy records in its first line. Raise it when the texts
     /// change in a way a copy should hear about.
-    static let version = 22
+    static let version = 23
 
     static func text(_ language: AppLanguage.Resolved) -> String {
         switch language {
@@ -26,7 +26,8 @@ there. The stages below say what each of them must end with.
 
 Whatever you offer the owner with offer_task, from any stage, a fresh judge
 judges first, neither you nor whoever found it, as at Review. Before that
-look for a task on it yourself (describe_tracker: open, deferred, archive).
+look for a task on it yourself (describe_tracker: open, deferred, archive)
+and give the judge what you found.
 If the judge does not say to offer it, make no offer; if the judge found
 your text wrong, correct it first. So too every question you ask the owner
 with ask_owner: the judge says whether it is the owner's to decide and
@@ -214,7 +215,10 @@ what has to happen, step by step, and who does it; how often, and why so;
 what the user sees and loses and how they get out of it.
 
 A fresh agent judges the findings, neither you nor the reviewer, given
-the findings, the code and the project's bar. For each finding it first
+the findings, the code, the project's bar and the tracker's tasks: the open
+and the deferred by number and title (describe_tracker), and what the
+archive holds on the findings' words. A finding a task already covers the
+judge names by that task's number. For each finding it first
 decides by the three lines whether it is a defect, checks only defects
 against the code or with a test, and gives a verdict and a
 recommendation. Put the reviewer's and the judge's reports into the task
@@ -363,8 +367,8 @@ with set_release.
 
 Всё, что ты предлагаешь владельцу через offer_task, с любого этапа сначала
 судит свежий судья — не ты и не тот, кто нашёл, — как на «Ревью». До суда
-сам поищи об этом задачу (describe_tracker: открытые, отложенные, архив).
-Судья не велел предлагать — не предлагай; нашёл ошибки в твоём тексте —
+сам поищи об этом задачу (describe_tracker: открытые, отложенные, архив)
+и дай судье, что нашёл. Судья не велел предлагать — не предлагай; нашёл ошибки в твоём тексте —
 сначала исправь их. Так же и каждый вопрос владельцу через ask_owner: судья
 говорит, решать ли это владельцу и верны ли и полны варианты, а ты задаёшь
 вопрос с verdict — что нашёл судья, — а с вариантами и с recommend —
@@ -544,8 +548,11 @@ Graphviz, Mermaid. Лента показывает картинкой PNG, JPEG,
 часто и почему так; что увидит и потеряет пользователь и как из этого
 выходит.
 
-Находки судит свежий агент — не ты и не ревьюер. Ему дают находки, код
-и планку проекта. По каждой находке он сначала по трём строкам решает,
+Находки судит свежий агент — не ты и не ревьюер. Ему дают находки, код,
+планку проекта и задачи трекера: открытые и отложенные с номером
+и заголовком (describe_tracker) и что нашлось в архиве по словам находок.
+Находку, которую уже покрывает задача, судья называет номером этой задачи.
+По каждой находке он сначала по трём строкам решает,
 дефект ли это, только дефекты проверяет по коду или тестом и даёт вердикт
 и рекомендацию. Отчёты ревьюера и судьи положи в задачу через put_file.
 

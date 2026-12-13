@@ -198,6 +198,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     () => widget.launches.shownLogins,
     _codeEditors,
     BookTrackerHolding(_tracker, rows: () => widget.controller.agentRows),
+    _showLaunch,
   );
 
   /// Follows the checkout of the console the centre shows, for the number on
@@ -588,7 +589,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _recent.shown(_centreStop);
     _keepStops();
     // A page in the centre: the console it showed goes out of sight, and one
-    // whose viewer has left goes for good, as does a launch.
+    // whose viewer has left goes for good. A launch lives on to its job.
     if (!controller.centreHoldsConsole && widget.consoles.shown != null) {
       widget.consoles.hide();
     }
@@ -1287,6 +1288,19 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     // out of sight.
     widget.controller.showLaunching();
     widget.consoles.launch(request);
+  }
+
+  /// A press on the row [id] of a launch with no job yet: its console in the
+  /// centre again, the centre the launch's before the console shows, as at
+  /// [_launch]. A launch out of sight lives on to its job, and this is the
+  /// way back to it (task 278).
+  void _showLaunch(String id) {
+    for (final console in widget.consoles.consoles) {
+      if (_launchIds[console] != id || !console.isLaunching) continue;
+      widget.controller.showLaunching();
+      widget.consoles.show(console);
+      return;
+    }
   }
 
   /// Codex has no background of its own: its window starts in a terminal of

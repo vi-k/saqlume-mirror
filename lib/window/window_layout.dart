@@ -973,6 +973,8 @@ final class WindowLayout {
         heldView: sessionPanes[key]?.heldView,
         offersOpen: sessionPanes[key]?.offersOpen ?? false,
         offersShown: sessionPanes[key]?.offersShown,
+        offersChosen: sessionPanes[key]?.offersChosen,
+        offersChosenStage: sessionPanes[key]?.offersChosenStage,
       ),
     );
   }
@@ -996,17 +998,22 @@ final class WindowLayout {
         heldView: view == HeldView.full ? null : view,
         offersOpen: panes.offersOpen,
         offersShown: panes.offersShown,
+        offersChosen: panes.offersChosen,
+        offersChosenStage: panes.offersChosenStage,
       ),
     );
   }
 
   /// How the offers under the prompt of the Conversation of the row [key]
   /// were left ([SessionPanes.offersOpen], [SessionPanes.offersShown], task
-  /// 219): folded, the first tab, for a row with none, a new session's.
+  /// 219, [SessionPanes.offersChosen], task 283): folded, the first tab,
+  /// for a row with none, a new session's.
   OffersPlace offersOf(String key) => switch (sessionPanes[key]) {
     final panes? => OffersPlace(
       open: panes.offersOpen,
       shown: panes.offersShown,
+      chosen: panes.offersChosen,
+      chosenStage: panes.offersChosenStage,
     ),
     null => const OffersPlace(),
   };
@@ -1023,6 +1030,8 @@ final class WindowLayout {
         heldView: panes.heldView,
         offersOpen: place.open,
         offersShown: place.shown,
+        offersChosen: place.chosen,
+        offersChosenStage: place.chosenStage,
       ),
     );
   }
@@ -2540,7 +2549,9 @@ final class HistoryDrawerPlace {
 /// And how the offers under its Conversation's prompt were left
 /// ([offersOpen], [offersShown], task 219): open or folded, and the offer
 /// whose tab was shown. A new session's are folded, and so is a layout
-/// written before them.
+/// written before them. And the offer the owner chose, gone for a moment
+/// while another stands in for it, with its stage ([offersChosen],
+/// [offersChosenStage], task 283).
 @immutable
 final class SessionPanes {
   const SessionPanes({
@@ -2549,6 +2560,8 @@ final class SessionPanes {
     this.heldView,
     this.offersOpen = false,
     this.offersShown,
+    this.offersChosen,
+    this.offersChosenStage,
   });
 
   final HistoryFilter? historyFilter;
@@ -2567,13 +2580,21 @@ final class SessionPanes {
   /// The offer whose tab they showed; none, the first.
   final SessionOfferKey? offersShown;
 
+  /// The offer the owner chose, gone from the list while [offersShown]
+  /// stands in for it ([OffersPlace.chosen]), and the stage of an
+  /// acceptance chosen ([OffersPlace.chosenStage]).
+  final SessionOfferKey? offersChosen;
+  final String? offersChosenStage;
+
   /// As a row with none of its own: nothing worth keeping.
   bool get isDefault =>
       historyFilter == null &&
       !historyFull &&
       (heldView == null || heldView == HeldView.full) &&
       !offersOpen &&
-      offersShown == null;
+      offersShown == null &&
+      offersChosen == null &&
+      offersChosenStage == null;
 
   SessionPanes copyWith({
     HistoryFilter? historyFilter,
@@ -2585,6 +2606,8 @@ final class SessionPanes {
     heldView: heldView ?? this.heldView,
     offersOpen: offersOpen,
     offersShown: offersShown,
+    offersChosen: offersChosen,
+    offersChosenStage: offersChosenStage,
   );
 
   Map<String, Object?> toJson() => {
@@ -2598,6 +2621,13 @@ final class SessionPanes {
         'project': shown.project,
         'item': shown.item,
         'offer': shown.offer,
+      },
+    if (offersChosen case final chosen?)
+      'offers_chosen': {
+        'project': chosen.project,
+        'item': chosen.item,
+        'offer': chosen.offer,
+        'stage': ?offersChosenStage,
       },
   };
 
@@ -2624,6 +2654,19 @@ final class SessionPanes {
           (project: project, item: item, offer: offer),
         _ => null,
       },
+      offersChosen: switch (value['offers_chosen']) {
+        {
+          'project': final String project,
+          'item': final int item,
+          'offer': final int offer,
+        } =>
+          (project: project, item: item, offer: offer),
+        _ => null,
+      },
+      offersChosenStage: switch (value['offers_chosen']) {
+        {'stage': final String stage} => stage,
+        _ => null,
+      },
     );
   }
 
@@ -2634,7 +2677,9 @@ final class SessionPanes {
       other.historyFull == historyFull &&
       other.heldView == heldView &&
       other.offersOpen == offersOpen &&
-      other.offersShown == offersShown;
+      other.offersShown == offersShown &&
+      other.offersChosen == offersChosen &&
+      other.offersChosenStage == offersChosenStage;
 
   @override
   int get hashCode => Object.hash(
@@ -2643,12 +2688,15 @@ final class SessionPanes {
     heldView,
     offersOpen,
     offersShown,
+    offersChosen,
+    offersChosenStage,
   );
 
   @override
   String toString() =>
       'SessionPanes(history: $historyFilter, full: $historyFull, '
-      'held: $heldView, offers open: $offersOpen, shown: $offersShown)';
+      'held: $heldView, offers open: $offersOpen, shown: $offersShown, '
+      'chosen: $offersChosen $offersChosenStage)';
 }
 
 /// The stored panes this build can read: a key of [isFileTabsKey]'s shape;

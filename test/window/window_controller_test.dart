@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/app/dashboard_section.dart';
 import 'package:saqlume/console/held_view.dart';
+import 'package:saqlume/console/offers_place.dart';
 import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/core/model/sign_style.dart';
 import 'package:saqlume/panel/block_arrangement.dart';
@@ -447,6 +448,39 @@ void main() {
     window.keepFileTabs((_) => false);
     await pumpEventQueue();
     expect(WindowLayout.decode(memory.writes.last)!.sessionPanes, isEmpty);
+  });
+
+  // Codex review of task 283, finding 1: the window took a place told
+  // again only when its writing changed, and the one chosen was not
+  // written.
+  test("a row's offer chosen, gone for a moment, goes when the owner "
+      'chooses the one standing in', () async {
+    final memory = ListMemory();
+    final window = WindowController(memory: memory);
+    addTearDown(window.dispose);
+    const key = 'job:0123abcd';
+    const shown = (project: '/p', item: 237, offer: 1);
+    const chosen = (project: '/p', item: 213, offer: 0);
+    window.setOffersOf(
+      key,
+      const OffersPlace(
+        open: true,
+        shown: shown,
+        chosen: chosen,
+        chosenStage: 'design',
+      ),
+    );
+    expect(window.layout.offersOf(key).chosen, chosen);
+    window.setOffersOf(key, const OffersPlace(open: true, shown: shown));
+    expect(
+      window.layout.offersOf(key),
+      const OffersPlace(open: true, shown: shown),
+    );
+    await pumpEventQueue();
+    expect(
+      WindowLayout.decode(memory.writes.last)!.offersOf(key),
+      const OffersPlace(open: true, shown: shown),
+    );
   });
 
   test("a row's view of the tasks it holds is written down", () async {

@@ -861,7 +861,8 @@ final class ConsoleConductor extends ChangeNotifier {
 
   /// Room for one more within [_limit] live consoles, made by letting go of
   /// the live console shown longest ago that is neither shown, nor held, nor
-  /// brought up by [wake] and held by it still. A
+  /// a launch with no job yet, nor brought up by [wake] and held by it
+  /// still. A
   /// closed or failed one is a placeholder that goes by itself once out of
   /// sight, and keeps no live console from staying. When there is none to let
   /// go, the limit is passed this once.
@@ -870,6 +871,9 @@ final class ConsoleConductor extends ChangeNotifier {
       ConsoleSession? oldest;
       for (final console in _consoles) {
         if (!_isAlive(console) || identical(console, _shown)) continue;
+        // A launch is not a viewer to open again: let go, its job would be
+        // foreign (task 278).
+        if (console.isLaunching) continue;
         if (_waking.contains(console)) continue;
         if (_holds?.call(console) ?? _heldByItsBottom(console)) continue;
         if (oldest == null ||
@@ -918,13 +922,18 @@ final class ConsoleConductor extends ChangeNotifier {
 
   /// A console whose viewer left by itself or never started stays as its
   /// placeholder while the centre shows it, and goes once it shows another.
-  /// So does a launch with no job yet: no row or banner leads back to it.
   /// A held one stays: its shell runs a command, and a press on its row
   /// reconnects it with the shell as it is.
+  ///
+  /// A launch with no job yet lives on out of sight until it ends: its
+  /// `claude --bg` may have started the job already, and only the launch
+  /// reads which, for the window to mark it Saqlume's and place it (task
+  /// 278). Its row in the panel leads back to it. One that ends with no job
+  /// goes as a placeholder does.
   void _dropClosedOutOfSight() {
     for (final console in [..._consoles]) {
       if (identical(console, _shown)) continue;
-      if (!_isAlive(console) || console.isLaunching) {
+      if (!_isAlive(console)) {
         if (_holds?.call(console) ?? _heldByItsBottom(console)) continue;
         _letGo(console);
       }

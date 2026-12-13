@@ -3188,6 +3188,9 @@ final class _Offers extends ChangeNotifier implements SessionOffers {
   bool get known => true;
 
   @override
+  Object? get session => null;
+
+  @override
   Future<String?> decide(
     SessionOffer offer,
     TrackerOfferDecision decision,

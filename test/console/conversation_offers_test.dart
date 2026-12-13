@@ -46,12 +46,15 @@ final class _Opener implements LinkOpener {
 }
 
 final class _Offers extends ChangeNotifier implements SessionOffers {
-  _Offers(this._offers);
+  _Offers(this._offers, {this.session});
 
   List<SessionOffer> _offers;
 
   @override
   var known = true;
+
+  @override
+  final Object? session;
 
   final decided = <(SessionOfferKey, TrackerOfferDecision)>[];
   final opened = <(String, int)>[];
@@ -161,6 +164,7 @@ SessionOffer _handed(
   List<int> asked = const [],
   String? by,
   Map<String, Object?> advice = const {},
+  String stage = 'design',
 }) {
   final actions = trackerStageActions(
     TrackerItem.fromJson({
@@ -171,8 +175,8 @@ SessionOffer _handed(
       'title': 'Task $item',
       'status': 'review',
       'order': 1024,
-      'stage': 'design',
-      'entered': ['design'],
+      'stage': stage,
+      'entered': [stage],
       'marked': true,
       'wait_since': 4,
       'offers': [
@@ -262,8 +266,9 @@ void main() {
     VoidCallback? onUnfold,
     Locale locale = const Locale('ru'),
     bool known = true,
+    Object? session,
   }) async {
-    offers = _Offers(list)..known = known;
+    offers = _Offers(list, session: session)..known = known;
     place = start;
     await tester.pumpWidget(
       MaterialApp(
@@ -586,9 +591,187 @@ void main() {
       await tester.pump();
       expect(find.text('Offer 237/1'), findsOneWidget);
       expect(find.text('Ждут решения · 2'), findsOneWidget);
-      expect(told.last, OffersPlace(open: true, shown: _three[2].key));
+      expect(
+        told.last,
+        OffersPlace(open: true, shown: _three[2].key, chosen: _three[1].key),
+      );
       offers.offers = [_three[0]];
       await tester.pump();
+      await tester.pump();
+      expect(find.text('Offer 209/1'), findsOneWidget);
+      expect(
+        told.last,
+        OffersPlace(open: true, shown: _three[0].key, chosen: _three[1].key),
+      );
+    });
+
+    // Task 283: «находился на открытых предложениях на 2-м пункте. в это
+    // время извне закрылся первый пункт. пункты в итоге сдвинулись, но я
+    // остался на втором, а это стал уже другой пункт» (the owner,
+    // 2026-12-13). A stage's acceptance goes as its session takes the
+    // handover back and comes again under the same key as it hands it over.
+    testWidgets('the one chosen gone for a moment, its neighbour stands in; '
+        'back, it is shown again where it stands now', (tester) async {
+      await show(
+        tester,
+        _three,
+        start: OffersPlace(open: true, shown: _three[1].key),
+      );
+      // The first decided elsewhere, the one shown gone for a moment.
+      offers.offers = [_three[2]];
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Offer 237/1'), findsOneWidget);
+      offers.offers = [_three[1], _three[2]];
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Offer 213/2'), findsOneWidget);
+      expect(find.text('Offer 237/1'), findsNothing);
+    });
+
+    testWidgets('the one standing in, chosen with a press, stays', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        _three,
+        start: OffersPlace(open: true, shown: _three[1].key),
+      );
+      offers.offers = [_three[0], _three[2]];
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Offer 237/1'), findsOneWidget);
+      await tester.tap(find.text('Offer 237/1'));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(find.text('Offer 209/1'), findsOneWidget);
+      offers.offers = _three;
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Offer 209/1'), findsOneWidget);
+    });
+
+    testWidgets('the one standing in, a press of it lit by the keys, stays', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        _three,
+        start: OffersPlace(open: true, shown: _three[1].key),
+      );
+      offers.offers = [_three[0], _three[2]];
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.text('Offer 237/1'));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      offers.offers = _three;
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Offer 237/1'), findsOneWidget);
+      expect(
+        tester.widget<TrackerActionWord>(_key('conversation-offer-task')).lit,
+        isTrue,
+      );
+    });
+
+    testWidgets('folded, the one chosen is forgotten', (tester) async {
+      await show(
+        tester,
+        _three,
+        start: OffersPlace(open: true, shown: _three[1].key),
+      );
+      offers.offers = [_three[0], _three[2]];
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('conversation-offers-line')));
+      await tester.pump();
+      expect(told.last, const OffersPlace());
+      await tester.tap(find.byKey(const ValueKey('conversation-offers-line')));
+      await tester.pump();
+      offers.offers = _three;
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Offer 209/1'), findsOneWidget);
+    });
+
+    // Codex review of task 283, finding 2: every stage's acceptance of a
+    // task has the same key.
+    testWidgets('the acceptance chosen comes back at its stage, not at the '
+        'next one handed over', (tester) async {
+      await show(tester, [
+        _handed(5),
+        _three[1],
+        _three[2],
+      ], start: OffersPlace(open: true, shown: _handed(5).key));
+      offers.offers = [_three[1], _three[2]];
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Offer 213/2'), findsOneWidget);
+      expect(told.last.chosenStage, 'design');
+      offers.offers = [_handed(5, stage: 'acceptance'), _three[1], _three[2]];
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Offer 213/2'), findsOneWidget);
+      offers.offers = [_handed(5), _three[1], _three[2]];
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Offer 213/2'), findsNothing);
+      expect(told.last, OffersPlace(open: true, shown: _handed(5).key));
+    });
+
+    // Codex review of task 283, finding 4.
+    testWidgets('two gone before the frame: the one right of both is shown', (
+      tester,
+    ) async {
+      final four = [..._three, _offer(250, 1)];
+      await show(
+        tester,
+        four,
+        start: OffersPlace(open: true, shown: four[1].key),
+      );
+      offers.offers = [four[0], four[2], four[3]];
+      offers.offers = [four[0], four[3]];
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Offer 250/1'), findsOneWidget);
+      expect(told.last.shown, four[3].key);
+      expect(told.last.chosen, four[1].key);
+    });
+
+    // Codex review of task 283, finding 5: History's drawer hands the block
+    // on to another session's, its tab kept gone while it was not shown.
+    testWidgets("another session's: its first is shown, from the first "
+        "frame, not the one right of its tab in the session's before", (
+      tester,
+    ) async {
+      final gone = _offer(244, 1);
+      await show(
+        tester,
+        [_three[0], gone, _three[2]],
+        start: OffersPlace(open: true, shown: gone.key),
+        session: 'a',
+      );
+      expect(find.text('Offer 244/1'), findsOneWidget);
+      await tester.pumpWidget(Container());
+      told.clear();
+      await show(
+        tester,
+        [_three[0], gone, _three[2]],
+        start: OffersPlace(open: true, shown: gone.key),
+        session: 'a',
+      );
+      final before = offers;
+      await show(
+        tester,
+        [_three[0], _three[2]],
+        start: OffersPlace(open: true, shown: gone.key),
+        session: 'b',
+      );
+      expect(identical(before, offers), isFalse);
+      expect(find.text('Offer 209/1'), findsOneWidget);
       await tester.pump();
       expect(find.text('Offer 209/1'), findsOneWidget);
       expect(told.last, OffersPlace(open: true, shown: _three[0].key));

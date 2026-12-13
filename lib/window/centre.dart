@@ -1238,6 +1238,7 @@ class _CentrePagesState extends State<CentrePages> {
                                       _tabs.value[key]?.held ?? const [],
                                       AppLocalizations.of(context)!,
                                       _openItem,
+                                      session: key,
                                     ),
                                   _ => null,
                                 },
@@ -2450,11 +2451,16 @@ final class _SessionOffers implements SessionOffers {
     this.notes,
     this.paths,
     this.words,
-    this.onOpenItem,
-  );
+    this.onOpenItem, {
+    required this.session,
+  });
 
   final TrackerBook book;
   final TrackerOfferNotes notes;
+
+  /// The row's key.
+  @override
+  final String session;
   final List<String> paths;
   final AppLocalizations words;
   final void Function(String project, int number) onOpenItem;
@@ -2559,10 +2565,12 @@ final class _SessionOffers implements SessionOffers {
       identical(other.book, book) &&
       identical(other.notes, notes) &&
       listEquals(other.paths, paths) &&
-      other.words == words;
+      other.words == words &&
+      other.session == session;
 
   @override
-  int get hashCode => Object.hash(book, notes, Object.hashAll(paths), words);
+  int get hashCode =>
+      Object.hash(book, notes, Object.hashAll(paths), words, session);
 }
 
 /// The tasks of the tracker of a session's folder [cwd], for its

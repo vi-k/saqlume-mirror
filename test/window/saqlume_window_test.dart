@@ -7094,10 +7094,11 @@ void main() {
   });
 
   /// Review focus 1 of the step 3 plan, as it stands with the picker: ⌘N
-  /// over a launch asks a folder and leaves the launch alone. Only another
-  /// launch lets it go: SIGHUP, a second, SIGKILL, and no Ctrl+Z.
-  testWidgets('⌘N over a launch leaves it until another launch takes the '
-      'centre', (tester) async {
+  /// over a launch asks a folder and leaves the launch alone. Another
+  /// launch takes the centre, and the first lives on out of sight to its
+  /// job (task 278): it was let go before.
+  testWidgets('⌘N over a launch leaves it, and another launch leaves it '
+      'alive out of sight', (tester) async {
     final world = FakeConsoleWorld();
     var folder = '/Users/owner/work/panel';
     final opened = await openWindow(
@@ -7126,11 +7127,11 @@ void main() {
     await start(tester);
 
     expect(world.spawns.last.workingDirectory, '/Users/owner/work/kokjai');
-    expect(opened.consoles.conductor.consoles, hasLength(1));
-    expect(launch.signals, [ConsoleSignal.hangUp]);
-    await tester.pump(const Duration(milliseconds: 1001));
-    expect(launch.signals, [ConsoleSignal.hangUp, ConsoleSignal.kill]);
+    expect(opened.consoles.conductor.consoles, hasLength(2));
+    await tester.pump(const Duration(seconds: 3));
+    expect(launch.signals, isEmpty);
     expect(launch.written, isEmpty);
+    await opened.consoles.conductor.releaseAll();
   });
 
   /// Review focus 5 of the step 3 plan: ⌘N over the console of a job asks a
@@ -9645,6 +9646,99 @@ void main() {
     ]);
     expect(terminals.shellTerminals.single.resuming, thread);
     await terminals.releaseAll();
+  });
+
+  /// Task 278: the centre gone to a page before the launch read its job
+  /// let the launch go, and the job `claude --bg` had started stayed
+  /// foreign and out of its section.
+  testWidgets('a launch the centre left marks its job and goes into its '
+      'section, the centre left where the owner put it', (tester) async {
+    final world = FakeConsoleWorld();
+    helper
+      ..reply('set_session_own', {})
+      ..reply('set_session_section', {});
+    final opened = await openWindow(
+      tester,
+      helper,
+      snapshot: snapshotJson(),
+      world: world,
+      launches: await oneLogin(),
+      chooseFolder: picks('/Users/owner/work/panel'),
+    );
+    final side = tester.widget<CompactPanel>(find.byType(CompactPanel).first);
+    side.host.newSession(
+      const NewSessionInFolder('~/work/panel', sectionId: 'sec-1'),
+    );
+    await tester.pumpAndSettle();
+    await start(tester);
+
+    opened.controller.openSection(DashboardSection.overview);
+    await tester.pumpAndSettle();
+    expect(opened.controller.centreLaunches, isFalse);
+    expect(world.ptys.single.signals, isEmpty);
+
+    world.ptys.single
+      ..say('backgrounded · ab12cd34')
+      ..leave();
+    await tester.pumpAndSettle();
+
+    expect(markedOwn(), [
+      {'job_id': 'ab12cd34', 'own': true},
+    ]);
+    expect(opened.controller.centreJob, isNull);
+    expect(opened.controller.section, DashboardSection.overview);
+    final row = agentSessionJson(
+      id: 'session-9',
+      vendor: 'claude',
+      cwd: '~/work/panel',
+      jobId: 'ab12cd34',
+    );
+    helper.publish(snapshotJson(agents: [row]));
+    await tester.pumpAndSettle();
+    helper.publish(snapshotJson(agents: [row]));
+    await tester.pumpAndSettle();
+    expect(placed(), [
+      {'session_id': 'session-9', 'section_id': 'sec-1'},
+    ]);
+    expect(opened.controller.centreJob, isNull);
+  });
+
+  /// Task 278: a launch out of sight lives on, and its row is the way back
+  /// to it — to answer what claude asks there, or close it.
+  testWidgets('a press on the row of a launch out of sight brings its '
+      'console back to the centre', (tester) async {
+    final world = FakeConsoleWorld();
+    helper.reply('set_session_own', {});
+    final opened = await openWindow(
+      tester,
+      helper,
+      snapshot: snapshotJson(),
+      world: world,
+      launches: await oneLogin(),
+      chooseFolder: picks('/Users/owner/work/panel'),
+    );
+    final side = tester.widget<CompactPanel>(find.byType(CompactPanel).first);
+    side.host.newSession(const NewSessionInFolder('~/work/panel'));
+    await tester.pumpAndSettle();
+    await start(tester);
+    final launch = opened.consoles.conductor.shown!;
+    opened.controller.openSection(DashboardSection.overview);
+    await tester.pumpAndSettle();
+    expect(opened.consoles.conductor.shown, isNull);
+
+    await tester.tap(find.byKey(const Key('launching-launch:1')));
+    await tester.pumpAndSettle();
+
+    expect(opened.controller.centreLaunches, isTrue);
+    expect(opened.consoles.conductor.shown, same(launch));
+    expect(opened.controller.centreLaunchRow, 'launch:1');
+    expect(world.ptys.single.signals, isEmpty);
+
+    world.ptys.single
+      ..say('backgrounded · ab12cd34')
+      ..leave();
+    await tester.pumpAndSettle();
+    expect(opened.controller.centreJob, 'ab12cd34');
   });
 
   /// A session the window launched is Saqlume's from its first word: the

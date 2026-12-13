@@ -21080,6 +21080,9 @@ class _RecordingHost implements PanelHost {
       editorFolders.add(folder);
 
   @override
+  void showLaunch(String id) {}
+
+  @override
   void resumeThread(String folder, String thread) =>
       resumedThreads.add((folder: folder, thread: thread));
 }

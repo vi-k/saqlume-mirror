@@ -602,7 +602,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
         setState(() => _offersUnder = picker);
         final place = widget.offersPlace;
         if (!place.open) {
-          onPlace(OffersPlace(open: true, shown: place.shown));
+          onPlace(place.opened);
         }
       },
       focusNode: _offersKeys,

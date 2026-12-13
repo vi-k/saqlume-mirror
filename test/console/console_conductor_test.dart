@@ -1144,7 +1144,9 @@ void main() {
       });
     });
 
-    test('a launch the centre left is let go without Ctrl+Z', () {
+    /// Task 278: a launch let go out of sight left its job foreign, and the
+    /// section asked for unplaced: `claude --bg` had started it already.
+    test('a launch the centre left lives on hidden until it has its job', () {
       fakeAsync((async) {
         final world = FakeConsoleWorld();
         final conductor = _conductor(async, world);
@@ -1156,39 +1158,77 @@ void main() {
         }
 
         // The row of another conversation.
-        _launch(async, conductor);
+        final first = _launch(async, conductor);
         asksTrust();
         conductor.open('aaaaaaaa');
         // A page, ⌘N among them.
-        _launch(async, conductor);
+        final second = _launch(async, conductor);
         asksTrust();
         conductor.hide();
         // Another launch.
-        _launch(async, conductor);
+        final third = _launch(async, conductor);
         asksTrust();
         final last = _launch(async, conductor);
-        async.flushMicrotasks();
+        async.elapse(const Duration(seconds: 3));
 
-        expect(conductor.consoles, [viewer, last]);
+        expect(conductor.consoles, [viewer, first, second, third, last]);
         expect(conductor.shown, same(last));
-        final left = world.ptys.sublist(1, 4);
-        for (final launch in left) {
-          expect(launch.signals, [ConsoleSignal.hangUp]);
-        }
-        async.elapse(const Duration(milliseconds: 1001));
-        for (final launch in left) {
-          expect(launch.signals, [ConsoleSignal.hangUp, ConsoleSignal.kill]);
+        for (final launch in world.ptys) {
+          expect(launch.signals, isEmpty);
           expect(launch.written, isEmpty);
         }
-        expect(world.ptys.first.written, isEmpty);
-        expect(
-          world.journal.where((line) => line.endsWith('let go')),
-          hasLength(3),
-        );
+        expect(world.journal.where((line) => line.endsWith('let go')), isEmpty);
+
+        // The owner trusts the folder in the first: it backgrounds its job,
+        // and its viewer opens out of sight.
+        world.ptys[1]
+          ..say('backgrounded · ab12cd34')
+          ..leave();
+        async.flushMicrotasks();
+        async.elapse(const Duration(seconds: 30));
+
+        expect(conductor.consoleShowing('ab12cd34'), same(first));
+        expect(first.isLaunching, isFalse);
+        expect(world.spawns.last.arguments, ['attach', 'ab12cd34']);
+        expect(conductor.shown, same(last));
       });
     });
 
-    test('a launch let go after it exited is not signalled', () {
+    test('a launch that fails out of sight goes, and is signalled nothing', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final conductor = _conductor(async, world);
+        final viewer = _open(async, conductor, 'aaaaaaaa');
+        _launch(async, conductor);
+        conductor.open('aaaaaaaa');
+
+        world.ptys.last.leave(code: 1);
+        async.flushMicrotasks();
+        async.elapse(const Duration(seconds: 3));
+
+        expect(conductor.consoles, [viewer]);
+        expect(world.ptys.last.signals, isEmpty);
+      });
+    });
+
+    test('a launch out of sight is not let go to make room', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final conductor = _conductor(async, world, limit: 2);
+        final launch = _launch(async, conductor);
+        conductor.hide();
+
+        _open(async, conductor, 'aaaaaaaa');
+        _open(async, conductor, 'bbbbbbbb');
+        async.elapse(const Duration(seconds: 3));
+
+        expect(conductor.consoles, contains(launch));
+        expect(world.ptys.first.signals, isEmpty);
+        expect(world.ptys.first.written, isEmpty);
+      });
+    });
+
+    test('a launch the centre left after it exited still takes its job', () {
       fakeAsync((async) {
         final world = FakeConsoleWorld();
         final conductor = _conductor(async, world);
@@ -1199,17 +1239,15 @@ void main() {
           ..say('backgrounded · ab12cd34')
           ..leave(endsOutput: false);
         async.flushMicrotasks();
-        var told = 0;
-        launch.addListener(() => told++);
 
         conductor.hide();
         async.elapse(const Duration(seconds: 3));
 
-        expect(conductor.consoles, isEmpty);
-        expect(world.ptys.single.signals, isEmpty);
-        expect(world.ptys.single.written, isEmpty);
-        expect(world.spawns, hasLength(1), reason: 'no viewer after it');
-        expect(told, 0);
+        expect(conductor.consoles, [launch]);
+        expect(conductor.consoleShowing('ab12cd34'), same(launch));
+        expect(world.ptys.first.signals, isEmpty);
+        expect(world.ptys.first.written, isEmpty);
+        expect(world.spawns.last.arguments, ['attach', 'ab12cd34']);
       });
     });
 

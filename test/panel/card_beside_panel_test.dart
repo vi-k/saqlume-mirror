@@ -726,5 +726,8 @@ class _Host implements PanelHost {
   Future<void> openInEditor(BuildContext context, String folder) async {}
 
   @override
+  void showLaunch(String id) {}
+
+  @override
   void resumeThread(String folder, String thread) {}
 }

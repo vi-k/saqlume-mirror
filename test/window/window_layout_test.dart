@@ -1656,6 +1656,46 @@ void main() {
         );
       });
 
+      // Task 283: the offer the owner chose, gone for a moment, while its
+      // neighbour stands in, with the stage of an acceptance.
+      test('the one chosen and its stage survive a write and a read, '
+          'beside the view and History', () {
+        const chosen = (project: '/Users/owner/dev/app', item: 213, offer: 0);
+        const place = OffersPlace(
+          open: true,
+          shown: shown,
+          chosen: chosen,
+          chosenStage: 'design',
+        );
+        final layout = WindowLayout.initial
+            .withOffersOf(a, place)
+            .withHeldViewOf(a, HeldView.line)
+            .withHistoryDrawerOf(a, const HistoryDrawerPlace(full: true));
+        expect(layout.offersOf(a), place);
+        final written = layout.encode();
+        expect(
+          written,
+          contains(
+            '"offers_chosen":{"project":"/Users/owner/dev/app",'
+            '"item":213,"offer":0,"stage":"design"}',
+          ),
+        );
+        expect(WindowLayout.decode(written)!.offersOf(a), place);
+        final finding = WindowLayout.initial.withOffersOf(
+          a,
+          const OffersPlace(chosen: chosen),
+        );
+        expect(finding.encode(), isNot(contains('"stage"')));
+        expect(
+          WindowLayout.decode(finding.encode())!.offersOf(a),
+          const OffersPlace(chosen: chosen),
+        );
+        expect(
+          finding.withOffersOf(a, const OffersPlace()).sessionPanes,
+          isEmpty,
+        );
+      });
+
       test('a tab this build cannot read is none', () {
         final read = WindowLayout.decode(
           '{"session_panes": {"$a": {"offers_open": true, '

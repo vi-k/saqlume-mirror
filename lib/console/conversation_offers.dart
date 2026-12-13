@@ -61,6 +61,11 @@ abstract interface class SessionOffers implements Listenable {
 
   /// Opens the tab of item [item] of [project], as `#12` on the page does.
   void open(String project, int item);
+
+  /// Whose they are, the session's row: History's drawer hands the block
+  /// on to another session's, whose tabs stand in an order of their own
+  /// (codex review of task 283, finding 5).
+  Object? get session;
 }
 
 /// The lines the [labels] of [ConsoleTabs] take in [columns] cells: each a
@@ -355,6 +360,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
   /// Lights the press at [to] in sight: Enter presses what is seen.
   void _light(int to) {
     setState(() => _lit = to);
+    _adopt();
     SchedulerBinding.instance.addPostFrameCallback((_) {
       if (mounted) _reveal();
     });
@@ -392,12 +398,16 @@ class _ConversationOffersState extends State<ConversationOffers> {
   }
 
   /// The offers as they were told last: the tab that stood right of one
-  /// gone is found here.
-  List<SessionOfferKey> _order = const [];
+  /// gone is found here, and the stage of an acceptance chosen.
+  List<SessionOffer> _was = const [];
 
-  /// The tab shown after the one shown went, till [ConversationOffers.place]
-  /// says it.
-  SessionOfferKey? _shownNow;
+  /// The place told [ConversationOffers.onPlace] last, till
+  /// [ConversationOffers.place] says it: a second change before the frame
+  /// goes on from the first's (codex review of task 283, finding 4).
+  OffersPlace? _ahead;
+
+  /// The place as it stands: as told last, or as the session's row keeps it.
+  OffersPlace get _place => _ahead ?? widget.place;
 
   /// The question whose field took the keys last: an answer sent hands the
   /// keys back to the list only from its own field, not from the next
@@ -410,23 +420,28 @@ class _ConversationOffersState extends State<ConversationOffers> {
     widget.offers.addListener(_changed);
     _focus.addListener(_keysMoved);
     _typing.addListener(_keysMoved);
-    _order = [for (final offer in widget.offers.offers) offer.key];
+    _was = widget.offers.offers;
     _forgetDone(building: true);
   }
 
   @override
   void didUpdateWidget(ConversationOffers old) {
     super.didUpdateWidget(old);
+    // Another session's: its own place, not the one told for the one
+    // before, and its own order of tabs.
+    final anew =
+        !identical(old.offers, widget.offers) &&
+        old.offers.session != widget.offers.session;
+    if (anew || old.place != widget.place) _ahead = null;
     if (!identical(old.offers, widget.offers)) {
       old.offers.removeListener(_changed);
       widget.offers.addListener(_changed);
-      if (old.offers != widget.offers) _changed(building: true);
+      if (old.offers != widget.offers) _changed(building: true, anew: anew);
     }
     if (old.focusNode != widget.focusNode) {
       (old.focusNode ?? _ownFocus)?.removeListener(_keysMoved);
       _focus.addListener(_keysMoved);
     }
-    if (old.place.shown != widget.place.shown) _shownNow = null;
     // Another session's, as History's drawer hands them on, or another
     // place: whatever stood before.
     _forgetDone(building: true);
@@ -450,52 +465,87 @@ class _ConversationOffersState extends State<ConversationOffers> {
     final offers = widget.offers.offers;
     if (_typing.hasFocus && offers.isNotEmpty) {
       _typingFor = offers[_shownIn(offers)].key;
+      _adopt();
     }
     setState(() {});
   }
 
   /// The offers changed: a refusal of one gone goes with it; the tab shown
-  /// gone, the one right of it is shown, or the last; none left, they are
-  /// folded again for the next ([_forgetDone]).
-  void _changed({bool building = false}) {
+  /// gone, the one right of it is shown, or the last, and the one gone is
+  /// kept as chosen till it comes back ([OffersPlace.chosen]); none left,
+  /// they are folded again for the next ([_forgetDone]). [anew]: another
+  /// session's, whose tabs the ones before say nothing of.
+  void _changed({bool building = false, bool anew = false}) {
     if (!mounted) return;
-    final keys = [for (final offer in widget.offers.offers) offer.key];
-    final was = _order;
-    _order = keys;
+    final offers = widget.offers.offers;
+    final keys = [for (final offer in offers) offer.key];
+    final was = anew ? offers : _was;
+    _was = offers;
     // The press lit was of the tab shown: by its place it would light one
     // of another, and a key held would press it (codex review of task 267,
     // finding 1).
-    final before = _shownKeyIn(was);
+    final before = anew ? null : _shownKeyIn(was);
     _refused.removeWhere((key, _) => !keys.contains(key));
     _deciding.removeWhere((key) => !keys.contains(key));
-    final place = widget.place;
+    final place = _place;
     if (keys.isEmpty) {
       _lit = null;
       _forgetDone(building: building);
-    } else if (place.shown case final shown?
-        when !keys.contains(shown) && !keys.contains(_shownNow)) {
-      final at = was.indexOf(shown);
+    } else if (_back(offers) case final back?) {
+      // The one chosen is back: shown again, where it stands now (task
+      // 283).
+      _tell(
+        OffersPlace(open: place.open, shown: back.key),
+        building: building,
+      );
+    } else if (place.shown case final shown? when !keys.contains(shown)) {
+      // Looked for from the one seen: two gone before the frame leave the
+      // place a step behind.
+      final order = [for (final offer in was) offer.key];
+      final at = order.indexOf(before ?? shown);
       final next = at < 0
           ? null
-          : was.skip(at + 1).where(keys.contains).firstOrNull ??
-                was.take(at).where(keys.contains).lastOrNull;
-      _shownNow = next ?? keys.first;
+          : order.skip(at + 1).where(keys.contains).firstOrNull ??
+                order.take(at).where(keys.contains).lastOrNull;
+      // The neighbour stands in for the one the owner chose, which may
+      // come back: a stage's acceptance goes as its session takes the
+      // handover back, and comes again under the same key (task 283). One
+      // not seen going, another session's, is not kept.
+      final went = was.where((offer) => offer.key == shown).firstOrNull;
       _tell(
-        OffersPlace(open: place.open, shown: _shownNow),
+        OffersPlace(
+          open: place.open,
+          shown: next ?? keys.first,
+          chosen: place.chosen ?? went?.key,
+          chosenStage: place.chosen == null
+              ? went?.actions?.stage
+              : place.chosenStage,
+        ),
         building: building,
       );
     }
-    if (_shownKeyIn(keys) != before) _lit = null;
+    if (_shownKeyIn(offers) != before) _lit = null;
     if (!building) setState(() {});
   }
 
-  /// The key of the tab shown among [keys], as [_shownIn] finds it.
-  SessionOfferKey? _shownKeyIn(List<SessionOfferKey> keys) {
-    for (final key in [widget.place.shown, _shownNow]) {
-      if (key != null && keys.contains(key)) return key;
-    }
-    return keys.firstOrNull;
+  /// The one the owner chose, back among [offers] while another stands in
+  /// for it: an acceptance of the stage it was of, not of the next one the
+  /// session handed over since (codex review of task 283, finding 2).
+  SessionOffer? _back(List<SessionOffer> offers) {
+    final place = _place;
+    final chosen = place.chosen;
+    if (chosen == null || chosen == place.shown) return null;
+    return offers
+        .where(
+          (offer) =>
+              offer.key == chosen && offer.actions?.stage == place.chosenStage,
+        )
+        .firstOrNull;
   }
+
+  /// The key of the tab shown among [offers], as [_shownIn] finds it.
+  SessionOfferKey? _shownKeyIn(List<SessionOffer> offers) =>
+      offers.isEmpty ? null : offers[_shownIn(offers)].key;
 
   /// Whether none is left of the lists read while the session keeps them
   /// open or on a tab: «Н-А», «после последнего решения запомненное
@@ -535,6 +585,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
   /// Tells [ConversationOffers.onPlace] of [place]: after the frame while
   /// one is built.
   void _tell(OffersPlace place, {bool building = false}) {
+    _ahead = place;
     if (!building &&
         SchedulerBinding.instance.schedulerPhase !=
             SchedulerPhase.persistentCallbacks) {
@@ -546,33 +597,33 @@ class _ConversationOffersState extends State<ConversationOffers> {
     });
   }
 
-  /// The tab shown among [offers]: as [ConversationOffers.place] says it,
-  /// or the one that took the place of one gone, or the first.
+  /// The tab shown among [offers]: the one the owner chose, back before
+  /// the place says so, the one the place shows, or the first.
   int _shownIn(List<SessionOffer> offers) {
-    for (final key in [widget.place.shown, _shownNow]) {
-      if (key == null) continue;
-      final at = offers.indexWhere((offer) => offer.key == key);
+    if (_back(offers) case final back?) return offers.indexOf(back);
+    if (_place.shown case final shown?) {
+      final at = offers.indexWhere((offer) => offer.key == shown);
       if (at >= 0) return at;
     }
     return 0;
   }
 
-  bool get _open => widget.place.open && !widget.folded;
+  bool get _open => _place.open && !widget.folded;
 
   void _press() {
     if (widget.folded) {
       if (widget.onUnfold case final unfold?) {
         unfold();
       } else {
-        _tell(OffersPlace(open: true, shown: widget.place.shown));
+        _tell(_place.opened);
       }
       return;
     }
     _lit = null;
-    if (!widget.place.open) {
+    if (!_place.open) {
       // Opened with a press, they keep the keys it gave them (requirement
       // 14).
-      _tell(OffersPlace(open: true, shown: widget.place.shown));
+      _tell(_place.opened);
       return;
     }
     // Folded with a press, the keys go back as with Escape: the folded line
@@ -580,6 +631,17 @@ class _ConversationOffersState extends State<ConversationOffers> {
     // finding 2).
     _tell(const OffersPlace());
     _keysBack();
+  }
+
+  /// The owner acts on the tab standing in for the one they chose, which
+  /// is gone ([OffersPlace.chosen]): a press of it lit, its field, its
+  /// answer sent. It is their choice now, and stays shown when the one
+  /// gone comes back (task 283).
+  void _adopt() {
+    final place = _place;
+    final offers = widget.offers.offers;
+    if (place.chosen == null || offers.isEmpty) return;
+    _tell(OffersPlace(open: place.open, shown: offers[_shownIn(offers)].key));
   }
 
   /// The keys back where they came from ([ConversationOffers.onKeysBack]).
@@ -661,6 +723,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
   ) async {
     final key = offer.key;
     if (!_deciding.add(key)) return;
+    _adopt();
     setState(() => _refused.remove(key));
     final refused = await send();
     if (!mounted) return;

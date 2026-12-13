@@ -444,8 +444,9 @@ final class AppController extends ChangeNotifier {
   /// A launch holds the centre, over the section it was made over, until it
   /// has a job.
   ///
-  /// A launch has no job to hold by: nothing but the centre leads to it,
-  /// and the window's memory keeps the page under it, not the launch.
+  /// A launch has no job to hold by: the window's memory keeps the page
+  /// under it, not the launch. Out of sight it lives on to its job, and its
+  /// row leads back to it (task 278).
   bool get centreLaunches => _centreLaunches;
   var _centreLaunches = false;
 

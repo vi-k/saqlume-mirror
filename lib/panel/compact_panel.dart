@@ -2550,6 +2550,9 @@ class _Opens extends StatelessWidget {
 /// terminal watches opens in the app's console rather than raising that one.
 /// See `docs/records/2026-10-20-own-means-our-terminal-design.md`.
 ///
+/// The row of a launch of the window's with no job yet shows its console:
+/// it lives on out of sight (task 278).
+///
 /// A row of a codex conversation no window shows opens it in a new terminal
 /// of the window, `codex resume` in its folder: see
 /// `docs/records/2026-10-22-codex-background-thread-design.md`. A
@@ -2595,6 +2598,14 @@ Future<void> openSession(
     }
   }
 
+  // A launch of the window's with no job and no terminal yet: its console,
+  // which lives on out of sight (task 278).
+  if (session.state == AgentSessionState.launching &&
+      job == null &&
+      session.tty == null) {
+    drop();
+    return host.showLaunch(session.id);
+  }
   // A terminal gone to another job's console is no terminal: the row asks as
   // one with none does, and the host opens the row's own job.
   final terminalGone = terminalGoneTo(session, host.showsAnotherJob);

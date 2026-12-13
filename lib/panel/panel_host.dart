@@ -179,6 +179,12 @@ abstract interface class PanelHost {
   /// `codex resume <thread>`, shown in the centre. A thread of another shape
   /// opens nothing: it reaches a command line.
   void resumeThread(String folder, String thread);
+
+  /// A press on the row [id] of a launch of the window's with no job yet:
+  /// its console comes back into the centre, where claude may be asking the
+  /// owner something (task 278). A row the window no longer launches opens
+  /// nothing.
+  void showLaunch(String id);
 }
 
 /// The window's own: pages by the controller, consoles by the conductor, a
@@ -194,6 +200,7 @@ final class WindowPanelHost implements PanelHost {
     this._logins = _noLogins,
     this._codeEditors,
     this._trackerHolding,
+    this._showLaunch = _showsNoLaunch,
   ]);
 
   final AppController _controller;
@@ -205,6 +212,10 @@ final class WindowPanelHost implements PanelHost {
   final List<LaunchLogin> Function() _logins;
   final CodeEditors? _codeEditors;
   final TrackerHolding? _trackerHolding;
+  final void Function(String id) _showLaunch;
+
+  @override
+  void showLaunch(String id) => _showLaunch(id);
 
   @override
   TrackerHolding? get trackerHolding => _trackerHolding;
@@ -560,5 +571,7 @@ final class WindowPanelHost implements PanelHost {
 void _startsNothing(NewSessionStart start) {}
 
 void _opensNothing() {}
+
+void _showsNoLaunch(String id) {}
 
 List<LaunchLogin> _noLogins() => const [];

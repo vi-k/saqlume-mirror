@@ -197,7 +197,8 @@ stage alone has no such pill: **WAITS FOR YOU** says it.
 
 **Findings.** What a session finds beyond the task it holds it does not put off
 by itself: it offers it to you, once a fresh agent, the judge, has found it
-worth your time by the project's rules. What the judge found stands in yellow
+worth your time by the project's rules and found no task that covers it
+already. What the judge found stands in yellow
 over the session's words. The finding stands in the task's conversation with
 **Make a task**, **Fix it here** and **Drop** under it. **Make a task** adds a
 deferred task, here or in the other project the finding names, and the task

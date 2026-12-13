@@ -710,6 +710,34 @@ final class TrackerWorkflowTests: XCTestCase {
         }
     }
 
+    // The judge gets the tracker's tasks with the findings, and an offer the
+    // tasks its finder found, so a finding a task already covers is named by
+    // that task (the owner's word 2026-12-13: of the 19 past findings every
+    // judge decided against the owner, 4 had a task already); a copy hears
+    // of it by the version after task 266's.
+    func testTheJudgeSeesTheTrackersTasks() throws {
+        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 23)
+        for language in AppLanguage.Resolved.allCases {
+            let text = TrackerWorkflowStandard.text(language)
+            let flat = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            let phrases: [String] = switch language {
+            case .en: [
+                "(describe_tracker: open, deferred, archive) and give the judge what you found.",
+                "the project's bar and the tracker's tasks: the open and the deferred by number and title (describe_tracker), and what the archive holds on the findings' words.",
+                "A finding a task already covers the judge names by that task's number.",
+            ]
+            case .ru: [
+                "(describe_tracker: открытые, отложенные, архив) и дай судье, что нашёл.",
+                "планку проекта и задачи трекера: открытые и отложенные с номером и заголовком (describe_tracker) и что нашлось в архиве по словам находок.",
+                "Находку, которую уже покрывает задача, судья называет номером этой задачи.",
+            ]
+            }
+            for phrase in phrases {
+                XCTAssertTrue(flat.contains(phrase), "\(language): \(phrase)")
+            }
+        }
+    }
+
     // A third agent judges the findings by a bar before the code is checked,
     // in both languages, and a copy hears of it by the new version (the
     // owner's word 2026-12-09, task 251): a finding that sounds grave is
