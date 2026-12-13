@@ -873,8 +873,8 @@ class _CentrePagesState extends State<CentrePages> {
       _terminalShown(controller, conductor)?.folder ??
       _consoleShown(controller, conductor)?.folder;
 
-  /// «Close» under a launch that failed: the centre goes back to what it
-  /// showed before the launch. A conversation's console is shown again, not
+  /// «Close» under a launch that failed or goes on (the console has ended
+  /// it then): the centre goes back to what it showed before the launch. A conversation's console is shown again, not
   /// started again.
   void _closeLaunch() {
     controller.closeLaunch();

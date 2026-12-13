@@ -759,6 +759,27 @@ final class ConsoleConductor extends ChangeNotifier {
 
   var _shownLeft = false;
 
+  /// «Закрыть» under a launch that goes on ([ConsoleSession.cancel]): it
+  /// is hung up and read to its end, and goes then as an ended console
+  /// does. A job it said it started all the same waits in
+  /// [takeClosedLaunches] (task 289).
+  void closeLaunch(ConsoleSession console) {
+    if (!_consoles.contains(console) || !console.isLaunching) return;
+    console.cancel();
+  }
+
+  /// The launches closed with [closeLaunch] that had started their jobs,
+  /// each with its job, since the last ask: the window marks each job
+  /// Saqlume's and places it, as it does a launch's job. Asking clears it.
+  List<(LaunchRequest, String)> takeClosedLaunches() {
+    if (_closedLaunches.isEmpty) return const [];
+    final taken = List.of(_closedLaunches);
+    _closedLaunches.clear();
+    return taken;
+  }
+
+  final _closedLaunches = <(LaunchRequest, String)>[];
+
   /// After every snapshot: a row on a console's tty with a job → it shows that
   /// job; a viewer row on it → the list, but only after settling; no row or
   /// no snapshot → keeps what it knew.
@@ -893,6 +914,13 @@ final class ConsoleConductor extends ChangeNotifier {
   /// A view that outlives the console by that frame only takes its listeners
   /// off it, which a disposed notifier allows.
   void _letGo(ConsoleSession console) {
+    if ((console.isCancelled, console.launch, console.job) case (
+      true,
+      final request?,
+      final job?,
+    )) {
+      _closedLaunches.add((request, job));
+    }
     _consoles.remove(console);
     _lastShown.remove(console);
     _waking.remove(console);

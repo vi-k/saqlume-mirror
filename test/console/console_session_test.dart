@@ -2561,6 +2561,153 @@ void main() {
     });
   });
 
+  // «Закрыть» under a launch that goes on (task 289): `claude --bg` is hung
+  // up, then killed, as a launch let go is, but its output is read to the
+  // end: a job it says it started is the launch's, and no viewer opens on
+  // it.
+  group('a launch closed', () {
+    test('is hung up, then killed, and ends closed with no job', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _launch(async, world);
+        final launch = _started(async, world, console);
+        launch.say('Trust this folder?\r\n');
+        async.flushMicrotasks();
+
+        console.cancel();
+        async.flushMicrotasks();
+        expect(console.isCancelled, isTrue);
+        expect(console.isLeaving, isFalse, reason: 'it reads on');
+        expect(launch.signals, [ConsoleSignal.hangUp]);
+        async.elapse(const Duration(milliseconds: 1001));
+        expect(launch.signals, [ConsoleSignal.hangUp, ConsoleSignal.kill]);
+        expect(launch.written, isEmpty);
+
+        launch.leave(signal: 9);
+        async.flushMicrotasks();
+        expect(console.state, isA<ConsoleClosed>());
+        expect((console.job, world.spawns.length), (null, 1));
+        expect(world.journal, [
+          'launch panel: started',
+          'launch panel: closed',
+          'console launch panel: released by kill',
+          'launch panel: closed with no job',
+        ]);
+        console.dispose();
+      });
+    });
+
+    test('that says its job keeps it and opens no viewer', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _launch(async, world);
+        final launch = _started(async, world, console);
+        launch.say('backgrounded · ab12cd');
+        async.flushMicrotasks();
+
+        console.cancel();
+        launch.leave(signal: 1, endsOutput: false);
+        async.flushMicrotasks();
+        launch
+          ..say('34\r\n')
+          ..endOutput();
+        async.flushMicrotasks();
+
+        expect(console.job, 'ab12cd34');
+        expect(console.isLaunching, isFalse);
+        expect(console.state, isA<ConsoleClosed>());
+        expect(world.spawns, hasLength(1), reason: 'no viewer');
+        expect(world.journal, [
+          'launch panel: started',
+          'launch panel: closed',
+          'console launch panel: released by hang-up',
+          'launch panel: closed, backgrounded ab12cd34',
+        ]);
+        console.dispose();
+      });
+    });
+
+    test('after it exited is sent nothing and keeps the job it said', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _launch(async, world);
+        final launch = _started(async, world, console);
+        launch
+          ..say('backgrounded · ab12cd34')
+          ..leave(endsOutput: false);
+        async.flushMicrotasks();
+
+        console.cancel();
+        async.elapse(const Duration(seconds: 3));
+
+        expect(launch.signals, isEmpty);
+        expect(console.job, 'ab12cd34');
+        expect(console.state, isA<ConsoleClosed>());
+        expect(world.spawns, hasLength(1));
+        console.dispose();
+      });
+    });
+
+    test('before claude is found runs nothing', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _launch(async, world);
+        unawaited(console.start(columns: 97, rows: 31));
+
+        console.cancel();
+        async.elapse(const Duration(seconds: 3));
+
+        expect(world.spawns, isEmpty);
+        expect(console.state, isA<ConsoleClosed>());
+        console.dispose();
+      });
+    });
+
+    test('while its pty is made is hung up once there is one', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld()
+          ..spawnTakes = const Duration(milliseconds: 100)
+          ..leavesOnSignal = {ConsoleSignal.hangUp};
+        final console = _launch(async, world);
+        unawaited(console.start(columns: 97, rows: 31));
+        async.flushMicrotasks();
+
+        console.cancel();
+        async.elapse(const Duration(milliseconds: 100));
+        final launch = world.ptys.single;
+        expect(launch.signals, [ConsoleSignal.hangUp]);
+        async.elapse(const Duration(seconds: 2));
+
+        expect(console.state, isA<ConsoleClosed>());
+        expect(world.spawns, hasLength(1));
+        console.dispose();
+      });
+    });
+
+    test('is closed once, and a viewer is not closed at all', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final console = _launch(async, world);
+        final launch = _started(async, world, console);
+
+        console
+          ..cancel()
+          ..cancel();
+        async.flushMicrotasks();
+        expect(launch.signals, [ConsoleSignal.hangUp]);
+
+        final viewer = _console(async, world);
+        final pty = _started(async, world, viewer);
+        viewer.cancel();
+        async.flushMicrotasks();
+        expect(viewer.isCancelled, isFalse);
+        expect(pty.signals, isEmpty);
+        viewer.dispose();
+        console.dispose();
+      });
+    });
+  });
+
   group('flutter_pty2 as a console pty', () {
     test('split UTF-8 comes out whole and broken bytes as replacements', () {
       fakeAsync((async) {

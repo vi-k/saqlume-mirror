@@ -74,6 +74,34 @@ void main() {
     });
   });
 
+  /// The scrollbars under [of]. On the Mac a [Scrollbar] builds a subclass
+  /// of [RawScrollbar], which `find.byType(RawScrollbar)` does not see.
+  Finder barsIn(Finder of) => find.descendant(
+    of: of,
+    matching: find.byWidgetPredicate((widget) => widget is RawScrollbar),
+  );
+
+  /// A list sixty points tall over twenty rows, with a scrollbar of its own
+  /// on the Mac: a view standing inside a block's rows.
+  Widget innerList() => SizedBox(
+    key: const ValueKey('inner'),
+    height: 60,
+    child: ListView(
+      children: [
+        for (var i = 0; i < 20; i++)
+          SizedBox(height: 20, child: Text('inner $i')),
+      ],
+    ),
+  );
+
+  /// A turn of the mouse wheel over [at].
+  Future<void> wheel(WidgetTester tester, Offset at) async {
+    final pointer = TestPointer(1, PointerDeviceKind.mouse);
+    await tester.sendEventToBinding(pointer.hover(at));
+    await tester.sendEventToBinding(pointer.scroll(const Offset(0, 60)));
+    await tester.pumpAndSettle();
+  }
+
   group('SideFit', () {
     Widget block(String title, int rows, FitSlot slot) => BlockFit(
       key: ValueKey(title),
@@ -306,6 +334,78 @@ void main() {
       });
     }
 
+    // Task 286, the owner on 2026-12-13: «убрать полосы прокрутки в блоках
+    // панели», asked where to keep one: «убрать во всех блоках».
+    testWidgets('a block scrolls its rows with no scrollbar of its own, a '
+        'view inside them keeping its own', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final slots = [FitSlot(FitRole.shared), FitSlot(FitRole.shared)];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 280,
+                height: 400,
+                child: SideFit(
+                  slots: slots,
+                  frozen: false,
+                  floorRows: 2 * oneRowHeight,
+                  children: [
+                    BlockFit(
+                      key: const ValueKey('First'),
+                      slot: slots[0],
+                      child: CompactBlock.body(
+                        title: 'First',
+                        body: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            innerList(),
+                            for (var i = 0; i < 40; i++)
+                              SizedBox(height: 20, child: Text('First $i')),
+                          ],
+                        ),
+                      ),
+                    ),
+                    block('Second', 40, slots[1]),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final rows = find.descendant(
+        of: find.byKey(const ValueKey('First')),
+        matching: find.byKey(const ValueKey('block-rows')),
+      );
+      final scroll = tester.state<ScrollableState>(
+        find.descendant(of: rows, matching: find.byType(Scrollable)).first,
+      );
+
+      await wheel(tester, tester.getCenter(find.text('First 3')));
+
+      expect(scroll.position.pixels, greaterThan(0), reason: 'scrolled');
+      expect(
+        barsIn(rows),
+        findsOneWidget,
+        reason: "the inner list's alone, none of the block's",
+      );
+      expect(barsIn(find.byKey(const ValueKey('inner'))), findsOneWidget);
+      expect(
+        barsIn(
+          find.descendant(
+            of: find.byKey(const ValueKey('Second')),
+            matching: find.byKey(const ValueKey('block-rows')),
+          ),
+        ),
+        findsNothing,
+      );
+    });
+
     // A thousand archived tasks in the tracker block build the few in view
     // (task 82, `docs/records/2026-12-04-tracker-blocks-and-filters-design.md`).
     group('FitRows.slivers', () {
@@ -434,6 +534,49 @@ void main() {
         }
         expect(find.text('Lazy 999').hitTestable(), findsOneWidget);
         expect(standing('Lazy'), lessThan(60), reason: 'at the end too');
+      });
+
+      // Task 286: the Backlog, the Deferred and the Archive scroll here.
+      testWidgets('lazy rows scroll with no scrollbar of their own, a view '
+          'inside them keeping its own', (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        final slots = [FitSlot(FitRole.shared), FitSlot(FitRole.shared)];
+        await pumpSide(tester, slots, [
+          BlockFit(
+            key: const ValueKey('Lazy'),
+            slot: slots[0],
+            child: FitRows.slivers(
+              slot: slots[0],
+              slivers: [
+                SliverList.builder(
+                  itemCount: 1000,
+                  itemBuilder: (context, at) => at == 5
+                      ? innerList()
+                      : SizedBox(height: 20, child: Text('Lazy $at')),
+                ),
+              ],
+            ),
+          ),
+          block('Other', 40, slots[1]),
+        ]);
+        await tester.pumpAndSettle();
+        final lazyBlock = find.byKey(const ValueKey('Lazy'));
+        final scroll = tester.state<ScrollableState>(
+          find
+              .descendant(of: lazyBlock, matching: find.byType(Scrollable))
+              .first,
+        );
+
+        await wheel(tester, tester.getCenter(find.text('Lazy 2')));
+
+        expect(scroll.position.pixels, greaterThan(0), reason: 'scrolled');
+        expect(
+          barsIn(lazyBlock),
+          findsOneWidget,
+          reason: "the inner list's alone, none of the window's",
+        );
+        expect(barsIn(find.byKey(const ValueKey('inner'))), findsOneWidget);
       });
     });
   });

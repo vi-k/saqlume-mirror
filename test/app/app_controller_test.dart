@@ -2846,6 +2846,63 @@ void main() {
     },
   );
 
+  /// Task 289, the first review: «Закрыть» under a launch went back to the
+  /// conversation alone, and a project's page, a task's page or a terminal
+  /// the launch was made over was lost for the section.
+  test('closing a launch goes back to the page, the project or the terminal '
+      'it was made over', () {
+    final controller = AppController(
+      client: HelperClient(
+        transport: helper,
+        delay: helper.waitBeforeReconnect,
+      ),
+      section: DashboardSection.settings,
+    );
+    addTearDown(controller.dispose);
+
+    controller
+      ..showProject('/Users/owner/work/panel')
+      ..showLaunching()
+      ..showLaunching()
+      ..closeLaunch();
+    expect(controller.centreProject, '/Users/owner/work/panel');
+    expect(controller.centreLaunches, isFalse);
+
+    final path = trackerTabPath('/Users/owner/work/panel', 12);
+    controller.showItem(path);
+    controller
+      ..showLaunching()
+      ..closeLaunch();
+    expect(controller.centreItem, path);
+    expect(controller.centreProject, isNull);
+
+    const terminal = (
+      id: 't1',
+      name: 'zsh',
+      folder: '~/work/panel',
+      running: null,
+      asleep: false,
+      facts: null,
+    );
+    controller
+      ..reportTerminalRows(const [terminal])
+      ..showTerminal('t1')
+      ..showLaunching();
+    expect(controller.centreTerminal, isNull);
+    controller.closeLaunch();
+    expect(controller.centreTerminal, 't1');
+    expect(controller.centreItem, isNull);
+
+    // A terminal closed meanwhile is not come back to.
+    controller
+      ..showLaunching()
+      ..reportTerminalRows(const [])
+      ..closeLaunch();
+    expect(controller.centreTerminal, isNull);
+    expect(controller.centreJob, isNull);
+    expect(controller.section, DashboardSection.settings);
+  });
+
   /// Decision 11: with no console before it, the launch closed leaves the
   /// section. A console the launch covered once, and a page asked for since,
   /// is not come back to.

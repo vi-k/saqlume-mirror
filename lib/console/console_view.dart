@@ -501,6 +501,27 @@ final class _ConsoleViewState extends State<ConsoleView> {
         ),
       ],
     ),
+    // A launch that goes on may wait on claude's own question, or on
+    // nothing at all: «Закрыть» ends it, and a job it started all the same
+    // stays Saqlume's (task 289).
+    ConsoleStarting() || ConsoleLive()
+        when widget.console.isLaunching && !widget.console.isCancelled =>
+      Column(
+        children: [
+          Expanded(child: _terminal(context, theme)),
+          _LaunchBar(
+            key: const Key('console-launching'),
+            theme: theme,
+            says: words.launchGoing,
+            close: words.launchClose,
+            closeKey: const Key('console-launching-close'),
+            onClose: () {
+              widget.conductor.closeLaunch(widget.console);
+              widget.onCloseLaunch?.call();
+            },
+          ),
+        ],
+      ),
     ConsoleStarting() || ConsoleLive() => _terminal(context, theme),
   };
 
@@ -940,22 +961,27 @@ String launchFailureLine(AppLocalizations words, ConsoleLaunchFailed failed) =>
 
 /// Under the output of a failed launch: how it ended, a new launch in the
 /// same place, and the way back to the page it came from.
+/// The line under a launch: how it went, «Ещё раз» when there is [again],
+/// and «Закрыть».
 final class _LaunchBar extends StatelessWidget {
   const _LaunchBar({
+    super.key,
     required this.theme,
     required this.says,
-    required this.again,
+    this.again,
     required this.close,
-    required this.onAgain,
+    this.onAgain,
     required this.onClose,
+    this.closeKey = const Key('console-launch-close'),
   });
 
   final TerminalTheme theme;
   final String says;
-  final String again;
+  final String? again;
   final String close;
-  final VoidCallback onAgain;
+  final VoidCallback? onAgain;
   final VoidCallback? onClose;
+  final Key closeKey;
 
   @override
   Widget build(BuildContext context) => ColoredBox(
@@ -967,17 +993,15 @@ final class _LaunchBar extends StatelessWidget {
           Expanded(
             child: Text(says, style: TextStyle(color: theme.foreground)),
           ),
-          FilledButton(
-            key: const Key('console-launch-again'),
-            onPressed: onAgain,
-            child: Text(again),
-          ),
-          const SizedBox(width: 8),
-          OutlinedButton(
-            key: const Key('console-launch-close'),
-            onPressed: onClose,
-            child: Text(close),
-          ),
+          if (again case final again?) ...[
+            FilledButton(
+              key: const Key('console-launch-again'),
+              onPressed: onAgain,
+              child: Text(again),
+            ),
+            const SizedBox(width: 8),
+          ],
+          OutlinedButton(key: closeKey, onPressed: onClose, child: Text(close)),
         ],
       ),
     ),

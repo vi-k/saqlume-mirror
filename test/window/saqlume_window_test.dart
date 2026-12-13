@@ -9741,6 +9741,93 @@ void main() {
     expect(opened.controller.centreJob, 'ab12cd34');
   });
 
+  /// Task 289: «Закрыть» under a launch that goes on ends it, the centre
+  /// back where it was. A job `claude --bg` had started all the same is
+  /// marked Saqlume's and goes into its section, and no console opens on it.
+  testWidgets('«Закрыть» under a launch that goes on ends it and keeps the '
+      'job it started Saqlume\'s', (tester) async {
+    final world = FakeConsoleWorld();
+    helper
+      ..reply('set_session_own', {})
+      ..reply('set_session_section', {});
+    final opened = await openWindow(
+      tester,
+      helper,
+      snapshot: snapshotJson(),
+      world: world,
+      launches: await oneLogin(),
+      chooseFolder: picks('/Users/owner/work/panel'),
+    );
+    final side = tester.widget<CompactPanel>(find.byType(CompactPanel).first);
+    side.host.newSession(
+      const NewSessionInFolder('~/work/panel', sectionId: 'sec-1'),
+    );
+    await tester.pumpAndSettle();
+    await start(tester);
+    expect(find.byKey(const Key('launching-launch:1')), findsOneWidget);
+    expect(find.text('The session is starting'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('console-launching-close')));
+    await tester.pumpAndSettle();
+
+    expect(opened.controller.centreLaunches, isFalse);
+    expect(opened.consoles.conductor.shown, isNull);
+    expect(find.byKey(const Key('launching-launch:1')), findsNothing);
+    expect(world.ptys.single.signals, [ConsoleSignal.hangUp]);
+
+    world.ptys.single
+      ..say('backgrounded · ab12cd34')
+      ..leave(signal: 1);
+    await tester.pumpAndSettle();
+
+    expect(markedOwn(), [
+      {'job_id': 'ab12cd34', 'own': true},
+    ]);
+    expect(world.spawns, hasLength(1), reason: 'no viewer opens on it');
+    expect(opened.consoles.conductor.consoles, isEmpty);
+    expect(opened.controller.centreJob, isNull);
+    final row = agentSessionJson(
+      id: 'session-9',
+      vendor: 'claude',
+      cwd: '~/work/panel',
+      jobId: 'ab12cd34',
+    );
+    helper.publish(snapshotJson(agents: [row]));
+    await tester.pumpAndSettle();
+    helper.publish(snapshotJson(agents: [row]));
+    await tester.pumpAndSettle();
+    expect(placed(), [
+      {'session_id': 'session-9', 'section_id': 'sec-1'},
+    ]);
+    expect(opened.controller.centreJob, isNull);
+  });
+
+  testWidgets('a launch that has its job stands no «Закрыть»', (tester) async {
+    final world = FakeConsoleWorld();
+    helper.reply('set_session_own', {});
+    await openWindow(
+      tester,
+      helper,
+      snapshot: snapshotJson(),
+      world: world,
+      launches: await oneLogin(),
+      chooseFolder: picks('/Users/owner/work/panel'),
+    );
+    final side = tester.widget<CompactPanel>(find.byType(CompactPanel).first);
+    side.host.newSession(const NewSessionInFolder('~/work/panel'));
+    await tester.pumpAndSettle();
+    await start(tester);
+    expect(find.byKey(const Key('console-launching-close')), findsOneWidget);
+
+    world.ptys.single
+      ..say('backgrounded · ab12cd34')
+      ..leave();
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('console-launching')), findsNothing);
+    expect(world.spawns.last.arguments, ['attach', 'ab12cd34']);
+  });
+
   /// A session the window launched is Saqlume's from its first word: the
   /// mark goes by its job the moment the console reads it, with no wait for
   /// its row. `docs/records/2026-10-19-own-sessions-design.md`.

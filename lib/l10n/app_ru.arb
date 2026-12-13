@@ -1159,6 +1159,7 @@
   "launchFailed": "Запуск не удался",
   "attachFailedCode": "Беседа не открылась (код {code})",
   "launchClose": "Закрыть",
+  "launchGoing": "Сессия запускается",
   "settingsLaunchTitle": "Запуск",
   "settingsLaunchDescription": "Входы, с которыми запускаются новые сессии. Слово входа берётся из имени каталога, как у рядов.",
   "settingsLaunchAdd": "Добавить вход…",

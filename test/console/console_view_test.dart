@@ -1354,6 +1354,49 @@ void main() {
     await tester.pump();
   }, variant: _macOS);
 
+  // The review of task 282, finding 2: History's prompt pasted into codex's
+  // composer and dropped before its Return came back to nowhere, its
+  // pictures lost with it.
+  testWidgets("History's prompt goes to codex with its pictures, and comes "
+      'back to the field when codex drops it before its Return', (
+    tester,
+  ) async {
+    final rig = _Rig()
+      ..session = AgentSession.fromJson({
+        ...agentSessionJson(vendor: 'codex', name: 'panel'),
+      });
+    addTearDown(() => sentPrompts.forget(sentKeyOf(rig.session!)));
+    rig.codex = rig.conductor.openTerminal('/tmp');
+    await rig.pump(tester, size: const Size(800, 600));
+    await tester.pump(const Duration(seconds: 1));
+    final shell = rig.world.ptys.last;
+    shell.say('› Ask Codex to do anything\r\n  ? for shortcuts');
+    await tester.pump(const Duration(milliseconds: 100));
+    shell.written.clear();
+
+    var dropped = 0;
+    expect(
+      chosenWays.sendPrompt(
+        rig.session!.id,
+        'look',
+        images: ['/p/a.png'],
+        onDropped: () => dropped++,
+      ),
+      isTrue,
+    );
+    expect(shell.written.first, '/p/a.png', reason: 'its picture first');
+
+    // A list of codex's over the composer, gone not in ninety seconds.
+    shell.say('\r\n› 1. Yes, proceed\r\n  2. No');
+    await tester.pump(const Duration(seconds: 1));
+    expect(dropped, 0);
+    await tester.pump(const Duration(seconds: 91));
+    expect(shell.written.where((each) => each == '\r'), isEmpty);
+    expect(dropped, 1);
+    shell.leave();
+    await tester.pump();
+  }, variant: _macOS);
+
   // «делай оптимистичный прогноз - ставь сразу, а потом уже проверяй» (the
   // owner's task 99), and the review of 2026-12-05: two sends, two pastes
   // and one Return, the book keeping two.

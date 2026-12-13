@@ -373,6 +373,10 @@ and this project uses
 
 ### Changed
 
+- **No scrollbar in the panel's blocks.** The rows of a block scroll with the
+  wheel and the trackpad as before, but no thumb shows over them, in the long
+  blocks too: the row cut at the edge says there are more. A view inside a
+  block's rows keeps its own.
 - **Jump to bottom waits for words below.** In History and in a task's feed
   the button no longer shows while only the blank lines at the bottom are
   out of sight: the agent's state, or the feed's actions, in sight is the

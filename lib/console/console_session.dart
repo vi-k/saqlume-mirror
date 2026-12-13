@@ -279,6 +279,10 @@ final class ConsoleSession extends ChangeNotifier {
   bool get isLeaving => _leaving;
   var _leaving = false;
 
+  /// «Закрыть» was pressed under the launch while it went on ([cancel]).
+  bool get isCancelled => _cancelled;
+  var _cancelled = false;
+
   /// The viewer has become Claude Code's list of conversations: the host
   /// named its first argument `agents`.
   bool get leftForList => _inList;
@@ -422,6 +426,8 @@ final class ConsoleSession extends ChangeNotifier {
     _state = const ConsoleLive();
     _runtime.note('$named: $live');
     notifyListeners();
+    // A launch closed while its pty was made goes now, its output read on.
+    if (_cancelled) unawaited(_releasing ??= _letGo(pty));
     return pty;
   }
 
@@ -448,8 +454,10 @@ final class ConsoleSession extends ChangeNotifier {
   Future<void> _launchThenAttach(LaunchRequest request) async {
     final claude = await _findClaude();
     if (claude == null) return;
+    if (_cancelled) return _closedLaunch(null);
     final theme = await _runtime.claudeTheme?.call(_runtime.brightness());
     if (_leaving || _disposed) return;
+    if (_cancelled) return _closedLaunch(null);
     final reader = LaunchReader();
     final outputEnded = Completer<void>();
     final pty = await _goLive(
@@ -482,6 +490,7 @@ final class ConsoleSession extends ChangeNotifier {
     _output = null;
     _pty = null;
     final job = reader.job;
+    if (_cancelled) return _closedLaunch(job);
     if (pty.exitCode == 0 && job != null) {
       _runtime.note('$name: backgrounded $job');
       // The viewer starts on a terminal as new: RIS takes the screens, the
@@ -497,6 +506,35 @@ final class ConsoleSession extends ChangeNotifier {
     }
     _runtime.note('$name: ${_launchFailure(pty)}');
     _state = ConsoleLaunchFailed(code: pty.exitCode, signal: pty.exitSignal);
+    notifyListeners();
+  }
+
+  /// «Закрыть» under a launch that goes on: `claude --bg` is hung up and,
+  /// after [ConsoleRuntime.patience], killed, as at [release], but its
+  /// output is read to its end. A job it says it started all the same is
+  /// the launch's [job], with no viewer on it: the window marks it
+  /// Saqlume's and places it, and it is never left foreign (task 289). The
+  /// console ends [ConsoleClosed] either way.
+  ///
+  /// Nothing for a viewer, a launch that knows its job, or one let go.
+  void cancel() {
+    if (!isLaunching || _cancelled || _leaving || _disposed) return;
+    _cancelled = true;
+    _runtime.note('$name: closed');
+    // Still looking for claude or making the pty: the launch goes the
+    // moment there is one.
+    if (_pty case final pty?) unawaited(_releasing ??= _letGo(pty));
+    notifyListeners();
+  }
+
+  void _closedLaunch(String? job) {
+    if (job == null) {
+      _runtime.note('$name: closed with no job');
+    } else {
+      _runtime.note('$name: closed, backgrounded $job');
+      _job = job;
+    }
+    _state = const ConsoleClosed();
     notifyListeners();
   }
 

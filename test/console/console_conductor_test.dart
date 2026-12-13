@@ -1251,6 +1251,58 @@ void main() {
       });
     });
 
+    /// Task 289: «Закрыть» under a launch that goes on ends it, and a job it
+    /// had started all the same is handed to the window, for it to be marked
+    /// Saqlume's and placed as a launch's job is.
+    test('a launch closed goes, and hands over the job it said once', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final conductor = _conductor(async, world);
+        final viewer = _open(async, conductor, 'aaaaaaaa');
+        const request = LaunchRequest(
+          folder: '/Users/owner/work/panel',
+          storage: '',
+        );
+        final launch = conductor.launch(request);
+        async.flushMicrotasks();
+        final pty = world.ptys.last;
+        conductor.open('aaaaaaaa');
+
+        conductor.closeLaunch(launch);
+        expect(conductor.consoles, contains(launch), reason: 'it reads on');
+        expect(conductor.takeClosedLaunches(), isEmpty);
+        pty
+          ..say('backgrounded · ab12cd34')
+          ..leave(signal: 1);
+        async.flushMicrotasks();
+
+        expect(conductor.consoles, [viewer]);
+        expect(conductor.takeClosedLaunches(), [(request, 'ab12cd34')]);
+        expect(conductor.takeClosedLaunches(), isEmpty, reason: 'once');
+        expect(world.spawns, hasLength(2), reason: 'no viewer on it');
+        async.elapse(const Duration(seconds: 3));
+      });
+    });
+
+    test('a launch closed with no job hands over nothing', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld()..leavesOnSignal = {ConsoleSignal.kill};
+        final conductor = _conductor(async, world);
+        final launch = _launch(async, conductor);
+        conductor.hide();
+
+        conductor.closeLaunch(launch);
+        async.elapse(const Duration(seconds: 3));
+
+        expect(conductor.consoles, isEmpty);
+        expect(conductor.takeClosedLaunches(), isEmpty);
+        expect(world.ptys.single.signals, [
+          ConsoleSignal.hangUp,
+          ConsoleSignal.kill,
+        ]);
+      });
+    });
+
     test('quitting lets a launch go with the rest', () {
       fakeAsync((async) {
         final world = FakeConsoleWorld();

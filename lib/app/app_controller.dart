@@ -453,14 +453,24 @@ final class AppController extends ChangeNotifier {
   /// The centre holds a console: a job's or a launch.
   bool get centreHoldsConsole => _centreJob != null || _centreLaunches;
 
-  /// The conversation the centre showed when a launch took it: «Close» on a
-  /// launch that failed goes back to it. Null over a page.
-  String? _launchedOver;
+  /// What the centre showed when a launch took it, a conversation's console,
+  /// a tracker item's page, a project's page or a terminal: «Close» under the
+  /// launch goes back to it (task 289, the first review). All null over the
+  /// section.
+  ({String? job, String? item, String? project, String? terminal})
+  _launchedOver = (job: null, item: null, project: null, terminal: null);
 
   /// The centre shows the console just launched, over the section it showed.
   /// A launch over a launch keeps what the first one covered.
   void showLaunching() {
-    if (!_centreLaunches) _launchedOver = centreConsole.job ?? _centreJob;
+    if (!_centreLaunches) {
+      _launchedOver = (
+        job: centreConsole.job ?? _centreJob,
+        item: _centreItem,
+        project: _centreProject,
+        terminal: _centreTerminal,
+      );
+    }
     _centreJob = null;
     _centreItem = null;
     _centreProject = null;
@@ -470,11 +480,19 @@ final class AppController extends ChangeNotifier {
     _notify();
   }
 
-  /// «Close» on a launch that failed: the centre shows what it showed before
-  /// the launch, the console of a conversation or the section.
+  /// «Close» on a launch that failed or goes on: the centre shows what it
+  /// showed before the launch, the console of a conversation, a page, a
+  /// terminal still open, or the section.
   void closeLaunch() {
     if (!_centreLaunches) return;
-    _centreJob = _launchedOver;
+    final (:job, :item, :project, :terminal) = _launchedOver;
+    _centreJob = job;
+    _centreItem = item;
+    _centreProject = project;
+    _centreTerminal =
+        terminal != null && _terminalRows.any((row) => row.id == terminal)
+        ? terminal
+        : null;
     _centreLaunches = false;
     _notify();
   }

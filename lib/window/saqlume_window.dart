@@ -1298,6 +1298,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   void _showLaunch(String id) {
     for (final console in widget.consoles.consoles) {
       if (_launchIds[console] != id || !console.isLaunching) continue;
+      if (console.isCancelled) continue;
       widget.controller.showLaunching();
       widget.consoles.show(console);
       return;
@@ -1804,6 +1805,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// let go with no job places nothing, and nor does a restart of the app
   /// before the row came.
   void _placeLaunched() {
+    _takeClosedLaunches();
     _settleSent();
     if (_launchSections.isEmpty && _jobSections.isEmpty) return;
     final consoles = widget.consoles.consoles;
@@ -1855,6 +1857,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// console is going, has no row. See
   /// `docs/records/2026-10-18-launching-row-design.md`.
   void _reportLaunches() {
+    _takeClosedLaunches();
     final shown = widget.consoles.shown;
     final rows = widget.controller.snapshot?.agentRows ?? const [];
     for (final console in widget.consoles.consoles) {
@@ -1870,6 +1873,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       for (final console in widget.consoles.consoles)
         if (console.launch case final request?
             when !console.isLeaving &&
+                !console.isCancelled &&
                 (console.state is ConsoleStarting ||
                     console.state is ConsoleLive))
           LaunchingSession(
@@ -1900,6 +1904,18 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
             startedAt: launch.at,
           ),
     ], home: widget.launches.home);
+  }
+
+  /// A launch closed with «Закрыть» whose `claude --bg` had started its job
+  /// all the same: the job is Saqlume's, and goes into the section asked
+  /// for, as a launch's job does; no console opens on it (task 289).
+  void _takeClosedLaunches() {
+    for (final (request, job) in widget.consoles.takeClosedLaunches()) {
+      widget.window.keepUnmarkedLaunch(job, unmarked: true);
+      if (_launchSections.remove(request) case final section?) {
+        _jobSections[job] = section;
+      }
+    }
   }
 
   /// A session the window launched is Saqlume's from the moment its console

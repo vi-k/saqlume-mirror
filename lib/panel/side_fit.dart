@@ -328,6 +328,12 @@ class _LazyScrolledState extends State<_LazyScrolled> {
       controller: controller,
       child: CustomScrollView(
         controller: controller,
+        // On the viewport alone, not on the rows ([_noBar]). It lays the
+        // physics of the behaviour around over itself a second time
+        // (`Scrollable._updatePosition`), which scrolls and springs back the
+        // same; a [ScrollConfiguration] instead would need one around each
+        // sliver, carrying the slivers' keys.
+        scrollBehavior: _noBar(ScrollConfiguration.of(context)),
         shrinkWrap: true,
         slivers: widget.slivers,
       ),
@@ -408,9 +414,28 @@ class _ScrolledState extends State<_Scrolled> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      SingleChildScrollView(controller: _controller, child: widget.child);
+  Widget build(BuildContext context) {
+    // A [SingleChildScrollView] takes no behaviour of its own: the one
+    // without a scrollbar stands over it, and the rows get the one around
+    // the block back, for a view inside them to keep its own ([_noBar]).
+    final around = ScrollConfiguration.of(context);
+    return ScrollConfiguration(
+      behavior: _noBar(around),
+      child: SingleChildScrollView(
+        controller: _controller,
+        child: ScrollConfiguration(behavior: around, child: widget.child),
+      ),
+    );
+  }
 }
+
+/// [around] with no scrollbar: a block's rows scroll without one. The owner,
+/// task 286 (2026-12-13): «убрать полосы прокрутки в блоках панели», asked
+/// where to keep one: «убрать во всех блоках». The rows' cut edge says there
+/// are more; the long blocks load their rows as they go, the tracker's with
+/// an estimated length, and a thumb would jump and misstate where they stand.
+ScrollBehavior _noBar(ScrollBehavior around) =>
+    around.copyWith(scrollbars: false);
 
 /// Gives the rows a [_RowsPosition].
 class _RowsController extends ScrollController {

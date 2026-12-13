@@ -5066,7 +5066,11 @@
   },
   "launchClose": "Close",
   "@launchClose": {
-    "description": "The button beside the line of a failed launch: the centre goes back to what it showed before the launch. Beside the line of a `claude attach` that failed it closes the console, and the centre shows «Overview»."
+    "description": "The button beside the line of a failed launch: the centre goes back to what it showed before the launch. Under a launch that goes on it also ends the launch. Beside the line of a `claude attach` that failed it closes the console, and the centre shows «Overview»."
+  },
+  "launchGoing": "The session is starting",
+  "@launchGoing": {
+    "description": "The line under the console of a launch that goes on, before Claude Code has said its job, beside «Close», which ends the launch."
   },
   "settingsLaunchTitle": "Launch",
   "@settingsLaunchTitle": {
