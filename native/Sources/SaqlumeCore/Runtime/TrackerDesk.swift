@@ -5671,11 +5671,6 @@ actor TrackerDesk {
         return true
     }
 
-    /// Stops task [item] for time on [stage], [worked] seconds of work
-    /// counted (task 72): it stays at work, a new wait begins, the feed says
-    /// so and the live holder hears to finish what runs and begin nothing
-    /// new. The events, which the caller gives `lastEvents`.
-    @discardableResult
     /// What the owner's go on gives at a stop for [reason] (task 288), the
     /// words of its note: as the first item of their Continue says it.
     static func goOnWords(_ reason: TrackerOverReason, limits: TrackerStageLimit) -> String {
@@ -5703,6 +5698,11 @@ actor TrackerDesk {
             + (was.isEmpty ? "" : " (was \(was))") + ": \(words)"
     }
 
+    /// Stops task [item] for time on [stage], [worked] seconds of work
+    /// counted (task 72): it stays at work, a new wait begins, the feed says
+    /// so and the live holder hears to finish what runs and begin nothing
+    /// new. The events, which the caller gives `lastEvents`.
+    @discardableResult
     private func stopForTime(
         _ item: TrackerItem, file: String, text: String, doc: TrackerDocument, stage: String, worked: Int,
         cycle: TrackerCycle, taken: (counts: [String: TrackerStageCount], dropping: String?, note: String)? = nil,
