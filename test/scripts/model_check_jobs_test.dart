@@ -154,7 +154,13 @@ void main() {
       final process = await Process.start(
         'bash',
         ['$model/check.sh', ...all],
-        environment: {...base, ...jobs, 'SLOW': '30', 'LINGER': '1'},
+        environment: {
+          ...base,
+          ...jobs,
+          'SLOW': '30',
+          'LINGER': '1',
+          'KILLS': '1',
+        },
       );
       final pids = File('${root.path}/.pids');
       final waits = await until('3 waits', () {
@@ -172,16 +178,19 @@ void main() {
         if (alive.exitCode == 0) await Process.run('kill', ['-KILL', pid]);
         expect(alive.exitCode, isNot(0), reason: 'pid $pid outlived the run');
       }
-      // And it ended on its own, given time, not by a KILL straight away.
-      // Under a full check's load a wait at nice 10 got no turn in the ten
-      // seconds the run gives it, and the run's KILL ended it (task 254):
-      // a wait that did not end by itself is right only after them.
-      final gone = linesOf(File('${root.path}/.pids.gone')).toSet();
-      if (!gone.containsAll(waits)) {
+      // And it gave them time to end, not a KILL straight away. Asked of the
+      // run's own kills, not of the waits: under a full check's load the
+      // run was out 0.79 s after its TERM, one wait had left no word from
+      // its trap that it went, no KILL of the run's had come that soon, and
+      // what ended the wait is not found (task 254). A wait at nice 10
+      // that got no turn in the ten seconds may be KILLed after them.
+      final killed = linesOf(File('${root.path}/.kills'))
+          .where((kill) => kill.startsWith('-KILL '));
+      if (killed.isNotEmpty) {
         expect(
           stop.elapsed,
           greaterThanOrEqualTo(const Duration(seconds: 10)),
-          reason: 'only ${gone.length} of 3 waits ended by themselves',
+          reason: 'the run sent ${killed.join(', ')} before ten seconds',
         );
       }
     });

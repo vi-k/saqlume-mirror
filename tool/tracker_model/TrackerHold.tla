@@ -147,7 +147,9 @@ VARIABLES
     stolen,   \* призрак: задачу живого процесса взял другой
     takenBy,  \* призрак: процесс, который последним взял задачу. Чей
               \* держатель, по id не скажешь: после /resume в другом
-              \* процессе один id был у двух
+              \* процессе один id был у двух. Без держателя — None:
+              \* свойства читают его только у задачи с держателем, а память
+              \* об ушедшем множила состояния (задача 250)
     slept,    \* мир: процесс выгружен, серый ряд его беседы свой
     grey      \* снимок: индекс id, который серый ряд процесса несёт; 0 —
               \* ряда нет
@@ -435,6 +437,9 @@ Hand(m) ==
                    goingOn, handing, hproc, status, req, ownRefused, seenRefused, stolen, takenBy,
                    sleepers>>
 
+(* Перенос одного переезда цикла. *)
+HandOne == \E m \in pending : Hand(m)
+
 (* HolderProcess: переезды цикла — одним отображением (задача 179, второе  *)
 (* решение, пункт 18). Держимое переходит по процессу, старый id не ищут;  *)
 (* память (heldBy, heldBefore) — по старому id, но всё сразу: кольцо        *)
@@ -470,6 +475,11 @@ HandAll ==
     /\ UNCHANGED <<pos, alive, wrote, seen, also, rowed, cycled, known,
                    goingOn, handing, hproc, status, req, ownRefused, seenRefused, stolen, takenBy,
                    sleepers>>
+
+(* Перенос переездов цикла: по одному без HolderProcess, разом с ним.     *)
+(* Одно действие, чтобы покрытие TLC требовало перенос в каждом мире, а не *)
+(* прощало тот из двух, которого мир не знает (задача 250).                *)
+Handing == IF HolderProcess THEN HandAll ELSE HandOne
 
 (* handedOn, в defer: старые id больше не живы. Без ProcessRule стол       *)
 (* забывает и перенос id, который этот цикл видит живым                    *)
@@ -615,8 +625,9 @@ Apply(p) ==
                     (r.st = "working" /\ held # None
                      /\ takenBy[i] \notin {None, p}
                      /\ (alive[takenBy[i]] \/ slept[takenBy[i]])))
-             /\ takenBy' = IF r.st = "working" THEN [takenBy EXCEPT ![i] = p]
-                           ELSE takenBy
+             /\ takenBy' = CASE r.st = "working" -> [takenBy EXCEPT ![i] = p]
+                              [] r.st = "open" -> [takenBy EXCEPT ![i] = None]
+                              [] OTHER -> takenBy
              /\ hproc' = [hproc EXCEPT ![i] =
                             CASE r.st = "working" -> IF HolderProcess THEN p ELSE None
                               [] r.st = "open" -> None
@@ -641,6 +652,7 @@ Release ==
                          IF i = E \/ (EpicOf(i) = E /\ holder[i] = h)
                          THEN heldBefore[i] \cup {h} ELSE heldBefore[i]]
          /\ hproc' = [i \in Items |-> IF holder'[i] = None THEN None ELSE hproc[i]]
+         /\ takenBy' = [i \in Items |-> IF holder'[i] = None THEN None ELSE takenBy[i]]
          /\ status' = [i \in Items |->
                          IF i = E THEN "open"
                          ELSE IF EpicOf(i) = E /\ holder[i] = h
@@ -648,7 +660,7 @@ Release ==
                               THEN "open" ELSE status[i]]
     /\ UNCHANGED <<pos, alive, wrote, seen, also, rowed, cycled, known,
                    goingOn, pending, handing, req, moved, ownRefused, seenRefused, stolen,
-                   heldBy, takenBy, sleepers>>
+                   heldBy, sleepers>>
 
 (* releaseHolder (задача 193): владелец удалил сессию, и всё, что держал   *)
 (* её id, отпущено — эпик, как Release, задача в работе — в open, на       *)
@@ -659,12 +671,13 @@ ReleaseHolder(h) ==
     /\ \E i \in Items : holder[i] = h
     /\ holder' = [i \in Items |-> IF holder[i] = h THEN None ELSE holder[i]]
     /\ hproc' = [i \in Items |-> IF holder[i] = h THEN None ELSE hproc[i]]
+    /\ takenBy' = [i \in Items |-> IF holder[i] = h THEN None ELSE takenBy[i]]
     /\ status' = [i \in Items |->
                     IF holder[i] = h /\ (i = E \/ status[i] = "working")
                     THEN "open" ELSE status[i]]
     /\ UNCHANGED <<pos, alive, wrote, seen, also, rowed, cycled, known,
                    goingOn, pending, handing, req, moved, ownRefused, seenRefused, stolen,
-                   memory, takenBy, sleepers>>
+                   memory, sleepers>>
 
 (* setStatus: done снимает держателя и запоминает его в heldBy; open       *)
 (* и deferred отпускают задачу, и её держатель уходит в heldBefore, как    *)
@@ -676,6 +689,7 @@ OwnerSets(i, s) ==
     /\ status' = [status EXCEPT ![i] = s]
     /\ holder' = [holder EXCEPT ![i] = None]
     /\ hproc' = [hproc EXCEPT ![i] = None]
+    /\ takenBy' = [takenBy EXCEPT ![i] = None]
     /\ heldBy' = [heldBy EXCEPT ![i] = IF s = "done" THEN holder[i] ELSE None]
     /\ heldBefore' =
          IF s = "done" THEN heldBefore
@@ -683,7 +697,7 @@ OwnerSets(i, s) ==
                  @ \cup ({holder[i], heldBy[i]} \ {None})]
     /\ UNCHANGED <<pos, alive, wrote, seen, also, rowed, cycled, known,
                    goingOn, pending, handing, req, moved, ownRefused, seenRefused, stolen,
-                   takenBy, sleepers>>
+                   sleepers>>
 
 ----------------------------------------------------------------------------
 
@@ -696,8 +710,7 @@ Next ==
     \/ \E p \in Procs : Clear(p) \/ Write(p) \/ Die(p) \/ Sleep(p) \/ Apply(p)
     \/ \E p \in Procs, i \in Items, s \in Statuses : Check(p, i, s)
     \/ Observe
-    \/ \E m \in pending : Hand(m)
-    \/ HandAll
+    \/ Handing
     \/ HandedOn
     \/ Restart
     \/ Release
@@ -705,6 +718,21 @@ Next ==
     \/ \E i \in Tasks, s \in {"open", "done", "deferred"} : OwnerSets(i, s)
 
 Spec == Init /\ [][Next]_vars
+
+(* Вид для TLC (задача 250): память о держателях (heldBy, heldBefore)       *)
+(* одним множеством id. Ни одно действие её не читает: она только          *)
+(* пополняется, переходит из heldBy в heldBefore той же задачи и           *)
+(* переименовывается по id одинаково у всех задач, а свойство              *)
+(* NoStrandedMemory спрашивает о каждом id в ней одно и то же. Состояния   *)
+(* с одним множеством ведут себя одинаково, и TLC считает их одним; иначе  *)
+(* раскладка памяти по задачам умножала мир в десятки раз.                 *)
+Remembered ==
+    UNION {heldBefore[i] : i \in Items} \cup ({heldBy[i] : i \in Items} \ {None})
+
+StateView ==
+    <<pos, alive, wrote, seen, also, rowed, cycled, known, goingOn,
+      pending, handing, holder, hproc, status, req, moved,
+      ownRefused, seenRefused, stolen, takenBy, slept, grey, Remembered>>
 
 ----------------------------------------------------------------------------
 (* Свойства *)

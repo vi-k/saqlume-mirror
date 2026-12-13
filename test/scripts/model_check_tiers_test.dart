@@ -259,10 +259,13 @@ void main() {
       // tier. Task 179 adds resume_before to the tracker's fast tier and
       // resume to its full one. Task 143 puts the small worlds of the stages
       // model in the fast tier; its whole worlds run by name only. Task 269
-      // adds limits_findings, the limits with the results of review.
+      // adds limits_findings, the limits with the results of review. Task
+      // 250 adds ring_before and shared_before to the fast tier and the
+      // holder worlds of task 179 and asleep of task 277 to the full one.
       const trackerFast =
           'worlds: claude claude_restart codex codex_rules codex_restart '
-          'codex_forgetful before resume_before stages_l stages_l_trial '
+          'codex_forgetful before resume_before ring_before shared_before '
+          'stages_l stages_l_trial '
           'stages_l_gone stages_t stages_t_trial stages_e stages_broken '
           'stages_selfclose stages_earlyword releases releases_broken waits '
           'offers limits limits_findings';
@@ -276,18 +279,25 @@ void main() {
           .where((line) => line.trim().isNotEmpty)
           .toList();
 
-      test('the tracker: fast leaves resume and the mutants', () async {
-        final result = await run('tracker', []);
-        expect(result.exitCode, 0, reason: '${result.stdout}${result.stderr}');
-        final lines = linesOf(result);
-        expect(lines.first, trackerFast);
-        expect(lines, isNot(contains(startsWith('mutants: '))));
-        expect(lines.sublist(1), [
-          'fast level; left to the full level (check.sh full): '
-              'resume mutants',
-          'all checks passed',
-        ]);
-      });
+      test(
+        'the tracker: fast leaves the long worlds and the mutants',
+        () async {
+          final result = await run('tracker', []);
+          expect(
+            result.exitCode,
+            0,
+            reason: '${result.stdout}${result.stderr}',
+          );
+          final lines = linesOf(result);
+          expect(lines.first, trackerFast);
+          expect(lines, isNot(contains(startsWith('mutants: '))));
+          expect(lines.sublist(1), [
+            'fast level; left to the full level (check.sh full): '
+                'resume holder holder_ring holder_shared asleep mutants',
+            'all checks passed',
+          ]);
+        },
+      );
 
       test(
         'the tracker: full runs them, the mutants after the worlds',
@@ -303,7 +313,10 @@ void main() {
             reason: '${result.stdout}${result.stderr}',
           );
           final lines = linesOf(result);
-          expect(lines.first, '$trackerFast resume');
+          expect(
+            lines.first,
+            '$trackerFast resume holder holder_ring holder_shared asleep',
+          );
           expect(lines.sublist(1), [
             'full level',
             'all checks passed',

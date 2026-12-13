@@ -9,8 +9,8 @@
 # limits of a stage's rounds and time (TrackerStageLimits.tla, root
 # MCStageLimits.tla, the world limits, task 72).
 # The runs that walk the rules the code and the design have (claude,
-# claude_restart, codex_rules, codex_restart, resume, the stages worlds,
-# releases, waits, offers, limits)
+# claude_restart, codex_rules, codex_restart, resume, holder, holder_shared,
+# holder_ring, the stages worlds, releases, waits, offers, limits)
 # ask that every property holds and that every action of the model fires at
 # least once, so the model is not empty; a small world of the stages model is
 # excused the actions its line "\* never:" names, and every action must move
@@ -21,6 +21,8 @@
 # codex_forgetful, a restart of the helper forgetting the threads of Codex
 # windows, as the code did before 2026-12-02; resume_before, a conversation
 # /resume'd in another process under the rules the code had before task 179;
+# ring_before and shared_before, two live processes on one conversation
+# without the holder as a pair of id and process (task 179);
 # stages_broken, stages_selfclose,
 # stages_earlyword and releases_broken, a desk with a bug planted, so
 # GateHeld, AgentDoneOnlyOnOwnersWord and PublishOnlyAsAccepted still catch
@@ -70,7 +72,7 @@ root_module() {
 # the review of task 143). An action added to a model goes here too.
 model_actions() {
   case "$1" in
-    MC.tla) echo "Apply Check Clear Die HandAll HandedOn Next Observe OwnerSets Release ReleaseHolder Restart Sleep Write" ;;
+    MC.tla) echo "Apply Check Clear Die HandedOn Handing Observe OwnerSets Release ReleaseHolder Restart Sleep Write" ;;
     MCStages.tla) echo "Accept AgentUndefer Close Defer DoneBegin DoneEnd Drop GiveUp HandOver LetGoEpic Mode NamingWords NamingWordsEpic NamingWordsGate Release ReturnTo Retype SayBack See SetStageBegin SetStageEnd TakeTask Undefer Words WordsEpic WordsGate" ;;
     MCReleases.tla) echo "Accept Close Done Drop Mode Move NewRelease Reopen Stage Switch" ;;
     MCWaits.tla) echo "AgentWait Close Defer GiveUp HandOver Lead Lift OwnerWait Return Say Step Take" ;;
@@ -85,6 +87,7 @@ expected_violation() {
     codex | before) echo NoOwnRefusal ;;
     codex_forgetful) echo NoStrandedHold ;;
     resume_before) echo NoStealFromLive ;;
+    ring_before | shared_before) echo HeldByTaker ;;
     stages_broken) echo GateHeld ;;
     stages_selfclose | stages_earlyword) echo AgentDoneOnlyOnOwnersWord ;;
     releases_broken) echo PublishOnlyAsAccepted ;;
@@ -276,13 +279,14 @@ run_mutants() {
 }
 
 # The fast tier, for a task as it works: every world, the small ones of the
-# stages model among them, but resume of the holder model (25 min, 18
-# million states); the full tier, at a task's check, adds it and runs every
-# mutant after (task 144). The two whole worlds of the stages model, stages
-# and stages_trial, run by name only: the small ones check what they do
-# (task 143).
-FAST_WORLDS=(claude claude_restart codex codex_rules codex_restart codex_forgetful before resume_before "${SMALL_STAGES[@]}" stages_broken stages_selfclose stages_earlyword releases releases_broken waits offers limits limits_findings)
-FULL_WORLDS=("${FAST_WORLDS[@]}" resume)
+# stages model among them, but the long ones of the holder model, resume,
+# the holder* worlds of task 179 and asleep of task 277 (5 to 10 min each,
+# 12 to 19 million states; task 250); the full tier, at a task's check,
+# adds them and runs every mutant after (task 144). The two whole worlds of
+# the stages model, stages and stages_trial, run by name only: the small
+# ones check what they do (task 143).
+FAST_WORLDS=(claude claude_restart codex codex_rules codex_restart codex_forgetful before resume_before ring_before shared_before "${SMALL_STAGES[@]}" stages_broken stages_selfclose stages_earlyword releases releases_broken waits offers limits limits_findings)
+FULL_WORLDS=("${FAST_WORLDS[@]}" resume holder holder_ring holder_shared asleep)
 model_tier_configs "$@"
 
 # Checks one world, or a mutant (mutants/<name>); 0 when it holds what it
@@ -345,11 +349,6 @@ check_world() {
   fi
   if grep -q 'Codex <- MCNoCodex' "${config}.cfg"; then
     never="${never//Write /}"
-  fi
-  # Without the holder as a pair of id and process (task 179) the moves of
-  # one cycle go one by one (Hand), never all at once.
-  if grep -q 'HolderProcess = FALSE' "${config}.cfg"; then
-    never="${never//HandAll /}"
   fi
   # Without a sleeping holder (task 277) no session is unloaded.
   if grep -q 'Sleeping = FALSE' "${config}.cfg"; then

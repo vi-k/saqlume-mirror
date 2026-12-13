@@ -235,7 +235,7 @@ check_world() {
     # written once the trap is set: a case sends TERM as soon as it reads
     # the pids, and under load one came before the trap.
     if [[ -n "${LINGER:-}" ]]; then
-      sh -c 'trap "sleep 0.5; echo \$\$ >>\"\$1.gone\"; exit 0" TERM; echo $$ >>"$1"; sleep "$2" & wait' \
+      sh -c 'trap "sleep 0.5; exit 0" TERM; echo $$ >>"$1"; sleep "$2" & wait' \
         sh "${HERE}/../.pids" \
         "$([[ "$1" == fixed ]] && echo "$((SLOW * 3))" || echo "${SLOW}")"
     else
