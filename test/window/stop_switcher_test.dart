@@ -22,6 +22,7 @@ void main() {
                 sign: const SizedBox(),
                 name: 'saqlume#166',
                 colour: null,
+                tab: null,
                 where: long,
               ),
             ],
@@ -69,6 +70,7 @@ void main() {
                 sign: const SizedBox(),
                 name: name,
                 colour: null,
+                tab: null,
                 where: 'pr',
               ),
             ],
@@ -89,5 +91,52 @@ void main() {
       );
       expect(paragraph.didExceedMaxLines, isFalse, reason: text);
     }
+  });
+
+  // The review of task 293: one text of the name and the tab cut the tab
+  // first, and two tabs of one place under a long name read the same.
+  testWidgets('under a name longer than the window each tab keeps its name', (
+    tester,
+  ) async {
+    final long = 'W' * 240;
+    RenderParagraph paragraph(String text) =>
+        tester.renderObject<RenderParagraph>(
+          find
+              .descendant(
+                of: find.byType(StopSwitcher),
+                matching: find.byWidgetPredicate(
+                  (widget) =>
+                      widget is RichText && widget.text.toPlainText() == text,
+                ),
+              )
+              .first,
+        );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: saqlumeTheme,
+        home: Scaffold(
+          body: StopSwitcher(
+            rows: [
+              for (final file in ['notes.md', 'plan.md'])
+                (
+                  stop: file,
+                  sign: const SizedBox(),
+                  name: long,
+                  colour: null,
+                  tab: file,
+                  where: 'saqlume',
+                ),
+            ],
+            at: 0,
+            onPick: (_) {},
+          ),
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    for (final file in ['notes.md', 'plan.md']) {
+      expect(paragraph(': $file').didExceedMaxLines, isFalse, reason: file);
+    }
+    expect(paragraph(long).didExceedMaxLines, isTrue);
   });
 }

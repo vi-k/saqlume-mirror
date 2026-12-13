@@ -41,7 +41,6 @@ class CentreApp extends StatefulWidget {
     this.aside,
     this.tracker,
     this.onCloseItem,
-    this.onCloseProject,
     this.todo,
   });
 
@@ -77,9 +76,6 @@ class CentreApp extends StatefulWidget {
   /// The close of an item's page, the window's to do; nothing unless a case
   /// watches it.
   final ValueChanged<String>? onCloseItem;
-
-  /// The close of a project's page's first tab, by its folder (task 41).
-  final ValueChanged<String>? onCloseProject;
 
   /// The To Do the right panel shows, for a case that reads which project
   /// it follows; one of the app's own otherwise.
@@ -146,7 +142,6 @@ class _CentreAppState extends State<CentreApp> {
           windowInSight: widget.windowInSight,
           tracker: widget.tracker,
           onCloseItem: widget.onCloseItem,
-          onCloseProject: widget.onCloseProject,
         ),
       ),
     ),

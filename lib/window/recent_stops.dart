@@ -6,86 +6,130 @@ import '../app/dashboard_section.dart';
 /// pages joined the consoles in task 166: «нужен общий стек и для сессий, и
 /// для задач», and «пусть страницы разделов тоже входят» (the owner,
 /// 2026-12-07).
+///
+/// Each on one of its place's tabs, [tab]: «между вкладками на одной
+/// странице переключаться по Ctrl-Tab нельзя. надо сделать» (the owner,
+/// task 293). Two stops of one place on two tabs are two stops.
 sealed class CentreStop {
-  const CentreStop();
+  const CentreStop({this.tab});
+
+  /// The tab of the place shown: null for the place's own, the console or
+  /// the page itself; [conversationTab] for a session's Conversation;
+  /// otherwise the path of a file's or a tracker item's tab, as
+  /// `FileTabs.files` holds it.
+  final String? tab;
+
+  /// The place, on its own tab.
+  CentreStop get place => tab == null ? this : withTab(null);
+
+  /// The same place on [tab].
+  CentreStop withTab(String? tab);
+
+  /// Whether [other] is the same place, on whatever tab.
+  bool samePlace(CentreStop other) => other.place == place;
+
+  String get _onTab => tab == null ? '' : ' on $tab';
 }
 
+/// The tab of a session's Conversation, as [CentreStop.tab] names it: no
+/// path of a file, which is absolute, nor of a tracker's tab, which starts
+/// `tracker:`.
+const conversationTab = 'conversation:';
+
 final class ConsoleStop extends CentreStop {
-  const ConsoleStop(this.job);
+  const ConsoleStop(this.job, {super.tab});
   final String job;
 
   @override
-  bool operator ==(Object other) => other is ConsoleStop && other.job == job;
+  ConsoleStop withTab(String? tab) => ConsoleStop(job, tab: tab);
 
   @override
-  int get hashCode => job.hashCode;
+  bool operator ==(Object other) =>
+      other is ConsoleStop && other.job == job && other.tab == tab;
 
   @override
-  String toString() => 'ConsoleStop($job)';
+  int get hashCode => Object.hash(job, tab);
+
+  @override
+  String toString() => 'ConsoleStop($job$_onTab)';
 }
 
 final class TerminalStop extends CentreStop {
-  const TerminalStop(this.id);
+  const TerminalStop(this.id, {super.tab});
   final String id;
 
   @override
-  bool operator ==(Object other) => other is TerminalStop && other.id == id;
+  TerminalStop withTab(String? tab) => TerminalStop(id, tab: tab);
 
   @override
-  int get hashCode => id.hashCode;
+  bool operator ==(Object other) =>
+      other is TerminalStop && other.id == id && other.tab == tab;
 
   @override
-  String toString() => 'TerminalStop($id)';
+  int get hashCode => Object.hash(id, tab);
+
+  @override
+  String toString() => 'TerminalStop($id$_onTab)';
 }
 
 /// The page of a tracker item, by its tab's path (`trackerTabPath`), as
 /// `AppController.centreItem` holds it: a task of an epic stands at its
-/// epic's page, and so is no stop of its own.
+/// epic's page, on the task's tab there.
 final class ItemStop extends CentreStop {
-  const ItemStop(this.path);
+  const ItemStop(this.path, {super.tab});
   final String path;
 
   @override
-  bool operator ==(Object other) => other is ItemStop && other.path == path;
+  ItemStop withTab(String? tab) => ItemStop(path, tab: tab);
 
   @override
-  int get hashCode => path.hashCode;
+  bool operator ==(Object other) =>
+      other is ItemStop && other.path == path && other.tab == tab;
 
   @override
-  String toString() => 'ItemStop($path)';
+  int get hashCode => Object.hash(path, tab);
+
+  @override
+  String toString() => 'ItemStop($path$_onTab)';
 }
 
 /// The page of a project, by its folder as the snapshot writes it, as
 /// `AppController.centreProject` holds it (task 41).
 final class ProjectStop extends CentreStop {
-  const ProjectStop(this.folder);
+  const ProjectStop(this.folder, {super.tab});
   final String folder;
 
   @override
+  ProjectStop withTab(String? tab) => ProjectStop(folder, tab: tab);
+
+  @override
   bool operator ==(Object other) =>
-      other is ProjectStop && other.folder == folder;
+      other is ProjectStop && other.folder == folder && other.tab == tab;
 
   @override
-  int get hashCode => folder.hashCode;
+  int get hashCode => Object.hash(folder, tab);
 
   @override
-  String toString() => 'ProjectStop($folder)';
+  String toString() => 'ProjectStop($folder$_onTab)';
 }
 
 /// The page of a section: Overview, Incidents, World or Settings.
 final class SectionStop extends CentreStop {
-  const SectionStop(this.section);
+  const SectionStop(this.section, {super.tab});
   final DashboardSection section;
 
   @override
+  SectionStop withTab(String? tab) => SectionStop(section, tab: tab);
+
+  @override
   bool operator ==(Object other) =>
-      other is SectionStop && other.section == section;
+      other is SectionStop && other.section == section && other.tab == tab;
 
   @override
-  int get hashCode => section.hashCode;
+  int get hashCode => Object.hash(section, tab);
 
   @override
-  String toString() => 'SectionStop(${section.name})';
+  String toString() => 'SectionStop(${section.name}$_onTab)';
 }
 
 /// Control-Tab's order: the stops the centre has shown, the latest first,
@@ -226,24 +270,21 @@ final class RecentStops {
     return true;
   }
 
-  /// [stop] closed by the owner: it leaves the order, the round on, which
-  /// keeps standing on the stop it stood on, or on none when that was
-  /// [stop], and Esc no longer goes back to it. An item's page closed by its
-  /// cross: task 238, requirement 9, «Страница вместе с открытыми на ней
-  /// вкладками уходит из стека Ctrl-Tab».
+  /// The place of [stop] closed by the owner, with all its tabs: they
+  /// leave the order, the round on, which keeps standing on the stop it
+  /// stood on, or on none when that was one of them, and Esc no longer
+  /// goes back to it. An item's page closed by its cross: task 238,
+  /// requirement 9, «Страница вместе с открытыми на ней вкладками уходит из
+  /// стека Ctrl-Tab».
   void forget(CentreStop stop) {
-    _order.remove(stop);
-    if (_began == stop) _began = null;
+    bool gone(CentreStop other) => other.samePlace(stop);
+    _order.removeWhere(gone);
+    if (_began case final began? when gone(began)) _began = null;
     final round = _round;
     if (round == null) return;
-    final at = round.indexOf(stop);
-    if (at < 0) return;
-    round.removeAt(at);
-    _at = switch (_at) {
-      final here when here == at => -1,
-      final here when here > at => here - 1,
-      final here => here,
-    };
+    final stood = _at < 0 ? null : round[_at];
+    round.removeWhere(gone);
+    _at = stood == null ? -1 : round.indexOf(stood);
   }
 
   /// Control let go: the round ends, and the stop the centre shows,

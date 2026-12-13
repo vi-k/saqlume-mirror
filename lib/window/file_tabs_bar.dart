@@ -146,9 +146,9 @@ class FileTabsBar extends StatelessWidget {
   final void Function(String path, int to) onMove;
   final ValueChanged<String> onClose;
 
-  /// The close of the first tab, of a page that can go: an item's
-  /// ([item]; task 238, requirement 9) or a project's (task 41). The page
-  /// goes, with its tabs. A section's page has none.
+  /// The close of the first tab, of a page that can go: an item's ([item];
+  /// task 238, requirement 9). The page goes, with its tabs. A section's
+  /// page has none, and a project's none since task 293.
   final VoidCallback? onClosePage;
   final ValueChanged<String> onEdit;
   final ValueChanged<String> onReveal;

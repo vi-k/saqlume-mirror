@@ -112,7 +112,6 @@ class CentrePages extends StatefulWidget {
     this.quitAsking,
     this.onQuitGo,
     this.onCloseItem,
-    this.onCloseProject,
   });
 
   final AppController controller;
@@ -156,10 +155,6 @@ class CentrePages extends StatefulWidget {
   /// tab's path it is given (task 238, requirement 9): the window lets the
   /// page go with its tabs, out of its stops, and shows what was before.
   final ValueChanged<String>? onCloseItem;
-
-  /// The close of the first tab of a project's page, given its folder, as
-  /// [onCloseItem] (task 41).
-  final ValueChanged<String>? onCloseProject;
 
   @override
   State<CentrePages> createState() => _CentrePagesState();
@@ -956,18 +951,15 @@ class _CentrePagesState extends State<CentrePages> {
       onShow: (path) => path == null ? _showConsole(key) : _pressTab(key, path),
       onMove: (path, to) => widget.window.moveFileTab(key, path, to),
       onClose: (path) => _closeTab(key, path),
+      // An item's page closes with its first tab; a project's does not:
+      // «у таба страницы проекта убрать крестик - страницу проекта нельзя
+      // закрыть» (the owner, task 293).
       onClosePage: switch ((
         centreItemShown(controller, conductor),
         widget.onCloseItem,
       )) {
         (final item?, final close?) => () => _closePage(item, close),
-        _ => switch ((
-          centreProjectShown(controller, conductor),
-          widget.onCloseProject,
-        )) {
-          (final folder?, final close?) => () => close(folder),
-          _ => null,
-        },
+        _ => null,
       },
       onEdit: (path) {
         final file = _onDisk(path, folder: false);

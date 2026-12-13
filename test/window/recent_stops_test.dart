@@ -298,5 +298,59 @@ void main() {
       recent.forget(b);
       expect(recent.cancel(), isNull);
     });
+
+    // Task 238, requirement 9: «Страница вместе с открытыми на ней
+    // вкладками уходит из стека Ctrl-Tab».
+    test('takes every tab of its place with it, in a round too', () {
+      const page = ItemStop('tracker:/p#1');
+      final file = page.withTab('/p/notes.md');
+      final recent = RecentStops()
+        ..shown(a)
+        ..shown(page)
+        ..shown(file)
+        ..shown(b);
+      final open = <CentreStop>[a, b, page, file];
+      expect(recent.step(open: open, current: b), file);
+      expect(recent.step(open: open, current: file), page);
+      expect(recent.step(open: open, current: page), a);
+      recent.forget(page.withTab('/p/other.md'));
+      expect(recent.round, [b, a]);
+      expect(recent.at, 1, reason: 'still on a');
+      expect(recent.order, [b, a]);
+    });
+  });
+
+  /// Task 293: «между вкладками на одной странице переключаться по Ctrl-Tab
+  /// нельзя. надо сделать».
+  group('tabs', () {
+    test('of one place are stops of their own, each in its turn', () {
+      final console = a.withTab(conversationTab);
+      final file = a.withTab('/p/notes.md');
+      expect(console, isNot(a));
+      expect(file.place, a);
+      expect(file.samePlace(console), isTrue);
+      expect(file.samePlace(b), isFalse);
+      final recent = RecentStops()
+        ..shown(a)
+        ..shown(b)
+        ..shown(file);
+      final open = <CentreStop>[a, console, file, b];
+      // Back to b, then a on its own tab, then its Conversation never shown.
+      expect(recent.step(open: open, current: file), b);
+      expect(recent.step(open: open, current: b), a);
+      expect(recent.step(open: open, current: a), console);
+      recent.settle(console);
+      expect(recent.order.first, console);
+    });
+
+    test('a page and its tab are told apart in the order', () {
+      const settings = SectionStop(DashboardSection.settings);
+      final file = settings.withTab('/p/workflow.md');
+      final recent = RecentStops()
+        ..shown(settings)
+        ..shown(file);
+      expect(recent.order, [file, settings]);
+      expect(recent.step(open: [settings, file], current: file), settings);
+    });
   });
 }

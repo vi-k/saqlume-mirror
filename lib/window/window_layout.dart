@@ -1602,11 +1602,6 @@ final class WindowLayout {
   WindowLayout withItemPageClosed(String path) =>
       _withFileTabs(trackerPageKey(path), null);
 
-  /// The page of the project in [folder] closed, the tabs open on it with
-  /// it, as an item's ([withItemPageClosed]; task 41).
-  WindowLayout withProjectPageClosed(String folder) =>
-      _withFileTabs(projectPageKey(folder), null);
-
   /// The tracker's tab [path] moved from the row or page [from] to [to],
   /// last there, not shown: a task gone to another epic (task 125). The
   /// same layout when [from] has no such tab.

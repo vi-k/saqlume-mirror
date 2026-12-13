@@ -298,11 +298,6 @@ final class WindowController extends ChangeNotifier {
   /// [WindowLayout.withItemPageClosed].
   void closeItemPage(String path) => _change(_layout.withItemPageClosed(path));
 
-  /// The page of the project in [folder] closed, with its tabs: see
-  /// [WindowLayout.withProjectPageClosed].
-  void closeProjectPage(String folder) =>
-      _change(_layout.withProjectPageClosed(folder));
-
   /// The tracker's tasks each row's session holds now, pinned beside its
   /// console: see [WindowLayout.withTasksHeld]. Asked on every snapshot, so
   /// a layout with nothing to change is not even compared.

@@ -69,7 +69,8 @@ import '../todo/todo_book.dart';
 import '../todo/todo_pane.dart';
 import '../todo/todo_text.dart';
 import '../tracker/tracker_book.dart';
-import '../tracker/tracker_model.dart' show trackerPageKey, trackerTabOf;
+import '../tracker/tracker_model.dart'
+    show isTrackerTab, trackerPageKey, trackerTabOf;
 import '../tracker/tracker_row_parts.dart'
     show trackerTypeColour, trackerTypeSign;
 import '../tracker/tracker_task_view.dart';
@@ -81,6 +82,7 @@ import 'code_editors.dart';
 import 'consent_request.dart';
 import 'edit_menu.dart';
 import 'file_drop.dart';
+import 'file_tabs_bar.dart' show FileTabsBar;
 import 'lease_grant_teller.dart';
 import 'old_versions_strip.dart';
 import 'panel_tab.dart';
@@ -587,7 +589,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     }
     final controller = widget.controller;
     _paintTerminals();
-    _recent.shown(_centreStop);
+    // Once the centre has settled: a press shows the place, then its tab
+    // (the review of task 293).
+    _noteSoon();
     _keepStops();
     // A page in the centre: the console it showed goes out of sight, and one
     // whose viewer has left goes for good. A launch lives on to its job.
@@ -769,9 +773,19 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   }
 
   /// What the centre shows, as Control-Tab counts it: a console, a
-  /// terminal, a tracker item's page or a section's page (task 166). A
-  /// launch is no stop.
+  /// terminal, a tracker item's page or a section's page (task 166), on the
+  /// tab of it shown (task 293). A launch is no stop.
   CentreStop? get _centreStop {
+    final place = _centrePlace;
+    // The key by the place the controller names, not by the console the
+    // conductor shows: on the way from one console to another the
+    // controller names the new one first, and the tab of the old one went
+    // to the new (the review of task 293).
+    return place?.withTab(_tabShown(place));
+  }
+
+  /// The place the centre shows, on its own tab; none over a launch.
+  CentreStop? get _centrePlace {
     final controller = widget.controller;
     if (controller.centreTerminal case final id?) return TerminalStop(id);
     if (controller.centreJob case final job?) return ConsoleStop(job);
@@ -783,11 +797,116 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     return SectionStop(controller.section);
   }
 
+  /// The tab shown over [place], as [CentreStop.tab] names it: the file or
+  /// the item shown, the Conversation over the whole console
+  /// ([HistoryDrawerPlace.full]), or the place's own.
+  String? _tabShown(CentreStop place) {
+    final layout = widget.window.layout;
+    final key = _tabsKeyOf(place);
+    if (layout.fileTabs[key]?.shown case final path?) return path;
+    return _talks(place) && layout.historyDrawerOf(key).full
+        ? conversationTab
+        : null;
+  }
+
+  /// Whether [place] has a Conversation's tab, as its bar draws one: while
+  /// the helper lists the session of a conversation's console, or codex in
+  /// a terminal (the review of task 293).
+  bool _talks(CentreStop place) {
+    final rows = widget.controller.agentRows;
+    return switch (place) {
+      ConsoleStop(:final job) => switch (widget.consoles.consoles
+          .where((console) => console.job == job)
+          .firstOrNull) {
+        final console? => consoleRow(console, rows) != null,
+        null => false,
+      },
+      TerminalStop(:final id) => switch (widget.consoles.terminal(id)) {
+        final terminal? => codexRowOn(terminal, rows) != null,
+        null => false,
+      },
+      _ => false,
+    };
+  }
+
+  /// The key the tabs of [place] go by, as [centreFilesKey] has it while the
+  /// centre shows it: a terminal with codex in it by its conversation.
+  String _tabsKeyOf(CentreStop place) => switch (place) {
+    ConsoleStop(:final job) => 'job:$job',
+    TerminalStop(:final id) => switch (widget.consoles.terminal(id)) {
+      final terminal? => switch (codexThreadOn(
+        terminal,
+        widget.controller.agentRows,
+      )) {
+        final thread? => 'thread:$thread',
+        null => 'terminal:$id',
+      },
+      null => 'terminal:$id',
+    },
+    ItemStop(:final path) => trackerPageKey(path),
+    ProjectStop(:final folder) => projectPageKey(folder),
+    SectionStop(:final section) => pageFilesKey(section),
+  };
+
+  /// The stops of [place], one on each of its tabs in the bar's order: its
+  /// own, the Conversation where it has one, the items' and the files'
+  /// ([FileTabsBar.orderOf]). «Ctrl-Tab должен включать в себя все
+  /// открываемые вкладки» (the owner, task 293).
+  List<CentreStop> _tabsOf(CentreStop place) {
+    final key = _tabsKeyOf(place);
+    final tabs = widget.window.layout.fileTabs[key];
+    return [
+      place,
+      if (_talks(place)) place.withTab(conversationTab),
+      if (tabs != null)
+        for (final path in FileTabsBar.orderOf(tabs, _tracker))
+          place.withTab(path),
+    ];
+  }
+
+  /// The stop last told to [_recent] as shown.
+  CentreStop? _noted;
+
+  /// The pages the centre has shown in this run, each on its own tab,
+  /// while they are still there: what makes a page a place Control-Tab
+  /// goes to, with all its tabs, whichever of them was shown (task 293).
+  final _pagesShown = <CentreStop>{};
+
+  /// A tab shown is a stop shown (task 293), once the centre has settled:
+  /// a place shown comes before its tab, which a press sets after it; and
+  /// a tab closed shows its neighbour, or the Conversation, in a second
+  /// change, and the tab between them was never seen (the review of task
+  /// 293). A tab set on another place, as [_showStop] sets one before it
+  /// shows the place, is none.
+  void _noteSoon() {
+    if (_noteDue) return;
+    _noteDue = true;
+    scheduleMicrotask(() {
+      _noteDue = false;
+      if (mounted && _centreStop != _noted) _noteShown();
+    });
+  }
+
+  /// Whether [_noteSoon] waits.
+  var _noteDue = false;
+
+  /// The centre's stop is the latest, and a page it shows is open.
+  void _noteShown() {
+    final stop = _centreStop;
+    _noted = stop;
+    _recent.shown(stop);
+    if (stop case final page?
+        when page is! ConsoleStop && page is! TerminalStop) {
+      _pagesShown.add(page.place);
+    }
+  }
+
   /// What Control-Tab goes through: the conversations the window has a
   /// console on and its terminals, codex's among them, in the order they
   /// were opened, then the pages the centre has shown that are still there
-  /// (task 166). A page is open once shown; an item's page closed by its
-  /// close leaves the stops at once ([_closeItemPage], task 238).
+  /// (task 166), each place on every tab it has open ([_tabsOf], task 293).
+  /// A page is open once shown; an item's page closed by its close leaves
+  /// the stops at once ([_closeItemPage], task 238).
   ///
   /// A session the owner does not watch is passed by, its console or the
   /// terminal it runs in: his word of 2026-10-27, «Ctrl-Tab пусть
@@ -821,12 +940,11 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       for (final console in widget.consoles.consoles)
         if (console.job case final job?
             when !unwatched.any((row) => row.jobId == job))
-          ConsoleStop(job),
+          ..._tabsOf(ConsoleStop(job)),
       for (final terminal in widget.consoles.shellTerminals)
-        if (watched(terminal)) TerminalStop(terminal.id),
-      for (final stop in _recent.order)
-        if (stop is ItemStop || stop is ProjectStop || stop is SectionStop)
-          if (_stillOpen(stop)) stop,
+        if (watched(terminal)) ..._tabsOf(TerminalStop(terminal.id)),
+      for (final page in _pagesShown)
+        if (_placeOpen(page)) ..._tabsOf(page),
     ];
   }
 
@@ -892,6 +1010,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       });
       return;
     }
+    // A page that went — its item taken by a session, its project's
+    // folder gone — is open again only once the centre shows it again.
+    _pagesShown.removeWhere((page) => !_placeOpen(page));
     if (_recent.keep(
           _standingStops,
           walked: _openStops,
@@ -939,6 +1060,20 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
           final part? when part != '~' => part,
           _ => null,
         };
+    // The tab as its bar names it (task 293): a console's own as «Console»,
+    // a page itself by none, its name being the page's.
+    String? tabName(CentreStop stop) => switch (stop.tab) {
+      null when stop is ConsoleStop || stop is TerminalStop =>
+        words.fileTabConsole,
+      null => null,
+      conversationTab => words.viewHistory,
+      final path when isTrackerTab(path) => trackerTabLabel(
+        words,
+        _tracker,
+        path,
+      ),
+      final path => path.split('/').last,
+    };
     SwitcherRow row(CentreStop stop) {
       switch (stop) {
         // The session's mark as its row in the Agents block draws it, its
@@ -967,6 +1102,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
                 ? (agent == null ? job : panelLabel(agent))
                 : consoleAgentName(console, rows),
             colour: sessionNameColour(context, agent?.id),
+            tab: tabName(stop),
             where: lastPart(agent?.cwd ?? console?.folder),
           );
         // As the terminal's row draws it: lit while its shell runs
@@ -988,6 +1124,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
             name:
                 widget.consoles.shellTerminalNames[id] ?? terminal?.name ?? id,
             colour: SessionSectionsScope.terminalsOf(context).words(brightness),
+            tab: tabName(stop),
             where: terminal?.facts?.project ?? lastPart(terminal?.folder),
           );
         // The sign of its type in its colour, as its tracker row has it; its
@@ -1014,6 +1151,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
                   ),
             name: trackerTabLabel(words, _tracker, path),
             colour: heldTaskWords(brightness),
+            tab: tabName(stop),
             where: lastPart(tab?.project),
           );
         // The sign of a folder's section, as its heading has it, and the
@@ -1024,6 +1162,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
             sign: AgentMark(AgentSign.folder, color: still),
             name: lastPart(folder) ?? folder,
             colour: null,
+            tab: tabName(stop),
             where: null,
           );
         case SectionStop(:final section):
@@ -1037,6 +1176,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
             }, color: still),
             name: section.label(words),
             colour: null,
+            tab: tabName(stop),
             where: null,
           );
       }
@@ -1047,23 +1187,48 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     ];
   }
 
-  /// The centre shows [stop], as a press on its row would.
-  void _showStop(CentreStop stop) {
+  /// The centre shows [stop], as a press on its row would, on its tab: set
+  /// in the layout first, for the place to come up on it (task 293). Not
+  /// [onItsTab], the place on the tab it shows.
+  void _showStop(CentreStop stop, {bool onItsTab = true}) {
+    if (onItsTab) _showTab(stop);
     switch (stop) {
       case ConsoleStop(:final job):
         unawaited(_host.openConsole(job));
       case TerminalStop(:final id):
         _host.showTerminal(id);
-      // The page as it was left, on the tab it showed: not as a press on
-      // its row, which shows the item's own tab.
+      // The page on the stop's tab: not as a press on its row, which shows
+      // the item's own tab.
       case ItemStop(:final path):
         widget.controller.showItem(path);
       case ProjectStop(:final folder):
         widget.controller.showProject(folder);
-      // On the file open over it, if one was: not as ⌘1 to ⌘3, which show
-      // the page itself.
+      // On the stop's tab, a file open over it too: not as ⌘1 to ⌘3, which
+      // show the page itself.
       case SectionStop(:final section):
         widget.controller.openSection(section);
+    }
+  }
+
+  /// [stop]'s tab shown over its place in the layout: a file's or an
+  /// item's, the Conversation over the whole console, or the place's own,
+  /// as a press on that tab shows it.
+  void _showTab(CentreStop stop) {
+    final window = widget.window;
+    final key = _tabsKeyOf(stop.place);
+    final tab = stop.tab;
+    // A file's tab leaves the Conversation under it as a press on the tab
+    // does, to come back to when it closes (the review of task 293).
+    if (_talks(stop.place) && (tab == null || tab == conversationTab)) {
+      final drawer = window.layout.historyDrawerOf(key);
+      final full = tab == conversationTab;
+      if (drawer.full != full) {
+        window.setHistoryDrawerOf(key, drawer.copyWith(full: full));
+      }
+    }
+    final path = tab == conversationTab ? null : tab;
+    if (window.layout.fileTabs[key]?.shown != path) {
+      window.showFileTab(key, path);
     }
   }
 
@@ -1083,15 +1248,15 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     final controller = widget.controller;
     final fileOver =
         widget.window.layout.fileTabs[pageFilesKey(section)]?.shown != null;
-    if (_centreStop case final here?
+    if (_centrePlace case final here?
         when here is ConsoleStop || here is TerminalStop) {
       _underPage = here;
     } else if (controller.section == section &&
         !controller.centreLaunches &&
         !fileOver &&
         _underPage != null &&
-        _stillOpen(_underPage!)) {
-      _showStop(_underPage!);
+        _placeOpen(_underPage!)) {
+      _showStop(_underPage!, onItsTab: false);
       return;
     }
     _pageItself(section);
@@ -1110,16 +1275,18 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     }
   }
 
-  /// What the centre showed when [_pagePressed] last took it to a page.
+  /// The place the centre showed when [_pagePressed] last took it to a
+  /// page: the session, back on whichever tab it shows by then, a tab it
+  /// showed closed meanwhile or not (the review of task 293).
   CentreStop? _underPage;
 
-  /// Whether the window still has [stop]: a console on its job, watched or
-  /// not, the terminal, a section, or an item's page, while the item's place
-  /// is its own page and its project has a tracker. A task taken by a
-  /// session is at its console, and a task of an epic at the epic's page:
-  /// the item has one place (task 125), and Control-Tab's stop is that
-  /// place.
-  bool _stillOpen(CentreStop stop) => switch (stop) {
+  /// Whether the window still has [stop]'s place: a console on its job,
+  /// watched or not, the terminal, a section, or an item's page, while the
+  /// item's place is its own page and its project has a tracker. A task
+  /// taken by a session is at its console, and a task of an epic at the
+  /// epic's page: the item has one place (task 125), and Control-Tab's
+  /// stops are that place's tabs.
+  bool _placeOpen(CentreStop stop) => switch (stop) {
     ConsoleStop(:final job) => widget.consoles.consoles.any(
       (console) => console.job == job,
     ),
@@ -1152,29 +1319,22 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     final shown = widget.controller.centreItem == path;
     widget.window.closeItemPage(path);
     _recent.forget(stop);
-    if (shown) _showBefore(leaving: stop);
-  }
-
-  /// The page of the project in [folder] closed by its first tab's close,
-  /// as an item's ([_closeItemPage]): it goes with its tabs and out of
-  /// Control-Tab's stops, and the centre shows what was before it. A press
-  /// on the project's row opens it again (task 41).
-  void _closeProjectPage(String folder) {
-    final stop = ProjectStop(folder);
-    final shown = widget.controller.centreProject == folder;
-    widget.window.closeProjectPage(folder);
-    _recent.forget(stop);
+    _pagesShown.remove(stop);
     if (shown) _showBefore(leaving: stop);
   }
 
   /// The session in the centre ended, [leaving] its stop: the centre shows
-  /// the latest other stop of Control-Tab's that is still open, «Overview»
-  /// when there is none. «при закрытии сессии открывай окно из стека, а не
-  /// Обзор, как сейчас» (the owner, task 166, 2026-12-07).
+  /// the latest stop of Control-Tab's of another place that is still open,
+  /// «Overview» when there is none. «при закрытии сессии открывай окно из
+  /// стека, а не Обзор, как сейчас» (the owner, task 166, 2026-12-07).
   void _showBefore({CentreStop? leaving}) {
     final open = _openStops;
     final before = _recent.order
-        .where((stop) => stop != leaving && open.contains(stop))
+        .where(
+          (stop) =>
+              (leaving == null || !stop.samePlace(leaving)) &&
+              open.contains(stop),
+        )
         .firstOrNull;
     if (before == null) {
       widget.controller.openSection(DashboardSection.overview);
@@ -2501,6 +2661,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   }
 
   void _followWindow() {
+    _noteSoon();
     _keepStops();
     _tellSignMotion();
     _tellSignStyle();
@@ -3208,7 +3369,6 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
           quitAsking: _quitAsking,
           onQuitGo: _goToQuitPlace,
           onCloseItem: _closeItemPage,
-          onCloseProject: _closeProjectPage,
         ),
       ),
     );

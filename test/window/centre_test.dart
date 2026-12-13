@@ -90,7 +90,6 @@ void main() {
     Widget? aside,
     TrackerBook Function(AppController controller)? tracker,
     ValueChanged<String>? onCloseItem,
-    ValueChanged<String>? onCloseProject,
     PanelHost Function(AppController controller)? host,
     TodoBook? todo,
   }) async {
@@ -119,7 +118,6 @@ void main() {
         aside: aside,
         tracker: book,
         onCloseItem: onCloseItem,
-        onCloseProject: onCloseProject,
         host: host?.call(controller),
         todo: todo,
       ),
@@ -4276,7 +4274,6 @@ void main() {
       testWidgets('names the project, says its folder, starts a session in '
           'it, and the right panel follows it', (tester) async {
         final starts = <NewSessionStart>[];
-        final closed = <String>[];
         final todo = TodoBook();
         addTearDown(todo.dispose);
         final consoles = tabConsoles();
@@ -4285,7 +4282,6 @@ void main() {
           consoles: consoles,
           window: window,
           todo: todo,
-          onCloseProject: closed.add,
           host: (controller) => WindowPanelHost(
             controller,
             consoles.conductor,
@@ -4320,12 +4316,8 @@ void main() {
         expect(starts, hasLength(1));
         expect((starts.single as NewSessionInFolder).folder, folder);
 
-        await tester.tap(
-          _closeOfTab(words.agentsProjectRow),
-          kind: PointerDeviceKind.mouse,
-        );
-        await tester.pumpAndSettle();
-        expect(closed, [folder]);
+        // A project's page does not close: its tab has no cross (task 293).
+        expect(_closeOfTab(words.agentsProjectRow), findsNothing);
 
         controller.openSection(DashboardSection.alerts);
         await tester.pumpAndSettle();

@@ -6,7 +6,9 @@ import '../panel/compact_block.dart' show HereRowGround, hereFrame, quieted;
 import '../panel/hover_card.dart';
 
 /// One row of [StopSwitcher]: a stop of Control-Tab as the list says it,
-/// its name in [colour] or in the panel's words where it has none. [stop]
+/// its name in [colour] or in the panel's words where it has none, and
+/// after it, quieter, the tab of the place the stop shows, as its tab is
+/// named on the bar; none for a page itself (task 293). [stop]
 /// is what the row stands for: a press hands it back, and it keys the row,
 /// so that a row closed under the pointer takes its press away with it
 /// rather than giving it to the row that comes into its place.
@@ -15,6 +17,7 @@ typedef SwitcherRow = ({
   Widget sign,
   String name,
   Color? colour,
+  String? tab,
   String? where,
 });
 
@@ -118,13 +121,23 @@ class _StopSwitcherState extends State<StopSwitcher> {
       return width;
     }
 
-    // As wide as its widest row: sign, gaps, name and where, the card's own
-    // air and the frame's on both sides; no narrower than [_least], and no
-    // wider than the window leaves it.
+    // The name and, after a colon, the tab, as the tabs' groups write
+    // theirs: «во вкладках группах давай двоеточие использовать вместо
+    // средней точки» (the owner, task 125).
+    double named(SwitcherRow row) =>
+        wide(row.name, style) +
+        switch (row.tab) {
+          final tab? => wide(': $tab', quiet),
+          null => 0.0,
+        };
+
+    // As wide as its widest row: sign, gaps, name, tab and where, the card's
+    // own air and the frame's on both sides; no narrower than [_least], and
+    // no wider than the window leaves it.
     var widest = 0.0;
     for (final row in widget.rows) {
       final where = row.where == null ? 0.0 : 12 + wide(row.where!, quiet);
-      final width = StopSwitcher.signSide + 6 + wide(row.name, style) + where;
+      final width = StopSwitcher.signSide + 6 + named(row) + where;
       if (width > widest) widest = width;
     }
     final want = widest + 2 * 8 + 2 * 12 + 2;
@@ -175,26 +188,57 @@ class _StopSwitcherState extends State<StopSwitcher> {
                                     final placed = where == null
                                         ? 0.0
                                         : 12 + wide(where, quiet);
-                                    final named = math.min(
-                                      wide(row.name, style).ceilToDouble(),
+                                    final name = math.min(
+                                      named(row).ceilToDouble(),
                                       math.max(room - placed, room / 2),
+                                    );
+                                    final nameStyle = switch (row.colour) {
+                                      final colour? => style?.copyWith(
+                                        color: colour,
+                                      ),
+                                      null => style,
+                                    };
+                                    // The tab keeps its room and the
+                                    // place's name gives way first, down to
+                                    // half: two tabs of one place told apart
+                                    // under a long name (the review of task
+                                    // 293).
+                                    final tab = row.tab;
+                                    final tabWide = tab == null
+                                        ? 0.0
+                                        : wide(': $tab', quiet).ceilToDouble();
+                                    final tabRoom = math.min(
+                                      tabWide,
+                                      math.max(
+                                        name -
+                                            wide(
+                                              row.name,
+                                              style,
+                                            ).ceilToDouble(),
+                                        name / 2,
+                                      ),
                                     );
                                     return Row(
                                       children: [
                                         SizedBox(
-                                          width: named,
+                                          width: name - tabRoom,
                                           child: Text(
                                             row.name,
+                                            style: nameStyle,
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
-                                            style: switch (row.colour) {
-                                              final colour? => style?.copyWith(
-                                                color: colour,
-                                              ),
-                                              null => style,
-                                            },
                                           ),
                                         ),
+                                        if (tab != null)
+                                          SizedBox(
+                                            width: tabRoom,
+                                            child: Text(
+                                              ': $tab',
+                                              style: quiet,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
                                         if (where != null) ...[
                                           const SizedBox(width: 12),
                                           Expanded(

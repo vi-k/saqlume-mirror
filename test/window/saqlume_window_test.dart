@@ -742,8 +742,12 @@ void main() {
         expect(opened.controller.centreItem, isNull);
         expect(opened.controller.centreJob, 'aaaa0001', reason: 'before it');
         expect(opened.window.layout.fileTabs[trackerPageKey(task)], isNull);
+        // The session's Conversation, its other tab (task 293), not the page.
         await controlTab(tester);
         expect(opened.controller.centreItem, isNull);
+        expect(opened.window.layout.historyDrawerOf('job:aaaa0001').full, true);
+        await tester.tap(find.byKey(const Key('history-intro-stay')));
+        await tester.pumpAndSettle();
 
         await hostAsks(tester, 'openItem', {'item': task});
         await tester.pumpAndSettle();
@@ -757,6 +761,91 @@ void main() {
         // Alone in the round, closed: Overview.
         await opened.consoles.conductor.releaseAll();
         await tester.pumpAndSettle();
+        await closeTodoBook(tester, book);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      // The review of task 293: a press opens the page itself, but the
+      // file left over it was shown for a moment, and went into the round.
+      testWidgets("its page opened over a file left on it: Control-Tab goes "
+          'back where the press came from', (tester) async {
+        final notes = '${room.path}/notes.md';
+        File(notes).writeAsStringSync('# Notes\n');
+        final (opened, book) = await openOn(
+          tester,
+          WindowLayout.initial
+              .showing(DashboardSection.overview, job: 'aaaa0001')
+              .withFileOpened(trackerPageKey(task), notes),
+        );
+        expect(
+          opened.window.layout.fileTabs[trackerPageKey(task)]?.shown,
+          notes,
+        );
+        await hostAsks(tester, 'openItem', {'item': task});
+        await tester.pumpAndSettle();
+        expect(opened.controller.centreItem, task);
+        expect(
+          opened.window.layout.fileTabs[trackerPageKey(task)]?.shown,
+          isNull,
+        );
+
+        await controlTab(tester);
+        expect(opened.controller.centreItem, isNull);
+        expect(opened.controller.centreJob, 'aaaa0001');
+        await opened.consoles.conductor.releaseAll();
+        await closeTodoBook(tester, book);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      // The review of task 293: a task's tab closed shows another in two
+      // changes of the layout, and the tab between them was never seen.
+      testWidgets("its tab closed: Control-Tab goes back past the tab the "
+          'close passed through', (tester) async {
+        final notes = '${room.path}/notes.md';
+        File(notes).writeAsStringSync('# Notes\n');
+        final (opened, book) = await openOn(
+          tester,
+          WindowLayout.initial
+              .showing(DashboardSection.overview, job: 'aaaa0001')
+              .withFileOpened(job, notes)
+              .withFileOpened(job, task)
+              .withFileShown(job, null)
+              .withHistoryDrawerOf(
+                job,
+                const HistoryDrawerPlace(askNoMore: true),
+              ),
+        );
+        final window = opened.window;
+        window.showFileTab(job, notes);
+        await tester.pumpAndSettle();
+        window.showFileTab(job, null);
+        await tester.pumpAndSettle();
+        window.showFileTab(job, task);
+        await tester.pumpAndSettle();
+
+        // The first on the bar: the Conversation is shown, the layout
+        // passing through notes.md, its neighbour in the files.
+        await tester.tap(
+          find.descendant(
+            of: find
+                .ancestor(
+                  of: find.descendant(
+                    of: find.byType(FileTabsBar),
+                    matching: find.text('#13'),
+                  ),
+                  matching: find.byType(InkWell),
+                )
+                .first,
+            matching: find.byType(BlockAction),
+          ),
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.pumpAndSettle();
+        expect(window.layout.fileTabs[job]?.shown, isNull);
+        expect(window.layout.historyDrawerOf(job).full, isTrue);
+
+        await controlTab(tester);
+        expect(window.layout.historyDrawerOf(job).full, isFalse);
+        expect(window.layout.fileTabs[job]?.shown, isNull, reason: 'Console');
+        await opened.consoles.conductor.releaseAll();
         await closeTodoBook(tester, book);
       }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
@@ -840,7 +929,14 @@ void main() {
         final list = tester.widget<StopSwitcher>(find.byType(StopSwitcher));
         final context = tester.element(find.byType(StopSwitcher));
         final brightness = Theme.of(context).brightness;
-        final [session, page] = list.rows;
+        // A row on each tab (task 293): the console's, the page, the
+        // Conversation never shown last, each tab named as its bar names it.
+        final [session, page, conversation] = list.rows;
+        final words = AppLocalizations.of(context)!;
+        expect(session.tab, words.fileTabConsole);
+        expect(page.tab, isNull);
+        expect(conversation.name, session.name);
+        expect(conversation.tab, words.viewHistory);
         expect(page.name, startsWith('#13'));
         expect(page.colour, heldTaskWords(brightness));
         expect(session.colour, sessionNameColour(context, 'conv-1'));
@@ -8428,7 +8524,8 @@ void main() {
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   /// A section's page is a stop of Control-Tab too, on the file open over
-  /// it: «пусть страницы разделов тоже входят» (the owner, task 166).
+  /// it: «пусть страницы разделов тоже входят» (the owner, task 166). The
+  /// page itself and the file over it are two stops (task 293).
   testWidgets("Control-Tab goes between a terminal and a section's page", (
     tester,
   ) async {
@@ -8458,7 +8555,15 @@ void main() {
     opened.window.openFileTab(page, file);
     await tester.pump();
 
+    // The page itself, shown before the file, is the stop before it.
     await controlTab(tester);
+    expect(controller.centreTerminal, isNull);
+    expect(controller.section, DashboardSection.settings);
+    expect(opened.window.layout.fileTabs[page]?.shown, isNull);
+    await controlTab(tester);
+    expect(opened.window.layout.fileTabs[page]?.shown, file);
+    // The terminal, never shown, after them.
+    await controlTab(tester, presses: 2);
     expect(controller.centreTerminal, terminal.id);
     await controlTab(tester);
     expect(controller.centreTerminal, isNull);
@@ -8467,10 +8572,10 @@ void main() {
     await terminals.releaseAll();
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
-  /// Task 41: a project's page is a stop of Control-Tab, and its first
-  /// tab's close takes it out of the round, as an item's page.
-  testWidgets("Control-Tab goes between a terminal and a project's page; "
-      'its close leaves the round', (tester) async {
+  /// Task 41: a project's page is a stop of Control-Tab; since task 293 on
+  /// each of its tabs, and with no close.
+  testWidgets("Control-Tab goes between a terminal and a project's page "
+      'and its tabs; the page has no close', (tester) async {
     final world = FakeConsoleWorld();
     addTearDown(world.cleanUp);
     final room = Directory.systemTemp.createTempSync('saqlume-project');
@@ -8494,29 +8599,210 @@ void main() {
     const file = '/nowhere/notes.md';
     opened.window.openFileTab(projectPageKey(folder), file);
     await tester.pump();
-
-    await controlTab(tester);
-    expect(controller.centreTerminal, terminal.id);
-    await controlTab(tester);
-    expect(controller.centreTerminal, isNull);
-    expect(controller.centreProject, folder);
-    expect(opened.window.layout.fileTabs[projectPageKey(folder)]?.shown, file);
-
-    await tester.tap(
+    // «у таба страницы проекта убрать крестик - страницу проекта нельзя
+    // закрыть» (the owner, task 293).
+    expect(
       find.descendant(
         of: find.byKey(const ValueKey('file-tab-page')),
         matching: find.byType(BlockAction),
       ),
-      kind: PointerDeviceKind.mouse,
+      findsNothing,
     );
-    await tester.pump();
-    expect(controller.centreProject, isNull);
-    expect(controller.centreTerminal, terminal.id, reason: 'before it');
-    expect(opened.window.layout.fileTabs[projectPageKey(folder)], isNull);
+
+    // The project itself, then the file over it: two stops (task 293).
     await controlTab(tester);
-    expect(controller.centreProject, isNull);
+    expect(controller.centreProject, folder);
+    expect(
+      opened.window.layout.fileTabs[projectPageKey(folder)]?.shown,
+      isNull,
+    );
+    await controlTab(tester, presses: 2);
+    expect(controller.centreTerminal, terminal.id);
+    await controlTab(tester);
+    expect(controller.centreTerminal, isNull);
+    expect(controller.centreProject, folder);
+    expect(
+      opened.window.layout.fileTabs[projectPageKey(folder)]?.shown,
+      isNull,
+    );
+    await controlTab(tester, presses: 2);
+    expect(controller.centreProject, folder);
+    expect(opened.window.layout.fileTabs[projectPageKey(folder)]?.shown, file);
     await terminals.releaseAll();
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  /// Task 293: «между вкладками на одной странице переключаться по
+  /// Ctrl-Tab нельзя. надо сделать». A session's Console, its
+  /// Conversation and each file beside them are stops of their own.
+  group("Control-Tab through a session's tabs", () {
+    const a = 'job:aaaa0001';
+    const b = 'job:bbbb0002';
+    // The Conversation shown asks nothing: no intro over the window.
+    const quiet = HistoryDrawerPlace(askNoMore: true);
+    late Directory room;
+    late String notes;
+
+    setUp(() {
+      room = Directory.systemTemp.createTempSync('saqlume-session-tabs');
+      notes = '${room.path}/notes.md';
+      File(notes).writeAsStringSync('# Notes\n');
+    });
+    tearDown(() => room.deleteSync(recursive: true));
+
+    Future<WindowCase> openOn(WidgetTester tester, WindowLayout layout) async {
+      final opened = await openWindow(
+        tester,
+        helper,
+        layout: layout
+            .withHistoryDrawerOf(a, quiet)
+            .withHistoryDrawerOf(b, quiet),
+        snapshot: snapshotJson(
+          agents: [
+            agentSessionJson(name: 'a', vendor: 'claude', jobId: 'aaaa0001'),
+            agentSessionJson(
+              id: 'session-2',
+              name: 'b',
+              vendor: 'claude',
+              jobId: 'bbbb0002',
+            ),
+          ],
+        ),
+        world: FakeConsoleWorld()
+          ..folders['aaaa0001'] = room.path
+          ..folders['bbbb0002'] = room.path
+          ..leavesOnWrite = {'\x1a'},
+      );
+      await tester.pumpAndSettle();
+      return opened;
+    }
+
+    void showConversation(WindowCase opened, String key, {bool full = true}) =>
+        opened.window.setHistoryDrawerOf(
+          key,
+          opened.window.layout.historyDrawerOf(key).copyWith(full: full),
+        );
+
+    testWidgets('goes back from a file to the Console beside it, and on', (
+      tester,
+    ) async {
+      final opened = await openOn(
+        tester,
+        WindowLayout.initial
+            .showing(DashboardSection.overview, job: 'aaaa0001')
+            .withFileOpened(a, notes)
+            .withFileShown(a, null),
+      );
+      opened.window.showFileTab(a, notes);
+      await tester.pumpAndSettle();
+
+      await controlTab(tester);
+      expect(opened.controller.centreJob, 'aaaa0001');
+      expect(opened.window.layout.fileTabs[a]?.shown, isNull);
+      expect(opened.window.layout.historyDrawerOf(a).full, isFalse);
+      await controlTab(tester);
+      expect(opened.window.layout.fileTabs[a]?.shown, notes);
+      // Two presses: the Conversation, never shown, comes last.
+      await controlTab(tester, presses: 2);
+      expect(opened.controller.centreJob, 'aaaa0001');
+      expect(opened.window.layout.fileTabs[a]?.shown, isNull);
+      expect(opened.window.layout.historyDrawerOf(a).full, isTrue);
+      await opened.consoles.conductor.releaseAll();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    // The review of task 293: a file's tab reached by Control-Tab keeps the
+    // Conversation under it, as a press on the tab does.
+    testWidgets('from the Conversation to a file, which closed shows the '
+        'Conversation again', (tester) async {
+      final opened = await openOn(
+        tester,
+        WindowLayout.initial
+            .showing(DashboardSection.overview, job: 'aaaa0001')
+            .withFileOpened(a, notes),
+      );
+      opened.window.showFileTab(a, null);
+      showConversation(opened, a);
+      await tester.pumpAndSettle();
+
+      await controlTab(tester);
+      expect(opened.window.layout.fileTabs[a]?.shown, notes);
+      opened.window.closeFileTab(a, notes);
+      await tester.pumpAndSettle();
+      expect(opened.window.layout.historyDrawerOf(a).full, isTrue);
+      await opened.consoles.conductor.releaseAll();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    // The review of task 293: the panel names the new session before the
+    // centre shows it, and the tab of the one it leaves went to it.
+    testWidgets('from one session to another keeps each on its own tab', (
+      tester,
+    ) async {
+      final opened = await openOn(
+        tester,
+        WindowLayout.initial.showing(
+          DashboardSection.overview,
+          job: 'aaaa0001',
+        ),
+      );
+      await hostOpensConsole(tester, 'bbbb0002');
+      await tester.pumpAndSettle();
+      showConversation(opened, b);
+      await tester.pumpAndSettle();
+      // Back to the first: its Console, not the Conversation of the second.
+      await hostOpensConsole(tester, 'aaaa0001');
+      await tester.pumpAndSettle();
+      expect(opened.controller.centreJob, 'aaaa0001');
+      expect(opened.window.layout.historyDrawerOf(a).full, isFalse);
+
+      await controlTab(tester);
+      expect(opened.controller.centreJob, 'bbbb0002');
+      expect(opened.window.layout.historyDrawerOf(b).full, isTrue);
+      await controlTab(tester);
+      expect(opened.controller.centreJob, 'aaaa0001');
+      expect(opened.window.layout.historyDrawerOf(a).full, isFalse);
+      await opened.consoles.conductor.releaseAll();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    // The review of task 293: ⌘1 to ⌘3 go back to the session, on the tab
+    // it shows by then, the one they left closed meanwhile.
+    testWidgets('⌘1 goes back to the session whose tab it left has closed', (
+      tester,
+    ) async {
+      final opened = await openOn(
+        tester,
+        WindowLayout.initial
+            .showing(DashboardSection.overview, job: 'aaaa0001')
+            .withFileOpened(a, notes),
+      );
+      expect(opened.window.layout.fileTabs[a]?.shown, notes);
+      Future<void> key() async {
+        await hostSays(tester, 'openSection', {
+          'section': 'overview',
+          'by': 'viewMenu',
+        });
+        await tester.pumpAndSettle();
+      }
+
+      await key();
+      expect(opened.controller.centreJob, isNull);
+      opened.window.closeFileTab(a, notes);
+      await tester.pumpAndSettle();
+      await key();
+      expect(opened.controller.centreJob, 'aaaa0001');
+      expect(opened.window.layout.fileTabs[a], isNull);
+
+      // A tab still open but no longer shown: back on the one shown.
+      opened.window.openFileTab(a, notes);
+      await tester.pumpAndSettle();
+      await key();
+      expect(opened.controller.centreJob, isNull);
+      opened.window.showFileTab(a, null);
+      await tester.pumpAndSettle();
+      await key();
+      expect(opened.controller.centreJob, 'aaaa0001');
+      expect(opened.window.layout.fileTabs[a]?.shown, isNull);
+      await opened.consoles.conductor.releaseAll();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+  });
 
   /// Control held past a moment after Control-Tab shows the whole round:
   /// «можем по какому-то сочетанию клавиш показывать весь стек?» (the owner,
@@ -10860,13 +11146,15 @@ Map<String, Object?> _limitsJson(String? slot, {Duration age = Duration.zero}) {
 
 /// One Control-Tab on a Mac: Control down, Tab pressed and let go, Control
 /// let go, and the centre given its time.
-Future<void> controlTab(WidgetTester tester) async {
+Future<void> controlTab(WidgetTester tester, {int presses = 1}) async {
   await tester.sendKeyDownEvent(
     LogicalKeyboardKey.controlLeft,
     platform: 'macos',
   );
-  await tester.sendKeyDownEvent(LogicalKeyboardKey.tab, platform: 'macos');
-  await tester.sendKeyUpEvent(LogicalKeyboardKey.tab, platform: 'macos');
+  for (var press = 0; press < presses; press++) {
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.tab, platform: 'macos');
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.tab, platform: 'macos');
+  }
   await tester.sendKeyUpEvent(
     LogicalKeyboardKey.controlLeft,
     platform: 'macos',
