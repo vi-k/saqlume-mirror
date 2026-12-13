@@ -67,7 +67,7 @@ extension HelperRouteKind {
              .trackerEventsSeen, .trackerEventsMissed,
              // The window's taking of a session's notes and giving them back:
              // a field this build cannot name is a note lost or typed twice.
-             .trackerNotesTake, .trackerNotesReturn,
+             .trackerNotesTake, .trackerNotesDone, .trackerNotesReturn,
              // Writes into the owner's workflow files and a project's: a
              // field this build cannot name is a file written misread.
              .trackerWorkflow,
@@ -719,14 +719,12 @@ extension HelperRouteRequest {
         case .trackerNotesTake:
             try requireKeys(payload, kind: kind, required: ["holder"])
             return .trackerNotesTake(holder: try sessionHolder(payload["holder"]))
+        case .trackerNotesDone:
+            try requireKeys(payload, kind: kind, required: ["holder", "ids"])
+            return .trackerNotesDone(holder: try sessionHolder(payload["holder"]), ids: try noteIDs(payload["ids"]))
         case .trackerNotesReturn:
-            try requireKeys(payload, kind: kind, required: ["holder", "notes"])
-            guard case let .array(values)? = payload["notes"], values.count <= 1_000 else {
-                throw HelperRouteValidationError.invalidPayload
-            }
-            return .trackerNotesReturn(
-                holder: try sessionHolder(payload["holder"]),
-                notes: try values.map { try string($0, maximum: LeaseNoticeBox.maximumBytes) })
+            try requireKeys(payload, kind: kind, required: ["holder", "ids"])
+            return .trackerNotesReturn(holder: try sessionHolder(payload["holder"]), ids: try noteIDs(payload["ids"]))
         case .trackerWorkflow:
             // `stage`, `task`, `at` and `text`: a press on a stage's notes
             // (task 103); the actions checks which it takes.
@@ -1192,6 +1190,21 @@ extension HelperRouteRequest {
             throw HelperRouteValidationError.invalidPayload
         }
         return holder
+    }
+
+    /// The ids of the notes the window borrowed (`tracker_notes_take`):
+    /// names of the box's files, at most 1 000 in one word.
+    private static func noteIDs(_ value: JSONValue?) throws -> [String] {
+        guard case let .array(values)? = value, values.count <= 1_000 else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return try values.map { value in
+            let id = try string(value, maximum: 1_024)
+            guard !id.isEmpty, !id.contains("/"), !id.hasPrefix(".") else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return id
+        }
     }
 
     /// The ids of a tracker's events the window printed: `<number>-<count>`,

@@ -1420,12 +1420,14 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(shell.written.where((each) => each == '\r'), hasLength(4));
 
-    // A list of codex's over the composer before the Return: not sent, not
-    // in the book.
+    // A list of codex's over the composer before the Return, gone not in
+    // ninety seconds: not sent, not in the book.
     expect(chosenWays.sendPrompt(id, 'eight', onDropped: () {}), isTrue);
     expect(sentPrompts.of(key).map((sent) => sent.text).last, 'eight');
     shell.say('\r\n› 1. Yes, proceed\r\n  2. No');
     await tester.pump(const Duration(seconds: 1));
+    expect(sentPrompts.of(key).map((sent) => sent.text).last, 'eight');
+    await tester.pump(const Duration(seconds: 91));
     expect(shell.written.where((each) => each == '\r'), hasLength(4));
     expect(sentPrompts.of(key).map((sent) => sent.text), [
       'onetwo',

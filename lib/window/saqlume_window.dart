@@ -240,6 +240,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     sessions: () => _tracker.sessions,
     rouse: (owed) => wakeInConsoles(widget.consoles, owed),
     take: widget.controller.trackerNotesTake,
+    done: widget.controller.trackerNotesDone,
     giveBack: widget.controller.trackerNotesReturn,
   );
 

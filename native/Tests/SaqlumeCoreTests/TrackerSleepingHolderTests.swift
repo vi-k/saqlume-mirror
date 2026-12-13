@@ -295,8 +295,9 @@ final class TrackerSleepingHolderTests: XCTestCase {
 
     /// The window takes the notes of the holder it woke: all of them, by
     /// their words, once. After the take the holder is owed nothing for new
-    /// notes until it reads the task further; then it is owed again, with a
-    /// larger serial. Driven by the helper's cycle over a job of Claude
+    /// notes, and a reading of the task that is not its own — the header's
+    /// `read` grown by another — lets it go no more (finding 4 of the review
+    /// of task 277). Driven by the helper's cycle over a job of Claude
     /// Code's, the owner's.
     func testAHolderWokenIsNotOwedAgainUntilItReads() async throws {
         let (project, fixture, running) = try await Self.heldBySleepingJob()
@@ -331,8 +332,7 @@ final class TrackerSleepingHolderTests: XCTestCase {
         _ = try await desk.apply(.markRead(number: 1, entries: entries))
         await running.daemon.runSamplingCycle()
         owed = await running.daemon.shared.snapshot()?.trackerOwed
-        XCTAssertEqual(owed?.map(\.holder), [Self.sleeper])
-        XCTAssertGreaterThan(owed?.first?.serial ?? 0, first.serial)
+        XCTAssertNil(owed, "another's reading is not the holder's")
         await running.runtime.shutdown()
     }
 
@@ -392,29 +392,540 @@ final class TrackerSleepingHolderTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
-    /// Notes the window gives back wait in the box for the bridge, by their
-    /// words, waking nobody: the holder is not owed again for them.
-    func testNotesGivenBackWaitAndWakeNoMore() async throws {
+    /// Notes the window gives back wait in the box as they were, by their
+    /// moments, waking the holder as before: it is owed again with the same
+    /// serial, and the waking their borrowing counted did not happen
+    /// (finding 3 of the review of task 277).
+    func testNotesGivenBackWakeAsBefore() async throws {
         let (project, fixture, running) = try await Self.heldBySleeper()
         defer { Self.removeProject(project); fixture.remove() }
         try await Self.owner(project, running, [
             "kind": .string("comment"), "number": .number(1), "text": .string("Anyone?"),
         ])
-        let notes = try await Self.take(running)
+        try await Self.showAsleep(running, [Self.row(Self.sleeperID, cwd: project)])
+        let shown = await running.daemon.shared.snapshot()?.trackerOwed?.first
+        let first = try XCTUnwrap(shown)
+        let notes = try await Self.borrow(running)
+        var woken = await running.daemon.trackerState.woken
+        XCTAssertNotNil(woken[Self.sleeper.lowercased()])
 
-        _ = try await running.daemon.handle(
-            try HelperRouteRequest.decode(kind: .trackerNotesReturn, payload: [
-                "holder": .string(Self.sleeper), "notes": .array(notes.map(JSONValue.string)),
-            ]),
-            context: Self.windowCaller)
+        try await Self.giveBack(running, notes.map(\.id))
         try await Self.showAsleep(running, [Self.row(Self.sleeperID, cwd: project)])
 
         let owed = await running.daemon.shared.snapshot()?.trackerOwed
-        XCTAssertNil(owed)
+        XCTAssertEqual(owed, [first], "owed again, by the same serial")
+        woken = await running.daemon.trackerState.woken
+        XCTAssertNil(woken[Self.sleeper.lowercased()], "no waking happened")
         let wakes = await Self.wakes(running, session: Self.sleeperID)
-        XCTAssertEqual(wakes, [])
+        XCTAssertEqual(wakes, [1])
         let left = await Self.notice(running, session: Self.sleeperID)
-        XCTAssertEqual(left, notes.joined(separator: "\n\n"))
+        XCTAssertEqual(left, notes.map(\.text).joined(separator: "\n\n"))
+        await running.runtime.shutdown()
+    }
+
+    /// The window's take lends the notes, each by its id: the bridge does
+    /// not see them meanwhile, and the window's word that they were typed
+    /// lets them go for good (finding 2 of the review of task 277).
+    func testATakeLendsTheNotesTillTheWindowSaysTheyWereTyped() async throws {
+        let (project, fixture, running) = try await Self.heldBySleeper()
+        defer { Self.removeProject(project); fixture.remove() }
+        try await Self.owner(project, running, [
+            "kind": .string("comment"), "number": .number(1), "text": .string("Anyone?"),
+        ])
+
+        let notes = try await Self.borrow(running)
+
+        XCTAssertEqual(notes.map(\.text), [
+            "Saqlume: the owner commented on task 1 \"Fix the login\". Read it with describe_tracker, task 1.",
+        ])
+        XCTAssertFalse(notes[0].id.isEmpty)
+        var taken = await Self.notice(running, session: Self.sleeperID)
+        XCTAssertNil(taken, "the bridge does not see a note lent")
+        var lent = await running.daemon.trackerNoticeBox?.lent().map(\.id)
+        XCTAssertEqual(lent, notes.map(\.id))
+
+        _ = try await running.daemon.handle(
+            try HelperRouteRequest.decode(kind: .trackerNotesDone, payload: [
+                "holder": .string(Self.sleeper), "ids": .array(notes.map { .string($0.id) }),
+            ]),
+            context: Self.windowCaller)
+
+        lent = await running.daemon.trackerNoticeBox?.lent().map(\.id)
+        XCTAssertEqual(lent, [])
+        await running.daemon.reviewWokenTrackerHolders()
+        taken = await Self.notice(running, session: Self.sleeperID)
+        XCTAssertNil(taken, "typed, gone for good")
+        let woken = await running.daemon.trackerState.woken
+        XCTAssertEqual(woken[Self.sleeper.lowercased()]?.map(\.number), [1], "the waking stands")
+        await running.runtime.shutdown()
+    }
+
+    /// A note lent past the loan goes back into the box by itself, waking
+    /// as before, and the waking its borrowing counted did not happen: the
+    /// window that took it quit or lost the helper.
+    func testANoteLentPastTheLoanGoesBackByItself() async throws {
+        let (project, fixture, running) = try await Self.heldBySleeper()
+        defer { Self.removeProject(project); fixture.remove() }
+        try await Self.owner(project, running, [
+            "kind": .string("comment"), "number": .number(1), "text": .string("Anyone?"),
+        ])
+        let notes = try await Self.borrow(running)
+
+        fixture.clock.advance(by: 100)
+        await running.daemon.reviewWokenTrackerHolders()
+        var wakes = await Self.wakes(running, session: Self.sleeperID)
+        XCTAssertEqual(wakes, [], "still lent")
+
+        fixture.clock.advance(by: 21)
+        await running.daemon.reviewWokenTrackerHolders()
+        wakes = await Self.wakes(running, session: Self.sleeperID)
+        XCTAssertEqual(wakes, [1])
+        let woken = await running.daemon.trackerState.woken
+        XCTAssertNil(woken[Self.sleeper.lowercased()])
+        let left = await Self.notice(running, session: Self.sleeperID)
+        XCTAssertEqual(left, notes.map(\.text).joined())
+        await running.runtime.shutdown()
+    }
+
+    /// A note a helper before this one lent goes back into the box at the
+    /// first look, however young: that helper's window never says.
+    func testANoteLentByAHelperBeforeGoesBackAtTheFirstLook() async throws {
+        let (project, fixture, running) = try await Self.heldBySleeper()
+        defer { Self.removeProject(project); fixture.remove() }
+        try await Self.owner(project, running, [
+            "kind": .string("comment"), "number": .number(1), "text": .string("Anyone?"),
+        ])
+        let found = await running.daemon.trackerNoticeBox
+        let box = try XCTUnwrap(found)
+        let lent = box.lend(
+            vendor: .claude, sessionID: Self.sleeperID,
+            at: LiveHelperDaemon.nanoseconds(fixture.clock.now()), by: "before")
+        XCTAssertEqual(lent.count, 1)
+
+        await running.daemon.reviewWokenTrackerHolders()
+
+        let wakes = await Self.wakes(running, session: Self.sleeperID)
+        XCTAssertEqual(wakes, [1])
+        XCTAssertEqual(box.lent().count, 0)
+        await running.runtime.shutdown()
+    }
+
+    /// A waking note the bridge of the session awake took counts the holder
+    /// woken, as the window's take does: it is owed nothing for new notes
+    /// until it reads (finding 4 of the review of task 277).
+    func testAWakingNoteTheBridgeTookCountsTheHolderWoken() async throws {
+        let (project, fixture, running) = try await Self.heldBySleeper()
+        defer { Self.removeProject(project); fixture.remove() }
+        try await Self.owner(project, running, [
+            "kind": .string("comment"), "number": .number(1), "text": .string("Anyone?"),
+        ])
+        let bridge = await Self.notice(running, session: Self.sleeperID)
+        XCTAssertNotNil(bridge)
+
+        await running.daemon.reviewWokenTrackerHolders()
+        try await Self.owner(project, running, [
+            "kind": .string("comment"), "number": .number(1), "text": .string("Still there?"),
+        ])
+        try await Self.showAsleep(running, [Self.row(Self.sleeperID, cwd: project)])
+
+        let woken = await running.daemon.trackerState.woken
+        XCTAssertEqual(woken[Self.sleeper.lowercased()]?.map(\.number), [1])
+        let owed = await running.daemon.shared.snapshot()?.trackerOwed
+        XCTAssertNil(owed, "not before it reads")
+        let wakes = await Self.wakes(running, session: Self.sleeperID)
+        XCTAssertEqual(wakes, [1], "the note waits in its box")
+        await running.runtime.shutdown()
+    }
+
+    /// The owner's comment on an epic naming a task of a holder asleep
+    /// wakes it about the epic, which the note bids it read: the waking
+    /// waits on the epic, whose reading lets it go (finding 5 of the review
+    /// of task 277).
+    func testAWordInTheEpicWakesTheHolderAboutTheEpic() async throws {
+        let (project, fixture, running) = try await Self.heldBySleeper()
+        defer { Self.removeProject(project); fixture.remove() }
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("add_epic"), "title": .string("Auth")]),
+            context: Self.windowCaller)
+        let desk = try await Self.desk(project, running)
+        let opened = await desk.index()
+        let epic = try XCTUnwrap(opened.items.first { $0.isEpic }?.number)
+        _ = try await desk.apply(.place(number: 1, epic: epic, after: nil))
+
+        try await Self.owner(project, running, [
+            "kind": .string("comment"), "number": .number(Double(epic)), "text": .string("#1 годится"),
+        ])
+
+        let wakes = await Self.wakes(running, session: Self.sleeperID)
+        XCTAssertEqual(wakes, [epic])
+        _ = try await Self.borrow(running)
+        let woken = await running.daemon.trackerState.woken
+        XCTAssertEqual(woken[Self.sleeper.lowercased()]?.map(\.number), [epic])
+        await running.runtime.shutdown()
+    }
+
+    /// A session woken that went on under another id (`/clear`) takes what
+    /// it was woken about along: its reading under the new id lets it go.
+    func testTheWakingGoesWithTheSessionToItsNewId() async throws {
+        let (project, fixture, running) = try await Self.heldBySleeper()
+        defer { Self.removeProject(project); fixture.remove() }
+        try await Self.owner(project, running, [
+            "kind": .string("comment"), "number": .number(1), "text": .string("Anyone?"),
+        ])
+        _ = try await Self.borrow(running)
+        let live = "claude \(Self.claudeSession)"
+
+        await running.daemon.handWakingsOn(vendor: .claude, from: Self.sleeperID, to: Self.claudeSession)
+        var woken = await running.daemon.trackerState.woken
+        XCTAssertNil(woken[Self.sleeper.lowercased()])
+        XCTAssertEqual(woken[live.lowercased()]?.map(\.number), [1])
+
+        _ = try await running.daemon.handle(
+            try HelperRouteRequest.decode(kind: .describeTracker, payload: ["task": .number(1)]),
+            context: Self.sessionCaller)
+        woken = await running.daemon.trackerState.woken
+        XCTAssertNil(woken[live.lowercased()])
+        await running.runtime.shutdown()
+    }
+
+    /// A note lent before its holder went on under a new id (`/clear`),
+    /// given back by the old id the window lent it for, goes into the new
+    /// id's box, waking it (the second review of task 277, finding 1).
+    func testANoteGivenBackAfterClearGoesToTheNewId() async throws {
+        let (project, fixture, running) = try await Self.heldBySleeper()
+        defer { Self.removeProject(project); fixture.remove() }
+        try await Self.owner(project, running, [
+            "kind": .string("comment"), "number": .number(1), "text": .string("Anyone?"),
+        ])
+        let notes = try await Self.borrow(running)
+        await running.daemon.handNotices(vendor: .claude, from: Self.sleeperID, to: Self.claudeSession)
+        await running.daemon.handWakingsOn(vendor: .claude, from: Self.sleeperID, to: Self.claudeSession)
+
+        try await Self.giveBack(running, notes.map(\.id))
+
+        let moved = await Self.wakes(running, session: Self.claudeSession)
+        XCTAssertEqual(moved, [1])
+        let left = await Self.wakes(running, session: Self.sleeperID)
+        XCTAssertEqual(left, [])
+        await running.runtime.shutdown()
+    }
+
+    /// The holder's own reading of the item after its bridge took the note
+    /// about it counts: the cycle after does not hold it back (the third
+    /// review of task 277, finding 3).
+    func testTheHoldersReadingAfterTheBridgeTookItsNoteLetsItGo() async throws {
+        let (project, fixture, running) = try await Self.heldBySleeper()
+        defer { Self.removeProject(project); fixture.remove() }
+        let box = try await Self.holdingTaskTwo(project, running)
+        try await Self.wakeAboutTaskTwo(box, session: Self.claudeSession)
+        XCTAssertNotNil(box.take(vendor: .claude, sessionID: Self.claudeSession), "the bridge took it")
+
+        try await Self.readTaskTwo(running)
+        await running.daemon.reviewWokenTrackerHolders()
+
+        let woken = await running.daemon.trackerState.woken
+        XCTAssertNil(woken[Self.live.lowercased()], "it read the note's item after the note")
+        await running.runtime.shutdown()
+    }
+
+    /// The holder's own reading of the item while the cycle weighs the
+    /// bridge's receipt of the note about it counts as well: the cycle does
+    /// not hold it back after (the third review of task 277, finding 3).
+    func testTheHoldersReadingWhileTheCycleWeighsTheReceiptLetsItGo() async throws {
+        let (project, fixture, running) = try await Self.heldBySleeper()
+        defer { Self.removeProject(project); fixture.remove() }
+        let box = try await Self.holdingTaskTwo(project, running)
+        try await Self.wakeAboutTaskTwo(box, session: Self.claudeSession)
+        XCTAssertNotNil(box.take(vendor: .claude, sessionID: Self.claudeSession), "the bridge took it")
+        let readings = Self.Refusals()
+        await running.daemon.setAmidBridgeReceipts {
+            await readings.add(await Self.failureCode {
+                try await running.daemon.handle(
+                    try HelperRouteRequest.decode(kind: .describeTracker, payload: ["task": .number(2)]),
+                    context: Self.sessionCaller)
+            })
+        }
+
+        await running.daemon.reviewWokenTrackerHolders()
+        await running.daemon.setAmidBridgeReceipts(nil)
+
+        let codes = await readings.codes
+        XCTAssertEqual(codes, [nil], "it read amid the cycle")
+        let woken = await running.daemon.trackerState.woken
+        XCTAssertNil(woken[Self.live.lowercased()], "it read the note's item after the note")
+        await running.runtime.shutdown()
+    }
+
+    /// A note the bridge took that the holder has not read since holds it
+    /// back: a note a helper before this one left, whose memory of it is
+    /// gone, as well (the third review of task 277, finding 4). Its reading
+    /// lets it go.
+    func testABridgesReceiptUnreadHoldsTheHolderBack() async throws {
+        let (project, fixture, running) = try await Self.heldBySleeper()
+        defer { Self.removeProject(project); fixture.remove() }
+        let box = try await Self.holdingTaskTwo(project, running)
+        try await Self.wakeAboutTaskTwo(box, session: Self.claudeSession)
+        XCTAssertNotNil(box.take(vendor: .claude, sessionID: Self.claudeSession), "the bridge took it")
+
+        await running.daemon.reviewWokenTrackerHolders()
+        var woken = await running.daemon.trackerState.woken
+        XCTAssertEqual(woken[Self.live.lowercased()]?.map(\.number), [2], "not read since")
+
+        try await Self.readTaskTwo(running)
+        woken = await running.daemon.trackerState.woken
+        XCTAssertNil(woken[Self.live.lowercased()])
+        await running.runtime.shutdown()
+    }
+
+    /// The bridge's taking of a waking note outlives a restart of the
+    /// helper before the cycle counted it: the helper after counts it, and
+    /// the holder is owed nothing until it reads (the third review of task
+    /// 277, finding 4).
+    func testABridgesReceiptOutlivesARestartOfTheHelper() async throws {
+        let (project, fixture, running) = try await Self.heldBySleeper()
+        defer { Self.removeProject(project); fixture.remove() }
+        try await Self.owner(project, running, [
+            "kind": .string("comment"), "number": .number(1), "text": .string("Anyone?"),
+        ])
+        let bridge = await Self.notice(running, session: Self.sleeperID)
+        XCTAssertNotNil(bridge, "the bridge took it")
+        await running.runtime.shutdown()
+
+        let second = try await fixture.start()
+        await second.daemon.reviewWokenTrackerHolders()
+        let woken = await second.daemon.trackerState.woken
+        XCTAssertEqual(woken[Self.sleeper.lowercased()]?.map(\.number), [1])
+
+        try await Self.owner(project, second, [
+            "kind": .string("comment"), "number": .number(1), "text": .string("Still there?"),
+        ])
+        try await Self.showAsleep(second, [Self.row(Self.sleeperID, cwd: project)])
+        let owed = await second.daemon.shared.snapshot()?.trackerOwed
+        XCTAssertNil(owed, "not before it reads")
+        await second.runtime.shutdown()
+    }
+
+    /// The bridge's receipt of a note taken under an id the session left
+    /// (`/clear`) goes with it to the new id: the cycle counts the session
+    /// woken under that one, and its reading there lets it go (the third
+    /// review of task 277).
+    func testABridgesReceiptGoesWithTheSessionToItsNewId() async throws {
+        let (project, fixture, running) = try await Self.heldBySleeper()
+        defer { Self.removeProject(project); fixture.remove() }
+        let box = try await Self.holdingTaskTwo(project, running)
+        let old = "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a77"
+        try await Self.wakeAboutTaskTwo(box, session: old)
+        XCTAssertNotNil(box.take(vendor: .claude, sessionID: old), "the bridge took it")
+
+        await running.daemon.handNotices(vendor: .claude, from: old, to: Self.claudeSession)
+        await running.daemon.handWakingsOn(vendor: .claude, from: old, to: Self.claudeSession)
+        await running.daemon.reviewWokenTrackerHolders()
+        var woken = await running.daemon.trackerState.woken
+        XCTAssertEqual(woken[Self.live.lowercased()]?.map(\.number), [2])
+
+        try await Self.readTaskTwo(running)
+        woken = await running.daemon.trackerState.woken
+        XCTAssertNil(woken[Self.live.lowercased()])
+        await running.runtime.shutdown()
+    }
+
+    /// The live session `tracker`.
+    static var live: String { "claude \(claudeSession)" }
+
+    /// Task 2 added to [project], held by the live session `tracker`; the
+    /// tracker's box.
+    static func holdingTaskTwo(_ project: String, _ running: RunningDaemon) async throws -> LeaseNoticeBox {
+        let desk = try await desk(project, running)
+        _ = try await running.daemon.handle(
+            try change(project, ["kind": .string("add_task"), "title": .string("Fix the logout")]),
+            context: windowCaller)
+        _ = try await desk.apply(.agentStatus(
+            number: 2, by: TrackerAgent(holder: live, author: "session tracker"), status: .working, slug: nil,
+            expecting: nil))
+        let found = await running.daemon.trackerNoticeBox
+        return try XCTUnwrap(found)
+    }
+
+    /// A note waking [session] about task 2.
+    static func wakeAboutTaskTwo(_ box: LeaseNoticeBox, session: String) async throws {
+        try box.post("Saqlume: the owner commented on task 2.", vendor: .claude, sessionID: session, wake: 2)
+    }
+
+    /// The live session `tracker` reads task 2 itself.
+    static func readTaskTwo(_ running: RunningDaemon) async throws {
+        _ = try await running.daemon.handle(
+            try HelperRouteRequest.decode(kind: .describeTracker, payload: ["task": .number(2)]),
+            context: sessionCaller)
+    }
+
+    /// A note the window gives back takes away the waking its borrowing
+    /// counted and leaves the one the bridge's taking counted: the holder
+    /// read neither (the second review of task 277, finding 3).
+    func testANoteGivenBackLeavesTheBridgesWaking() async throws {
+        let (project, fixture, running) = try await Self.heldBySleeper()
+        defer { Self.removeProject(project); fixture.remove() }
+        try await Self.owner(project, running, [
+            "kind": .string("comment"), "number": .number(1), "text": .string("Anyone?"),
+        ])
+        let bridge = await Self.notice(running, session: Self.sleeperID)
+        XCTAssertNotNil(bridge, "the bridge took it")
+        await running.daemon.reviewWokenTrackerHolders()
+        try await Self.owner(project, running, [
+            "kind": .string("comment"), "number": .number(1), "text": .string("Still there?"),
+        ])
+        let notes = try await Self.borrow(running)
+        XCTAssertEqual(notes.count, 1)
+
+        try await Self.giveBack(running, notes.map(\.id))
+        try await Self.showAsleep(running, [Self.row(Self.sleeperID, cwd: project)])
+
+        let woken = await running.daemon.trackerState.woken
+        XCTAssertEqual(woken[Self.sleeper.lowercased()]?.map(\.number), [1], "the bridge's waking stands")
+        let owed = await running.daemon.shared.snapshot()?.trackerOwed
+        XCTAssertNil(owed)
+        await running.runtime.shutdown()
+    }
+
+    // MARK: Unloaded right after `/clear`
+
+    /// A job of the owner's unloaded this cycle sleeps for the tracker as
+    /// soon as the cycle told the registry its sessions, before the snapshot
+    /// names its grey row: another session's take of its task meanwhile is
+    /// refused (task 277).
+    func testAJobUnloadedThisCycleSleepsBeforeTheSnapshotSaysSo() async throws {
+        let (project, fixture, running) = try await Self.heldByLiveJob()
+        defer { Self.removeProject(project); fixture.remove() }
+        let taken = Self.Refusals()
+        await running.daemon.setAfterRegistryReplace { [daemon = running.daemon] in
+            await taken.add(await Self.failureCode {
+                try await daemon.handle(try Self.agent(.takeTask, ["task": .number(1)]), context: Self.otherCaller)
+            })
+        }
+
+        Self.unload(fixture, project, as: Self.claudeSession)
+        // The first cycle holds the row of the process gone; the second
+        // takes it away and finds the job's grey row.
+        await running.daemon.runSamplingCycle()
+        await running.daemon.runSamplingCycle()
+
+        let codes = await taken.codes
+        XCTAssertEqual(codes, ["tracker_taken", "tracker_taken"])
+        let desk = try await Self.desk(project, running)
+        let holder = try await desk.holder(of: 1)
+        XCTAssertEqual(holder, "claude \(Self.claudeSession)")
+        await running.runtime.shutdown()
+    }
+
+    /// While the cycle reads Claude Code's jobs, the registry knows this
+    /// cycle's sessions already, and a session whose process went stays
+    /// live till the reading says it sleeps: another session's take of its
+    /// task meanwhile is refused (task 277).
+    func testAJobUnloadingStaysLiveWhileTheCycleReadsTheJobs() async throws {
+        let (project, fixture, running) = try await Self.heldByLiveJob()
+        defer { Self.removeProject(project); fixture.remove() }
+        Self.unload(fixture, project, as: Self.claudeSession)
+
+        var codes: [String?] = []
+        // The first cycle holds the row of the process gone; the second
+        // takes it away and finds the job's grey row.
+        for _ in 0..<2 {
+            let gate = fixture.claudeJobs.holdNextListing()
+            let cycle = Task { await running.daemon.runSamplingCycle() }
+            let entered = await withCheckedContinuation { listing in
+                DispatchQueue.global().async {
+                    listing.resume(returning: gate.entered.wait(timeout: .now() + 5) == .success)
+                }
+            }
+            XCTAssertTrue(entered, "the cycle did not list the jobs")
+            codes.append(await Self.failureCode {
+                try await running.daemon.handle(try Self.agent(.takeTask, ["task": .number(1)]), context: Self.otherCaller)
+            })
+            gate.open.signal()
+            await cycle.value
+        }
+
+        XCTAssertEqual(codes, ["tracker_taken", "tracker_taken"])
+        let desk = try await Self.desk(project, running)
+        let holder = try await desk.holder(of: 1)
+        XCTAssertEqual(holder, "claude \(Self.claudeSession)")
+        await running.runtime.shutdown()
+    }
+
+    /// A job unloaded right after `/clear` stays live under its old id while
+    /// the cycle hands its task to the new one, as a row's own move keeps
+    /// it: another session's take meanwhile is refused.
+    func testAJobUnloadedRightAfterClearIsLiveWhileItsTaskMoves() async throws {
+        let (project, fixture, running) = try await Self.heldByLiveJob(own: false)
+        defer { Self.removeProject(project); fixture.remove() }
+        let taken = Self.Refusals()
+        await running.daemon.setAfterRegistryReplace { [daemon = running.daemon] in
+            await taken.add(await Self.failureCode {
+                try await daemon.handle(try Self.agent(.takeTask, ["task": .number(1)]), context: Self.otherCaller)
+            })
+        }
+
+        Self.unload(fixture, project, as: Self.sleeperID)
+        // The first cycle holds the row of the process gone; the second
+        // takes it away and finds the job's grey row.
+        await running.daemon.runSamplingCycle()
+        await running.daemon.runSamplingCycle()
+
+        let codes = await taken.codes
+        XCTAssertEqual(codes, ["tracker_taken", "tracker_taken"])
+        let desk = try await Self.desk(project, running)
+        let holder = try await desk.holder(of: 1)
+        XCTAssertEqual(holder, Self.sleeper)
+        await running.runtime.shutdown()
+    }
+
+    /// A job's process goes on under another id (`/clear`) and is unloaded
+    /// before a cycle sees it: its grey row names the new id first, and the
+    /// task it held goes to the new id, which sleeps in the row (finding 6
+    /// of the review of task 277).
+    func testAJobUnloadedRightAfterClearKeepsItsTask() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let agent = Self.process(
+            pid: 4_141, parentPID: 1, path: "/private/home/.local/share/claude/versions/2.1.300",
+            basename: "claude", cwd: project)
+        let fixture = try DaemonFixture(
+            settings: Settings(sleepMode: .off, monitoringEnabled: true),
+            processes: [[Self.window, agent, Self.script]],
+            preferredLanguages: ["en-US"])
+        defer { fixture.remove() }
+        fixture.sessionMetadataByPID = [
+            agent.identity.pid: AgentSessionMetadata(
+                name: "tracker", reportedState: nil, sessionIDs: [Self.claudeSession], jobID: "a1b2c3d4"),
+        ]
+        fixture.claudeJobs.set([ClaudeJob(
+            id: "a1b2c3d4", name: "tracker", cwd: project, state: "working", updatedAt: Self.now,
+            sessionID: Self.claudeSession)])
+        let running = try await fixture.start()
+        for fields: [String: JSONValue] in [
+            ["kind": .string("create")], ["kind": .string("add_task"), "title": .string("Fix the login")],
+        ] {
+            _ = try await running.daemon.handle(try Self.change(project, fields), context: Self.windowCaller)
+        }
+        await running.daemon.runSamplingCycle()
+        let jobs = await running.daemon.shared.snapshot()?.agents.map(\.jobId)
+        XCTAssertEqual(jobs, ["a1b2c3d4"])
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller)
+        let desk = try await Self.desk(project, running)
+        var holder = try await desk.holder(of: 1)
+        XCTAssertEqual(holder, "claude \(Self.claudeSession)")
+
+        fixture.processProvider.list([Self.window, Self.script])
+        fixture.claudeJobs.set([ClaudeJob(
+            id: "a1b2c3d4", name: "tracker", cwd: project, state: "done", updatedAt: Self.now,
+            sessionID: Self.sleeperID)])
+        await running.daemon.runSamplingCycle()
+        await running.daemon.runSamplingCycle()
+
+        let rows = await running.daemon.shared.snapshot()?.unloadedSessions
+        XCTAssertEqual(rows?.map(\.conversationId), [Self.sleeperID])
+        holder = try await desk.holder(of: 1)
+        XCTAssertEqual(holder, Self.sleeper)
         await running.runtime.shutdown()
     }
 
@@ -425,7 +936,9 @@ final class TrackerSleepingHolderTests: XCTestCase {
         for request in [
             try HelperRouteRequest.decode(kind: .trackerNotesTake, payload: ["holder": .string(Self.sleeper)]),
             try HelperRouteRequest.decode(
-                kind: .trackerNotesReturn, payload: ["holder": .string(Self.sleeper), "notes": .array([])]),
+                kind: .trackerNotesDone, payload: ["holder": .string(Self.sleeper), "ids": .array([])]),
+            try HelperRouteRequest.decode(
+                kind: .trackerNotesReturn, payload: ["holder": .string(Self.sleeper), "ids": .array([])]),
         ] {
             let failed = await Self.failureCode {
                 try await running.daemon.handle(request, context: Self.sessionCaller)
@@ -434,10 +947,83 @@ final class TrackerSleepingHolderTests: XCTestCase {
         }
         XCTAssertThrowsError(
             try HelperRouteRequest.decode(kind: .trackerNotesTake, payload: ["holder": .string("nobody")]))
+        for kind in [HelperRouteKind.trackerNotesDone, .trackerNotesReturn] {
+            for ids: JSONValue in [
+                .array([.string("")]), .array([.string("../claude-ab")]), .array([.string(".lent-1")]),
+                .string("claude-ab"),
+            ] {
+                XCTAssertThrowsError(
+                    try HelperRouteRequest.decode(kind: kind, payload: ["holder": .string(Self.sleeper), "ids": ids]),
+                    "\(kind) \(ids)")
+            }
+            XCTAssertThrowsError(
+                try HelperRouteRequest.decode(kind: kind, payload: [
+                    "holder": .string(Self.sleeper), "notes": .array([]),
+                ]), "the old shape")
+        }
         await running.runtime.shutdown()
     }
 
     // MARK: - Support
+
+    /// Another live session beside the job, and the script it runs.
+    static let otherSession = "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a6c"
+    static func other(in project: String) -> ProcessSnapshot {
+        process(
+            pid: 5_151, parentPID: 1, path: "/private/home/.local/share/claude/versions/2.1.300", basename: "claude",
+            cwd: project)
+    }
+    static let otherScript = process(pid: 5_152, parentPID: 5_151, path: "/usr/bin/python3", basename: "python3")
+    static let otherCaller = RequestContext(callerIdentity: otherScript.identity)
+
+    /// The refusals a seam's calls met, in turn.
+    actor Refusals {
+        var codes: [String?] = []
+        func add(_ code: String?) { codes.append(code) }
+    }
+
+    /// A project with task 1, taken by the live session `tracker`, which
+    /// runs job `a1b2c3d4` ([own] the owner's or not), with session
+    /// [otherSession] live beside it.
+    static func heldByLiveJob(own: Bool = true) async throws -> (String, DaemonFixture, RunningDaemon) {
+        let project = try projectPath()
+        let worker = process(
+            pid: 4_141, parentPID: 1, path: "/private/home/.local/share/claude/versions/2.1.300",
+            basename: "claude", cwd: project)
+        let fixture = try DaemonFixture(
+            settings: Settings(sleepMode: .off, monitoringEnabled: true),
+            processes: [[window, worker, script, other(in: project), otherScript]],
+            preferredLanguages: ["en-US"])
+        fixture.sessionMetadataByPID = [
+            worker.identity.pid: AgentSessionMetadata(
+                name: "tracker", reportedState: nil, sessionIDs: [claudeSession], jobID: "a1b2c3d4"),
+            other(in: project).identity.pid: AgentSessionMetadata(name: "other", reportedState: nil, sessionIDs: [otherSession]),
+        ]
+        fixture.claudeJobs.set([ClaudeJob(
+            id: "a1b2c3d4", name: "tracker", cwd: project, state: "working", updatedAt: now,
+            sessionID: claudeSession)])
+        let running = try await fixture.start()
+        for fields: [String: JSONValue] in [
+            ["kind": .string("create")], ["kind": .string("add_task"), "title": .string("Fix the login")],
+        ] {
+            _ = try await running.daemon.handle(try change(project, fields), context: windowCaller)
+        }
+        if own { _ = try await running.daemon.handle(.setSessionOwn(.job("a1b2c3d4"), own: true), context: .inProcess) }
+        await running.daemon.runSamplingCycle()
+        let jobs = await running.daemon.shared.snapshot()?.agents.compactMap(\.jobId)
+        XCTAssertEqual(jobs, ["a1b2c3d4"])
+        _ = try await running.daemon.handle(try agent(.takeTask, ["task": .number(1)]), context: sessionCaller)
+        let holder = try await desk(project, running).holder(of: 1)
+        XCTAssertEqual(holder, "claude \(claudeSession)")
+        return (project, fixture, running)
+    }
+
+    /// The job's process goes, its file naming [conversation] now.
+    static func unload(_ fixture: DaemonFixture, _ project: String, as conversation: String) {
+        fixture.processProvider.list([window, other(in: project), otherScript])
+        fixture.claudeJobs.set([ClaudeJob(
+            id: "a1b2c3d4", name: "tracker", cwd: project, state: "done", updatedAt: now, sessionID: conversation)])
+    }
 
     /// As `heldBySleeper`, the sleeper a job of Claude Code's the owner's,
     /// `a1b2c3d4`, that the helper's own cycles find with no process.
@@ -467,13 +1053,31 @@ final class TrackerSleepingHolderTests: XCTestCase {
         return (project, fixture, running)
     }
 
-    /// The window's take of the sleeper's notes.
+    /// The window's take of the sleeper's notes, by their words.
     static func take(_ running: RunningDaemon) async throws -> [String] {
+        try await borrow(running).map(\.text)
+    }
+
+    /// The window's take of the sleeper's notes, each with its id.
+    static func borrow(_ running: RunningDaemon) async throws -> [(id: String, text: String)] {
         let answer = try await running.daemon.handle(
             try HelperRouteRequest.decode(kind: .trackerNotesTake, payload: ["holder": .string(sleeper)]),
             context: windowCaller)
         guard case let .array(notes)? = answer.payload["notes"] else { return [] }
-        return notes.compactMap { if case let .string(text) = $0 { text } else { nil } }
+        return notes.compactMap {
+            guard case let .object(note) = $0, case let .string(id)? = note["id"], case let .string(text)? = note["text"]
+            else { return nil }
+            return (id, text)
+        }
+    }
+
+    /// The window gives the sleeper's notes [ids] back.
+    static func giveBack(_ running: RunningDaemon, _ ids: [String]) async throws {
+        _ = try await running.daemon.handle(
+            try HelperRouteRequest.decode(kind: .trackerNotesReturn, payload: [
+                "holder": .string(sleeper), "ids": .array(ids.map(JSONValue.string)),
+            ]),
+            context: windowCaller)
     }
 
     /// The items the waking notes waiting for [session] are about.

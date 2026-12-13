@@ -117,23 +117,62 @@ struct TrackerState {
     /// Where a test steps in between the task another project got of an
     /// offer and the decision that names it. Production leaves it nil.
     var afterOfferedTask: (@Sendable () async -> Void)?
-    /// The holders whose notes the window took to type into the console of
-    /// a session it woke (`tracker_notes_take`), by `trackerSessionKey`: the
-    /// items those notes woke it about, each with its header's `read` then.
-    /// Until one of them is read further, or read through describe_tracker,
-    /// or closes, the holder is owed nothing however many notes come: they
-    /// wait in its box for its bridge or the next waking (task 277, «один
-    /// раз до чтения»). In memory alone: a restart of the helper forgets it,
-    /// and the holder may be woken once more.
-    var woken: [String: [TrackerWoken]] = [:]
+    /// The holders woken by the bridge of the session awake, which took
+    /// their waking notes and left its receipts (`noteBridgeReceipts`), by
+    /// `trackerSessionKey`: the items those notes bid it read. Until the
+    /// holder itself reads one of them through describe_tracker, or one
+    /// closes or is gone, it is owed nothing however many notes come: they
+    /// wait in its box for its bridge or the next waking (task 277, «один раз
+    /// до чтения»). A receipt not counted yet outlives a restart of the
+    /// helper; what it was counted into does not, and the holder may be
+    /// woken once more.
+    var wokenByBridge: [String: [TrackerWoken]] = [:]
+    /// The same for the window's borrowing of the notes to type them into
+    /// the console of the session it woke (`tracker_notes_take`): apart from
+    /// the bridge's, for a note given back or kept past its loan takes this
+    /// waking away and leaves the bridge's (the second review of task 277,
+    /// finding 3; `Events.Return`).
+    var wokenByLoan: [String: [TrackerWoken]] = [:]
+    /// The notes lent by the borrowing behind `wokenByLoan`: given back,
+    /// they were never typed, and that waking did not happen.
+    var wokenLends: [String: Set<String>] = [:]
+    /// Each holder woken, by both: what it is waited on to read.
+    var woken: [String: [TrackerWoken]] {
+        var all = wokenByBridge
+        for (key, items) in wokenByLoan {
+            let there = all[key] ?? []
+            all[key] = there + items.filter { !there.contains($0) }
+        }
+        return all
+    }
+    /// The receipts of the bridge whose holder nothing named yet, by name,
+    /// with when the cycle first found them so: one left past
+    /// `trackerReceiptPatience` goes.
+    var strayReceipts: [String: Date] = [:]
+    /// Where a test steps in while the cycle weighs the bridge's receipts,
+    /// before it counts them (`noteBridgeReceipts`), as a holder's reading
+    /// the daemon takes meanwhile would. Production leaves it nil.
+    var amidBridgeReceipts: (@Sendable () async -> Void)?
+    /// Where a test steps in just after the cycle told the registry its
+    /// sessions, before the snapshot is published, as a session's call the
+    /// daemon takes meanwhile would. Production leaves it nil.
+    var afterRegistryReplace: (@Sendable () async -> Void)?
+    /// This helper's name on the notes it lends (`LeaseNoticeBox.lend`): a
+    /// note lent by another, a helper before this one, goes back into the
+    /// box at the first look.
+    let lender = UUID().uuidString.replacingOccurrences(of: "-", with: "")
 }
 
-/// An item a holder was woken about, in its project, and how many entries
-/// of its feed a session had read then (task 277).
+/// An item a holder was woken about, in its project (task 277).
 struct TrackerWoken: Equatable, Sendable {
     let project: String
     let number: Int
-    let read: Int
+}
+
+/// A session as its box knows it: a vendor and an id.
+struct TrackerHolderID: Equatable, Sendable {
+    var vendor: AgentVendor
+    var sessionID: String
 }
 
 /// An offer of an item of a tracker: what a decision of it locks.
@@ -519,13 +558,18 @@ extension LiveHelperDaemon {
             }
             // A release is read as a release, never as a task or an epic.
             if index.item(number)?.isRelease == true { throw TrackerRefusal.noSuchItem(number) }
+            // The bridge's receipts there before the reading: the notes they
+            // stand for came before it, and it read what they bid (task 277).
+            let receipts = trackerNoticeBox?.receipts() ?? []
             let view = try TrackerTaskView.read(index: index, number: number)
             // Which of two folders is meant is for the owner to say.
             if view.item.duplicate { throw TrackerRefusal.duplicate(number) }
             let read = await markRead(project: project, number: number, entries: view.entries.count)
             // A session woken about the item read it: it may be woken again
             // (task 277).
-            if !trackerState.woken.isEmpty { await noteWokenReading(project: project, number: number, context: context) }
+            if !receipts.isEmpty || !trackerState.wokenByBridge.isEmpty || !trackerState.wokenByLoan.isEmpty {
+                await noteWokenReading(project: project, number: number, context: context, receipts: receipts)
+            }
             // The mode it works in, as the desk goes by: a task of an epic,
             // the epic's.
             var payload = try Self.taskAnswer(view, mode: Self.workingMode(of: view.item, in: index)).payload
@@ -879,12 +923,12 @@ extension LiveHelperDaemon {
                 LiveHelperDaemon.trackerHolder(value).map {
                     let snapshot = shared.snapshot()
                     return LiveHelperDaemon.isLive($0, in: registry, rows: snapshot?.agents ?? [])
-                        || LiveHelperDaemon.asleep($0, among: snapshot?.unloadedSessions ?? [])
+                        || LiveHelperDaemon.asleep($0, among: snapshot?.unloadedSessions ?? [], in: registry)
                 } ?? false
             },
             isAsleep: { [shared] value in
                 LiveHelperDaemon.trackerHolder(value).map {
-                    LiveHelperDaemon.asleep($0, among: shared.snapshot()?.unloadedSessions ?? [])
+                    LiveHelperDaemon.asleep($0, among: shared.snapshot()?.unloadedSessions ?? [], in: registry)
                 } ?? false
             },
             isRunning: { registry.running($0) },
@@ -946,13 +990,24 @@ extension LiveHelperDaemon {
     func trackerLive(_ holder: LeaseHolder) -> Bool {
         let snapshot = shared.snapshot()
         return Self.isLive(holder, in: sessionRegistry, rows: snapshot?.agents ?? [])
-            || Self.asleep(holder, among: snapshot?.unloadedSessions ?? [])
+            || Self.asleep(holder, among: snapshot?.unloadedSessions ?? [], in: sessionRegistry)
     }
 
     /// Whether [holder] sleeps now, by the last snapshot's grey rows
     /// (`asleep`).
     func trackerAsleep(_ holder: LeaseHolder) -> Bool {
-        Self.asleep(holder, among: shared.snapshot()?.unloadedSessions ?? [])
+        Self.asleep(holder, among: shared.snapshot()?.unloadedSessions ?? [], in: sessionRegistry)
+    }
+
+    /// `asleep`, or a Claude Code conversation the cycle under way found
+    /// asleep before the snapshot names its grey row
+    /// (`LiveStopSessionRegistry.isAsleep`).
+    nonisolated static func asleep(
+        _ holder: LeaseHolder, among unloaded: [UnloadedSession], in registry: LiveStopSessionRegistry
+    ) -> Bool {
+        if asleep(holder, among: unloaded) { return true }
+        guard case let .session(vendor, id) = holder, vendor == .claude else { return false }
+        return registry.isAsleep(id)
     }
 
     /// Whether [holder] sleeps: a grey row of the owner's (`own`) names its
@@ -1246,6 +1301,11 @@ extension LiveHelperDaemon {
     /// Sets [TrackerState.archivedShow]; for tests.
     func setArchivedShow(_ show: (@Sendable (String, String, String) -> TrackerHistory.Shown)?) {
         trackerState.archivedShow = show
+    }
+
+    /// Sets [TrackerState.afterRegistryReplace]; for tests.
+    func setAfterRegistryReplace(_ step: (@Sendable () async -> Void)?) {
+        trackerState.afterRegistryReplace = step
     }
 
     /// Sets [TrackerState.beforeAgentWrite]; for tests.
@@ -1973,13 +2033,16 @@ extension LiveHelperDaemon {
     /// [number] (0 for none known): the window wakes it and types its notes
     /// (`tracker_owed`, task 277). The right to wake is the holder's as it
     /// is told, whatever it holds after: a close or a release leaves it its
-    /// cleaning up.
+    /// cleaning up. The bridge that takes a waking notice leaves a receipt
+    /// of it in the box (`noteBridgeReceipts`).
     @discardableResult
     func tellTracker(
         _ holder: LeaseHolder, _ text: String, process: ProcessIdentity? = nil, about number: Int? = nil
     ) -> Bool {
-        let wake = trackerAsleep(holder) ? (number ?? 0) : nil
-        return Self.tell(holder, text, in: trackerNoticeBox, process: process, wake: wake)
+        guard trackerAsleep(holder), case let .session(vendor, sessionID) = holder, let box = trackerNoticeBox
+        else { return Self.tell(holder, text, in: trackerNoticeBox, process: process) }
+        let item = number ?? 0
+        return (try? box.post(text, vendor: vendor, sessionID: sessionID, process: process, wake: item)) != nil
     }
 
     /// The item the owner's [change] tells its holder about
@@ -2646,8 +2709,15 @@ extension TrackerDesk {
 }
 
 // A holder asleep the window wakes (task 277): who is owed a waking, the
-// notes the window takes to type and gives back, and «один раз до чтения».
+// notes the window borrows to type, finishes and gives back, and «один раз
+// до чтения».
 extension LiveHelperDaemon {
+    /// How long a note stays lent to the window (`tracker_notes_take`)
+    /// before it goes back into the box by itself, as given back: the window
+    /// types it in seconds, and one that quit or lost the helper meanwhile
+    /// never says what became of it.
+    static let trackerNoteLoan: TimeInterval = 120
+
     /// The holders asleep in the owner's grey rows of [unloaded] the window
     /// is to wake now: notes that wake them wait in the tracker's box, and
     /// none was woken and has not read since (`TrackerState.woken`). One a
@@ -2670,83 +2740,317 @@ extension LiveHelperDaemon {
         return owed
     }
 
-    /// The window takes [holder]'s notes to type them into the console of
-    /// the session it woke: all of them, removed as the hook bridge removes
-    /// them, so that each goes one way. The items the waking ones were about
-    /// are remembered with their `read` (`TrackerState.woken`).
+    /// How long a receipt of the bridge whose holder nothing names stays
+    /// (`noteBridgeReceipts`): its holder ended, or let go of all it held
+    /// while awake, and nothing will wait on its reading.
+    static let trackerReceiptPatience: TimeInterval = 600
+
+    /// The window borrows [holder]'s notes to type them into the console of
+    /// the session it woke: all of them, each by its id, set aside where the
+    /// hook bridge does not see them (`LeaseNoticeBox.lend`), so that each
+    /// goes one way. They go for good once the window says they were typed
+    /// (`trackerNotesDone`), and back into the box when it gives them back
+    /// (`trackerNotesReturn`) or keeps them past `trackerNoteLoan`. The items
+    /// the waking ones bid the holder read are remembered
+    /// (`TrackerState.wokenByLoan`).
     func trackerNotesTake(holder: LeaseHolder, context: RequestContext) async throws -> HelperRouteResponse {
         guard try await passesOwnersLocks(context) else { throw TrackerRouteRefusal.ownerOnly }
         guard case let .session(vendor, sessionID) = holder, let box = trackerNoticeBox else {
             return HelperRouteResponse(type: "tracker_notes_take", payload: ["notes": .array([])])
         }
-        let taken = box.takeEach(vendor: vendor, sessionID: sessionID)
-        let items = Set(taken.compactMap(\.wake).filter { $0 > 0 })
-        if taken.contains(where: { $0.wake != nil }) { await rememberWoken(holder, about: items) }
-        return HelperRouteResponse(
-            type: "tracker_notes_take", payload: ["notes": .array(taken.map { .string($0.text) })])
+        let lent = box.lend(
+            vendor: vendor, sessionID: sessionID, at: Self.nanoseconds(dependencies.clock()),
+            by: trackerState.lender)
+        if lent.contains(where: { $0.wake != nil }) {
+            await rememberWoken(
+                holder, about: Set(lent.compactMap(\.wake).filter { $0 > 0 }), by: .loan(Set(lent.map(\.id))))
+        }
+        return HelperRouteResponse(type: "tracker_notes_take", payload: [
+            "notes": .array(lent.map { .object(["id": .string($0.id), "text": .string($0.text)]) }),
+        ])
     }
 
-    /// The window could not type [notes] it took for [holder]: they wait in
-    /// its box again for its bridge, oldest first, waking it no more.
-    func trackerNotesReturn(
-        holder: LeaseHolder, notes: [String], context: RequestContext
+    /// The window typed the notes [ids] it borrowed for [holder]: they go
+    /// for good. The waking their borrowing counted stands.
+    func trackerNotesDone(
+        holder: LeaseHolder, ids: [String], context: RequestContext
     ) async throws -> HelperRouteResponse {
         guard try await passesOwnersLocks(context) else { throw TrackerRouteRefusal.ownerOnly }
-        for text in notes { Self.tell(holder, text, in: trackerNoticeBox) }
+        if let box = trackerNoticeBox {
+            let finished = box.finish(Set(ids))
+            for key in trackerState.wokenLends.keys {
+                trackerState.wokenLends[key]?.subtract(finished)
+                if trackerState.wokenLends[key]?.isEmpty == true { trackerState.wokenLends[key] = nil }
+            }
+        }
+        return HelperRouteResponse(type: "tracker_notes_done", payload: [:])
+    }
+
+    /// The window could not type the notes [ids] it borrowed for [holder]:
+    /// they wait in a box again as they were, by their moments, waking as
+    /// before: in the box of the session each is lent for now, which a
+    /// hand-over to another id (`/clear`) moved it to while the window held
+    /// it (the second review of task 277, finding 1). The waking their
+    /// borrowing counted did not happen: the holder may be woken for them
+    /// again, and the bridge that takes them now leaves its receipts.
+    func trackerNotesReturn(
+        holder: LeaseHolder, ids: [String], context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw TrackerRouteRefusal.ownerOnly }
+        if let box = trackerNoticeBox {
+            box.giveBack(Set(ids))
+            forgetWakings(lentAs: Set(ids))
+        }
         return HelperRouteResponse(type: "tracker_notes_return", payload: [:])
     }
 
-    /// [holder] was woken about [items]: each in the project whose desk has
-    /// it held by the holder, or else the project of its grey row, with its
-    /// `read` now. An item closed or gone is not waited on: the waking it
-    /// brought was the last about it. Woken about nothing open, the holder
-    /// is not held back: nothing it could read would let it go.
-    private func rememberWoken(_ holder: LeaseHolder, about items: Set<Int>) async {
+    /// The wakings counted by the borrowing of any of the notes [ids]: they
+    /// did not happen. The bridge's stand.
+    private func forgetWakings(lentAs ids: Set<String>) {
+        // By their tails, which a hand-over to another id keeps.
+        let tails = Set(ids.map { LeaseNoticeBox.tail(ofNotice: $0) }.filter { !$0.isEmpty })
+        for (key, lends) in trackerState.wokenLends
+        where !lends.isDisjoint(with: ids) || lends.contains(where: { tails.contains(LeaseNoticeBox.tail(ofNotice: $0)) }) {
+            trackerState.wokenByLoan[key] = nil
+            trackerState.wokenLends[key] = nil
+        }
+    }
+
+    /// The tracker's project of the folder [row] works in.
+    nonisolated static func home(of row: UnloadedSession) -> String? {
+        trackerProject(of: ((row.project ?? row.cwd) as NSString).expandingTildeInPath)
+    }
+
+    /// What woke a holder (`rememberWoken`): the window's borrowing of the
+    /// notes [ids], or its bridge.
+    enum TrackerWaking {
+        case loan(Set<String>)
+        case bridge
+    }
+
+    /// [holder] was woken about [items], by [waking]: added to what that
+    /// waking woke it about and it has not read yet (`wokenItems`).
+    private func rememberWoken(_ holder: LeaseHolder, about items: Set<Int>, by waking: TrackerWaking) async {
         guard case let .session(vendor, sessionID) = holder else { return }
-        let key = Self.trackerSessionKey("\(vendor.rawValue) \(sessionID)")
-        let row = Self.sleepingRow(of: holder, among: shared.snapshot()?.unloadedSessions ?? [])
-        let home = row.map { (($0.project ?? $0.cwd) as NSString).expandingTildeInPath }
-            .flatMap(Self.trackerProject(of:))
+        let woken = await wokenItems(TrackerHolderID(vendor: vendor, sessionID: sessionID), about: items)
+        remember(woken, of: Self.trackerSessionKey(Self.trackerSession(vendor: vendor, id: sessionID)), by: waking)
+    }
+
+    /// What [holder] woken about [items] is waited on to read: each in the
+    /// project whose desk has it held by the holder, or else the holder's
+    /// home, the project of its grey row, or else a project whose desk has
+    /// the item and something held by the holder. An item closed or gone is
+    /// not waited on: the waking it brought was the last about it. Woken
+    /// about nothing open, the holder is not held back: nothing it could
+    /// read would let it go.
+    private func wokenItems(_ holder: TrackerHolderID, about items: Set<Int>) async -> [TrackerWoken] {
+        let lease = LeaseHolder.session(vendor: holder.vendor, sessionID: holder.sessionID)
+        let key = Self.trackerSessionKey(Self.trackerSession(vendor: holder.vendor, id: holder.sessionID))
+        let home = Self.sleepingRow(of: lease, among: shared.snapshot()?.unloadedSessions ?? []).flatMap(Self.home(of:))
         var woken: [TrackerWoken] = []
         for number in items.sorted() {
             var project: String?
-            for (path, desk) in trackerState.desks.sorted(by: { $0.key < $1.key }) {
-                let held = await desk.index().item(number)?.session.map(TrackerDesk.holderKey)
-                if held == TrackerDesk.holderKey(key) { project = path; break }
+            var holding: String?
+            for path in Set(trackerState.desks.keys).union(trackerState.projects).sorted() {
+                guard let desk = try? sessionTrackerDesk(project: path) else { continue }
+                let index = await desk.index()
+                if index.item(number)?.session.map(TrackerDesk.holderKey) == TrackerDesk.holderKey(key) {
+                    project = path
+                    break
+                }
+                if holding == nil, index.item(number) != nil,
+                   index.items.contains(where: { $0.session.map(TrackerDesk.holderKey) == TrackerDesk.holderKey(key) }) {
+                    holding = path
+                }
             }
-            guard let project = project ?? home, let desk = try? sessionTrackerDesk(project: project),
+            guard let project = project ?? home ?? holding, let desk = try? sessionTrackerDesk(project: project),
                   let mark = await desk.readMark(of: number), mark.open
             else { continue }
-            woken.append(TrackerWoken(project: project, number: number, read: mark.read))
+            woken.append(TrackerWoken(project: project, number: number))
         }
-        trackerState.woken[key] = woken.isEmpty ? nil : woken
+        return woken
     }
 
-    /// Lets go of every holder woken that has read one of the items it was
-    /// woken about further than it had, or one of which closed or is gone:
-    /// it may be woken again. Once a cycle, before the snapshot is made.
+    /// [woken], what holder [key] was woken about by [waking], is waited on
+    /// besides what that waking woke it about before.
+    private func remember(_ woken: [TrackerWoken], of key: String, by waking: TrackerWaking) {
+        guard !woken.isEmpty else { return }
+        switch waking {
+        case let .loan(lent):
+            let there = trackerState.wokenByLoan[key] ?? []
+            trackerState.wokenByLoan[key] = there + woken.filter { !there.contains($0) }
+            if !lent.isEmpty { trackerState.wokenLends[key, default: []].formUnion(lent) }
+        case .bridge:
+            let there = trackerState.wokenByBridge[key] ?? []
+            trackerState.wokenByBridge[key] = there + woken.filter { !there.contains($0) }
+        }
+    }
+
+    /// Once a cycle, before the snapshot is made: the notes lent past
+    /// `trackerNoteLoan`, or by a helper before this one, go back into the
+    /// box, as given back (`trackerNotesReturn`); the bridge's receipts count
+    /// their holders woken (`noteBridgeReceipts`); and every holder woken
+    /// about an item that closed or is gone is let go of: it may be woken
+    /// again.
     func reviewWokenTrackerHolders() async {
+        if let box = trackerNoticeBox {
+            let now = Self.nanoseconds(dependencies.clock())
+            let lender = trackerState.lender
+            let loan = UInt64(Self.trackerNoteLoan * 1_000_000_000)
+            let back = box.giveBackLent { $0.lender != lender || now > $0.lentAt && now - $0.lentAt > loan }
+            if !back.isEmpty { forgetWakings(lentAs: Set(back.keys)) }
+            await noteBridgeReceipts(in: box)
+        }
         for (key, items) in trackerState.woken {
             var free = false
             for item in items {
                 guard let desk = try? sessionTrackerDesk(project: item.project),
-                      let mark = await desk.readMark(of: item.number), mark.open, mark.read <= item.read
+                      let mark = await desk.readMark(of: item.number), mark.open
                 else {
                     free = true
                     break
                 }
             }
-            if free { trackerState.woken[key] = nil }
+            if free, trackerState.woken[key] == items { letGo(key) }
+        }
+    }
+
+    /// The holder [key] may be woken again: whatever woke it.
+    private func letGo(_ key: String) {
+        trackerState.wokenByBridge[key] = nil
+        trackerState.wokenByLoan[key] = nil
+        trackerState.wokenLends[key] = nil
+    }
+
+    /// Each receipt the bridge of a session awake left of a waking note it
+    /// took (`LeaseNoticeBox.take`) counts its holder woken about the item
+    /// the note bade it read (`TrackerState.wokenByBridge`), as if the window
+    /// had woken it (finding 4 of the review of task 277), and goes. The
+    /// holder's own reading after the bridge took the note took the receipt
+    /// first (`noteWokenReading`): it read what the note says, and is not
+    /// held back (the third review, finding 3). A receipt stays in the box
+    /// till a cycle counts it, a restart of the helper between them too (the
+    /// third review, finding 4).
+    private func noteBridgeReceipts(in box: LeaseNoticeBox) async {
+        let receipts = box.receipts()
+        guard !receipts.isEmpty || !trackerState.strayReceipts.isEmpty else { return }
+        let holders = await receiptHolders(Set(receipts.map(\.head)), in: box)
+        var weighed: [(receipt: LeaseNoticeBox.Receipt, key: String, woken: [TrackerWoken])] = []
+        let now = dependencies.clock()
+        var stray: [String: Date] = [:]
+        for receipt in receipts {
+            guard let holder = holders[receipt.head] else {
+                let name = receipt.url.lastPathComponent
+                let found = trackerState.strayReceipts[name] ?? now
+                if now.timeIntervalSince(found) > Self.trackerReceiptPatience {
+                    box.discard(receipt)
+                } else {
+                    stray[name] = found
+                }
+                continue
+            }
+            let key = Self.trackerSessionKey(Self.trackerSession(vendor: holder.vendor, id: holder.sessionID))
+            weighed.append((receipt, key, await wokenItems(holder, about: receipt.item > 0 ? [receipt.item] : [])))
+        }
+        trackerState.strayReceipts = stray
+        await trackerState.amidBridgeReceipts?()
+        // Nothing awaits from here on: a reading of the holder's own after
+        // the bridge took the note either took the receipt first, or finds
+        // the waking it brings and lets it go.
+        for weighed in weighed where box.discard(weighed.receipt) {
+            remember(weighed.woken, of: weighed.key, by: .bridge)
+        }
+    }
+
+    /// The holder of each receipt by the head of its name, the box file of
+    /// its session (`LeaseNoticeBox.Receipt.head`): one of the sessions the
+    /// registry knows awake, asleep in the grey rows, or holding an item of
+    /// a tracker. A head none of them wears is left out.
+    private func receiptHolders(_ heads: Set<String>, in box: LeaseNoticeBox) async -> [String: TrackerHolderID] {
+        var found: [String: TrackerHolderID] = [:]
+        func consider(_ vendor: AgentVendor, _ id: String) {
+            guard !id.isEmpty else { return }
+            let head = box.file(vendor: vendor, sessionID: id).lastPathComponent
+            if heads.contains(head), found[head] == nil { found[head] = TrackerHolderID(vendor: vendor, sessionID: id) }
+        }
+        guard !heads.isEmpty else { return found }
+        for session in sessionRegistry.sessionsAndShape().sessions {
+            if let id = session.agentSessionID { consider(session.vendor, id) }
+        }
+        for row in shared.snapshot()?.unloadedSessions ?? [] {
+            if let id = Self.sleepingID(of: row) { consider(row.vendor, id) }
+        }
+        guard found.count < heads.count else { return found }
+        for path in Set(trackerState.desks.keys).union(trackerState.projects).sorted() {
+            guard let desk = try? sessionTrackerDesk(project: path) else { continue }
+            for item in await desk.index().items {
+                guard let session = item.session else { continue }
+                let words = session.split(separator: " ", maxSplits: 1)
+                guard words.count == 2, let vendor = AgentVendor(rawValue: String(words[0])) else { continue }
+                consider(vendor, String(words[1]))
+            }
+            if found.count == heads.count { break }
+        }
+        return found
+    }
+
+    /// Session [old] of [vendor] went on as [new]: what it was woken about
+    /// goes with it, as its notes and the bridge's receipts do
+    /// (`handNotices`), so that its reading under the new id lets it go.
+    func handWakingsOn(vendor: AgentVendor, from old: String, to new: String) {
+        let from = Self.trackerSessionKey(Self.trackerSession(vendor: vendor, id: old))
+        let to = Self.trackerSessionKey(Self.trackerSession(vendor: vendor, id: new))
+        guard from != to else { return }
+        func move(_ memory: inout [String: [TrackerWoken]]) {
+            guard let woken = memory.removeValue(forKey: from) else { return }
+            let there = memory[to] ?? []
+            memory[to] = there + woken.filter { !there.contains($0) }
+        }
+        move(&trackerState.wokenByBridge)
+        move(&trackerState.wokenByLoan)
+        if let lends = trackerState.wokenLends.removeValue(forKey: from) {
+            trackerState.wokenLends[to, default: []].formUnion(lends)
         }
     }
 
     /// The caller read item [number] of [project] through describe_tracker:
-    /// woken about it, it may be woken again.
-    func noteWokenReading(project: String, number: Int, context: RequestContext) async {
+    /// woken about it, it may be woken again. Only its own reading: another
+    /// session's tells nothing of what it read (finding 4 of the review of
+    /// task 277). The bridge's receipts of the caller's notes about the item
+    /// that were there before the reading ([receipts]) go: it read what those
+    /// notes bid, and a cycle counting them after does not hold it back (the
+    /// third review, finding 3).
+    func noteWokenReading(
+        project: String, number: Int, context: RequestContext, receipts: [LeaseNoticeBox.Receipt] = []
+    ) async {
         guard let agent = try? await trackerAgent(context) else { return }
         let key = Self.trackerSessionKey(agent.holder)
-        if trackerState.woken[key]?.contains(where: { $0.project == project && $0.number == number }) == true {
-            trackerState.woken[key] = nil
+        var read: [LeaseNoticeBox.Receipt] = []
+        let words = agent.holder.split(separator: " ", maxSplits: 1)
+        if let box = trackerNoticeBox, words.count == 2, let vendor = AgentVendor(rawValue: String(words[0])) {
+            let holder = TrackerHolderID(vendor: vendor, sessionID: String(words[1]))
+            let about = receipts.filter {
+                $0.item == number && $0.of(box, vendor: vendor, sessionID: holder.sessionID)
+            }
+            // A note about the item in another project bade it read that one.
+            if !about.isEmpty, await wokenItems(holder, about: [number]).allSatisfy({ $0.project == project }) {
+                read = about
+            }
+            // Nothing awaits from here on, as in `noteBridgeReceipts`.
+            for receipt in read { box.discard(receipt) }
         }
+        if trackerState.woken[key]?.contains(where: { $0.project == project && $0.number == number }) == true {
+            letGo(key)
+        }
+    }
+
+    /// Sets [TrackerState.amidBridgeReceipts]; for tests.
+    func setAmidBridgeReceipts(_ step: (@Sendable () async -> Void)?) {
+        trackerState.amidBridgeReceipts = step
+    }
+
+    /// [date] in nanoseconds since the epoch, as the box writes moments.
+    nonisolated static func nanoseconds(_ date: Date) -> UInt64 {
+        UInt64(max(0, date.timeIntervalSince1970) * 1_000_000_000)
     }
 }

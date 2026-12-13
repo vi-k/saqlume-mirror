@@ -250,6 +250,14 @@ final class TrackerOwed {
       'TrackerOwed($holder, $serial, job: $jobId, thread: $threadId)';
 }
 
+/// A note of a sleeping holder's box the window took to type in
+/// (`tracker_notes_take`, task 277): lent, not taken for good. The helper
+/// keeps it aside until the window says it went (`tracker_notes_done`) or
+/// gives it back (`tracker_notes_return`), each by [id], and puts it back
+/// into the box itself after two minutes. [text] is as the hook's bridge
+/// would give it, `Saqlume: ` first; [id] is the helper's own name for it.
+typedef TrackerNote = ({String id, String text});
+
 class Snapshot {
   const Snapshot({
     required this.capturedAt,

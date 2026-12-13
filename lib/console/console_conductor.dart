@@ -217,6 +217,8 @@ final class ConsoleConductor extends ChangeNotifier {
     _terminalsLived.remove(terminal);
     _terminalsLeaving.add(terminal);
     _runtime.note('terminal $id: closed');
+    // A task waiting in codex's composer for its Return goes with it.
+    terminal.dropTask();
     unawaited(
       terminal.shell.release().whenComplete(() {
         _terminalsLeaving.remove(terminal);
@@ -794,6 +796,11 @@ final class ConsoleConductor extends ChangeNotifier {
   /// where they are, so the window does not change in its last second, and
   /// those let go before keep their own steps but stop at the hang-up too.
   Future<void> releaseAll() async {
+    // A task waiting in codex's composer for its Return will not have it:
+    // its senders hear so before the app goes.
+    for (final terminal in _terminals) {
+      terminal.dropTask();
+    }
     await Future.wait([
       for (final console in [..._consoles, ..._leaving])
         console.release(quitting: true),
@@ -813,6 +820,9 @@ final class ConsoleConductor extends ChangeNotifier {
   /// or SIGHUP and SIGKILL after [ConsoleRuntime.patience], and no screen
   /// kept. Answers once every one has ended.
   Future<void> letGoBeforeDataGoes() async {
+    for (final terminal in _terminals) {
+      terminal.dropTask();
+    }
     await Future.wait([
       for (final console in [..._consoles, ..._leaving]) console.release(),
       for (final bottom in [

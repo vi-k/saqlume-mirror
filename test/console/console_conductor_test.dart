@@ -5,6 +5,7 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/console/bottom_terminal.dart';
+import 'package:saqlume/console/codex_draft.dart';
 import 'package:saqlume/console/console_conductor.dart';
 import 'package:saqlume/console/console_launch.dart';
 import 'package:saqlume/console/console_metrics.dart';
@@ -16,6 +17,7 @@ import 'package:saqlume/console/shell_terminal.dart';
 import 'package:saqlume/console/terminal_screen.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 
+import '../support/codex_editor.dart';
 import '../support/fake_console_pty.dart';
 
 final _start = DateTime.utc(2026, 10, 17, 9);
@@ -1707,6 +1709,156 @@ void main() {
         expect(terminal.folder, '/Users/owner/work/tez');
         unawaited(conductor.releaseAll());
         async.elapse(const Duration(seconds: 3));
+      });
+    });
+
+    // The review of task 277, finding 1: a task pasted into codex's
+    // composer went only once its Return was pressed; the terminal gone,
+    // and it never goes.
+    test("a task pasted into codex's composer tells its sender whether its "
+        'Return was pressed', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final conductor = _conductor(async, world);
+        final terminal = conductor.openTerminal('/Users/owner');
+        final shell = started(async, world, terminal);
+        final told = <String>[];
+        bool send(String text) => terminal.sendTask(
+          text,
+          onSent: () => told.add('$text sent'),
+          onDropped: () => told.add('$text dropped'),
+        );
+        int returns() => shell.written.where((each) => each == '\r').length;
+
+        shell.say('\x1b[?2004h\r\n› ');
+        async.flushMicrotasks();
+        expect(send('one'), isTrue);
+        expect(terminal.taskWaits, isTrue);
+        expect(told, isEmpty, reason: 'not before its Return');
+        async.elapse(const Duration(milliseconds: 600));
+        expect(told, ['one sent']);
+        expect(returns(), 1);
+
+        // A list of codex's over the composer before the Return, an
+        // approval say: the Return waits for it to go (the second review
+        // of task 277, finding 4), and goes if codex's draft is the words
+        // pasted, whole (the third, finding 1).
+        String? draft;
+        codexHandsItsDraft(world, terminal, shell, () => draft);
+        expect(send('two'), isTrue);
+        shell.say('\r\n› 1. Yes, proceed\r\n  2. No');
+        async.elapse(const Duration(seconds: 5));
+        expect(told, ['one sent'], reason: 'neither yet');
+        expect(terminal.taskWaits, isTrue);
+        expect(returns(), 1, reason: 'no Return into the list');
+        draft = 'two';
+        shell.say('\x1b[2J\x1b[H› two');
+        async.elapse(const Duration(milliseconds: 500));
+        expect(
+          shell.written.indexOf(codexEditorKey),
+          inInclusiveRange(0, shell.written.lastIndexOf('\r')),
+          reason: 'its draft asked before the Return',
+        );
+        expect(told, ['one sent', 'two sent']);
+        expect(returns(), 2);
+
+        // Back with other words than these, which begin as they do: not
+        // sent, and the words given up on.
+        expect(send('Saqlume: a word on task 5'), isTrue);
+        shell.say('\r\n› 1. Yes, proceed\r\n  2. No');
+        async.elapse(const Duration(seconds: 1));
+        draft = 'Saqlume: a word on task 6';
+        shell.say('\x1b[2J\x1b[H› Saqlume: a word on task 6');
+        async.elapse(const Duration(milliseconds: 500));
+        expect(told.last, 'Saqlume: a word on task 5 dropped');
+        expect(returns(), 2);
+
+        // Back with the words and more of the owner's after them: not
+        // these words alone, not sent.
+        expect(send('mine'), isTrue);
+        shell.say('\r\n› 1. Yes, proceed\r\n  2. No');
+        async.elapse(const Duration(seconds: 1));
+        draft = 'mine and the owner\'s';
+        shell.say("\x1b[2J\x1b[H› mine and the owner's");
+        async.elapse(const Duration(milliseconds: 500));
+        expect(told.last, 'mine dropped');
+        expect(returns(), 2);
+
+        // A codex that does not hand its draft over: no telling, not sent.
+        expect(send('again'), isTrue);
+        shell.say('\r\n› 1. Yes, proceed\r\n  2. No');
+        async.elapse(const Duration(seconds: 1));
+        draft = null;
+        shell.say('\x1b[2J\x1b[H› again');
+        async.elapse(const Duration(seconds: 2));
+        expect(told.last, 'again dropped');
+        expect(returns(), 2);
+
+        // The composer back empty: the words went or were wiped, and no
+        // Return sends what is not there.
+        expect(send('three'), isTrue);
+        shell.say('\r\n› 1. Yes, proceed\r\n  2. No');
+        async.elapse(const Duration(seconds: 1));
+        shell.say('\x1b[2J\x1b[H› ');
+        async.elapse(const Duration(milliseconds: 300));
+        expect(told.last, 'three dropped');
+        expect(returns(), 2);
+
+        // A list that does not go in ninety seconds: given up on.
+        expect(send('four'), isTrue);
+        shell.say('\r\n› 1. Yes, proceed\r\n  2. No');
+        async.elapse(const Duration(seconds: 89));
+        expect(told.last, 'three dropped');
+        async.elapse(const Duration(seconds: 2));
+        expect(told.last, 'four dropped');
+        expect(returns(), 2);
+
+        // The terminal closed before the Return: dropped at once, and no
+        // Return after.
+        shell.say('\x1b[2J\x1b[H› ');
+        async.flushMicrotasks();
+        expect(send('five'), isTrue);
+        conductor.closeTerminal(terminal.id);
+        expect(told.last, 'five dropped');
+        async.elapse(const Duration(milliseconds: 600));
+        expect(told, [
+          'one sent',
+          'two sent',
+          'Saqlume: a word on task 5 dropped',
+          'mine dropped',
+          'again dropped',
+          'three dropped',
+          'four dropped',
+          'five dropped',
+        ]);
+        expect(returns(), 2);
+        async.elapse(const Duration(seconds: 3));
+      });
+    });
+
+    test("a task waiting for codex's Return as the app quits is dropped", () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final conductor = _conductor(async, world);
+        final terminal = conductor.openTerminal('/Users/owner');
+        final shell = started(async, world, terminal);
+        var sent = 0;
+        var dropped = 0;
+        shell.say('\x1b[?2004h\r\n› ');
+        async.flushMicrotasks();
+        expect(
+          terminal.sendTask(
+            'one',
+            onSent: () => sent++,
+            onDropped: () => dropped++,
+          ),
+          isTrue,
+        );
+        unawaited(conductor.releaseAll());
+        expect(dropped, 1, reason: 'at once, before the app goes');
+        async.elapse(const Duration(seconds: 3));
+        expect(sent, 0);
+        expect(dropped, 1);
       });
     });
 

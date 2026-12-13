@@ -1072,15 +1072,34 @@ extension LiveHelperDaemon {
         // Worked out before the registry hears the new ids: the old ones —
         // Claude Code's and the threads of Codex windows alike — stay live
         // there until the leases and the tracker follow them, below.
-        let conversationMoves = claudeConversationMoves(of: delta.sessions, now: host.capturedAt)
+        let conversationMoves = claudeConversationMoves(of: delta.sessions, jobs: delta.jobs, now: host.capturedAt)
         let threadMoves = codexThreadMoves(of: delta.sessions, shape: delta.treeShape)
+        // The registry hears the new ids at once; the Claude Code sessions
+        // whose processes went stay live in it while the jobs are read.
         sessionRegistry.replace(
             with: delta.sessions, shape: delta.treeShape, seen: Set(processes.map(\.identity)),
             goingOn: Dictionary(
                 (conversationMoves + threadMoves).map { ($0.from, $0.to) },
-                uniquingKeysWith: { first, _ in first })
+                uniquingKeysWith: { first, _ in first }),
+            settling: true
         )
         let unloaded = unloadedJobs(beside: delta, jobs: await jobsRead.value)
+        // A job unloaded before a cycle saw the id its process went on under
+        // (`/clear`): its grey row names the new id first, and what the old
+        // one held goes to it as the row's own move would have taken it
+        // (finding 6 of the review of task 277). The old id stays live in
+        // the registry till then, as a row's own move keeps it.
+        let unloadedMoves = claudeRowConversations.moves(
+            ofUnloaded: unloaded.map { .init(job: $0.job.id, conversation: $0.job.sessionID) }, now: host.capturedAt)
+        let ownKeys = OwnSessionRule.keys(in: shared.settings().ownSessions)
+        sessionRegistry.settle(
+            goingOn: Dictionary(unloadedMoves.map { ($0.from, $0.to) }, uniquingKeysWith: { first, _ in first }),
+            // Asleep from now on, before the snapshot names their grey rows:
+            // a holder unloaded this cycle is no process and no grey row
+            // till then, and its task is not another's meanwhile (task 277).
+            asleep: Set(unloaded.filter { ownKeys.contains(.job($0.job.id)) }.compactMap(\.job.sessionID))
+        )
+        await trackerState.afterRegistryReplace?()
         await borrowConversations(of: unloaded.map(\.job))
         let unloadedThreads = await unloadedCodexThreads(beside: delta)
         // A conversation with no process is a row like any other for a silence
@@ -1105,10 +1124,13 @@ extension LiveHelperDaemon {
         )
         rememberTheConversationsOfTheRows(delta.sessions, unloaded: unloadedRows)
         await handTheLeasesToTheirNewSessions(
-            conversationMoves, threadMoves: threadMoves, sessions: delta.sessions, processes: processes)
+            conversationMoves + unloadedMoves, threadMoves: threadMoves, sessions: delta.sessions, processes: processes,
+            projects: Set(unloaded.compactMap { grey in
+                unloadedMoves.contains { $0.to == grey.job.sessionID } ? trackerProjectOfTheFolder(grey.job.cwd) : nil
+            }))
         // Only now are the old ids no longer live: what they held has gone
         // with their processes to the new ones.
-        sessionRegistry.handedOn(Set((conversationMoves + threadMoves).map(\.from)))
+        sessionRegistry.handedOn(Set((conversationMoves + unloadedMoves + threadMoves).map(\.from)))
         await settleTheDeviceLeases()
         ensureStopCoordinator()
         // The tracker's shape, so the load, the process count and every rule

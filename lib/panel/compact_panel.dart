@@ -2383,12 +2383,12 @@ class _CompactPanelState extends State<CompactPanel>
         ],
         CompactBlockKind.agents => [
           // Without the measurements a snapshot brings anew: a row shows its
-          // share of a core and its processes in a cell that selects them
-          // itself, and the card reads the snapshot.
+          // share of a core in a cell that selects it itself, and the card
+          // reads the snapshot.
           for (final session in controller.agentRows) ...[
             session.unmeasured,
-            // Whether its row has a cell for them at all ([AgentsBlock]).
-            session.cpuCores == null && session.processCount == null,
+            // Whether its row has a cell for it at all ([AgentsBlock]).
+            session.cpuCores == null,
           ],
           settings.mutedSessions,
           settings.mutedSince,

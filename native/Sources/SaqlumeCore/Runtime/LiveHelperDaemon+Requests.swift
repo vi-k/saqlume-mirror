@@ -518,8 +518,10 @@ extension LiveHelperDaemon {
             return try await trackerEventsMissed(project: project, ids: ids, context: context)
         case let .trackerNotesTake(holder):
             return try await trackerNotesTake(holder: holder, context: context)
-        case let .trackerNotesReturn(holder, notes):
-            return try await trackerNotesReturn(holder: holder, notes: notes, context: context)
+        case let .trackerNotesDone(holder, ids):
+            return try await trackerNotesDone(holder: holder, ids: ids, context: context)
+        case let .trackerNotesReturn(holder, ids):
+            return try await trackerNotesReturn(holder: holder, ids: ids, context: context)
         case let .trackerWorkflow(project, action):
             return try await trackerWorkflowFiles(project: project, action: action, context: context)
         case let .describeTracker(epic, task, archive, release, deferred):

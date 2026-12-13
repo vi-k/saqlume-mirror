@@ -83,6 +83,12 @@
 (*    тем же id не идёт другой процесс (правило задачи 179). Беседу,       *)
 (*    открытую в другом процессе (Clear на её id), серый ряд больше        *)
 (*    не несёт. Чужая выгруженная беседа для трекера ушедшая — это Die.   *)
+(*    Выгрузка бывает и раньше, чем цикл увидел новый id после /clear:     *)
+(*    тогда свой серый ряд несёт новый id, а память «ряд → беседа» —       *)
+(*    прежний, и цикл переносит держателя по серому ряду, как по живому    *)
+(*    (первое ревью кода задачи 277, находка 6). Старый id такого переезда *)
+(*    жив до переноса (goingOn), и процесс, открывший его /resume, не      *)
+(*    усыновляет держателя, пока перенос не прошёл.                        *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets, TLC
 
@@ -246,13 +252,22 @@ GoesOnAs(held, me) ==
 OwnWindow(held, p) ==
     CodexRules /\ p \in Codex /\ also[p] # 0 /\ IdAt(p, also[p]) = held
 
+(* Старый id держателя уезжает от его же процесса (goingOn): процесс       *)
+(* перешёл к новой беседе и спит в её сером ряду, а перенос ещё не прошёл. *)
+(* Без выгрузки процесс такого переезда реестр видит, и правило ничего     *)
+(* не меняет: переезд берётся из ряда, который несёт процесс.              *)
+GoesOnFrom(i) ==
+    \E m \in goingOn : m[1] = holder[i] /\ m[3] = hproc[i]
+
 (* HolderProcess: держатель i — звонящего p, названного me. Процесс         *)
 (* держателя, который реестр видит живым, — по процессу при любом id;      *)
-(* мёртвый — по id: беседу открыли заново, и звонящий её усыновляет. Без   *)
-(* процесса — по id, как раньше.                                           *)
+(* мёртвый — по id: беседу открыли заново, и звонящий её усыновляет. Но    *)
+(* не тот, чей старый id уезжает от своего процесса (GoesOnFrom): процесс  *)
+(* спит в новой беседе, а /resume открыл прежнюю. Без процесса — по id,    *)
+(* как раньше.                                                             *)
 MineAt(i, p, me) ==
     IF hproc[i] # None
-    THEN hproc[i] = p \/ (~rowed[hproc[i]] /\ holder[i] = me)
+    THEN hproc[i] = p \/ (~rowed[hproc[i]] /\ ~GoesOnFrom(i) /\ holder[i] = me)
     ELSE holder[i] = me
 
 (* Спит ли id: серый ряд последнего снимка несёт его беседу (asleep).      *)
@@ -264,10 +279,13 @@ Under(id) == \E q \in Procs : rowed[q] /\ seen[q] # 0 /\ IdAt(q, seen[q]) = id
 (* Жив ли держатель: его процесс, если он известен, иначе его id. Спящий   *)
 (* жив (задача 277): без процесса — по id; с записанным процессом, который *)
 (* не идёт, — по id, если под ним не идёт другой процесс (heardLive,       *)
-(* правило задачи 179).                                                     *)
+(* правило задачи 179), или пока его старый id уезжает от него             *)
+(* (GoesOnFrom; isLive кода видит goingOn).                                *)
 HeldLive(i) ==
     IF hproc[i] # None
-    THEN rowed[hproc[i]] \/ (Asleep(holder[i]) /\ ~Under(holder[i]))
+    THEN \/ rowed[hproc[i]]
+         \/ GoesOnFrom(i)
+         \/ Asleep(holder[i]) /\ ~Under(holder[i])
     ELSE Live(holder[i]) \/ Asleep(holder[i])
 
 ----------------------------------------------------------------------------
@@ -307,13 +325,14 @@ Die(p) ==
                    stolen, memory, takenBy, grey>>
 
 (* Выгрузка (задача 277): процесса нет, его беседа спит в своём сером      *)
-(* ряду. Только когда цикл видит процесс под нынешним id и всё перенёс:    *)
-(* серый ряд несёт нынешнюю беседу, а держатель, оставшийся за id до       *)
-(* /clear, у спящего модель не строит (README).                            *)
+(* ряду. Claude Code — когда угодно, и раньше, чем цикл увидел новый id    *)
+(* после /clear: тогда переносит цикл по серому ряду (Observe). Окно Codex *)
+(* — только когда цикл видит его на нынешней нити и всё перенёс: переезд   *)
+(* нити по серому ряду модель не строит (README).                          *)
 Sleep(p) ==
     /\ Sleeping
     /\ alive[p]
-    /\ seen[p] = pos[p] /\ also[p] = 0 /\ ~handing
+    /\ p \in Codex => seen[p] = pos[p] /\ also[p] = 0 /\ ~handing
     /\ alive' = [alive EXCEPT ![p] = FALSE]
     /\ slept' = [slept EXCEPT ![p] = TRUE]
     /\ req' = [req EXCEPT ![p] = None]
@@ -331,10 +350,19 @@ Shown(p) ==
     ELSE IF p \notin Codex THEN pos[p]
     ELSE wrote[p]
 
-(* Окно, которое цикл видит на нити не той, что помнит, переезжает.        *)
+(* Какой id несёт ряд процесса: живой — тот, на котором его видит цикл;    *)
+(* свой серый ряд выгруженного Claude Code — его беседу. Ряд и задание —   *)
+(* те же, что у живого, и память «ряд → беседа» их узнаёт                  *)
+(* (ClaudeRowConversations, первое ревью кода задачи 277, находка 6).      *)
+Carried(p) ==
+    IF Shown(p) # 0 THEN Shown(p)
+    ELSE IF slept[p] /\ p \notin Codex THEN pos[p] ELSE 0
+
+(* Окно, которое цикл видит на нити не той, что помнит, переезжает, и ряд  *)
+(* Claude Code, живой или серый, с беседой не той, что помнит память.      *)
 (* Окно Codex цикл может видеть и на прежней нити рядом с новой (stay):    *)
 (* тогда переезда нет и память стоит.                                      *)
-Moving == {q \in Procs : Shown(q) # 0 /\ known[q] \notin {0, Shown(q)}}
+Moving == {q \in Procs : Carried(q) # 0 /\ known[q] \notin {0, Carried(q)}}
 
 (* Беседу, которую другой ряд несёт и нёс прошлый цикл, переезд не        *)
 (* трогает: она того ряда (ClaudeRowConversations, окно-зритель). Ряд,      *)
@@ -347,7 +375,7 @@ CarriedBefore(p, id) ==
         /\ seen[q] # 0 /\ IdAt(q, seen[q]) = id
 
 MovesOf(stay) ==
-    {<<IdAt(p, known[p]), IdAt(p, Shown(p)), p>> :
+    {<<IdAt(p, known[p]), IdAt(p, Carried(p)), p>> :
         p \in {q \in Moving \ stay :
                  HolderProcess \/ ~CarriedBefore(q, IdAt(q, known[q]))}}
 
@@ -365,7 +393,7 @@ Observe ==
                         ELSE IF p \in Codex
                         THEN IF ~alive[p] THEN 0
                              ELSE IF Shown(p) # 0 THEN Shown(p) ELSE known[p]
-                        ELSE IF alive[p] THEN pos[p] ELSE known[p]]
+                        ELSE IF alive[p] \/ slept[p] THEN pos[p] ELSE known[p]]
          /\ cycled' = TRUE
          /\ goingOn' = {m \in moves : CodexRules \/ m[3] \notin Codex}
          /\ pending' = moves

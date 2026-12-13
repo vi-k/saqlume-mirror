@@ -17,7 +17,6 @@ import '../../launch/launch_login.dart';
 import '../../launch/new_session_rules.dart';
 import '../../project/worktree_list.dart' show RepoHost;
 import '../../shared/path_cut_text.dart';
-import '../../shared/sign_beside.dart';
 import '../block_arrangement.dart';
 import '../block_menu.dart';
 import '../compact_block.dart';
@@ -1357,58 +1356,31 @@ class _AgentsBlockState extends State<AgentsBlock>
   /// ground that closes it on a press and asks nothing.
 
   /// What a session's row says at its right edge: the share of a core it
-  /// takes, when the helper measured it, and how many processes it holds,
-  /// after the sign of the processes block rather than the word: «как-то
-  /// надо сократить слово "процесс". может какой-то знаков вместо слова?»
-  /// (the owner, 2026-11-09). Nothing when there is neither.
+  /// takes, when the helper measured it, and nothing else. How many processes
+  /// it holds stood after it from 2026-11-09 until the owner's word of
+  /// 2026-12-13: «убрать из панели агентов кол-во процессов… оставить только
+  /// проценты» (task 281); the card under the pointer still counts them.
   ///
   /// The block is built again only when [AgentSession.unmeasured] changes,
-  /// and the share and the count change with nearly every snapshot: the cell
-  /// selects them of the controller itself, and is the only thing built
-  /// again for a new reading. Whether there is a cell at all is the block's,
-  /// keyed on whether the session has either.
+  /// and the share changes with nearly every snapshot: the cell selects it
+  /// of the controller itself, and is the only thing built again for a new
+  /// reading. Whether there is a cell at all is the block's, keyed on
+  /// whether the session has a share.
   Widget? _load(AgentSession session, TextStyle? quiet) {
-    if (session.cpuCores == null && session.processCount == null) return null;
-    return AppSelector<(double?, int?)>(
+    if (session.cpuCores == null) return null;
+    return AppSelector<double?>(
+      key: Key('row-load-${session.id}'),
       select: (controller) {
         for (final row in controller.agentRows) {
-          if (row.id == session.id) return (row.cpuCores, row.processCount);
+          if (row.id == session.id) return row.cpuCores;
         }
-        return (session.cpuCores, session.processCount);
+        return session.cpuCores;
       },
-      builder: (context, load) => _loadCell(session, load.$1, load.$2, quiet),
-    );
-  }
-
-  Widget _loadCell(
-    AgentSession session,
-    double? cores,
-    int? count,
-    TextStyle? quiet,
-  ) {
-    return Row(
-      key: Key('row-load-${session.id}'),
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (cores != null)
-          Text(
-            formatCoreShare(cores),
-            style: quiet,
-            overflow: TextOverflow.ellipsis,
-          ),
-        if (cores != null && count != null) const SizedBox(width: 5),
-        if (count != null) ...[
-          // Level with the digits, which sit lower in the line than its
-          // middle: there the chip stood a pixel high, «отцентрируй значок
-          // кол-ва процессов» (the owner, 2026-11-09).
-          SignBeside(
-            style: quiet,
-            child: AgentMark(AgentSign.chip, size: 10, color: quiet?.color),
-          ),
-          const SizedBox(width: 2),
-          Text('$count', style: quiet),
-        ],
-      ],
+      builder: (context, cores) => Text(
+        cores == null ? '' : formatCoreShare(cores),
+        style: quiet,
+        overflow: TextOverflow.ellipsis,
+      ),
     );
   }
 
@@ -2461,15 +2433,15 @@ class _AgentsBlockState extends State<AgentsBlock>
       lit: widget.cardFor == session.id,
       here: here,
       // The right edge says how hard the session is working — as a share of
-      // one core, the way the processes block says it — and how many
-      // processes it holds, on every row that has them, the waiting, the
-      // sleeping, the finished and the unwatched included. No time: «убери
-      // в Агентах время в рядах сессий. пусть там будет только процент
-      // загрузки, если он есть. и кол-во процессов. в неотслеживаемых тоже
-      // (и процент, и процессы)» (the owner, 2026-11-09). How long a row has
-      // been what it is stood here from 2026-10-24; the card says it now,
-      // with since when. The state itself is under the pointer, in his
-      // language.
+      // one core, the way the processes block says it — on every row that
+      // has it, the waiting, the sleeping, the finished and the unwatched
+      // included. No time: «убери в Агентах время в рядах сессий. пусть там
+      // будет только процент загрузки, если он есть» (the owner,
+      // 2026-11-09). How long a row has been what it is stood here from
+      // 2026-10-24; the card says it now, with since when. How many
+      // processes it holds stood after the share until 2026-12-13 (task
+      // 281); the card counts them too. The state itself is under the
+      // pointer, in his language.
       //
       // A tab that shows conversations has nothing to stop, to stop watching
       // or to move: its row is its tab and nothing else. It says the one word
@@ -3600,8 +3572,8 @@ Color markFailedSeen(ColorScheme scheme) =>
 /// The rings of the calling red robot, mixed from its red as [markRings] is
 /// from the orange: half white and taken back towards the dark ground, and
 /// on the light ground the red lightened.
-Color markFailedRings(ColorScheme scheme) => scheme.brightness ==
-        Brightness.dark
+Color markFailedRings(ColorScheme scheme) =>
+    scheme.brightness == Brightness.dark
     ? Color.lerp(
         Color.lerp(scheme.error, const Color(0xFFFFFFFF), 0.5),
         scheme.surface,

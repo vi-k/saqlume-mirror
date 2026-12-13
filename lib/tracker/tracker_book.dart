@@ -1375,7 +1375,7 @@ final class TrackerBook extends ChangeNotifier {
           },
         );
         if (took) {
-          // Typed at once, as codex's composer takes words.
+          // Typed at once, by an input that calls neither.
           if (!over && !input.typing) unawaited(_eventsSeen(key, [?word]));
           return;
         }
@@ -1457,7 +1457,7 @@ final class TrackerBook extends ChangeNotifier {
       // by the console's word ([TrackerSessionInput.send]). A cycle event to
       // a live holder is in no feed, so a word said too early would lose it.
       if (over || _disposed || input.typing) continue;
-      // Typed at once, as codex's composer takes words.
+      // Typed at once, by an input that calls neither.
       await _eventsSeen(key, ids);
     }
   }

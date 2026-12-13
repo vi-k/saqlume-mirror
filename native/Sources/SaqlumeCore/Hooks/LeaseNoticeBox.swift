@@ -134,19 +134,21 @@ public struct LeaseNoticeBox: Sendable {
     /// (`tool/notice_model`).
     ///
     /// With [wake], the notice wakes the session, asleep, about item [wake]
-    /// of a tracker (`wakeMark`, task 277).
+    /// of a tracker (`wakeMark`, task 277). The name it was left under.
+    @discardableResult
     func post(
         _ text: String, vendor: AgentVendor, sessionID: String, process: ProcessIdentity? = nil, wake: Int? = nil
-    ) throws {
+    ) throws -> String {
         try post(
             text, vendor: vendor, sessionID: sessionID, at: clock_gettime_nsec_np(CLOCK_REALTIME), process: process,
             wake: wake)
     }
 
+    @discardableResult
     private func post(
         _ text: String, vendor: AgentVendor, sessionID: String, at moment: UInt64, process: ProcessIdentity? = nil,
         wake: Int? = nil
-    ) throws {
+    ) throws -> String {
         // In parts: Swift 6.1 gives up type-checking the whole as one sum.
         let digits = String(moment)
         let kind: String = process == nil ? Self.noticeMark : Self.processNoticeMark
@@ -155,35 +157,186 @@ public struct LeaseNoticeBox: Sendable {
         let base: String = file(vendor: vendor, sessionID: sessionID).lastPathComponent
         let name = [base, kind, stamp, "-", UUID().uuidString, woken, Self.mark(process)].joined()
         try write(text, as: name)
+        return name
     }
 
     /// The notices waiting for the session that wake it (`wakeMark`): when
     /// each was posted, and the item it is about.
     func wakes(vendor: AgentVendor, sessionID: String) -> [(posted: UInt64, item: Int)] {
-        waiting(vendor: vendor, sessionID: sessionID).compactMap { url in
-            let name = url.lastPathComponent
-            return Self.wake(ofNotice: name).map { (Self.posted(ofNotice: name), $0) }
+        wakingNames(vendor: vendor, sessionID: sessionID).compactMap { name in
+            Self.wake(ofNotice: name).map { (Self.posted(ofNotice: name), $0) }
         }
     }
 
-    /// The session's notices one by one, oldest first, each removed as it
-    /// is read, as `take` removes them, with the item each waking one is
-    /// about: what the window types into the console of a session it woke
-    /// (`tracker_notes_take`, task 277). Notices past [maximumBytes] wait.
-    func takeEach(vendor: AgentVendor, sessionID: String) -> [(text: String, wake: Int?)] {
-        var taken: [(text: String, wake: Int?)] = []
+    /// The names of the notices waiting for the session that wake it,
+    /// oldest first.
+    func wakingNames(vendor: AgentVendor, sessionID: String) -> [String] {
+        waiting(vendor: vendor, sessionID: sessionID).map(\.lastPathComponent).filter {
+            Self.wake(ofNotice: $0) != nil
+        }
+    }
+
+    /// What follows the session's file in the name of notice [name]: its
+    /// mark, moment, UUID and the rest, which a hand-over to another id
+    /// keeps (`handOn`); empty for the session's own file.
+    static func tail(ofNotice name: String) -> Substring {
+        (name.range(of: noticeMark) ?? name.range(of: processNoticeMark)).map { name[$0.lowerBound...] } ?? ""
+    }
+
+    /// Every name in the box, lent notices among them: what a caller looks a
+    /// notice up in by its tail.
+    func names() -> [String] {
+        (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+    }
+
+    // MARK: Lent to the window (task 277)
+
+    /// What the name of a notice lent to the window starts with (`lend`):
+    /// hidden, so that no session's notices start with it and no bridge
+    /// takes it. Then the moment it was lent, in nanoseconds of twenty
+    /// digits, the lender, and the name it had in the box: its id.
+    static let lentMark = ".lent-"
+
+    /// A notice lent: its id, the name it had in the box, when and by whom
+    /// it was lent, and where it lies now.
+    struct Lent: Equatable, Sendable {
+        let id: String
+        let lentAt: UInt64
+        let lender: String
+        let url: URL
+    }
+
+    /// The session's notices lent to the window to type into its console,
+    /// oldest first, each moved aside under a lent name (`lentMark`) that
+    /// keeps its name in the box as its id: a bridge does not see it, and
+    /// it goes for good only when the window says it was typed (`finish`),
+    /// or back as it was (`giveBack`, `giveBackLent`). With the item each
+    /// waking one is about. Notices past [maximumBytes] wait in the box.
+    /// [lender] names the helper that lends, letters and digits only.
+    func lend(
+        vendor: AgentVendor, sessionID: String, at moment: UInt64, by lender: String
+    ) -> [(id: String, text: String, wake: Int?)] {
+        var lent: [(id: String, text: String, wake: Int?)] = []
         var left = Self.maximumBytes
+        let digits = String(moment)
+        let stamp = String(repeating: "0", count: max(0, 20 - digits.count)) + digits
         for url in waiting(vendor: vendor, sessionID: sessionID) {
             guard left > 0 else { break }
-            guard let aside = moveAside(url, as: "taken") else { continue }
-            defer { try? FileManager.default.removeItem(at: aside) }
-            guard let handle = try? FileHandle(forReadingFrom: aside) else { continue }
+            let id = url.lastPathComponent
+            let aside = directory.appendingPathComponent(
+                Self.lentMark + stamp + "-" + lender + "-" + id, isDirectory: false)
+            // A bridge that moved it first took it.
+            guard rename(url.path, aside.path) == 0 else { continue }
+            guard let handle = try? FileHandle(forReadingFrom: aside) else {
+                _ = rename(aside.path, url.path)
+                continue
+            }
             defer { try? handle.close() }
-            guard let data = try? handle.read(upToCount: left), !data.isEmpty else { continue }
+            guard let data = try? handle.read(upToCount: left) else {
+                _ = rename(aside.path, url.path)
+                continue
+            }
+            guard !data.isEmpty else {
+                try? FileManager.default.removeItem(at: aside)
+                continue
+            }
             left -= data.count
-            taken.append((String(decoding: data, as: UTF8.self), Self.wake(ofNotice: url.lastPathComponent)))
+            lent.append((id, String(decoding: data, as: UTF8.self), Self.wake(ofNotice: id)))
         }
-        return taken
+        return lent
+    }
+
+    /// Every notice lent and not finished nor given back yet, oldest lent
+    /// first, then by their moments.
+    func lent() -> [Lent] {
+        names().compactMap { name -> Lent? in
+            guard name.hasPrefix(Self.lentMark) else { return nil }
+            let rest = name.dropFirst(Self.lentMark.count)
+            let stamp = rest.prefix(20)
+            guard stamp.count == 20, stamp.allSatisfy({ $0.isASCII && $0.isNumber }),
+                  let moment = UInt64(stamp), rest.dropFirst(20).first == "-"
+            else { return nil }
+            let after = rest.dropFirst(21)
+            guard let dash = after.firstIndex(of: "-") else { return nil }
+            let id = String(after[after.index(after: dash)...])
+            guard !id.isEmpty else { return nil }
+            return Lent(
+                id: id, lentAt: moment, lender: String(after[..<dash]),
+                url: directory.appendingPathComponent(name, isDirectory: false))
+        }
+        .sorted { ($0.lentAt, Self.moment(of: $0.id)) < ($1.lentAt, Self.moment(of: $1.id)) }
+    }
+
+    /// The lent notices [ids] name: by the id itself, or by its tail, which
+    /// a hand-over to another id keeps (`handOn`) while the window still
+    /// names the notice by the id it lent it under. Each with the id named.
+    private func lent(named ids: Set<String>) -> [(named: String, lent: Lent)] {
+        var byTail: [Substring: String] = [:]
+        for id in ids where !Self.tail(ofNotice: id).isEmpty { byTail[Self.tail(ofNotice: id)] = id }
+        return lent().compactMap { lent in
+            if ids.contains(lent.id) { return (lent.id, lent) }
+            let tail = Self.tail(ofNotice: lent.id)
+            return tail.isEmpty ? nil : byTail[tail].map { ($0, lent) }
+        }
+    }
+
+    /// The lent notice [lent] under the head of [to], a session's file name:
+    /// lent still, by the same lender at the same moment.
+    private func moveLent(_ lent: Lent, to: String) {
+        let tail = Self.tail(ofNotice: lent.id)
+        guard !tail.isEmpty, !lent.id.hasPrefix(to + tail) else { return }
+        let digits = String(lent.lentAt)
+        let name = Self.lentMark + String(repeating: "0", count: max(0, 20 - digits.count)) + digits + "-"
+            + lent.lender + "-" + to + tail
+        _ = rename(lent.url.path, directory.appendingPathComponent(name, isDirectory: false).path)
+    }
+
+    /// The window typed the lent notices [ids] into their session's
+    /// console: they go for good. The ids found lent.
+    @discardableResult
+    func finish(_ ids: Set<String>) -> Set<String> {
+        var finished: Set<String> = []
+        for (named, lent) in lent(named: ids) {
+            if (try? FileManager.default.removeItem(at: lent.url)) != nil { finished.insert(named) }
+        }
+        return finished
+    }
+
+    /// The lent notices [ids] go back into the box, whose window could not
+    /// type them: each under the name its lent file has now, which a
+    /// hand-over to another id (`handOn`) moved into the box of the id the
+    /// session goes by, so that each keeps its moment, its process and its
+    /// waking. The ids found lent, each with the name it has in the box.
+    @discardableResult
+    func giveBack(_ ids: Set<String>) -> [String: String] {
+        var given: [String: String] = [:]
+        for (named, lent) in lent(named: ids) {
+            if let name = putBack(lent) { given[named] = name }
+        }
+        return given
+    }
+
+    /// The lent notices [due] says are due go back into the box as
+    /// `giveBack` puts them: lent too long ago, or by a helper before this
+    /// one. Their ids, each with the name it has in the box.
+    @discardableResult
+    func giveBackLent(where due: (Lent) -> Bool) -> [String: String] {
+        var given: [String: String] = [:]
+        for lent in lent() where due(lent) {
+            if let name = putBack(lent) { given[lent.id] = name }
+        }
+        return given
+    }
+
+    /// [lent] back in the box under the name its lent file carries; the
+    /// session's own file, which has no moment, as the oldest notice. The
+    /// name, nil when it could not be moved.
+    private func putBack(_ lent: Lent) -> String? {
+        let name = Self.tail(ofNotice: lent.id).isEmpty
+            ? lent.id + Self.noticeMark + String(repeating: "0", count: 20) + "-" + UUID().uuidString
+            : lent.id
+        return rename(lent.url.path, directory.appendingPathComponent(name, isDirectory: false).path) == 0
+            ? name : nil
     }
 
     /// Leaves `text` for the session in place of whatever it has not taken.
@@ -223,6 +376,39 @@ public struct LeaseNoticeBox: Sendable {
                 ? Self.noticeMark + String(repeating: "0", count: 20) + "-" + UUID().uuidString
                 : String(url.lastPathComponent.dropFirst(from.lastPathComponent.count))
             _ = rename(url.path, directory.appendingPathComponent(to + tail, isDirectory: false).path)
+        }
+        // A notice lent to the window goes too, lent still: given back by
+        // the box itself (`giveBackLent`), it lands under the new id, which
+        // the session's calls name (task 277).
+        for lent in lent() {
+            let addressee = Self.process(ofNotice: lent.id)
+            let under = lent.id.hasPrefix(from.lastPathComponent + Self.noticeMark)
+                || lent.id.hasPrefix(from.lastPathComponent + Self.processNoticeMark)
+            if under {
+                if let process, let addressee, addressee != process, running(addressee) { continue }
+                if addressee == nil, !bare, process != nil { continue }
+            } else {
+                guard let process, addressee == process, lent.id.hasPrefix(vendor.rawValue + "-") else { continue }
+            }
+            moveLent(lent, to: to)
+        }
+        // A receipt of a notice the bridge took goes too: the session woken
+        // by it goes by the new id (task 277).
+        for receipt in receipts() {
+            let addressee = Self.process(ofNotice: receipt.notice)
+            let under = receipt.notice.hasPrefix(from.lastPathComponent + Self.noticeMark)
+                || receipt.notice.hasPrefix(from.lastPathComponent + Self.processNoticeMark)
+            if under {
+                if let process, let addressee, addressee != process, running(addressee) { continue }
+                if addressee == nil, !bare, process != nil { continue }
+            } else {
+                guard let process, addressee == process, receipt.notice.hasPrefix(vendor.rawValue + "-") else { continue }
+            }
+            let tail = Self.tail(ofNotice: receipt.notice)
+            guard !tail.isEmpty, receipt.notice != to + tail else { continue }
+            _ = rename(
+                receipt.url.path,
+                directory.appendingPathComponent(Self.receiptMark + to + tail, isDirectory: false).path)
         }
         guard let process, let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path)
         else { return }
@@ -274,7 +460,7 @@ public struct LeaseNoticeBox: Sendable {
             defer { try? FileManager.default.removeItem(at: aside) }
             paragraphs.remove(at: index)
             if !paragraphs.isEmpty {
-                try? post(paragraphs.joined(separator: "\n\n"), vendor: vendor, sessionID: sessionID, at: 0)
+                _ = try? post(paragraphs.joined(separator: "\n\n"), vendor: vendor, sessionID: sessionID, at: 0)
             }
             return true
         }
@@ -298,8 +484,67 @@ public struct LeaseNoticeBox: Sendable {
     /// `NoticeReader.takes`, and besides them a notice for one of its
     /// processes under any id, one told it before the cycle renamed it
     /// (task 179).
+    ///
+    /// A notice that wakes its session (`wakeMark`) leaves a receipt in its
+    /// place, in the same rename that takes it (`receiptMark`): the helper
+    /// counts the session woken by it (task 277).
     func take(vendor: AgentVendor, sessionID: String, reader: NoticeReader? = nil) -> String? {
-        gather(vendor: vendor, sessionID: sessionID, reader: reader) { moveAside($0, as: "taken") }
+        gather(vendor: vendor, sessionID: sessionID, reader: reader) { url in
+            let name = url.lastPathComponent
+            guard Self.wake(ofNotice: name) != nil else { return moveAside(url, as: "taken") }
+            let receipt = directory.appendingPathComponent(Self.receiptMark + name, isDirectory: false)
+            return rename(url.path, receipt.path) == 0 ? receipt : nil
+        }
+    }
+
+    // MARK: Receipts of the bridge (task 277)
+
+    /// What the name of a bridge's receipt starts with (`take`): hidden, so
+    /// that no session's notices start with it and no bridge takes it. Then
+    /// the name the waking notice had: the head of its session's file, its
+    /// tail, and the item it bids the session read.
+    static let receiptMark = ".got-"
+
+    /// A waking notice a bridge took: the name it had, the item it is
+    /// about, and where its receipt lies.
+    struct Receipt: Equatable, Sendable {
+        let notice: String
+        let item: Int
+        let url: URL
+
+        /// The name of the box file of the session the notice was for when
+        /// it was taken: its name up to its tail.
+        var head: String {
+            String(notice.dropLast(LeaseNoticeBox.tail(ofNotice: notice).count))
+        }
+
+        /// Whether the notice was in the box of session [sessionID] of
+        /// [vendor] when it was taken.
+        func of(_ box: LeaseNoticeBox, vendor: AgentVendor, sessionID: String) -> Bool {
+            head == box.file(vendor: vendor, sessionID: sessionID).lastPathComponent
+        }
+    }
+
+    /// Every receipt a bridge left, oldest notice first.
+    func receipts() -> [Receipt] {
+        names().compactMap { name -> Receipt? in
+            guard name.hasPrefix(Self.receiptMark) else { return nil }
+            let notice = String(name.dropFirst(Self.receiptMark.count))
+            guard let item = Self.wake(ofNotice: notice) else { return nil }
+            return Receipt(notice: notice, item: item, url: directory.appendingPathComponent(name, isDirectory: false))
+        }
+        .sorted { Self.moment(of: $0.notice) < Self.moment(of: $1.notice) }
+    }
+
+    /// The receipts of session [sessionID] of [vendor].
+    func receipts(vendor: AgentVendor, sessionID: String) -> [Receipt] {
+        receipts().filter { $0.of(self, vendor: vendor, sessionID: sessionID) }
+    }
+
+    /// Takes [receipt] away, counted: true when it was there to take.
+    @discardableResult
+    func discard(_ receipt: Receipt) -> Bool {
+        (try? FileManager.default.removeItem(at: receipt.url)) != nil
     }
 
     /// The words of the session's notices, oldest first and up to
@@ -314,7 +559,12 @@ public struct LeaseNoticeBox: Sendable {
         for url in waiting(vendor: vendor, sessionID: sessionID, reader: reader) {
             guard left > 0 else { break }
             guard let source = reach(url) else { continue }
-            defer { if source != url { try? FileManager.default.removeItem(at: source) } }
+            // A receipt stays for the helper to count (`receiptMark`).
+            defer {
+                if source != url, !source.lastPathComponent.hasPrefix(Self.receiptMark) {
+                    try? FileManager.default.removeItem(at: source)
+                }
+            }
             guard let handle = try? FileHandle(forReadingFrom: source) else { continue }
             defer { try? handle.close() }
             guard let data = try? handle.read(upToCount: left), !data.isEmpty else { continue }

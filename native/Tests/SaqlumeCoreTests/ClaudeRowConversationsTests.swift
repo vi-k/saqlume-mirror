@@ -100,4 +100,41 @@ final class ClaudeRowConversationsTests: XCTestCase {
             memory.changes(since: disk),
             ClaudeRowConversationChanges(remembered: ["r1": "b"], forgotten: ["r2"]))
     }
+
+    /// A job's row unloaded before a cycle saw the id it went on under:
+    /// the job's grey row naming another conversation than the row last
+    /// did is the row's move, with its process; once, and only by the same
+    /// job (finding 6 of the review of task 277).
+    func testAGreyRowOfTheJobUnderAnotherConversationIsAMove() {
+        let process = ProcessIdentity(pid: 10, startTime: 1, uid: 501)
+        var memory = ClaudeRowConversations()
+        _ = memory.moves(
+            of: [ClaudeRowConversations.Row(id: "r1", vendor: .claude, conversation: "a", process: process, job: "j1")],
+            now: at(0))
+        XCTAssertEqual(memory.moves(of: [], now: at(5)), [])
+
+        XCTAssertEqual(
+            memory.moves(ofUnloaded: [.init(job: "j1", conversation: "b"), .init(job: "j2", conversation: "x")],
+                         now: at(10)),
+            [ClaudeRowConversations.Move(from: "a", to: "b", process: process)])
+        XCTAssertEqual(memory.moves(ofUnloaded: [.init(job: "j1", conversation: "B")], now: at(15)), [], "once")
+        XCTAssertEqual(memory.moves(ofUnloaded: [.init(job: "j1", conversation: nil)], now: at(20)), [])
+        XCTAssertEqual(
+            memory.moves(ofUnloaded: [.init(job: "j2", conversation: "y")], now: at(25)),
+            [ClaudeRowConversations.Move(from: "x", to: "y")], "a job first seen grey")
+    }
+
+    /// A row that named the same conversation as its job's grey row moved
+    /// nowhere, and a row of no job is no job's.
+    func testAGreyRowOfTheSameConversationIsNoMove() {
+        var memory = ClaudeRowConversations()
+        _ = memory.moves(
+            of: [ClaudeRowConversations.Row(id: "r1", vendor: .claude, conversation: "a", job: "j1"),
+                 row("r2", "c")],
+            now: at(0))
+        XCTAssertEqual(
+            memory.moves(ofUnloaded: [.init(job: "j1", conversation: "A"), .init(job: "r2", conversation: "d")],
+                         now: at(5)),
+            [])
+    }
 }

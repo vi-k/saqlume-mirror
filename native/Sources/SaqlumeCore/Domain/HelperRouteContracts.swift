@@ -82,6 +82,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case trackerEventsSeen = "tracker_events_seen"
     case trackerEventsMissed = "tracker_events_missed"
     case trackerNotesTake = "tracker_notes_take"
+    case trackerNotesDone = "tracker_notes_done"
     case trackerNotesReturn = "tracker_notes_return"
     case trackerWorkflow = "tracker_workflow"
     case describeTracker = "describe_tracker"
@@ -604,16 +605,22 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// once, not at the end of its patience (tasks 178 and 180). Refused to
     /// any caller but the window.
     case trackerEventsMissed(project: String, ids: [String])
-    /// The window takes every note waiting in the tracker's box of
+    /// The window borrows every note waiting in the tracker's box of
     /// [holder], a session asleep it woke, to type them into its console:
-    /// removed as the hook bridge removes them. Until the session reads an
-    /// item it was woken about, it is not owed again (task 277). Refused to
-    /// any caller but the window.
+    /// each by an id of the helper's, set aside where the hook bridge does
+    /// not see it, until `trackerNotesDone` or `trackerNotesReturn` names
+    /// it, or two minutes pass and it goes back by itself. Until the session
+    /// reads an item it was woken about, it is not owed again (task 277).
+    /// Refused to any caller but the window.
     case trackerNotesTake(holder: LeaseHolder)
-    /// The window could not type [notes] it took for [holder]: they go back
-    /// into its box, waking it no more (task 277). Refused to any caller but
-    /// the window.
-    case trackerNotesReturn(holder: LeaseHolder, notes: [String])
+    /// The window typed the notes [ids] it borrowed for [holder]: they go
+    /// for good (task 277). Refused to any caller but the window.
+    case trackerNotesDone(holder: LeaseHolder, ids: [String])
+    /// The window could not type the notes [ids] it borrowed for [holder]:
+    /// they go back into its box as they were, waking it as before, and the
+    /// waking that borrowing counted did not happen (task 277). Refused to
+    /// any caller but the window.
+    case trackerNotesReturn(holder: LeaseHolder, ids: [String])
     /// The owner's window looks at the workflow files or changes one: the
     /// owner's own (`workflow.md` in the helper's folder) or `project`'s
     /// `.tracker/workflow.md`, which is changed by a commit of its tracker.
@@ -787,6 +794,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .trackerEventsSeen: .trackerEventsSeen
         case .trackerEventsMissed: .trackerEventsMissed
         case .trackerNotesTake: .trackerNotesTake
+        case .trackerNotesDone: .trackerNotesDone
         case .trackerNotesReturn: .trackerNotesReturn
         case .trackerWorkflow: .trackerWorkflow
         case .describeTracker: .describeTracker

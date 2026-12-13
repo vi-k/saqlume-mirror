@@ -165,9 +165,8 @@ void main() {
   });
 
   /// A session's share of a core and its memory change with nearly every
-  /// snapshot, and its row shows only the share and the count of its
-  /// processes: those are the row's to say, in a cell of their own, and the
-  /// block is not built again for them.
+  /// snapshot, and its row shows only the share: that is the row's to say,
+  /// in a cell of its own, and the block is not built again for it.
   testWidgets('a session that only took another share of a core builds the '
       'agents again not at all, and its row says the new share', (
     tester,
@@ -193,8 +192,10 @@ void main() {
     expect(find.text('105%'), findsNothing);
     expect(find.text('42%'), findsOneWidget);
 
+    // The row says its share of a core alone: how many processes it holds
+    // came off it on 2026-12-13 (task 281).
     await buildsOf(tester, snapshot(cpuCores: 0.42, processCount: 9));
-    expect(find.text('9'), findsOneWidget);
+    expect(find.text('9'), findsNothing);
   });
 
   testWidgets('a new reading of the machine builds the charts again and not '

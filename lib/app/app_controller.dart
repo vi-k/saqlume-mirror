@@ -1624,12 +1624,13 @@ final class AppController extends ChangeNotifier {
         payload: {'project': project, 'ids': ids},
       );
 
-  /// Takes every note out of the tracker's box of the sleeping [holder]
+  /// Borrows every note of the tracker's box of the sleeping [holder]
   /// (`claude <id>`, `codex <thread>`), the window having woken it to type
-  /// them in: `tracker_notes_take` (task 277). Each text is as the hook's
-  /// bridge would give it, `Saqlume: ` first. None when the box is empty.
-  /// Refusals reach the caller as [HelperProtocolException].
-  Future<List<String>> trackerNotesTake(String holder) async {
+  /// them in: `tracker_notes_take` (task 277). The helper keeps them aside
+  /// till [trackerNotesDone] or [trackerNotesReturn] names them, and puts
+  /// them back into the box itself after two minutes. None when the box is
+  /// empty. Refusals reach the caller as [HelperProtocolException].
+  Future<List<TrackerNote>> trackerNotesTake(String holder) async {
     final answer = await _client.request<Map<String, Object?>>(
       type: 'tracker_notes_take',
       payload: {'holder': holder},
@@ -1637,20 +1638,32 @@ final class AppController extends ChangeNotifier {
     return switch (answer['notes']) {
       final List<Object?> notes => [
         for (final note in notes)
-          if (note is String && note.isNotEmpty) note,
+          if (note case {'id': final String id, 'text': final String text}
+              when id.isNotEmpty && text.isNotEmpty)
+            (id: id, text: text),
       ],
       _ => const [],
     };
   }
 
-  /// Puts [notes] taken by [trackerNotesTake] back into [holder]'s box,
-  /// its console having dropped them: `tracker_notes_return` (task 277).
-  /// They wake nobody again. Refusals reach the caller as
+  /// Tells the helper the notes [ids] it lent by [trackerNotesTake] went
+  /// into [holder]'s prompt with Enter: `tracker_notes_done` (task 277).
+  /// It lets them go. Refusals reach the caller as
   /// [HelperProtocolException].
-  Future<void> trackerNotesReturn(String holder, List<String> notes) =>
+  Future<void> trackerNotesDone(String holder, List<String> ids) =>
+      _client.request<Map<String, Object?>>(
+        type: 'tracker_notes_done',
+        payload: {'holder': holder, 'ids': ids},
+      );
+
+  /// Gives the notes [ids] lent by [trackerNotesTake] back into [holder]'s
+  /// box, as they were, waking it as before: its console dropped them, or
+  /// the window went first. `tracker_notes_return` (task 277). Refusals
+  /// reach the caller as [HelperProtocolException].
+  Future<void> trackerNotesReturn(String holder, List<String> ids) =>
       _client.request<Map<String, Object?>>(
         type: 'tracker_notes_return',
-        payload: {'holder': holder, 'notes': notes},
+        payload: {'holder': holder, 'ids': ids},
       );
 
   /// What the rules are and what each is running at.

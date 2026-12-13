@@ -12093,17 +12093,14 @@ void main() {
         ),
       );
 
-      // Whatever marks the row wears stand in the column before the name;
-      // the sign its processes are counted after stands at its edge.
+      // Whatever marks the row wears stand in the column before the name.
       for (final name in ['enarche', 'dartboard']) {
         final row = find
             .ancestor(of: _row(name), matching: find.byType(Row))
             .last;
         final marks = find.descendant(
           of: row,
-          matching: find.byWidgetPredicate(
-            (widget) => widget is AgentMark && widget.sign != AgentSign.chip,
-          ),
+          matching: find.byWidgetPredicate((widget) => widget is AgentMark),
         );
         expect(marks, findsWidgets, reason: name);
         for (final mark in marks.evaluate()) {
@@ -12842,8 +12839,8 @@ void main() {
         );
 
         expect(find.textContaining('12 min'), findsNothing);
-        expect(_load(tester, 'session-1'), '${formatCoreShare(1.05)} 7');
-        expect(_load(tester, 'w'), '${formatCoreShare(1.05)} 7');
+        expect(_load(tester, 'session-1'), formatCoreShare(1.05));
+        expect(_load(tester, 'w'), formatCoreShare(1.05));
         expect(find.textContaining('waitingInput'), findsNothing);
         expect(find.textContaining('working'), findsNothing);
 
@@ -12894,72 +12891,41 @@ void main() {
               state: 'idleInferred',
               cpuCores: 0.5,
             ),
-          ],
-        ),
-      );
-
-      expect(_load(tester, 'w'), '${formatCoreShare(1.05)} 7');
-      // The sleeping row says its nought too, by the owner's word.
-      expect(_load(tester, 'z'), '${formatCoreShare(0.5)} 7');
-      // The processes after the sign of their block, not the word: «как-то
-      // надо сократить слово "процесс". может какой-то знаков вместо
-      // слова?» (the owner, 2026-11-09).
-      expect(
-        find.descendant(
-          of: find.byKey(const Key('row-load-w')),
-          matching: find.byWidgetPredicate(
-            (widget) => widget is AgentMark && widget.sign == AgentSign.chip,
-          ),
-        ),
-        findsOneWidget,
-      );
-      expect(find.textContaining('processes'), findsNothing);
-    });
-
-    /// The chip stands level with the digits beside it, which sit lower in
-    /// the line than its middle: «отцентрируй значок кол-ва процессов» (the
-    /// owner, 2026-11-09). Set as every sign beside words is
-    /// (`test/shared/sign_beside_test.dart` measures it on SF).
-    testWidgets('the chip before the count stands level with its digits', (
-      tester,
-    ) async {
-      await open(
-        tester,
-        snapshot: snapshotJson(
-          agents: [
             agentSessionJson(
-              id: 'w',
-              name: 'work',
+              id: 'n',
+              name: 'nnn',
               state: 'working',
-              cpuCores: 1.05,
+              cpuCores: null,
             ),
           ],
         ),
       );
 
-      final load = find.byKey(const Key('row-load-w'));
-      final chip = find.descendant(
-        of: load,
-        matching: find.byWidgetPredicate(
-          (widget) => widget is AgentMark && widget.sign == AgentSign.chip,
+      expect(_load(tester, 'w'), formatCoreShare(1.05));
+      // The sleeping row says its nought too, by the owner's word.
+      expect(_load(tester, 'z'), formatCoreShare(0.5));
+      // How many processes it holds stood after the sign of the processes
+      // block until 2026-12-13: «убрать из панели агентов кол-во процессов…
+      // оставить только проценты» (task 281). The card under the pointer
+      // still counts them.
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('row-load-w')),
+          matching: find.byType(AgentMark),
         ),
+        findsNothing,
       );
-      final beside = tester.widget<SignBeside>(
-        find.ancestor(of: chip, matching: find.byType(SignBeside)),
-      );
-      final count = tester.widget<Text>(
-        find.descendant(of: load, matching: find.text('7')),
-      );
-      expect(beside.style, count.style);
+      expect(find.textContaining('processes'), findsNothing);
+      // A session the helper counted processes of but did not measure has
+      // nothing at its edge.
+      expect(find.byKey(const Key('row-load-n')), findsNothing);
     });
 
     /// The owner asked for «the percent, then through a dot the time» — and
     /// not since the session started, but how long the current work has been
     /// going. The helper says since when for a turn it saw begin; a session it
     /// only reads as busy, or a helper too old to say, leaves the percent alone.
-    testWidgets('a working session says its processes beside its load', (
-      tester,
-    ) async {
+    testWidgets('a working session says its load and no time', (tester) async {
       await open(
         tester,
         snapshot: snapshotJson(
@@ -12984,10 +12950,10 @@ void main() {
       );
 
       // How long the turn has gone stood after the load until 2026-11-09:
-      // «пусть там будет только процент загрузки, если он есть. и кол-во
-      // процессов».
-      expect(_load(tester, 'w'), '5% 7');
-      expect(_load(tester, 'b'), '50% 7');
+      // «пусть там будет только процент загрузки, если он есть», and the
+      // count of its processes until 2026-12-13 (task 281).
+      expect(_load(tester, 'w'), '5%');
+      expect(_load(tester, 'b'), '50%');
       expect(find.textContaining('1 h 20 min'), findsNothing);
     });
 
@@ -13052,12 +13018,13 @@ void main() {
       );
 
       // Until 2026-11-09 each of these said how long since it last changed;
-      // then «в неотслеживаемых тоже (и процент, и процессы)».
-      expect(_load(tester, 'w'), '5% 7');
-      expect(_load(tester, 'q'), '105% 7');
-      expect(_load(tester, 'o'), '20% 7');
-      expect(_load(tester, 's'), '3% 7');
-      expect(_load(tester, 'f'), '1% 7');
+      // then «в неотслеживаемых тоже (и процент, и процессы)», and since
+      // 2026-12-13 the percent alone (task 281).
+      expect(_load(tester, 'w'), '5%');
+      expect(_load(tester, 'q'), '105%');
+      expect(_load(tester, 'o'), '20%');
+      expect(_load(tester, 's'), '3%');
+      expect(_load(tester, 'f'), '1%');
       expect(find.textContaining(' min'), findsNothing);
     });
 
@@ -16622,12 +16589,11 @@ void main() {
         ))
           text.data,
       ];
-      // The name, then its load: the share of a core and the count of its
-      // processes after their sign.
+      // The name, then its load: the share of a core, and since 2026-12-13
+      // no count of its processes (task 281).
       expect(words, [
         'kokjai',
         formatCoreShare(1.05),
-        '7',
       ], reason: 'the name and its load, nothing between');
     });
   });
@@ -17461,14 +17427,14 @@ void main() {
     });
 
     /// How long it has held stood where the length of a turn stood, until the
-    /// time came off every row on 2026-11-09; its load and its processes stay.
+    /// time came off every row on 2026-11-09; its load stays.
     testWidgets('says its load and not how long it has been held', (
       tester,
     ) async {
       await open(tester, snapshot: snapshotJson(agents: [holding()]));
 
       expect(find.textContaining('30 min'), findsNothing);
-      expect(_load(tester, 'j'), startsWith('2% '));
+      expect(_load(tester, 'j'), '2%');
     });
 
     /// Before the patience is out the mark is there but quiet: a row that lit
@@ -19801,8 +19767,7 @@ void main() {
         ),
         findsNothing,
       );
-      // The row under the pointer says what it says without it: its load and
-      // its processes.
+      // The row under the pointer says what it says without it: its load.
       expect(said(tester, 'mmm'), quiet);
       expect(
         find.descendant(
@@ -20622,7 +20587,7 @@ Iterable<String?> _names(WidgetTester tester, Set<String> wanted) => tester
 
 /// A row of the list by its label, as opposed to the same words in the card.
 /// What a session's row says at its right edge, its words apart: the share
-/// of a core, then the count after the sign of the processes.
+/// of a core.
 String _load(WidgetTester tester, String id) => tester
     .widgetList<Text>(
       find.descendant(

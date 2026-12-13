@@ -339,6 +339,29 @@ void main() {
     expect(sessions.asleep('claude conv-f', null), isFalse);
     expect(sessions.name('claude conv-f'), isNull);
 
+    // The review of task 277: the helper naming a foreign conversation
+    // asleep does not make its grey row one the window wakes. The window
+    // asks the row whose it is itself.
+    helper.publish(
+      snapshotJson(
+        unloadedSessions: [
+          unloadedSessionJson(
+            jobId: foreign,
+            conversationId: 'conv-f',
+            name: 'foreign',
+            own: false,
+          ),
+        ],
+        liveSessions: const [],
+        sleepingSessions: ['claude conv-f'],
+      ),
+    );
+    await tester.pump();
+    expect(sessions.asleep('claude conv-f', null), isFalse);
+    expect(sessions.asleep('claude conv-f', gone), isFalse);
+    expect(sessions.name('claude conv-f'), isNull);
+    expect(sessions.rowIdOf('claude conv-f', gone), isNull);
+
     // A helper that names none asleep: as before, a grey row is gone.
     helper.publish(
       snapshotJson(

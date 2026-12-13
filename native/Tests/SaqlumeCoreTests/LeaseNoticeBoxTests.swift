@@ -495,18 +495,92 @@ extension LeaseNoticeBoxTests {
         XCTAssertEqual(box.wakes(vendor: .claude, sessionID: "alice").count, 0)
     }
 
-    /// `takeEach` takes the notices one by one, oldest first, with the item
-    /// each waking one is about, and leaves nothing for a second taker.
-    func testTakeEachTakesTheNoticesOneByOne() throws {
+    /// `lend` lends the notices one by one, oldest first, each by the name
+    /// it had as its id, with the item each waking one is about: neither a
+    /// second lender nor a bridge sees them while lent, and `finish` lets
+    /// them go for good (task 277).
+    func testLendSetsTheNoticesAsideTillTheyAreFinished() throws {
         try box.post("first", vendor: .claude, sessionID: "alice", wake: 3)
         try box.post("second", vendor: .claude, sessionID: "alice")
+        let named = box.wakingNames(vendor: .claude, sessionID: "alice")
 
-        let taken = box.takeEach(vendor: .claude, sessionID: "alice")
+        let lent = box.lend(vendor: .claude, sessionID: "alice", at: 5, by: "one")
 
-        XCTAssertEqual(taken.map(\.text), ["first", "second"])
-        XCTAssertEqual(taken.map(\.wake), [3, nil])
-        XCTAssertEqual(box.takeEach(vendor: .claude, sessionID: "alice").count, 0)
+        XCTAssertEqual(lent.map(\.text), ["first", "second"])
+        XCTAssertEqual(lent.map(\.wake), [3, nil])
+        XCTAssertEqual(lent.first?.id, named.first)
+        XCTAssertEqual(box.lend(vendor: .claude, sessionID: "alice", at: 6, by: "one").count, 0)
         XCTAssertNil(box.take(vendor: .claude, sessionID: "alice"))
+        let reader = NoticeReader(ancestors: [ProcessIdentity(pid: 10, startTime: 1, uid: 501)]) { _ in true }
+        XCTAssertNil(box.take(vendor: .claude, sessionID: "alice", reader: reader))
+        XCTAssertEqual(box.lent().map(\.id), lent.map(\.id))
+        XCTAssertEqual(box.lent().map(\.lentAt), [5, 5])
+        XCTAssertEqual(box.lent().map(\.lender), ["one", "one"])
+
+        XCTAssertEqual(box.finish([lent[0].id, "claude-none"]), [lent[0].id])
+        XCTAssertEqual(box.lent().map(\.id), [lent[1].id])
+        XCTAssertNil(box.take(vendor: .claude, sessionID: "alice"))
+    }
+
+    /// Given back, a lent notice is in the box as it was: its moment among
+    /// the others, its waking and its process; given back by the box itself
+    /// too.
+    func testALentNoticeGoesBackAsItWas() throws {
+        let process = ProcessIdentity(pid: 10, startTime: 1, uid: 501)
+        try box.post("first", vendor: .claude, sessionID: "alice", process: process, wake: 3)
+        let lent = box.lend(vendor: .claude, sessionID: "alice", at: 5, by: "one")
+        try box.post("second", vendor: .claude, sessionID: "alice")
+
+        XCTAssertEqual(box.giveBack(Set(lent.map(\.id))), [lent[0].id: lent[0].id])
+
+        XCTAssertEqual(box.wakingNames(vendor: .claude, sessionID: "alice"), lent.map(\.id))
+        XCTAssertEqual(box.wakes(vendor: .claude, sessionID: "alice").map(\.item), [3])
+        XCTAssertEqual(box.read(vendor: .claude, sessionID: "alice"), "first\n\nsecond")
+        XCTAssertEqual(
+            box.wakingNames(vendor: .claude, sessionID: "alice").first.flatMap(LeaseNoticeBox.process(ofNotice:)),
+            process)
+
+        let again = box.lend(vendor: .claude, sessionID: "alice", at: 7, by: "one")
+        XCTAssertEqual(again.count, 2)
+        XCTAssertEqual(box.giveBackLent { $0.lentAt < 7 }, [:])
+        XCTAssertEqual(box.giveBackLent { $0.lender == "one" }.count, 2)
+        XCTAssertEqual(box.read(vendor: .claude, sessionID: "alice"), "first\n\nsecond")
+        XCTAssertEqual(box.lent().count, 0)
+    }
+
+    /// A notice lent while its session goes on under a new id goes along,
+    /// lent still: the window names it by the id it lent it under, and the
+    /// box gives it back under the new id (task 277).
+    func testALentNoticeGoesOnWithItsSession() throws {
+        try box.post("first", vendor: .claude, sessionID: "old", wake: 4)
+        try box.post("second", vendor: .claude, sessionID: "old")
+        let lent = box.lend(vendor: .claude, sessionID: "old", at: 5, by: "one")
+
+        box.handOn(vendor: .claude, from: "old", to: "new")
+
+        XCTAssertEqual(box.lent().count, 2)
+        XCTAssertEqual(box.finish([lent[1].id]), [lent[1].id], "by the id it was lent under")
+        XCTAssertEqual(box.giveBackLent { _ in true }.count, 1)
+        XCTAssertEqual(box.wakes(vendor: .claude, sessionID: "new").map(\.item), [4])
+        XCTAssertEqual(box.wakes(vendor: .claude, sessionID: "old").count, 0)
+        XCTAssertEqual(box.take(vendor: .claude, sessionID: "new"), "first")
+    }
+
+    /// A notice lent before its session went on under a new id, given back
+    /// by the id it was lent under, goes into the new id's box: the one the
+    /// session's calls and its grey row name (the second review of task 277,
+    /// finding 1).
+    func testALentNoticeGivenBackAfterAHandOverGoesToTheNewId() throws {
+        try box.post("first", vendor: .claude, sessionID: "old", wake: 4)
+        let lent = box.lend(vendor: .claude, sessionID: "old", at: 5, by: "one")
+        box.handOn(vendor: .claude, from: "old", to: "new")
+
+        let given = box.giveBack([lent[0].id])
+
+        XCTAssertEqual(given.keys.sorted(), [lent[0].id])
+        XCTAssertEqual(box.wakes(vendor: .claude, sessionID: "new").map(\.item), [4])
+        XCTAssertEqual(box.wakes(vendor: .claude, sessionID: "old").count, 0)
+        XCTAssertEqual(given[lent[0].id], box.wakingNames(vendor: .claude, sessionID: "new").first)
     }
 
     /// A waking notice handed on to a new id wakes under it.
@@ -517,6 +591,41 @@ extension LeaseNoticeBoxTests {
 
         XCTAssertEqual(box.wakes(vendor: .claude, sessionID: "new").map(\.item), [4])
         XCTAssertEqual(box.take(vendor: .claude, sessionID: "new"), "first")
+    }
+
+    /// The bridge that takes a waking notice leaves a receipt of it, in the
+    /// box of the session it was for, about the item it bade it read: no
+    /// bridge takes the receipt, and a notice that wakes nobody leaves none
+    /// (task 277).
+    func testTheBridgeLeavesAReceiptOfAWakingNotice() throws {
+        let name = try box.post("first", vendor: .claude, sessionID: "one", wake: 4)
+        try box.post("second", vendor: .claude, sessionID: "one")
+        try box.post("third", vendor: .claude, sessionID: "two", wake: 5)
+
+        XCTAssertEqual(box.take(vendor: .claude, sessionID: "one"), "first\n\nsecond")
+
+        let receipts = box.receipts()
+        XCTAssertEqual(receipts.map(\.notice), [name])
+        XCTAssertEqual(receipts.map(\.item), [4])
+        XCTAssertEqual(box.receipts(vendor: .claude, sessionID: "one").map(\.notice), [name])
+        XCTAssertEqual(box.receipts(vendor: .claude, sessionID: "two").count, 0)
+        XCTAssertNil(box.take(vendor: .claude, sessionID: "one"), "the receipt is no notice")
+        XCTAssertEqual(box.wakes(vendor: .claude, sessionID: "one").count, 0)
+        XCTAssertTrue(box.discard(receipts[0]))
+        XCTAssertFalse(box.discard(receipts[0]), "taken once")
+        XCTAssertEqual(box.receipts().count, 0)
+    }
+
+    /// A receipt goes on with its session to a new id (`/clear`), as its
+    /// notices do (task 277).
+    func testAReceiptGoesOnWithItsSession() throws {
+        try box.post("first", vendor: .claude, sessionID: "old", wake: 4)
+        XCTAssertEqual(box.take(vendor: .claude, sessionID: "old"), "first")
+
+        box.handOn(vendor: .claude, from: "old", to: "new")
+
+        XCTAssertEqual(box.receipts(vendor: .claude, sessionID: "new").map(\.item), [4])
+        XCTAssertEqual(box.receipts(vendor: .claude, sessionID: "old").count, 0)
     }
 
     /// The item of a name is read only after a notice's mark, and only as

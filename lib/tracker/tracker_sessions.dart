@@ -44,16 +44,19 @@ abstract interface class TrackerSessionInput {
 
   /// Types [text] into the session and sends it; false when it did not take
   /// it, as codex with no composer on its screen. Words it took and sends
-  /// later, as Claude Code's console does, call [onSent] once they went
-  /// with Enter, or [onDropped] if they never go: given up on, cleared,
-  /// another conversation shown, the owner typing into the prompt, the
-  /// console let go of (tasks 178 and 180). One that types at once calls
-  /// neither: [typing] is false right after.
+  /// later, as Claude Code's console does and codex's composer with the
+  /// Return after the paste, call [onSent] once they went with Enter, or
+  /// [onDropped] if they never go: given up on, cleared, another
+  /// conversation shown, the owner typing into the prompt, a list of
+  /// codex's over its composer, the console let go of (tasks 178, 180 and
+  /// 277). One that types at once calls neither: [typing] is false right
+  /// after.
   bool send(String text, {void Function()? onDropped, void Function()? onSent});
 
   /// Whether the last text [send] took has not gone yet, and its
   /// `onSent` or `onDropped` is still to come: Claude Code's console
-  /// waiting for its viewer's prompt or for the Enter after the paste.
+  /// waiting for its viewer's prompt or for the Enter after the paste,
+  /// codex's composer for the Return after it.
   /// False once it went or was dropped, and for an input that types at
   /// once.
   bool get typing;

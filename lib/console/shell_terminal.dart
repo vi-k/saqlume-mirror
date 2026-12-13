@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:xterm2/xterm.dart';
 
 import 'bottom_terminal.dart';
+import 'codex_draft.dart';
 import 'console_session.dart';
 import 'project_history.dart';
 import 'shell_place.dart';
@@ -116,33 +117,152 @@ final class ShellTerminal {
   /// still there: codex takes a Return within 120 ms of fast keys as a new
   /// line of them, see `_renamePause` of the window.
   ///
+  /// A list of codex's over the composer when the Return is due, an
+  /// approval say, would take the Return as its choice: the Return waits,
+  /// asked again every [_taskPoll], for the composer to come back. Back,
+  /// the Return sends only the words pasted, all of them and nothing else:
+  /// codex hands its draft whole on Ctrl-G ([takeCodexDraft]), pastes
+  /// spelled out and new lines kept, where the screen shows a long paste as
+  /// `[Pasted Content N chars]` and wraps lines as it likes. A draft that
+  /// is not they — another note, the owner's words, nothing, or one codex
+  /// did not hand over in [_draftPatience] — is not sent, and the words are
+  /// given up on (the third review of task 277, finding 1). A composer not
+  /// back in [_taskPatience] gives them up too, the words left where they
+  /// are: no key wipes codex's composer surely, and Ctrl-C twice would
+  /// close codex.
+  ///
   /// Whether the task went into the composer: false where none is shown.
-  bool sendTask(String text) {
+  /// Taken, it calls [onSent] once its Return was pressed, or [onDropped]
+  /// if the Return never comes: the composer back with other words than
+  /// these, or not back in [_taskPatience], the terminal closed or let go
+  /// first ([dropTask]). Exactly one of them, once, as a console's prompt
+  /// calls them (the reviews of task 277).
+  bool sendTask(
+    String text, {
+    void Function()? onSent,
+    void Function()? onDropped,
+  }) {
     final pasted = _paste(text);
     if (pasted == null) return false;
     if (!taskWaits) {
       _taskText = '';
       taskNote = null;
+      _taskSent.clear();
+      _taskDropped.clear();
+      _taskWaited = Duration.zero;
     }
+    // A draft being checked is no longer the whole: the next Return checks
+    // it again.
+    _checking = false;
+    _check++;
     _taskText += pasted;
+    if (onSent != null) _taskSent.add(onSent);
+    if (onDropped != null) _taskDropped.add(onDropped);
     // Whoever pasted this, what was told of the words before is told the
     // whole now: the Return sends it as one.
     taskNote?.grew(_taskText);
     _taskReturn?.cancel();
-    _taskReturn = Timer(_taskPause, () {
-      final note = taskNote;
-      _taskText = '';
-      taskNote = null;
-      if (showsCodexComposer(shell.terminal)) {
-        shell.type('\r');
-      } else {
-        // A list of codex's came over the composer: the words stay in it,
-        // not sent.
-        note?.unsent();
-      }
-    });
+    _taskReturn = Timer(_taskPause, _returnDue);
     return true;
   }
+
+  /// [sendTask]'s Return, due: pressed where the composer shows, else
+  /// waited with.
+  void _returnDue() {
+    final screen = shell.terminal;
+    if (!showsCodexComposer(screen)) {
+      if (_taskWaited >= _taskPatience) {
+        _dropTask();
+        return;
+      }
+      _taskWaited += _taskPoll;
+      _taskReturn = Timer(_taskPoll, _returnDue);
+      return;
+    }
+    // Due as pasted: the words are there.
+    if (_taskWaited == Duration.zero) return _pressReturn();
+    // Back after a list: sent only if the draft is the words, whole.
+    if (!showsCodexDraft(screen) || !codexDraftReachable(directory)) {
+      return _dropTask();
+    }
+    _checking = true;
+    unawaited(_returnIfTheWords(++_check, _taskText));
+  }
+
+  /// Asks codex for its draft, and presses the Return if it is [words],
+  /// else gives them up; nothing if the task changed meanwhile ([check]).
+  Future<void> _returnIfTheWords(int check, String words) async {
+    final draft = await takeCodexDraft(
+      directory,
+      shell.type,
+      within: _draftPatience,
+    );
+    if (check != _check || !_checking) return;
+    _checking = false;
+    if (draft != null &&
+        _draftText(draft) == _draftText(words) &&
+        showsCodexComposer(shell.terminal)) {
+      _pressReturn();
+    } else {
+      _dropTask();
+    }
+  }
+
+  /// [text] as a draft is compared: its line ends codex's own, none after
+  /// its last line.
+  static String _draftText(String text) =>
+      text.replaceAll('\r\n', '\n').replaceAll('\r', '\n').trimRight();
+
+  void _pressReturn() {
+    final sent = [..._taskSent];
+    _forgetTask();
+    shell.type('\r');
+    for (final call in sent) {
+      call();
+    }
+  }
+
+  /// Codex's draft being asked for ([_returnIfTheWords]): the task waits
+  /// still, and [_check] tells which ask is of the task as it is now.
+  var _checking = false;
+  var _check = 0;
+
+  /// How long [sendTask]'s Return has waited for a list over the composer
+  /// to go.
+  var _taskWaited = Duration.zero;
+
+  /// The task waiting for its Return given up on: the terminal closes or
+  /// is let go, and no Return will come. Its senders are told it was
+  /// dropped ([sendTask]); nothing when none waits.
+  void dropTask() {
+    if (!taskWaits) return;
+    _taskReturn?.cancel();
+    _dropTask();
+  }
+
+  void _dropTask() {
+    final note = taskNote;
+    final dropped = [..._taskDropped];
+    _forgetTask();
+    note?.unsent();
+    for (final call in dropped) {
+      call();
+    }
+  }
+
+  void _forgetTask() {
+    _checking = false;
+    _check++;
+    _taskText = '';
+    taskNote = null;
+    _taskSent.clear();
+    _taskDropped.clear();
+  }
+
+  /// What the senders of [taskText] are to call once its Return was
+  /// pressed, or once it never will be.
+  final _taskSent = <void Function()>[];
+  final _taskDropped = <void Function()>[];
 
   /// The words [sendTask] pasted that wait for its Return, all of them,
   /// whoever sent them: the Return sends them as one prompt. Empty when
@@ -178,9 +298,20 @@ final class ShellTerminal {
   /// Whether a task pasted by [sendTask] still waits for its Return: a
   /// second one goes into the composer after it, and the Return sends both
   /// as one.
-  bool get taskWaits => _taskReturn?.isActive ?? false;
+  bool get taskWaits => (_taskReturn?.isActive ?? false) || _checking;
 
   static const _taskPause = Duration(milliseconds: 500);
+
+  /// How often a Return kept by a list over the composer asks again, and
+  /// for how long: less than the two minutes the helper lends a sleeping
+  /// holder's notes for (task 277), so that one given up on goes back
+  /// before the helper takes it back itself.
+  static const _taskPoll = Duration(milliseconds: 250);
+  static const _taskPatience = Duration(seconds: 90);
+
+  /// How long codex is given to hand its draft over on Ctrl-G, as at a
+  /// quit (`SaqlumeWindow`).
+  static const _draftPatience = Duration(milliseconds: 1500);
 
   /// What its card says, see [TerminalFacts]. The files behind it — git's
   /// `HEAD` and the project's history — are read again only when the folder

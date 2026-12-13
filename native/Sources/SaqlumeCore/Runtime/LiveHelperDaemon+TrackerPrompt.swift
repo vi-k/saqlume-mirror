@@ -197,9 +197,11 @@ extension LiveHelperDaemon {
               !Self.oneSession(task.held, index.item(epic)?.held),
               let holder = Self.trackerHolder(value), trackerLive(holder)
         else { return }
+        // About the epic, which the note bids it read: its reading lets the
+        // holder woken go (finding 5 of the review of task 277).
         tellTracker(
             holder, "Saqlume: \(what). Read it with describe_tracker, epic \(epic).", process: task.sessionProcess,
-            about: task.number)
+            about: epic)
     }
 
     /// Whether [a] and [b] are one session: the same id, and the same

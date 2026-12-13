@@ -10,6 +10,13 @@ final class LiveStopSessionRegistry: StopSessionProviding, @unchecked Sendable {
     /// The new id each going-on session went to, by its lowered old id;
     /// see `replace`.
     private var goingOn: [String: String] = [:]
+    /// The Claude Code conversations asleep in the owner's grey rows as the
+    /// cycle found them, lowered; see `settle`.
+    private var asleep: Set<String> = []
+    /// The Claude Code conversations whose processes the cycle under way
+    /// no longer finds, lowered, while it reads which of them sleep; see
+    /// `replace`.
+    private var settling: Set<String> = []
 
     init() {}
 
@@ -38,13 +45,26 @@ final class LiveStopSessionRegistry: StopSessionProviding, @unchecked Sendable {
     /// the queues and free what they hold in a tracker. Meanwhile the session
     /// already asks under its new id, and what the old one holds is its own
     /// (`goesOn`).
+    ///
+    /// With [settling], the Claude Code conversations of the sessions before
+    /// that this cycle no longer names stay live too, until the cycle has
+    /// read Claude Code's jobs and says which of them sleep or went on
+    /// (`settle`): the registry hears the new ids at once, before that
+    /// reading, and what a conversation unloaded this cycle holds is not
+    /// another's meanwhile (task 277).
     func replace(
         with sessions: [TrackedAgentSession],
         shape: ProcessTreeShape = .plain,
         seen: Set<ProcessIdentity>? = nil,
-        goingOn: [String: String] = [:]
+        goingOn: [String: String] = [:],
+        settling: Bool = false
     ) {
         lock.withLock {
+            let named = Set(sessions.compactMap { $0.vendor == .claude ? $0.agentSessionID?.lowercased() : nil })
+            let before = Set(sessionsByID.values.compactMap {
+                $0.vendor == .claude ? $0.agentSessionID?.lowercased() : nil
+            }).union(settling ? self.settling : [])
+            self.settling = settling ? before.subtracting(named) : []
             sessionsByID = Dictionary(
                 sessions.map { ($0.id, $0) },
                 uniquingKeysWith: { current, candidate in
@@ -59,6 +79,20 @@ final class LiveStopSessionRegistry: StopSessionProviding, @unchecked Sendable {
         }
     }
 
+    /// The cycle read Claude Code's jobs: [asleep] are the conversations
+    /// asleep in the owner's grey rows now, and [goingOn] the ones whose
+    /// grey rows go on under another id (`replace`). The rest of those
+    /// `replace` kept live for the reading are not.
+    func settle(goingOn: [String: String] = [:], asleep: Set<String> = []) {
+        lock.withLock {
+            for (old, new) in goingOn where self.goingOn[old.lowercased()] == nil {
+                self.goingOn[old.lowercased()] = new
+            }
+            self.asleep = Set(asleep.map { $0.lowercased() })
+            settling = []
+        }
+    }
+
     /// What these sessions held is under their new ids now: they are no
     /// longer live for having gone on.
     func handedOn(_ sessionIDs: Set<String>) {
@@ -67,10 +101,22 @@ final class LiveStopSessionRegistry: StopSessionProviding, @unchecked Sendable {
         }
     }
 
+    /// Whether the Claude Code conversation [sessionID] sleeps in a grey row
+    /// of the owner's as this cycle found it: told the registry with the
+    /// sessions, so that one unloaded this cycle sleeps for the tracker
+    /// before the snapshot names its row (task 277).
+    func isAsleep(_ sessionID: String) -> Bool {
+        lock.withLock { asleep.contains(sessionID.lowercased()) }
+    }
+
     /// Whether a Claude Code session or a Codex window's thread went on under
-    /// another id this cycle and what it held has not followed yet.
+    /// another id this cycle and what it held has not followed yet; or a
+    /// Claude Code session whose process the cycle no longer finds, while it
+    /// reads whether the conversation sleeps (`replace`).
     func isGoingOn(_ sessionID: String) -> Bool {
-        goesOn(sessionID) != nil
+        lock.withLock {
+            goingOn[sessionID.lowercased()] != nil || settling.contains(sessionID.lowercased())
+        }
     }
 
     /// The id a Claude Code session or a Codex window's thread going on this

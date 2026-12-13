@@ -37,9 +37,17 @@
 (* кладёт в ящик сразу, с отметкой «будит» (`tellTracker(...about:)`,     *)
 (* `holdTrackerEvents`); окно будит должника (`SleeperWaker`,             *)
 (* `tracker_owed`), забирает его записки (`tracker_notes_take`) и         *)
-(* набирает, а не набранное возвращает без отметки                        *)
-(* (`tracker_notes_return`). Забравшего helper не зовёт снова, пока тот   *)
-(* не прочёл пункт подъёма (`woken`, `reviewWokenTrackerHolders`).        *)
+(* набирает. Helper записки не удаляет, а одалживает: файл переименован,  *)
+(* мост его не видит, отметка «будит» в имени. Набранное окно             *)
+(* подтверждает (`tracker_notes_done`), и helper одолженное удаляет;       *)
+(* брошенное консолью или при закрытии окна — возвращает                   *)
+(* (`tracker_notes_return`), и helper кладёт файл под прежним именем,      *)
+(* с прежней отметкой. Одолженное дольше займа и всё одолженное при       *)
+(* старте helper возвращается само, как `return`. Разбуженного helper     *)
+(* не зовёт снова, пока тот сам не прочёл пункт подъёма (`woken`): память  *)
+(* ставит `take` будящей записки и мост, забравший будящую записку из      *)
+(* ящика; `return` забывает память, поставленную `take` (первое ревью      *)
+(* кода задачи 277, находки 2–4).                                          *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets
 
@@ -50,6 +58,7 @@ CONSTANTS
     MaxCrashes,   \* сколько раз helper падает, ничего не сказав
     MaxDeaths,    \* сколько сессий умирает
     MaxSleeps,    \* сколько раз за прогон сессию выгружают
+    MaxWinGone,   \* сколько раз окно уходит, не вернув одолженного
     Notes         \* "id" или "follow"
 
 ASSUME Notes \in {"id", "follow"}
@@ -80,22 +89,30 @@ VARIABLES
     twice,       \* кто-то услышал событие дважды
     asleep,      \* asleep[p]: процесса нет, серый ряд его беседы свой
     wake,        \* wake[id]: записки ящика id с отметкой «будит»
-    woken,       \* woken[p]: helper помнит, что окно забрало записки p
-                 \* (`TrackerState.woken`), и до чтения не зовёт его снова
+    woken,       \* woken[p]: чем helper помнит p разбуженным: "take" —
+                 \* окно одолжило будящую записку, "bridge" — её взял мост
+                 \* (`TrackerState.woken`); пока помнит, не зовёт снова
     tried,       \* tried[p]: будящие записки, ради которых окно уже будило
                  \* p (`SleeperWaker._woken`, по `serial`)
     waking,      \* waking[p]: окно подняло p и ждёт его строку ввода
     noted,       \* noted[p]: события, которые p услышал запиской
     again,       \* кто-то дважды услышал запиской одно событие
-    clears, restarts, crashes, deaths, sleeps
+    lent,        \* lent[id]: записки ящика id, одолженные окну
+                 \* (`tracker_notes_take`), ещё не удалённые и не возвращённые
+    got,         \* got[p]: одолженные записки p, которые держит окно
+    relent,      \* события, вернувшиеся в ящик сами (займ истёк, helper
+                 \* перезапустился), пока окно их держало: окно ещё наберёт
+                 \* их, и мост даст их второй раз — повтор по замыслу
+    clears, restarts, crashes, deaths, sleeps, winGone
 
 sleepVars == <<asleep, wake, woken, tried, waking>>
 noteVars == <<noted, again>>
+lendVars == <<lent, got, relent>>
 
 vars == <<conv, alive, handed, winConv, holder, lead, released, addr, owed,
           made, held, answer, console, box, heard, twice,
-          sleepVars, noteVars,
-          clears, restarts, crashes, deaths, sleeps>>
+          sleepVars, noteVars, lendVars,
+          clears, restarts, crashes, deaths, sleeps, winGone>>
 
 TypeOK ==
     /\ conv \in [Procs -> Ks]
@@ -117,12 +134,17 @@ TypeOK ==
     /\ asleep \in [Procs -> BOOLEAN]
     /\ \A p \in Procs : ~(alive[p] /\ asleep[p])
     /\ wake \in [Ids -> SUBSET Evs]
-    /\ \A i \in Ids : wake[i] \subseteq box[i]
-    /\ woken \in [Procs -> BOOLEAN]
+    /\ lent \in [Ids -> SUBSET Evs]
+    /\ \A i \in Ids : wake[i] \subseteq box[i] \cup lent[i]
+    /\ \A i \in Ids : box[i] \cap lent[i] = {}
+    /\ woken \in [Procs -> SUBSET {"take", "bridge"}]
     /\ tried \in [Procs -> SUBSET Evs]
     /\ waking \in [Procs -> BOOLEAN]
     /\ noted \in [Procs -> SUBSET Evs]
     /\ again \in BOOLEAN
+    /\ got \in [Procs -> SUBSET Evs]
+    /\ relent \subseteq Evs
+    /\ winGone \in 0..MaxWinGone
 
 Init ==
     /\ conv = [p \in Procs |-> 0]
@@ -143,15 +165,22 @@ Init ==
     /\ twice = FALSE
     /\ asleep = [p \in Procs |-> FALSE]
     /\ wake = [i \in Ids |-> {}]
-    /\ woken = [p \in Procs |-> FALSE]
+    /\ woken = [p \in Procs |-> {}]
     /\ tried = [p \in Procs |-> {}]
     /\ waking = [p \in Procs |-> FALSE]
     /\ noted = [p \in Procs |-> {}]
     /\ again = FALSE
+    /\ lent = [i \in Ids |-> {}]
+    /\ got = [p \in Procs |-> {}]
+    /\ relent = {}
     /\ clears = 0 /\ restarts = 0 /\ crashes = 0 /\ deaths = 0 /\ sleeps = 0
+    /\ winGone = 0
 
 (* Процесс есть или спит: для трекера он жив (задача 277).                *)
 Up(p) == alive[p] \/ asleep[p]
+
+(* Нынешний id процесса.                                                   *)
+Cur(p) == <<p, conv[p]>>
 
 (* Живой ли id для трекера: по реестру helper — старый разговор жив, пока *)
 (* цикл не передал его новому, — или спит. Спит процесс только после      *)
@@ -191,9 +220,11 @@ Hear(p, es) ==
     /\ heard' = [heard EXCEPT ![p] = @ \cup es]
 
 (* Услышано запиской из ящика: мостом или набрано окном после подъёма.    *)
+(* Повтор того, что вернулось в ящик само, пока окно его держало            *)
+(* (relent), — по замыслу: текст несёт id события.                          *)
 HearNote(p, es) ==
     /\ Hear(p, es)
-    /\ again' = (again \/ (es \cap noted[p] # {}))
+    /\ again' = (again \/ ((es \cap noted[p]) \ relent # {}))
     /\ noted' = [noted EXCEPT ![p] = @ \cup es]
 
 (***************************************************************************)
@@ -217,7 +248,8 @@ OwnerChange ==
                /\ UNCHANGED <<box, wake>>
     /\ UNCHANGED <<conv, alive, handed, winConv, holder, lead, released,
                    console, heard, twice, asleep, woken, tried, waking, noteVars,
-                   clears, restarts, crashes, deaths, sleeps>>
+                   clears, restarts, crashes, deaths, sleeps,
+                   lendVars, winGone>>
 
 (* Изменение сессии, записка о переносе, правка без коммита: записка сразу. *)
 DirectNote ==
@@ -234,7 +266,8 @@ DirectNote ==
     /\ UNCHANGED <<conv, alive, handed, winConv, holder, lead, released,
                    held, answer, console, heard, twice,
                    asleep, woken, tried, waking, noteVars,
-                   clears, restarts, crashes, deaths, sleeps>>
+                   clears, restarts, crashes, deaths, sleeps,
+                   lendVars, winGone>>
 
 (***************************************************************************)
 (* Окно разбирает ответ: печатает событие в консоль адресата, если строка  *)
@@ -249,7 +282,8 @@ Print(e) ==
                   THEN console \cup {<<e, i[1]>>} ELSE console
     /\ UNCHANGED <<conv, alive, handed, winConv, holder, lead, released, addr, owed,
                    made, held, box, heard, twice, sleepVars, noteVars,
-                   clears, restarts, crashes, deaths, sleeps>>
+                   clears, restarts, crashes, deaths, sleeps,
+                   lendVars, winGone>>
 
 (* Консоль вставила текст: процесс его услышал, окно говорит helper.       *)
 Paste(c) ==
@@ -259,7 +293,8 @@ Paste(c) ==
     /\ IF alive[c[2]] THEN Hear(c[2], {c[1]}) ELSE UNCHANGED <<heard, twice>>
     /\ UNCHANGED <<conv, alive, handed, winConv, holder, lead, released, addr, owed,
                    made, answer, box, sleepVars, noteVars,
-                   clears, restarts, crashes, deaths, sleeps>>
+                   clears, restarts, crashes, deaths, sleeps,
+                   lendVars, winGone>>
 
 (* Консоль не взяла текст или бросила его: занята, ждёт ответа владельца, *)
 (* окно набирает ей другое слово или вставка не дождалась подсказки.       *)
@@ -269,7 +304,8 @@ Drop(c) ==
     /\ console' = console \ {c}
     /\ UNCHANGED <<conv, alive, handed, winConv, holder, lead, released, addr, owed,
                    made, held, answer, box, heard, twice, sleepVars, noteVars,
-                   clears, restarts, crashes, deaths, sleeps>>
+                   clears, restarts, crashes, deaths, sleeps,
+                   lendVars, winGone>>
 
 (***************************************************************************)
 (* Helper: терпение вышло — записка; остановка — записки всему, что       *)
@@ -283,30 +319,43 @@ Patience(e) ==
     /\ UNCHANGED <<conv, alive, handed, winConv, holder, lead, released, addr, owed,
                    made, answer, console, heard, twice,
                    asleep, woken, tried, waking, noteVars,
-                   clears, restarts, crashes, deaths, sleeps>>
+                   clears, restarts, crashes, deaths, sleeps,
+                   lendVars, winGone>>
+
+(* Одолженное при старте helper возвращается в ящик под прежним именем,    *)
+(* с прежней отметкой; то, что окно ещё держит, оно наберёт, и мост даст    *)
+(* его второй раз (relent).                                                *)
+GiveBack ==
+    /\ lent' = [i \in Ids |-> {}]
+    /\ relent' = relent \cup UNION {lent[i] \cap got[i[1]] : i \in Ids}
 
 Restart ==
     /\ restarts < MaxRestarts
     /\ restarts' = restarts + 1
     /\ held' = {}
-    /\ box' = Post(box, held)
+    /\ box' = [i \in Ids |-> Post(box, held)[i] \cup lent[i]]
     /\ wake' = Mark(wake, held)
+    /\ GiveBack
     \* Память о разбуженных — в helper: перезапуск её стирает.
-    /\ woken' = [p \in Procs |-> FALSE]
+    /\ woken' = [p \in Procs |-> {}]
     /\ UNCHANGED <<conv, alive, handed, winConv, holder, lead, released, addr, owed,
                    made, answer, console, heard, twice,
-                   asleep, tried, waking, noteVars,
-                   clears, crashes, deaths, sleeps>>
+                   asleep, tried, waking, noteVars, got,
+                   clears, crashes, deaths, sleeps, winGone>>
 
+(* Падение: держимое пропало; новый helper при старте возвращает          *)
+(* одолженное, как после остановки.                                        *)
 Crash ==
     /\ crashes < MaxCrashes
     /\ crashes' = crashes + 1
     /\ held' = {}
-    /\ woken' = [p \in Procs |-> FALSE]
+    /\ box' = [i \in Ids |-> box[i] \cup lent[i]]
+    /\ GiveBack
+    /\ woken' = [p \in Procs |-> {}]
     /\ UNCHANGED <<conv, alive, handed, winConv, holder, lead, released, addr, owed,
-                   made, answer, console, box, heard, twice,
-                   asleep, wake, tried, waking, noteVars,
-                   clears, restarts, deaths, sleeps>>
+                   made, answer, console, heard, twice,
+                   asleep, wake, tried, waking, noteVars, got,
+                   clears, restarts, deaths, sleeps, winGone>>
 
 (***************************************************************************)
 (* Цикл helper: разговор, пошедший дальше, получает задачи и эпики старого *)
@@ -329,16 +378,18 @@ Hand(p) ==
                               ELSE box[i]]
                  ELSE box
        \* Отметка «будит» едет с запиской: она в имени её файла (`handOn`).
+       \* Одолженное передача не видит: оно остаётся под старым id.
        /\ wake' = IF Notes = "follow"
                   THEN [i \in Ids |->
-                          IF old(i) THEN {}
+                          IF old(i) THEN wake[i] \cap lent[i]
                           ELSE IF i = now
-                               THEN wake[i] \cup UNION {wake[j] : j \in {k \in Ids : old(k)}}
+                               THEN wake[i] \cup UNION {wake[j] \cap box[j] : j \in {k \in Ids : old(k)}}
                                ELSE wake[i]]
                   ELSE wake
     /\ UNCHANGED <<conv, alive, winConv, released, addr, owed, made, held, answer,
                    console, heard, twice, asleep, woken, tried, waking, noteVars,
-                   clears, restarts, crashes, deaths, sleeps>>
+                   clears, restarts, crashes, deaths, sleeps,
+                   lendVars, winGone>>
 
 (* Окно получает снимок: строка панели несёт нынешний id процесса.         *)
 Snapshot(p) ==
@@ -347,32 +398,40 @@ Snapshot(p) ==
     /\ winConv' = [winConv EXCEPT ![p] = conv[p]]
     /\ UNCHANGED <<conv, alive, handed, holder, lead, released, addr, owed, made,
                    held, answer, console, box, heard, twice, sleepVars, noteVars,
-                   clears, restarts, crashes, deaths, sleeps>>
+                   clears, restarts, crashes, deaths, sleeps,
+                   lendVars, winGone>>
 
 (***************************************************************************)
 (* Сессии.                                                                *)
 (***************************************************************************)
-(* Вызов Bash: мост берёт записки по нынешнему id.                         *)
+(* Вызов Bash: мост берёт записки по нынешнему id; одолженных он не видит. *)
+(* Взял будящую — helper видит, что она ушла из ящика не займом, и помнит  *)
+(* сессию разбуженной (первое ревью кода задачи 277, находка 4).           *)
 ReadBox(p) ==
     /\ alive[p]
-    /\ box[<<p, conv[p]>>] # {}
-    /\ box' = [box EXCEPT ![<<p, conv[p]>>] = {}]
-    /\ wake' = [wake EXCEPT ![<<p, conv[p]>>] = {}]
-    /\ HearNote(p, box[<<p, conv[p]>>])
+    /\ box[Cur(p)] # {}
+    /\ box' = [box EXCEPT ![Cur(p)] = {}]
+    /\ wake' = [wake EXCEPT ![Cur(p)] = @ \cap lent[Cur(p)]]
+    /\ woken' = [woken EXCEPT ![p] =
+                    IF box[Cur(p)] \cap wake[Cur(p)] # {} THEN @ \cup {"bridge"} ELSE @]
+    /\ HearNote(p, box[Cur(p)])
     /\ UNCHANGED <<conv, alive, handed, winConv, holder, lead, released, addr, owed,
-                   made, held, answer, console, asleep, woken, tried, waking,
-                   clears, restarts, crashes, deaths, sleeps>>
+                   made, held, answer, console, asleep, tried, waking, lendVars,
+                   clears, restarts, crashes, deaths, sleeps, winGone>>
 
-(* /clear: тот же процесс, новый id.                                       *)
+(* /clear: тот же процесс, новый id. В скрытую консоль разбуженного,       *)
+(* пока окно его ждёт или набирает, владелец не пишет.                     *)
 Clear(p) ==
     /\ alive[p]
+    /\ ~waking[p] /\ got[p] = {}
     /\ clears < MaxClears
     /\ conv[p] < MaxClears
     /\ clears' = clears + 1
     /\ conv' = [conv EXCEPT ![p] = @ + 1]
     /\ UNCHANGED <<alive, handed, winConv, holder, lead, released, addr, owed, made,
                    held, answer, console, box, heard, twice, sleepVars, noteVars,
-                   restarts, crashes, deaths, sleeps>>
+                   restarts, crashes, deaths, sleeps,
+                   lendVars, winGone>>
 
 (* Держатель отпускает задачу: события идут ведущей.                       *)
 Release ==
@@ -382,7 +441,8 @@ Release ==
     /\ holder' = None
     /\ UNCHANGED <<conv, alive, handed, winConv, lead, addr, owed, made, held,
                    answer, console, box, heard, twice, sleepVars, noteVars,
-                   clears, restarts, crashes, deaths, sleeps>>
+                   clears, restarts, crashes, deaths, sleeps,
+                   lendVars, winGone>>
 
 (* Умирает и спящий: его серый ряд убрали, беседы больше нет.             *)
 Die(p) ==
@@ -394,7 +454,8 @@ Die(p) ==
     /\ UNCHANGED <<conv, handed, winConv, holder, lead, released, addr, owed, made,
                    held, answer, console, box, heard, twice,
                    wake, woken, tried, waking, noteVars,
-                   clears, restarts, crashes, sleeps>>
+                   clears, restarts, crashes, sleeps,
+                   lendVars, winGone>>
 
 (***************************************************************************)
 (* Спящий держатель (задача 277).                                          *)
@@ -412,81 +473,147 @@ Sleep(p) ==
     /\ UNCHANGED <<conv, handed, winConv, holder, lead, released, addr, owed, made,
                    held, answer, console, box, heard, twice,
                    wake, woken, tried, waking, noteVars,
-                   clears, restarts, crashes, deaths>>
+                   clears, restarts, crashes, deaths,
+                   lendVars, winGone>>
 
 (* Должник: спит, в ящике его нынешнего id лежит будящая записка новее    *)
-(* тех, ради которых окно его уже будило, и helper не помнит его          *)
-(* разбуженным (`trackerOwed`, `SleeperWaker`).                            *)
+(* тех, ради которых этот запуск окна его уже будил, и helper не помнит    *)
+(* его разбуженным (`trackerOwed`, `SleeperWaker`). Одолженное helper      *)
+(* в ящике не видит.                                                       *)
 Owed(p) ==
     /\ asleep[p]
-    /\ ~woken[p]
+    /\ woken[p] = {}
     /\ ~waking[p]
-    /\ wake[<<p, conv[p]>>] \ tried[p] # {}
+    /\ (wake[Cur(p)] \cap box[Cur(p)]) \ tried[p] # {}
 
 (* Окно поднимает должника скрытой консолью; тот же разговор, тот же id.   *)
 Wake(p) ==
     /\ Owed(p)
-    /\ tried' = [tried EXCEPT ![p] = wake[<<p, conv[p]>>]]
+    /\ tried' = [tried EXCEPT ![p] = wake[Cur(p)] \cap box[Cur(p)]]
     /\ asleep' = [asleep EXCEPT ![p] = FALSE]
     /\ alive' = [alive EXCEPT ![p] = TRUE]
     /\ waking' = [waking EXCEPT ![p] = TRUE]
     /\ UNCHANGED <<conv, handed, winConv, holder, lead, released, addr, owed, made,
                    held, answer, console, box, heard, twice, wake, woken, noteVars,
-                   clears, restarts, crashes, deaths, sleeps>>
+                   clears, restarts, crashes, deaths, sleeps,
+                   lendVars, winGone>>
 
 (* Подъём не удался (`ConsoleAttachFailed`, ряд исчез): записки остаются  *)
 (* в ящике, тот же `serial` второй раз не будит.                          *)
 WakeFails(p) ==
     /\ Owed(p)
-    /\ tried' = [tried EXCEPT ![p] = wake[<<p, conv[p]>>]]
+    /\ tried' = [tried EXCEPT ![p] = wake[Cur(p)] \cap box[Cur(p)]]
     /\ UNCHANGED <<conv, alive, handed, winConv, holder, lead, released, addr, owed,
                    made, held, answer, console, box, heard, twice,
                    asleep, wake, woken, waking, noteVars,
-                   clears, restarts, crashes, deaths, sleeps>>
+                   clears, restarts, crashes, deaths, sleeps,
+                   lendVars, winGone>>
 
-(* Окно забрало записки разбуженного (`tracker_notes_take`). `takeEach`   *)
-(* берёт файл за файлом, и мост хука проснувшегося (`ReadBox`) мог взять  *)
-(* часть раньше: окну достаётся любая часть оставшегося [s], и пустая —   *)
-(* строка ввода не пришла в срок или всё взял мост. Забрало будящую —     *)
-(* helper помнит держателя разбуженным (`rememberWoken`).                  *)
-Taken(p, s) ==
-    /\ wake' = [wake EXCEPT ![<<p, conv[p]>>] = @ \ s]
-    /\ woken' = [woken EXCEPT ![p] = @ \/ (s \cap wake[<<p, conv[p]>>] # {})]
+(* Строка ввода разбуженного пришла (или не пришла в срок): окно          *)
+(* одалживает его записки (`tracker_notes_take`). Helper переименовывает  *)
+(* файл за файлом, а мост проснувшегося (`ReadBox`) забирает из того же    *)
+(* ящика наперегонки: окну достаётся часть [s], и пустая, а мост в тот же  *)
+(* миг берёт остальное. Мёртвому мост не берёт. Одолженное лежит у helper  *)
+(* с отметкой «будит» в имени, мост его не видит. Одолжило будящую —       *)
+(* helper помнит держателя разбуженным ("take", `rememberWoken`); мост     *)
+(* взял будящую — тоже ("bridge").                                          *)
+Take(p, s) ==
+    /\ waking[p]
+    /\ s \subseteq box[Cur(p)]
+    /\ alive[p] \/ s = box[Cur(p)]
+    /\ LET i == Cur(p)
+           rest == box[i] \ s IN
+       /\ box' = [box EXCEPT ![i] = {}]
+       /\ lent' = [lent EXCEPT ![i] = @ \cup s]
+       /\ got' = [got EXCEPT ![p] = @ \cup s]
+       /\ wake' = [wake EXCEPT ![i] = @ \ rest]
+       /\ woken' = [woken EXCEPT ![p] =
+                      @ \cup (IF s \cap wake[i] # {} THEN {"take"} ELSE {})
+                        \cup (IF rest \cap wake[i] # {} THEN {"bridge"} ELSE {})]
+       /\ HearNote(p, rest)
     /\ waking' = [waking EXCEPT ![p] = FALSE]
+    /\ UNCHANGED <<conv, alive, handed, winConv, holder, lead, released, addr, owed,
+                   made, held, answer, console, asleep, tried, relent,
+                   clears, restarts, crashes, deaths, sleeps, winGone>>
 
-(* ...и набрало их: проснувшийся слышит.                                   *)
-Drain(p, s) ==
-    /\ waking[p]
+(* Окно набрало одолженное (Enter ушёл): проснувшийся слышит, окно         *)
+(* говорит `tracker_notes_done`, и helper удаляет одолженные файлы. Набор  *)
+(* и `done` — один шаг: перезапуск helper между ними вернул бы набранное   *)
+(* в ящик, и мост дал бы его второй раз (это `relent`, но иным путём:      *)
+(* README).                                                                *)
+Drain(p) ==
+    /\ got[p] # {}
     /\ alive[p]
-    /\ s \subseteq box[<<p, conv[p]>>]
-    /\ Taken(p, s)
-    /\ box' = [box EXCEPT ![<<p, conv[p]>>] = @ \ s]
-    /\ HearNote(p, s)
+    /\ HearNote(p, got[p])
+    /\ lent' = [i \in Ids |-> IF i[1] = p THEN lent[i] \ got[p] ELSE lent[i]]
+    /\ wake' = [i \in Ids |-> IF i[1] = p THEN wake[i] \ (got[p] \cap lent[i])
+                              ELSE wake[i]]
+    /\ got' = [got EXCEPT ![p] = {}]
     /\ UNCHANGED <<conv, alive, handed, winConv, holder, lead, released, addr, owed,
-                   made, held, answer, console, asleep, tried,
-                   clears, restarts, crashes, deaths, sleeps>>
+                   made, held, answer, console, box, asleep, woken, tried, waking,
+                   relent, clears, restarts, crashes, deaths, sleeps, winGone>>
 
-(* ...а консоль их бросила: окно возвращает их в ящик без отметки          *)
-(* (`tracker_notes_return`). Взятие и возврат слиты в шаг: между ними      *)
-(* записки у окна, и ни мост, ни helper их не видят.                       *)
-DrainDropped(p, s) ==
-    /\ waking[p]
-    /\ s \subseteq box[<<p, conv[p]>>]
-    /\ Taken(p, s)
+(* Консоль бросила набор (`onDropped`), процесс ушёл или окно закрывается: *)
+(* окно возвращает одолженное (`tracker_notes_return`). Helper кладёт      *)
+(* файлы под прежним именем, с прежней отметкой, и забывает память         *)
+(* подъёма, поставленную займом: подъёма не было. Что уже вернулось само,  *)
+(* helper не находит.                                                      *)
+Return(p) ==
+    /\ got[p] # {}
+    /\ box' = [i \in Ids |-> IF i[1] = p THEN box[i] \cup (lent[i] \cap got[p])
+                             ELSE box[i]]
+    /\ lent' = [i \in Ids |-> IF i[1] = p THEN lent[i] \ got[p] ELSE lent[i]]
+    /\ got' = [got EXCEPT ![p] = {}]
+    /\ woken' = [woken EXCEPT ![p] = @ \ {"take"}]
     /\ UNCHANGED <<conv, alive, handed, winConv, holder, lead, released, addr, owed,
-                   made, held, answer, console, box, heard, twice, asleep, tried, noteVars,
-                   clears, restarts, crashes, deaths, sleeps>>
+                   made, held, answer, console, heard, twice, asleep, wake, tried,
+                   waking, noteVars, relent,
+                   clears, restarts, crashes, deaths, sleeps, winGone>>
 
-(* Разбуженный прочёл пункт подъёма дальше, через describe_tracker, или    *)
-(* пункт закрылся: helper снова может его будить                          *)
-(* (`reviewWokenTrackerHolders`, `noteWokenReading`).                      *)
-Unwoken(p) ==
-    /\ woken[p]
-    /\ woken' = [woken EXCEPT ![p] = FALSE]
+(* Займ истёк (120 с): helper возвращает одолженное сам, как `return`.     *)
+(* Окно, ещё держащее его, наберёт его, и мост даст его второй раз         *)
+(* (relent).                                                               *)
+LoanExpires(i) ==
+    /\ lent[i] # {}
+    /\ box' = [box EXCEPT ![i] = @ \cup lent[i]]
+    /\ lent' = [lent EXCEPT ![i] = {}]
+    /\ relent' = relent \cup (lent[i] \cap got[i[1]])
+    /\ woken' = [woken EXCEPT ![i[1]] = @ \ {"take"}]
+    /\ UNCHANGED <<conv, alive, handed, winConv, holder, lead, released, addr, owed,
+                   made, held, answer, console, heard, twice, asleep, wake, tried,
+                   waking, noteVars, got,
+                   clears, restarts, crashes, deaths, sleeps, winGone>>
+
+(* Окно ушло, не вернув одолженного: убито или упало. Займ у helper стоит  *)
+(* до срока. Скрытая консоль разбуженного ушла с окном, и он снова спит;   *)
+(* напечатанное и неразобранное окном пропало (helper держит его на        *)
+(* терпении). Новое окно будит и ради прежних записок.                     *)
+WindowGone ==
+    /\ winGone < MaxWinGone
+    /\ winGone' = winGone + 1
+    /\ LET woke == {p \in Procs : waking[p] \/ got[p] # {}} IN
+       /\ alive' = [p \in Procs |-> alive[p] /\ p \notin woke]
+       /\ asleep' = [p \in Procs |-> asleep[p] \/ (alive[p] /\ p \in woke)]
+    /\ got' = [p \in Procs |-> {}]
+    /\ waking' = [p \in Procs |-> FALSE]
+    /\ tried' = [p \in Procs |-> {}]
+    /\ console' = {}
+    /\ answer' = {}
+    /\ UNCHANGED <<conv, handed, winConv, holder, lead, released, addr, owed,
+                   made, held, box, heard, twice, wake, woken, noteVars,
+                   lent, relent, clears, restarts, crashes, deaths, sleeps>>
+
+(* Разбуженный сам прочёл пункт подъёма через describe_tracker: helper     *)
+(* снова может его будить (`reviewWokenTrackerHolders`,                    *)
+(* `noteWokenReading`). Чужое чтение того же пункта памяти не трогает.     *)
+ReadsItem(p) ==
+    /\ alive[p]
+    /\ woken[p] # {}
+    /\ woken' = [woken EXCEPT ![p] = {}]
     /\ UNCHANGED <<conv, alive, handed, winConv, holder, lead, released, addr, owed,
                    made, held, answer, console, box, heard, twice,
-                   asleep, wake, tried, waking, noteVars,
-                   clears, restarts, crashes, deaths, sleeps>>
+                   asleep, wake, tried, waking, noteVars, lendVars,
+                   clears, restarts, crashes, deaths, sleeps, winGone>>
 
 (***************************************************************************)
 (* Шаги, которые система делает сама, без владельца и сессий.              *)
@@ -495,8 +622,9 @@ SystemStep ==
     \/ \E e \in Evs : Print(e) \/ Patience(e)
     \/ \E c \in console : Paste(c) \/ Drop(c)
     \/ \E p \in Procs : Hand(p) \/ Snapshot(p)
-    \/ \E p \in Procs : Wake(p) \/ WakeFails(p)
-    \/ \E p \in Procs : \E s \in SUBSET Evs : Drain(p, s) \/ DrainDropped(p, s)
+    \/ \E p \in Procs : Wake(p) \/ WakeFails(p) \/ Drain(p) \/ Return(p)
+    \/ \E p \in Procs : \E s \in SUBSET Evs : Take(p, s)
+    \/ \E i \in Ids : LoanExpires(i)
 
 (* Без падений helper: мир, где их нет, не должен ждать действия Crash.   *)
 NextSteady ==
@@ -516,9 +644,12 @@ NextSteady ==
     \/ \E p \in Procs : Sleep(p)
     \/ \E p \in Procs : Wake(p)
     \/ \E p \in Procs : WakeFails(p)
-    \/ \E p \in Procs : \E s \in SUBSET Evs : Drain(p, s)
-    \/ \E p \in Procs : \E s \in SUBSET Evs : DrainDropped(p, s)
-    \/ \E p \in Procs : Unwoken(p)
+    \/ \E p \in Procs : \E s \in SUBSET Evs : Take(p, s)
+    \/ \E p \in Procs : Drain(p)
+    \/ \E p \in Procs : Return(p)
+    \/ \E i \in Ids : LoanExpires(i)
+    \/ WindowGone
+    \/ \E p \in Procs : ReadsItem(p)
 
 NextFalling == NextSteady \/ Crash
 
@@ -528,23 +659,26 @@ SpecFalling == Init /\ [][NextFalling]_vars
 (***************************************************************************)
 (* Свойства.                                                              *)
 (***************************************************************************)
-(* Улеглось: система больше ничего не сделает сама, и живые сессии         *)
-(* прочли свои ящики.                                                     *)
+(* Улеглось: система больше ничего не сделает сама — окно не будит,       *)
+(* не одалживает, не набирает и не возвращает, займ не истекает, — и живые *)
+(* сессии прочли свои ящики.                                               *)
 Quiet ==
     /\ ~ENABLED SystemStep
-    /\ \A p \in Procs : alive[p] => box[<<p, conv[p]>>] = {}
+    /\ \A p \in Procs : alive[p] => box[Cur(p)] = {}
 
 (* Событие услышал процесс, которому оно было должно, если он жив; спящему *)
-(* оно лежит в ящике его нынешнего id или уже набрано. Должник, которого   *)
-(* окно не подняло или helper помнит разбуженным, не будится, и записки    *)
-(* копятся в ящике до моста или следующего подъёма.                        *)
+(* оно лежит в ящике его нынешнего id, одолжено окну или уже услышано.     *)
+(* Должник, которого окно не подняло или helper помнит разбуженным,        *)
+(* не будится, и записки копятся в ящике до моста или следующего подъёма.  *)
+(* Одолженное и потерянное окном не пропадает: займ возвращает его в ящик  *)
+(* (первое ревью кода задачи 277, находка 2).                              *)
 NoLoss ==
     Quiet =>
         \A e \in 1..made :
             LET p == owed[e] IN
             p # "none" =>
                 /\ alive[p] => e \in heard[p]
-                /\ asleep[p] => e \in heard[p] \cup box[<<p, conv[p]>>]
+                /\ asleep[p] => e \in heard[p] \cup box[Cur(p)] \cup lent[Cur(p)]
 
 (* Ни одно событие не услышано дважды.                                     *)
 NeverTwice == ~twice

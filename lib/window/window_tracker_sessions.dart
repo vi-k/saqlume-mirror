@@ -406,16 +406,20 @@ final class _CodexInput implements TrackerSessionInput {
     _host.showTerminal(_terminal.id);
   }
 
-  /// Pasted at once or not at all: nothing taken is given up on later.
+  /// Pasted at once or not at all, and sent with the Return
+  /// [ShellTerminal.sendTask] presses after it: [onSent] once it was
+  /// pressed, [onDropped] when a list of codex's came over the composer
+  /// first, or the terminal went (the review of task 277, finding 1).
   @override
   bool send(
     String text, {
     void Function()? onDropped,
     void Function()? onSent,
-  }) => _terminal.sendTask(text);
+  }) => _terminal.sendTask(text, onSent: onSent, onDropped: onDropped);
 
+  /// Till the Return after the paste.
   @override
-  bool get typing => false;
+  bool get typing => _terminal.taskWaits;
 
   /// Like [ready], put only while codex runs: a composer left on the screen
   /// of an ended codex would put the words into the shell's line.

@@ -810,48 +810,61 @@ void main() {
     ]);
   });
 
-  /// The window takes a sleeping holder's notes out of the helper's box to
-  /// type them into the console it woke, and gives back what the console
-  /// dropped (task 277).
-  test("a sleeping holder's notes are taken and given back", () async {
-    helper.reply('tracker_notes_take', {
-      'notes': ['Saqlume: a word on task 4', 7, '', 'Saqlume: task 4 accepted'],
-    });
-    final controller = await connected();
-    final before = helper.requests.length;
+  /// The window borrows a sleeping holder's notes from the helper's box to
+  /// type them into the console it woke, says which went, and gives back
+  /// what the console dropped, each by its id (task 277).
+  test(
+    "a sleeping holder's notes are borrowed, let go and given back",
+    () async {
+      helper.reply('tracker_notes_take', {
+        'notes': [
+          {'id': 'n1', 'text': 'Saqlume: a word on task 4'},
+          'Saqlume: a bare text',
+          {'id': '', 'text': 'Saqlume: no id'},
+          {'id': 'n3'},
+          {'id': 'n2', 'text': 'Saqlume: task 4 accepted'},
+        ],
+      });
+      final controller = await connected();
+      final before = helper.requests.length;
 
-    expect(await controller.trackerNotesTake('claude conv-b'), [
-      'Saqlume: a word on task 4',
-      'Saqlume: task 4 accepted',
-    ], reason: 'what is not a text is left out');
-    helper.reply('tracker_notes_take', {});
-    expect(
-      await controller.trackerNotesTake('codex thread-c'),
-      isEmpty,
-      reason: 'an answer with no notes is none',
-    );
-    await controller.trackerNotesReturn('claude conv-b', [
-      'Saqlume: a word on task 4',
-    ]);
+      expect(await controller.trackerNotesTake('claude conv-b'), [
+        (id: 'n1', text: 'Saqlume: a word on task 4'),
+        (id: 'n2', text: 'Saqlume: task 4 accepted'),
+      ], reason: 'what is not a note with its id and text is left out');
+      helper.reply('tracker_notes_take', {});
+      expect(
+        await controller.trackerNotesTake('codex thread-c'),
+        isEmpty,
+        reason: 'an answer with no notes is none',
+      );
+      await controller.trackerNotesDone('claude conv-b', ['n1']);
+      await controller.trackerNotesReturn('claude conv-b', ['n2']);
 
-    final sent = [
-      for (final request in helper.requests.sublist(before))
-        if (request.type.startsWith('tracker_notes_')) request,
-    ];
-    expect(sent.map((request) => request.type), [
-      'tracker_notes_take',
-      'tracker_notes_take',
-      'tracker_notes_return',
-    ]);
-    expect(sent.map((request) => request.payload), [
-      {'holder': 'claude conv-b'},
-      {'holder': 'codex thread-c'},
-      {
-        'holder': 'claude conv-b',
-        'notes': ['Saqlume: a word on task 4'],
-      },
-    ]);
-  });
+      final sent = [
+        for (final request in helper.requests.sublist(before))
+          if (request.type.startsWith('tracker_notes_')) request,
+      ];
+      expect(sent.map((request) => request.type), [
+        'tracker_notes_take',
+        'tracker_notes_take',
+        'tracker_notes_done',
+        'tracker_notes_return',
+      ]);
+      expect(sent.map((request) => request.payload), [
+        {'holder': 'claude conv-b'},
+        {'holder': 'codex thread-c'},
+        {
+          'holder': 'claude conv-b',
+          'ids': ['n1'],
+        },
+        {
+          'holder': 'claude conv-b',
+          'ids': ['n2'],
+        },
+      ]);
+    },
+  );
 
   test('a refused take of notes reaches the caller', () async {
     helper.refuse(

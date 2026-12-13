@@ -35,11 +35,13 @@ typedef SleeperRouser = ({SleeperWake? wake, String? why}) Function(
 /// does — Claude Code's console on its job, codex's terminal with `codex
 /// resume` — but unseen: the centre stays where it is and the keys where
 /// they are ([rouse]). Once the session's prompt takes words, within
-/// [patience], its notes are taken out of the box ([take]) and typed in
-/// one text; a console that drops them gives them back ([giveBack]). What
-/// did not come up, did not give its prompt or dropped the words sounds the
-/// alert and goes to the app's log ([TrackerSessions.missed]); the notes
-/// stay in the box.
+/// [patience], its notes are borrowed from the box ([take]) and typed in
+/// one text: once they went with Enter the helper is told so ([done]), and
+/// lets them go; a console that drops them, or a window that goes first,
+/// gives them back ([giveBack]). What did not come up, did not give its
+/// prompt or dropped the words sounds the alert and goes to the app's log
+/// ([TrackerSessions.missed]); the notes stay in the box, or come back into
+/// it.
 ///
 /// Every holder named is woken at once, none waiting for another. One is
 /// woken for a serial once in a window's run: the helper names it again
@@ -50,6 +52,7 @@ final class SleeperWaker {
     required this.sessions,
     required this.rouse,
     required this.take,
+    required this.done,
     required this.giveBack,
     this.patience = const Duration(seconds: 60),
     this.pause = const Duration(milliseconds: 250),
@@ -61,10 +64,13 @@ final class SleeperWaker {
   final SleeperRouser rouse;
 
   /// `AppController.trackerNotesTake`.
-  final Future<List<String>> Function(String holder) take;
+  final Future<List<TrackerNote>> Function(String holder) take;
 
-  /// `AppController.trackerNotesReturn`.
-  final Future<void> Function(String holder, List<String> notes) giveBack;
+  /// `AppController.trackerNotesDone`, by the notes' ids.
+  final Future<void> Function(String holder, List<String> ids) done;
+
+  /// `AppController.trackerNotesReturn`, by the notes' ids.
+  final Future<void> Function(String holder, List<String> ids) giveBack;
 
   /// How long a woken session is waited for to take words, asked again
   /// every [pause].
@@ -99,7 +105,8 @@ final class SleeperWaker {
   }
 
   /// Stops waiting on every session being woken: the window goes. What is
-  /// still in the boxes stays there.
+  /// still in the boxes stays there, and notes borrowed and not typed go
+  /// back.
   void close() => _closed = true;
 
   Future<void> _wake(TrackerOwed owed) async {
@@ -124,7 +131,7 @@ final class SleeperWaker {
 
     try {
       if (!await _prompt(holder, wake)) return;
-      final List<String> notes;
+      final List<TrackerNote> notes;
       try {
         notes = await take(holder);
       } on Object catch (error) {
@@ -132,38 +139,50 @@ final class SleeperWaker {
         return;
       }
       // The woken session's own first call took them first.
-      if (notes.isEmpty || _closed) {
-        if (notes.isNotEmpty) await _back(holder, notes);
+      if (notes.isEmpty) return;
+      final ids = [for (final note in notes) note.id];
+      // The window went while the helper answered: none will be typed.
+      if (_closed) {
+        await _giveUp(holder, ids, 'the window went');
         return;
       }
       // The answer took a while: the session may have started a turn, or
       // asked the owner, meanwhile.
       final input = _ready(holder);
-      final text = notes.join('\n\n');
+      final text = [for (final note in notes) note.text].join('\n\n');
       var over = false;
       final took =
           input != null &&
           input.send(
             text.startsWith(trackerToldMark) ? text : '$trackerToldMark$text',
             onDropped: () {
+              if (over) return;
               over = true;
               release();
-              unawaited(_back(holder, notes));
-              _fail(holder, 'its console gave the notes up');
+              unawaited(_giveUp(holder, ids, 'its console gave the notes up'));
             },
             onSent: () {
+              if (over) return;
               over = true;
               release();
+              unawaited(_went(holder, ids));
             },
           );
       if (!took) {
-        await _back(holder, notes);
-        _fail(holder, 'its prompt took no words when the notes came');
+        await _giveUp(
+          holder,
+          ids,
+          'its prompt took no words when the notes came',
+        );
         return;
       }
-      // Typed at once, as codex's composer takes words; else held until
-      // the console says the notes went or did not.
-      waitsForEnter = !over && input.typing;
+      // Typed at once, by an input that calls neither; else held until the
+      // console says the notes went or did not.
+      if (!over && !input.typing) {
+        over = true;
+        unawaited(_went(holder, ids));
+      }
+      waitsForEnter = !over;
     } finally {
       if (!waitsForEnter) release();
     }
@@ -196,20 +215,42 @@ final class SleeperWaker {
     return input;
   }
 
-  Future<void> _back(String holder, List<String> notes) async {
+  /// The notes [ids] went with Enter: the helper lets them go. One that
+  /// does not hear it puts them back into the box itself after two
+  /// minutes, and they are typed again, which is no loss.
+  Future<void> _went(String holder, List<String> ids) async {
     try {
-      await giveBack(holder, notes);
+      await done(holder, ids);
     } on Object {
-      // A helper that does not take them back has them no more: the feed
-      // keeps what the owner and the sessions wrote.
+      // As said.
     }
   }
 
-  void _fail(String holder, String why) {
+  /// The notes [ids] were not typed, for [why]: they go back into the box,
+  /// and the window is told. A helper that does not take them now puts
+  /// them back itself after two minutes, and the line says so.
+  Future<void> _giveUp(String holder, List<String> ids, String why) async {
+    try {
+      await giveBack(holder, ids);
+    } on Object catch (error) {
+      _fail(
+        holder,
+        '$why, and the helper did not take them back ($error)',
+        where: 'they come back into its box by themselves in 2 minutes',
+      );
+      return;
+    }
+    _fail(holder, why, where: 'they are back in its box');
+  }
+
+  void _fail(
+    String holder,
+    String why, {
+    String where = 'they stay in its box',
+  }) {
     if (_closed) return;
     sessions()?.missed(
-      'tracker: $holder, asleep, was not woken for its notes: $why; '
-      'they stay in its box',
+      'tracker: $holder, asleep, was not woken for its notes: $why; $where',
     );
   }
 }

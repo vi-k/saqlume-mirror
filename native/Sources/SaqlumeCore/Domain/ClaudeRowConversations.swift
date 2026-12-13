@@ -13,6 +13,11 @@ import Foundation
 /// unseen. A row absent from the cycles is kept for `keep`, for a tracker
 /// that ends a row on the change and starts it again under the same id.
 ///
+/// A row of a background job is remembered by its job too: the process can
+/// go, its job unloaded, before a cycle sees the id it went on under, and
+/// then the job's grey row is the first to name it (`moves(ofUnloaded:)`,
+/// finding 6 of the review of task 277).
+///
 /// Codex is not here: a Codex row's session can lag behind its thread, and a
 /// Codex holder is named by the caller's thread.
 ///
@@ -28,6 +33,16 @@ struct ClaudeRowConversations: Equatable, Sendable {
         let conversation: String?
         /// The process the row is, when known.
         var process: ProcessIdentity? = nil
+        /// The background job the row runs (`SessionDelta.jobs`), when it
+        /// runs one.
+        var job: String? = nil
+    }
+
+    /// A job of Claude Code with no process (`UnloadedSession`): its id and
+    /// the conversation its file says it goes on with.
+    struct UnloadedJob: Equatable, Sendable {
+        let job: String
+        let conversation: String?
     }
 
     /// A process went on from conversation [from] to [to]: the desks rename
@@ -45,6 +60,18 @@ struct ClaudeRowConversations: Equatable, Sendable {
     }
 
     private var rows: [String: Remembered] = [:]
+
+    /// The last conversation each job named, by a row that ran it or by its
+    /// grey row, and the process of the last row that ran it. Not kept on
+    /// disk: a helper restarted between a `/clear` and the job's unloading
+    /// knows neither the old id nor the new one's job.
+    private struct RememberedJob: Equatable, Sendable {
+        var conversation: String
+        var process: ProcessIdentity?
+        var seen: Date
+    }
+
+    private var jobs: [String: RememberedJob] = [:]
 
     init() {}
 
@@ -86,8 +113,37 @@ struct ClaudeRowConversations: Equatable, Sendable {
                 moves.append(Move(from: old, to: conversation, process: row.process))
             }
             self.rows[row.id] = Remembered(conversation: conversation, seen: now)
+            if let job = row.job {
+                jobs[job] = RememberedJob(conversation: conversation, process: row.process, seen: now)
+            }
         }
         self.rows = self.rows.filter { now.timeIntervalSince($0.value.seen) <= Self.keep }
+        jobs = jobs.filter { now.timeIntervalSince($0.value.seen) <= Self.keep }
+        return moves
+    }
+
+    /// The jobs whose grey rows go on under another conversation than the
+    /// last one a row of the job, or the grey row itself, named: the process
+    /// went on under another id (`/clear`) and was unloaded before a cycle
+    /// saw it, and the job's file is the first to name the new id. Each move
+    /// names the process of the last row that ran the job, as that row's own
+    /// move would have. The job is the key: a grey row is held by its job
+    /// (`job-claude-<uid>-<job>`), and the row that ran it said the same
+    /// job (`SessionDelta.jobs`). Call it after `moves(of:now:)` of the same
+    /// cycle.
+    mutating func moves(ofUnloaded unloaded: [UnloadedJob], now: Date) -> [Move] {
+        var moves: [Move] = []
+        for grey in unloaded.sorted(by: { $0.job < $1.job }) {
+            guard let conversation = grey.conversation else {
+                jobs[grey.job]?.seen = now
+                continue
+            }
+            let last = jobs[grey.job]
+            if let last, last.conversation.lowercased() != conversation.lowercased() {
+                moves.append(Move(from: last.conversation, to: conversation, process: last.process))
+            }
+            jobs[grey.job] = RememberedJob(conversation: conversation, process: last?.process, seen: now)
+        }
         return moves
     }
 }

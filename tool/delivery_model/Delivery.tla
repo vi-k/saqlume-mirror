@@ -72,9 +72,15 @@
 (* ряд своей беседы есть (Sleep). Для helper и окна он жив                 *)
 (* (trackerLive, sleeping_sessions снимка): перехвата нет, адресат —       *)
 (* он. Консоли у него нет, окно не набирает, и слово идёт путём            *)
-(* delivered: false в ящик. Окно будит его (Wake), и проснувшийся берёт    *)
-(* записки, как живой (ReadNotes): как окно забирает их наперегонки        *)
-(* с мостом, повторяет tool/event_model/.                                  *)
+(* delivered: false в ящик. Записка, легшая спящему, будит (wake;          *)
+(* отметка `.w` в имени файла). Окно будит должника с будящей запиской     *)
+(* в ящике, ради которой в этом запуске ещё не будило (Wake, tried),       *)
+(* одалживает его записки (TakeNotes, tracker_notes_take), набирает их     *)
+(* (NotesSent, tracker_notes_done) или возвращает с прежней отметкой       *)
+(* (NotesBack, tracker_notes_return); штатный выход окна возвращает        *)
+(* одолженное тоже, и новое окно будит снова (Close, OpenWindow). Мост     *)
+(* проснувшегося берёт ящик, как живой (ReadNotes); память подъёма и       *)
+(* частичный займ — tool/event_model/.                                     *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets, TLC
 
@@ -134,14 +140,21 @@ VARIABLES
     strayed,    \* слово ушло в другую беседу
     glued,      \* слово ушло одним сообщением с черновиком владельца
     resent,     \* владелец отправил слово, оставшееся в его черновике
-    rcpt        \* призрак: адресат слова на миг применения
+    rcpt,       \* призрак: адресат слова на миг применения
+    wake,       \* записки ящика (и одолженные окну) с отметкой «будит»
+    due,        \* призрак: слова, легшие сессии, пока она спала, — им
+                \* положено будить, что бы ни стало с отметкой
+    got,        \* записки, которые окно одолжило у helper (tracker_notes_take)
+    tried,      \* будящие записки, ради которых окно в этом запуске уже будило
+    waking      \* окно подняло сессию и ждёт её строку ввода
 
 worldVars == <<holder, moves, alive, deaths, asleep, sleeps, reg, wlive>>
 winVars == <<wholder, open, phase, typing, inFlight, waited>>
 lineVars == <<cons, asking, pending, entering, draft, left, away>>
 helperVars == <<before, named, answered, held, rcpt>>
 outVars == <<box, heard, alerted, strayed, glued, resent>>
-vars == <<worldVars, winVars, lineVars, helperVars, outVars>>
+wakeVars == <<wake, due, got, tried, waking>>
+vars == <<worldVars, winVars, lineVars, helperVars, outVars, wakeVars>>
 
 TypeOK ==
     /\ holder \in Holders
@@ -177,6 +190,12 @@ TypeOK ==
     /\ glued \in [Words -> BOOLEAN]
     /\ resent \in [Words -> BOOLEAN]
     /\ rcpt \in [Words -> Holders]
+    /\ wake \in [Sessions -> SUBSET Words]
+    /\ \A s \in Sessions : wake[s] \subseteq box[s] \cup got[s]
+    /\ due \in [Sessions -> SUBSET Words]
+    /\ got \in [Sessions -> SUBSET Words]
+    /\ tried \in [Sessions -> SUBSET Words]
+    /\ waking \in [Sessions -> BOOLEAN]
 
 Init ==
     /\ holder \in Sessions
@@ -211,6 +230,11 @@ Init ==
     /\ glued = [w \in Words |-> FALSE]
     /\ resent = [w \in Words |-> FALSE]
     /\ rcpt = [w \in Words |-> None]
+    /\ wake = [s \in Sessions |-> {}]
+    /\ due = [s \in Sessions |-> {}]
+    /\ got = [s \in Sessions |-> {}]
+    /\ tried = [s \in Sessions |-> {}]
+    /\ waking = [s \in Sessions |-> FALSE]
 
 (* ---------------------------------------------------------------------- *)
 (* Срыв набора                                                            *)
@@ -234,6 +258,15 @@ Waiting(s) == {pending[s], entering[s]} \ {NoWord}
 
 \* Для трекера сессия жива и спящей (задача 277).
 Up(s) == alive[s] \/ asleep[s]
+
+\* Записка, легшая в ящик спящего, будит: отметку ставит тот же
+\* tellTracker, что кладёт, по тому, спит ли адресат сейчас. Призрак due
+\* помнит, что ей положено будить. Ставится после box'.
+Marks ==
+    LET fresh(s) == IF asleep[s] THEN box'[s] \ box[s] ELSE {} IN
+    /\ wake' = [s \in Sessions |-> wake[s] \cup fresh(s)]
+    /\ due' = [s \in Sessions |-> due[s] \cup fresh(s)]
+    /\ UNCHANGED <<got, tried, waking>>
 
 (* ---------------------------------------------------------------------- *)
 (* Окно                                                                   *)
@@ -262,7 +295,8 @@ Press(w) ==
           /\ inFlight' = IF t # None THEN inFlight \cup {t} ELSE inFlight
     /\ phase' = [phase EXCEPT ![w] = "sent"]
     /\ UNCHANGED <<worldVars, wholder, open, waited, lineVars, helperVars,
-                   outVars>>
+                   outVars,
+                   wakeVars>>
 
 \* Ответ helper пришёл: список окна берёт держателя из ответа. Окно, что
 \* не набирало, кому helper назвал другого адресата, или закрытое, кончает.
@@ -275,7 +309,8 @@ Answer(w) ==
        ELSE /\ phase' = [phase EXCEPT ![w] = "typing"]
             /\ UNCHANGED inFlight
     /\ UNCHANGED <<worldVars, open, typing, waited, lineVars, helperVars,
-                   outVars>>
+                   outVars,
+                   wakeVars>>
 
 \* _type: консоль спрошена снова. Ждёт разрешения или (в "new") держит
 \* черновик — срыв; берёт текст — отдать его консоли; иначе ждать,
@@ -305,6 +340,7 @@ Type(w) ==
     /\ UNCHANGED <<worldVars, wholder, open, typing, cons, asking, entering,
                    draft, left, away, before, named, answered, rcpt, heard,
                    strayed, glued, resent>>
+    /\ Marks
 
 \* Список окна прочитан заново (лента трекера).
 WindowRead ==
@@ -312,20 +348,31 @@ WindowRead ==
     /\ wholder # holder
     /\ wholder' = holder
     /\ UNCHANGED <<worldVars, open, phase, typing, inFlight, waited, lineVars,
-                   helperVars, outVars>>
+                   helperVars, outVars,
+                   wakeVars>>
 
 \* Снимок helper принёс окну живых (live_sessions).
 Snapshot ==
     /\ wlive # reg
     /\ wlive' = reg
     /\ UNCHANGED <<holder, moves, alive, deaths, asleep, sleeps, reg, winVars,
-                   lineVars, helperVars, outVars>>
+                   lineVars, helperVars, outVars,
+                   wakeVars>>
 
 \* Владелец закрыл окно: консоли закрылись, ждущее пропало, окно
-\* никому ничего не сказало и ничего больше не набирает.
+\* никому ничего не сказало и ничего больше не набирает. Одолженные записки
+\* штатный выход возвращает (beforeQuit, tracker_notes_return), с прежней
+\* отметкой; разбуженная скрытой консолью сессия, ещё не набранная,
+\* уходит с окном и снова спит.
 Close ==
     /\ open
     /\ open' = FALSE
+    /\ LET woke == {s \in Sessions : waking[s] \/ got[s] # {}} IN
+       /\ alive' = [s \in Sessions |-> alive[s] /\ s \notin woke]
+       /\ asleep' = [s \in Sessions |-> asleep[s] \/ (alive[s] /\ s \in woke)]
+    /\ box' = [s \in Sessions |-> box[s] \cup got[s]]
+    /\ got' = [s \in Sessions |-> {}]
+    /\ waking' = [s \in Sessions |-> FALSE]
     /\ cons' = [s \in Sessions |-> "none"]
     /\ pending' = [s \in Sessions |-> NoWord]
     /\ entering' = [s \in Sessions |-> NoWord]
@@ -335,8 +382,18 @@ Close ==
     /\ phase' = [w \in Words |-> IF phase[w] = "typing" THEN "done"
                                  ELSE phase[w]]
     /\ inFlight' = {}
-    /\ UNCHANGED <<worldVars, wholder, typing, waited, asking, helperVars,
-                   outVars>>
+    /\ UNCHANGED <<holder, moves, deaths, sleeps, reg, wlive, wholder, typing,
+                   waited, asking, helperVars, heard, alerted, strayed, glued,
+                   resent, wake, due, tried>>
+
+\* Окно открыли снова: новый запуск будит и ради тех записок, ради которых
+\* будил прежний (SleeperWaker._woken живёт в окне).
+OpenWindow ==
+    /\ ~open
+    /\ open' = TRUE
+    /\ tried' = [s \in Sessions |-> {}]
+    /\ UNCHANGED <<worldVars, wholder, phase, typing, inFlight, waited, lineVars,
+                   helperVars, outVars, wake, due, got, waking>>
 
 (* ---------------------------------------------------------------------- *)
 (* Helper                                                                 *)
@@ -348,7 +405,8 @@ Read(w) ==
     /\ before' = [before EXCEPT ![w] = holder]
     /\ phase' = [phase EXCEPT ![w] = "read"]
     /\ UNCHANGED <<worldVars, wholder, open, typing, inFlight, waited,
-                   lineVars, named, answered, held, rcpt, outVars>>
+                   lineVars, named, answered, held, rcpt, outVars,
+                   wakeVars>>
 
 \* desk.attempting применяет изменение; trackerNote берёт адресата
 \* из before (typing жив: у окна его консоль); elsewhere — записка другому
@@ -376,6 +434,7 @@ Apply(w) ==
     /\ UNCHANGED <<worldVars, wholder, open, typing, inFlight, waited,
                    lineVars, before, heard, alerted, strayed, glued,
                    resent>>
+    /\ Marks
 
 \* Терпение helper кончилось без квитанции окна: записка уходит. Не Slow —
 \* только когда окно слово уже не набирает (оно закрыто или кончило).
@@ -387,13 +446,15 @@ Expire(w) ==
     /\ held' = [held EXCEPT ![w] = None]
     /\ UNCHANGED <<worldVars, winVars, lineVars, before, named, answered,
                    rcpt, heard, alerted, strayed, glued, resent>>
+    /\ Marks
 
 \* Цикл обхода: реестр узнаёт, кто умер, а снимок — кто спит.
 Cycle ==
     /\ reg # [s \in Sessions |-> Up(s)]
     /\ reg' = [s \in Sessions |-> Up(s)]
     /\ UNCHANGED <<holder, moves, alive, deaths, asleep, sleeps, wlive, winVars,
-                   lineVars, helperVars, outVars>>
+                   lineVars, helperVars, outVars,
+                   wakeVars>>
 
 (* ---------------------------------------------------------------------- *)
 (* Сессии                                                                 *)
@@ -409,7 +470,8 @@ Take(s) ==
     /\ holder' = s
     /\ moves' = moves + 1
     /\ UNCHANGED <<alive, deaths, asleep, sleeps, reg, wlive, winVars, lineVars,
-                   helperVars, outVars>>
+                   helperVars, outVars,
+                   wakeVars>>
 
 \* set_task open: сессия отпускает задачу.
 Release(s) ==
@@ -419,7 +481,8 @@ Release(s) ==
     /\ holder' = None
     /\ moves' = moves + 1
     /\ UNCHANGED <<alive, deaths, asleep, sleeps, reg, wlive, winVars, lineVars,
-                   helperVars, outVars>>
+                   helperVars, outVars,
+                   wakeVars>>
 
 \* Вызов Bash: сторож моста отдаёт сессии её записки.
 ReadNotes(s) ==
@@ -428,15 +491,18 @@ ReadNotes(s) ==
     /\ heard' = [heard EXCEPT ![s] = [w \in Words |->
                     IF w \in box[s] THEN @[w] + 1 ELSE @[w]]]
     /\ box' = [box EXCEPT ![s] = {}]
+    \* Будящая отметка остаётся только у одолженного окну: мост его не видит.
+    /\ wake' = [wake EXCEPT ![s] = @ \cap got[s]]
     /\ UNCHANGED <<worldVars, winVars, lineVars, helperVars, alerted, strayed,
-                   glued, resent>>
+                   glued, resent, due, got, tried, waking>>
 
 \* Ряд сессии ждёт разрешения владельца или перестал ждать.
 Ask(s) ==
     /\ alive[s]
     /\ asking' = [asking EXCEPT ![s] = ~@]
     /\ UNCHANGED <<worldVars, winVars, cons, pending, entering, draft, left,
-                   away, helperVars, outVars>>
+                   away, helperVars, outVars,
+                   wakeVars>>
 
 \* Консоль сессии закрылась вместе с процессом, ждущее пропало молча.
 LineGone(s) ==
@@ -458,7 +524,8 @@ Die(s) ==
     /\ deaths' = deaths + 1
     /\ LineGone(s)
     /\ UNCHANGED <<holder, moves, sleeps, reg, wlive, winVars, helperVars,
-                   outVars>>
+                   outVars,
+                   wakeVars>>
 
 \* Сессию выгрузили (задача 277): процесса нет, серый ряд её беседы свой.
 \* Консоль закрылась, как при смерти; то, что держит helper, дойдёт
@@ -471,18 +538,61 @@ Sleep(s) ==
     /\ sleeps' = sleeps + 1
     /\ LineGone(s)
     /\ UNCHANGED <<holder, moves, deaths, reg, wlive, winVars, helperVars,
-                   outVars>>
+                   outVars,
+                   wakeVars>>
 
 \* Окно разбудило должника скрытой консолью (SleeperWaker): тот же процесс
-\* беседы снова идёт. Будит, только когда в ящике есть что сказать
-\* (tracker_owed); консоль зрителю не показана — её открывает Reopen.
+\* беседы снова идёт. Должник — спящий с будящей запиской в ящике, ради
+\* которой этот запуск окна ещё не будил (tracker_owed, serial); записка
+\* без отметки не будит. Одолженные окну helper не видит. Консоль зрителю
+\* не показана — её открывает Reopen.
 Wake(s) ==
     /\ asleep[s]
-    /\ box[s] # {}
+    /\ open
+    /\ ~waking[s]
+    /\ (wake[s] \cap box[s]) \ tried[s] # {}
+    /\ tried' = [tried EXCEPT ![s] = wake[s] \cap box[s]]
+    /\ waking' = [waking EXCEPT ![s] = TRUE]
     /\ asleep' = [asleep EXCEPT ![s] = FALSE]
     /\ alive' = [alive EXCEPT ![s] = TRUE]
     /\ UNCHANGED <<holder, moves, deaths, sleeps, reg, wlive, winVars, lineVars,
-                   helperVars, outVars>>
+                   helperVars, outVars, wake, due, got>>
+
+\* Строка ввода разбуженного пришла (или не пришла в срок): окно одалживает
+\* его записки (tracker_notes_take). Helper переименовывает файл, отметка
+\* «будит» остаётся в имени; мост проснувшегося одолженного не видит. Что
+\* мост взял раньше, в ящике уже нет: ответ бывает и пустым.
+TakeNotes(s) ==
+    /\ waking[s]
+    /\ open
+    /\ got' = [got EXCEPT ![s] = @ \cup box[s]]
+    /\ box' = [box EXCEPT ![s] = {}]
+    /\ waking' = [waking EXCEPT ![s] = FALSE]
+    /\ UNCHANGED <<worldVars, winVars, lineVars, helperVars, heard, alerted,
+                   strayed, glued, resent, wake, due, tried>>
+
+\* Окно набрало одолженное (Enter ушёл): проснувшийся слышит, окно говорит
+\* tracker_notes_done, и helper удаляет одолженные файлы.
+NotesSent(s) ==
+    /\ got[s] # {}
+    /\ alive[s]
+    /\ open
+    /\ heard' = [heard EXCEPT ![s] = [w \in Words |->
+                    IF w \in got[s] THEN @[w] + 1 ELSE @[w]]]
+    /\ wake' = [wake EXCEPT ![s] = @ \ got[s]]
+    /\ got' = [got EXCEPT ![s] = {}]
+    /\ UNCHANGED <<worldVars, winVars, lineVars, helperVars, box, alerted,
+                   strayed, glued, resent, due, tried, waking>>
+
+\* Консоль бросила набор (onDropped) или процесс ушёл: окно возвращает
+\* одолженное (tracker_notes_return), и helper кладёт файлы под прежним
+\* именем, с прежней отметкой.
+NotesBack(s) ==
+    /\ got[s] # {}
+    /\ box' = [box EXCEPT ![s] = @ \cup got[s]]
+    /\ got' = [got EXCEPT ![s] = {}]
+    /\ UNCHANGED <<worldVars, winVars, lineVars, helperVars, heard, alerted,
+                   strayed, glued, resent, wake, due, tried, waking>>
 
 (* ---------------------------------------------------------------------- *)
 (* Консоль Claude в окне                                                  *)
@@ -500,7 +610,8 @@ Paste(s) ==
     /\ glued' = IF draft[s] THEN [glued EXCEPT ![pending[s]] = TRUE]
                 ELSE glued
     /\ UNCHANGED <<worldVars, winVars, cons, asking, draft, left, away,
-                   helperVars, box, heard, alerted, strayed, resent>>
+                   helperVars, box, heard, alerted, strayed, resent,
+                   wakeVars>>
 
 \* Строка ввода ушла сессией — той беседой, что на экране: с ней ушло
 \* слово, ждавшее Enter, и слово окна, оставшееся в строке (его сессия
@@ -534,7 +645,8 @@ Enter(s) ==
     /\ ~asking[s]
     /\ SendLine(s)
     /\ UNCHANGED <<worldVars, winVars, cons, asking, pending, away, before,
-                   named, answered, rcpt, box, alerted>>
+                   named, answered, rcpt, box, alerted,
+                   wakeVars>>
 
 \* Ожидание Enter окна истекло (_dropTyping по таймеру): текст остался
 \* в строке — черновиком, который владелец может отправить; в "old" молча.
@@ -551,6 +663,7 @@ EnterTimeout(s) ==
        ELSE UNCHANGED <<alerted, box, held>>
     /\ UNCHANGED <<worldVars, winVars, cons, asking, pending, away, before,
                    named, answered, rcpt, heard, strayed, glued, resent>>
+    /\ Marks
 
 \* Владелец набрал в строке (_lineEdited): черновик. В "new" ждущее
 \* консоли с ним не уходит: оно брошено, и helper отдаёт записку; уже
@@ -570,6 +683,7 @@ Draft(s) ==
        ELSE UNCHANGED <<pending, entering, left, alerted, box, held>>
     /\ UNCHANGED <<worldVars, winVars, cons, asking, away, before, named,
                    answered, rcpt, heard, strayed, glued, resent>>
+    /\ Marks
 
 \* Владелец стёр строку Ctrl+C (_lineCleared): вставленное не ушло никуда,
 \* Enter окна за ним не идёт; в "old" молча.
@@ -586,6 +700,7 @@ Clear(s) ==
        ELSE UNCHANGED <<alerted, box, held>>
     /\ UNCHANGED <<worldVars, winVars, cons, asking, pending, away, before,
                    named, answered, rcpt, heard, strayed, glued, resent>>
+    /\ Marks
 
 \* Владелец отправил строку Enter (_lineSent).
 OwnerEnter(s) ==
@@ -595,7 +710,8 @@ OwnerEnter(s) ==
     /\ draft[s] \/ entering[s] # NoWord
     /\ SendLine(s)
     /\ UNCHANGED <<worldVars, winVars, cons, asking, pending, away, before,
-                   named, answered, rcpt, box, alerted>>
+                   named, answered, rcpt, box, alerted,
+                   wakeVars>>
 
 \* Зритель консоли ушёл в другую беседу или вернулся (follow): строка
 \* новой беседы пуста. В "old" ждущее идёт за зрителем; в "new" брошено.
@@ -618,6 +734,7 @@ Follow(s) ==
        ELSE UNCHANGED <<pending, entering, alerted, box, held>>
     /\ UNCHANGED <<worldVars, winVars, cons, asking, before, named, answered,
                    rcpt, heard, strayed, glued, resent>>
+    /\ Marks
 
 \* _giveUp: подсказка не поднялась за 10 с — onDropped, окно подаёт звук.
 GiveUp(s) ==
@@ -630,6 +747,7 @@ GiveUp(s) ==
     /\ UNCHANGED <<worldVars, winVars, cons, asking, entering, draft, left,
                    away, before, named, answered, rcpt, heard, strayed, glued,
                    resent>>
+    /\ Marks
 
 \* _letGo: консоль ушла из окна; ждущее пропадает. "told" говорит о
 \* тексте до вставки, "new" — и о вставленном.
@@ -649,6 +767,7 @@ LetGoOf(s) ==
           /\ held' = MissHeld(told)
     /\ UNCHANGED <<worldVars, winVars, asking, before, named, answered, rcpt,
                    heard, strayed, glued, resent>>
+    /\ Marks
 
 \* Владелец открыл консоль сессии снова.
 Reopen(s) ==
@@ -658,7 +777,8 @@ Reopen(s) ==
     /\ cons[s] = "none"
     /\ cons' = [cons EXCEPT ![s] = "live"]
     /\ UNCHANGED <<worldVars, winVars, asking, pending, entering, draft, left,
-                   away, helperVars, outVars>>
+                   away, helperVars, outVars,
+                   wakeVars>>
 
 \* Read — только у "split": там before читается отдельным шагом; Expire —
 \* только у "new". Каждое отношение — плоская дизъюнкция действий, чтобы
@@ -706,7 +826,8 @@ NextAsleep ==
         \/ Take(s) \/ Release(s) \/ ReadNotes(s) \/ Ask(s) \/ Die(s)
         \/ Paste(s) \/ Enter(s) \/ EnterTimeout(s) \/ Draft(s) \/ Clear(s)
         \/ OwnerEnter(s) \/ Follow(s) \/ GiveUp(s) \/ LetGoOf(s) \/ Reopen(s)
-        \/ Sleep(s) \/ Wake(s)
+        \/ Sleep(s) \/ Wake(s) \/ TakeNotes(s) \/ NotesSent(s) \/ NotesBack(s)
+    \/ OpenWindow
 
 SpecSplit == Init /\ [][NextSplit]_vars
 SpecAtomic == Init /\ [][NextAtomic]_vars
@@ -719,11 +840,13 @@ SpecAsleep == Init /\ [][NextAsleep]_vars
 (* ---------------------------------------------------------------------- *)
 
 \* Всё кончено: окно ничего не решает и не набирает, консоли не ждут,
-\* helper ничего не держит, живые сессии прочли свои записки.
+\* helper ничего не держит, живые сессии прочли свои записки, окно
+\* никого не будит и ничего не держит в займе.
 Quiet ==
     /\ \A w \in Words : phase[w] = "done" /\ held[w] = None
     /\ \A s \in Sessions : Waiting(s) = {}
     /\ \A s \in Sessions : alive[s] => box[s] = {}
+    /\ \A s \in Sessions : ~waking[s] /\ got[s] = {} /\ ~ENABLED Wake(s)
 
 \* Слово не слышат дважды: набранное и записка, или две записки. Кроме
 \* одного, принятого проектом 178 и 180: владелец отправил слово окна,
@@ -748,12 +871,18 @@ NoGlue == \A w \in Words : ~glued[w]
 
 \* Когда всё кончено, живой адресат слово услышал: консолью или запиской.
 \* Звук владельцу не в счёт: его сессия не слышит. Спящему адресату слово
-\* лежит в ящике, если он его ещё не услышал: окно его разбудит (Wake),
-\* и проснувшийся прочтёт ящик, как живой.
+\* лежит в ящике, если он его ещё не услышал, и при открытом окне — только
+\* то, которое будить не должно: легло, пока адресат шёл (серый ряд
+\* по проекту), или ради него этот запуск окна уже будил. Слово, легшее
+\* спящему, при открытом окне будит его, и проснувшийся его слышит
+\* (первое ревью кода задачи 277, находки 3 и 7).
 NoLoss ==
     Quiet => \A w \in Words :
         LET r == rcpt[w] IN
         r # None =>
             /\ alive[r] => heard[r][w] > 0
-            /\ asleep[r] => heard[r][w] > 0 \/ w \in box[r]
+            /\ asleep[r] =>
+                 \/ heard[r][w] > 0
+                 \/ /\ w \in box[r]
+                    /\ w \notin due[r] \/ w \in tried[r] \/ ~open
 =============================================================================

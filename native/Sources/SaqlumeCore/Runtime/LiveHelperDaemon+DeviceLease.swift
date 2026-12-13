@@ -300,7 +300,7 @@ extension LiveHelperDaemon {
         if let back {
             if notices.contains(back) {
                 _ = box.withdraw(back, vendor: vendor, sessionID: sessionID, process: process)
-                try? box.post(back, vendor: vendor, sessionID: sessionID, process: process)
+                _ = try? box.post(back, vendor: vendor, sessionID: sessionID, process: process)
             }
         } else if let notice = notices.first(where: {
             box.withdraw($0, vendor: vendor, sessionID: sessionID, process: process)
@@ -654,7 +654,7 @@ extension LiveHelperDaemon {
     func handTheLeasesToTheirNewSessions(
         _ moves: [ClaudeRowConversations.Move],
         threadMoves: [CodexWindowThreads.Move] = [],
-        sessions: [TrackedAgentSession], processes: [ProcessSnapshot]
+        sessions: [TrackedAgentSession], processes: [ProcessSnapshot], projects: Set<String> = []
     ) async {
         guard !moves.isEmpty || !threadMoves.isEmpty else { return }
         let all = moves.map { (AgentVendor.claude, $0) } + threadMoves.map { (AgentVendor.codex, $0) }
@@ -665,6 +665,7 @@ extension LiveHelperDaemon {
         // to the new one, whose calls read it.
         for (vendor, move) in all {
             handNotices(vendor: vendor, from: move.from, to: move.to, process: move.process, bare: bare(vendor, move))
+            handWakingsOn(vendor: vendor, from: move.from, to: move.to)
         }
         if let desk = deviceLeaseDesk {
             for (vendor, move) in all {
@@ -697,7 +698,7 @@ extension LiveHelperDaemon {
         }
         let own = Set(all.compactMap { vendor, move in
             trackerProjectOfTheMove(move, vendor: vendor, sessions: sessions, processes: processes)
-        })
+        }).union(projects)
         await handTheTrackerToTheNewSessions(rekeys, own: own)
     }
 
@@ -757,16 +758,27 @@ extension LiveHelperDaemon {
     }
 
     /// The Claude Code rows of this cycle that went on under another id since
-    /// the last, with `claudeRowConversations` brought up to them.
+    /// the last, with `claudeRowConversations` brought up to them, and to the
+    /// [jobs] the rows run (`SessionDelta.jobs`).
     func claudeConversationMoves(
-        of sessions: [TrackedAgentSession], now: Date
+        of sessions: [TrackedAgentSession], jobs: [String: String] = [:], now: Date
     ) -> [ClaudeRowConversations.Move] {
         claudeRowConversations.moves(
             of: sessions.map {
                 ClaudeRowConversations.Row(
-                    id: $0.id, vendor: $0.vendor, conversation: $0.agentSessionID, process: $0.ownProcess)
+                    id: $0.id, vendor: $0.vendor, conversation: $0.agentSessionID, process: $0.ownProcess,
+                    job: jobs[$0.id])
             },
             now: now)
+    }
+
+    /// The tracker's project of [folder], when that project has a tracker or
+    /// a desk: a job's grey row's, whose move has no process to look in.
+    func trackerProjectOfTheFolder(_ folder: String) -> String? {
+        guard let project = Self.trackerProject(of: folder),
+              trackerState.desks[project] != nil || TrackerScan.scan(project: project).exists
+        else { return nil }
+        return project
     }
 
     /// The project of the folder the session that moved is in, when that
