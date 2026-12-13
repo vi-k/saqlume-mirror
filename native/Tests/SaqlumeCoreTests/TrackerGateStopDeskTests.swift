@@ -226,6 +226,45 @@ final class TrackerGateStopDeskTests: XCTestCase {
         }
     }
 
+    // Task 292: the acceptance, then «continue» alone in an entry of its
+    // own, before the stop: the continue takes the acceptance back no more,
+    // the two entries go as the one line does (В1 of task 231): the limit
+    // stops the task with the trial accepted, and «continue» after it goes on.
+    func testAContinueAloneAfterTheAcceptanceTakesNothingBack() async throws {
+        let desk = try await onTrialPastReview()
+        _ = try await desk.apply(handOver())
+        try await say(desk, "#1 trial принимаю")
+        try await say(desk, "#1 продолжай")
+        let stopped = await refusal(desk, step("review"))
+        XCTAssertEqual(stopped, .stageLimit(1, "review", .rounds, counted: 3, allowed: 3, accepted: "trial"))
+        XCTAssertEqual(value("accepted"), "trial")
+        XCTAssertTrue(
+            notes().contains("stage trial accepted by a on the owner's word: #1 trial принимаю"), "\(notes())")
+        try await say(desk, "#1 продолжай")
+        _ = try await desk.apply(step("review"))
+        assertOnReview()
+    }
+
+    // Task 292: other words after the acceptance take it back, «continue»
+    // among them as well; «continue» alone with no acceptance before it
+    // opens nothing.
+    func testOtherWordsAfterTheAcceptanceTakeItBack() async throws {
+        for words in [["#1 trial принимаю", "#1 подожди"], ["#1 trial принимаю", "#1 подожди, продолжай"],
+                      ["#1 подожди", "#1 продолжай"], ["#1 продолжай", "#1 продолжай"]] {
+            fresh()
+            let desk = try await onTrialPastReview()
+            _ = try await desk.apply(handOver())
+            for said in words { try await say(desk, said) }
+            let refused = await refusal(desk, step("review"))
+            XCTAssertEqual(refused?.routeFailureCode, "tracker_no_accept", "\(words)")
+            XCTAssertNil(value("accepted"), "\(words)")
+            // The refusal tells the session the rule as it is now.
+            XCTAssertTrue(
+                refused?.routeFailureMessage.contains("a later entry takes it back, but one of «continue» alone")
+                    == true, refused?.routeFailureMessage ?? "")
+        }
+    }
+
     // Accept stage pressed before the step: the stop at review's limit
     // keeps it as it keeps the words, and Continue lets the task on.
     func testTheStopKeepsAnAcceptStagePress() async throws {
@@ -319,6 +358,22 @@ final class TrackerGateStopDeskTests: XCTestCase {
             XCTAssertEqual(value("stage"), "review", "\(words)")
             XCTAssertNil(value("over"), "\(words)")
         }
+    }
+
+    // Task 292, the case of task 291: after a call the owner accepts, then
+    // says «continue» in an entry of its own; the session steps onto the
+    // gate again, the continue answering the call, then forward: the
+    // acceptance said before still counts.
+    func testAfterACallTheContinueAnsweredKeepsTheAcceptance() async throws {
+        let desk = try await working(on: "trial", entered: "requirements, design, build, trial")
+        _ = try await desk.apply(handOver(reason: "какой знак взять?"))
+        try await say(desk, "#1 trial принимаю")
+        try await say(desk, "#1 продолжай")
+        _ = try await desk.apply(step("trial"))
+        XCTAssertEqual(value("status"), "working")
+        _ = try await desk.apply(step("review"))
+        XCTAssertEqual(value("stage"), "review")
+        XCTAssertNil(value("over"))
     }
 
     // Task 41 with the button (Б1): Continue lets the call go, the task at

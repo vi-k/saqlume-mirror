@@ -344,6 +344,17 @@ enum TrackerAcceptance {
         }
     }
 
+    /// Whether [entry] is nothing but words of going on (task 292): every
+    /// piece of it, task numbers aside, is one, as in «#48 продолжай». Such
+    /// an entry lets a task go on and says nothing of an acceptance.
+    static func continuesAlone(_ entry: String, language: AppLanguage.Resolved) -> Bool {
+        let read = languages(for: language).map(words)
+        let all = pieces(of: entry)
+        return !all.isEmpty && all.allSatisfy { piece in
+            read.contains { words in words.goOn.contains { same(piece, $0, cyrillic: words.cyrillic) } }
+        }
+    }
+
     /// Every word of going on of every language, for a session to name:
     /// it names to the owner the one of their language.
     static var everyContinueWord: [String] {

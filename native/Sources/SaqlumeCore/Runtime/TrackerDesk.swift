@@ -1053,7 +1053,8 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                 + "with the word of acceptance and the stage's name beside it, «\(phrase)», their remarks "
                 + "may stand before it, "
                 + (key == nil ? "" : "after it only a word of skipping with the stages ahead it names, ")
-                + "and a later entry takes it back; a bare «accept» accepts nothing. Wait for the owner: "
+                + "and a later entry takes it back, but one of «continue» alone; a bare «accept» accepts "
+                + "nothing. Wait for the owner: "
                 + (near
                     ? "they may press Accept under their own words in the feed or on the stage, or write "
                     : "they may press Accept, or write ")
@@ -4648,7 +4649,9 @@ actor TrackerDesk {
     /// entry that counts for the task since its handing over decides
     /// ([ownersEntries]), by its form (`TrackerAcceptance`) in the user's
     /// language and English, with the stages after [gate] of [cycle] for
-    /// the skip. A later entry takes an acceptance back. The last entries of
+    /// the skip. A later entry takes an acceptance back, but one of nothing
+    /// but «continue» (task 292): it goes on, as the same word on the
+    /// acceptance's line does, and the entry before it decides. The last entries of
     /// the task's feed and its epic's that may be of one moment (one
     /// second, or one minute for an entry written without seconds) are
     /// told apart by nothing: both must accept, alike, or the gate holds.
@@ -4656,19 +4659,34 @@ actor TrackerDesk {
         _ by: TrackerAgent, task: TrackerItem, doc: TrackerDocument, gate: String?, cycle: TrackerCycle?,
         after since: Int? = nil
     ) throws -> OwnersAcceptance {
-        let (own, epic) = try since.map { since in
+        var (own, epic) = try since.map { since in
             try mayClose(by, task: task, doc: doc)
                 ? ownersEntries(task: task, doc: doc, after: since, by: by, strict: true) : ([], [])
         } ?? ownersEntries(by, task: task, doc: doc, strict: true)
-        let last = lastOfTheOwners(own, epic)
+        let language = language()
+        var last = lastOfTheOwners(own, epic)
         guard !last.isEmpty else { return .silent }
+        // Entries of «continue» alone, last, take nothing back (task 292);
+        // with no acceptance before them they accept nothing, as before.
+        var wentOn = false
+        while !last.isEmpty, !last.contains(where: \.doubtful),
+            last.allSatisfy({ TrackerAcceptance.continuesAlone($0.words, language: language) })
+        {
+            wentOn = true
+            for entry in last {
+                if own.last == entry { own.removeLast() } else if epic.last == entry { epic.removeLast() }
+            }
+            last = lastOfTheOwners(own, epic)
+        }
+        guard !last.isEmpty else { return .notAccepted }
         // The last words may be from before the handing over: no word yet,
         // or one of them that does not count, which holds the gate.
-        if last.contains(where: \.doubtful) { return last.allSatisfy(\.doubtful) ? .silent : .notAccepted }
+        if last.contains(where: \.doubtful) {
+            return last.allSatisfy(\.doubtful) && !wentOn ? .silent : .notAccepted
+        }
         let ahead = cycle.flatMap { cycle in
             gate.flatMap(cycle.index(of:)).map { Array(cycle.stages[($0 + 1)...]) }
         } ?? []
-        let language = language()
         let at = TrackerAcceptance.Gate(gate, of: cycle, closing: true)
         let read = last.map { TrackerAcceptance.parse($0.words, language: language, gate: at, ahead: ahead) }
         guard let first = read.first, let accepted = first, read.allSatisfy({ $0 == accepted }) else {

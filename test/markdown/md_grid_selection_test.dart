@@ -174,5 +174,19 @@ void main() {
       expect(copied.last, startsWith('└'));
       expect(copied.where((line) => line.startsWith('├')), hasLength(3));
     });
+
+    // The source look is as it was: its `|---|` is text, and a selection
+    // from the header to the first row's start takes it (requirement 6;
+    // review of task 91).
+    test('the source look keeps the delimiter row', () {
+      final source = MdLayout(
+        MdDoc.parse(text),
+        look: MdLook.source,
+        columns: 80,
+      );
+      final copied = mdCopyShown(source, MdSelection(0, text.indexOf('| #91')));
+      expect(copied.split('\n'), hasLength(2));
+      expect(copied.split('\n').last, startsWith('|---'));
+    });
   });
 }

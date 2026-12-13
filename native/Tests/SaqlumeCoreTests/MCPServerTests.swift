@@ -1051,6 +1051,7 @@ final class MCPServerTests: XCTestCase {
         XCTAssertFalse(description.contains("on an epic only open"), description)
         XCTAssertTrue(description.contains("review on a release at its gate before publishing answers accept_word"), description)
         XCTAssertTrue(description.contains("name the owner both it and their Accept on the release's card"), description)
+        XCTAssertTrue(description.contains("(an entry of «continue» alone after them takes nothing back)"), description)
         XCTAssertTrue(description.contains("review on an epic"), description)
         XCTAssertTrue(description.contains("gate"), description)
         // Words naming none: the console's rule and a comment's in the

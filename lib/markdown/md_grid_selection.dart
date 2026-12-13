@@ -72,10 +72,14 @@ int? _before(MdLayout layout, int line, int unit) {
 /// for the first character of the row under it, the bottom for the
 /// table's last, so that [mdHolds] takes it only when the selection goes
 /// on past it. A row's last word selected took the rule under it into the
-/// copy, and the table's last word its bottom (review of task 91).
+/// copy, and the table's last word its bottom (review of task 91). Only
+/// the text look: the source look's delimiter row is text the selection
+/// across the header took before, and keeps taking.
 List<int> mdSourcesAfter(MdLayout layout, int index) {
   final line = layout.line(index);
-  switch (line.table?.edge) {
+  // The source look draws its `|---|` as text and keeps the old way.
+  final edge = layout.look == MdLook.text ? line.table?.edge : null;
+  switch (edge) {
     case MdTableEdge.rule when index + 1 < layout.lineCount:
       final under = layout.line(index + 1).sources;
       return List.filled(
