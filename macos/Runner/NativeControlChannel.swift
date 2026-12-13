@@ -463,6 +463,32 @@ final class NativeControlChannel {
     }
   }
 
+  /// Answers `result` with the path `picture` is written to in `folder`, or
+  /// with the refusal of one too large or not written; written on a queue
+  /// of its own, answered on the main thread.
+  static func answer(
+    writing picture: ClipboardPicture, into folder: String,
+    _ result: @escaping FlutterResult
+  ) {
+    DispatchQueue.global(qos: .userInitiated).async {
+      let answer: Any?
+      do {
+        answer = try write(picture, into: folder)
+      } catch is PictureTooLarge {
+        answer = FlutterError(
+          code: "image_too_large",
+          message: "The picture is larger than the tracker takes.", details: nil)
+      } catch {
+        log.error(
+          "A pasted picture could not be written: \(error.localizedDescription, privacy: .public)")
+        answer = FlutterError(
+          code: "paste_failed", message: "The picture could not be written to \(folder).",
+          details: nil)
+      }
+      DispatchQueue.main.async { result(answer) }
+    }
+  }
+
   /// `picture` made small enough for a comment and written to a file of its
   /// own in `folder`, made if missing, and its path: a JPEG, its long side
   /// no longer than its own and than `shrunkSide`, smaller by a quarter
@@ -743,23 +769,18 @@ final class NativeControlChannel {
       guard let picture = Self.clipboardPicture(of: NSPasteboard.general) else {
         return result(nil)
       }
-      DispatchQueue.global(qos: .userInitiated).async {
-        let answer: Any?
-        do {
-          answer = try Self.write(picture, into: folder)
-        } catch is PictureTooLarge {
-          answer = FlutterError(
-            code: "image_too_large",
-            message: "The picture is larger than the tracker takes.", details: nil)
-        } catch {
-          Self.log.error(
-            "A pasted picture could not be written: \(error.localizedDescription, privacy: .public)")
-          answer = FlutterError(
-            code: "paste_failed", message: "The picture could not be written to \(folder).",
-            details: nil)
-        }
-        DispatchQueue.main.async { result(answer) }
-      }
+      Self.answer(writing: picture, into: folder, result)
+    case "pictureFileToFile":
+      // A picture file dropped or copied in the Finder, written where the
+      // window says as a picture pasted is: a TIFF as PNG, another copied.
+      // Nil for a file of another kind (task 282).
+      guard let folder = call.arguments(named: "folder") as String?,
+        let source = call.arguments(named: "source") as String?
+      else { return result(Self.badArguments) }
+      let url = URL(fileURLWithPath: source)
+      let ext = url.pathExtension.lowercased()
+      guard Self.pictureExtensions.contains(ext) else { return result(nil) }
+      Self.answer(writing: .file(url, ext: ext), into: folder, result)
     case "shrinkPictureToFile":
       // A picture the tracker refused as too large, made smaller: the file
       // the window names, or the one the clipboard holds.

@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/rendering.dart' show RenderEditable;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -815,6 +816,33 @@ void main() {
     await tester.pumpAndSettle();
     expect(focusOf('tracker-new-body').hasFocus, isTrue);
   });
+
+  // History's own prompt's frame (the owner's task 287, 2026-12-13): a
+  // press on the rules of what needs doing or its sign is one on the field.
+  testWidgets('a press on the rules of what needs doing or its sign keeps '
+      'the keys in it, and brings them from the title', (tester) async {
+    final book = await bookOf(tester);
+    final path = trackerNewTabPath(_project, book.newDraftId());
+    await tester.pumpWidget(app(book, path));
+    await tester.pumpAndSettle();
+    FocusNode focusOf(String key) =>
+        tester.widget<TextField>(_key(key)).focusNode!;
+    final rules = find.descendant(
+      of: _key('tracker-new-prompt'),
+      matching: find.byType(PromptRule),
+    );
+
+    for (final at in [rules.first, rules.last, _key('tracker-new-mark')]) {
+      focusOf('tracker-new-title').requestFocus();
+      await tester.pump();
+      await tester.tap(at, kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      expect(focusOf('tracker-new-body').hasFocus, isTrue, reason: '$at');
+      await tester.tap(at, kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      expect(focusOf('tracker-new-body').hasFocus, isTrue, reason: '$at');
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   // «теги можно добавить сразу при создании» (the owner, 2026-12-01,
   // task 50), on a press, as a task's (2026-12-02).

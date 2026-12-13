@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -5,14 +8,22 @@ import '../core/model/agent_session.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_glyphs.dart' show timeColour;
 import '../markdown/md_grid_view.dart' show MdGridChosen;
+import '../shared/picture_intake.dart';
+import '../shared/waiting_pictures.dart';
+import '../tracker/tracker_feed.dart' show TrackerPictureSizes;
 import '../tracker/tracker_grid.dart';
+import '../window/edit_menu.dart' show MenuPasteIntent;
+import '../window/file_drop.dart';
 import 'chosen_ways.dart';
 import 'console_caret.dart';
 import 'console_font.dart';
 import 'console_palette.dart';
+import 'dragged_files.dart';
 import 'drawer_colour.dart';
 import 'drawer_line.dart';
+import 'pasted_paths.dart';
 import 'prompt_drafts.dart';
+import 'prompt_pictures.dart';
 import 'prompt_rule.dart';
 
 /// What was written in History's own prompt and not sent, with where its
@@ -28,6 +39,10 @@ final conversationPromptDrafts = PromptDraftBook();
 /// the same conversation; its process else.
 String promptDraftKey(AgentSession session) =>
     session.conversationId ?? session.id;
+
+/// The pictures a prompt of History's takes at most: as many as a comment
+/// of a task (task 282).
+const promptMostPictures = 64;
 
 /// Told up the tree as the owner chooses words in History's own prompt:
 /// what the console under it, the summary or the page has chosen lets go,
@@ -54,6 +69,12 @@ final class ConversationPromptChose extends Notification {
 /// без Cmd должно сразу отправлять промпт» (the owner, 2026-12-04). While
 /// it [holds], it takes none: hidden, it could neither show one nor send
 /// it.
+///
+/// It takes pictures as the comment of a task does: Command-V, «Edit →
+/// Paste» and a file let go over it put a copy of each in the folder of
+/// pastes ([promptPasteFolder]), a thumbnail over the words with its ×.
+/// They go before the words, as the agent takes them: a picture is a path
+/// pasted alone (task 282).
 final class ConversationPrompt extends StatefulWidget {
   const ConversationPrompt({
     super.key,
@@ -101,9 +122,38 @@ final class ConversationPrompt extends StatefulWidget {
 }
 
 final class _ConversationPromptState extends State<ConversationPrompt> {
-  late final _text = TextEditingController.fromValue(
-    _valueOf(_draftFor(widget.session)),
-  );
+  late final _text = TextEditingController.fromValue(_took(_draftOnOpen));
+
+  /// The draft the field opens with, read once.
+  late final _draftOnOpen = _draftFor(widget.session);
+
+  /// The pictures waiting to go before the words, by the paths of their
+  /// copies, the first first.
+  List<String> _images = const [];
+
+  /// The pictures' sizes, read from their files once.
+  final _sizes = TrackerPictureSizes();
+
+  /// The last picture pasted was too large: said over the field until the
+  /// words change from [_tooLargeAt], or a picture goes. What they were,
+  /// for «Make it smaller»: a file's path, or null for the clipboard's.
+  var _tooLarge = false;
+  var _tooLargeAt = '';
+  List<String?> _tooLargeSources = const [];
+  var _shrinking = false;
+  var _shrinkFailed = false;
+
+  /// Pictures past [promptMostPictures] were not taken.
+  var _tooMany = false;
+
+  /// A picture could not be written to the disk.
+  var _unwritten = false;
+
+  /// [draft]'s value for the field, its pictures taken as the field's.
+  TextEditingValue _took(PromptDraft? draft) {
+    _images = draft?.images ?? const [];
+    return _valueOf(draft);
+  }
 
   /// What the draft of the session shown goes by ([promptDraftKey]).
   String get _draftKey => promptDraftKey(widget.session);
@@ -133,19 +183,32 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     final early = book[earlier];
     if (early == null) return own;
     final joined = _joined(own, early);
-    book
-      ..put(earlier, null)
-      ..put(key, joined);
+    book.move(earlier, key, joined, by: this);
     return joined;
   }
 
   /// [first]'s words, then [then]'s, the cursor after them; either alone
-  /// where the other is none or the same words, with its own cursor.
+  /// where the other is none or the same words, with its own cursor. The
+  /// pictures of both, [first]'s first, each once, whatever the words: two
+  /// drafts of the same words, or of none, keep the pictures of both.
   static PromptDraft? _joined(PromptDraft? first, PromptDraft? then) {
     if (first == null) return then;
     if (then == null) return first;
-    if (then.text == first.text) return then;
-    return PromptDraft.atEnd('${first.text.trimRight()}\n${then.text}');
+    final images = List<String>.unmodifiable({...first.images, ...then.images});
+    if (then.text == first.text) {
+      return PromptDraft(
+        then.text,
+        base: then.base,
+        extent: then.extent,
+        images: images,
+      );
+    }
+    final text = switch ((first.text.trim(), then.text.trim())) {
+      ('', _) => then.text,
+      (_, '') => first.text,
+      _ => '${first.text.trimRight()}\n${then.text}',
+    };
+    return PromptDraft.atEnd(text, images: images);
   }
 
   /// What the field shows of [draft]: its text, and the cursor where it
@@ -169,8 +232,9 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
             value.text,
             base: selection.baseOffset,
             extent: selection.extentOffset,
+            images: _images,
           )
-        : PromptDraft.atEnd(value.text);
+        : PromptDraft.atEnd(value.text, images: _images);
   }
 
   /// What the field held as its prompt was refused or came back: the
@@ -181,8 +245,19 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
   void initState() {
     super.initState();
     _text.addListener(_keep);
+    conversationPromptDrafts.listen(_draftKey, _heard);
     if (!widget.holds) chosenWays.offer(widget.session.id, _take);
     widget.chosen?.addListener(_pageChose);
+  }
+
+  /// The draft of the key shown changed, put by another: a prompt come
+  /// back to a field gone, or written in a second row of the conversation.
+  /// The field takes it rather than wipe it with its next letter.
+  void _heard(Object? by) {
+    if (identical(by, this) || !mounted) return;
+    final draft = conversationPromptDrafts[_draftKey];
+    setState(() => _images = draft?.images ?? const []);
+    _put(_valueOf(draft));
   }
 
   /// Whether the field has words chosen, as it last told.
@@ -208,20 +283,36 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
       if (!widget.holds) chosenWays.offer(id, _take);
     }
     final was = promptDraftKey(old.session);
+    if (was != _draftKey) {
+      conversationPromptDrafts
+        ..unlisten(was, _heard)
+        ..listen(_draftKey, _heard);
+    }
     if (old.session.id == id) {
       // The same session, its conversation named now or anew: what is
       // written goes with it, after the conversation's own.
       if (was != _draftKey) {
-        _put(_valueOf(_draftFor(widget.session, from: was)));
+        _put(_took(_draftFor(widget.session, from: was)));
       }
       return;
     }
     _refused = null;
-    _put(_valueOf(_draftFor(widget.session)));
+    _forgetRefusals();
+    _put(_took(_draftFor(widget.session)));
+  }
+
+  /// What is said of pictures not taken goes.
+  void _forgetRefusals() {
+    _tooLarge = false;
+    _tooLargeSources = const [];
+    _shrinkFailed = false;
+    _tooMany = false;
+    _unwritten = false;
   }
 
   @override
   void dispose() {
+    conversationPromptDrafts.unlisten(_draftKey, _heard);
     widget.chosen?.removeListener(_pageChose);
     chosenWays.withdraw(widget.session.id, _take);
     _text.dispose();
@@ -232,8 +323,9 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
   /// stands; written again, the refusal goes.
   void _keep() {
     final text = _text.text;
-    conversationPromptDrafts.put(_draftKey, _held);
+    conversationPromptDrafts.put(_draftKey, _held, by: this);
     if (_refused != null && _refused != text) setState(() => _refused = null);
+    if (_tooLarge && text != _tooLargeAt) setState(() => _tooLarge = false);
     final selection = _text.selection;
     final chose = selection.isValid && !selection.isCollapsed;
     if (chose && !_chose) const ConversationPromptChose().dispatch(context);
@@ -269,13 +361,21 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
       return KeyEventResult.ignored;
     }
     final key = event.logicalKey;
+    final keys = HardwareKeyboard.instance;
+    if (key == LogicalKeyboardKey.keyV &&
+        keys.isMetaPressed &&
+        !keys.isShiftPressed &&
+        !keys.isAltPressed &&
+        !keys.isControlPressed) {
+      if (event is KeyDownEvent) unawaited(_paste());
+      return KeyEventResult.handled;
+    }
     if (key != LogicalKeyboardKey.enter &&
         key != LogicalKeyboardKey.numpadEnter) {
       return KeyEventResult.ignored;
     }
     // An input method's Enter ends what it composes.
     if (_text.value.composing.isValid) return KeyEventResult.ignored;
-    final keys = HardwareKeyboard.instance;
     if (keys.isMetaPressed || keys.isControlPressed) {
       return KeyEventResult.ignored;
     }
@@ -323,41 +423,194 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     }, debugLabel: 'ConversationPrompt.reveal');
   }
 
-  /// What is written, to the session's console; left in the field where no
-  /// console takes it, and back in it where the console never types it.
+  /// Where the pictures pasted are copied; none without a disk for the
+  /// drafts, in tests.
+  String? get _pasteFolder => switch (widget.drafts) {
+    final drafts? => promptPasteFolder(drafts),
+    null => null,
+  };
+
+  /// How the field takes pictures, room for as many as it has.
+  PictureIntake? get _intake => switch (_pasteFolder) {
+    final folder? => PictureIntake(
+      folder: folder,
+      room: math.max(0, promptMostPictures - _images.length),
+    ),
+    null => null,
+  };
+
+  /// Command-V and «Edit → Paste»: the files the clipboard holds, all of
+  /// them, as dropped ones are; else its picture; else the text, as the
+  /// field pastes it. A picture the disk refused is said, and no text goes
+  /// in its place.
+  Future<void> _paste() async {
+    final intake = _intake;
+    if (intake != null) {
+      _sweepOnce(intake.folder);
+      final taken = await intake.clipboard();
+      if (!mounted) {
+        taken?.pictures.forEach(deletePicture);
+        return;
+      }
+      if (taken != null) return _tookPictures(taken);
+    }
+    final at = widget.focusNode.context;
+    if (at == null || !at.mounted) return;
+    Actions.maybeInvoke(
+      at,
+      const PasteTextIntent(SelectionChangedCause.keyboard),
+    );
+  }
+
+  /// Files let go over the field, from the Finder or the Explorer.
+  Future<void> _dropped(List<String> paths) async {
+    if (paths.isEmpty) return;
+    final intake = _intake;
+    if (intake == null) return _insert(pastedPaths(paths));
+    _sweepOnce(intake.folder);
+    final taken = await intake.files(paths);
+    if (!mounted) {
+      taken.pictures.forEach(deletePicture);
+      return;
+    }
+    _tookPictures(taken);
+  }
+
+  /// The folder of pastes swept once a run, with the first picture.
+  void _sweepOnce(String folder) =>
+      promptPicturesIn(folder)
+          .sweepOnce(conversationPromptDrafts, widget.drafts);
+
+  /// What a paste or a drop gave: the pictures wait over the words, what
+  /// is no picture goes into them by its path, the agent to read.
+  void _tookPictures(PicturesTaken taken) {
+    if (taken.others.isNotEmpty) _insert(pastedPaths(taken.others));
+    if (!taken.touchesPictures) return;
+    setState(() {
+      if (taken.pictures.isNotEmpty) {
+        _images = [..._images, ...taken.pictures];
+        _tooLarge = false;
+      }
+      if (taken.tooLarge.isNotEmpty) {
+        _tooLarge = true;
+        _tooLargeAt = _text.text;
+        _tooLargeSources = taken.tooLarge;
+        _shrinkFailed = false;
+      }
+      _tooMany = taken.tooMany > 0;
+      _unwritten = taken.unwritten;
+    });
+    _keep();
+    widget.focusNode.requestFocus();
+  }
+
+  /// [text] where the cursor is, what is selected taking its place.
+  void _insert(String text) {
+    final value = _text.value;
+    final selection = value.selection.isValid
+        ? value.selection
+        : TextSelection.collapsed(offset: value.text.length);
+    _put(value.replaced(selection, text));
+  }
+
+  /// The pictures refused as too large made smaller by the host and waiting
+  /// as pasted ones do.
+  Future<void> _shrink() async {
+    final intake = _intake;
+    final sources = _tooLargeSources;
+    if (intake == null || _shrinking || sources.isEmpty) return;
+    setState(() => _shrinking = true);
+    final (:made, :failed) = await intake.shrink(sources);
+    if (!mounted) {
+      made.forEach(deletePicture);
+      return;
+    }
+    final room = math.max(0, promptMostPictures - _images.length);
+    made.skip(room).forEach(deletePicture);
+    setState(() {
+      _shrinking = false;
+      if (made.length > room) _tooMany = true;
+      if (made.isNotEmpty) _images = [..._images, ...made.take(room)];
+      _tooLarge = failed.isNotEmpty;
+      _tooLargeSources = List.unmodifiable(failed);
+      _shrinkFailed = failed.isNotEmpty;
+    });
+    _keep();
+    widget.focusNode.requestFocus();
+  }
+
+  /// [path], a picture waiting, let go by its ×: its copy goes at the next
+  /// sweep, unless a draft still holds it.
+  void _letGo(String path) {
+    setState(() {
+      _images = [
+        for (final image in _images)
+          if (image != path) image,
+      ];
+      _forgetRefusals();
+    });
+    PromptPictures.letGo([path]);
+    _keep();
+  }
+
+  /// What is written, and the pictures before it, to the session's
+  /// console; left in the field where no console takes it, and back in it
+  /// where the console never types it.
   void _send() {
     final text = _text.text.trim();
-    if (text.isEmpty) return;
+    final images = _images;
+    if (text.isEmpty && images.isEmpty) return;
     final id = widget.session.id;
     final key = _draftKey;
-    if (chosenWays.sendPrompt(id, text, onDropped: () => _back(key, text))) {
+    if (chosenWays.sendPrompt(
+      id,
+      text,
+      images: images,
+      onDropped: () => _back(key, text, images),
+    )) {
+      // Kept a day from now: codex reads the file as it sends its turn.
+      PromptPictures.sent(images);
+      setState(() {
+        _images = const [];
+        _forgetRefusals();
+      });
       _text.clear();
+      _keep();
     } else {
       setState(() => _refused = _text.text);
     }
   }
 
-  /// [text], sent to a console and never typed there, back before what is
-  /// written since: in the field while it shows the conversation of [key],
-  /// in its draft else (the review of task 119, finding 3: two rows of one
-  /// conversation share its draft).
-  void _back(String key, String text) {
+  /// [text] and [images], sent to a console and never typed there, back
+  /// before what is written since: in the field while it shows the
+  /// conversation of [key], in its draft else (the review of task 119,
+  /// finding 3: two rows of one conversation share its draft), where a
+  /// field showing it hears it ([PromptDraftBook.listen]).
+  void _back(String key, String text, List<String> images) {
     String before(String? written) => switch (written?.trim()) {
       null || '' => text,
-      final written => '$text\n$written',
+      final written => text.isEmpty ? written : '$text\n$written',
     };
+    List<String> with_(List<String>? waiting) =>
+        List.unmodifiable({...images, ...?waiting});
     if (!mounted || _draftKey != key) {
       final book = conversationPromptDrafts;
-      book.put(key, PromptDraft.atEnd(before(book[key]?.text)));
+      final draft = book[key];
+      book.put(
+        key,
+        PromptDraft.atEnd(before(draft?.text), images: with_(draft?.images)),
+      );
       return;
     }
     final back = before(_text.text);
+    setState(() => _images = with_(_images));
     _put(
       TextEditingValue(
         text: back,
         selection: TextSelection.collapsed(offset: back.length),
       ),
     );
+    _keep();
     setState(() => _refused = back);
   }
 
@@ -376,7 +629,14 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     // The page's own ground: «серого фона нет ни у строки промпта, ни
     // у карточки пикера» (the owner's task 209, 2026-12-08).
     final ground = console.background;
-    return PromptFrame(
+    final lead = grid.across(PromptFrame.lead);
+    final error = type.copyWith(color: console.red);
+    // A third of the window at most: a low one keeps room for the page.
+    final thumbsRows = math.min(
+      WaitingPictures.thumbsRows,
+      (MediaQuery.sizeOf(context).height / 3 / grid.cell.height).floor(),
+    );
+    final prompt = PromptFrame(
       key: const ValueKey('conversation-prompt'),
       grid: grid,
       rule: line,
@@ -384,10 +644,62 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
       sign: '❯',
       signColour: timeColour(brightness, line),
       signKey: const ValueKey('conversation-prompt-sign'),
+      keys: widget.focusNode,
       over: [
+        if (_images.isNotEmpty)
+          Padding(
+            padding: EdgeInsets.only(left: lead),
+            child: WaitingPictures(
+              grid: grid,
+              prefix: 'conversation-prompt',
+              sizes: _sizes,
+              rows: thumbsRows,
+              removeTip: words.conversationPromptRemoveImage,
+              colour: console.foreground,
+              quiet: quiet,
+              groups: [
+                (
+                  'pictures',
+                  [
+                    for (final path in _images)
+                      (
+                        path: path,
+                        name: path.split('/').last,
+                        onRemove: () => _letGo(path),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        if (_tooLarge || _tooMany || _unwritten)
+          Padding(
+            padding: EdgeInsets.only(left: lead),
+            child: PictureRefusals(
+              grid: grid,
+              prefix: 'conversation-prompt',
+              error: error,
+              quiet: quiet,
+              accent: consoleAccent(brightness),
+              tooLarge: !_tooLarge
+                  ? null
+                  : _shrinkFailed
+                  ? words.todoTrackerImageShrinkFailed
+                  : words.conversationPromptImageTooLarge,
+              shrink: words.todoTrackerImageShrink,
+              onShrink: _shrinkFailed || _tooLargeSources.isEmpty
+                  ? null
+                  : () => unawaited(_shrink()),
+              shrinking: _shrinking,
+              tooMany: _tooMany
+                  ? words.conversationPromptTooManyPictures(promptMostPictures)
+                  : null,
+              unwritten: _unwritten ? words.pictureUnwritten : null,
+            ),
+          ),
         if (_refused != null)
           Padding(
-            padding: EdgeInsets.only(left: grid.across(PromptFrame.lead)),
+            padding: EdgeInsets.only(left: lead),
             child: Text(
               words.conversationPromptRefused,
               key: const ValueKey('conversation-prompt-refused'),
@@ -409,6 +721,11 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
             actions: {
               EditableTextTapOutsideIntent: _PressOutside(
                 (press) => widget.keeps?.call(press) ?? false,
+              ),
+              // «Edit → Paste» pastes as Command-V does: see
+              // [MenuPasteIntent].
+              MenuPasteIntent: CallbackAction<MenuPasteIntent>(
+                onInvoke: (_) => unawaited(_paste()),
               ),
             },
             child: TextField(
@@ -434,6 +751,29 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
               ),
             ),
           ),
+        ),
+      ),
+    );
+    // A file let go over it, from the Finder or the Explorer, goes in as
+    // a paste does; its thumbnails and words take no press that would
+    // leave the field without its keys.
+    return FileDrop(
+      onDrop: (paths) => unawaited(_dropped(paths)),
+      child: DragTarget<DraggedFiles>(
+        onAcceptWithDetails: (details) =>
+            unawaited(_dropped(details.data.paths)),
+        builder: (context, carried, _) => DecoratedBox(
+          key: const ValueKey('conversation-prompt-drop'),
+          position: DecorationPosition.foreground,
+          decoration: carried.isEmpty
+              ? const BoxDecoration()
+              : BoxDecoration(
+                  border: Border.all(
+                    color: Theme.of(context).colorScheme.primary,
+                    width: 2,
+                  ),
+                ),
+          child: TextFieldTapRegion(child: prompt),
         ),
       ),
     );

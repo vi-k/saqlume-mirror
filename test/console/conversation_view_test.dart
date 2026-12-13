@@ -4462,7 +4462,11 @@ void main() {
           'conversation': {'key': 'claude:task-208', 'length': 4},
         });
         final typed = <String>[];
-        bool type(String text, {required void Function() onDropped}) {
+        bool type(
+          String text, {
+          required List<String> images,
+          required void Function() onDropped,
+        }) {
           typed.add(text);
           return true;
         }

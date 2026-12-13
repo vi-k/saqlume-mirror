@@ -3,7 +3,10 @@ import 'package:flutter/widgets.dart';
 /// Files dragged from the Finder and let go over [child]: the host's window
 /// takes the drag ([MainFlutterWindow]) and says the files and where they
 /// were let go ([FileDrop.drop]); the innermost [FileDrop] under that point
-/// takes them.
+/// takes them, of those shown: one hidden and laid out still, as an
+/// [IndexedStack] keeps the tabs it does not show, takes none (task 282:
+/// History's prompt under a task's tab took the file let go over its
+/// comment).
 class FileDrop extends StatefulWidget {
   const FileDrop({super.key, required this.onDrop, required this.child});
 
@@ -22,6 +25,7 @@ class FileDrop extends StatefulWidget {
     for (final state in _shown) {
       final box = state.context.findRenderObject();
       if (box is! RenderBox || !box.attached || !box.hasSize) continue;
+      if (!Visibility.of(state.context)) continue;
       final rect = box.localToGlobal(Offset.zero) & box.size;
       final area = rect.width * rect.height;
       // The innermost: the least that holds the point.

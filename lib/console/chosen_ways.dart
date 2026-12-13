@@ -36,10 +36,11 @@ typedef TakeWay = void Function(
 });
 
 /// How a console takes a prompt written in History's own field: sent as
-/// the owner's, true once it is on its way; `onDropped` is called once if
-/// it never gets there after all.
+/// the owner's, `images` before its words (task 282), true once it is on
+/// its way; `onDropped` is called once if it never gets there after all.
 typedef TakePrompt = bool Function(
   String text, {
+  required List<String> images,
   required void Function() onDropped,
 });
 
@@ -96,14 +97,18 @@ final class ChosenWays extends ChangeNotifier {
   /// Whether a console sends [session]'s prompts.
   bool takesPrompt(String session) => _prompts.containsKey(session);
 
-  /// Sends [text] to [session]'s console as the owner's prompt; false with
-  /// none to take it, or when it would not. [onDropped] is called once if
-  /// the console took it and never typed it.
+  /// Sends [text] to [session]'s console as the owner's prompt, the
+  /// pictures [images] before its words; false with none to take it, or
+  /// when it would not. [onDropped] is called once if the console took it
+  /// and never typed it.
   bool sendPrompt(
     String session,
     String text, {
+    List<String> images = const [],
     required void Function() onDropped,
-  }) => _prompts[session]?.call(text, onDropped: onDropped) ?? false;
+  }) =>
+      _prompts[session]?.call(text, images: images, onDropped: onDropped) ??
+      false;
 
   /// The ways chosen of [session]'s list given at [list]
   /// (`SessionSummary.suggestionsAt`), or of the window's own under an

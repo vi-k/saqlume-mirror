@@ -104,7 +104,11 @@ void main() {
     final ways = ChosenWays();
     final sent = <String>[];
     final dropped = <String>[];
-    bool take(String text, {required void Function() onDropped}) {
+    bool take(
+      String text, {
+      required List<String> images,
+      required void Function() onDropped,
+    }) {
       sent.add(text);
       onDropped();
       return true;

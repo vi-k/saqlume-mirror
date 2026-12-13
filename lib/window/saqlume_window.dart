@@ -28,6 +28,7 @@ import '../console/console_session.dart';
 import '../console/conversation_prompt.dart' show conversationPromptDrafts;
 import '../console/picker_card.dart' show PickerCard;
 import '../console/project_history.dart';
+import '../console/prompt_pictures.dart';
 import '../console/session_words.dart' show heldTaskWords;
 import '../console/shell_terminal.dart';
 import '../core/model/agent_session.dart';
@@ -2609,6 +2610,10 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       ).wait;
       // And a prompt a shell gave back later, if the host waits for it.
       conversationPromptDrafts.saveTo(prompts);
+      // The pictures of History's prompts no draft holds now, a day old
+      // (task 282).
+      promptPicturesIn(promptPasteFolder(prompts))
+          .sweep(conversationPromptDrafts, prompts);
       return null;
     }
     // Cmd-Q, before that: what the bottom terminals run, asked anew, as the

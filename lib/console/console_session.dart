@@ -10,6 +10,7 @@ import 'console_pty.dart';
 import 'console_title.dart';
 import 'job_removal.dart';
 import 'launch_reader.dart';
+import 'pasted_paths.dart';
 import 'sent_prompts.dart';
 
 sealed class ConsoleState {
@@ -745,7 +746,9 @@ final class ConsoleSession extends ChangeNotifier {
     if (_entering) _dropTyping();
     _toldPasted = null;
     if ((_told, _typing) case (final told?, final typing?)) {
-      if (_pasted.isNotEmpty) _sentOf(_pasted, send: true);
+      if (_pasted.isNotEmpty) {
+        _sentOf(_pasted, send: true, images: _pastedImages);
+      }
       told.retell(typing);
     }
     _pastedGone(sent: true);
@@ -785,6 +788,7 @@ final class ConsoleSession extends ChangeNotifier {
       return;
     }
     _pasted = '';
+    _pastedImages = 0;
     if (_toldPasted != null) _pastedEdited = true;
     if ((_told, _typing) case (final told?, final typing?)) {
       told.retell(typing);
@@ -832,6 +836,14 @@ final class ConsoleSession extends ChangeNotifier {
   /// ([follow]) let it go.
   String _pasted = '';
 
+  /// How many pictures went before [_pasted]'s words: the record of the
+  /// page counts them with what goes under the same Enter (task 282).
+  var _pastedImages = 0;
+
+  /// The pictures [_typing] goes after, by the paths of their copies: one
+  /// paste of them all, then the words (task 282).
+  List<String> _images = const [];
+
   /// What [type] was told to call for texts pasted and waiting for an
   /// Enter that [_pasted] carries: they go or are dropped with it.
   void Function()? _pastedDropped;
@@ -844,6 +856,7 @@ final class ConsoleSession extends ChangeNotifier {
   /// [_pasted] is gone from the prompt: [sent] with an Enter, or not.
   void _pastedGone({required bool sent}) {
     _pasted = '';
+    _pastedImages = 0;
     _pastedDone(sent: sent);
   }
 
@@ -926,6 +939,7 @@ final class ConsoleSession extends ChangeNotifier {
     bool send = false,
     bool after = false,
     bool alone = false,
+    List<String> images = const [],
     void Function()? onDropped,
     void Function()? onSent,
   }) {
@@ -954,11 +968,17 @@ final class ConsoleSession extends ChangeNotifier {
     // it waited for goes after this one too, or never.
     if (_entering) {
       _pasted = _pastedEdited ? '' : _toldPasted?.text ?? '';
+      _pastedImages = _pastedEdited ? 0 : _toldPasted?.images ?? 0;
       _toldPasted?.unsend();
       _toldPasted = null;
       _pastedEdited = false;
     }
-    final told = _told = _sentOf('$_pasted$typing', send: send);
+    _images = joins ? [..._images, ...images] : images;
+    final told = _told = _sentOf(
+      '$_pasted$typing',
+      send: send,
+      images: _pastedImages + _images.length,
+    );
     final dropped = switch (told) {
       final told? => () {
         told.unsend();
@@ -991,13 +1011,13 @@ final class ConsoleSession extends ChangeNotifier {
 
   /// [typing] told [ConsoleRuntime.sent] as sent to the job shown; null
   /// when it is not sent, there is no job, or the book does not show it.
-  _Told? _sentOf(String typing, {required bool send}) {
+  _Told? _sentOf(String typing, {required bool send, int images = 0}) {
     final book = _runtime.sent;
     final job = _showing ?? _job;
     if (!send || job == null) return null;
     final key = sentKeyOfJob(job);
-    final sent = book.add(key, typing);
-    return sent == null ? null : _Told(book, typing, key, sent);
+    final sent = book.add(key, withImageLabels(typing, images), images: images);
+    return sent == null ? null : _Told(book, typing, key, sent, images);
   }
 
   /// Whether a text given to [type] still waits for the viewer: a second
@@ -1083,6 +1103,7 @@ final class ConsoleSession extends ChangeNotifier {
     }
     final text = _typing;
     if (text == null || !terminal.bracketedPasteMode) return;
+    final images = _images;
     final send = _sending;
     final told = _told;
     final (dropped, sent, alone, bound) = (
@@ -1094,7 +1115,15 @@ final class ConsoleSession extends ChangeNotifier {
     _dropTyping();
     _pasting = true;
     try {
-      terminal.paste(text);
+      if (images.isEmpty) {
+        terminal.paste(text);
+      } else {
+        // A path is a picture to Claude Code only in a paste of paths
+        // alone; it takes the words after it in turn, however long the
+        // picture takes to read (task 282, measured 2026-12-13).
+        terminal.paste(pastedPaths(images));
+        if (text.isNotEmpty) terminal.paste(' $text');
+      }
     } finally {
       _pasting = false;
     }
@@ -1145,6 +1174,7 @@ final class ConsoleSession extends ChangeNotifier {
     _toldPasted = null;
     _pastedEdited = false;
     _typing = null;
+    _images = const [];
     _sending = false;
     _entering = false;
     _quiet?.cancel();
@@ -1197,10 +1227,15 @@ String _lastPart(String path) =>
 /// What a text to send was told [ConsoleRuntime.sent] as: taken back if
 /// it is dropped, moved if the console shows another job before it goes.
 final class _Told {
-  _Told(this._book, this.text, this._key, this._sent);
+  _Told(this._book, this.text, this._key, this._sent, this.images);
 
   final SentPrompts _book;
+
+  /// The words, without the marks of the pictures before them.
   String text;
+
+  /// How many pictures went before [text].
+  final int images;
   String _key;
   SentPrompt? _sent;
 
@@ -1210,7 +1245,7 @@ final class _Told {
     if (text == this.text || _sent == null) return;
     unsend();
     this.text = text;
-    _sent = _book.add(_key, text);
+    _sent = _book.add(_key, withImageLabels(text, images), images: images);
   }
 
   void unsend() {
@@ -1222,6 +1257,6 @@ final class _Told {
     if (key == _key || _sent == null) return;
     unsend();
     _key = key;
-    _sent = _book.add(key, text);
+    _sent = _book.add(key, withImageLabels(text, images), images: images);
   }
 }

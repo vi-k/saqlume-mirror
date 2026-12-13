@@ -44,7 +44,11 @@ String sentKeyOfRow(AgentSession row) => 'session ${row.id}';
 
 /// One prompt the window sent, as its conversation's page shows it.
 final class SentPrompt {
-  SentPrompt._(this.entry);
+  SentPrompt._(this.entry, {this.images = 0});
+
+  /// How many pictures went before its words ([withImageLabels]): the
+  /// helper's prompt brings it with their marks or without them (task 282).
+  final int images;
 
   /// The prompt as an entry of its conversation: its text as the helper
   /// would keep it ([sentText]), cut as it cuts one, at the moment it was
@@ -163,7 +167,10 @@ final class SentPrompts extends ChangeNotifier {
   /// null for nothing to show: an empty one. A command (`/…`, `!…`) is
   /// shown too, «делай команды тоже, без "не дошло"» (the owner, task 99,
   /// 2026-12-05): see [SentPrompt.command].
-  SentPrompt? add(String key, String text) {
+  ///
+  /// [images]: how many pictures went before its words, [text] already
+  /// marked with them ([withImageLabels]).
+  SentPrompt? add(String key, String text, {int images = 0}) {
     final said = sentText(text);
     if (said == null) return null;
     final sent = SentPrompt._(
@@ -172,6 +179,7 @@ final class SentPrompts extends ChangeNotifier {
         text: said,
         at: clock(),
       ),
+      images: images,
     );
     final now = [...of(key), sent];
     _set(key, now.length > most ? now.sublist(now.length - most) : now);
@@ -231,7 +239,7 @@ final class SentPrompts extends ChangeNotifier {
       final index = left.indexWhere(
         (sent) =>
             !entry.at.isBefore(sent.at.subtract(slack)) &&
-            _brings(entry.text, sent.text),
+            _brings(entry.text, sent.text, pictures: sent.images > 0),
       );
       if (index < 0) {
         unmatched.add(entry);
@@ -391,9 +399,14 @@ final class SentPrompts extends ChangeNotifier {
 /// ([unmarkPasted], `conversationEntriesFromJson`): [sent] trimmed brings
 /// it, and a cut one, a little shorter than one of [sentLongest] for its
 /// marks, brings what it begins.
-bool _brings(String kept, String sent) {
+///
+/// A prompt sent with [pictures] is brought by its words with the marks of
+/// the pictures taken off both: Claude Code's hook brings `[Image #1]` by a
+/// number the window does not know, and codex's may bring none (task 282).
+bool _brings(String kept, String sent, {bool pictures = false}) {
   final said = sentText(unmarkPasted(kept)) ?? '';
   if (_same(sent, said) || sent.trim() == said) return true;
+  if (pictures && _unlabelled(sent) == _unlabelled(said)) return true;
   if (!said.endsWith('…') ||
       said.characters.length < sentLongest - _marksLongest) {
     return false;
@@ -402,6 +415,24 @@ bool _brings(String kept, String sent) {
     said.substring(0, said.length - 1).trimRight(),
   );
 }
+
+/// The mark the window gives a picture sent before a prompt's words, as
+/// Claude Code shows one pasted, the number it gives unknown.
+const imageLabel = '[Image #…]';
+
+/// [text] as the window tells [SentPrompts] of it sent after [images]
+/// pictures: a mark for each first ([imageLabel]), then the words.
+String withImageLabels(String text, int images) {
+  if (images <= 0) return text;
+  final labels = List.filled(images, imageLabel).join(' ');
+  return text.isEmpty ? labels : '$labels $text';
+}
+
+/// The marks of pictures, the window's ([imageLabel]) and Claude Code's.
+final _imageLabels = RegExp(r'\[Image #(?:\d+|…)\]');
+
+/// [text] with the marks of pictures taken off, and the spaces at its ends.
+String _unlabelled(String text) => text.replaceAll(_imageLabels, '').trim();
 
 /// How much of a cut prompt the marks of a paste may take, at the most:
 /// `<pasted_content id="…">` and the new line after it, with room for a

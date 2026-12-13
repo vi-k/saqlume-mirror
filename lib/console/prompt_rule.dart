@@ -63,7 +63,17 @@ final class PromptFrame extends StatelessWidget {
     this.signKey,
     this.over = const [],
     this.yields = false,
+    this.keys,
   });
+
+  /// The field's keys, where a press on the frame is one on the field: on
+  /// its rules, its sign, the room under it and what stands [over] it the
+  /// field keeps them, and gives them, come from anywhere else, as a press
+  /// on its words does; a menu open over it goes, as at a press outside it.
+  /// «при нажатии на полосы промпта в Беседе уходит фокус» (the owner's
+  /// task 287, 2026-12-13): outside the field's own region, a press there
+  /// let them go. A press on the field itself is the field's alone.
+  final FocusNode? keys;
 
   /// Whether the field gives way to a height too low for it, scrolling
   /// in what is left between the rules: for a frame in a [Flexible] of a
@@ -90,19 +100,22 @@ final class PromptFrame extends StatelessWidget {
   static const lead = 2;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      PromptRule(grid: grid, colour: rule),
-      ...over,
-      if (yields) Flexible(child: _line) else _line,
-      PromptRule(grid: grid, colour: rule),
-    ],
+  Widget build(BuildContext context) => _FrameKeys(
+    keys: keys,
+    builder: (fieldArea) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        PromptRule(grid: grid, colour: rule),
+        ...over,
+        if (yields) Flexible(child: _line(fieldArea)) else _line(fieldArea),
+        PromptRule(grid: grid, colour: rule),
+      ],
+    ),
   );
 
-  /// The sign and the field after it.
-  Widget get _line => Row(
+  /// The sign and the field after it, in [fieldArea].
+  Widget _line(Key? fieldArea) => Row(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       SizedBox(
@@ -116,7 +129,57 @@ final class PromptFrame extends StatelessWidget {
           softWrap: false,
         ),
       ),
-      Expanded(child: field),
+      Expanded(
+        child: KeyedSubtree(key: fieldArea, child: field),
+      ),
     ],
   );
+}
+
+/// The frame's presses for [keys] ([PromptFrame.keys]): in the text
+/// fields' group, so the field does not take them for presses outside it,
+/// and, off the field in [_area], the keys to it and a menu gone. With no
+/// [keys], the frame as it is.
+final class _FrameKeys extends StatefulWidget {
+  const _FrameKeys({required this.keys, required this.builder});
+
+  final FocusNode? keys;
+
+  /// The frame, the field in the area keyed by its argument.
+  final Widget Function(Key? fieldArea) builder;
+
+  @override
+  State<_FrameKeys> createState() => _FrameKeysState();
+}
+
+final class _FrameKeysState extends State<_FrameKeys> {
+  /// Where the field stands in the frame.
+  final _area = GlobalKey(debugLabel: 'prompt-frame-field');
+
+  /// Whether [press] fell on the field, which takes its own.
+  bool _onField(PointerDownEvent press) {
+    final box = _area.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return false;
+    return (Offset.zero & box.size).contains(box.globalToLocal(press.position));
+  }
+
+  void _pressed(PointerDownEvent press) {
+    final keys = widget.keys;
+    if (keys == null || _onField(press)) return;
+    ContextMenuController.removeAny();
+    if (!keys.hasFocus) keys.requestFocus();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.keys == null) return widget.builder(null);
+    return TextFieldTapRegion(
+      child: Listener(
+        // The room beside the sign and the field is the frame's too.
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: _pressed,
+        child: widget.builder(_area),
+      ),
+    );
+  }
 }

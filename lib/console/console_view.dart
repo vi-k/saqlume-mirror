@@ -365,10 +365,14 @@ final class _ConsoleViewState extends State<ConsoleView> {
   /// is ([ConsoleSession.type]), [onDropped] told if it never is. Not while
   /// another text waits, whose place it would take. The keys stay in the
   /// field.
-  bool _prompt(String text, {required void Function() onDropped}) {
+  bool _prompt(
+    String text, {
+    required List<String> images,
+    required void Function() onDropped,
+  }) {
     final console = widget.console;
     if (console.typingWaits) return false;
-    console.type(text, send: true, onDropped: onDropped);
+    console.type(text, send: true, images: images, onDropped: onDropped);
     return true;
   }
 

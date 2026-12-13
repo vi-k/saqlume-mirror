@@ -607,6 +607,7 @@ class _TrackerNewViewState extends State<TrackerNewView> {
                         signColour: timeColour(brightness, owner),
                         signKey: const ValueKey('tracker-new-mark'),
                         yields: true,
+                        keys: _bodyFocus,
                         field: trackerGridField(
                           key: const ValueKey('tracker-new-body'),
                           controller: _body,

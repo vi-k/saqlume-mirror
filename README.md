@@ -620,8 +620,11 @@ console; a click on **Console**, or ⌘Y again, brings the console back with the
 keyboard, and nothing else switches between the two. Over a file shown, ⌘Y
 shows the Conversation. The right button on the tab opens its menu. At the foot
 of the Conversation stands a prompt of its own: Return sends what you write
-there to the session, Shift-Return starts a new line. What the session does not
-take comes back into the prompt with a note under it. A prompt you send from
+there to the session, Shift-Return starts a new line. ⌘V there pastes a
+picture — a screenshot, or pictures copied in the Finder — and a picture
+dropped from the Finder goes in too: each waits over the words as a thumbnail
+with its ×, and goes to the agent as a picture before them. What the session
+does not take comes back into the prompt with a note under it. A prompt you send from
 the window, by the prompt or a suggestion, stands at the end of the page at
 once, dimmed until the session's hook brings it; if the agent has been quiet
 for half a minute and it still has not come, its mark turns red and **not

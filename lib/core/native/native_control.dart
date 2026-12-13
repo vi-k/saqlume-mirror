@@ -53,6 +53,15 @@ final class ClipboardImageTooLarge extends ClipboardImage {
   static const limit = 20 * 1024 * 1024;
 }
 
+/// A picture found and not written: the disk refused the copy. Said under
+/// the field rather than lost without a word (task 282).
+final class ClipboardImageUnwritten extends ClipboardImage {
+  const ClipboardImageUnwritten();
+
+  /// The error code the host answers it with.
+  static const code = 'paste_failed';
+}
+
 /// Registration state of a `SMAppService` job, as the AppKit host reports it.
 ///
 /// [unknown] covers a state this build does not recognise. A future macOS may
@@ -519,21 +528,42 @@ final class NativeControl {
   /// The picture the clipboard holds written to a file of its own in
   /// [folder], made if missing: a screenshot's PNG, a TIFF as PNG, a JPEG,
   /// GIF or HEIC, or a picture file the Finder copied, copied. One larger
-  /// than [ClipboardImageTooLarge.limit] is not written. Null when the
-  /// clipboard holds no picture — text, or a file of another kind — when it
-  /// could not be written, and from a host too old to be asked.
-  Future<ClipboardImage?> clipboardImageToFile(String folder) async {
+  /// than [ClipboardImageTooLarge.limit] is not written; one the disk
+  /// refused is [ClipboardImageUnwritten]. Null when the clipboard holds no
+  /// picture — text, or a file of another kind — and from a host too old to
+  /// be asked.
+  Future<ClipboardImage?> clipboardImageToFile(String folder) =>
+      _picture('clipboardImageToFile', {'folder': folder}, missing: null);
+
+  /// The picture file at [source] written to a file of its own in [folder],
+  /// as [clipboardImageToFile] writes the one the Finder copied: a TIFF as
+  /// PNG, its size counted by the PNG; another copied. Null for a file
+  /// that is no picture; [ClipboardImageUnwritten] from a host too old to
+  /// be asked: the picture is not lost without a word.
+  Future<ClipboardImage?> pictureFileToFile(
+    String folder, {
+    required String source,
+  }) => _picture('pictureFileToFile', {
+    'folder': folder,
+    'source': source,
+  }, missing: const ClipboardImageUnwritten());
+
+  Future<ClipboardImage?> _picture(
+    String method,
+    Map<String, String> arguments, {
+    required ClipboardImage? missing,
+  }) async {
     try {
-      final path = await _channel.invokeMethod<String>('clipboardImageToFile', {
-        'folder': folder,
-      });
+      final path = await _channel.invokeMethod<String>(method, arguments);
       return path == null ? null : ClipboardImageFile(path);
     } on PlatformException catch (error) {
-      return error.code == ClipboardImageTooLarge.code
-          ? const ClipboardImageTooLarge()
-          : null;
+      return switch (error.code) {
+        ClipboardImageTooLarge.code => const ClipboardImageTooLarge(),
+        ClipboardImageUnwritten.code => const ClipboardImageUnwritten(),
+        _ => null,
+      };
     } on MissingPluginException {
-      return null;
+      return missing;
     }
   }
 

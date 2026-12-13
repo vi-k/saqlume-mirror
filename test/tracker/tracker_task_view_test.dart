@@ -467,10 +467,12 @@ void main() {
     String? text,
     String? image,
     bool tooLarge = false,
+    bool unwritten = false,
     List<String> files = const [],
     List<String>? asked,
     String? shrunk,
     List<Object?>? shrinkAsked,
+    String? Function(String source)? written,
   }) {
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(
@@ -490,7 +492,13 @@ void main() {
             if (tooLarge) {
               throw PlatformException(code: ClipboardImageTooLarge.code);
             }
+            if (unwritten) {
+              throw PlatformException(code: ClipboardImageUnwritten.code);
+            }
             return image;
+          case 'pictureFileToFile':
+            final source = (call.arguments as Map)['source'] as String;
+            return written?.call(source);
           case 'clipboardFiles':
             return files;
           case 'shrinkPictureToFile':
@@ -1455,6 +1463,65 @@ void main() {
 
     expect(fieldText(tester, 'tracker-comment'), '/Users/owner/notes.txt');
     expect(_key('tracker-pasted'), findsNothing);
+  });
+
+  // Task 282: of the files copied in the Finder the host's own picture
+  // took the first alone; a TIFF there is a picture all the same, written
+  // by the host as a PNG, not a file for the helper.
+  testWidgets('every picture copied in the Finder waits, a TIFF as a picture', (
+    tester,
+  ) async {
+    await pumpTab(tester);
+    final shots = [
+      for (final name in ['a.png', 'b.jpg', 'c.tiff']) '${scratch.path}/$name',
+    ];
+    for (final shot in shots) {
+      File(shot).writeAsBytesSync(_png);
+    }
+    final made = '${scratch.path}/made.png';
+    File(made).writeAsBytesSync(_png);
+    final hostAsked = <String>[];
+    clipboard(
+      tester,
+      image: made,
+      files: shots,
+      written: (source) {
+        hostAsked.add(source);
+        return made;
+      },
+    );
+
+    await tester.tap(_key('tracker-comment'));
+    await tester.runAsync(() async {
+      await commandV(tester);
+      for (var i = 0; i < 200 && !Directory(pastes).existsSync(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pumpAndSettle();
+
+    expect(hostAsked, [shots.last]);
+    expect(_key('tracker-pasted-2'), findsOneWidget);
+    expect(_key('tracker-files-waiting'), findsNothing);
+    expect(fieldText(tester, 'tracker-comment'), '');
+  });
+
+  testWidgets('a picture the disk refused is said under the field', (
+    tester,
+  ) async {
+    await pumpTab(tester);
+    clipboard(tester, unwritten: true);
+
+    await tester.tap(_key('tracker-comment'));
+    await commandV(tester);
+
+    expect(
+      find.text('The picture could not be written to the disk'),
+      findsOneWidget,
+    );
+    expect(_key('tracker-pasted'), findsNothing);
+    expect(fieldText(tester, 'tracker-comment'), '');
   });
 
   // «файлы в комментарии» (the owner, 2026-11-30, task 44): a file waits

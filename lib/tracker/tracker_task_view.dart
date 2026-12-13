@@ -39,6 +39,8 @@ import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/section_colours.dart';
 import '../panel/compact_block.dart'
     show headingBand, rowActionHeight, tintedOutline;
+import '../shared/picture_intake.dart';
+import '../shared/waiting_pictures.dart';
 import '../window/edit_menu.dart';
 import '../window/file_drop.dart';
 import '../window/window_controller.dart';
@@ -1040,14 +1042,6 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// A read keeps it, for the decision itself makes the tab read again.
   var _fixStays = false;
 
-  /// How many rows of the grid a picture waiting over the field stands
-  /// high as its thumbnail, half as wide again to a cell; and how high
-  /// their rows stand at most before they scroll: two thumbnails and a
-  /// half, with the lines between, and no more than a third of the tab.
-  static const _thumbRows = 5;
-  static const _thumbsRows = 15;
-  final _thumbScroll = ScrollController();
-
   /// The scroll of the unsent comment's words, pictures and files, and of
   /// an archived epic's tasks: each stands a quarter of the tab high at
   /// most ([_quarterOf]). Unbounded, 100 lines unsent or an epic of 80
@@ -1074,12 +1068,6 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       controller: controller,
       child: SingleChildScrollView(controller: controller, child: child),
     ),
-  );
-
-  /// A thumbnail over the field on [grid]: see [_thumbRows].
-  static Size _thumbOf(TrackerGrid grid) => Size(
-    grid.across((grid.down(_thumbRows) * 1.5 / grid.cell.width).round()),
-    grid.down(_thumbRows),
   );
 
   /// The pixels to decode a thumbnail [size] over the field at: see
@@ -1203,19 +1191,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   List<String> get _pasted => _pictures;
 
   set _pasted(List<String> paths) {
-    final more = paths.length > _pictures.length;
     _pictures = List.unmodifiable(paths);
     _keepDraft();
-    // Pictures pasted go at the end: the thumbnails scroll down to them
-    // («при вставке картинок поле с картинками сейчас не скроллится вниз»,
-    // the owner's word of 2026-11-20).
-    if (more) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _thumbScroll.hasClients) {
-          _thumbScroll.jumpTo(_thumbScroll.position.maxScrollExtent);
-        }
-      });
-    }
   }
 
   /// The path of this tab, which its draft is kept under.
@@ -1286,6 +1263,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       _tooManyFiles = false;
       _tooLarge = false;
       _tooMany = false;
+      _unwritten = false;
       _barTitle = title;
       _barText = _firstLine(caption);
     });
@@ -1318,7 +1296,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       _kept = const [];
     });
     if (!editing) return _keepDraft();
-    pasted.forEach(_delete);
+    pasted.forEach(deletePicture);
     widget.book.putDraft(_tab, widget.book.draft(_tab)?.withMode());
     setState(_takeDraft);
   }
@@ -1390,6 +1368,10 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// Pictures past [trackerMostPictures] were not taken: said under the
   /// field until a picture goes or the field is sent or let go.
   var _tooMany = false;
+
+  /// A picture pasted or dropped could not be written: said under the
+  /// field until a picture goes or the field is sent or let go.
+  var _unwritten = false;
 
   /// How many more pictures the comment takes.
   int get _room =>
@@ -1472,6 +1454,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       _takeDraft();
       _tooLarge = false;
       _tooMany = false;
+      _unwritten = false;
       _filesTooLarge = const [];
       _tooManyFiles = false;
       // An offer or a folder name of the other task is not this one's.
@@ -1506,7 +1489,6 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     if (trackerFeedLog != null) {
       SchedulerBinding.instance.removeTimingsCallback(_timed);
     }
-    _thumbScroll.dispose();
     _unsentScroll.dispose();
     _epicTasksScroll.dispose();
     _releaseTasksScroll.dispose();
@@ -2263,6 +2245,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       _offer = null;
       _tooLarge = false;
       _tooMany = false;
+      _unwritten = false;
       _pictures = List.unmodifiable(pictures);
       _attachedFiles = List.unmodifiable(files);
       _tagging = false;
@@ -2467,58 +2450,27 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     return KeyEventResult.handled;
   }
 
-  /// Command-V and «Edit → Paste» in the comment: a picture, else the files'
-  /// paths, else the text, as the field pastes it.
+  /// How the comment takes pictures: copies in the folder of pastes, as
+  /// many as it has room for; a HEIC and a TIFF the helper takes as
+  /// pictures too.
+  PictureIntake get _intake => PictureIntake(
+    folder: widget.pasteFolder ?? trackerPasteFolder(),
+    room: _room,
+    isPicture: trackerIsPicture,
+  );
+
+  /// Command-V and «Edit → Paste» in the comment: the files the clipboard
+  /// holds, all of them, as dropped ones are; else its picture; else the
+  /// text, as the field pastes it.
   Future<void> _paste() async {
     // The request takes words alone: Command-V there pastes text.
-    if (_editsRequest) {
-      final at = _commentFocus.context;
-      if (at == null || !at.mounted) return;
-      Actions.maybeInvoke(
-        at,
-        const PasteTextIntent(SelectionChangedCause.keyboard),
-      );
-      return;
-    }
-    const native = NativeControl();
-    final found = await native.clipboardImageToFile(
-      widget.pasteFolder ?? trackerPasteFolder(),
-    );
-    if (!mounted) {
-      if (found case ClipboardImageFile(:final path)) _delete(path);
-      return;
-    }
-    switch (found) {
-      case ClipboardImageFile(:final path):
-        final file = File(path);
-        if (_room == 0) {
-          _delete(path);
-          setState(() => _tooMany = true);
-          return;
-        }
-        if (!file.existsSync() || file.lengthSync() <= trackerLargestImage) {
-          // Beside those waiting: a comment takes several.
-          setState(() {
-            _tooLarge = false;
-            _tooMany = false;
-            _pasted = [..._pasted, path];
-          });
-          return;
-        }
-        _delete(path);
-        setState(() => _refusedLarge(const [null]));
+    if (!_editsRequest) {
+      final taken = await _intake.clipboard();
+      if (!mounted) {
+        taken?.pictures.forEach(deletePicture);
         return;
-      case ClipboardImageTooLarge():
-        setState(() => _refusedLarge(const [null]));
-        return;
-      case null:
-        break;
-    }
-    final files = await native.clipboardFiles();
-    if (!mounted) return;
-    if (files != null && files.isNotEmpty) {
-      await _dropped(files);
-      return;
+      }
+      if (taken != null) return _took(taken);
     }
     final at = _commentFocus.context;
     if (at == null || !at.mounted) return;
@@ -2528,76 +2480,58 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     );
   }
 
-  /// Files dragged from the Finder onto the tab, and files on the
-  /// clipboard at Command-V: a picture waits for the comment, as a copy
-  /// beside the pasted ones, for the comment to delete its file as it
-  /// deletes theirs («перетаскивание файла-картинки в поле комментария»,
-  /// the owner's word of 2026-11-20: «делай»); another file, or a link to
-  /// one, waits by its path, for the helper to copy it into the folder
-  /// («файлы в комментарии», the owner, 2026-11-30, task 44); a folder, or
-  /// what is not there, goes into the words as its path. A task that takes
-  /// no comment takes none.
+  /// Files dragged from the Finder onto the tab: see [_took]. A task that
+  /// takes no comment takes none.
   Future<void> _dropped(List<String> paths) async {
     if (!_writable || _editsRequest) return;
-    final folder = widget.pasteFolder ?? trackerPasteFolder();
-    final pictures = <String>[];
+    final taken = await _intake.files(paths);
+    if (!mounted) {
+      taken.pictures.forEach(deletePicture);
+      return;
+    }
+    _took(taken);
+  }
+
+  /// What a paste or a drop gave the comment: a picture waits for it, as a
+  /// copy, for the comment to delete its file as it goes
+  /// («перетаскивание файла-картинки в поле комментария», the owner's word
+  /// of 2026-11-20: «делай»); another file, or a link to one, waits by its
+  /// path, for the helper to copy it into the folder («файлы
+  /// в комментарии», the owner, 2026-11-30, task 44); a folder, or what is
+  /// not there, goes into the words as its path.
+  void _took(PicturesTaken taken) {
     final others = <String>[];
-    final tooLarge = <String>[];
-    final room = _room;
-    var tooMany = 0;
     final attached = <String>[];
     final filesTooLarge = <String>[];
     final fileRoom = math.max(0, trackerMostFiles - _attached.length);
     var filesTooMany = false;
-    for (final path in paths) {
-      final file = File(path);
-      if (!trackerIsPicture(path) || !file.existsSync()) {
-        if (!FileSystemEntity.isFileSync(path)) {
-          others.add(path);
-        } else if (_attached.contains(path) || attached.contains(path)) {
-          // Waiting already: once is enough.
-        } else if (file.lengthSync() > trackerLargestFile) {
-          filesTooLarge.add(path.split('/').last);
-        } else if (attached.length >= fileRoom) {
-          filesTooMany = true;
-        } else {
-          attached.add(path);
-        }
-        continue;
-      }
-      if (file.lengthSync() > trackerLargestImage) {
-        tooLarge.add(path);
-        continue;
-      }
-      if (pictures.length >= room) {
-        tooMany++;
-        continue;
-      }
-      final kind = path.substring(path.lastIndexOf('.') + 1).toLowerCase();
-      try {
-        await Directory(folder).create(recursive: true);
-        final copy =
-            '$folder/drop-${clock.now().microsecondsSinceEpoch}'
-            '-${pictures.length}.$kind';
-        await file.copy(copy);
-        pictures.add(copy);
-      } on FileSystemException {
+    for (final path in taken.others) {
+      if (!FileSystemEntity.isFileSync(path)) {
         others.add(path);
+      } else if (_attached.contains(path) || attached.contains(path)) {
+        // Waiting already: once is enough.
+      } else if (File(path).lengthSync() > trackerLargestFile) {
+        filesTooLarge.add(path.split('/').last);
+      } else if (attached.length >= fileRoom) {
+        filesTooMany = true;
+      } else {
+        attached.add(path);
       }
-    }
-    if (!mounted) {
-      pictures.forEach(_delete);
-      return;
     }
     if (others.isNotEmpty) trackerInsert(_comment, others.join('\n'));
+    final pictures = taken.pictures;
     setState(() {
       if (pictures.isNotEmpty) {
         _tooLarge = false;
         _tooMany = false;
+        _unwritten = false;
         _pasted = [..._pasted, ...pictures];
       }
-      if (tooLarge.isNotEmpty) _refusedLarge(tooLarge);
-      if (pictures.isNotEmpty || tooMany > 0) _tooMany = tooMany > 0;
+      if (taken.tooLarge.isNotEmpty) _refusedLarge(taken.tooLarge);
+      if (pictures.isNotEmpty || taken.tooMany > 0) {
+        _tooMany = taken.tooMany > 0;
+      }
+      if (taken.touchesPictures) _unwritten = taken.unwritten;
       if (attached.isNotEmpty) _attached = [..._attached, ...attached];
       if (attached.isNotEmpty || filesTooLarge.isNotEmpty) {
         _filesTooLarge = List.unmodifiable(filesTooLarge);
@@ -2624,26 +2558,13 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final sources = _tooLargeSources;
     if (_shrinking || sources.isEmpty) return;
     setState(() => _shrinking = true);
-    const native = NativeControl();
-    final folder = widget.pasteFolder ?? trackerPasteFolder();
-    final made = <String>[];
-    final failed = <String?>[];
-    for (final source in sources) {
-      final path = await native.shrinkPictureToFile(folder, source: source);
-      if (path == null) {
-        failed.add(source);
-      } else {
-        made.add(path);
-      }
-    }
+    final (:made, :failed) = await _intake.shrink(sources);
     if (!mounted) {
-      made.forEach(_delete);
+      made.forEach(deletePicture);
       return;
     }
     final room = _room;
-    for (final extra in made.skip(room)) {
-      _delete(extra);
-    }
+    made.skip(room).forEach(deletePicture);
     setState(() {
       _shrinking = false;
       if (made.length > room) _tooMany = true;
@@ -2662,15 +2583,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       for (final waiting in _pasted)
         if (waiting != path) waiting,
     ];
-    _delete(path);
-  }
-
-  static void _delete(String path) {
-    try {
-      File(path).deleteSync();
-    } on FileSystemException {
-      // Gone already: nothing waits on it.
-    }
+    deletePicture(path);
   }
 
   Future<void> _send() async {
@@ -2688,6 +2601,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       _sending = true;
       _tooLarge = false;
       _tooMany = false;
+      _unwritten = false;
       _filesTooLarge = const [];
       _tooManyFiles = false;
       _pasted = const [];
@@ -2723,7 +2637,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     }
     // Copied by the helper, their files are done with; refused, they wait
     // again with the words, before any pasted meanwhile.
-    if (went) pasted.forEach(_delete);
+    if (went) pasted.forEach(deletePicture);
     // What the owner sent is shown as a chat shows it: at the bottom.
     if (went) _feed.currentState?.toEnd();
     setState(() {
@@ -2785,7 +2699,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     );
     if (!mounted) {
       if (went) {
-        pasted.forEach(_delete);
+        pasted.forEach(deletePicture);
         _editLeft(tab, editing);
       }
       return;
@@ -2807,7 +2721,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final tab = _tab;
     final draft = book.draft(tab);
     if (went) {
-      pasted.forEach(_delete);
+      pasted.forEach(deletePicture);
       if (draft != null && draft.text.trim() == text) {
         // Answered, the entry it answered is no more the draft's.
         book.putDraft(
@@ -3237,7 +3151,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     if (draft == null) return null;
     final theme = Theme.of(context);
     final foreground = consoleTheme(theme.brightness).foreground;
-    final thumb = _thumbOf(grid);
+    final thumb = WaitingPictures.thumbOf(grid);
     return Padding(
       key: const ValueKey('tracker-unsent'),
       padding: EdgeInsets.only(
@@ -3349,7 +3263,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     });
     _comment.clear();
     widget.book.keepDraft(_tab, text: '');
-    pictures.forEach(_delete);
+    pictures.forEach(deletePicture);
   }
 
   /// The tab of a number in neither the list nor the archive, both read:
@@ -5252,7 +5166,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
             ],
           ),
         ),
-        _cross(
+        gridCross(
           grid,
           key: const ValueKey('tracker-field-bar-cancel'),
           tooltip: words.stopCancel,
@@ -5262,42 +5176,6 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       ],
     );
   }
-
-  /// A × in two cells of the grid, its sign in the middle of the first.
-  static Widget _cross(
-    TrackerGrid grid, {
-    required Key key,
-    required String tooltip,
-    required Color colour,
-    required VoidCallback onTap,
-  }) => Tooltip(
-    message: tooltip,
-    child: MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        key: key,
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: SizedBox(
-          width: grid.across(2),
-          height: grid.cell.height,
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: SizedBox(
-              width: grid.cell.width,
-              child: Center(
-                child: AgentMark(
-                  AgentSign.cross,
-                  size: grid.cell.width,
-                  color: colour,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
 
   /// The comment field, as the console's line of input and History's own
   /// prompt ([PromptFrame]): on the page's ground, between rules in the
@@ -5322,60 +5200,16 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final quiet = grid.text.copyWith(color: timeColour(brightness, foreground));
     final error = grid.text.copyWith(color: theme.colorScheme.error);
     final lead = grid.across(MdFrame.lead);
-    final thumb = _thumbOf(grid);
     // Whole rows, a third of the [tab] at most: in a low tab fifteen lines
     // of pictures pushed the field's three past its bottom.
     final thumbsRows = tab.isFinite
-        ? math.min(_thumbsRows, (tab / 3 / grid.cell.height).floor())
-        : _thumbsRows;
+        ? math.min(
+            WaitingPictures.thumbsRows,
+            (tab / 3 / grid.cell.height).floor(),
+          )
+        : WaitingPictures.thumbsRows;
     final pasted = _pasted;
     final open = !task.item.duplicate;
-
-    // A picture waiting, as a thumbnail, its × in the cells after it.
-    Widget waiting({
-      required Key key,
-      required Key remove,
-      required String path,
-      required String name,
-      required VoidCallback onRemove,
-    }) => Row(
-      key: key,
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          width: thumb.width,
-          height: thumb.height,
-          child: Image.file(
-            File(path),
-            cacheWidth: _thumbAt(path, thumb)?.width,
-            cacheHeight: _thumbAt(path, thumb)?.height,
-            fit: BoxFit.contain,
-            errorBuilder: (context, error, stack) =>
-                Text(name, style: quiet, strutStyle: grid.strut),
-          ),
-        ),
-        _cross(
-          grid,
-          key: remove,
-          tooltip: words.todoTrackerRemoveImage,
-          colour: foreground,
-          onTap: onRemove,
-        ),
-      ],
-    );
-
-    // The thumbnails of [paths], a cell apart across and a line down, a
-    // blank line under them.
-    Widget thumbs(Key key, List<Widget> children) => Padding(
-      padding: EdgeInsets.only(bottom: grid.cell.height),
-      child: Wrap(
-        key: key,
-        spacing: grid.cell.width,
-        runSpacing: grid.cell.height,
-        children: children,
-      ),
-    );
 
     // A press on the bar or a picture over the field leaves the field its
     // focus: on a Mac a press outside it took the focus, and Enter after a
@@ -5404,61 +5238,53 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                 if (_kept.isNotEmpty || pasted.isNotEmpty)
                   Padding(
                     padding: EdgeInsets.only(left: lead),
-                    child: ConstrainedBox(
-                      key: const ValueKey('tracker-thumbs'),
-                      constraints: BoxConstraints(
-                        maxHeight: grid.down(thumbsRows),
-                      ),
-                      child: Scrollbar(
-                        controller: _thumbScroll,
-                        child: SingleChildScrollView(
-                          controller: _thumbScroll,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              if (_kept.isNotEmpty)
-                                thumbs(const ValueKey('tracker-kept'), [
-                                  for (final (index, name) in _kept.indexed)
-                                    waiting(
-                                      key: ValueKey('tracker-kept-$index'),
-                                      remove: ValueKey(
-                                        'tracker-kept-remove-$index',
-                                      ),
-                                      path: '${task.folder}/$name',
-                                      name: name,
-                                      onRemove: () {
-                                        setState(() {
-                                          _kept = [
-                                            for (final kept in _kept)
-                                              if (kept != name) kept,
-                                          ];
-                                          _tooMany = false;
-                                        });
-                                        _keepDraft();
-                                      },
-                                    ),
-                                ]),
-                              if (pasted.isNotEmpty)
-                                thumbs(const ValueKey('tracker-pasted'), [
-                                  for (final (index, path) in pasted.indexed)
-                                    waiting(
-                                      key: ValueKey('tracker-pasted-$index'),
-                                      remove: ValueKey(
-                                        'tracker-pasted-remove-$index',
-                                      ),
-                                      path: path,
-                                      name: path.split('/').last,
-                                      onRemove: () => setState(() {
-                                        _letPictureGo(path);
-                                        _tooLarge = false;
-                                        _tooMany = false;
-                                      }),
-                                    ),
-                                ]),
-                            ],
-                          ),
+                    child: WaitingPictures(
+                      grid: grid,
+                      prefix: 'tracker',
+                      sizes: _sizes,
+                      rows: thumbsRows,
+                      removeTip: words.todoTrackerRemoveImage,
+                      colour: foreground,
+                      quiet: quiet,
+                      groups: [
+                        (
+                          'kept',
+                          [
+                            for (final name in _kept)
+                              (
+                                path: '${task.folder}/$name',
+                                name: name,
+                                onRemove: () {
+                                  setState(() {
+                                    _kept = [
+                                      for (final kept in _kept)
+                                        if (kept != name) kept,
+                                    ];
+                                    _tooMany = false;
+                                    _unwritten = false;
+                                  });
+                                  _keepDraft();
+                                },
+                              ),
+                          ],
                         ),
-                      ),
+                        (
+                          'pasted',
+                          [
+                            for (final path in pasted)
+                              (
+                                path: path,
+                                name: path.split('/').last,
+                                onRemove: () => setState(() {
+                                  _letPictureGo(path);
+                                  _tooLarge = false;
+                                  _tooMany = false;
+                                  _unwritten = false;
+                                }),
+                              ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
                 // The files waiting, by their names, under the pictures, as
@@ -5492,7 +5318,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                                   ),
                                 ),
                               ),
-                              _cross(
+                              gridCross(
                                 grid,
                                 key: ValueKey(
                                   'tracker-file-waiting-remove-$index',
@@ -5533,53 +5359,31 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                       strutStyle: grid.strut,
                     ),
                   ),
-                if (_tooLarge)
+                if (_tooLarge || _tooMany || _unwritten)
                   Padding(
                     padding: EdgeInsets.only(left: lead),
-                    child: Wrap(
-                      spacing: grid.cell.width,
-                      children: [
-                        Text(
-                          _shrinkFailed
-                              ? words.todoTrackerImageShrinkFailed
-                              : words.todoTrackerImageTooLarge,
-                          key: const ValueKey('tracker-image-too-large'),
-                          style: error,
-                          strutStyle: grid.strut,
-                        ),
-                        if (!_shrinkFailed && _tooLargeSources.isNotEmpty)
-                          MouseRegion(
-                            cursor: _shrinking
-                                ? MouseCursor.defer
-                                : SystemMouseCursors.click,
-                            child: GestureDetector(
-                              key: const ValueKey('tracker-image-shrink'),
-                              onTap: _shrinking
-                                  ? null
-                                  : () => unawaited(_shrink()),
-                              child: Text(
-                                words.todoTrackerImageShrink,
-                                style: grid.text.copyWith(
-                                  color: _shrinking
-                                      ? quiet.color
-                                      : consoleAccent(brightness),
-                                  decoration: TextDecoration.underline,
-                                ),
-                                strutStyle: grid.strut,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                if (_tooMany)
-                  Padding(
-                    padding: EdgeInsets.only(left: lead),
-                    child: Text(
-                      words.todoTrackerTooManyPictures(trackerMostPictures),
-                      key: const ValueKey('tracker-image-too-many'),
-                      style: error,
-                      strutStyle: grid.strut,
+                    child: PictureRefusals(
+                      grid: grid,
+                      prefix: 'tracker',
+                      error: error,
+                      quiet: quiet,
+                      accent: consoleAccent(brightness),
+                      tooLarge: !_tooLarge
+                          ? null
+                          : _shrinkFailed
+                          ? words.todoTrackerImageShrinkFailed
+                          : words.todoTrackerImageTooLarge,
+                      shrink: words.todoTrackerImageShrink,
+                      onShrink: _shrinkFailed || _tooLargeSources.isEmpty
+                          ? null
+                          : () => unawaited(_shrink()),
+                      shrinking: _shrinking,
+                      tooMany: _tooMany
+                          ? words.todoTrackerTooManyPictures(
+                              trackerMostPictures,
+                            )
+                          : null,
+                      unwritten: _unwritten ? words.pictureUnwritten : null,
                     ),
                   ),
               ],

@@ -1750,6 +1750,43 @@ void main() {
       });
     });
 
+    // Task 282: codex takes a path for a picture only alone in its paste,
+    // one to a paste.
+    test(
+      "pictures go into codex's composer a paste each, before the words",
+      () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final conductor = _conductor(async, world);
+          final terminal = conductor.openTerminal('/Users/owner');
+          final shell = started(async, world, terminal);
+          shell.say('\x1b[?2004h\r\n› ');
+          async.flushMicrotasks();
+          shell.written.clear();
+
+          expect(
+            terminal.sendTask('look', images: ['/p/a.png', '/p/my shot.png']),
+            isTrue,
+          );
+          expect(terminal.taskImages, 2);
+          expect(shell.written, [
+            '\x1b[200~/p/a.png\x1b[201~',
+            '\x1b[200~/p/my\\ shot.png\x1b[201~',
+            '\x1b[200~look\x1b[201~',
+          ]);
+          async.elapse(const Duration(milliseconds: 600));
+          expect(shell.written.last, '\r');
+
+          shell.written.clear();
+          expect(terminal.sendTask('', images: ['/p/a.png']), isTrue);
+          async.elapse(const Duration(milliseconds: 600));
+          expect(shell.written, ['\x1b[200~/p/a.png\x1b[201~', '\r']);
+          unawaited(conductor.releaseAll());
+          async.elapse(const Duration(seconds: 3));
+        });
+      },
+    );
+
     // The review of task 277, finding 1: a task pasted into codex's
     // composer went only once its Return was pressed; the terminal gone,
     // and it never goes.

@@ -6,30 +6,53 @@ import 'package:flutter/foundation.dart';
 /// What History's own prompt held and did not send: its text, and where its
 /// cursor stood — the end the selection grew from ([base]) and the one it
 /// grew to ([extent]), equal where nothing was selected. «позицию курсора
-/// тоже надо сохранять» (the owner's task 119, 2026-12-05).
+/// тоже надо сохранять» (the owner's task 119, 2026-12-05). And the
+/// pictures waiting over it, by the paths of their copies (task 282).
 @immutable
 final class PromptDraft {
-  const PromptDraft(this.text, {required this.base, required this.extent});
+  const PromptDraft(
+    this.text, {
+    required this.base,
+    required this.extent,
+    this.images = const [],
+  });
 
   /// [text] with the cursor after it.
-  factory PromptDraft.atEnd(String text) =>
-      PromptDraft(text, base: text.length, extent: text.length);
+  factory PromptDraft.atEnd(String text, {List<String> images = const []}) =>
+      PromptDraft(text, base: text.length, extent: text.length, images: images);
 
   final String text;
   final int base;
   final int extent;
 
+  /// The pictures waiting to go with [text], the first first.
+  final List<String> images;
+
+  /// Whether it holds neither words nor pictures: no draft at all.
+  bool get isEmpty => text.trim().isEmpty && images.isEmpty;
+
   Map<String, Object?> toJson() => {
     'text': text,
     'selection': [base, extent],
+    if (images.isNotEmpty) 'images': images,
   };
 
-  /// Null where [json] is no draft, or holds no words. A cursor past the
-  /// text goes to its end.
+  /// Null where [json] is no draft, or holds neither words nor pictures. A
+  /// cursor past the text goes to its end; a picture whose copy is gone
+  /// meanwhile goes too. A draft of a window before task 282 has no
+  /// pictures.
   static PromptDraft? fromJson(Object? json) {
     if (json is! Map<String, Object?>) return null;
     final text = json['text'];
-    if (text is! String || text.trim().isEmpty) return null;
+    if (text is! String) return null;
+    final images = switch (json['images']) {
+      final List<Object?> paths => List<String>.unmodifiable([
+        for (final path in paths)
+          if (path is String && File(path).existsSync()) path,
+      ]),
+      _ => const <String>[],
+    };
+    if (text.trim().isEmpty && images.isEmpty) return null;
     int at(Object? offset) =>
         offset is int && offset >= 0 && offset <= text.length
         ? offset
@@ -39,8 +62,9 @@ final class PromptDraft {
         text,
         base: at(base),
         extent: at(extent),
+        images: images,
       ),
-      _ => PromptDraft.atEnd(text),
+      _ => PromptDraft.atEnd(text, images: images),
     };
   }
 
@@ -49,14 +73,20 @@ final class PromptDraft {
       other is PromptDraft &&
       other.text == text &&
       other.base == base &&
-      other.extent == extent;
+      other.extent == extent &&
+      listEquals(other.images, images);
 
   @override
-  int get hashCode => Object.hash(text, base, extent);
+  int get hashCode => Object.hash(text, base, extent, Object.hashAll(images));
 
   @override
-  String toString() => 'PromptDraft(${jsonEncode(text)}, $base, $extent)';
+  String toString() =>
+      'PromptDraft(${jsonEncode(text)}, $base, $extent, $images)';
 }
+
+/// Told by [PromptDraftBook] that the draft by a key changed, and by whom:
+/// the field that put it, or null.
+typedef PromptDraftHeard = void Function(Object? by);
 
 /// The drafts of History's prompts for as long as the window lives, by the
 /// key a draft goes by (`promptDraftKey`): «неотправленное живёт по сессии»
@@ -65,6 +95,11 @@ final class PromptDraft {
 /// window quits ([saveTo]), not as each letter is typed: «можно
 /// не сохранять на каждой правке, а только при выходе?» (the owner's task
 /// 119, 2026-12-05).
+///
+/// It is the one owner of a key's draft: a field showing a key hears each
+/// change of its draft another made ([listen]) — a prompt come back to a
+/// field gone, or to a second row of the same conversation — and takes it,
+/// rather than wipe it with its next letter (task 282).
 final class PromptDraftBook {
   /// The drafts known, by key; null for one known to be empty: emptied
   /// this run, or read from the disk and found none there.
@@ -73,6 +108,12 @@ final class PromptDraftBook {
   /// The keys whose draft this run has changed, the disk's to follow.
   final _changed = <String>{};
 
+  /// The keys whose draft went to another's ([move]): their file goes only
+  /// once that one is written.
+  final _movedTo = <String, String>{};
+
+  final _heard = <String, List<PromptDraftHeard>>{};
+
   /// Whether the draft by [key] is known this run: none, if so, is no
   /// reason to ask the disk.
   bool knows(String key) => _drafts.containsKey(key);
@@ -80,13 +121,43 @@ final class PromptDraftBook {
   /// The draft by [key]; null for none, or one not known.
   PromptDraft? operator [](String key) => _drafts[key];
 
-  /// The draft by [key] as the field holds it now; one with no words is
-  /// none.
-  void put(String key, PromptDraft? draft) {
-    final kept = draft == null || draft.text.trim().isEmpty ? null : draft;
+  /// Every picture a draft known holds.
+  Iterable<String> get images sync* {
+    for (final draft in _drafts.values) {
+      if (draft != null) yield* draft.images;
+    }
+  }
+
+  /// [heard] is told of each change of the draft by [key].
+  void listen(String key, PromptDraftHeard heard) =>
+      (_heard[key] ??= []).add(heard);
+
+  /// [heard] is told no more of [key].
+  void unlisten(String key, PromptDraftHeard heard) {
+    final all = _heard[key];
+    all?.remove(heard);
+    if (all != null && all.isEmpty) _heard.remove(key);
+  }
+
+  /// The draft by [key] as the field [by] holds it now; one with neither
+  /// words nor pictures is none. Those listening to [key] hear it.
+  void put(String key, PromptDraft? draft, {Object? by}) {
+    final kept = draft == null || draft.isEmpty ? null : draft;
     if (knows(key) && _drafts[key] == kept) return;
     _drafts[key] = kept;
     _changed.add(key);
+    _movedTo.remove(key);
+    for (final heard in [...?_heard[key]]) {
+      heard(by);
+    }
+  }
+
+  /// The draft by [from] gone into [to]'s, which is [draft] now: [from]'s
+  /// file goes once [to]'s is written ([saveTo]).
+  void move(String from, String to, PromptDraft? draft, {Object? by}) {
+    put(from, null, by: by);
+    put(to, draft, by: by);
+    _movedTo[from] = to;
   }
 
   /// The draft by [key] as the disk had it, [draft] being null for none:
@@ -94,23 +165,34 @@ final class PromptDraftBook {
   void read(String key, PromptDraft? draft) => _drafts[key] = draft;
 
   /// Hands the drafts changed this run to [store]: each kept, or, emptied,
-  /// dropped. A draft read and not changed stays on the disk as it is.
+  /// dropped. A draft read and not changed stays on the disk as it is; one
+  /// moved into another's stays there until that one is written.
   void saveTo(PromptDrafts store, {DateTime? now}) {
+    final failed = <String>{};
     for (final key in _changed) {
-      switch (_drafts[key]) {
-        case final draft?:
-          store.keep(key, draft, now: now);
-        case null:
-          store.drop(key);
+      if (_drafts[key] case final draft?) {
+        if (!store.keep(key, draft, now: now)) failed.add(key);
       }
     }
-    _changed.clear();
+    for (final key in _changed) {
+      if (_drafts[key] != null) continue;
+      if (failed.contains(_movedTo[key])) {
+        failed.add(key);
+        continue;
+      }
+      store.drop(key);
+      _movedTo.remove(key);
+    }
+    _changed
+      ..clear()
+      ..addAll(failed);
   }
 
   /// Forgets every draft: a window started anew, in tests.
   void clear() {
     _drafts.clear();
     _changed.clear();
+    _movedTo.clear();
   }
 }
 
@@ -144,20 +226,55 @@ final class PromptDrafts {
   /// kept there.
   static final _swept = <String>{};
 
-  /// Keeps [draft] as the one by [id]; one with no words drops it.
-  void keep(String id, PromptDraft draft, {DateTime? now}) {
+  /// Keeps [draft] as the one by [id]; one with neither words nor pictures
+  /// drops it. Written whole to a file beside it, then put in its place, as
+  /// the tracker's drafts are: a window that falls meanwhile leaves the
+  /// draft before. True once it is on the disk.
+  bool keep(String id, PromptDraft draft, {DateTime? now}) {
     final file = _file(id);
-    if (file == null) return;
-    if (draft.text.trim().isEmpty) return drop(id);
+    if (file == null) return false;
+    if (draft.isEmpty) {
+      drop(id);
+      return true;
+    }
     try {
       Directory(directory).createSync(recursive: true);
-      file.writeAsStringSync(jsonEncode(draft.toJson()));
+      final next = File('${file.path}.next');
+      next.writeAsStringSync(jsonEncode(draft.toJson()), flush: true);
+      next.renameSync(file.path);
       if (_swept.add(directory)) {
         _sweep(now ?? DateTime.now(), except: file.path);
       }
+      return true;
     } on FileSystemException {
       // Not kept: the draft is lost with the window, as it was before.
+      return false;
     }
+  }
+
+  /// Every picture a draft on the disk holds, as it is written: one gone
+  /// meanwhile too.
+  Set<String> get images {
+    final named = <String>{};
+    try {
+      for (final file in Directory(directory).listSync().whereType<File>()) {
+        if (!file.path.endsWith('.json')) continue;
+        try {
+          if (jsonDecode(file.readAsStringSync()) case {
+            'images': final List<Object?> paths,
+          }) {
+            named.addAll(paths.whereType<String>());
+          }
+        } on FileSystemException {
+          // Gone already.
+        } on FormatException {
+          // Not a draft: it names no picture.
+        }
+      }
+    } on FileSystemException {
+      // No drafts kept.
+    }
+    return named;
   }
 
   /// The draft kept by [id], or null. Read, it is marked as of [now]: not

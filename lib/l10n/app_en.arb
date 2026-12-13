@@ -7680,6 +7680,27 @@
   "@conversationPromptRefused": {
     "description": "Over History's own prompt, in the console's red, once the session refused what was sent from it or never typed it: the text stays in the field, or comes back into it, until it is written again."
   },
+  "conversationPromptImageTooLarge": "The picture is larger than 20 MB: it cannot go into a prompt",
+  "@conversationPromptImageTooLarge": {
+    "description": "Over History's own prompt, in the console's red, when a picture pasted or dropped there is larger than 20 MB; «Make it smaller» (todoTrackerImageShrink) stands beside it."
+  },
+  "conversationPromptTooManyPictures": "A prompt holds {count} pictures at most: the rest were not added",
+  "@conversationPromptTooManyPictures": {
+    "description": "Over History's own prompt, in the console's red, when more pictures were pasted or dropped than a prompt takes.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "conversationPromptRemoveImage": "Remove the picture",
+  "@conversationPromptRemoveImage": {
+    "description": "Tooltip of the × beside a picture waiting over History's own prompt: it goes, and does not go with the prompt."
+  },
+  "pictureUnwritten": "The picture could not be written to the disk",
+  "@pictureUnwritten": {
+    "description": "Over History's own prompt and over the comment field of a tracker task, in red, when a picture pasted or dropped could not be copied to Saqlume's folder."
+  },
   "conversationToEnd": "Jump to bottom",
   "@conversationToEnd": {
     "description": "The button under a History page scrolled up that takes it to its end, as Claude Code's «Jump to bottom», without its «(click)»."

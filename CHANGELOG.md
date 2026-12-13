@@ -10,6 +10,14 @@ and this project uses
 
 ### Added
 
+- **Pictures in the Conversation's prompt.** ⌘V and **Edit → Paste** in the
+  prompt at the foot of the Conversation paste a picture — a screenshot, or
+  pictures copied in the Finder — and pictures dropped from the Finder go in
+  too. Each waits over the words as a thumbnail with its ×, as in a task's
+  comment, and goes to Claude Code or codex as a picture before the words. A
+  picture alone is a prompt too. The pictures stay with the prompt's draft
+  over a restart and come back with a prompt the session did not take.
+
 - **A project's page.** The first row of a project's section in Agents,
   **Project**, shows the project's page in the centre: its name, its folder and
   **New session**. The right panel follows the project while the page is shown,
@@ -711,6 +719,13 @@ and this project uses
 
 ### Fixed
 
+- **Pictures copied in the Finder, all of them.** ⌘V in a task's comment took
+  only the first of several pictures copied in the Finder; it takes them all,
+  a TIFF or HEIC among them as a picture. A picture that could not be written
+  to the disk is said under the field rather than lost without a word.
+- **A file dropped goes where it is let go.** The Conversation's prompt and a
+  console hidden under another tab no longer take a file dropped from the
+  Finder over the tab shown.
 - **The owner's comment reaches a session Claude Code started again.** A
   background session goes on in a new process after Claude Code restarts it,
   and the window looked for its console by the old one: a comment in the

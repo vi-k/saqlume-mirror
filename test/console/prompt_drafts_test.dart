@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/console/prompt_drafts.dart';
+import 'package:saqlume/console/prompt_pictures.dart';
 
 // «промпт в Беседе не сохраняется после рестарта saqlume», «можно
 // не сохранять на каждой правке, а только при выходе? и позицию курсора тоже
@@ -149,6 +150,96 @@ void main() {
       drafts.drop(id);
       book.saveTo(drafts);
       expect(drafts.of(id), isNull);
+    });
+  });
+
+  // Task 282: pictures in History's prompt.
+  group('pictures', () {
+    late String shot;
+
+    setUp(() {
+      shot = '${temporary.path}/prompt-paste/paste-1.png';
+      File(shot)
+        ..createSync(recursive: true)
+        ..writeAsBytesSync([1, 2, 3]);
+    });
+
+    test('a draft keeps its pictures over a restart; a draft of pictures '
+        'alone is a draft; a picture gone meanwhile goes', () {
+      drafts.keep(id, PromptDraft.atEnd('', images: [shot]));
+      expect(drafts.of(id), PromptDraft.atEnd('', images: [shot]));
+      File(shot).deleteSync();
+      expect(drafts.of(id), isNull);
+    });
+
+    test('a draft of a window before them reads with none', () {
+      fileOf(id)
+        ..createSync(recursive: true)
+        ..writeAsStringSync(jsonEncode({'text': 'почини'}));
+      expect(drafts.of(id), PromptDraft.atEnd('почини'));
+    });
+
+    test('a field showing a key hears another put its draft, not its own', () {
+      final book = PromptDraftBook();
+      final heard = <Object?>[];
+      final field = Object();
+      book.listen(id, heard.add);
+      book.put(id, PromptDraft.atEnd('a'), by: field);
+      book.put(id, PromptDraft.atEnd('a'), by: field);
+      book.put('other', PromptDraft.atEnd('b'));
+      book.put(id, PromptDraft.atEnd('c', images: [shot]));
+      expect(heard, [field, null]);
+      expect(book.images, [shot]);
+      book.unlisten(id, heard.add);
+    });
+
+    test('a draft moved to a key that could not be written stays on the '
+        'disk under its own', () {
+      final book = PromptDraftBook();
+      drafts.keep('session', PromptDraft.atEnd('почини'));
+      book.read('session', PromptDraft.atEnd('почини'));
+      book.move('session', 'conversation', PromptDraft.atEnd('почини'));
+      // The folder taken by a file: nothing is written under it.
+      Directory(drafts.directory).deleteSync(recursive: true);
+      File(drafts.directory).writeAsStringSync('in the way');
+      book.saveTo(drafts);
+      File(drafts.directory).deleteSync();
+      expect(fileOf('conversation').existsSync(), isFalse);
+
+      // Written at last, the key it came from goes.
+      drafts.keep('session', PromptDraft.atEnd('почини'));
+      book.saveTo(drafts);
+      expect(drafts.of('conversation'), PromptDraft.atEnd('почини'));
+      expect(fileOf('session').existsSync(), isFalse);
+    });
+
+    test('a sweep keeps what a draft holds and what was sent within a day', () {
+      final pictures = PromptPictures('${temporary.path}/prompt-paste');
+      final book = PromptDraftBook();
+      final held = '${pictures.folder}/held.png';
+      final sent = '${pictures.folder}/sent.png';
+      final gone = '${pictures.folder}/gone.png';
+      for (final path in [held, sent, gone]) {
+        File(path).writeAsBytesSync([1]);
+      }
+      final old = DateTime.now().subtract(const Duration(days: 3));
+      for (final path in [held, sent, gone, shot]) {
+        File(path).setLastModifiedSync(old);
+      }
+      book.put('a', PromptDraft.atEnd('', images: [held]));
+      drafts.keep('b', PromptDraft.atEnd('', images: [shot]));
+      PromptPictures.sent([sent]);
+      pictures.sweep(book, drafts);
+      expect(File(held).existsSync(), isTrue);
+      expect(File(shot).existsSync(), isTrue);
+      expect(File(sent).existsSync(), isTrue);
+      expect(File(gone).existsSync(), isFalse);
+
+      // Let go by its ×, a picture no draft holds goes at the next sweep.
+      book.put('a', null);
+      PromptPictures.letGo([held]);
+      pictures.sweep(book, drafts);
+      expect(File(held).existsSync(), isFalse);
     });
   });
 }

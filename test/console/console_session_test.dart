@@ -254,6 +254,43 @@ void main() {
   group('typing into the session', () {
     const pasted = '\x1b[200~/rename ooo\x1b[201~';
 
+    // Task 282: Claude Code takes a path for a picture only in a paste of
+    // paths alone, and takes what follows in turn.
+    test('pictures go as one paste of their paths before the words, the '
+        'book told of them with marks', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld()
+          ..sent = SentPrompts(clock: () => _start.add(async.elapsed));
+        final console = _console(async, world);
+        final pty = _started(async, world, console);
+        pty.say('\x1b[?2004h> ');
+
+        console.type(
+          'look at both',
+          send: true,
+          images: ['/p/a.png', '/p/my shot.png'],
+        );
+        expect(
+          world.sent!.of(sentKeyOfJob('aaaaaaaa')).single.text,
+          '[Image #…] [Image #…] look at both',
+        );
+        async.elapse(const Duration(milliseconds: 300));
+        expect(pty.written, [
+          '\x1b[200~/p/a.png /p/my\\ shot.png\x1b[201~',
+          '\x1b[200~ look at both\x1b[201~',
+        ]);
+        async.elapse(const Duration(milliseconds: 600));
+        expect(pty.written.last, '\r');
+
+        // Pictures alone: their paste, and the Enter.
+        pty.written.clear();
+        console.type('', send: true, images: ['/p/a.png']);
+        async.elapse(const Duration(seconds: 1));
+        expect(pty.written, ['\x1b[200~/p/a.png\x1b[201~', '\r']);
+        console.dispose();
+      });
+    });
+
     test('the text is pasted, with no Enter, once the viewer takes pastes '
         'and has gone quiet', () {
       fakeAsync((async) {

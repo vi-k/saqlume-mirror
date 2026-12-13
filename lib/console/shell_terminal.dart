@@ -7,6 +7,7 @@ import 'package:xterm2/xterm.dart';
 import 'bottom_terminal.dart';
 import 'codex_draft.dart';
 import 'console_session.dart';
+import 'pasted_paths.dart';
 import 'project_history.dart';
 import 'shell_place.dart';
 import 'terminal_row.dart';
@@ -137,15 +138,28 @@ final class ShellTerminal {
   /// these, or not back in [_taskPatience], the terminal closed or let go
   /// first ([dropTask]). Exactly one of them, once, as a console's prompt
   /// calls them (the reviews of task 277).
+  ///
+  /// [images] go first, each a paste of its own: codex takes a path for a
+  /// picture only alone in its paste, one to a paste (task 282, measured
+  /// 2026-12-13). A prompt of pictures alone pastes no words.
   bool sendTask(
     String text, {
+    List<String> images = const [],
     void Function()? onSent,
     void Function()? onDropped,
   }) {
-    final pasted = _paste(text);
+    final screen = shell.terminal;
+    if (images.isNotEmpty) {
+      if (!showsCodexComposer(screen)) return false;
+      for (final image in images) {
+        screen.paste(pastedPaths([image]));
+      }
+    }
+    final pasted = images.isNotEmpty && text.isEmpty ? '' : _paste(text);
     if (pasted == null) return false;
     if (!taskWaits) {
       _taskText = '';
+      _taskImages = 0;
       taskNote = null;
       _taskSent.clear();
       _taskDropped.clear();
@@ -156,11 +170,12 @@ final class ShellTerminal {
     _checking = false;
     _check++;
     _taskText += pasted;
+    _taskImages += images.length;
     if (onSent != null) _taskSent.add(onSent);
     if (onDropped != null) _taskDropped.add(onDropped);
     // Whoever pasted this, what was told of the words before is told the
     // whole now: the Return sends it as one.
-    taskNote?.grew(_taskText);
+    taskNote?.grew(_taskText, images: _taskImages);
     _taskReturn?.cancel();
     _taskReturn = Timer(_taskPause, _returnDue);
     return true;
@@ -254,6 +269,7 @@ final class ShellTerminal {
     _checking = false;
     _check++;
     _taskText = '';
+    _taskImages = 0;
     taskNote = null;
     _taskSent.clear();
     _taskDropped.clear();
@@ -269,6 +285,10 @@ final class ShellTerminal {
   /// none waits.
   String get taskText => taskWaits ? _taskText : '';
   String _taskText = '';
+
+  /// How many pictures went before [taskText]'s words (task 282).
+  int get taskImages => taskWaits ? _taskImages : 0;
+  var _taskImages = 0;
 
   /// What the sender of [taskText] tied to it, till its Return: History's
   /// prompt sent ([ShellView]), told the whole once more is pasted after
@@ -535,6 +555,7 @@ final _listEntry = RegExp(r'^› \d+\. ');
 /// wait for the Return each time more is pasted after them, and that they
 /// were not sent when no composer was there for the Return.
 abstract interface class TaskNote {
-  void grew(String whole);
+  /// The words waiting are [whole] now, after [images] pictures.
+  void grew(String whole, {int images = 0});
   void unsent();
 }

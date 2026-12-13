@@ -401,8 +401,11 @@ final class _ShellViewState extends State<ShellView> {
   /// A prompt written in History's own field over the whole terminal, sent
   /// to codex's composer as a task is ([ShellTerminal.sendTask]): pasted
   /// at once or refused, never dropped later. The keys stay in the field.
-  bool _prompt(String text, {required void Function() onDropped}) =>
-      _send(text);
+  bool _prompt(
+    String text, {
+    required List<String> images,
+    required void Function() onDropped,
+  }) => _send(text, images: images);
 
   /// [text] sent to codex's composer ([ShellTerminal.sendTask]) and, once
   /// taken, told [sentPrompts]: History shows it before codex's hook
@@ -410,7 +413,7 @@ final class _ShellViewState extends State<ShellView> {
   /// composer, and the hook brings that too: what still waits for its
   /// Return ([ShellTerminal.taskText]), whoever pasted it, goes with it as
   /// one, and History's prompt of it is said again as the whole.
-  bool _send(String text) {
+  bool _send(String text, {List<String> images = const []}) {
     final terminal = widget.terminal;
     final key = switch (widget.session) {
       final session? when widget.codex => sentKeyOf(session),
@@ -425,9 +428,10 @@ final class _ShellViewState extends State<ShellView> {
     // What was told of the words waiting is told the whole by the terminal
     // ([TaskNote.grew]).
     final joins = terminal.taskWaits && terminal.taskNote != null;
-    if (!terminal.sendTask(text)) return false;
+    if (!terminal.sendTask(text, images: images)) return false;
     if (key != null && !joins) {
-      terminal.taskNote = _Sent(key)..grew(terminal.taskText);
+      terminal.taskNote = _Sent(key)
+        ..grew(terminal.taskText, images: terminal.taskImages);
     }
     return true;
   }
@@ -594,9 +598,13 @@ final class _Sent implements TaskNote {
   SentPrompt? _sent;
 
   @override
-  void grew(String whole) {
+  void grew(String whole, {int images = 0}) {
     unsend();
-    _sent = sentPrompts.add(key, whole);
+    _sent = sentPrompts.add(
+      key,
+      withImageLabels(whole, images),
+      images: images,
+    );
   }
 
   @override
@@ -609,9 +617,9 @@ final class _Sent implements TaskNote {
 
   /// Kept under [to] from now on, what it told taken there.
   void moveTo(String to) {
-    final text = _sent?.text;
+    final (text, images) = (_sent?.text, _sent?.images ?? 0);
     unsend();
     key = to;
-    if (text != null) _sent = sentPrompts.add(to, text);
+    if (text != null) _sent = sentPrompts.add(to, text, images: images);
   }
 }

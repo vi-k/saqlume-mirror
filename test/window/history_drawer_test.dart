@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert' show base64Decode;
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -28,9 +29,11 @@ import 'package:saqlume/console/history_slot.dart';
 import 'package:saqlume/console/offers_place.dart';
 import 'package:saqlume/console/picker_card.dart';
 import 'package:saqlume/console/prompt_drafts.dart';
+import 'package:saqlume/console/prompt_rule.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/conversation.dart';
 import 'package:saqlume/core/model/pending_picker.dart';
+import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_find_bar.dart';
 import 'package:saqlume/markdown/md_grid_view.dart';
@@ -322,8 +325,15 @@ void main() {
     final words = lookupAppLocalizations(const Locale('ru'));
     final refused = find.text(words.conversationPromptRefused);
 
-    bool send(String text, {required void Function() onDropped}) {
+    late List<List<String>> sentImages;
+
+    bool send(
+      String text, {
+      required List<String> images,
+      required void Function() onDropped,
+    }) {
       sent.add(text);
+      sentImages.add(images);
       drops.add(onDropped);
       return true;
     }
@@ -331,6 +341,7 @@ void main() {
     setUp(() {
       keys = FocusNode(debugLabel: 'the-console');
       sent = [];
+      sentImages = [];
       drops = [];
       chosenWays.offerPrompt(session.id, send);
     });
@@ -835,6 +846,110 @@ void main() {
       await tester.tap(historyTab, kind: PointerDeviceKind.mouse);
       await tester.pump();
       expect(keyed(tester), isFalse);
+    });
+
+    // «при нажатии на полосы промпта в Беседе уходит фокус» (the owner's
+    // task 287, 2026-12-13): the rules over and under it, its sign and the
+    // line of a refusal are the prompt's own, as its field is.
+    group('a press on its frame', () {
+      final prompt = find.byKey(const ValueKey('conversation-prompt'));
+      final rules = find.descendant(
+        of: prompt,
+        matching: find.byType(PromptRule),
+      );
+      final sign = find.byKey(const ValueKey('conversation-prompt-sign'));
+      TextSelection caret(WidgetTester tester) =>
+          tester.widget<TextField>(field).controller!.selection;
+
+      for (final (name, at) in [
+        ('its upper rule', (WidgetTester tester) => rules.first),
+        ('its lower rule', (WidgetTester tester) => rules.last),
+        ('its sign', (WidgetTester tester) => sign),
+      ]) {
+        testWidgets('on $name leaves it the keys, the caret where it stood', (
+          tester,
+        ) async {
+          await show(tester, place: over, consoleKeys: keys);
+          await tester.pump();
+          await tester.enterText(field, 'run the tests');
+          tester.widget<TextField>(field).controller!.selection =
+              const TextSelection.collapsed(offset: 3);
+          await tester.pump();
+          expect(keyed(tester), isTrue);
+          await tester.tap(at(tester), kind: PointerDeviceKind.mouse);
+          await tester.pump();
+          await tester.pump();
+          expect(keyed(tester), isTrue);
+          expect(caret(tester), const TextSelection.collapsed(offset: 3));
+          expect(written(tester), 'run the tests');
+        }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+        testWidgets('on $name brings the keys back from the console', (
+          tester,
+        ) async {
+          await show(tester, place: over, consoleKeys: keys);
+          await tester.pump();
+          keys.requestFocus();
+          await tester.pump();
+          expect(keyed(tester), isFalse);
+          await tester.tap(at(tester), kind: PointerDeviceKind.mouse);
+          await tester.pump();
+          await tester.pump();
+          expect(keyed(tester), isTrue);
+        }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+      }
+
+      testWidgets('on a rule closes its own menu, the keys staying with it', (
+        tester,
+      ) async {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (call) async => switch (call.method) {
+            'Clipboard.hasStrings' => {'value': true},
+            _ => null,
+          },
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            SystemChannels.platform,
+            null,
+          ),
+        );
+        final paste = find.text('Вставить');
+        await show(tester, place: over, consoleKeys: keys);
+        await tester.pump();
+        await tester.enterText(field, 'почини тесты');
+        await tester.pump();
+        await tester.tapAt(
+          tester.getCenter(field),
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        await tester.pumpAndSettle();
+        expect(paste, findsOneWidget);
+        await tester.tap(rules.first, kind: PointerDeviceKind.mouse);
+        await tester.pumpAndSettle();
+        expect(paste, findsNothing);
+        expect(keyed(tester), isTrue);
+        expect(written(tester), 'почини тесты');
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets('on the line of a refusal leaves it the keys', (
+        tester,
+      ) async {
+        chosenWays.withdrawPrompt(session.id, send);
+        await show(tester, place: over, consoleKeys: keys);
+        await tester.pump();
+        await tester.enterText(field, 'run the tests');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        expect(refused, findsOneWidget);
+        await tester.tap(refused, kind: PointerDeviceKind.mouse);
+        await tester.pump();
+        await tester.pump();
+        expect(keyed(tester), isTrue);
+        chosenWays.offerPrompt(session.id, send);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
     });
 
     // The second review of task 124: a tap from accessibility comes to the
@@ -1599,6 +1714,212 @@ void main() {
       await show(tester, place: over, consoleKeys: keys);
       await tester.pump();
       expect(written(tester), 'черновик');
+    });
+
+    // Task 282: «добавить вставку картинок в промпт в Беседе».
+    group('pictures', () {
+      late Directory temporary;
+      late PromptDrafts drafts;
+      late String folder;
+      final thumb = find.byKey(
+        const ValueKey('conversation-prompt-pictures-0'),
+      );
+      final second = find.byKey(
+        const ValueKey('conversation-prompt-pictures-1'),
+      );
+
+      setUp(() {
+        temporary = Directory.systemTemp.createTempSync('prompt_pictures');
+        drafts = PromptDrafts('${temporary.path}/prompt-drafts');
+        folder = '${temporary.path}/prompt-paste';
+      });
+      tearDown(() => temporary.deleteSync(recursive: true));
+
+      /// The host writes [name] into the folder of pastes at Command-V,
+      /// or refuses the write ([unwritten]).
+      String clipboard(
+        WidgetTester tester, {
+        String name = 'paste-1.png',
+        bool unwritten = false,
+      }) {
+        final path = '$folder/$name';
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(
+          const MethodChannel(NativeControl.channelName),
+          (call) async {
+            switch (call.method) {
+              case 'clipboardFiles':
+                return <String>[];
+              case 'clipboardImageToFile':
+                if (unwritten) {
+                  throw PlatformException(code: ClipboardImageUnwritten.code);
+                }
+                File(path)
+                  ..createSync(recursive: true)
+                  ..writeAsBytesSync(_onePixel);
+                return path;
+            }
+            return null;
+          },
+        );
+        addTearDown(
+          () => messenger.setMockMethodCallHandler(
+            const MethodChannel(NativeControl.channelName),
+            null,
+          ),
+        );
+        return path;
+      }
+
+      Future<void> commandV(WidgetTester tester) async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pump();
+        await tester.pump();
+      }
+
+      testWidgets('Command-V puts a picture over the words; Enter sends it '
+          'before them, a picture alone too', (tester) async {
+        await show(
+          tester,
+          place: over,
+          consoleKeys: keys,
+          promptDrafts: drafts,
+        );
+        await tester.pump();
+        final shot = clipboard(tester);
+        await tester.enterText(field, 'что тут не так?');
+        await commandV(tester);
+        expect(thumb, findsOneWidget);
+        expect(written(tester), 'что тут не так?');
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        expect(sent, ['что тут не так?']);
+        expect(sentImages, [
+          [shot],
+        ]);
+        expect(thumb, findsNothing);
+        expect(written(tester), isEmpty);
+        expect(File(shot).existsSync(), isTrue, reason: 'codex reads it later');
+
+        final alone = clipboard(tester, name: 'paste-2.png');
+        await commandV(tester);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        expect(sent.last, isEmpty);
+        expect(sentImages.last, [alone]);
+      });
+
+      testWidgets('a prompt the console never types comes back with its '
+          'pictures; the × lets one go', (tester) async {
+        await show(
+          tester,
+          place: over,
+          consoleKeys: keys,
+          promptDrafts: drafts,
+        );
+        await tester.pump();
+        clipboard(tester);
+        await commandV(tester);
+        final kept = clipboard(tester, name: 'paste-2.png');
+        await commandV(tester);
+        expect(second, findsOneWidget);
+        await tester.enterText(field, 'сравни');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        expect(thumb, findsNothing);
+
+        drops.single();
+        await tester.pump();
+        expect(written(tester), 'сравни');
+        expect(second, findsOneWidget);
+        expect(refused, findsOneWidget);
+
+        await tester.tap(
+          find.byKey(const ValueKey('conversation-prompt-pictures-remove-0')),
+        );
+        await tester.pump();
+        expect(second, findsNothing);
+        expect(thumb, findsOneWidget);
+        expect(conversationPromptDrafts[session.id]?.images, [kept]);
+      });
+
+      testWidgets('a picture the disk refused is said, and no text goes in', (
+        tester,
+      ) async {
+        await show(
+          tester,
+          place: over,
+          consoleKeys: keys,
+          promptDrafts: drafts,
+        );
+        await tester.pump();
+        clipboard(tester, unwritten: true);
+        await commandV(tester);
+        expect(
+          find.byKey(const ValueKey('conversation-prompt-image-unwritten')),
+          findsOneWidget,
+        );
+        expect(thumb, findsNothing);
+        expect(written(tester), isEmpty);
+      });
+
+      testWidgets('the field takes what another put into its draft: a '
+          'prompt come back to a field gone', (tester) async {
+        await show(
+          tester,
+          place: over,
+          consoleKeys: keys,
+          promptDrafts: drafts,
+        );
+        await tester.pump();
+        final shot = clipboard(tester);
+        await commandV(tester);
+        await tester.enterText(field, 'почини');
+        await tester.pump();
+
+        conversationPromptDrafts.put(
+          session.id,
+          PromptDraft.atEnd('вернулось\nпочини', images: [shot]),
+        );
+        await tester.pump();
+        expect(written(tester), 'вернулось\nпочини');
+        expect(thumb, findsOneWidget);
+        await tester.enterText(field, 'вернулось\nпочини!');
+        await tester.pump();
+        expect(
+          conversationPromptDrafts[session.id],
+          PromptDraft.atEnd('вернулось\nпочини!', images: [shot]),
+        );
+      });
+
+      testWidgets('pictures stay with the draft over a restart', (
+        tester,
+      ) async {
+        await show(
+          tester,
+          place: over,
+          consoleKeys: keys,
+          promptDrafts: drafts,
+        );
+        await tester.pump();
+        final shot = clipboard(tester);
+        await commandV(tester);
+        conversationPromptDrafts.saveTo(drafts);
+        await tester.pumpWidget(const SizedBox());
+        conversationPromptDrafts.clear();
+        await show(
+          tester,
+          place: over,
+          consoleKeys: keys,
+          promptDrafts: PromptDrafts(drafts.directory),
+        );
+        await tester.pump();
+        expect(thumb, findsOneWidget);
+        expect(drafts.of(session.id)?.images, [shot]);
+      });
     });
 
     // «промпт в Беседе не сохраняется после рестарта saqlume», «можно
@@ -3211,3 +3532,8 @@ final class _Offers extends ChangeNotifier implements SessionOffers {
   @override
   void open(String project, int item) {}
 }
+
+/// A PNG of one pixel: a picture pasted.
+final _onePixel = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+);

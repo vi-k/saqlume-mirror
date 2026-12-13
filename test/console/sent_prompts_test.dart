@@ -92,6 +92,22 @@ void main() {
       expect(sent.of(key), isEmpty);
     });
 
+    // Task 282: Claude Code's hook brings a picture as `[Image #N]`, by a
+    // number the window does not know; codex's may bring none.
+    test('a prompt sent with pictures is brought by its words, the marks '
+        'of the pictures or none', () {
+      final sent = book();
+      final other = sent.add(key, 'other')!;
+      final shots = sent.add(key, withImageLabels('look', 2), images: 2)!;
+      expect(shots.text, '[Image #…] [Image #…] look');
+      sent.confirm(key, [prompt('[Image #3] [Image #4] look', seconds: 1)]);
+      expect(sent.of(key), [other]);
+
+      final again = sent.add(key, withImageLabels('look', 1), images: 1)!;
+      sent.confirm(key, [prompt('look', seconds: 2)]);
+      expect(sent.of(key), [other], reason: '$again brought by its words');
+    });
+
     test('a command is never said lost: it goes once its time is up, the '
         'agent at work or not', () {
       final sent = book();
