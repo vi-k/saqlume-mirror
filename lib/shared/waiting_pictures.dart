@@ -133,7 +133,7 @@ final class _WaitingPicturesState extends State<WaitingPictures> {
       if (mounted && _scroll.hasClients) {
         _scroll.jumpTo(_scroll.position.maxScrollExtent);
       }
-    }, debugLabel: 'WaitingPictures.toTheLast');
+    });
   }
 
   @override

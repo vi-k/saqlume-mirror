@@ -9,7 +9,7 @@
 enum TrackerWorkflowStandard {
     /// The version a copy records in its first line. Raise it when the texts
     /// change in a way a copy should hear about.
-    static let version = 23
+    static let version = 24
 
     static func text(_ language: AppLanguage.Resolved) -> String {
         switch language {
@@ -221,7 +221,8 @@ archive holds on the findings' words. A finding a task already covers the
 judge names by that task's number. For each finding it first
 decides by the three lines whether it is a defect, checks only defects
 against the code or with a test, and gives a verdict and a
-recommendation. Put the reviewer's and the judge's reports into the task
+recommendation, and a defect its severity: P1 (grave), P2 (important)
+or Minor. Put the reviewer's and the judge's reports into the task
 with put_file.
 
 Once the findings are judged, before fixing, hand the round's result with
@@ -253,13 +254,31 @@ A new round is set_stage onto this same stage, and only after a change of
 approach or a large fix of a defect (one that changes the design, not a
 few lines); a fix of a few lines is checked by a test that fails on the
 old code. Rounds after the first go on the delta: only the fix and what
-it touched. A finding of the last round the limit allows you fix and
-cover with such a test, with no new round; a grave defect there (data
-lost, files spoiled, a feature stuck) means the approach is wrong: call
-the owner before you fix it. When the limit refuses a round, finish what
-is running and wait for the owner's word; when the stage's time runs
-out, finish what is running and start no new round. When you call the
-owner, give a table of the rounds: findings above and below the bar.
+it touched. A finding of the last round the limit allows, when its fix
+does not change the design, you fix and cover with such a test, with no
+new round; a grave defect (P1) there (data lost, files spoiled, a
+feature stuck) means the approach is wrong: call the owner before you
+fix it.
+
+A large fix on the last round the limit allows goes to the owner before
+it too. A fix that changes the design (a record's format, a data schema,
+the order of parsing), not a few lines, brings findings of its own, and
+no round is left to find them. Do not make such a fix without the
+owner's word: ask them with ask_owner, with the table of rounds and the
+options: a round past the limit after the fix, a change of approach, or
+the fix with no review.
+
+When the limit refuses a round, finish what is running and wait for the
+owner's word; when the stage's time runs out, finish what is running and
+start no new round.
+
+When you call the owner, give a table of the rounds: a row a round, with
+columns P1, P2, Minor, below the bar, and how many of the round's
+findings the fixes of earlier rounds brought in; the severity is the
+judge's. Important findings on every round, some of them brought in by
+fixes, are a sign of the approach, not of loose ends: say so beside the
+table and offer the owner a change of approach as an option of yours.
+Write that the findings grow finer only if their severity falls.
 
 ## Verify {id: verify}
 Run the project's checks the way its rules say, in full and once, when the
@@ -554,7 +573,8 @@ Graphviz, Mermaid. Лента показывает картинкой PNG, JPEG,
 Находку, которую уже покрывает задача, судья называет номером этой задачи.
 По каждой находке он сначала по трём строкам решает,
 дефект ли это, только дефекты проверяет по коду или тестом и даёт вердикт
-и рекомендацию. Отчёты ревьюера и судьи положи в задачу через put_file.
+и рекомендацию, а дефекту — тяжесть: P1 (тяжёлый), P2 (важный) или
+Minor. Отчёты ревьюера и судьи положи в задачу через put_file.
 
 Когда находки рассужены, до правок, сдай итог круга через post_review:
 номер круга из ответа set_stage, кто ревьюил и на какой модели, каждую
@@ -583,12 +603,27 @@ post_task; в архиве или нет её — offer_task с вердикто
 крупной правки дефекта (меняет устройство, а не строки); правку
 в несколько строк проверяет тест, падающий на старом коде. Круги после
 первого — по дельте: только правка и то, что она задела. Находку
-последнего разрешённого круга исправь и закрой таким тестом, без нового
-круга; тяжёлый дефект на нём (потеря данных, порча файлов, вставшая
-функция) значит, что подход неверен: зови владельца до правки. Предел
-отказал в круге — доведи начатое и жди слова владельца; время этапа
-вышло — доведи начатое и нового круга не начинай. Зовя владельца, дай
-таблицу кругов: находки выше и ниже планки.
+последнего разрешённого круга, если её правка не меняет устройство,
+исправь и закрой таким тестом, без нового круга; тяжёлый дефект (P1)
+на нём (потеря данных, порча файлов, вставшая функция) значит, что
+подход неверен: зови владельца до правки.
+
+Крупная правка на последнем разрешённом круге — тоже до правки
+к владельцу. Правка, меняющая устройство (формат записи, схему данных,
+порядок разбора), а не несколько строк, вносит свои находки, а круга,
+который их найдёт, уже не будет. Такую правку не делай без слова
+владельца: спроси его через ask_owner с таблицей кругов и вариантами:
+круг сверх предела после правки, смена подхода или правка без ревью.
+
+Предел отказал в круге — доведи начатое и жди слова владельца; время
+этапа вышло — доведи начатое и нового круга не начинай.
+
+Зовя владельца, дай таблицу кругов: строка на круг, колонки P1, P2,
+Minor, ниже планки и сколько находок круга внесли правки прошлых кругов;
+тяжесть — от судьи. Важные находки на каждом круге, и часть их внесли
+правки, — признак подхода, а не недочистки: скажи это рядом с таблицей
+и предложи владельцу смену подхода своим вариантом. «Находки становятся
+тоньше» пиши, только если тяжесть падает.
 
 ## Проверка {id: verify}
 Прогони проверки проекта так, как велят его правила, — целиком и один раз,

@@ -1,6 +1,7 @@
 // Task 265: what is quiet inside a tracker's coloured plate leans to the
-// plate's colour by one fraction, [trackerQuietLean] — «сделай 0.1. на пробе
-// надо будет ещё раз посмотреть» (the owner, 2026-12-11 21:42) — each from
+// plate's colour by one fraction, [trackerQuietLean] — 0.1 first, «сделай
+// 0.1. на пробе надо будет ещё раз посмотреть» (the owner, 2026-12-11 21:42),
+// 0.2 since «хочу теперь изменить и поставить 0.2» (2026-12-13) — each from
 // its own grey; off a plate nothing changes, and the colours of meaning keep
 // theirs. Where the whole of it is drawn: `tracker_plate_tint_test.dart`.
 import 'package:flutter_test/flutter_test.dart';
@@ -54,7 +55,7 @@ const _grey = [
 
 void main() {
   test('one fraction for the tracker, the owner\'s', () {
-    expect(trackerQuietLean, 0.1);
+    expect(trackerQuietLean, 0.2);
   });
 
   for (final b in Brightness.values) {

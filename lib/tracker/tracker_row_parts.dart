@@ -236,10 +236,11 @@ BoxDecoration trackerLitRow(ThemeData theme, {required bool lit}) =>
 /// the pills of a grey state, the words of the archive's band, a skipped
 /// stage's struck name: «во многих местах, кажется, ещё остался серый»
 /// (the owner, 2026-12-11 20:54), «сделай 0.1. на пробе надо будет ещё раз
-/// посмотреть» (21:42, task 265). As far as the Agents block's quiet words
-/// go ([quietIn]); one number, so that the owner's next word on it is one
-/// line. The Agents block keeps its own.
-const double trackerQuietLean = 0.1;
+/// посмотреть» (21:42, task 265); twice that since «хочу теперь изменить
+/// и поставить 0.2» (the owner, 2026-12-13 15:43), twice as far as the
+/// Agents block's quiet words go ([quietIn]). One number, so that the
+/// owner's next word on it is one line. The Agents block keeps its own.
+const double trackerQuietLean = 0.2;
 
 /// The quiet colour inside a plate or a section in [tint], a grey one with
 /// none: a grey taken [trackerQuietLean] of the way to [tint]. The one
