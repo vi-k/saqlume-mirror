@@ -46,7 +46,12 @@ import 'package:saqlume/tracker/tracker_filter.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_pill.dart';
 import 'package:saqlume/tracker/tracker_row_parts.dart'
-    show TrackerTags, trackerQuiet, trackerTypeColour, trackerTypeColumn;
+    show
+        TrackerNumbered,
+        TrackerTags,
+        trackerQuiet,
+        trackerTypeColour,
+        trackerTypeColumn;
 import 'package:saqlume/tracker/tracker_rows.dart';
 import 'package:saqlume/tracker/tracker_sessions.dart';
 import 'package:saqlume/window/window_controller.dart';
@@ -1843,6 +1848,47 @@ void main() {
     });
   });
 
+  // «Свёртку каждой группы окно помнит отдельно для каждого эпика и блока»
+  // (the requirements of task 245): an epic gone from the Backlog to In
+  // progress finds its groups as In progress keeps them, not folded nor
+  // unfolded by the Backlog; folded there, the Backlog's stay.
+  testWidgets("each block keeps its own folds of an epic's groups", (
+    tester,
+  ) async {
+    window
+      ..setTrackerGroupFolded(_project, TrackerEpicGroup.open, 1, folded: true)
+      ..setTrackerGroupFolded(
+        _project,
+        TrackerEpicGroup.closed,
+        1,
+        folded: false,
+      );
+    rowsView = TrackerRowsView.working;
+    await pumpRows(tester, [
+      _item(1, isEpic: true, title: 'Storage', session: 'claude b'),
+      _item(2, epic: 1),
+      _item(4, epic: 1, status: 'done', closed: '2026-11-19 11:00'),
+    ]);
+    expect(find.text('Task 2'), findsOneWidget, reason: 'open, as at first');
+    expect(find.text('Task 4'), findsNothing, reason: 'closed, as at first');
+
+    await tester.tap(_key('tracker-group-fold-open-1-epic'));
+    await tester.pumpAndSettle();
+    expect(find.text('Task 2'), findsNothing);
+    await tester.tap(_key('tracker-closed-fold-1-epic'));
+    await tester.pumpAndSettle();
+    expect(find.text('Task 4'), findsOneWidget);
+    const working = '$_project@working';
+    expect(window.layout.trackerGroupsFolded, {
+      WindowLayout.trackerGroupKey(_project, TrackerEpicGroup.open): {1},
+      WindowLayout.trackerGroupKey(working, TrackerEpicGroup.open): {1},
+    });
+    expect(window.layout.trackerClosedShown, {
+      _project: {1},
+      working: {1},
+    });
+  });
+
   // «при открытии вкладки со свернутой задачей временно разворачивать,
   // чтобы выделить её … можно показывать не все задачи свернутого списка,
   // а только этот открытый» (the owner, task 245).
@@ -1863,7 +1909,7 @@ void main() {
         _item(4, epic: 1, status: 'done', closed: '2026-11-19 11:00'),
       ]);
       window.setTrackerGroupFolded(
-        _project,
+        working ? '$_project@working' : _project,
         TrackerEpicGroup.open,
         1,
         folded: true,
@@ -1918,7 +1964,12 @@ void main() {
       expect(find.text('Task 4'), findsNothing);
       expect(window.layout.trackerFolded[_project], {1});
       expect(window.layout.trackerGroupsFolded, {
-        WindowLayout.trackerGroupKey(_project, TrackerEpicGroup.open): {1},
+        WindowLayout.trackerGroupKey(
+          working ? '$_project@working' : _project,
+          TrackerEpicGroup.open,
+        ): {
+          1,
+        },
       }, reason: 'the folds as they were');
     });
   }
@@ -2021,6 +2072,16 @@ void main() {
           .sign,
       AgentSign.peak,
     );
+    // In its section's colour, not the quiet words' (the review of task
+    // 245, finding 6).
+    final numbered = tester.widget<TrackerNumbered>(
+      find.descendant(
+        of: _key('tracker-archived-epic-head-3'),
+        matching: find.byType(TrackerNumbered),
+      ),
+    );
+    expect(numbered.epic, isNotNull);
+    expect(numbered.epic, numbered.tint);
   });
 
   // Task 273: the part done of an epic's bar, in its row and its card, is in
@@ -2941,8 +3002,9 @@ void main() {
           _item(201, isEpic: true, session: working ? 'claude abc' : null),
           _item(202, epic: 201),
         ];
+        // In progress keeps its groups' folds by a key of its own.
         window.setTrackerGroupFolded(
-          _project,
+          working ? '$_project@working' : _project,
           TrackerEpicGroup.open,
           201,
           folded: true,
@@ -2957,6 +3019,43 @@ void main() {
           isNot(contains(201)),
         );
         expect(find.text('Task 203').hitTestable(), findsOneWidget);
+        expect(shown.book.justAdded(_project), isNull, reason: 'brought');
+      });
+    }
+
+    // The review of task 245, finding 2: the window may show the new task's
+    // tab before the rows are built anew, and the task stands alone under
+    // the fold as the task of the tab shown; its group unfolds all the same.
+    for (final view in [TrackerRowsView.backlog, TrackerRowsView.working]) {
+      testWidgets('a new task whose tab is shown first unfolds its group, '
+          '${view.name}', (tester) async {
+        rowsView = view;
+        final working = view == TrackerRowsView.working;
+        final items = [
+          _item(201, isEpic: true, session: working ? 'claude abc' : null),
+          _item(202, epic: 201),
+        ];
+        window.setTrackerGroupFolded(
+          working ? '$_project@working' : _project,
+          TrackerEpicGroup.open,
+          201,
+          folded: true,
+        );
+        final shown = await pumpRows(tester, items, side: 400);
+        expect(find.text('Task 202'), findsNothing);
+
+        final tab = trackerTabPath(_project, 203);
+        window
+          ..showTrackerHere({tab})
+          ..showTrackerShown(tab);
+        await addTask(tester, shown.book, items, _item(203, epic: 201));
+
+        expect(
+          window.layout.trackerGroupsFolded.values.expand((each) => each),
+          isNot(contains(201)),
+        );
+        expect(find.text('Task 202'), findsOneWidget, reason: 'unfolded');
+        expect(find.text('Task 203'), findsOneWidget);
         expect(shown.book.justAdded(_project), isNull, reason: 'brought');
       });
     }
@@ -5388,6 +5487,59 @@ void main() {
       expect(reads(), 1, reason: 'read once');
     });
 
+    // The review of task 245, finding 3: a stage gone from the cycle, as
+    // when the workflow or the task's kind changed, has no cell; the row
+    // names it as the tracker keeps it, not nothing.
+    testWidgets('a row names a stage gone from its cycle', (tester) async {
+      await pumpRows(tester, [
+        _item(
+          4,
+          title: 'Login',
+          stage: 'old-build',
+          entered: const ['design', 'old-build'],
+          marked: true,
+        ),
+      ], workflow: _workflow);
+      expect(tester.widget<Text>(_key('tracker-stage-4')).data, 'old-build');
+      expect(_key('tracker-stage-4-design'), findsNothing, reason: 'no cells');
+    });
+
+    // The review of task 245, finding 4: the cells measured without the
+    // gap before the name overflowed the line by a few points just past
+    // the width they fit. A long cycle on every width round there.
+    testWidgets('the cells of a long cycle fit every width of the panel', (
+      tester,
+    ) async {
+      final stages = [
+        for (var at = 0; at < 18; at++)
+          {'id': 's$at', 'name': 'Stage $at', 'gate': false},
+      ];
+      final workflow = {
+        ..._workflow,
+        'cycles': {
+          ...(_workflow['cycles']! as Map<String, Object?>),
+          'task': stages,
+        },
+      };
+      for (var width = 200.0; width <= 260; width += 1) {
+        await pumpRows(
+          tester,
+          [
+            _item(
+              4,
+              title: 'Login',
+              stage: 's9',
+              entered: [for (var at = 0; at <= 9; at++) 's$at'],
+              marked: true,
+            ),
+          ],
+          workflow: workflow,
+          width: width,
+        );
+        expect(tester.takeException(), isNull, reason: 'at $width');
+      }
+    });
+
     // A project's workflow names its stages as it likes: a long name is cut
     // after the cells, as it was on the pill, and never runs past the line.
     testWidgets('a long stage name keeps to its line', (tester) async {
@@ -5809,6 +5961,30 @@ void main() {
       expect(shown.panel.closed, 0);
       expect(shown.panel.id, isNotNull);
       expect(lit(tester), 1);
+    });
+
+    // The review of task 245, finding 5: beside a task wearing its kind in
+    // In progress, a release's number stands in the tasks' column.
+    testWidgets("a release's number in In progress stands in the tasks' "
+        'column', (tester) async {
+      rowsView = TrackerRowsView.working;
+      await pumpRows(tester, [
+        _item(2, status: 'working', type: 'bug'),
+        _item(
+          9,
+          isRelease: true,
+          title: '0.6',
+          folder: '9-0-6',
+          stage: 'acceptance',
+          entered: const ['changes', 'acceptance'],
+          atGate: 'acceptance',
+          marked: true,
+        ),
+      ], workflow: _releases());
+      expect(
+        tester.getTopLeft(_key('tracker-number-9')).dx,
+        tester.getTopLeft(_key('tracker-number-2')).dx,
+      );
     });
 
     // Task 265: In progress draws a release's heading on the block's own

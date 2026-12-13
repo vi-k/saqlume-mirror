@@ -1887,19 +1887,19 @@ class _TrackerRowsState extends State<TrackerRows>
 
   /// What the block of [project] folds: its epics and their groups.
   TrackerEpicFolds _epicFolds(String project) {
-    final block = _block(project);
+    final groups = _groupBlock(project);
     return TrackerEpicFolds(
-      epics: _folds.value[block] ?? const {},
-      closedShown: _closedShown.value[block] ?? const {},
+      epics: _folds.value[_block(project)] ?? const {},
+      closedShown: _closedShown.value[groups] ?? const {},
       openFolded:
           _groupsFolded.value[WindowLayout.trackerGroupKey(
-            block,
+            groups,
             TrackerEpicGroup.open,
           )] ??
           const {},
       deferredFolded:
           _groupsFolded.value[WindowLayout.trackerGroupKey(
-            block,
+            groups,
             TrackerEpicGroup.deferred,
           )] ??
           const {},
@@ -2002,6 +2002,15 @@ class _TrackerRowsState extends State<TrackerRows>
   /// by ([TrackerShelf.keyOf]).
   String _block(String project) => _shelf.keyOf(project);
 
+  /// The key the folds of the groups of an epic's tasks in this block of
+  /// [project] are kept by: the Backlog's for its own, and one of In
+  /// progress for its own, which [_block] would share with the Backlog
+  /// («Свёртку каждой группы окно помнит отдельно для каждого эпика
+  /// и блока», the requirements of task 245).
+  String _groupBlock(String project) => widget.view == TrackerRowsView.working
+      ? '$project@${TrackerRowsView.working.name}'
+      : _block(project);
+
   String get _cardPrefix => _prefix('tracker', widget.view);
   String get _epicCardPrefix => _prefix('tracker-epic', widget.view);
   String get _releaseCardPrefix => _prefix('tracker-release', widget.view);
@@ -2079,40 +2088,48 @@ class _TrackerRowsState extends State<TrackerRows>
     if (added != null && !TrackerPlacing.of(list).holds(_shelf, added)) {
       return;
     }
-    final at = entries.indexWhere((entry) => _taskNumber(entry) == number);
-    if (at >= 0) {
-      _seeking = number;
-      _reveal(number, at, entries.length);
-      return;
-    }
-    // Folded away: what folds it unfolds.
+    // Folded away, or standing alone under a fold as the task of the tab
+    // shown, which the window may show before these rows are built anew:
+    // what folds it unfolds first, and its row is sought again.
     if (unfolded()
             .whereType<TrackerEpicTaskEntry>()
             .where((entry) => entry.item.number == number)
             .firstOrNull
-        case final entry?) {
-      _unfoldFor(list, entry);
+        case final entry? when _unfoldFor(list, entry)) {
+      return;
+    }
+    final at = entries.indexWhere((entry) => _taskNumber(entry) == number);
+    if (at >= 0) {
+      _seeking = number;
+      _reveal(number, at, entries.length);
     }
   }
 
   /// Unfolds what folds the new task of [entry] away in this block: its
   /// epic, its group ([TrackerEpicGroup]); its row is sought again once
-  /// the rows are built anew.
-  void _unfoldFor(TrackerList list, TrackerEpicTaskEntry entry) {
+  /// the rows are built anew. Whether anything folded it.
+  bool _unfoldFor(TrackerList list, TrackerEpicTaskEntry entry) {
     final number = entry.item.number;
     final epic = entry.epic.number;
     final group = trackerEpicGroupOf(entry.item);
     final folds = _epicFolds(list.project);
-    if (!folds.epics.contains(epic) && !folds.folded(group, epic)) return;
+    if (!folds.epics.contains(epic) && !folds.folded(group, epic)) {
+      return false;
+    }
     // Not in the middle of a build: the window tells its listeners.
     _seeking = number;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _seeking = null;
       if (!mounted) return;
-      final block = _block(list.project);
-      widget.window.setTrackerFolded(block, epic, folded: false);
-      widget.window.setTrackerGroupFolded(block, group, epic, folded: false);
+      widget.window.setTrackerFolded(_block(list.project), epic, folded: false);
+      widget.window.setTrackerGroupFolded(
+        _groupBlock(list.project),
+        group,
+        epic,
+        folded: false,
+      );
     });
+    return true;
   }
 
   /// The new task ([TrackerBook.justAdded]) the In progress block shows,
@@ -2133,22 +2150,22 @@ class _TrackerRowsState extends State<TrackerRows>
         (place.item.number == number &&
             !place.item.isEpic &&
             !place.item.isRelease);
-    final at = places.indexWhere(holds);
-    if (at >= 0) {
-      _seeking = number;
-      _revealWorking(number, at, places.length);
-      return;
-    }
-    // Folded away: what folds it unfolds.
+    // Folded away, or alone under a fold as the task of the tab shown:
+    // what folds it unfolds first ([_seekNew]).
     for (final place in unfolded()) {
       if (place.entries
               .whereType<TrackerEpicTaskEntry>()
               .where((entry) => entry.item.number == number)
               .firstOrNull
           case final entry?) {
-        _unfoldFor(list, entry);
-        return;
+        if (_unfoldFor(list, entry)) return;
+        break;
       }
+    }
+    final at = places.indexWhere(holds);
+    if (at >= 0) {
+      _seeking = number;
+      _revealWorking(number, at, places.length);
     }
   }
 
@@ -2763,7 +2780,7 @@ class _TrackerRowsState extends State<TrackerRows>
       ),
       behavior: HitTestBehavior.opaque,
       onTap: () => widget.window.setTrackerGroupFolded(
-        _block(list.project),
+        _groupBlock(list.project),
         group,
         epic.number,
         folded: open,
@@ -3289,6 +3306,10 @@ class _TrackerRowsState extends State<TrackerRows>
                   number: release.number,
                   style: title,
                   tint: tint,
+                  // Beside tasks wearing their signs in In progress, its
+                  // number in their column (the review of task 245,
+                  // finding 5); the Releases block has none.
+                  typed: _typed,
                   child: _releaseBody(
                     context,
                     words,
@@ -3602,7 +3623,7 @@ class _TrackerRowsState extends State<TrackerRows>
   /// row's pill does. Why a stage was skipped is read once the pointer
   /// comes over them ([TrackerHeldStages.onPointer]). Cells wider than the
   /// line are cut at its right. None without a stage now; [_stageWord] for
-  /// a stage of no cycle (task 245).
+  /// a stage of no cycle, or gone from it (task 245).
   Widget? _stageCells(
     BuildContext context,
     TrackerItem item,
@@ -3612,7 +3633,12 @@ class _TrackerRowsState extends State<TrackerRows>
     if (stage == null) return null;
     final workflow = widget.book.list(widget.project)?.workflow;
     final cycle = workflow?.cycleOf(item);
-    if (cycle == null || cycle.isEmpty) {
+    // A stage gone from the cycle, as when the workflow or the task's kind
+    // changed, has no cell: the row names it in a word, as it did before
+    // the cells (the review of task 245, finding 3).
+    if (cycle == null ||
+        cycle.isEmpty ||
+        !cycle.any((each) => each.id == item.stage)) {
       return _stageWord(context, item, stage, tint: tint);
     }
     final theme = Theme.of(context);
@@ -3642,10 +3668,12 @@ class _TrackerRowsState extends State<TrackerRows>
         nameStyle: smaller(theme, theme.textTheme.bodySmall),
       ),
     );
-    // The cells alone, the stage now's two and the gaps between them.
+    // The cells alone, the stage now's two, the gaps between them and the
+    // one before the name (the review of task 245, finding 4).
     final wide =
         (cycle.length + 1) * TrackerStageCells.cellSize.width +
-        cycle.length * TrackerStageCells.gap;
+        cycle.length * TrackerStageCells.gap +
+        TrackerStageCells.nameGap;
     return LayoutBuilder(
       key: ValueKey(key),
       builder: (context, constraints) => wide <= constraints.maxWidth
@@ -4004,7 +4032,10 @@ class _TrackerRowsState extends State<TrackerRows>
           number: row.number,
           style: title,
           tint: tint,
-          epic: trackerQuiet(theme, tint),
+          // The peak in its section's colour, as a live epic's and an
+          // archived task's sign of its kind (the review of task 245,
+          // finding 6).
+          epic: tint,
           child: Builder(
             builder: (context) => TrackerFirstLineBeside(
               text: row.title,

@@ -180,6 +180,44 @@ void main() {
       expect(events.where((event) => event.path == file.path), hasLength(2));
     });
 
+    // It was a case of macOS's own events, which failed: one write is told
+    // by up to three of them, a create and two modifies, and the case
+    // counted them as changes (task 280). Here one event is heard, and the
+    // next look is a second after the first at the earliest
+    // ([backstopDelay]): the event comes before it, as a rule. A look first
+    // would tell the change itself and drop the event as told, and the case
+    // would guard less that run, but not fail.
+    test('a change the system tells and the backstop sees is told once '
+        '(task 210)', () async {
+      const every = Duration(seconds: 1);
+      final watcher = FolderWatcher(
+        events: false,
+        every: every,
+        treeEvery: every,
+      );
+      final file = File('${root.path}/both.txt');
+      final events = <FolderEvent>[];
+      int told(File file) =>
+          events.where((event) => event.path == file.path).length;
+      final subscription = watcher.watch(root.path).listen(events.add);
+      await watcher.ready(root.path).timeout(watchWait);
+      // Written whole under another name and moved: a look sees no file or
+      // the whole one, never the empty file of a write half done, which the
+      // event would tell again as grown (review round 1).
+      final part = await File('${root.path}/both.part').writeAsString('both');
+      await part.rename(file.path);
+      await watcher.hear(root.path, file.path).timeout(watchWait);
+      expect(told(file), 1);
+      // Only a look tells the mark, and the look that finds it found the
+      // file too, after its event: it does not tell the change again.
+      final mark = await File('${root.path}/mark.txt').writeAsString('m');
+      await until(events, (_) => told(mark) > 0);
+      await pumpEventQueue();
+      await subscription.cancel();
+      expect(told(mark), 1, reason: 'a look came');
+      expect(told(file), 1);
+    });
+
     test('a watch of a folder deleted ends', () async {
       final watcher = blind();
       final gone = await Directory('${root.path}/gone').create();

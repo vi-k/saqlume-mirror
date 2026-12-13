@@ -259,10 +259,11 @@ first; its heading counts them and how many wait,
 and the person in it keeps only those waiting. **Backlog** lists the open and
 the waiting tasks, **Deferred** the deferred ones and **Archive** the closed ones, each
 with the epics among the tasks by number, a task of an epic under its epic.
-In an epic's section its tasks stand in groups, **Open** (open, waiting and
-under way), **Deferred** and **Closed** (done and dropped, archived too), each
-under a row with its count that folds it; open and deferred ones are shown at
-first, the closed ones folded, and the window remembers each fold. While a
+In the Backlog and In Progress an epic's section stands its tasks in groups,
+**Open** (open, waiting and under way), **Deferred** and **Closed** (done and
+dropped, archived too), each under a row with its count that folds it; open
+and deferred ones are shown at first, the closed ones folded, and the window
+remembers each fold in each block. The Archive has no groups. While a
 task's tab or page is shown, a fold over it, its group's or its epic's, keeps
 that task in sight in its frame; the fold stays as it was. A row under the
 title shows the stages as small cells, as **Compact** does, the current one's

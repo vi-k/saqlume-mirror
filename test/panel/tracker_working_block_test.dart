@@ -297,7 +297,10 @@ void main() {
       find.descendant(of: section, matching: key('tracker-row-8/16')),
       findsOneWidget,
     );
-    expect(window.layout.trackerClosedShown[project], {8});
+    // Kept by In progress's own key: each block keeps its own folds of an
+    // epic's groups (the requirements of task 245).
+    expect(window.layout.trackerClosedShown['$project@working'], {8});
+    expect(window.layout.trackerClosedShown[project], isNull);
 
     expect(key('tracker-epic-9'), findsNothing, reason: 'the Backlog\'s');
     expect(key('tracker-row-9/17'), findsNothing);

@@ -462,6 +462,9 @@ class TrackerStageCells extends StatelessWidget {
   /// two cells and the gap between them.
   static const cellSize = Size(10, 11);
 
+  /// The gap between the cells and the name of the stage now after them.
+  static const nameGap = 6.0;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -540,7 +543,7 @@ class TrackerStageCells extends StatelessWidget {
           cell(stage, states[index]),
         ],
         if (now != null) ...[
-          const SizedBox(width: 6),
+          const SizedBox(width: nameGap),
           Flexible(
             child: Text.rich(
               TextSpan(

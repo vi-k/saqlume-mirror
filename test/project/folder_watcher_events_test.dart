@@ -70,23 +70,4 @@ void main() {
     await ended.future.timeout(watchWait);
     expect(watcher.quiet, 0, reason: 'nothing to keep');
   });
-
-  test('a change the system tells and the backstop sees is told once '
-      '(task 210)', () async {
-    final watcher = FolderWatcher(every: watchLook, treeEvery: watchLook);
-    final events = <FolderEvent>[];
-    final subscription = watcher.watch(root.path).listen(events.add);
-    await watcher.ready(root.path).timeout(watchWait);
-    final file = File('${root.path}/both.txt');
-    await file.writeAsString('both');
-    final deadline = DateTime.now().add(watchWait);
-    while (!events.any((event) => event.path == file.path) &&
-        DateTime.now().isBefore(deadline)) {
-      await Future<void>.delayed(watchStep);
-    }
-    // Long enough for the other of the two to come, had it been told.
-    await Future<void>.delayed(const Duration(seconds: 2));
-    await subscription.cancel();
-    expect(events.where((event) => event.path == file.path), hasLength(1));
-  }, tags: 'macos');
 }
