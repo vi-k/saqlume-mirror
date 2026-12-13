@@ -54,12 +54,20 @@ extension LiveHelperDaemon {
         try Self.check(target, in: place.index)
         let held = try await heldElsewhere(number, by: agent, place: place)
         let workflow = trackerWorkflow(project: place.index.project)
+        // A deferred task goes back into the plan on the owner's order to
+        // the session, heard in its console or in the feeds (task 187).
+        var undefer = false
+        if status == .open, case .task = target, place.index.item(number)?.status == .deferred { undefer = true }
         // The holder read is the one the desk lets go: another one written
         // meanwhile is `taken` there.
         let written = try await agentWrite(
-            .agentStatus(
-                number: number, by: agent, status: status, slug: slug, expecting: held, workflow: workflow,
-                quote: quote, waits: waits, reason: reason, advice: advice),
+            undefer
+                ? .agentUndefer(
+                    number: number, by: agent, quote: quote,
+                    heard: heardPrompts(heardBy: agent.holder, process: agent.process))
+                : .agentStatus(
+                    number: number, by: agent, status: status, slug: slug, expecting: held, workflow: workflow,
+                    quote: quote, waits: waits, reason: reason, advice: advice),
             number: number, place: place, answering: agent
         )
         var payload: [String: JSONValue] = [

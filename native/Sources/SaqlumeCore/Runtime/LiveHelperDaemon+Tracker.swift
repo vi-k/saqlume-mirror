@@ -66,9 +66,11 @@ struct TrackerState {
     /// The owner's last prompts to each session the helper heard, by
     /// `"<vendor> <id>"`, the newest last, at most `ownersPromptsKept` each
     /// (`putOwnersWordsIntoTheFeeds`): the words a session with no task
-    /// quotes to add a deferred one (task 167). In memory alone: a restart
-    /// of the helper forgets them.
-    var ownersPrompts: [String: [String]] = [:]
+    /// quotes to add a deferred one (task 167), with when the helper heard
+    /// each: a deferred task goes back into the plan only on words said
+    /// since it was deferred (task 187). In memory alone: a restart of the
+    /// helper forgets them.
+    var ownersPrompts: [String: [TrackerHeardWords]] = [:]
     /// The one source of the workflows every path asks, the window's, a
     /// session's write and a reading alike, made on first use
     /// (`trackerWorkflow`): its cache of parsed files is shared.

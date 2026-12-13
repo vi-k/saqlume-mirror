@@ -5458,6 +5458,57 @@ final class TrackerRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// set_task open on a deferred task puts it back into the plan on the
+    /// owner's order typed into the session's console since it was
+    /// deferred, and refuses it with none, or with words typed before the
+    /// deferral (task 187).
+    func testSetTaskOpenPutsADeferredTaskBackOnTheOwnersOrder() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        func type(_ words: String) async throws {
+            let event = HookEvent(
+                vendor: .claude, event: "UserPromptSubmit", sessionID: Self.claudeSession,
+                cwdBasename: "project", timestamp: Self.now, prompt: words)
+            _ = try await running.daemon.handle(.hookEvent(event), context: .unknown)
+            fixture.clock.advance(by: 60)
+        }
+        func open(_ quote: String?) async -> String? {
+            await Self.failureCode {
+                try await running.daemon.handle(
+                    try Self.agent(
+                        .setTask,
+                        ["task": .number(1), "status": .string("open")]
+                            .merging(quote.map { ["quote": .string($0)] } ?? [:]) { $1 }),
+                    context: Self.sessionCaller)
+            }
+        }
+        try await type("#1 верни в план")
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        _ = try await desk.apply(.setStatus(number: 1, status: .deferred))
+        fixture.clock.advance(by: 60)
+
+        let unquoted = await open(nil)
+        let before = await open("#1 верни в план")
+        try await type("#1 верни в план")
+        let back = await open("#1 верни в план")
+
+        XCTAssertEqual(unquoted, "tracker_owner_word")
+        XCTAssertEqual(before, "tracker_owner_word", "said before the deferral")
+        XCTAssertNil(back)
+        let index = await desk.index()
+        XCTAssertEqual(index.item(1)?.status, .open)
+        let notes = try await desk.task(1).entries.filter { $0.author == "note" }.map(\.text)
+        XCTAssertEqual(
+            notes.last?.trimmingCharacters(in: .whitespacesAndNewlines),
+            "put back in the plan by tracker on the owner's word: #1 верни в план")
+        await running.runtime.shutdown()
+    }
+
     /// The window types the owner's comment into the console of another
     /// process under the holder's id — the conversation `/resume`d there:
     /// the helper leaves the holder's process the note and names it in the

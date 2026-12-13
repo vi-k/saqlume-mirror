@@ -2938,6 +2938,14 @@
       "quote": {"type": "String"}
     }
   },
+  "todoTrackerNotePlannedQuoting": "session {name} put the task back in the plan on the owner's words: “{quote}”",
+  "@todoTrackerNotePlannedQuoting": {
+    "description": "A service entry of a tracker task's feed (note put back in the plan by … on the owner's word: in the file): the session named {name} made the deferred task open again, reading the owner's words {quote}, which it quoted, as their order to. The owner sees what the session took for the order.",
+    "placeholders": {
+      "name": {"type": "String"},
+      "quote": {"type": "String"}
+    }
+  },
   "todoTrackerNoteReleased": "session {name} put the task back",
   "@todoTrackerNoteReleased": {
     "description": "A service entry of a tracker task's feed (note released by in the file): the session named {name} put the task back among the open ones. Shown on the left of the feed, as the agents' messages are.",

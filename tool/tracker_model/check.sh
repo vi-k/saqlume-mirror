@@ -71,7 +71,7 @@ root_module() {
 model_actions() {
   case "$1" in
     MC.tla) echo "Apply Check Clear Die HandAll HandedOn Next Observe OwnerSets Release ReleaseHolder Restart Sleep Write" ;;
-    MCStages.tla) echo "Accept Close Defer DoneBegin DoneEnd Drop GiveUp HandOver LetGoEpic Mode NamingWords NamingWordsEpic NamingWordsGate Release ReturnTo Retype See SetStageBegin SetStageEnd TakeTask Undefer Words WordsEpic WordsGate" ;;
+    MCStages.tla) echo "Accept AgentUndefer Close Defer DoneBegin DoneEnd Drop GiveUp HandOver LetGoEpic Mode NamingWords NamingWordsEpic NamingWordsGate Release ReturnTo Retype SayBack See SetStageBegin SetStageEnd TakeTask Undefer Words WordsEpic WordsGate" ;;
     MCReleases.tla) echo "Accept Close Done Drop Mode Move NewRelease Reopen Stage Switch" ;;
     MCWaits.tla) echo "AgentWait Close Defer GiveUp HandOver Lead Lift OwnerWait Return Say Step Take" ;;
     MCOffers.tla) echo "Accept AddLater AgentDone Close CloseEpic Decide Die HandOver Offer Say Step Take Tell" ;;

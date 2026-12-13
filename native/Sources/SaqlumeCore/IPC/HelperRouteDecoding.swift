@@ -778,11 +778,15 @@ extension HelperRouteRequest {
                     throw HelperRouteValidationError.invalidPayload
                 }
             }
-            // quote is read with waiting alone: the tracker reads the owner's
-            // acceptance itself, and a session started before task 170 may
-            // still send one with done, left unread whatever it holds (the
-            // codex review of task 170).
-            let quote = status == .waiting ? try nullable(payload["quote"], skipReason) : nil
+            // quote is read with waiting, and with open on a task: a deferred
+            // one goes back into the plan on the owner's words it quotes
+            // (task 187). The tracker reads the owner's acceptance itself,
+            // and a session started before task 170 may still send one with
+            // done, left unread whatever it holds (the codex review of task
+            // 170).
+            var quoted = status == .waiting
+            if status == .open, case .task = target { quoted = true }
+            let quote = quoted ? try nullable(payload["quote"], skipReason) : nil
             // recommend and recommend_reason go together with review: what
             // the session advises the owner to press, and why (task 267).
             let advised = try nullable(payload["recommend"]) { try string($0, maximum: 16) }

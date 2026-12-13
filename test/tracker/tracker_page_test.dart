@@ -536,6 +536,12 @@ void main() {
           words.todoTrackerNotePlanned,
           ru.todoTrackerNotePlanned,
         ),
+        // Put back by a session on the owner's order (task 187).
+        (
+          "put back in the plan by app on the owner's word: #2 верни в план",
+          words.todoTrackerNotePlannedQuoting('app', '#2 верни в план'),
+          ru.todoTrackerNotePlannedQuoting('app', '#2 верни в план'),
+        ),
       ]) {
         expect(
           trackerNoted(words, '$said\n', epic: false, stageName: name),

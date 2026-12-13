@@ -98,13 +98,18 @@ extension LiveHelperDaemon {
             trackerState.ownersPrompts.removeAll()
         }
         var kept = trackerState.ownersPrompts[key] ?? []
-        kept.append(words)
+        kept.append(TrackerHeardWords(words: words, at: dependencies.clock()))
         trackerState.ownersPrompts[key] = Array(kept.suffix(Self.ownersPromptsKept))
     }
 
     /// The owner's prompts [holder] of [process] heard: those told it, and
     /// those told its id with no process known, which are any process's.
     func ownersPrompts(heardBy holder: String, process: ProcessIdentity?) -> [String] {
+        heardPrompts(heardBy: holder, process: process).map(\.words)
+    }
+
+    /// [ownersPrompts] with when the helper heard each (task 187).
+    func heardPrompts(heardBy holder: String, process: ProcessIdentity?) -> [TrackerHeardWords] {
         let bare = trackerState.ownersPrompts[holder] ?? []
         guard process != nil else { return bare }
         return bare + (trackerState.ownersPrompts[Self.promptsKey(holder, process)] ?? [])

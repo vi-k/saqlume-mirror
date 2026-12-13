@@ -1,0 +1,8 @@
+# The owner's deferral keeps the order heard before it: words that put the
+# task back into the plan once count again after it is deferred anew.
+# Task 187.
+in: Defer
+property: BackOnlyOnOwnersWord
+world: stages_l
+-     /\ backWord' = [backWord EXCEPT ![t] = {}]
++     /\ backWord' = backWord

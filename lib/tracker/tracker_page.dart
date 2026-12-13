@@ -792,6 +792,12 @@ String trackerNoted(
   if (said == 'put back in the plan by the owner') {
     return words.todoTrackerNotePlanned;
   }
+  if (_plannedOnTheOwnersWord.firstMatch(said) case final planned?) {
+    return words.todoTrackerNotePlannedQuoting(
+      planned.group(1)!,
+      planned.group(2)!,
+    );
+  }
   if (_ownersMode.firstMatch(said) case final mode?) {
     return words.todoTrackerNoteMode(mode.group(1)!);
   }
@@ -896,6 +902,13 @@ String _folderName(String path) {
 /// 60): the name runs to the first « on the owner's word: ».
 final _doneOnTheOwnersWord = RegExp(
   r"^done by (.+?) on the owner's word: (.+)$",
+  dotAll: true,
+);
+
+/// A deferred task a session put back in the plan on the owner's order
+/// (task 187).
+final _plannedOnTheOwnersWord = RegExp(
+  r"^put back in the plan by (.+?) on the owner's word: (.+)$",
   dotAll: true,
 );
 

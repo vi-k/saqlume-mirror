@@ -680,6 +680,15 @@ enum TrackerFormat {
         return formatter.string(from: date)
     }
 
+    /// The moment an entry's [entryTime] names, nil for another text.
+    static func entryDate(_ text: String) -> Date? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss xxx"
+        return formatter.date(from: text.trimmingCharacters(in: .whitespaces))
+    }
+
     /// The moment an entry's time names: by its offset, or in [zone] for one
     /// written without (before task 163). Nil for a day no calendar has
     /// (February 31 is no March 3), or an offset past 18 hours.

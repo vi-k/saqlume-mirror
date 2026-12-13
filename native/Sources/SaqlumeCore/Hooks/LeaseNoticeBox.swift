@@ -147,11 +147,13 @@ public struct LeaseNoticeBox: Sendable {
         _ text: String, vendor: AgentVendor, sessionID: String, at moment: UInt64, process: ProcessIdentity? = nil,
         wake: Int? = nil
     ) throws {
+        // In parts: Swift 6.1 gives up type-checking the whole as one sum.
         let digits = String(moment)
-        let name = file(vendor: vendor, sessionID: sessionID).lastPathComponent
-            + (process == nil ? Self.noticeMark : Self.processNoticeMark)
-            + String(repeating: "0", count: max(0, 20 - digits.count)) + digits + "-" + UUID().uuidString
-            + (wake.map { Self.wakeMark + String(max(0, $0)) } ?? "") + Self.mark(process)
+        let kind: String = process == nil ? Self.noticeMark : Self.processNoticeMark
+        let stamp: String = String(repeating: "0", count: max(0, 20 - digits.count)) + digits
+        let woken: String = wake.map { Self.wakeMark + String(max(0, $0)) } ?? ""
+        let base: String = file(vendor: vendor, sessionID: sessionID).lastPathComponent
+        let name = [base, kind, stamp, "-", UUID().uuidString, woken, Self.mark(process)].joined()
         try write(text, as: name)
     }
 

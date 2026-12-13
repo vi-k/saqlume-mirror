@@ -670,6 +670,7 @@
   "todoTrackerNoteReview": "сессия {name} сдала задачу на проверку",
   "todoTrackerNoteDone": "сессия {name} закрыла задачу",
   "todoTrackerNoteDoneQuoting": "сессия {name} закрыла задачу по словам владельца: «{quote}»",
+  "todoTrackerNotePlannedQuoting": "сессия {name} вернула задачу в план по словам владельца: «{quote}»",
   "todoTrackerNoteReleased": "сессия {name} вернула задачу в открытые",
   "todoTrackerNoteAdded": "задачу завела сессия {name}",
   "todoTrackerNoteAddedFrom": "задачу завела сессия {name} из проекта {project}",

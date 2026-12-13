@@ -1,0 +1,7 @@
+# A session puts a deferred task back into the plan with no order of the
+# owner's to it: set_task open on a deferred task needs none. Task 187.
+in: AgentUndefer
+property: BackOnlyOnOwnersWord
+world: stages_l
+-     /\ s \in backWord[t]
++     /\ TRUE
