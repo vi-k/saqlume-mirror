@@ -1601,8 +1601,8 @@ final class BannerDestinationTests: XCTestCase {
   }
 }
 
-/// The editors of the VS Code family a Mac has, and the address that opens a
-/// folder or a file in one of them: see `CodeEditors`.
+/// The code editors a Mac has, and the address that opens a folder or a file
+/// in one of them: see `CodeEditors`.
 final class CodeEditorsTests: XCTestCase {
   /// `docs/records/2026-10-24-open-in-editor-design.md`: what the type
   /// says is not text is not, whatever its bytes; the rest is what its bytes
@@ -1643,6 +1643,7 @@ final class CodeEditorsTests: XCTestCase {
       switch probe.scheme {
       case "vscode": URL(fileURLWithPath: "/Applications/Visual Studio Code.app")
       case "antigravity-ide": URL(fileURLWithPath: "/Users/u/Applications/Antigravity IDE.app")
+      case "zed": URL(fileURLWithPath: "/Applications/Zed.app")
       default: nil
       }
     })
@@ -1655,6 +1656,7 @@ final class CodeEditorsTests: XCTestCase {
           "id": "antigravity-ide", "name": "Antigravity IDE",
           "app": "/Users/u/Applications/Antigravity IDE.app",
         ],
+        ["id": "zed", "name": "Zed", "app": "/Applications/Zed.app"],
       ])
   }
 
@@ -1709,6 +1711,28 @@ final class CodeEditorsTests: XCTestCase {
     let temporary = NSTemporaryDirectory()
     XCTAssertTrue(CodeEditors.isFolder(atPath: temporary))
     XCTAssertFalse(CodeEditors.isFolder(atPath: temporary + "/no such folder"))
+  }
+
+  /// Zed takes everything after `zed://file` for the path, a query too
+  /// (`OpenRequest::parse` of Zed's `open_listener.rs`), and where a folder
+  /// goes is its own setting `default_open_behavior` (task 92): a folder
+  /// asks for no window, a file still names its line.
+  func testZedIsAskedForNoWindow() {
+    XCTAssertEqual(
+      CodeEditors.address(
+        scheme: "zed", path: "/Users/u/saqlume", line: nil, column: nil,
+        isFolder: { _ in true })?.absoluteString,
+      "zed://file/Users/u/saqlume")
+    XCTAssertEqual(
+      CodeEditors.address(
+        scheme: "zed", path: "/Users/u/saqlume/lib/main.dart", line: 12, column: 1,
+        isFolder: { _ in false })?.absoluteString,
+      "zed://file/Users/u/saqlume/lib/main.dart:12:1")
+    XCTAssertEqual(
+      CodeEditors.address(
+        scheme: "zed", path: "/Users/u/мой проект", line: nil, column: nil,
+        isFolder: { _ in true })?.absoluteString,
+      "zed://file/Users/u/%D0%BC%D0%BE%D0%B9%20%D0%BF%D1%80%D0%BE%D0%B5%D0%BA%D1%82")
   }
 
   func testASpaceOrALetterOutsideAsciiIsEscaped() {

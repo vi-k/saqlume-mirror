@@ -2234,10 +2234,7 @@ void main() {
   testWidgets('a Mac with no code editor says so', (tester) async {
     await pumpPage(tester, showUpdates: false);
 
-    expect(
-      find.text('No code editor of the VS Code family on this Mac.'),
-      findsOneWidget,
-    );
+    expect(find.text('None of these editors is on this Mac.'), findsOneWidget);
   });
 
   // Task 9 of the tracker stages: «Настройки → Трекер» of

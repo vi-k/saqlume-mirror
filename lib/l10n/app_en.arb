@@ -5685,7 +5685,7 @@
   "@settingsCodeEditorTitle": {
     "description": "Title of the Settings section that picks the code editor a session's folder opens in."
   },
-  "settingsCodeEditorDescription": "What the </> button in a session's card opens its folder with. saqlume looks for the editors of the VS Code family: Visual Studio Code, Cursor, Windsurf, VSCodium, Antigravity IDE.",
+  "settingsCodeEditorDescription": "What the </> button in a session's card opens its folder with. saqlume looks for Visual Studio Code, Cursor, Windsurf, VSCodium, Antigravity IDE and Zed.",
   "@settingsCodeEditorDescription": {
     "description": "Description of the Settings section «Code editor». The names are applications and stay as they are."
   },
@@ -5693,7 +5693,7 @@
   "@settingsCodeEditorAsk": {
     "description": "The choice in Settings → Code editor that asks which editor to open with at each press."
   },
-  "settingsCodeEditorNone": "No code editor of the VS Code family on this Mac.",
+  "settingsCodeEditorNone": "None of these editors is on this Mac.",
   "@settingsCodeEditorNone": {
     "description": "Settings → Code editor when saqlume found none of the editors it looks for."
   },

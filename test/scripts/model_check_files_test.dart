@@ -167,6 +167,6 @@ void main() {
     expect(Directory('$model/build/copy.999999').existsSync(), isFalse);
     expect(live.existsSync(), isTrue);
     live.deleteSync();
-    expect(Directory('$model/build').listSync(), isEmpty);
+    expect(leftInBuild(), isEmpty);
   });
 }

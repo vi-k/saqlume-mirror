@@ -19,8 +19,9 @@
 # module of the folder its modules name in any case (EXTENDS, INSTANCE, or a
 # word in a comment, which only adds a run) or that stands in for one of
 # TLC's standard modules, its .cfg, what else its script names for it, and
-# what its script's world_tools says of other tools it runs. A world whose
-# fingerprint passed before is not run, and the run names the one that
+# what its script's world_tools says of other tools it runs, and the share
+# of the machine its TLC gets (its workers shape TLC's coverage, task 244).
+# A world whose fingerprint passed before is not run, and the run names the one that
 # passed it; the passes are written in model-passed under the repository's
 # common git folder, which every worktree shares. A world with a planted bug
 # passes when TLC finds the violation the script expects. A world is written
@@ -32,6 +33,25 @@
 #
 # The fingerprint reads the bytes on disk, committed or not. When it cannot be
 # had (no git, no Java, a file missing, a jar not TLC's), the world runs.
+#
+# A model may check its worlds apart (task 244): check_world.sh in its
+# folder checks a world, check_mutant.sh a mutant (mutants/<name>), each with
+# its check_world, world_inputs and world_tools. Then each world goes in a
+# process of its own, started in the copy of its files with none of the
+# run's environment but PATH, HOME, USER, LANG, LC_*, TZ, TMPDIR and Java's
+# variables, and the share of the machine. It loads the copy of this file
+# the run loaded (the model's script copies it to build/run.<pid> and loads
+# the copy) and the file of the check from the copy of the world, and in
+# its fingerprint go their bytes and that environment instead of the
+# model's script, which only orders the run: an edit of the script runs no
+# world again, an edit of a file of the check every world it checks. The
+# run writes the pass down once the process ended whole.
+#
+# Each check writes into a folder of its own, BUILD, build/logs/<world>.
+# <time>.<pid>.<n>: two runs of one world read each other's output in
+# build/ before. After its verdict TLC's states go and the output is copied
+# to build/, to be read there. A run clears the folders of runs that are
+# gone: their states go, and the last five of a world stay.
 #
 # A run stands in the queue scripts/check.sh stands in (scripts/check_queue.sh,
 # task 147): before its first world it takes a place and holds it to its end,
@@ -45,12 +65,18 @@
 #
 # Usage, from a model's check.sh, once its folder is the working directory:
 #   source "${HERE}/../tla/model_check.sh"
+# or, for a model that checks its worlds apart,
+#   mkdir -p "build/run.$$" && cp "${HERE}/../tla/model_check.sh" "build/run.$$/" || exit 2
+#   MODEL_LIB_HOME="${HERE}/../tla"
+#   source "build/run.$$/model_check.sh"
+# and then
 #   model_setup "${HERE}" "$@"
 #   set -- ${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"}
 #   ...
 #   model_run_worlds "${CONFIGS[@]}"
-# with the script's own check_world <world>, which checks one world in the
-# working directory with TLC at ${JAR}, giving it -workers ${MODEL_WORKERS}
+# with the script's own check_world <world> (or its check_world.sh's), which
+# checks one world in the working directory with TLC at ${JAR}, writing into
+# ${BUILD}, giving it -workers ${MODEL_WORKERS}
 # where it would take every core, and -Xmx${MODEL_TLC_HEAP} when that is set,
 # and returns 0 when it passed, and
 # world_inputs <world>, which prints its root module and then its own files,
@@ -58,6 +84,10 @@
 # prints what names the other tools the world runs, may be left out.
 
 MODEL_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+# Where this file lives in the repository, for what is found by it: TLC's
+# jar and the check queue. A model's script that loads a copy of it names
+# the folder (task 244).
+MODEL_LIB_HOME="$(cd "${MODEL_LIB_HOME:-$(dirname "${MODEL_LIB}")}" && pwd)"
 TLC_URL=https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
 TLC_SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
 # The standard modules TLC 1.7.4 carries (tla2sany/StandardModules in the
@@ -207,7 +237,7 @@ model_queue() {
   if [[ "${CHECK_QUEUE_OUTER:-}" == 1 ]]; then
     echo "inside a check's slot: no slot of its own"
   else
-    where="$(dirname "$(dirname "$(dirname "${MODEL_LIB}")")")"
+    where="$(dirname "$(dirname "${MODEL_LIB_HOME}")")"
     # shellcheck source=scripts/check_queue.sh
     if source "${where}/scripts/check_queue.sh" 2>/dev/null; then
       [[ -n "${HOME:-}" && "${where}" == "${HOME}"/* ]] && where="~${where#"${HOME}"}"
@@ -243,8 +273,10 @@ model_begin() {
   MODEL_HERE="$1"
   shift
   MODEL_NAME="$(basename "${MODEL_HERE}")"
-  BUILD="${MODEL_HERE}/build"
-  JAR="$(dirname "$(dirname "${MODEL_LIB}")")/lease_model/build/tla2tools.jar"
+  MODEL_BUILD="${MODEL_HERE}/build"
+  BUILD="${MODEL_BUILD}"
+  JAR="$(dirname "${MODEL_LIB_HOME}")/lease_model/build/tla2tools.jar"
+  MODEL_LOG_N=0
   MODEL_FRESH=0
   MODEL_RECORD=1
   MODEL_TIER=named
@@ -294,12 +326,20 @@ _model_is_own() {
 
 # The paths on stdin every world reads: not a document, not one world's own,
 # not Python's cache of a module beside its source, which Python checks
-# against the source before it trusts it. A function of its own: bash 3.2
-# cannot parse a case inside $().
+# against the source before it trusts it. A world checked by a file of its
+# own (MODEL_CHECK_FILE, task 244) reads neither the model's script nor its
+# files of the check: what it runs is in MODEL_LOADED. A function of its
+# own: bash 3.2 cannot parse a case inside $().
 _model_common() {
-  local path
+  local path apart=0
+  [[ -n "${MODEL_CHECK_FILE:-}" ]] && apart=1
   while IFS= read -r path; do
     path="${path#./}"
+    if ((apart)); then
+      case "${path}" in
+        check.sh | check_world.sh | check_mutant.sh) continue ;;
+      esac
+    fi
     case "${path}" in
       *.md | __pycache__/* | */__pycache__/*) ;;
       *) _model_is_own "${path}" || printf '%s\n' "${path}" ;;
@@ -415,9 +455,31 @@ model_fingerprint() {
   if declare -F world_tools >/dev/null; then
     tools="$(world_tools "${world}" 2>&1)" || return 0
   fi
-  printf 'model %s\nworld %s\n%s\n%s\ntools %s\n' "${MODEL_NAME}" "${world}" "${shared}" "${own}" "${tools}" |
-    shasum -a 256 | cut -c1-40
+  printf 'model %s\nworld %s\n%s\n%s\ntools %s\nsettings\n%s\n' "${MODEL_NAME}" "${world}" "${shared}" \
+    "${own}" "${tools}" "$(_model_settings)" | shasum -a 256 | cut -c1-40
   return 0
+}
+
+# The variables of the environment a world checked apart gets of the run's
+# (task 244): what Java, the tools and the locale read. LC_* as the run has
+# them.
+_model_env_names() {
+  printf '%s\n' PATH HOME USER LANG TZ TMPDIR JAVA_HOME _JAVA_OPTIONS JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS
+  env | sed -n 's/^\(LC_[A-Za-z_]*\)=.*/\1/p'
+}
+
+# What else shapes a world's check, as "name=value" lines: the share of the
+# machine its TLC gets (task 244), as TLC's coverage, which the tracker
+# reads, depends on its workers; for a world checked apart, the whole
+# environment it gets.
+_model_settings() {
+  local name names="MODEL_WORKERS MODEL_TLC_HEAP"
+  if [[ -n "${MODEL_CHECK_FILE:-}" ]]; then
+    names="$(_model_env_names) MODEL_WORKERS MODEL_TLC_HEAP MODEL_HEAP WRITE_TRACES WRITE_COUNTEREXAMPLES"
+  fi
+  for name in ${names}; do
+    [[ -n "${!name+x}" ]] && printf '%s=%s\n' "${name}" "${!name}"
+  done | LC_ALL=C sort -u
 }
 
 # When and where `world` passed with `fingerprint`, or nothing.
@@ -531,19 +593,86 @@ model_tier_say() {
   return 0
 }
 
-# Removes the copies (build/copy.<pid>...) of runs that are gone.
+# Removes the copies (build/copy.<pid>...) and the copies of this file
+# (build/run.<pid>, task 244) of runs that are gone, and clears their
+# outputs (_model_clean_logs).
 _model_clean_copies() {
   local old pid
-  for old in "${BUILD}"/copy.*; do
+  # A run that cannot ask after itself cannot tell the dead from the live
+  # (Codex's sandbox refuses ps): it clears nothing, and its own copy of
+  # this file, made before it, stays (task 244).
+  ps -p $$ >/dev/null 2>&1 || return 0
+  for old in "${MODEL_BUILD}"/copy.* "${MODEL_BUILD}"/run.*; do
     [[ -e "${old}" || -L "${old}" ]] || continue
     pid="${old##*/copy.}"
+    pid="${pid##*/run.}"
     pid="${pid%%.*}"
-    [[ "${pid}" =~ ^[0-9]+$ ]] || continue
+    [[ "${pid}" =~ ^[0-9]+$ && "${pid}" != "$$" ]] || continue
     # ps, not kill -0: a run of another user or sandbox refuses a signal,
     # and is not dead for it.
     ps -p "${pid}" >/dev/null 2>&1 || rm -rf "${old}"
   done
+  _model_clean_logs
   return 0
+}
+
+# The outputs of the checks, build/logs/<world>.<time>.<pid>.<n> (task 244):
+# those of runs that are gone lose what TLC left of its states, a run
+# stopped before it took them away, and only the last five of each world
+# stay. A live run's are not touched: a message it is still to print names
+# one.
+_model_clean_logs() {
+  local name rest pid world last="" count=0
+  [[ -d "${MODEL_BUILD}/logs" ]] || return 0
+  # Newest first, a world's together: its name, then '.', then the time.
+  while IFS= read -r name; do
+    rest="${name%.*}"
+    pid="${rest##*.}"
+    rest="${rest%.*}"
+    world="${rest%.*}"
+    [[ "${pid}" =~ ^[0-9]+$ && -n "${world}" ]] || continue
+    ps -p "${pid}" >/dev/null 2>&1 && continue
+    rm -rf "${MODEL_BUILD}/logs/${name}/states"
+    [[ "${world}" == "${last}" ]] || count=0
+    last="${world}"
+    count=$((count + 1))
+    ((count > 5)) && rm -rf "${MODEL_BUILD:?}/logs/${name}"
+  done < <(cd "${MODEL_BUILD}/logs" && printf '%s\n' * | LC_ALL=C sort -r)
+  return 0
+}
+
+# Sets MODEL_LOG to a new folder of `world`'s check, its own BUILD: no other
+# check, of this run or another, writes or reads it (task 244). Two runs of
+# one world read each other's output in build/ before.
+_model_log() {
+  MODEL_LOG="${MODEL_BUILD}/logs/${1//\//-}.$(date +%Y%m%d-%H%M%S).$$.${MODEL_LOG_N}"
+  rm -rf "${MODEL_LOG}"
+  mkdir -p "${MODEL_LOG}"
+}
+
+# After the verdict: what TLC left of its states goes, and the output is
+# copied to build/, where one looks for it. No check reads the copy.
+_model_publish() {
+  rm -rf "$1/states"
+  rmdir "$1" 2>/dev/null && return 0
+  cp -R "$1/." "${MODEL_BUILD}/" 2>/dev/null
+  return 0
+}
+
+# The file that checks `world` apart (task 244) in model folder `dir`:
+# check_mutant.sh for a mutant (mutants/<name>), check_world.sh for the
+# others; fails when the model has none.
+_model_check_file() {
+  local file=check_world.sh
+  [[ "$2" == mutants/* ]] && file=check_mutant.sh
+  [[ -f "$1/${file}" ]] || return 1
+  printf '%s\n' "${file}"
+}
+
+# Whether a world of the model may be checked apart: then every world goes
+# as a job, so that a stop ends its process whole.
+_model_apart() {
+  [[ -f "${MODEL_HERE}/check_world.sh" || -f "${MODEL_HERE}/check_mutant.sh" ]]
 }
 
 # Copies the model folder but build/ to `copy`, and TLC's jar beside it as
@@ -577,7 +706,11 @@ _model_copy() {
 # `copy`.scratch, is the world's own room for what it makes besides build/,
 # gone with the copy. Returns 1 when the world failed.
 _model_world() {
-  local copy="$1" world="$2" fingerprint earlier inputs=() line jar="${JAR}" passed=0
+  local copy="$1" world="$2" fingerprint earlier inputs=() line jar="${JAR}" passed=0 file
+  if file="$(_model_check_file "${MODEL_HERE}" "${world}")"; then
+    _model_world_apart "${copy}" "${world}" "${file}"
+    return
+  fi
   while IFS= read -r line; do
     inputs+=("${line}")
   done < <(world_inputs "${world}")
@@ -599,12 +732,16 @@ _model_world() {
       return 0
     fi
   fi
+  _model_log "${world}"
   if cd "${MODEL_DIR}"; then
     JAR="${MODEL_JAR}"
+    BUILD="${MODEL_LOG}"
     check_world "${world}" && passed=1
+    BUILD="${MODEL_BUILD}"
     JAR="${jar}"
     cd "${MODEL_HERE}" || passed=0
   fi
+  _model_publish "${MODEL_LOG}"
   if ((passed)) && [[ -n "${fingerprint}" ]]; then
     if [[ "$(model_fingerprint "${world}" ${inputs[@]+"${inputs[@]}"})" == "${fingerprint}" ]]; then
       # A job of model_run_worlds_jobs hands it to the run, which writes it
@@ -622,6 +759,102 @@ _model_world() {
   ((passed))
 }
 
+# One world checked apart (task 244): a process of its own, started in a
+# copy of its files with none of this run's environment but what
+# _model_env_names lists and what it is told, loads this file as the run
+# loaded it and then the world's file of the check from the copy. It takes
+# the fingerprint, looks for a pass, checks, and hands the pass to the run,
+# which writes it down once the process ended whole. So nothing of the
+# model's script, which only orders the run, shapes the check: its
+# functions, variables and traps stay in the run, and its bytes are in no
+# fingerprint. Returns 1 when the world failed.
+_model_world_apart() {
+  local copy="$1" world="$2" file="$3" dir="${MODEL_HERE}" jar="${JAR}" passed="" code=0
+  local pass_to="${MODEL_PASS_TO:-}" settings=() name
+  _model_log "${world}"
+  MODEL_SCRATCH="${copy}.scratch"
+  if ((MODEL_RECORD)) && [[ -n "${MODEL_PASSED_FILE}" ]] && _model_copy "${copy}"; then
+    dir="${copy}"
+    jar="${copy}.jar"
+    passed="${MODEL_PASSED_FILE}"
+  fi
+  # Not a job's: the pass comes here and is written down below.
+  [[ -n "${pass_to}" ]] || pass_to="${copy}.pass"
+  rm -f "${pass_to}"
+  while IFS= read -r name; do
+    [[ -n "${!name+x}" ]] && settings+=("${name}=${!name}")
+  done < <(_model_env_names; echo WRITE_TRACES; echo WRITE_COUNTEREXAMPLES)
+  # A mutant's TLC takes the heap the jobs give it; a world's, the share.
+  if [[ "${world}" == mutants/* ]]; then
+    settings+=("MODEL_HEAP=${MODEL_HEAP:-}")
+  else
+    settings+=("MODEL_WORKERS=${MODEL_WORKERS}" "MODEL_TLC_HEAP=${MODEL_TLC_HEAP:-}")
+  fi
+  (cd "${dir}" && exec env -i ${settings[@]+"${settings[@]}"} \
+    MODEL_NAME="${MODEL_NAME}" MODEL_PASSED_FILE="${passed}" MODEL_WHERE="${MODEL_WHERE}" \
+    MODEL_FRESH="${MODEL_FRESH}" MODEL_RECORD="${MODEL_RECORD}" MODEL_PASS_TO="${pass_to}" \
+    MODEL_SCRATCH="${MODEL_SCRATCH}" JAR="${jar}" BUILD="${MODEL_LOG}" \
+    "${BASH}" "${MODEL_LIB}" --world "${world}") || code=$?
+  _model_publish "${MODEL_LOG}"
+  if ((code == 0)) && [[ -z "${MODEL_PASS_TO:-}" && -s "${pass_to}" ]]; then
+    _model_record "${world}" "$(cat "${pass_to}")"
+  fi
+  [[ -n "${MODEL_PASS_TO:-}" ]] || rm -f "${pass_to}"
+  rm -rf "${copy}" "${copy}.jar" "${MODEL_SCRATCH}"
+  return "${code}"
+}
+
+# The fingerprint of `world` in the process of _model_world_apart, nothing
+# when it cannot be had: its world_inputs fails, or world_tools does.
+_model_world_print() {
+  local text inputs=() line
+  text="$(world_inputs "$1")" || return 0
+  while IFS= read -r line; do
+    [[ -n "${line}" ]] && inputs+=("${line}")
+  done <<<"${text}"
+  model_fingerprint "$1" ${inputs[@]+"${inputs[@]}"}
+}
+
+# The process of a world checked apart, in its folder: what
+# _model_world_apart says. Returns 1 when the world failed.
+_model_world_process() {
+  local world="$1" file fingerprint="" earlier passed=0
+  MODEL_HERE="${PWD}"
+  MODEL_DIR="${PWD}"
+  MODEL_JAR="${JAR}"
+  file="$(_model_check_file "${MODEL_DIR}" "${world}")" || {
+    echo "${world}: no file to check it with in ${MODEL_DIR}"
+    return 1
+  }
+  MODEL_CHECK_FILE="${file}"
+  # This file as loaded, a copy no one edits, and the file of the check as
+  # it is in the copy of the world, which is what is loaded next.
+  MODEL_LOADED="$(git hash-object --no-filters "${MODEL_LIB}" "${MODEL_DIR}/${file}" 2>/dev/null)" ||
+    MODEL_LOADED=""
+  # shellcheck source=/dev/null
+  source "./${file}" || {
+    echo "${world}: ${file} does not load"
+    return 1
+  }
+  [[ -n "${MODEL_PASSED_FILE}" ]] && fingerprint="$(_model_world_print "${world}")"
+  if ((!MODEL_FRESH)) && [[ -n "${fingerprint}" ]]; then
+    earlier="$(_model_passed "${world}" "${fingerprint}")"
+    if [[ -n "${earlier}" ]]; then
+      printf '%s: passed before on the same code, not run: %s\n' "${world}" "${earlier}"
+      return 0
+    fi
+  fi
+  check_world "${world}" && passed=1
+  if ((passed)) && [[ -n "${fingerprint}" ]]; then
+    if [[ "$(_model_world_print "${world}")" == "${fingerprint}" ]]; then
+      printf '%s\n' "${fingerprint}" >"${MODEL_PASS_TO}"
+    else
+      printf '%s: its files, tools or scripts changed while it ran, not written down\n' "${world}"
+    fi
+  fi
+  ((passed))
+}
+
 # Checks each world with check_world, unless a run passed its fingerprint
 # before: then it names that run. Each world runs, and has its fingerprint
 # taken, on a copy of its files made just before it; it is written down only
@@ -629,10 +862,18 @@ _model_world() {
 # worlds that failed and returns 1 when one did.
 model_run_worlds() {
   local world
+  # A model that checks its worlds apart runs them as jobs, one at a time:
+  # INT and TERM stop the process of a world with all it started.
+  if _model_apart; then
+    MODEL_JOBS_NOW=1
+    _model_run_jobs "$@"
+    return
+  fi
   MODEL_FAILED=()
   _model_clean_copies
   for world in "$@"; do
-    _model_world "${BUILD}/copy.$$" "${world}" || MODEL_FAILED+=("${world}")
+    MODEL_LOG_N=$((MODEL_LOG_N + 1))
+    _model_world "${MODEL_BUILD}/copy.$$" "${world}" || MODEL_FAILED+=("${world}")
   done
   ((${#MODEL_FAILED[@]} == 0))
 }
@@ -796,6 +1037,12 @@ _model_job_done() { return 0; }
 # worlds, once the ones before it are done. INT or TERM stops every job
 # and its TLC, takes the copies away and exits 130.
 model_run_worlds_jobs() {
+  _model_jobs "$#"
+  _model_run_jobs "$@"
+}
+
+# The worlds as jobs, MODEL_JOBS_NOW at once: model_run_worlds_jobs.
+_model_run_jobs() {
   local worlds=("$@") total=$# started=0 printed=0 running i run base code
   MODEL_FAILED=()
   MODEL_PIDS=()
@@ -803,7 +1050,6 @@ model_run_worlds_jobs() {
   MODEL_CODES=()
   MODEL_GROUPS=" "
   # One job at a time too goes this way: INT and TERM stop it and its TLC.
-  _model_jobs "${total}"
   trap '_model_stop_jobs; exit 130' INT TERM
   _model_clean_copies
   # Anything under this pid is a dead run's that had it before.
@@ -842,6 +1088,7 @@ model_run_worlds_jobs() {
     if ((started < total && running < MODEL_JOBS_NOW)); then
       # Job control for the fork alone: the job leads a process group of its
       # own, which _model_stop_jobs signals whole.
+      MODEL_LOG_N=$((MODEL_LOG_N + 1))
       set -m
       (
         # A job's own: what INT or TERM does is the run's, not the job's.
@@ -905,3 +1152,9 @@ model_run_worlds_jobs() {
   trap - INT TERM
   ((${#MODEL_FAILED[@]} == 0))
 }
+
+# Run, not loaded: the process of one world checked apart (task 244).
+if [[ "${BASH_SOURCE[0]}" == "$0" && "${1:-}" == --world ]]; then
+  _model_world_process "$2"
+  exit $?
+fi

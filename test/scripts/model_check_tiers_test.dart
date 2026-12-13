@@ -768,12 +768,23 @@ void main() {
     });
 
     test('every TLC of the models takes the share', () {
-      final scripts = Directory('tool')
+      final folders = Directory('tool')
           .listSync()
           .whereType<Directory>()
-          .where((folder) => folder.path.endsWith('_model'))
-          .map((folder) => File('${folder.path}/check.sh'));
-      expect(scripts, hasLength(8));
+          .where((folder) => folder.path.endsWith('_model'));
+      expect(folders, hasLength(8));
+      // The script of each, and the files the tracker's checks its worlds
+      // with (task 244).
+      final scripts = [
+        for (final folder in folders)
+          ...folder.listSync().whereType<File>().where(
+            (file) => file.path.endsWith('.sh'),
+          ),
+      ];
+      expect(
+        scripts.map((file) => file.path.split('/').last),
+        containsAll(['check_world.sh', 'check_mutant.sh']),
+      );
       for (final script in scripts) {
         final lines = script.readAsLinesSync();
         for (var i = 0; i < lines.length; i++) {

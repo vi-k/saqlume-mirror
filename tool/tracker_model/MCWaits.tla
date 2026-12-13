@@ -1,4 +1,5 @@
 ------------------------------- MODULE MCWaits -------------------------------
+\* actions: AgentWait Close Defer GiveUp HandOver Lead Lift OwnerWait Return Say Step Take
 (* A small world for TLC: the sessions A and B, tasks T1 and T2 of the    *)
 (* epic and L outside it, stages 0 and 1. Three tasks give a wait on two   *)
 (* at once and a circle through a third. Two sessions, for a wait asks who *)

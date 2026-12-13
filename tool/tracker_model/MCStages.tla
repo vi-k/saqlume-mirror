@@ -1,4 +1,5 @@
 ------------------------------ MODULE MCStages ------------------------------
+\* actions: Accept AgentUndefer Close Defer DoneBegin DoneEnd Drop GiveUp HandOver LetGoEpic Mode NamingWords NamingWordsEpic NamingWordsGate Release ReturnTo Retype SayBack See SetStageBegin SetStageEnd TakeTask Undefer Words WordsEpic WordsGate
 (* A small world for TLC: sessions A and B, the epic E with its task T and *)
 (* the task L outside epics. The cycle is s1..s4: s1 and s2 are optional   *)
 (* gates, s1 one that holds only once entered (the trial, task 121), s3 a  *)

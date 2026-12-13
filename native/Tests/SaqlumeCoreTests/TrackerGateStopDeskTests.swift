@@ -385,6 +385,48 @@ final class TrackerGateStopDeskTests: XCTestCase {
         XCTAssertNil(value("over"))
     }
 
+    // The same stop of review answered in words (the review of task 291,
+    // round 1, finding 2): «продолжай», the session's step onto the trial
+    // notes review counted anew on the owner's word, and the acceptance
+    // said after it counts, as after the button.
+    func testAnAcceptanceAfterAContinueWordOnAStopAheadCounts() async throws {
+        let desk = try await taskDesk([
+            "status": "working", "session": a.holder, "mode": "interactive", "workflow": "1",
+            "stage": "trial", "entered": "requirements, design, build, trial, review", "skipped": "plan",
+            "rounds": "review 1", "worked": "review 14400",
+        ])
+        _ = try await desk.apply(handOver())
+        let stopped = await refusal(desk, step("review"))
+        XCTAssertEqual(value("over"), "review time", "\(String(describing: stopped))")
+        try await say(desk, "#1 продолжай")
+        _ = try await desk.apply(step("trial"))
+        XCTAssertNil(value("over"))
+        XCTAssertTrue(notes().contains { $0.hasPrefix("stage review counted anew") }, "\(notes())")
+        try await say(desk, "#1 trial принимаю")
+        _ = try await desk.apply(step("review"))
+        XCTAssertEqual(value("stage"), "review")
+    }
+
+    // Gone over to working on its own after the word, the task passes the
+    // trial as after the button (the review of task 291, round 2, finding
+    // 1): the «продолжай» left last is no refusal of the gate.
+    func testOnItsOwnAfterAContinueWordTheGatePasses() async throws {
+        let desk = try await taskDesk([
+            "status": "working", "session": a.holder, "mode": "interactive", "workflow": "1",
+            "stage": "trial", "entered": "requirements, design, build, trial, review", "skipped": "plan",
+            "rounds": "review 1", "worked": "review 14400",
+        ])
+        _ = try await desk.apply(handOver())
+        _ = await refusal(desk, step("review"))
+        XCTAssertEqual(value("over"), "review time")
+        try await say(desk, "#1 продолжай")
+        _ = try await desk.apply(step("trial"))
+        _ = try await desk.apply(.setMode(number: 1, mode: .auto, workflow: workflow))
+        XCTAssertEqual(value("mode"), "auto")
+        _ = try await desk.apply(step("review"))
+        XCTAssertEqual(value("stage"), "review")
+    }
+
     // Accept stage pressed on a call at a gate lets the task go on (А1),
     // before Continue or after it.
     func testAcceptStageAnswersTheCall() async throws {

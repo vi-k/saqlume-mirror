@@ -739,9 +739,11 @@ own: it skips the picker and starts in that session's folder, under its
 login. The folder sign on a section's heading, and in the card of a session's
 row, opens that folder in Finder; in a session's console, so does ⌥⌘R. The
 **</>** in a session's card, and ⌘O or **File → Open in Code Editor** in its
-console, open the folder in a code editor of the VS Code family: Visual Studio
-Code, Cursor, Windsurf, VSCodium or Antigravity IDE. **Settings → Code editor**
-picks which, or has saqlume ask each time.
+console, open the folder in a code editor: Visual Studio Code, Cursor,
+Windsurf, VSCodium, Antigravity IDE or Zed. Where Zed puts the folder, in a
+window of its own or beside the projects of the window in front, is Zed's own
+setting `default_open_behavior`. **Settings → Code editor** picks which
+editor, or has saqlume ask each time.
 
 The sessions stand in sections by folder. Tags of your own group them further
 within a folder, «regression» or «next sprint», say: **Put under a tag** on a

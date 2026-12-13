@@ -458,7 +458,7 @@ void main() {
         environment: {...base, ...jobs},
       );
       expect(result.exitCode, 0, reason: '${result.stdout}${result.stderr}');
-      expect(Directory('$model/build').listSync(), isEmpty);
+      expect(leftInBuild(), isEmpty);
     });
 
     test('a world killed from outside fails', () async {
@@ -568,7 +568,7 @@ void main() {
         0,
       );
       expect(dead.existsSync(), isFalse);
-      expect(Directory('$model/build').listSync(), isEmpty);
+      expect(leftInBuild(), isEmpty);
     });
 
     test(

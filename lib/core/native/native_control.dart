@@ -786,8 +786,8 @@ final class NativeControl {
     }
   }
 
-  /// The code editors of the VS Code family this Mac has, in the order the
-  /// host offers them; none when it answered nothing it could read. See
+  /// The code editors this Mac has, in the order the host offers them; none
+  /// when it answered nothing it could read. See
   /// `CodeEditors` in macos/Runner/CodeEditors.swift.
   Future<List<CodeEditor>> codeEditors() async {
     final found = await _channel.invokeListMethod<Object?>('codeEditors');

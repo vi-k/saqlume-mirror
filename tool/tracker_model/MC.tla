@@ -1,4 +1,5 @@
 --------------------------------- MODULE MC ---------------------------------
+\* actions: Apply Check Clear Die HandedOn Handing Observe OwnerSets Release ReleaseHolder Restart Sleep Write
 (* Маленький мир для TLC: процесс A делает /clear (a1 -> a2), процесс B   *)
 (* без /clear. Codex задаёт cfg: пусто — обе сессии Claude Code, {A} —     *)
 (* A окно Codex, его /new меняет нить.                                     *)

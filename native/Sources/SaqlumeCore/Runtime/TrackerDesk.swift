@@ -5202,7 +5202,14 @@ actor TrackerDesk {
             from.accepted = gate
             status = .working
             for key in accepted.skips { ownerSkips[key] = entry }
-        } else if let gate = gateAhead, resumed == nil, doc.status == .review || resumedAt != nil {
+        } else if let gate = gateAhead, resumed == nil,
+            doc.status == .review
+                || resumedAt != nil
+                    // On its own past a gate it passes, the owner's word
+                    // that let it go on refuses nothing, as their Continue
+                    // does not (the review of task 291, round 2, finding 1).
+                    && !(mode(of: item, doc) == .auto && TrackerStageRules.passesInAuto(gate, cycle: cycle) != nil)
+        {
             switch try ownersAcceptance(by, task: item, doc: doc, gate: gate, cycle: cycle, after: resumedAt) {
             case .silent:
                 break
@@ -5810,11 +5817,13 @@ actor TrackerDesk {
         // The answer to a stop of the gate's own, or of the stage ahead the
         // step met (the first review of task 231, finding 2).
         // The owner's «continue» in words is the button's answer too: the
-        // session's step on it notes the stage counted anew on their word
-        // ([anewNote]; the comparison of reviewers, N3).
+        // session's step on it notes the stage of the stop counted anew on
+        // their word, the gate's own or the one ahead ([anewNote]; the
+        // comparison of reviewers, N3, and the review of task 291, round 1,
+        // finding 2).
         let answers = ["goes on", "half an hour more", "one more round", "limits anew"]
         let pressed = answers.contains(where: { text.contains(" \($0) by owner") })
-        let said = text.hasPrefix("stage \(gate) counted anew by ") && text.contains(" on the owner's word")
+        let said = text.contains(" counted anew by ") && text.contains(" on the owner's word")
         guard text.hasPrefix("stage "), pressed || said else { return nil }
         // The handing over of this visit to the gate: one before the task
         // last stepped onto it does not count (the first review of task 231,

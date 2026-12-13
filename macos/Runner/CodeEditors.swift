@@ -1,8 +1,8 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// The code editors of the VS Code family this Mac has, and the address that
-/// opens a folder or a file in one of them, at a line.
+/// The code editors this Mac has — the VS Code family and Zed — and the
+/// address that opens a folder or a file in one of them, at a line.
 ///
 /// Found by the scheme of address each one answers rather than by where it is
 /// installed or what is in `PATH`: Saqlume runs on a Mac whose editors it does
@@ -27,9 +27,21 @@ import UniformTypeIdentifiers
 /// `mainImpl.js`): the parameter forces a new window, and a folder some
 /// window already has brings that window forward whatever is asked. A file's
 /// address does not ask: it goes to the window whose folder holds it.
+///
+/// Zed takes the same address of a file at a line, but everything after
+/// `zed://file` is its path, a query too (`OpenRequest::parse` of Zed's
+/// `open_listener.rs`, task 92): its folder's address asks for nothing, and
+/// where the folder goes — a window of its own or beside the projects of the
+/// one in front — is Zed's own setting `default_open_behavior`.
 enum CodeEditors {
   /// The schemes looked for, in the order the editors are offered.
   static let schemes = [
+    "vscode", "vscode-insiders", "vscodium", "cursor", "windsurf", "antigravity-ide", "zed",
+  ]
+
+  /// The schemes whose folder's address asks for a window of its own: the
+  /// VS Code family.
+  static let windowAsked: Set<String> = [
     "vscode", "vscode-insiders", "vscodium", "cursor", "windsurf", "antigravity-ide",
   ]
 
@@ -55,9 +67,10 @@ enum CodeEditors {
   }
 
   /// The address that opens [path] in the editor answering [scheme], at
-  /// [line] and [column] when given; a folder ([isFolder]) in a window of its
-  /// own, or in the one that has it already. Nil for a scheme not looked for,
-  /// a path that is not absolute, or a place that is not a line.
+  /// [line] and [column] when given; a folder ([isFolder]) of the VS Code
+  /// family in a window of its own, or in the one that has it already. Nil
+  /// for a scheme not looked for, a path that is not absolute, or a place
+  /// that is not a line.
   static func address(
     scheme: String, path: String, line: Int?, column: Int?,
     isFolder: (String) -> Bool = isFolder(atPath:)
@@ -76,7 +89,7 @@ enum CodeEditors {
     components.scheme = scheme
     components.host = "file"
     components.path = path + place
-    if line == nil, isFolder(path) {
+    if line == nil, windowAsked.contains(scheme), isFolder(path) {
       components.queryItems = [URLQueryItem(name: "windowId", value: "_blank")]
     }
     return components.url

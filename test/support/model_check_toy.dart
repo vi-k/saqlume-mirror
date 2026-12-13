@@ -46,6 +46,14 @@ Future<T> until<T extends Object>(
   }
 }
 
+/// What is in the model's build/ but the outputs of the checks, which stay
+/// to be read (build/logs, task 244).
+List<FileSystemEntity> leftInBuild() =>
+    Directory('$model/build')
+        .listSync()
+        .where((entry) => entry.path.split('/').last != 'logs')
+        .toList();
+
 /// The lines of [file], none while it is not there.
 List<String> linesOf(File file) =>
     file.existsSync() ? file.readAsLinesSync() : const [];
@@ -120,6 +128,17 @@ fi
 exec "$stat" "\$@"
 ''');
     await Process.run('chmod', ['+x', '${bin.path}/stat']);
+    // ps refusing every look while FAKE_PS_DENY is set, as in Codex's
+    // sandbox (task 244).
+    File('${bin.path}/ps').writeAsStringSync('''
+#!/bin/bash
+if [[ -n "\${FAKE_PS_DENY:-}" ]]; then
+  echo "ps: Operation not permitted" >&2
+  exit 1
+fi
+exec /bin/ps "\$@"
+''');
+    await Process.run('chmod', ['+x', '${bin.path}/ps']);
     for (final tool in ['sysctl', 'getconf']) {
       File('${bin.path}/$tool').writeAsStringSync(r'''
 #!/bin/bash
@@ -166,52 +185,17 @@ echo "openjdk version \"${version}\"" >&2
     // traces.jsonl; own, the one of the copy it runs on; script, the model's
     // script; java, the version Java says; jar, TLC's jar. What other runs
     // besides TLC is TOOL.
-    write('check.sh', r'''
+    write(
+      'check.sh',
+      r'''
 #!/bin/bash
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 cd "${HERE}" || exit 2
 source "${LIB}"
-# KILLS: every kill of the run goes to .kills beside the model. AGAIN
-# (TERM or CONT): a moment after its first kill with that signal the run
-# sends itself an INT, a second signal in the middle of stopping: after a
-# CONT the job it woke is gone, and its waits are left to launchd.
-if [[ -n "${KILLS:-}${AGAIN:-}" ]]; then
-  kill() {
-    local code
-    echo "$*" >>"${HERE}/../.kills"
-    builtin kill "$@"
-    code=$?
-    if [[ -n "${AGAIN:-}" && "$1" == "-${AGAIN}" ]]; then
-      AGAIN=""
-      sleep 0.3
-      builtin kill -INT $$
-    fi
-    # What kill said: kill -0 asks whether a group is empty.
-    return "${code}"
-  }
-fi
-# Each pass written down goes to .records with whether its writer was the
-# run itself or a process under it.
-_model_record_real="$(declare -f _model_record)"
-eval "${_model_record_real/_model_record/_model_record_real}"
-_model_record() {
-  if [[ "$(sh -c 'echo $PPID')" == $$ ]]; then
-    echo "run $1" >>"${HERE}/../.records"
-  else
-    echo "job $1" >>"${HERE}/../.records"
-  fi
-  _model_record_real "$@"
-}
-# HOLD: a job waits after writing its code, to be killed there.
-_model_job_done() {
-  if [[ -n "${HOLD:-}" ]]; then
-    sh -c 'echo "$1 $PPID"' sh "$1" >>"${HERE}/../.held"
-    sleep 30
-  fi
-  return 0
-}
-model_begin "${HERE}" "$@"
+'''
+          '$_runWrappers'
+          r'''model_begin "${HERE}" "$@"
 set -- ${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"}
 check_world() {
   echo "ran $1"
@@ -280,7 +264,8 @@ if [[ -n "${JOBS:-}" ]]; then
 else
   model_run_worlds "$@" && model_tier_say && echo "all checks passed"
 fi
-''');
+''',
+    );
     write('MC.tla', '---- MODULE MC ----\nEXTENDS Core\n');
     write('Core.tla', '---- MODULE Core ----\n');
     write('Other.tla', '---- MODULE Other ----\n');
@@ -299,3 +284,145 @@ fi
 }
 
 const all = ['fixed', 'other', 'mutants/flip'];
+
+/// Sets the knobs a world of the toy with files of its own check reads:
+/// none of the run's environment reaches it (task 244), so they stand in a
+/// file beside the model, out of what any world reads.
+void knobs(Map<String, String> values) => File('${root.path}/.knobs')
+    .writeAsStringSync(
+      [for (final MapEntry(:key, :value) in values.entries) "$key='$value'"]
+          .join('\n'),
+    );
+
+/// Gives the toy model files of its own check (task 244): `check.sh` loads
+/// a copy of the library, as the tracker's does, and keeps only the order
+/// of the run; `check_world.sh` checks the worlds and `check_mutant.sh` the
+/// mutants, each in a process of its own. A world does what
+/// [setUpToyModel]'s does, the knobs from [knobs]; besides, OWN: the world
+/// writes its pid to its output and fails when it reads another's back;
+/// FAIL_INPUTS: world_inputs fails for that world; DO=world or DO=lib:
+/// fixed edits the model's check_world.sh or the library as it runs, and
+/// any world says LIB-EDITED when the library it loaded was edited.
+void useCheckFiles() {
+  final r = root.path;
+  write('check.sh', '''
+#!/bin/bash
+set -uo pipefail
+HERE="\$(cd "\$(dirname "\$0")" && pwd)"
+cd "\${HERE}" || exit 2
+mkdir -p "build/run.\$\$" && cp "\${LIB}" "build/run.\$\$/model_check.sh" || exit 2
+MODEL_LIB_HOME="\$(dirname "\${LIB}")"
+source "build/run.\$\$/model_check.sh"
+${_runWrappers}model_begin "\${HERE}" "\$@"
+set -- \${MODEL_ARGS[@]+"\${MODEL_ARGS[@]}"}
+# SHARE_WORKERS, SHARE_HEAP: the share of the machine the queue would set.
+[[ -n "\${SHARE_WORKERS:-}" ]] && MODEL_WORKERS="\${SHARE_WORKERS}"
+[[ -n "\${SHARE_HEAP:-}" ]] && MODEL_TLC_HEAP="\${SHARE_HEAP}"
+if [[ -n "\${JOBS:-}" ]]; then
+  model_run_worlds_jobs "\$@" && echo "all checks passed"
+else
+  model_run_worlds "\$@" && echo "all checks passed"
+fi
+''');
+  String check(String inputs) =>
+      '''
+set -uo pipefail
+[[ -f "$r/.knobs" ]] && source "$r/.knobs"
+[[ -n "\${TOY_LEAK:-}" ]] && echo "TOY_LEAK" >>"$r/.leak"
+declare -F toy_hook >/dev/null && toy_hook
+check_world() {
+  echo "ran \$1"
+  echo "said \$1" >&2
+  [[ -n "\${LIB_EDITED:-}" ]] && echo LIB-EDITED
+  if [[ -n "\${SLOW:-}" ]]; then
+    sh -c 'echo "\$1 \$PPID"' sh "\$1" >>"$r/.jobs"
+    echo "start \$1" >>"$r/.journal"
+    sh -c 'echo \$\$ >>"\$1"; exec sleep "\$2"' sh "$r/.pids" "\${SLOW}"
+    echo "end \$1" >>"$r/.journal"
+  fi
+  if [[ -n "\${OWN:-}" ]]; then
+    echo "\$\$" >"\${BUILD}/mine"
+    sleep "\${OWN}"
+    [[ "\$(cat "\${BUILD}/mine")" == "\$\$" ]] || {
+      echo "\$1 read another's output"
+      return 1
+    }
+    echo "\$1 output: \${BUILD}/mine"
+  fi
+  [[ -f "\${JAR}" ]] || return 1
+  cat ./*.tla >/dev/null || return 1
+  if [[ "\$1" == fixed ]]; then
+    case "\${DO:-}" in
+      own) echo touched >>traces.jsonl ;;
+      world) echo "# edited" >>"$r/toy_model/check_world.sh" ;;
+      lib) echo "LIB_EDITED=1" >>"$r/tla/model_check.sh" ;;
+    esac
+  fi
+  [[ ! -e "$r/.fail-\${1//\\//-}" ]]
+}
+world_tools() {
+  [[ "\$1" == other ]] && echo "\${TOOL:-a}"
+  return 0
+}
+world_inputs() {
+  [[ "\${FAIL_INPUTS:-}" == "\$1" ]] && return 1
+$inputs
+}
+''';
+  write(
+    'check_world.sh',
+    check('''
+  case "\$1" in
+    other) printf '%s\\n' Other.tla other.cfg ;;
+    *) printf '%s\\n' MC.tla "\$1.cfg" ;;
+  esac'''),
+  );
+  write(
+    'check_mutant.sh',
+    check('''  printf '%s\\n' MC.tla fixed.cfg "\$1.mutant"'''),
+  );
+}
+
+/// What the run of either toy does besides its worlds: KILLS, AGAIN, the
+/// passes written to `.records`, HOLD.
+const _runWrappers = r'''
+# KILLS: every kill of the run goes to .kills beside the model. AGAIN
+# (TERM or CONT): a moment after its first kill with that signal the run
+# sends itself an INT, a second signal in the middle of stopping: after a
+# CONT the job it woke is gone, and its waits are left to launchd.
+if [[ -n "${KILLS:-}${AGAIN:-}" ]]; then
+  kill() {
+    local code
+    echo "$*" >>"${HERE}/../.kills"
+    builtin kill "$@"
+    code=$?
+    if [[ -n "${AGAIN:-}" && "$1" == "-${AGAIN}" ]]; then
+      AGAIN=""
+      sleep 0.3
+      builtin kill -INT $$
+    fi
+    # What kill said: kill -0 asks whether a group is empty.
+    return "${code}"
+  }
+fi
+# Each pass written down goes to .records with whether its writer was the
+# run itself or a process under it.
+_model_record_real="$(declare -f _model_record)"
+eval "${_model_record_real/_model_record/_model_record_real}"
+_model_record() {
+  if [[ "$(sh -c 'echo $PPID')" == $$ ]]; then
+    echo "run $1" >>"${HERE}/../.records"
+  else
+    echo "job $1" >>"${HERE}/../.records"
+  fi
+  _model_record_real "$@"
+}
+# HOLD: a job waits after writing its code, to be killed there.
+_model_job_done() {
+  if [[ -n "${HOLD:-}" ]]; then
+    sh -c 'echo "$1 $PPID"' sh "$1" >>"${HERE}/../.held"
+    sleep 30
+  fi
+  return 0
+}
+''';
