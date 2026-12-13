@@ -121,14 +121,15 @@ final class TrackerStagesTests: XCTestCase {
     /// `isLive` says which holders a live session holds; all by default.
     private func createdDesk(
         isLive: @escaping @Sendable (String) -> Bool = { _ in true },
+        isAsleep: @escaping @Sendable (String) -> Bool = { _ in false },
         isRunning: @escaping @Sendable (ProcessIdentity) -> Bool = { _ in true },
         processUnder: @escaping @Sendable (String) -> ProcessIdentity? = { _ in nil }
     ) async throws -> TrackerDesk {
         let clock = self.clock
         let make = {
             TrackerDesk(
-                project: self.project, clock: { clock.now }, zone: self.zone, isLive: isLive, isRunning: isRunning,
-                processUnder: processUnder)
+                project: self.project, clock: { clock.now }, zone: self.zone, isLive: isLive, isAsleep: isAsleep,
+                isRunning: isRunning, processUnder: processUnder)
         }
         guard clock.now == start else {
             let desk = make()
@@ -242,10 +243,12 @@ final class TrackerStagesTests: XCTestCase {
     private func taskDesk(
         _ keys: KeyValuePairs<String, String>, feed: String = "",
         isLive: @escaping @Sendable (String) -> Bool = { _ in true },
+        isAsleep: @escaping @Sendable (String) -> Bool = { _ in false },
         isRunning: @escaping @Sendable (ProcessIdentity) -> Bool = { _ in true },
         processUnder: @escaping @Sendable (String) -> ProcessIdentity? = { _ in nil }
     ) async throws -> TrackerDesk {
-        let desk = try await createdDesk(isLive: isLive, isRunning: isRunning, processUnder: processUnder)
+        let desk = try await createdDesk(
+            isLive: isLive, isAsleep: isAsleep, isRunning: isRunning, processUnder: processUnder)
         _ = try await desk.apply(.addTask(epic: nil, title: "Задача", body: nil, after: nil))
         write("1-zadacha/task.md", item(keys, feed: feed))
         // Into the history now, so a later snapshot sees only the change.
@@ -2630,6 +2633,44 @@ extension TrackerStagesTests {
         // Told by the id, not by the process gone (the sixth review).
         XCTAssertEqual(told.map(\.process), [nil])
         XCTAssertNil(doc("1-zadacha/task.md").heardProcess)
+    }
+
+    /// The process that heard the owner's "Accept" is gone and its
+    /// conversation sleeps: the one that wakes heard it, and a second press
+    /// is stale (task 277, «Одно правило»). Another process running under
+    /// the id is not the sleeper: it never heard it, and is told.
+    func testASecondAcceptWhileTheProcessThatHeardItSleepsIsStale() async throws {
+        let holder = a.holder
+        let process = ProcessIdentity(pid: 10, startTime: 1, uid: 501)
+        let other = ProcessIdentity(pid: 20, startTime: 2, uid: 501)
+        let now = ProcessNow(process)
+        let runs = LiveFlag()
+        let desk = try await taskDesk(
+            [
+                "title": "z", "status": "review", "session": holder, "session_process": process.written,
+                "workflow": "1", "stage": "acceptance", "entered": "acceptance", "wait": "1",
+            ], isAsleep: { _ in !runs.value }, isRunning: { runs.value && $0 == now.value },
+            processUnder: { _ in runs.value ? now.value : nil })
+        _ = try await desk.apply(
+            .acceptStage(number: 1, stage: "acceptance", since: 1, workflow: workflow))
+        XCTAssertEqual(doc("1-zadacha/task.md").heardProcess, process)
+
+        runs.value = false
+        let asleep = await refusal {
+            try await desk.apply(
+                .acceptStage(number: 1, stage: "acceptance", since: 1, workflow: self.workflow))
+        }
+        XCTAssertEqual(asleep, .stageStale(1), "the sleeper heard it")
+
+        now.value = other
+        runs.value = true
+        let elsewhere = await refusal {
+            try await desk.apply(
+                .acceptStage(number: 1, stage: "acceptance", since: 1, workflow: self.workflow))
+        }
+        XCTAssertNil(elsewhere)
+        let told = await desk.lastEvents
+        XCTAssertEqual(told.map(\.process), [other])
     }
 
     /// The conversation is opened again twice: each process under the id

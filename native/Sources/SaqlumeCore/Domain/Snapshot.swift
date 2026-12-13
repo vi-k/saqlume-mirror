@@ -226,6 +226,21 @@ struct Snapshot: Codable, Equatable, Sendable {
     /// predates it, and the window judges by its rows as it did.
     private(set) var liveSessions: [String]?
 
+    /// Every holder asleep as the helper publishes the snapshot: a grey row
+    /// of the owner's names its conversation (`LiveHelperDaemon.asleep`),
+    /// written as `liveSessions` are. The tracker calls it live, the lease
+    /// desk does not (task 277); the window's tracker judges a holder by
+    /// both lists. Set where the snapshot is published, never carried over;
+    /// nil when none sleeps, and from a helper that predates it.
+    private(set) var sleepingSessions: [String]?
+
+    /// The holders asleep the window is to wake now: each has notes in its
+    /// tracker's box that wake it, and has read since it was last woken
+    /// (`LiveHelperDaemon.trackerOwed`, task 277). Set where the snapshot is
+    /// published, never carried over; nil when nobody is owed, and from a
+    /// helper that predates it.
+    private(set) var trackerOwed: [TrackerOwed]?
+
     /// The Claude Code limits each login last reported through its status
     /// line, one entry per login, in the order of the account slot with the
     /// shared login first. Empty from a helper that predates them, and while
@@ -290,10 +305,13 @@ struct Snapshot: Codable, Equatable, Sendable {
         )
     }
 
-    /// The same snapshot naming [live] as the sessions the helper calls live.
-    func naming(live: [String]) -> Snapshot {
+    /// The same snapshot naming [live] as the sessions the helper calls live,
+    /// and [sleeping] as those asleep: none is written as no field.
+    func naming(live: [String], sleeping: [String] = [], owed: [TrackerOwed] = []) -> Snapshot {
         var named = self
         named.liveSessions = live
+        named.sleepingSessions = sleeping.isEmpty ? nil : sleeping
+        named.trackerOwed = owed.isEmpty ? nil : owed
         return named
     }
 
@@ -317,6 +335,8 @@ struct Snapshot: Codable, Equatable, Sendable {
         case trackers
         case trackerWorkflowMark
         case liveSessions
+        case sleepingSessions
+        case trackerOwed
 
         case rateLimits
     }
@@ -372,9 +392,24 @@ struct Snapshot: Codable, Equatable, Sendable {
         trackers = try container.decodeIfPresent([SnapshotTracker].self, forKey: .trackers) ?? []
         trackerWorkflowMark = try container.decodeIfPresent(Int.self, forKey: .trackerWorkflowMark) ?? 0
         liveSessions = try container.decodeIfPresent([String].self, forKey: .liveSessions)
+        sleepingSessions = try container.decodeIfPresent([String].self, forKey: .sleepingSessions)
+        trackerOwed = try container.decodeIfPresent([TrackerOwed].self, forKey: .trackerOwed)
 
         rateLimits = try container.decodeIfPresent([LoginRateLimits].self, forKey: .rateLimits) ?? []
     }
+}
+
+/// A holder asleep the window is to wake (task 277): `holder` as a task's
+/// header names it, the grey row's job or thread to bring back and its
+/// folder as the row spells it, and `serial`, the moment in microseconds the
+/// newest note that wakes it was left: it grows with every such note, and
+/// the window wakes a holder once a serial.
+struct TrackerOwed: Codable, Equatable, Sendable {
+    let holder: String
+    let serial: Int
+    let jobId: String?
+    let threadId: String?
+    let cwd: String?
 }
 
 /// A project tracker the helper reads, by the main checkout's path, and its

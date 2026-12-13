@@ -70,7 +70,7 @@ root_module() {
 # the review of task 143). An action added to a model goes here too.
 model_actions() {
   case "$1" in
-    MC.tla) echo "Apply Check Clear Die HandAll HandedOn Next Observe OwnerSets Release ReleaseHolder Restart Write" ;;
+    MC.tla) echo "Apply Check Clear Die HandAll HandedOn Next Observe OwnerSets Release ReleaseHolder Restart Sleep Write" ;;
     MCStages.tla) echo "Accept Close Defer DoneBegin DoneEnd Drop GiveUp HandOver LetGoEpic Mode NamingWords NamingWordsEpic NamingWordsGate Release ReturnTo Retype See SetStageBegin SetStageEnd TakeTask Undefer Words WordsEpic WordsGate" ;;
     MCReleases.tla) echo "Accept Close Done Drop Mode Move NewRelease Reopen Stage Switch" ;;
     MCWaits.tla) echo "AgentWait Close Defer GiveUp HandOver Lead Lift OwnerWait Return Say Step Take" ;;
@@ -350,6 +350,10 @@ check_world() {
   # one cycle go one by one (Hand), never all at once.
   if grep -q 'HolderProcess = FALSE' "${config}.cfg"; then
     never="${never//HandAll /}"
+  fi
+  # Without a sleeping holder (task 277) no session is unloaded.
+  if grep -q 'Sleeping = FALSE' "${config}.cfg"; then
+    never="${never//Sleep /}"
   fi
   # A small world of the stages model is excused what its "never:" names;
   # excused_everywhere sees that some other world moves it.

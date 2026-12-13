@@ -1,7 +1,7 @@
 #!/bin/bash
 # Checks the TLA+ model of the owner's word reaching the session that holds a
 # task (tool/delivery_model, Delivery.tla, root MC.tla). The worlds fixed,
-# words and slow ask that every property they name holds and that every
+# words, slow and asleep ask that every property they name holds and that every
 # action of the model fires at least once, so the model is not empty. The
 # worlds desk and console each keep one part as the code had it before
 # 2026-12-04, and lost, follow and draft the window and console as they were
@@ -13,8 +13,8 @@
 # parse, or when TLC cannot be had.
 #
 # Usage: tool/delivery_model/check.sh [fast | full | config ...]
-#        (fixed words slow desk console recipient lost follow draft by
-#         default; fast and full run the same worlds)
+#        (fixed words slow asleep desk console recipient lost follow draft
+#         by default; fast and full run the same worlds)
 #
 # Needs Java. TLC is the one tool/lease_model/check.sh pins: it is downloaded
 # into tool/lease_model/build/ when missing, and its checksum is checked on
@@ -43,7 +43,7 @@ expected_violation() {
 }
 
 # Both tiers run every world: none is long (task 144).
-FAST_WORLDS=(fixed words slow desk console recipient lost follow draft)
+FAST_WORLDS=(fixed words slow asleep desk console recipient lost follow draft)
 FULL_WORLDS=("${FAST_WORLDS[@]}")
 model_tier_configs "$@"
 

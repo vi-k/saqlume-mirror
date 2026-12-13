@@ -1101,8 +1101,9 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
 
   /// How a ▶ looks for an item [holder] holds, running in [process] when
   /// known, as the window's sessions are at the build: the open console of
-  /// a live holder in the window, grey with [outside] for one live
-  /// elsewhere, both with [trackerHolderSign] in place of ▶; grey with
+  /// a live holder in the window, or the grey row of one asleep, which a
+  /// press brings back (task 277), grey with [outside] for one live
+  /// elsewhere, all with [trackerHolderSign] in place of ▶; grey with
   /// [starting] while a session launched for it has not taken it,
   /// otherwise [start].
   Widget _playSign(
@@ -1122,7 +1123,10 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
         ? holder
         : null;
     final name = live == null ? null : sessions.name(live) ?? live;
-    final away = live != null && sessions.consoleOf(live, process) == null;
+    final away =
+        live != null &&
+        !sessions.asleep(live, process) &&
+        sessions.consoleOf(live, process) == null;
     final waits = name == null && starting != null;
     final grey = away || waits;
     final tooltip = switch (name) {
@@ -1159,8 +1163,10 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
   /// known, the sessions asked anew: the rows do not hear of the agents'
   /// rows, and a lead come since the build is opened, not given a second.
   /// The console of a live holder in the window is shown, not another
-  /// process's row of the same conversation (task 179); one live elsewhere
-  /// has nothing the window can show; with none live, [otherwise].
+  /// process's row of the same conversation (task 179); one asleep is its
+  /// grey row pressed, which brings it back and shows it (task 277); one
+  /// live elsewhere has nothing the window can show; with none live,
+  /// [otherwise].
   static void _pressPlay(
     TrackerSessions sessions,
     String? holder, {
@@ -1168,6 +1174,12 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
     required VoidCallback otherwise,
   }) {
     if (holder != null && sessions.liveOf(holder, process)) {
+      if (sessions.asleep(holder, process)) {
+        if (sessions.rowIdOf(holder, process) case final row?) {
+          sessions.open(row);
+        }
+        return;
+      }
       sessions.consoleOf(holder, process)?.open();
       return;
     }

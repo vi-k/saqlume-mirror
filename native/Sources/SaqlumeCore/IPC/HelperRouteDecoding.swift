@@ -65,6 +65,9 @@ extension HelperRouteKind {
              // The window's word on events it printed or did not: a field
              // this build cannot name is an event told twice or never.
              .trackerEventsSeen, .trackerEventsMissed,
+             // The window's taking of a session's notes and giving them back:
+             // a field this build cannot name is a note lost or typed twice.
+             .trackerNotesTake, .trackerNotesReturn,
              // Writes into the owner's workflow files and a project's: a
              // field this build cannot name is a file written misread.
              .trackerWorkflow,
@@ -713,6 +716,17 @@ extension HelperRouteRequest {
             try requireKeys(payload, kind: kind, required: ["project", "ids"])
             return .trackerEventsMissed(
                 project: try projectPath(payload["project"]), ids: try eventIDs(payload["ids"]))
+        case .trackerNotesTake:
+            try requireKeys(payload, kind: kind, required: ["holder"])
+            return .trackerNotesTake(holder: try sessionHolder(payload["holder"]))
+        case .trackerNotesReturn:
+            try requireKeys(payload, kind: kind, required: ["holder", "notes"])
+            guard case let .array(values)? = payload["notes"], values.count <= 1_000 else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .trackerNotesReturn(
+                holder: try sessionHolder(payload["holder"]),
+                notes: try values.map { try string($0, maximum: LeaseNoticeBox.maximumBytes) })
         case .trackerWorkflow:
             // `stage`, `task`, `at` and `text`: a press on a stage's notes
             // (task 103); the actions checks which it takes.
@@ -1166,6 +1180,14 @@ extension HelperRouteRequest {
             throw HelperRouteValidationError.invalidPayload
         }
         return try values.map(itemNumber)
+    }
+
+    /// A session as a task's header names its holder, `<vendor> <id>`.
+    private static func sessionHolder(_ value: JSONValue?) throws -> LeaseHolder {
+        guard let holder = LiveHelperDaemon.trackerHolder(try string(value, maximum: 1_024)) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return holder
     }
 
     /// The ids of a tracker's events the window printed: `<number>-<count>`,

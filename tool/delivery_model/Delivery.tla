@@ -67,6 +67,14 @@
 (*    и черновик бросают текст; при черновике окно не набирает;            *)
 (*  - Slow = TRUE — терпение helper кончается когда угодно, и раньше       *)
 (*    окна; FALSE — только когда окно слово уже не набирает (закрыто).     *)
+(*                                                                         *)
+(* Спящий держатель (задача 277, только SpecAsleep): процесса нет, серый   *)
+(* ряд своей беседы есть (Sleep). Для helper и окна он жив                 *)
+(* (trackerLive, sleeping_sessions снимка): перехвата нет, адресат —       *)
+(* он. Консоли у него нет, окно не набирает, и слово идёт путём            *)
+(* delivered: false в ящик. Окно будит его (Wake), и проснувшийся берёт    *)
+(* записки, как живой (ReadNotes): как окно забирает их наперегонки        *)
+(* с мостом, повторяет tool/event_model/.                                  *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets, TLC
 
@@ -78,6 +86,7 @@ CONSTANTS
     NoWord,     \* нет слова
     MaxMoves,   \* сколько раз задача может сменить держателя
     MaxDeaths,  \* сколько сессий может умереть
+    MaxSleeps,  \* сколько раз сессию могут выгрузить (SpecAsleep)
     Patience,   \* сколько раз окно ждёт консоль, прежде чем сдаться
     Desk,       \* "split" | "atomic"
     Console,    \* "silent" | "told"
@@ -97,8 +106,11 @@ VARIABLES
     moves,      \* сколько раз держатель сменился
     alive,      \* процесс сессии жив
     deaths,     \* сколько сессий умерло
-    reg,        \* жива ли сессия для helper (trackerLive)
-    wlive,      \* жива ли сессия для окна (live_sessions снимка)
+    asleep,     \* процесса нет, серый ряд своей беседы есть (задача 277)
+    sleeps,     \* сколько раз сессию выгружали
+    reg,        \* жива ли сессия для helper (trackerLive: и спящая)
+    wlive,      \* жива ли сессия для окна (live_sessions и
+                \* sleeping_sessions снимка)
     wholder,    \* держатель по списку окна
     open,       \* окно открыто
     cons,       \* "live" | "none": консоль сессии в окне
@@ -124,7 +136,7 @@ VARIABLES
     resent,     \* владелец отправил слово, оставшееся в его черновике
     rcpt        \* призрак: адресат слова на миг применения
 
-worldVars == <<holder, moves, alive, deaths, reg, wlive>>
+worldVars == <<holder, moves, alive, deaths, asleep, sleeps, reg, wlive>>
 winVars == <<wholder, open, phase, typing, inFlight, waited>>
 lineVars == <<cons, asking, pending, entering, draft, left, away>>
 helperVars == <<before, named, answered, held, rcpt>>
@@ -136,6 +148,9 @@ TypeOK ==
     /\ moves \in 0..MaxMoves
     /\ alive \in [Sessions -> BOOLEAN]
     /\ deaths \in 0..MaxDeaths
+    /\ asleep \in [Sessions -> BOOLEAN]
+    /\ \A s \in Sessions : ~(alive[s] /\ asleep[s])
+    /\ sleeps \in 0..MaxSleeps
     /\ reg \in [Sessions -> BOOLEAN]
     /\ wlive \in [Sessions -> BOOLEAN]
     /\ wholder \in Holders
@@ -168,6 +183,8 @@ Init ==
     /\ moves = 0
     /\ alive = [s \in Sessions |-> TRUE]
     /\ deaths = 0
+    /\ asleep = [s \in Sessions |-> FALSE]
+    /\ sleeps = 0
     /\ reg = alive
     /\ wlive = alive
     /\ wholder = holder
@@ -214,6 +231,9 @@ MissHeld(W) ==
 
 \* Ждущее консоли s: текст до вставки и текст до Enter.
 Waiting(s) == {pending[s], entering[s]} \ {NoWord}
+
+\* Для трекера сессия жива и спящей (задача 277).
+Up(s) == alive[s] \/ asleep[s]
 
 (* ---------------------------------------------------------------------- *)
 (* Окно                                                                   *)
@@ -298,8 +318,8 @@ WindowRead ==
 Snapshot ==
     /\ wlive # reg
     /\ wlive' = reg
-    /\ UNCHANGED <<holder, moves, alive, deaths, reg, winVars, lineVars,
-                   helperVars, outVars>>
+    /\ UNCHANGED <<holder, moves, alive, deaths, asleep, sleeps, reg, winVars,
+                   lineVars, helperVars, outVars>>
 
 \* Владелец закрыл окно: консоли закрылись, ждущее пропало, окно
 \* никому ничего не сказало и ничего больше не набирает.
@@ -349,7 +369,7 @@ Apply(w) ==
           /\ held' = [held EXCEPT ![w] =
                         IF Device = "new" /\ t # None /\ to = t THEN t
                         ELSE None]
-    /\ rcpt' = [rcpt EXCEPT ![w] = IF holder # None /\ alive[holder]
+    /\ rcpt' = [rcpt EXCEPT ![w] = IF holder # None /\ Up(holder)
                                    THEN holder ELSE None]
     /\ answered' = [answered EXCEPT ![w] = holder]
     /\ phase' = [phase EXCEPT ![w] = "answered"]
@@ -368,18 +388,19 @@ Expire(w) ==
     /\ UNCHANGED <<worldVars, winVars, lineVars, before, named, answered,
                    rcpt, heard, alerted, strayed, glued, resent>>
 
-\* Цикл обхода: реестр узнаёт, кто умер.
+\* Цикл обхода: реестр узнаёт, кто умер, а снимок — кто спит.
 Cycle ==
-    /\ reg # alive
-    /\ reg' = alive
-    /\ UNCHANGED <<holder, moves, alive, deaths, wlive, winVars, lineVars,
-                   helperVars, outVars>>
+    /\ reg # [s \in Sessions |-> Up(s)]
+    /\ reg' = [s \in Sessions |-> Up(s)]
+    /\ UNCHANGED <<holder, moves, alive, deaths, asleep, sleeps, wlive, winVars,
+                   lineVars, helperVars, outVars>>
 
 (* ---------------------------------------------------------------------- *)
 (* Сессии                                                                 *)
 (* ---------------------------------------------------------------------- *)
 
-\* take_task: задача свободна или её держатель для helper мёртв.
+\* take_task: задача свободна или её держатель для helper мёртв; спящий
+\* для него жив (tracker_taken).
 Take(s) ==
     /\ alive[s]
     /\ moves < MaxMoves
@@ -387,8 +408,8 @@ Take(s) ==
     /\ IF holder = None THEN TRUE ELSE ~reg[holder]
     /\ holder' = s
     /\ moves' = moves + 1
-    /\ UNCHANGED <<alive, deaths, reg, wlive, winVars, lineVars, helperVars,
-                   outVars>>
+    /\ UNCHANGED <<alive, deaths, asleep, sleeps, reg, wlive, winVars, lineVars,
+                   helperVars, outVars>>
 
 \* set_task open: сессия отпускает задачу.
 Release(s) ==
@@ -397,8 +418,8 @@ Release(s) ==
     /\ moves < MaxMoves
     /\ holder' = None
     /\ moves' = moves + 1
-    /\ UNCHANGED <<alive, deaths, reg, wlive, winVars, lineVars, helperVars,
-                   outVars>>
+    /\ UNCHANGED <<alive, deaths, asleep, sleeps, reg, wlive, winVars, lineVars,
+                   helperVars, outVars>>
 
 \* Вызов Bash: сторож моста отдаёт сессии её записки.
 ReadNotes(s) ==
@@ -417,12 +438,8 @@ Ask(s) ==
     /\ UNCHANGED <<worldVars, winVars, cons, pending, entering, draft, left,
                    away, helperVars, outVars>>
 
-\* Процесс сессии кончился: консоль закрылась, ждущее пропало.
-Die(s) ==
-    /\ alive[s]
-    /\ deaths < MaxDeaths
-    /\ alive' = [alive EXCEPT ![s] = FALSE]
-    /\ deaths' = deaths + 1
+\* Консоль сессии закрылась вместе с процессом, ждущее пропало молча.
+LineGone(s) ==
     /\ cons' = [cons EXCEPT ![s] = "none"]
     /\ pending' = [pending EXCEPT ![s] = NoWord]
     /\ entering' = [entering EXCEPT ![s] = NoWord]
@@ -430,7 +447,42 @@ Die(s) ==
     /\ left' = [left EXCEPT ![s] = NoWord]
     /\ away' = [away EXCEPT ![s] = FALSE]
     /\ asking' = [asking EXCEPT ![s] = FALSE]
-    /\ UNCHANGED <<holder, moves, reg, wlive, winVars, helperVars, outVars>>
+
+\* Процесс сессии кончился: консоль закрылась, ждущее пропало. Умирает
+\* и спящая: её серый ряд убрали.
+Die(s) ==
+    /\ Up(s)
+    /\ deaths < MaxDeaths
+    /\ alive' = [alive EXCEPT ![s] = FALSE]
+    /\ asleep' = [asleep EXCEPT ![s] = FALSE]
+    /\ deaths' = deaths + 1
+    /\ LineGone(s)
+    /\ UNCHANGED <<holder, moves, sleeps, reg, wlive, winVars, helperVars,
+                   outVars>>
+
+\* Сессию выгрузили (задача 277): процесса нет, серый ряд её беседы свой.
+\* Консоль закрылась, как при смерти; то, что держит helper, дойдёт
+\* по терпению или «не набрано» до ящика.
+Sleep(s) ==
+    /\ alive[s]
+    /\ sleeps < MaxSleeps
+    /\ alive' = [alive EXCEPT ![s] = FALSE]
+    /\ asleep' = [asleep EXCEPT ![s] = TRUE]
+    /\ sleeps' = sleeps + 1
+    /\ LineGone(s)
+    /\ UNCHANGED <<holder, moves, deaths, reg, wlive, winVars, helperVars,
+                   outVars>>
+
+\* Окно разбудило должника скрытой консолью (SleeperWaker): тот же процесс
+\* беседы снова идёт. Будит, только когда в ящике есть что сказать
+\* (tracker_owed); консоль зрителю не показана — её открывает Reopen.
+Wake(s) ==
+    /\ asleep[s]
+    /\ box[s] # {}
+    /\ asleep' = [asleep EXCEPT ![s] = FALSE]
+    /\ alive' = [alive EXCEPT ![s] = TRUE]
+    /\ UNCHANGED <<holder, moves, deaths, sleeps, reg, wlive, winVars, lineVars,
+                   helperVars, outVars>>
 
 (* ---------------------------------------------------------------------- *)
 (* Консоль Claude в окне                                                  *)
@@ -645,10 +697,22 @@ NextNewSplit ==
         \/ Paste(s) \/ Enter(s) \/ EnterTimeout(s) \/ Draft(s) \/ Clear(s)
         \/ OwnerEnter(s) \/ Follow(s) \/ GiveUp(s) \/ LetGoOf(s) \/ Reopen(s)
 
+\* Нынешнее устройство со спящим держателем (задача 277).
+NextAsleep ==
+    \/ \E w \in Words : Press(w) \/ Answer(w) \/ Type(w) \/ Apply(w)
+                        \/ Expire(w)
+    \/ WindowRead \/ Snapshot \/ Cycle \/ Close
+    \/ \E s \in Sessions :
+        \/ Take(s) \/ Release(s) \/ ReadNotes(s) \/ Ask(s) \/ Die(s)
+        \/ Paste(s) \/ Enter(s) \/ EnterTimeout(s) \/ Draft(s) \/ Clear(s)
+        \/ OwnerEnter(s) \/ Follow(s) \/ GiveUp(s) \/ LetGoOf(s) \/ Reopen(s)
+        \/ Sleep(s) \/ Wake(s)
+
 SpecSplit == Init /\ [][NextSplit]_vars
 SpecAtomic == Init /\ [][NextAtomic]_vars
 SpecNew == Init /\ [][NextNew]_vars
 SpecNewSplit == Init /\ [][NextNewSplit]_vars
+SpecAsleep == Init /\ [][NextAsleep]_vars
 
 (* ---------------------------------------------------------------------- *)
 (* Свойства                                                               *)
@@ -670,7 +734,8 @@ NeverTwice ==
 \* Терпение helper короче окна: слово слышат не больше двух раз.
 AtMostTwice == \A s \in Sessions, w \in Words : heard[s][w] <= 2
 
-\* Слово слышит только его адресат на миг применения.
+\* Слово слышит только его адресат на миг применения: держатель, живой
+\* или спящий (задача 277).
 OnlyRecipient ==
     \A s \in Sessions, w \in Words : heard[s][w] > 0 => s = rcpt[w]
 
@@ -682,8 +747,13 @@ NoStray == \A w \in Words : ~strayed[w]
 NoGlue == \A w \in Words : ~glued[w]
 
 \* Когда всё кончено, живой адресат слово услышал: консолью или запиской.
-\* Звук владельцу не в счёт: его сессия не слышит.
+\* Звук владельцу не в счёт: его сессия не слышит. Спящему адресату слово
+\* лежит в ящике, если он его ещё не услышал: окно его разбудит (Wake),
+\* и проснувшийся прочтёт ящик, как живой.
 NoLoss ==
     Quiet => \A w \in Words :
-        rcpt[w] # None /\ alive[rcpt[w]] => heard[rcpt[w]][w] > 0
+        LET r == rcpt[w] IN
+        r # None =>
+            /\ alive[r] => heard[r][w] > 0
+            /\ asleep[r] => heard[r][w] > 0 \/ w \in box[r]
 =============================================================================

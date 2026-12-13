@@ -130,11 +130,15 @@ final class FakeSessionInput implements TrackerSessionInput {
 /// holder does, as the window reads a process with no row: gone, the holder
 /// being the session under its id. With it, a process with no console that
 /// does not live either: the holder's own process, whatever the id shows.
+///
+/// A holder in [asleep] sleeps (task 277): live, with no console unless
+/// [inputs] gives it one, its ▶ a press on its row.
 TrackerSessions fakeSessions({
   Map<String, FakeSessionInput> inputs = const {},
   Map<(String, int), FakeSessionInput> byProcess = const {},
   bool byProcessOnly = false,
   Set<String> live = const {},
+  Set<String> asleep = const {},
   List<NewSessionStart>? started,
   List<String>? missed,
   Map<String, String> names = const {},
@@ -151,8 +155,15 @@ TrackerSessions fakeSessions({
       (byProcessOnly ? null : inputs[holder]),
   processLive: (holder, process) =>
       byProcess.containsKey((holder, process.pid)) ||
-      !byProcessOnly && (live.contains(holder) || inputs.containsKey(holder)),
-  live: (holder) => live.contains(holder) || inputs.containsKey(holder),
+      !byProcessOnly &&
+          (live.contains(holder) ||
+              asleep.contains(holder) ||
+              inputs.containsKey(holder)),
+  live: (holder) =>
+      live.contains(holder) ||
+      asleep.contains(holder) ||
+      inputs.containsKey(holder),
+  asleep: (holder, process) => asleep.contains(holder),
   name: (holder) => names[holder] ?? holder.split(' ').last,
   rowId: (holder) => rows[holder],
   processRowId: (holder, process) =>

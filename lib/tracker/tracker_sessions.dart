@@ -108,6 +108,7 @@ final class TrackerSessions {
     required this.missed,
     this.rowId = _noRow,
     this.open = _noOpen,
+    this.asleep = _awake,
     this.processConsole,
     this.processLive,
     this.processRowId,
@@ -179,7 +180,8 @@ final class TrackerSessions {
   final Duration typingPause;
 
   /// Whether the session [holder] names is one the helper sees, as the
-  /// helper judges a holder live: its row is in the snapshot.
+  /// helper judges a holder live: its row is in the snapshot, or it sleeps
+  /// ([asleep]).
   final bool Function(String holder) live;
 
   /// The name the panel shows for the session [holder] names, or null.
@@ -197,6 +199,16 @@ final class TrackerSessions {
   final void Function(String rowId) open;
 
   static void _noOpen(String rowId) {}
+
+  /// Whether the session [holder] names, running in [process] when known,
+  /// sleeps: nothing of it runs, and the panel stands the grey row of its
+  /// conversation, unloaded and Saqlume's own (task 277). It is [live] for
+  /// the tracker and has no console: its ▶ opens its row ([rowIdOf]) as a
+  /// press on the row does, which brings it back, and the window wakes it
+  /// itself for the notes it is owed (`SleeperWaker`).
+  final bool Function(String holder, TrackerProcess? process) asleep;
+
+  static bool _awake(String holder, TrackerProcess? process) => false;
 
   /// Starts a new session as the panel's «+» does.
   final void Function(NewSessionStart start) start;

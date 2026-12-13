@@ -84,6 +84,30 @@ public struct LeaseNoticeBox: Sendable {
         process.map { processMark + "\($0.pid)-\($0.startTime)-\($0.uid)" } ?? ""
     }
 
+    /// What follows the UUID of a notice that wakes its session, before the
+    /// process mark: then the number of the tracker's item it is about, 0
+    /// for none known (task 277). The window wakes a session asleep that has
+    /// one; the bridge reads the notice as any other, by its words.
+    static let wakeMark = ".w"
+
+    /// The item of the waking notice named [name], nil for a notice that
+    /// wakes nobody.
+    static func wake(ofNotice name: String) -> Int? {
+        guard let range = name.range(of: wakeMark, options: .backwards),
+              name[..<range.lowerBound].contains(noticeMark) || name[..<range.lowerBound].contains(processNoticeMark)
+        else { return nil }
+        let digits = name[range.upperBound...].prefix { $0.isASCII && $0.isNumber }
+        let rest = name[range.upperBound...].dropFirst(digits.count)
+        guard !digits.isEmpty, rest.isEmpty || rest.hasPrefix(processMark) else { return nil }
+        return Int(digits)
+    }
+
+    /// The moment the notice named [name] was posted, in nanoseconds since
+    /// the epoch; 0 for one of an older helper's file.
+    static func posted(ofNotice name: String) -> UInt64 {
+        UInt64(moment(of: name).prefix { $0.isASCII && $0.isNumber }) ?? 0
+    }
+
     /// The process the notice named [name] is for, nil for one of no known
     /// process.
     static func process(ofNotice name: String) -> ProcessIdentity? {
@@ -108,20 +132,56 @@ public struct LeaseNoticeBox: Sendable {
     /// the session's one file and wrote it anew lost a notice another thread
     /// posted meanwhile and brought back what a bridge took in between
     /// (`tool/notice_model`).
-    func post(_ text: String, vendor: AgentVendor, sessionID: String, process: ProcessIdentity? = nil) throws {
+    ///
+    /// With [wake], the notice wakes the session, asleep, about item [wake]
+    /// of a tracker (`wakeMark`, task 277).
+    func post(
+        _ text: String, vendor: AgentVendor, sessionID: String, process: ProcessIdentity? = nil, wake: Int? = nil
+    ) throws {
         try post(
-            text, vendor: vendor, sessionID: sessionID, at: clock_gettime_nsec_np(CLOCK_REALTIME), process: process)
+            text, vendor: vendor, sessionID: sessionID, at: clock_gettime_nsec_np(CLOCK_REALTIME), process: process,
+            wake: wake)
     }
 
     private func post(
-        _ text: String, vendor: AgentVendor, sessionID: String, at moment: UInt64, process: ProcessIdentity? = nil
+        _ text: String, vendor: AgentVendor, sessionID: String, at moment: UInt64, process: ProcessIdentity? = nil,
+        wake: Int? = nil
     ) throws {
         let digits = String(moment)
         let name = file(vendor: vendor, sessionID: sessionID).lastPathComponent
             + (process == nil ? Self.noticeMark : Self.processNoticeMark)
             + String(repeating: "0", count: max(0, 20 - digits.count)) + digits + "-" + UUID().uuidString
-            + Self.mark(process)
+            + (wake.map { Self.wakeMark + String(max(0, $0)) } ?? "") + Self.mark(process)
         try write(text, as: name)
+    }
+
+    /// The notices waiting for the session that wake it (`wakeMark`): when
+    /// each was posted, and the item it is about.
+    func wakes(vendor: AgentVendor, sessionID: String) -> [(posted: UInt64, item: Int)] {
+        waiting(vendor: vendor, sessionID: sessionID).compactMap { url in
+            let name = url.lastPathComponent
+            return Self.wake(ofNotice: name).map { (Self.posted(ofNotice: name), $0) }
+        }
+    }
+
+    /// The session's notices one by one, oldest first, each removed as it
+    /// is read, as `take` removes them, with the item each waking one is
+    /// about: what the window types into the console of a session it woke
+    /// (`tracker_notes_take`, task 277). Notices past [maximumBytes] wait.
+    func takeEach(vendor: AgentVendor, sessionID: String) -> [(text: String, wake: Int?)] {
+        var taken: [(text: String, wake: Int?)] = []
+        var left = Self.maximumBytes
+        for url in waiting(vendor: vendor, sessionID: sessionID) {
+            guard left > 0 else { break }
+            guard let aside = moveAside(url, as: "taken") else { continue }
+            defer { try? FileManager.default.removeItem(at: aside) }
+            guard let handle = try? FileHandle(forReadingFrom: aside) else { continue }
+            defer { try? handle.close() }
+            guard let data = try? handle.read(upToCount: left), !data.isEmpty else { continue }
+            left -= data.count
+            taken.append((String(decoding: data, as: UTF8.self), Self.wake(ofNotice: url.lastPathComponent)))
+        }
+        return taken
     }
 
     /// Leaves `text` for the session in place of whatever it has not taken.

@@ -193,7 +193,8 @@ extension LiveHelperDaemon {
               let holder = Self.trackerHolder(value), trackerLive(holder)
         else { return }
         tellTracker(
-            holder, "Saqlume: \(what). Read it with describe_tracker, epic \(epic).", process: task.sessionProcess)
+            holder, "Saqlume: \(what). Read it with describe_tracker, epic \(epic).", process: task.sessionProcess,
+            about: task.number)
     }
 
     /// Whether [a] and [b] are one session: the same id, and the same

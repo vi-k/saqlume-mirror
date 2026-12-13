@@ -74,6 +74,7 @@ extension LiveHelperDaemon {
         // editor outside, and nothing watches it but this.
         await noticeTrackerWorkflowChange()
         await tickTrackerStageClocks()
+        await reviewWokenTrackerHolders()
         await sampleOnce()
     }
 
@@ -2225,11 +2226,13 @@ extension LiveHelperDaemon {
     /// after a newer one's (`RequestRouter.updateSnapshot(_:generation:)`).
     func publish(_ snapshot: Snapshot) async {
         // Every snapshot names who is live as the registry has it now, with
-        // its own rows: the window's tracker judges a holder by it, as the
-        // desk judges one (`trackerLive`).
+        // its own rows, and who sleeps in its grey rows: the window's tracker
+        // judges a holder by both, as the desk judges one (`trackerLive`).
         let (sessions, shape) = sessionRegistry.sessionsAndShape()
         let snapshot = snapshot.naming(
-            live: Self.liveHolders(sessions: sessions, shape: shape, rows: snapshot.agents))
+            live: Self.liveHolders(sessions: sessions, shape: shape, rows: snapshot.agents),
+            sleeping: Self.sleepingHolders(snapshot.unloadedSessions),
+            owed: trackerOwed(snapshot.unloadedSessions))
         let generation = shared.set(snapshot: snapshot)
         await socket?.router.updateSnapshot(snapshot, generation: generation)
     }

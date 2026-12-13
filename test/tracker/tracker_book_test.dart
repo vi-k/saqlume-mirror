@@ -1480,6 +1480,71 @@ void main() {
       expect(seenIds(), isEmpty);
     });
 
+    // Task 277: a holder asleep is live and has no console. The book types
+    // nothing into it, nor into its epic's lead in its place: the owner's
+    // word goes as not typed and the events as missed, into the helper's
+    // box the window wakes it for (`SleeperWaker`), with no alert.
+    test("a sleeping holder's word and events go to the helper, not to the "
+        "epic's lead", () async {
+      final lead = FakeSessionInput();
+      final missed = <String>[];
+      final items = [
+        itemJson(
+          1,
+          title: 'Icons',
+          isEpic: true,
+          status: null,
+          session: 'claude l1',
+        ),
+        itemJson(
+          2,
+          title: 'Pay',
+          epic: 1,
+          status: 'review',
+          session: 'claude s2',
+        ),
+      ];
+      final book = await over(
+        items,
+        fakeSessions(
+          inputs: {'claude l1': lead},
+          asleep: {'claude s2'},
+          missed: missed,
+        ),
+      );
+
+      await book.change(
+        project,
+        const TrackerComment(number: 2, text: 'Look'),
+        words: en,
+      );
+      expect(lastChange(), containsPair('delivered', false));
+
+      helper.reply(
+        'tracker_change',
+        withEvents(items, [eventJson('2-1', 'claude s2', 'two.')]),
+      );
+      await book.change(
+        project,
+        const TrackerReturnToStage(number: 2, stage: 'plan'),
+        words: en,
+      );
+      await pumpEventQueue();
+
+      expect(lead.sent, isEmpty);
+      expect(seenIds(), isEmpty);
+      expect(
+        [
+          for (final request in helper.requests)
+            if (request.type == 'tracker_events_missed') request.payload['ids'],
+        ],
+        [
+          ['2-1'],
+        ],
+      );
+      expect(missed, isEmpty, reason: 'no alert: the box holds them');
+    });
+
     test('an event a console waits to send is said printed once it went '
         'with Enter', () async {
       final console = FakeSessionInput()..typing = true;

@@ -74,7 +74,15 @@
 (*    IdsOf двух процессов (задача 179). Чей id сейчас, говорит pos.       *)
 (*    Переезд и перенос помнят процесс, к которому id ушёл (третий элемент *)
 (*    moved и pending): с ProcessRule стол подменяет id вызова только      *)
-(*    для вызовов из этого процесса.                                       *)
+(*    для вызовов из этого процесса;                                       *)
+(*  - спящий держатель (задача 277, Sleeping): процесс выгрузили, а серый  *)
+(*    ряд его беседы свой (slept). Ряды снимка обновляет цикл (grey).      *)
+(*    Для трекера спящий жив (trackerLive, LiveHelperDaemon.asleep):       *)
+(*    перехват у него — tracker_taken, как у живого. С записанным          *)
+(*    процессом, который не идёт, держатель жив по id, только если под     *)
+(*    тем же id не идёт другой процесс (правило задачи 179). Беседу,       *)
+(*    открытую в другом процессе (Clear на её id), серый ряд больше        *)
+(*    не несёт. Чужая выгруженная беседа для трекера ушедшая — это Die.   *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets, TLC
 
@@ -90,7 +98,8 @@ CONSTANTS
     CodexOnDisk, \* память окон Codex в SQLite, в коде с 2026-12-02
     ProcessRule, \* перенос — по процессу вызова, в коде с задачи 179
     HolderProcess, \* держатель — пара «id, процесс» (проект задачи 179)
-    Shared       \* две живые сессии в одной беседе: /resume открытой
+    Shared,      \* две живые сессии в одной беседе: /resume открытой
+    Sleeping     \* сессию выгружают, и её беседа спит (задача 277)
 
 Items == {E, T, L}
 Tasks == {T, L}
@@ -130,16 +139,22 @@ VARIABLES
     ownRefused, \* призрак: сессии отказали из-за её же процесса
     seenRefused, \* призрак: стол отказал держателю, которого вызов видел
     stolen,   \* призрак: задачу живого процесса взял другой
-    takenBy   \* призрак: процесс, который последним взял задачу. Чей
+    takenBy,  \* призрак: процесс, который последним взял задачу. Чей
               \* держатель, по id не скажешь: после /resume в другом
               \* процессе один id был у двух
+    slept,    \* мир: процесс выгружен, серый ряд его беседы свой
+    grey      \* снимок: индекс id, который серый ряд процесса несёт; 0 —
+              \* ряда нет
 
 vars == <<pos, alive, wrote, seen, also, rowed, cycled, known, goingOn,
           pending, handing, holder, hproc, heldBy, heldBefore, status, req, moved,
-          ownRefused, seenRefused, stolen, takenBy>>
+          ownRefused, seenRefused, stolen, takenBy, slept, grey>>
 
 (* Память о прежних держателях: шаг, который её не трогает, держит её.    *)
 memory == <<heldBy, heldBefore>>
+
+(* Спящие: мир и серые ряды снимка (задача 277).                           *)
+sleepers == <<slept, grey>>
 
 (* Процесс p уже назывался id или называется им сейчас. После /resume в    *)
 (* другом процессе id был у двух процессов.                                *)
@@ -165,6 +180,9 @@ TypeOK ==
     /\ status \in [Items -> Statuses]
     /\ \A p \in Procs : req[p] = None \/ req[p].item \in Items
     /\ takenBy \in [Items -> Procs \cup {None}]
+    /\ slept \in [Procs -> BOOLEAN]
+    /\ \A p \in Procs : ~(alive[p] /\ slept[p])
+    /\ \A p \in Procs : grey[p] \in 0..Len(IdsOf[p])
 
 Init ==
     /\ pos = [p \in Procs |-> 1]
@@ -190,6 +208,8 @@ Init ==
     /\ seenRefused = FALSE
     /\ stolen = FALSE
     /\ takenBy = [i \in Items |-> None]
+    /\ slept = [p \in Procs |-> FALSE]
+    /\ grey = [p \in Procs |-> 0]
 
 (* isLive: id, на котором реестр видит процесс, и старый id, ещё           *)
 (* не перенесённый.                                                        *)
@@ -235,21 +255,38 @@ MineAt(i, p, me) ==
     THEN hproc[i] = p \/ (~rowed[hproc[i]] /\ holder[i] = me)
     ELSE holder[i] = me
 
-(* Жив ли держатель: его процесс, если он известен, иначе его id.          *)
-HeldLive(i) == IF hproc[i] # None THEN rowed[hproc[i]] ELSE Live(holder[i])
+(* Спит ли id: серый ряд последнего снимка несёт его беседу (asleep).      *)
+Asleep(id) == \E p \in Procs : grey[p] # 0 /\ IdAt(p, grey[p]) = id
+
+(* Под id реестр видит идущий процесс (processUnder).                      *)
+Under(id) == \E q \in Procs : rowed[q] /\ seen[q] # 0 /\ IdAt(q, seen[q]) = id
+
+(* Жив ли держатель: его процесс, если он известен, иначе его id. Спящий   *)
+(* жив (задача 277): без процесса — по id; с записанным процессом, который *)
+(* не идёт, — по id, если под ним не идёт другой процесс (heardLive,       *)
+(* правило задачи 179).                                                     *)
+HeldLive(i) ==
+    IF hproc[i] # None
+    THEN rowed[hproc[i]] \/ (Asleep(holder[i]) /\ ~Under(holder[i]))
+    ELSE Live(holder[i]) \/ Asleep(holder[i])
 
 ----------------------------------------------------------------------------
 (* Мир *)
 
 (* /resume берёт беседу, которую её процесс уже оставил (/clear) или с     *)
 (* которой умер: одну беседу два живых процесса разом модель не ведёт.     *)
+(* Беседу, которая спит, /resume открывает здесь: серый ряд её больше      *)
+(* не несёт, её процесс — этот.                                            *)
 Clear(p) ==
     /\ alive[p] /\ pos[p] < Len(IdsOf[p])
     /\ ~Shared => ~\E q \in Procs \ {p} : alive[q] /\ IdAt(q, pos[q]) = IdAt(p, pos[p] + 1)
     /\ pos' = [pos EXCEPT ![p] = @ + 1]
+    /\ slept' = [q \in Procs |->
+                   IF slept[q] /\ IdAt(q, pos[q]) = IdAt(p, pos[p] + 1) THEN FALSE
+                   ELSE slept[q]]
     /\ UNCHANGED <<alive, wrote, seen, also, rowed, cycled, known, goingOn,
                    pending, handing, holder, hproc, status, req, moved, ownRefused, seenRefused,
-                   stolen, memory, takenBy>>
+                   stolen, memory, takenBy, grey>>
 
 (* Codex записывает нынешнюю нить: первый ход или /rename.                 *)
 Write(p) ==
@@ -257,15 +294,32 @@ Write(p) ==
     /\ wrote' = [wrote EXCEPT ![p] = pos[p]]
     /\ UNCHANGED <<pos, alive, seen, also, rowed, cycled, known, goingOn,
                    pending, handing, holder, hproc, status, req, moved, ownRefused, seenRefused,
-                   stolen, memory, takenBy>>
+                   stolen, memory, takenBy, sleepers>>
 
+(* Умирает и спящий: его серый ряд убрали.                                 *)
 Die(p) ==
-    /\ alive[p]
+    /\ alive[p] \/ slept[p]
     /\ alive' = [alive EXCEPT ![p] = FALSE]
+    /\ slept' = [slept EXCEPT ![p] = FALSE]
     /\ req' = [req EXCEPT ![p] = None]
     /\ UNCHANGED <<pos, wrote, seen, also, rowed, cycled, known, goingOn,
                    pending, handing, holder, hproc, status, moved, ownRefused, seenRefused,
-                   stolen, memory, takenBy>>
+                   stolen, memory, takenBy, grey>>
+
+(* Выгрузка (задача 277): процесса нет, его беседа спит в своём сером      *)
+(* ряду. Только когда цикл видит процесс под нынешним id и всё перенёс:    *)
+(* серый ряд несёт нынешнюю беседу, а держатель, оставшийся за id до       *)
+(* /clear, у спящего модель не строит (README).                            *)
+Sleep(p) ==
+    /\ Sleeping
+    /\ alive[p]
+    /\ seen[p] = pos[p] /\ also[p] = 0 /\ ~handing
+    /\ alive' = [alive EXCEPT ![p] = FALSE]
+    /\ slept' = [slept EXCEPT ![p] = TRUE]
+    /\ req' = [req EXCEPT ![p] = None]
+    /\ UNCHANGED <<pos, wrote, seen, also, rowed, cycled, known, goingOn,
+                   pending, handing, holder, hproc, status, moved, ownRefused, seenRefused,
+                   stolen, memory, takenBy, grey>>
 
 ----------------------------------------------------------------------------
 (* Цикл helper *)
@@ -316,8 +370,13 @@ Observe ==
          /\ goingOn' = {m \in moves : CodexRules \/ m[3] \notin Codex}
          /\ pending' = moves
          /\ handing' = (moves # {})
+         \* Серые ряды снимка: беседа выгруженного — та, на которой он
+         \* стоял (окно Codex — записанная нить).
+         /\ grey' = [p \in Procs |->
+                       IF ~slept[p] THEN 0
+                       ELSE IF p \in Codex THEN wrote[p] ELSE pos[p]]
     /\ UNCHANGED <<pos, alive, wrote, holder, hproc, status, req, moved, ownRefused, seenRefused,
-                   stolen, memory, takenBy>>
+                   stolen, memory, takenBy, slept>>
 
 (* rekeyHolder: всё, что держал старый id, переходит к новому, и память   *)
 (* о нём тоже: heldBy закрытой задачи и её строки архива, heldBefore       *)
@@ -345,7 +404,8 @@ Hand(m) ==
     /\ moved' = {o \in moved : ~(o[1] = m[2] /\ (ProcessRule => o[3] = m[3]))}
                  \cup {m}
     /\ UNCHANGED <<pos, alive, wrote, seen, also, rowed, cycled, known,
-                   goingOn, handing, hproc, status, req, ownRefused, seenRefused, stolen, takenBy>>
+                   goingOn, handing, hproc, status, req, ownRefused, seenRefused, stolen, takenBy,
+                   sleepers>>
 
 (* HolderProcess: переезды цикла — одним отображением (задача 179, второе  *)
 (* решение, пункт 18). Держимое переходит по процессу, старый id не ищут;  *)
@@ -380,7 +440,8 @@ HandAll ==
     /\ moved' = {o \in moved : ~\E m \in pending : o[1] = m[2] /\ (ProcessRule => o[3] = m[3])}
                  \cup pending
     /\ UNCHANGED <<pos, alive, wrote, seen, also, rowed, cycled, known,
-                   goingOn, handing, hproc, status, req, ownRefused, seenRefused, stolen, takenBy>>
+                   goingOn, handing, hproc, status, req, ownRefused, seenRefused, stolen, takenBy,
+                   sleepers>>
 
 (* handedOn, в defer: старые id больше не живы. Без ProcessRule стол       *)
 (* забывает и перенос id, который этот цикл видит живым                    *)
@@ -394,7 +455,7 @@ HandedOn ==
                 ELSE {o \in moved : ~\E q \in Procs : seen[q] # 0 /\ IdAt(q, seen[q]) = o[1]}
     /\ UNCHANGED <<pos, alive, wrote, seen, also, rowed, cycled, known,
                    pending, holder, hproc, status, req, ownRefused, seenRefused, stolen, memory,
-                   takenBy>>
+                   takenBy, sleepers>>
 
 Restart ==
     /\ AllowRestart
@@ -416,9 +477,11 @@ Restart ==
     /\ also' = [p \in Procs |-> 0]
     /\ req' = [p \in Procs |-> None]
     /\ moved' = {}
+    \* Снимка нет до первого цикла: серых рядов helper не знает.
+    /\ grey' = [p \in Procs |-> 0]
     \* Память о держателях лежит в заголовках и архиве, на диске.
     /\ UNCHANGED <<pos, alive, wrote, holder, hproc, status, ownRefused, seenRefused, stolen,
-                   memory, takenBy>>
+                   memory, takenBy, slept>>
 
 ----------------------------------------------------------------------------
 (* Вызов сессии: take_task (working), set_task review или open *)
@@ -443,7 +506,7 @@ Check(p, i, s) ==
            held == holder[i]
        IN IF IF HolderProcess
              THEN held # None /\ ~MineAt(i, p, me) /\ HeldLive(i) /\ ~OwnWindow(held, p)
-             ELSE /\ held # None /\ held # me /\ Live(held)
+             ELSE /\ held # None /\ held # me /\ (Live(held) \/ Asleep(held))
                   /\ ~(HandOverRules /\ GoesOnAs(held, me))
                   /\ ~OwnWindow(held, p)
           THEN /\ ownRefused' = (ownRefused \/ takenBy[i] = p)
@@ -455,7 +518,7 @@ Check(p, i, s) ==
                /\ UNCHANGED <<ownRefused, seenRefused, stolen>>
     /\ UNCHANGED <<pos, alive, wrote, seen, also, rowed, cycled, known,
                    goingOn, pending, handing, holder, hproc, status, moved, memory,
-                   takenBy>>
+                   takenBy, sleepers>>
 
 (* agentStatus на столе. Закрытая и отложенная задача — отказ: отложенную *)
 (* поднимает в план только владелец (задача 76). Отпущенная (open) и       *)
@@ -519,9 +582,11 @@ Apply(p) ==
                   CASE r.st = "open" -> Remember(i, held)
                     [] r.st = "working" /\ held # r.me -> Remember(i, held)
                     [] OTHER -> heldBefore
+             \* Спящий — тоже живой (задача 277).
              /\ stolen' = (stolen \/
                     (r.st = "working" /\ held # None
-                     /\ takenBy[i] \notin {None, p} /\ alive[takenBy[i]]))
+                     /\ takenBy[i] \notin {None, p}
+                     /\ (alive[takenBy[i]] \/ slept[takenBy[i]])))
              /\ takenBy' = IF r.st = "working" THEN [takenBy EXCEPT ![i] = p]
                            ELSE takenBy
              /\ hproc' = [hproc EXCEPT ![i] =
@@ -531,7 +596,7 @@ Apply(p) ==
              /\ UNCHANGED <<ownRefused, seenRefused>>
     /\ req' = [req EXCEPT ![p] = None]
     /\ UNCHANGED <<pos, alive, wrote, seen, also, rowed, cycled, known,
-                   goingOn, pending, handing, moved, heldBy>>
+                   goingOn, pending, handing, moved, heldBy, sleepers>>
 
 ----------------------------------------------------------------------------
 (* Владелец *)
@@ -555,7 +620,7 @@ Release ==
                               THEN "open" ELSE status[i]]
     /\ UNCHANGED <<pos, alive, wrote, seen, also, rowed, cycled, known,
                    goingOn, pending, handing, req, moved, ownRefused, seenRefused, stolen,
-                   heldBy, takenBy>>
+                   heldBy, takenBy, sleepers>>
 
 (* releaseHolder (задача 193): владелец удалил сессию, и всё, что держал   *)
 (* её id, отпущено — эпик, как Release, задача в работе — в open, на       *)
@@ -571,7 +636,7 @@ ReleaseHolder(h) ==
                     THEN "open" ELSE status[i]]
     /\ UNCHANGED <<pos, alive, wrote, seen, also, rowed, cycled, known,
                    goingOn, pending, handing, req, moved, ownRefused, seenRefused, stolen,
-                   memory, takenBy>>
+                   memory, takenBy, sleepers>>
 
 (* setStatus: done снимает держателя и запоминает его в heldBy; open       *)
 (* и deferred отпускают задачу, и её держатель уходит в heldBefore, как    *)
@@ -590,7 +655,7 @@ OwnerSets(i, s) ==
                  @ \cup ({holder[i], heldBy[i]} \ {None})]
     /\ UNCHANGED <<pos, alive, wrote, seen, also, rowed, cycled, known,
                    goingOn, pending, handing, req, moved, ownRefused, seenRefused, stolen,
-                   takenBy>>
+                   takenBy, sleepers>>
 
 ----------------------------------------------------------------------------
 
@@ -600,7 +665,7 @@ DeferredHeldByNobody ==
     \A i \in Tasks : status[i] = "deferred" => holder[i] = None
 
 Next ==
-    \/ \E p \in Procs : Clear(p) \/ Write(p) \/ Die(p) \/ Apply(p)
+    \/ \E p \in Procs : Clear(p) \/ Write(p) \/ Die(p) \/ Sleep(p) \/ Apply(p)
     \/ \E p \in Procs, i \in Items, s \in Statuses : Check(p, i, s)
     \/ Observe
     \/ \E m \in pending : Hand(m)
@@ -627,6 +692,7 @@ NoOwnRefusal == ~ownRefused
 NoRefusalOfTheSeen == ~seenRefused
 
 (* Задачу живого процесса не берёт другой процесс, пока её не отпустили.  *)
+(* Живой и спящий: его беседа в своём сером ряду (задача 277).            *)
 NoStealFromLive == ~stolen
 
 (* Когда цикл всё перенёс и реестр видит каждый живой процесс под          *)

@@ -162,7 +162,12 @@ taken a second time, and `dropped` stays yours. So does `done`, except that a
 task on review you have approved, in its conversation or in its session's
 console, is closed by the session holding it or by the lead of its epic. What
 you wrote in a conversation that no session has answered yet, such as a comment
-made while a session was starting, reaches the session that takes the task.
+made while a session was starting, reaches the session that takes the task. A
+session of saqlume's that holds a task and was unloaded still holds it: what you
+or another session write in its feed wakes it unseen, in the background, and
+its notes are typed in once its prompt is up; its ▶ opens it. While the window
+is closed nothing wakes it, and on opening the window wakes every such session
+at once. One woken is not woken again until it reads the task it was woken for.
 
 **Kinds and deferred tasks.** Every task is a feature, a bug or tech debt, and
 the block shows its kind as a sign before its number: sky sparkles, a red

@@ -527,6 +527,23 @@ final class DeviceGuardTests: XCTestCase {
         XCTAssertNil(guardian.answer(vendor: .claude, input: bash("ls")))
     }
 
+    /// A note that wakes its session asleep (task 277) comes with the
+    /// session's next command by the same words as any other.
+    func testAWakingTrackerNoticeComesWithItsWords() throws {
+        let socket = try temporaryFolder().appendingPathComponent("run/helper.sock")
+        let tracker = LeaseNoticeBox(socketURL: socket, folder: LeaseNoticeBox.trackerFolder)
+        try tracker.post("Saqlume: the owner closed task 2 \"Refunds\".", vendor: .claude, sessionID: session, wake: 2)
+        let guardian = DeviceGuard(
+            line: StubDeviceGuardLine(answer: nil), environment: [:], trackerNotices: tracker
+        )
+
+        let output = try XCTUnwrap(guardian.answer(vendor: .claude, input: bash("ls")))
+
+        let printed = try XCTUnwrap(try JSONSerialization.jsonObject(with: output) as? [String: [String: String]])
+        XCTAssertEqual(printed["hookSpecificOutput"]?["additionalContext"], "Saqlume: the owner closed task 2 \"Refunds\".")
+        XCTAssertEqual(tracker.wakes(vendor: .claude, sessionID: session).count, 0)
+    }
+
     /// A subagent has no item of the owner's to be told of: its call leaves
     /// the note for the session.
     func testASubagentDoesNotTakeTheTrackerNotice() throws {

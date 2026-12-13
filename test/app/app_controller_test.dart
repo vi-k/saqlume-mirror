@@ -810,6 +810,62 @@ void main() {
     ]);
   });
 
+  /// The window takes a sleeping holder's notes out of the helper's box to
+  /// type them into the console it woke, and gives back what the console
+  /// dropped (task 277).
+  test("a sleeping holder's notes are taken and given back", () async {
+    helper.reply('tracker_notes_take', {
+      'notes': ['Saqlume: a word on task 4', 7, '', 'Saqlume: task 4 accepted'],
+    });
+    final controller = await connected();
+    final before = helper.requests.length;
+
+    expect(await controller.trackerNotesTake('claude conv-b'), [
+      'Saqlume: a word on task 4',
+      'Saqlume: task 4 accepted',
+    ], reason: 'what is not a text is left out');
+    helper.reply('tracker_notes_take', {});
+    expect(
+      await controller.trackerNotesTake('codex thread-c'),
+      isEmpty,
+      reason: 'an answer with no notes is none',
+    );
+    await controller.trackerNotesReturn('claude conv-b', [
+      'Saqlume: a word on task 4',
+    ]);
+
+    final sent = [
+      for (final request in helper.requests.sublist(before))
+        if (request.type.startsWith('tracker_notes_')) request,
+    ];
+    expect(sent.map((request) => request.type), [
+      'tracker_notes_take',
+      'tracker_notes_take',
+      'tracker_notes_return',
+    ]);
+    expect(sent.map((request) => request.payload), [
+      {'holder': 'claude conv-b'},
+      {'holder': 'codex thread-c'},
+      {
+        'holder': 'claude conv-b',
+        'notes': ['Saqlume: a word on task 4'],
+      },
+    ]);
+  });
+
+  test('a refused take of notes reaches the caller', () async {
+    helper.refuse(
+      'tracker_notes_take',
+      code: 'unknown_route',
+      message: 'No such route.',
+    );
+    final controller = await connected();
+    await expectLater(
+      controller.trackerNotesTake('claude conv-b'),
+      throwsA(isA<HelperProtocolException>()),
+    );
+  });
+
   test('a refused grant note leaves nothing to type', () async {
     helper.refuse(
       'take_lease_notice',

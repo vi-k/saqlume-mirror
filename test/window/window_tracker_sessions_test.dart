@@ -276,6 +276,91 @@ void main() {
     await hostAsks(tester, 'beforeQuit');
   });
 
+  // Task 277: a holder whose conversation sleeps, unloaded and Saqlume's,
+  // is live for the tracker with no console, named by its grey row; the
+  // process the tracker wrote gone, it lives by its id. A foreign one is
+  // gone, as it was.
+  testWidgets('a sleeping holder of the window is live by its grey row, '
+      'with no console', (tester) async {
+    const sleeper = '7a1b2c3d';
+    const foreign = '8e9f0a1b';
+    final opened = await openWindow(
+      tester,
+      helper,
+      snapshot: snapshotJson(
+        unloadedSessions: [
+          unloadedSessionJson(
+            jobId: sleeper,
+            conversationId: 'Conv-S',
+            name: 'sleeper',
+            own: true,
+          ),
+          unloadedSessionJson(
+            jobId: foreign,
+            conversationId: 'conv-f',
+            name: 'foreign',
+            own: false,
+          ),
+          unloadedThreadJson(
+            threadId: thread,
+            name: 'codex sleeper',
+            own: true,
+          ),
+        ],
+        liveSessions: const [],
+        sleepingSessions: ['claude conv-s', 'codex $thread'],
+      ),
+    );
+    final sessions = windowTrackerSessions(
+      opened.controller,
+      opened.consoles.conductor,
+      tester.widget<CompactPanel>(find.byType(CompactPanel).first).host,
+      const NativeControl(),
+    );
+    const gone = TrackerProcess(pid: 4242, startTime: 1765180800000123);
+
+    expect(sessions.live('claude conv-s'), isTrue);
+    expect(sessions.asleep('claude conv-s', null), isTrue);
+    expect(sessions.console('claude conv-s'), isNull, reason: 'no process');
+    expect(sessions.name('claude conv-s'), 'sleeper');
+    expect(sessions.rowIdOf('claude conv-s', null), 'job-claude-501-$sleeper');
+    // The process `take_task` wrote is gone, and the conversation sleeps:
+    // the holder lives by its id («Одно правило»).
+    expect(sessions.liveOf('claude conv-s', gone), isTrue);
+    expect(sessions.asleep('claude conv-s', gone), isTrue);
+    expect(sessions.rowIdOf('claude conv-s', gone), 'job-claude-501-$sleeper');
+
+    expect(sessions.live('codex $thread'), isTrue);
+    expect(sessions.asleep('codex $thread', null), isTrue);
+    expect(sessions.name('codex $thread'), 'codex sleeper');
+
+    expect(sessions.live('claude conv-f'), isFalse, reason: 'foreign');
+    expect(sessions.liveOf('claude conv-f', gone), isFalse);
+    expect(sessions.asleep('claude conv-f', null), isFalse);
+    expect(sessions.name('claude conv-f'), isNull);
+
+    // A helper that names none asleep: as before, a grey row is gone.
+    helper.publish(
+      snapshotJson(
+        unloadedSessions: [
+          unloadedSessionJson(
+            jobId: sleeper,
+            conversationId: 'Conv-S',
+            name: 'sleeper',
+            own: true,
+          ),
+        ],
+        liveSessions: const [],
+      ),
+    );
+    await tester.pump();
+    expect(sessions.live('claude conv-s'), isFalse);
+    expect(sessions.liveOf('claude conv-s', gone), isFalse);
+    expect(sessions.asleep('claude conv-s', null), isFalse);
+    expect(sessions.name('claude conv-s'), isNull);
+    await hostAsks(tester, 'beforeQuit');
+  });
+
   testWidgets("a codex conversation of the server is resumed by ▶ and typed "
       'into only from its terminal', (tester) async {
     final world = FakeConsoleWorld();

@@ -26,7 +26,9 @@ import 'tracker_held_tabs.dart' show rowTabsKey;
 /// `codex <thread>`) is live while the snapshot names it among the sessions
 /// the helper calls live (`Snapshot.liveSessions`), the rule its desk
 /// refuses by; from a helper that names none, while the helper shows its
-/// row, a row of a process and not an unloaded conversation. Its console is
+/// row, a row of a process and not an unloaded conversation. One the
+/// snapshot names asleep (`Snapshot.sleepingSessions`) is live too, with
+/// no console: its ▶ opens its grey row (task 277). Its console is
 /// the window's console of the row's job, or the terminal codex runs in,
 /// or the one Claude Code runs in, which ▶ shows and nothing types into;
 /// one live with no row has none. ▶ starts a new
@@ -44,6 +46,16 @@ TrackerSessions windowTrackerSessions(
   void Function(String key) showConversation = _noKey,
 }) {
   List<AgentSession> rows() => controller.snapshot?.agentRows ?? const [];
+  bool sleeps(String holder) =>
+      controller.snapshot?.sleepingSessions.contains(_liveKey(holder)) ?? false;
+  // The grey row of a sleeping holder: its conversation unloaded, and
+  // Saqlume's own (task 277).
+  AgentSession? sleeperRow(String holder) => sleeps(holder)
+      ? trackerHolderRows(
+          holder,
+          rows(),
+        ).where((row) => row.unloaded?.own == true).firstOrNull
+      : null;
   void alert(String line) {
     unawaited(SystemSound.play(SystemSoundType.alert));
     unawaited(native.consoleNote(line));
@@ -61,19 +73,27 @@ TrackerSessions windowTrackerSessions(
       showConversation,
       process: process,
     ),
+    // The process the tracker wrote gone, and the holder's conversation
+    // asleep: the holder lives by its id, as the helper's desk judges it
+    // («Одно правило» of task 277's design).
     processLive: (holder, process) =>
-        _rowOf(holder, rows(), process: process) != null,
+        _rowOf(holder, rows(), process: process) != null || sleeps(holder),
     processRowId: (holder, process) =>
-        _rowOf(holder, rows(), process: process)?.id,
+        (_rowOf(holder, rows(), process: process) ?? sleeperRow(holder))?.id,
     holderProcess: (holder) => switch (_rowOf(holder, rows())) {
       final row? => TrackerProcess.ofRow(row.pid, row.startedAt),
       null => null,
     },
-    live: (holder) => switch (controller.snapshot?.liveSessions) {
-      final live? => live.contains(_liveKey(holder)),
-      null => _rowOf(holder, rows()) != null,
-    },
-    name: (holder) => switch (_rowOf(holder, rows())) {
+    live: (holder) =>
+        switch (controller.snapshot?.liveSessions) {
+          final live? => live.contains(_liveKey(holder)),
+          null => _rowOf(holder, rows()) != null,
+        } ||
+        sleeps(holder),
+    asleep: (holder, process) =>
+        _rowOf(holder, rows(), process: process) == null &&
+        sleeperRow(holder) != null,
+    name: (holder) => switch (_rowOf(holder, rows()) ?? sleeperRow(holder)) {
       final row? => panelLabel(row),
       null => null,
     },

@@ -115,6 +115,23 @@ struct TrackerState {
     /// Where a test steps in between the task another project got of an
     /// offer and the decision that names it. Production leaves it nil.
     var afterOfferedTask: (@Sendable () async -> Void)?
+    /// The holders whose notes the window took to type into the console of
+    /// a session it woke (`tracker_notes_take`), by `trackerSessionKey`: the
+    /// items those notes woke it about, each with its header's `read` then.
+    /// Until one of them is read further, or read through describe_tracker,
+    /// or closes, the holder is owed nothing however many notes come: they
+    /// wait in its box for its bridge or the next waking (task 277, «один
+    /// раз до чтения»). In memory alone: a restart of the helper forgets it,
+    /// and the holder may be woken once more.
+    var woken: [String: [TrackerWoken]] = [:]
+}
+
+/// An item a holder was woken about, in its project, and how many entries
+/// of its feed a session had read then (task 277).
+struct TrackerWoken: Equatable, Sendable {
+    let project: String
+    let number: Int
+    let read: Int
 }
 
 /// An offer of an item of a tracker: what a decision of it locks.
@@ -504,6 +521,9 @@ extension LiveHelperDaemon {
             // Which of two folders is meant is for the owner to say.
             if view.item.duplicate { throw TrackerRefusal.duplicate(number) }
             let read = await markRead(project: project, number: number, entries: view.entries.count)
+            // A session woken about the item read it: it may be woken again
+            // (task 277).
+            if !trackerState.woken.isEmpty { await noteWokenReading(project: project, number: number, context: context) }
             // The mode it works in, as the desk goes by: a task of an epic,
             // the epic's.
             var payload = try Self.taskAnswer(view, mode: Self.workingMode(of: view.item, in: index)).payload
@@ -855,7 +875,14 @@ extension LiveHelperDaemon {
             currentZone: dependencies.timeZone,
             isLive: { [shared] value in
                 LiveHelperDaemon.trackerHolder(value).map {
-                    LiveHelperDaemon.isLive($0, in: registry, rows: shared.snapshot()?.agents ?? [])
+                    let snapshot = shared.snapshot()
+                    return LiveHelperDaemon.isLive($0, in: registry, rows: snapshot?.agents ?? [])
+                        || LiveHelperDaemon.asleep($0, among: snapshot?.unloadedSessions ?? [])
+                } ?? false
+            },
+            isAsleep: { [shared] value in
+                LiveHelperDaemon.trackerHolder(value).map {
+                    LiveHelperDaemon.asleep($0, among: shared.snapshot()?.unloadedSessions ?? [])
                 } ?? false
             },
             isRunning: { registry.running($0) },
@@ -908,12 +935,57 @@ extension LiveHelperDaemon {
             || onOneWindow(a, b, in: registry)
     }
 
-    /// Whether [holder] lives, as the lease desk, the tracker's desk and the
-    /// window judge it: by the registry and by the rows of the last
-    /// snapshot, which alone show a Codex thread the registry does not track
-    /// (the review of the stages branch 2026-12-02, M6).
+    /// Whether [holder] lives for the tracker, as its desk and the window
+    /// judge it: by the registry and by the rows of the last snapshot, which
+    /// alone show a Codex thread the registry does not track (the review of
+    /// the stages branch 2026-12-02, M6), or asleep (`asleep`): what is said
+    /// to it waits in its box and wakes it (task 277). The lease desk and
+    /// the panel go by `isLive` alone: a session asleep holds no phone.
     func trackerLive(_ holder: LeaseHolder) -> Bool {
-        Self.isLive(holder, in: sessionRegistry, rows: shared.snapshot()?.agents ?? [])
+        let snapshot = shared.snapshot()
+        return Self.isLive(holder, in: sessionRegistry, rows: snapshot?.agents ?? [])
+            || Self.asleep(holder, among: snapshot?.unloadedSessions ?? [])
+    }
+
+    /// Whether [holder] sleeps now, by the last snapshot's grey rows
+    /// (`asleep`).
+    func trackerAsleep(_ holder: LeaseHolder) -> Bool {
+        Self.asleep(holder, among: shared.snapshot()?.unloadedSessions ?? [])
+    }
+
+    /// Whether [holder] sleeps: a grey row of the owner's (`own`) names its
+    /// conversation, a Claude Code job by the conversation it goes on with,
+    /// a Codex thread by its id, either case. A conversation not the owner's
+    /// does not sleep for the tracker, it is gone, as before (the owner's
+    /// answer of 2026-12-12: «А — ушедшая, будить только свои»).
+    nonisolated static func asleep(_ holder: LeaseHolder, among unloaded: [UnloadedSession]) -> Bool {
+        sleepingRow(of: holder, among: unloaded) != nil
+    }
+
+    /// The grey row [holder] sleeps in (`asleep`), nil when it does not.
+    nonisolated static func sleepingRow(
+        of holder: LeaseHolder, among unloaded: [UnloadedSession]
+    ) -> UnloadedSession? {
+        guard case let .session(vendor, id) = holder else { return nil }
+        return unloaded.first { row in
+            row.own == true && row.vendor == vendor && sleepingID(of: row).map { same($0, id) } == true
+        }
+    }
+
+    /// The id a holder sleeping in [row] goes by: a job's conversation, a
+    /// thread's own id.
+    nonisolated static func sleepingID(of row: UnloadedSession) -> String? {
+        row.vendor == .codex ? row.threadId : row.conversationId
+    }
+
+    /// Every holder asleep in [unloaded], written as a tracker writes its
+    /// holder and in lower case, sorted, as `liveHolders` names the live
+    /// ones: the snapshot's `sleeping_sessions`.
+    nonisolated static func sleepingHolders(_ unloaded: [UnloadedSession]) -> [String] {
+        Set(unloaded.compactMap { row -> String? in
+            guard row.own == true, let id = sleepingID(of: row), !id.isEmpty else { return nil }
+            return "\(row.vendor.rawValue) \(id.lowercased())"
+        }).sorted()
     }
 
     /// Whether a live session holds [held], as the tracker's desk reads it
@@ -1265,7 +1337,7 @@ extension LiveHelperDaemon {
                let note = trackerNote(
                    for: change, before: before, after: standing, archived: nil, typing: typing,
                    answered: answered) {
-                tellTracker(note.holder, note.text, process: note.process)
+                tellTracker(note.holder, note.text, process: note.process, about: Self.noteNumber(of: change))
             }
             throw error
         }
@@ -1321,7 +1393,7 @@ extension LiveHelperDaemon {
         var refused: LeaseHolder?
         var word: JSONValue?
         if !delivered || elsewhere || untypedDecision, !Self.toldOfItself(change, told), let note {
-            noted = tellTracker(note.holder, note.text, process: note.process)
+            noted = tellTracker(note.holder, note.text, process: note.process, about: Self.noteNumber(of: change))
             // The id the box was asked for, as the window knows its console
             // (codex review of task 181, round 6).
             if !noted { refused = note.holder }
@@ -1502,7 +1574,7 @@ extension LiveHelperDaemon {
             tellTracker(
                 lead.holder,
                 "Saqlume: the owner deleted the session that held task \(now.number) \"\(now.title)\": \(state).",
-                process: lead.process)
+                process: lead.process, about: now.number)
         }
     }
 
@@ -1510,7 +1582,7 @@ extension LiveHelperDaemon {
     /// [after] whoever `trackerMoveNotes` names.
     func tellTrackerMove(of number: Int, before: TrackerIndex, after: TrackerIndex) {
         for note in trackerMoveNotes(of: number, before: before, after: after, by: "the owner", mover: nil) {
-            tellTracker(note.holder, note.text, process: note.process)
+            tellTracker(note.holder, note.text, process: note.process, about: number)
         }
     }
 
@@ -1717,10 +1789,18 @@ extension LiveHelperDaemon {
         var shown: [JSONValue] = []
         var held: [String] = []
         let patience = dependencies.trackerEventPatience
+        var asleep: [TrackerStageEvent] = []
         for event in events {
-            guard let session = event.session, Self.trackerHolder(session) != nil else { continue }
+            guard let session = event.session, let holder = Self.trackerHolder(session) else { continue }
             told.insert(event.number)
             guard patience > .zero else { continue }
+            // A holder asleep has no console to print into: its note goes
+            // into its box now, waking it, and the window is given nothing
+            // to print once it wakes it (task 277).
+            if trackerAsleep(holder) {
+                asleep.append(event)
+                continue
+            }
             // With the holder's process: the window prints the event into
             // that process's console, not into another row of the same
             // conversation (task 179).
@@ -1733,9 +1813,8 @@ extension LiveHelperDaemon {
             trackerState.unseenEvents[project, default: [:]][event.id] = event
             held.append(event.id)
         }
-        if patience <= .zero {
-            tellTrackerEvents(events)
-        } else if !held.isEmpty {
+        tellTrackerEvents(patience <= .zero ? events : asleep)
+        if patience > .zero, !held.isEmpty {
             Task { [weak self] in
                 try? await Task.sleep(for: patience)
                 await self?.tellUnseenTrackerEvents(project: project, ids: held)
@@ -1752,6 +1831,11 @@ extension LiveHelperDaemon {
     /// the window said nothing. The word as the answer carries it, its id
     /// and the session; nil with no patience: the window types alone, as
     /// before.
+    ///
+    /// Held for a holder the helper calls asleep too (task 277): the window
+    /// names the console it types into, so the session is up there, its row
+    /// grey only until the cycle sees its process. Left in the box now, the
+    /// word would come twice, typed and by the bridge.
     func holdTrackerWord(
         _ text: String, for holder: LeaseHolder, process: ProcessIdentity? = nil, project: String
     ) -> JSONValue? {
@@ -1789,11 +1873,15 @@ extension LiveHelperDaemon {
     /// (`tracker_events_seen`), or says it could not (`tracker_events_missed`)
     /// and the helper leaves it as a note at once; said nothing of in the
     /// patience, it is left as a note then. No patience leaves it at once.
-    func holdSessionWord(_ text: String, for held: TrackerHeld, project: String) {
+    ///
+    /// For a holder asleep the note goes into its box at once, waking it
+    /// about item [number]: it has no console the window could print into
+    /// (task 277).
+    func holdSessionWord(_ text: String, for held: TrackerHeld, project: String, about number: Int? = nil) {
         guard let holder = Self.trackerHolder(held.id) else { return }
         let patience = dependencies.trackerEventPatience
-        guard patience > .zero else {
-            tellTracker(holder, text, process: held.process)
+        guard patience > .zero, !trackerAsleep(holder) else {
+            tellTracker(holder, text, process: held.process, about: number)
             return
         }
         let serial = max(trackerState.wordSerial + 1, Int(Date().timeIntervalSince1970 * 1_000))
@@ -1847,7 +1935,7 @@ extension LiveHelperDaemon {
         var again: [String] = []
         for event in events {
             guard let session = event.session, let holder = Self.trackerHolder(session),
-                  !tellTracker(holder, event.text, process: event.process)
+                  !tellTracker(holder, event.text, process: event.process, about: event.number)
             else { continue }
             trackerState.unseenEvents[project, default: [:]][event.id] = event
             again.append(event.id)
@@ -1871,17 +1959,43 @@ extension LiveHelperDaemon {
         for event in events {
             guard let session = event.session, session != caller,
                   let holder = Self.trackerHolder(session) else { continue }
-            tellTracker(holder, event.text, process: event.process)
+            tellTracker(holder, event.text, process: event.process, about: event.number)
             told.insert(event.number)
         }
         return told
     }
 
     /// Leaves `text` for [holder]'s next call in the tracker's box: for the
-    /// calls of [process] only, when known (`LeaseNoticeBox.post`).
+    /// calls of [process] only, when known (`LeaseNoticeBox.post`). To a
+    /// holder asleep (`trackerAsleep`) the notice wakes it, about item
+    /// [number] (0 for none known): the window wakes it and types its notes
+    /// (`tracker_owed`, task 277). The right to wake is the holder's as it
+    /// is told, whatever it holds after: a close or a release leaves it its
+    /// cleaning up.
     @discardableResult
-    func tellTracker(_ holder: LeaseHolder, _ text: String, process: ProcessIdentity? = nil) -> Bool {
-        Self.tell(holder, text, in: trackerNoticeBox, process: process)
+    func tellTracker(
+        _ holder: LeaseHolder, _ text: String, process: ProcessIdentity? = nil, about number: Int? = nil
+    ) -> Bool {
+        let wake = trackerAsleep(holder) ? (number ?? 0) : nil
+        return Self.tell(holder, text, in: trackerNoticeBox, process: process, wake: wake)
+    }
+
+    /// The item the owner's [change] tells its holder about
+    /// (`trackerNote`): the item itself, or the epic a task went into.
+    static func noteNumber(of change: TrackerChange) -> Int? {
+        switch change {
+        case let .comment(number, _, _, _, _), let .reply(number, _, _, _, _, _, _, _),
+            let .setStatus(number, _, _, _), let .setMode(number, _, _), let .setWaits(number, _),
+            let .decideOffer(number, _, _, _, _), let .answerQuestion(number, _, _),
+            let .deleteEntry(number, _, _, _), let .remove(number, _, _), let .reopen(number):
+            number
+        case let .letGo(epic):
+            epic
+        case let .addTask(epic, _, _, _, _, _, _, _):
+            epic
+        default:
+            nil
+        }
     }
 
     /// Whether the item [change] is about heard of it in an event: its own
@@ -2526,5 +2640,111 @@ extension TrackerDesk {
         let view = try task(number)
         guard let doc = view.doc else { return (view, []) }
         return (view, nearAcceptances(of: view.item, doc: doc, workflow: workflow))
+    }
+}
+
+// A holder asleep the window wakes (task 277): who is owed a waking, the
+// notes the window takes to type and gives back, and «один раз до чтения».
+extension LiveHelperDaemon {
+    /// The holders asleep in the owner's grey rows of [unloaded] the window
+    /// is to wake now: notes that wake them wait in the tracker's box, and
+    /// none was woken and has not read since (`TrackerState.woken`). One a
+    /// row, its serial the newest such note's moment in microseconds.
+    func trackerOwed(_ unloaded: [UnloadedSession]) -> [TrackerOwed] {
+        guard let box = trackerNoticeBox else { return [] }
+        var owed: [TrackerOwed] = []
+        var seen: Set<String> = []
+        for row in unloaded where row.own == true {
+            guard let id = Self.sleepingID(of: row), !id.isEmpty else { continue }
+            let holder = "\(row.vendor.rawValue) \(id)"
+            let key = Self.trackerSessionKey(holder)
+            guard trackerState.woken[key] == nil, seen.insert(key).inserted,
+                  let newest = box.wakes(vendor: row.vendor, sessionID: id).map(\.posted).max()
+            else { continue }
+            owed.append(TrackerOwed(
+                holder: holder, serial: Int(newest / 1_000), jobId: row.jobId, threadId: row.threadId,
+                cwd: row.cwd))
+        }
+        return owed
+    }
+
+    /// The window takes [holder]'s notes to type them into the console of
+    /// the session it woke: all of them, removed as the hook bridge removes
+    /// them, so that each goes one way. The items the waking ones were about
+    /// are remembered with their `read` (`TrackerState.woken`).
+    func trackerNotesTake(holder: LeaseHolder, context: RequestContext) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw TrackerRouteRefusal.ownerOnly }
+        guard case let .session(vendor, sessionID) = holder, let box = trackerNoticeBox else {
+            return HelperRouteResponse(type: "tracker_notes_take", payload: ["notes": .array([])])
+        }
+        let taken = box.takeEach(vendor: vendor, sessionID: sessionID)
+        let items = Set(taken.compactMap(\.wake).filter { $0 > 0 })
+        if taken.contains(where: { $0.wake != nil }) { await rememberWoken(holder, about: items) }
+        return HelperRouteResponse(
+            type: "tracker_notes_take", payload: ["notes": .array(taken.map { .string($0.text) })])
+    }
+
+    /// The window could not type [notes] it took for [holder]: they wait in
+    /// its box again for its bridge, oldest first, waking it no more.
+    func trackerNotesReturn(
+        holder: LeaseHolder, notes: [String], context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw TrackerRouteRefusal.ownerOnly }
+        for text in notes { Self.tell(holder, text, in: trackerNoticeBox) }
+        return HelperRouteResponse(type: "tracker_notes_return", payload: [:])
+    }
+
+    /// [holder] was woken about [items]: each in the project whose desk has
+    /// it held by the holder, or else the project of its grey row, with its
+    /// `read` now. An item closed or gone is not waited on: the waking it
+    /// brought was the last about it. Woken about nothing open, the holder
+    /// is not held back: nothing it could read would let it go.
+    private func rememberWoken(_ holder: LeaseHolder, about items: Set<Int>) async {
+        guard case let .session(vendor, sessionID) = holder else { return }
+        let key = Self.trackerSessionKey("\(vendor.rawValue) \(sessionID)")
+        let row = Self.sleepingRow(of: holder, among: shared.snapshot()?.unloadedSessions ?? [])
+        let home = row.map { (($0.project ?? $0.cwd) as NSString).expandingTildeInPath }
+            .flatMap(Self.trackerProject(of:))
+        var woken: [TrackerWoken] = []
+        for number in items.sorted() {
+            var project: String?
+            for (path, desk) in trackerState.desks.sorted(by: { $0.key < $1.key }) {
+                let held = await desk.index().item(number)?.session.map(TrackerDesk.holderKey)
+                if held == TrackerDesk.holderKey(key) { project = path; break }
+            }
+            guard let project = project ?? home, let desk = try? sessionTrackerDesk(project: project),
+                  let mark = await desk.readMark(of: number), mark.open
+            else { continue }
+            woken.append(TrackerWoken(project: project, number: number, read: mark.read))
+        }
+        trackerState.woken[key] = woken.isEmpty ? nil : woken
+    }
+
+    /// Lets go of every holder woken that has read one of the items it was
+    /// woken about further than it had, or one of which closed or is gone:
+    /// it may be woken again. Once a cycle, before the snapshot is made.
+    func reviewWokenTrackerHolders() async {
+        for (key, items) in trackerState.woken {
+            var free = false
+            for item in items {
+                guard let desk = try? sessionTrackerDesk(project: item.project),
+                      let mark = await desk.readMark(of: item.number), mark.open, mark.read <= item.read
+                else {
+                    free = true
+                    break
+                }
+            }
+            if free { trackerState.woken[key] = nil }
+        }
+    }
+
+    /// The caller read item [number] of [project] through describe_tracker:
+    /// woken about it, it may be woken again.
+    func noteWokenReading(project: String, number: Int, context: RequestContext) async {
+        guard let agent = try? await trackerAgent(context) else { return }
+        let key = Self.trackerSessionKey(agent.holder)
+        if trackerState.woken[key]?.contains(where: { $0.project == project && $0.number == number }) == true {
+            trackerState.woken[key] = nil
+        }
     }
 }

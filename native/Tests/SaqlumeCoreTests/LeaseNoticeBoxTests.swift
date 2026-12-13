@@ -471,3 +471,66 @@ private final class TakenNotices: @unchecked Sendable {
         lock.withLock { taken.append(contentsOf: notices) }
     }
 }
+
+// Notices that wake a session asleep (task 277).
+extension LeaseNoticeBoxTests {
+    /// A waking notice names its item in its name: the box lists it among
+    /// the session's wakes, and reads and takes it by its words as any
+    /// other, a process's one too.
+    func testAWakingNoticeIsReadByItsWords() throws {
+        let process = ProcessIdentity(pid: 10, startTime: 1, uid: 501)
+        try box.post("first", vendor: .claude, sessionID: "alice", wake: 7)
+        try box.post("second", vendor: .claude, sessionID: "alice")
+        try box.post("third", vendor: .claude, sessionID: "alice", process: process, wake: 0)
+
+        let wakes = box.wakes(vendor: .claude, sessionID: "alice")
+        XCTAssertEqual(wakes.map(\.item), [7, 0])
+        XCTAssertTrue(wakes[0].posted > 0 && wakes[0].posted < wakes[1].posted)
+        XCTAssertEqual(box.wakes(vendor: .claude, sessionID: "bob").count, 0)
+        XCTAssertEqual(box.read(vendor: .claude, sessionID: "alice"), "first\n\nsecond\n\nthird")
+        let other = NoticeReader(ancestors: [ProcessIdentity(pid: 20, startTime: 2, uid: 501)]) { _ in true }
+        XCTAssertEqual(box.take(vendor: .claude, sessionID: "alice", reader: other), "first\n\nsecond")
+        let own = NoticeReader(ancestors: [process]) { _ in true }
+        XCTAssertEqual(box.take(vendor: .claude, sessionID: "alice", reader: own), "third")
+        XCTAssertEqual(box.wakes(vendor: .claude, sessionID: "alice").count, 0)
+    }
+
+    /// `takeEach` takes the notices one by one, oldest first, with the item
+    /// each waking one is about, and leaves nothing for a second taker.
+    func testTakeEachTakesTheNoticesOneByOne() throws {
+        try box.post("first", vendor: .claude, sessionID: "alice", wake: 3)
+        try box.post("second", vendor: .claude, sessionID: "alice")
+
+        let taken = box.takeEach(vendor: .claude, sessionID: "alice")
+
+        XCTAssertEqual(taken.map(\.text), ["first", "second"])
+        XCTAssertEqual(taken.map(\.wake), [3, nil])
+        XCTAssertEqual(box.takeEach(vendor: .claude, sessionID: "alice").count, 0)
+        XCTAssertNil(box.take(vendor: .claude, sessionID: "alice"))
+    }
+
+    /// A waking notice handed on to a new id wakes under it.
+    func testAWakingNoticeHandedOnWakesUnderTheNewId() throws {
+        try box.post("first", vendor: .claude, sessionID: "old", wake: 4)
+
+        box.handOn(vendor: .claude, from: "old", to: "new")
+
+        XCTAssertEqual(box.wakes(vendor: .claude, sessionID: "new").map(\.item), [4])
+        XCTAssertEqual(box.take(vendor: .claude, sessionID: "new"), "first")
+    }
+
+    /// The item of a name is read only after a notice's mark, and only as
+    /// digits before the process's.
+    func testTheItemOfAWakingNoticeIsReadFromItsName() {
+        let name = "claude-ab12.notice-00000000000000000001-6F9619FF-8B86-D011-B42D-00C04FC964FF"
+        XCTAssertNil(LeaseNoticeBox.wake(ofNotice: name))
+        XCTAssertEqual(LeaseNoticeBox.wake(ofNotice: name + ".w12"), 12)
+        XCTAssertEqual(LeaseNoticeBox.wake(ofNotice: name + ".w0.p10-1-501"), 0)
+        XCTAssertNil(LeaseNoticeBox.wake(ofNotice: name + ".wx"))
+        XCTAssertNil(LeaseNoticeBox.wake(ofNotice: "claude-ab12.w5"))
+        XCTAssertEqual(LeaseNoticeBox.posted(ofNotice: name), 1)
+        XCTAssertEqual(
+            LeaseNoticeBox.process(ofNotice: name.replacingOccurrences(of: ".notice-", with: ".pnotice-") + ".w3.p10-1-501"),
+            ProcessIdentity(pid: 10, startTime: 1, uid: 501))
+    }
+}

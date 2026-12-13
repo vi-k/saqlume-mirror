@@ -28,7 +28,8 @@ extension LiveHelperDaemon {
         if foreign, let own {
             holdSessionWord(
                 Self.foreignPostNote(by: agent, on: written.item), for: own,
-                project: Self.trackerProject(of: written.index.project) ?? written.index.project)
+                project: Self.trackerProject(of: written.index.project) ?? written.index.project,
+                about: written.item.number)
         }
         return HelperRouteResponse(type: "tracker_posted", payload: [
             "number": .number(Double(written.item.number)),
@@ -451,7 +452,7 @@ extension LiveHelperDaemon {
             let notes = self.trackerMoveNotes(
                 of: number, before: before, after: after, by: agent.author, mover: mover,
                 moverProcess: agent.process)
-            for note in notes { self.tellTracker(note.holder, note.text, process: note.process) }
+            for note in notes { self.tellTracker(note.holder, note.text, process: note.process, about: number) }
         }
         return HelperRouteResponse(type: "tracker_moved", payload: [
             "number": .number(Double(written.item.number)),

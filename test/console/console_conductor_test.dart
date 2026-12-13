@@ -624,6 +624,142 @@ void main() {
     });
   });
 
+  /// A sleeping holder of a tracker item brought back for the notes it is
+  /// owed (task 277): as a press on its row does, but unseen.
+  group('a wake', () {
+    test('starts a console on the job at the centre\'s grid and leaves the '
+        'centre as it was', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final conductor = _conductor(async, world);
+        const centre = Size(797, 457);
+        final shown = _open(async, conductor, 'aaaaaaaa');
+        conductor.reportCentre(centre);
+        var told = 0;
+        conductor.addListener(() => told++);
+
+        final woken = conductor.wake('bbbbbbbb');
+        async.flushMicrotasks();
+
+        expect(conductor.shown, same(shown));
+        expect(conductor.consoles, [shown, woken]);
+        expect(conductor.consoleShowing('bbbbbbbb'), same(woken));
+        expect(woken.state, isA<ConsoleLive>());
+        final grid = consoleGrid(centre);
+        expect(world.spawns.last.arguments, ['attach', 'bbbbbbbb']);
+        expect(
+          (world.spawns.last.columns, world.spawns.last.rows),
+          (grid.columns, grid.rows),
+        );
+        expect(told, greaterThan(0), reason: 'the rows hear of it');
+        expect(world.journal, contains('console bbbbbbbb: woken unseen'));
+        expect(world.journal, isNot(contains('console bbbbbbbb: shown')));
+      });
+    });
+
+    test('of a job a console shows takes that console, and shows nothing', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final conductor = _conductor(async, world);
+        final hidden = _open(async, conductor, 'aaaaaaaa');
+        final shown = _open(async, conductor, 'bbbbbbbb');
+
+        expect(conductor.wake('aaaaaaaa'), same(hidden));
+        async.flushMicrotasks();
+
+        expect(conductor.shown, same(shown));
+        expect(world.ptys, hasLength(2));
+      });
+    });
+
+    test('of a job whose viewer failed attaches anew in its place, the '
+        'centre on it as before', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final conductor = _conductor(async, world);
+        final failed = _open(async, conductor, 'aaaaaaaa');
+        world.ptys.single.leave(code: 1);
+        async.flushMicrotasks();
+
+        final again = conductor.wake('aaaaaaaa');
+        async.flushMicrotasks();
+
+        expect(again, isNot(same(failed)));
+        expect(conductor.consoles, [again]);
+        expect(conductor.shown, same(again), reason: 'it showed the job');
+        expect(again.state, isA<ConsoleLive>());
+      });
+    });
+
+    test('holds its console against the limit until it is let go', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final conductor = _conductor(async, world, limit: 3);
+        _open(async, conductor, _job(0));
+        _open(async, conductor, _job(1));
+        final woken = conductor.wake(_job(2));
+        async.flushMicrotasks();
+
+        _open(async, conductor, _job(3));
+        expect(conductor.consoles.map((console) => console.job), [
+          _job(1),
+          _job(2),
+          _job(3),
+        ], reason: 'the one shown longest ago went, not the woken one');
+
+        conductor.letWakeGo(woken);
+        _open(async, conductor, _job(4));
+        expect(conductor.consoles.map((console) => console.job), [
+          _job(1),
+          _job(3),
+          _job(4),
+        ], reason: 'never shown, it goes first once let go');
+      });
+    });
+
+    test('of a codex thread opens a terminal for codex, starts its shell '
+        'unseen and resumes the thread at its prompt', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        addTearDown(world.cleanUp);
+        final conductor = _conductor(async, world);
+        const centre = Size(797, 457);
+        conductor.reportCentre(centre);
+        const thread = '01a164ad-82ff-7c60-b8ab-944bee4e580a';
+        final folder = Directory.systemTemp.resolveSymbolicLinksSync();
+
+        final terminal = conductor.wakeTerminal(folder, thread)!;
+        async.flushMicrotasks();
+
+        expect(conductor.shellTerminals, [terminal]);
+        expect(terminal.forCodex, isTrue);
+        expect(terminal.resuming, thread);
+        expect(terminal.resumed, thread);
+        expect(terminal.shell.state, isA<BottomLive>());
+        final spawn = world.spawns.single;
+        expect(spawn.workingDirectory, folder);
+        final grid = consoleGrid(centre);
+        expect((spawn.columns, spawn.rows), (grid.columns, grid.rows));
+
+        world.ptys.single.say('\x1b]133;A\x07% \x1b]133;B\x07');
+        async.flushMicrotasks();
+        expect(
+          world.ptys.single.written.last,
+          '\x05\x15codex resume $thread\r',
+        );
+
+        expect(
+          conductor.wakeTerminal(folder, thread),
+          same(terminal),
+          reason: 'the terminal resuming it already',
+        );
+        expect(conductor.wakeTerminal(folder, 'not-a-thread'), isNull);
+        unawaited(conductor.releaseAll());
+        async.elapse(const Duration(seconds: 3));
+      });
+    });
+  });
+
   test('a failed viewer goes once the centre shows another', () {
     fakeAsync((async) {
       final world = FakeConsoleWorld();

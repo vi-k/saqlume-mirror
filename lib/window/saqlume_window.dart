@@ -85,6 +85,7 @@ import 'old_versions_strip.dart';
 import 'panel_tab.dart';
 import 'quit_plaque.dart';
 import 'recent_stops.dart';
+import 'sleeper_waker.dart';
 import 'status_bar.dart';
 import 'stop_switcher.dart';
 import 'tab_rail.dart';
@@ -231,6 +232,15 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   late final LeaseGrantTeller _grants = LeaseGrantTeller(
     sessions: () => _tracker.sessions,
     take: widget.controller.takeLeaseNotice,
+  );
+
+  /// Wakes the sleeping holders of tracker items, unseen, for the notes
+  /// they are owed (task 277).
+  late final SleeperWaker _sleepers = SleeperWaker(
+    sessions: () => _tracker.sessions,
+    rouse: (owed) => wakeInConsoles(widget.consoles, owed),
+    take: widget.controller.trackerNotesTake,
+    giveBack: widget.controller.trackerNotesReturn,
   );
 
   /// The projects whose tracker the window has started keeping current, by
@@ -510,6 +520,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   @override
   void dispose() {
     _sections.dispose();
+    _sleepers.close();
     _codexWatch?.cancel();
     _fromHost.setMethodCallHandler(null);
     HardwareKeyboard.instance.removeHandler(_watchKeys);
@@ -587,6 +598,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       _followed = snapshot;
       widget.consoles.follow(snapshot.agentRows);
       unawaited(_grants.follow(snapshot.deviceLeases, snapshot.agentRows));
+      _sleepers.follow(snapshot.trackerOwed);
       _placeLaunched();
       _watchCodex();
       _tellCodexIn();

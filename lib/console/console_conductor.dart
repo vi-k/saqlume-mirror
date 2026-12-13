@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:xterm2/xterm.dart' show TerminalStyle;
 
 import '../core/model/agent_session.dart';
+import '../launch/new_session_rules.dart' show absoluteFolder;
 import '../tracker/tracker_drafts.dart';
 import '../tracker/tracker_task_view.dart' show trackerPasteFolder;
 import 'bottom_terminal.dart';
@@ -476,6 +477,77 @@ final class ConsoleConductor extends ChangeNotifier {
     return there == null ? open(job) : reconnect(there);
   }
 
+  /// A sleeping job of Claude Code's brought back unseen, for the notes the
+  /// tracker owes its session (task 277): a console on [job] started as
+  /// [open] starts one, at the grid of the centre's last layout, but not
+  /// shown, and the centre left as it is. The live console showing [job]
+  /// is taken as it is; one opened on it that closed or failed is attached
+  /// anew in its place, shown only if it was. Held from now on — the limit
+  /// does not let it go for another ([_makeRoom]) — until [letWakeGo].
+  ConsoleSession wake(String job) {
+    final there = consoleShowing(job);
+    final ConsoleSession console;
+    if (there != null && _isAlive(there)) {
+      console = there;
+    } else if (there ?? _openedOn(job) case final dead? when !_isAlive(dead)) {
+      console = _replace(dead, show: false);
+    } else {
+      // A job of the wrong shape never starts: its placeholder takes no
+      // room.
+      if (isJobName(job)) _makeRoom();
+      console = _make(job);
+      _consoles.add(console);
+      _runtime.note('console ${console.name}: woken unseen');
+      notifyListeners();
+    }
+    _waking.add(console);
+    return console;
+  }
+
+  /// The consoles [wake] brought up that are held still.
+  final _waking = <ConsoleSession>{};
+
+  /// [console], brought up by [wake], is held no longer: it goes within
+  /// the limit as any other, first of all if it was never shown.
+  void letWakeGo(ConsoleSession console) => _waking.remove(console);
+
+  /// A sleeping codex conversation brought back unseen, for the notes the
+  /// tracker owes its session (task 277): a terminal in [folder], absolute
+  /// or from `~`, opened for codex as a press on the conversation's row
+  /// opens one (`WindowPanelHost.resumeThread`), its shell started at the
+  /// centre's grid with nothing shown and the keys left where they are,
+  /// and `codex resume <thread>` run at its first prompt. The terminal
+  /// already resuming [thread] is taken as it is. Null for a folder or a
+  /// thread of another shape.
+  ShellTerminal? wakeTerminal(String folder, String thread) {
+    final resuming = _terminals
+        .where(
+          (terminal) =>
+              terminal.resuming == thread ||
+              (terminal.forCodex && terminal.resumed == thread),
+        )
+        .firstOrNull;
+    if (resuming != null) return resuming;
+    final path = absoluteFolder(folder, home: _runtime.home);
+    final command = resumeThreadCommand(thread);
+    if (path == null || command == null) return null;
+    final terminal = openTerminal(path)
+      ..resuming = thread
+      ..resumed = thread
+      ..forCodex = true;
+    terminal.shell.runAtPrompt(command);
+    _runtime.note('terminal ${terminal.id}: woken unseen');
+    final grid = consoleGrid(_centre, style: _style);
+    unawaited(
+      terminal.shell.start(
+        folder: terminal.startsIn,
+        columns: grid.columns,
+        rows: grid.rows,
+      ),
+    );
+    return terminal;
+  }
+
   /// A new console launching [request], made room for and shown.
   ConsoleSession launch(LaunchRequest request) {
     _makeRoom();
@@ -778,7 +850,8 @@ final class ConsoleConductor extends ChangeNotifier {
   }
 
   /// Room for one more within [_limit] live consoles, made by letting go of
-  /// the live console shown longest ago that is neither shown nor held. A
+  /// the live console shown longest ago that is neither shown, nor held, nor
+  /// brought up by [wake] and held by it still. A
   /// closed or failed one is a placeholder that goes by itself once out of
   /// sight, and keeps no live console from staying. When there is none to let
   /// go, the limit is passed this once.
@@ -787,6 +860,7 @@ final class ConsoleConductor extends ChangeNotifier {
       ConsoleSession? oldest;
       for (final console in _consoles) {
         if (!_isAlive(console) || identical(console, _shown)) continue;
+        if (_waking.contains(console)) continue;
         if (_holds?.call(console) ?? _heldByItsBottom(console)) continue;
         if (oldest == null ||
             (_lastShown[console] ?? 0) < (_lastShown[oldest] ?? 0)) {
@@ -807,6 +881,7 @@ final class ConsoleConductor extends ChangeNotifier {
   void _letGo(ConsoleSession console) {
     _consoles.remove(console);
     _lastShown.remove(console);
+    _waking.remove(console);
     console.removeListener(_changed);
     if (identical(console, _shown)) _shown = null;
     _leaving.add(console);

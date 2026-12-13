@@ -1626,12 +1626,14 @@ extension LiveHelperDaemon {
     /// lease's own end still holds, and the guard's refusal says the rest.
     /// Whether the note reached the box: a box that cannot be written
     /// leaves the holder none (codex review of task 181, round 4).
+    /// With [wake], the notice wakes the holder asleep (`LeaseNoticeBox.wakeMark`).
     @discardableResult
     nonisolated static func tell(
-        _ holder: LeaseHolder, _ text: String, in box: LeaseNoticeBox?, process: ProcessIdentity? = nil
+        _ holder: LeaseHolder, _ text: String, in box: LeaseNoticeBox?, process: ProcessIdentity? = nil,
+        wake: Int? = nil
     ) -> Bool {
         guard case let .session(vendor, sessionID) = holder, let box else { return false }
-        return (try? box.post(text, vendor: vendor, sessionID: sessionID, process: process)) != nil
+        return (try? box.post(text, vendor: vendor, sessionID: sessionID, process: process, wake: wake)) != nil
     }
 
     /// Whose box a notice of an answer went to: `notice_vendor` and

@@ -183,6 +183,73 @@ class TopConsumer {
   );
 }
 
+/// A sleeping holder of tracker items with notes in its box that are to
+/// wake it, as the helper names one in a snapshot (`tracker_owed`): an
+/// unloaded conversation of Saqlume's own, which the window brings back
+/// unseen and types the notes into (`SleeperWaker`). The helper has
+/// weighed «once until read» already: one it names may be woken now.
+final class TrackerOwed {
+  const TrackerOwed({
+    required this.holder,
+    required this.serial,
+    this.jobId,
+    this.threadId,
+    this.cwd,
+  });
+
+  /// As a tracker names its holder: `claude <id>`, `codex <thread>`.
+  final String holder;
+
+  /// Grows with each new note that wakes [holder]: a window woke it for a
+  /// serial once, and wakes it again only for a greater one.
+  final int serial;
+
+  /// Claude Code's job, the name `claude attach` takes; none for codex.
+  final String? jobId;
+
+  /// Codex's thread, the name `codex resume` takes; none for Claude Code.
+  final String? threadId;
+
+  /// Where the conversation works, `~` for the owner's home.
+  final String? cwd;
+
+  /// One the helper wrote, or null for an entry this build cannot read.
+  static TrackerOwed? tryFromJson(Object? json) {
+    if (json is! Map<String, Object?>) return null;
+    if (json case {'holder': final String holder, 'serial': final int serial}
+        when holder.isNotEmpty) {
+      String? text(String key) => switch (json[key]) {
+        final String value when value.isNotEmpty => value,
+        _ => null,
+      };
+      return TrackerOwed(
+        holder: holder,
+        serial: serial,
+        jobId: text('job_id'),
+        threadId: text('thread_id'),
+        cwd: text('cwd'),
+      );
+    }
+    return null;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is TrackerOwed &&
+      other.holder == holder &&
+      other.serial == serial &&
+      other.jobId == jobId &&
+      other.threadId == threadId &&
+      other.cwd == cwd;
+
+  @override
+  int get hashCode => Object.hash(holder, serial, jobId, threadId, cwd);
+
+  @override
+  String toString() =>
+      'TrackerOwed($holder, $serial, job: $jobId, thread: $threadId)';
+}
+
 class Snapshot {
   const Snapshot({
     required this.capturedAt,
@@ -205,6 +272,8 @@ class Snapshot {
     this.trackers = const {},
     this.trackerWorkflowMark = 0,
     this.liveSessions,
+    this.sleepingSessions = const {},
+    this.trackerOwed = const [],
 
     this.rateLimits = const [],
   });
@@ -298,6 +367,19 @@ class Snapshot {
   /// a row the helper no longer counts is not. Null from a helper that
   /// predates it, and the tracker judges by the rows as it did.
   final Set<String>? liveSessions;
+
+  /// The holders whose session sleeps, keyed as [liveSessions] is: an
+  /// unloaded conversation of Saqlume's own (`UnloadedSession.own`),
+  /// Claude Code's by its conversation, codex's by its thread. The tracker
+  /// counts them live beside [liveSessions] (task 277). Empty from a
+  /// helper that predates them.
+  final Set<String> sleepingSessions;
+
+  /// The sleeping holders the helper has notes for that are to wake them,
+  /// the window to bring each back unseen and type the notes in (task
+  /// 277). Empty from a helper that predates them; an entry this build
+  /// cannot read is left out. See [TrackerOwed].
+  final List<TrackerOwed> trackerOwed;
 
   /// The Claude Code limits each login last reported, the shared login first.
   /// Empty from a helper that predates them; an entry this build cannot read
@@ -394,6 +476,20 @@ class Snapshot {
       }),
       _ => null,
     },
+    sleepingSessions: switch (json['sleeping_sessions']) {
+      final List<Object?> list => Set.unmodifiable({
+        for (final item in list)
+          if (item is String) item.toLowerCase(),
+      }),
+      _ => const {},
+    },
+    trackerOwed: List.unmodifiable([
+      for (final item in switch (json['tracker_owed']) {
+        final List<Object?> list => list,
+        _ => const <Object?>[],
+      })
+        ?TrackerOwed.tryFromJson(item),
+    ]),
 
     rateLimits: List.unmodifiable([
       for (final item in switch (json['rate_limits']) {

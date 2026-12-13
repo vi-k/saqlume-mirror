@@ -4471,6 +4471,75 @@ void main() {
         expect(started, isEmpty);
       });
 
+      // Task 277: a lead asleep, its conversation unloaded and Saqlume's,
+      // is live and has no console: ▶ wears its sign in the usual colour,
+      // names it by its grey row and presses that row, which brings it
+      // back and shows it.
+      testWidgets("of an epic led by a sleeping session opens the session's "
+          'row', (tester) async {
+        final opened = <String>[];
+        final started = <NewSessionStart>[];
+        await pumpRows(
+          tester,
+          [_item(1, isEpic: true, session: 'claude l1')],
+          sessions: fakeSessions(
+            asleep: {'claude l1'},
+            names: {'claude l1': 'sleeper'},
+            rows: {'claude l1': 'job-claude-501-bb0b8993'},
+            opened: opened,
+            started: started,
+          ),
+        );
+
+        await mouseOver(tester, _key('tracker-epic-head-1-epic'));
+        expect(
+          find.byTooltip(words.trackerOpenLead('sleeper')),
+          findsOneWidget,
+        );
+        final mark = tester.widget<AgentMark>(_key('tracker-epic-play-1-epic'));
+        expect(mark.sign, trackerHolderSign);
+        expect(
+          mark.color,
+          isNot(
+            Theme.of(tester.element(_key('tracker-epic-play-1-epic')))
+                .disabledColor,
+          ),
+        );
+        await tester.tap(_key('tracker-epic-play-1-epic'));
+        await tester.pumpAndSettle();
+
+        expect(opened, ['job-claude-501-bb0b8993']);
+        expect(started, isEmpty, reason: 'no second lead');
+      });
+
+      testWidgets("of a task a sleeping session holds opens the session's "
+          'row', (tester) async {
+        final opened = <String>[];
+        await pumpRows(
+          tester,
+          [_item(5, status: 'working', session: 'codex t1')],
+          sessions: fakeSessions(
+            asleep: {'codex t1'},
+            names: {'codex t1': 'sleeper'},
+            rows: {'codex t1': 'thread-codex-501-t1'},
+            opened: opened,
+          ),
+        );
+
+        await mouseOver(tester, find.text('Task 5'));
+        expect(
+          find.byTooltip(words.trackerOpenHolder('sleeper')),
+          findsOneWidget,
+        );
+        expect(
+          tester.widget<AgentMark>(_key('tracker-play-5')).sign,
+          trackerHolderSign,
+        );
+        await tester.tap(_key('tracker-play-5'));
+        await tester.pumpAndSettle();
+        expect(opened, ['thread-codex-501-t1']);
+      });
+
       testWidgets('of an epic with no live lead starts a session in the '
           'project, and the mode chosen is written first', (tester) async {
         final started = <NewSessionStart>[];

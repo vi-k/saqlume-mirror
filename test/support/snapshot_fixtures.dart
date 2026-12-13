@@ -271,6 +271,8 @@ Map<String, Object?> snapshotJson({
   String? ownerTerminal,
   String hookConfigurationStamp = '',
   List<String>? liveSessions,
+  List<String>? sleepingSessions,
+  List<Map<String, Object?>>? trackerOwed,
 
   List<Object?>? rateLimits,
 }) => {
@@ -289,6 +291,8 @@ Map<String, Object?> snapshotJson({
   'unloaded_sessions': unloadedSessions,
   'viewers': viewers,
   'live_sessions': ?liveSessions,
+  'sleeping_sessions': ?sleepingSessions,
+  'tracker_owed': ?trackerOwed,
 
   'rate_limits': ?rateLimits,
 };

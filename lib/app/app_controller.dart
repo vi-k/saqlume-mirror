@@ -1624,6 +1624,35 @@ final class AppController extends ChangeNotifier {
         payload: {'project': project, 'ids': ids},
       );
 
+  /// Takes every note out of the tracker's box of the sleeping [holder]
+  /// (`claude <id>`, `codex <thread>`), the window having woken it to type
+  /// them in: `tracker_notes_take` (task 277). Each text is as the hook's
+  /// bridge would give it, `Saqlume: ` first. None when the box is empty.
+  /// Refusals reach the caller as [HelperProtocolException].
+  Future<List<String>> trackerNotesTake(String holder) async {
+    final answer = await _client.request<Map<String, Object?>>(
+      type: 'tracker_notes_take',
+      payload: {'holder': holder},
+    );
+    return switch (answer['notes']) {
+      final List<Object?> notes => [
+        for (final note in notes)
+          if (note is String && note.isNotEmpty) note,
+      ],
+      _ => const [],
+    };
+  }
+
+  /// Puts [notes] taken by [trackerNotesTake] back into [holder]'s box,
+  /// its console having dropped them: `tracker_notes_return` (task 277).
+  /// They wake nobody again. Refusals reach the caller as
+  /// [HelperProtocolException].
+  Future<void> trackerNotesReturn(String holder, List<String> notes) =>
+      _client.request<Map<String, Object?>>(
+        type: 'tracker_notes_return',
+        payload: {'holder': holder, 'notes': notes},
+      );
+
   /// What the rules are and what each is running at.
   ///
   /// The helper is asked rather than told: it owns the facts, this side owns the

@@ -81,6 +81,8 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case trackerAnalytics = "tracker_analytics"
     case trackerEventsSeen = "tracker_events_seen"
     case trackerEventsMissed = "tracker_events_missed"
+    case trackerNotesTake = "tracker_notes_take"
+    case trackerNotesReturn = "tracker_notes_return"
     case trackerWorkflow = "tracker_workflow"
     case describeTracker = "describe_tracker"
     case postTask = "post_task"
@@ -602,6 +604,16 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// once, not at the end of its patience (tasks 178 and 180). Refused to
     /// any caller but the window.
     case trackerEventsMissed(project: String, ids: [String])
+    /// The window takes every note waiting in the tracker's box of
+    /// [holder], a session asleep it woke, to type them into its console:
+    /// removed as the hook bridge removes them. Until the session reads an
+    /// item it was woken about, it is not owed again (task 277). Refused to
+    /// any caller but the window.
+    case trackerNotesTake(holder: LeaseHolder)
+    /// The window could not type [notes] it took for [holder]: they go back
+    /// into its box, waking it no more (task 277). Refused to any caller but
+    /// the window.
+    case trackerNotesReturn(holder: LeaseHolder, notes: [String])
     /// The owner's window looks at the workflow files or changes one: the
     /// owner's own (`workflow.md` in the helper's folder) or `project`'s
     /// `.tracker/workflow.md`, which is changed by a commit of its tracker.
@@ -774,6 +786,8 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .trackerAnalytics: .trackerAnalytics
         case .trackerEventsSeen: .trackerEventsSeen
         case .trackerEventsMissed: .trackerEventsMissed
+        case .trackerNotesTake: .trackerNotesTake
+        case .trackerNotesReturn: .trackerNotesReturn
         case .trackerWorkflow: .trackerWorkflow
         case .describeTracker: .describeTracker
         case .postTask: .postTask

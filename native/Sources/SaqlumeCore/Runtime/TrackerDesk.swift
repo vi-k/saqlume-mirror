@@ -1538,6 +1538,11 @@ actor TrackerDesk {
     /// daemon's word, for the desk sees no processes. An event for a holder
     /// that is gone goes into the feed instead (`cycleEvent`).
     private let isLive: @Sendable (String) -> Bool
+    /// Whether what a header's `session` names sleeps: no process, and a
+    /// grey row of its conversation the owner's (task 277). Such a holder
+    /// is live (`isLive` says so too) by its id when the process recorded
+    /// for it is gone (`heardLive`).
+    private let isAsleep: @Sendable (String) -> Bool
     /// Whether a process runs: the daemon's word, from the cycle's table. A
     /// holder whose process runs is that process's alone, and lives
     /// (`heldBy`, task 179).
@@ -1563,6 +1568,7 @@ actor TrackerDesk {
         project: String, clock: @escaping @Sendable () -> Date, zone: TimeZone,
         currentZone: (@Sendable () -> TimeZone)? = nil,
         isLive: @escaping @Sendable (String) -> Bool = { _ in true },
+        isAsleep: @escaping @Sendable (String) -> Bool = { _ in false },
         isRunning: @escaping @Sendable (ProcessIdentity) -> Bool = { _ in true },
         processUnder: @escaping @Sendable (String) -> ProcessIdentity? = { _ in nil },
         sameSession: @escaping @Sendable (String, String) -> Bool = { $0 == $1 },
@@ -1572,6 +1578,7 @@ actor TrackerDesk {
         self.project = project
         self.owedHandOvers = owedHandOvers
         self.isLive = isLive
+        self.isAsleep = isAsleep
         self.isRunning = isRunning
         self.processUnder = processUnder
         self.sameSession = sameSession
@@ -3818,6 +3825,15 @@ actor TrackerDesk {
         rescan()
         let (_, _, doc) = try readHeader(of: try item(number))
         return doc.session
+    }
+
+    /// How many entries of item [number]'s feed a session has read (the
+    /// header's `read`) and whether it is still open, read anew; nil when
+    /// the item is gone or its header broken (task 277).
+    func readMark(of number: Int) -> (read: Int, open: Bool)? {
+        rescan()
+        guard let item = current.item(number), let (_, _, doc) = try? readHeader(of: item) else { return nil }
+        return (doc.read, doc.closed == nil && doc.status != .done && doc.status != .dropped)
     }
 
     /// The holder named in the header of task or epic `number` with its
@@ -6171,10 +6187,14 @@ actor TrackerDesk {
     /// Whether the session that heard the owner's word [heard] lives: its
     /// process, when known, runs. Another process under the same id never
     /// heard it, and is told it again (the fifth review of task 179). Nil
-    /// for nobody heard.
+    /// for nobody heard. With its process gone and its conversation asleep,
+    /// it still heard it: a session unloaded is the one that wakes, and no
+    /// other process goes by the id (task 277).
     private func heardLive(_ heard: TrackerHeld?) -> Bool? {
         guard let heard else { return nil }
-        if let process = heard.process { return isRunning(process) }
+        if let process = heard.process {
+            return isRunning(process) || isAsleep(heard.id) && processUnder(heard.id) == nil
+        }
         return isLive(heard.id)
     }
 
