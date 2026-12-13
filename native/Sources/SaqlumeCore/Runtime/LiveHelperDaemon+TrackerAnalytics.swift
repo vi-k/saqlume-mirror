@@ -235,7 +235,8 @@ extension LiveHelperDaemon {
                 items.append(
                     TrackerAnalyticsItem(
                         number: row.number, title: row.title, type: row.type ?? type, entries: way,
-                        order: Self.archivedOrder(row, cycle: cycle)))
+                        order: Self.archivedOrder(row, cycle: cycle),
+                        gates: row.cycle.map { Set($0.filter(\.gate).map(\.id)) }))
             }
             return (items, unread)
         }.value
@@ -554,6 +555,20 @@ extension LiveHelperDaemon {
         func count(_ count: TrackerAnalyticsCount?) -> JSONValue {
             .object(["count": number(count?.count ?? 0), "items": items(count?.items ?? [])])
         }
+        func reviewers(_ reviewers: [TrackerAnalyticsReviewer]) -> JSONValue {
+            .array(
+                reviewers.map { reviewer in
+                    .object([
+                        "model": .string(cutWords(reviewer.model)), "rounds": number(reviewer.rounds),
+                        "first_rounds": number(reviewer.firstRounds), "first_defects": number(reviewer.firstDefects),
+                        "findings": number(reviewer.findings), "defects": number(reviewer.defects),
+                        "followed": number(reviewer.followed), "found_more": number(reviewer.foundMore),
+                        "items": items(reviewer.items), "first_items": items(reviewer.firstItems),
+                        "finding_items": items(reviewer.findingItems),
+                        "followed_items": items(reviewer.followedItems),
+                    ])
+                })
+        }
         func share(_ share: TrackerAnalyticsShare) -> JSONValue {
             .object(["hits": number(share.hits), "cases": number(share.cases), "items": items(share.items)])
         }
@@ -568,11 +583,17 @@ extension LiveHelperDaemon {
                 "limited": count(figures.limited),
                 "defects_by_round": counts(figures.defectsByRound) { String($0) },
                 "first_rounds": count(figures.firstRounds),
+                "results": count(figures.results),
                 "verdicts": counts(figures.byVerdict) { $0.rawValue },
                 "rules": .object(
                     Dictionary(
                         uniqueKeysWithValues: rules.map { rule, verdicts in
                             (rule, .object(Dictionary(uniqueKeysWithValues: verdicts.map { ($0.key.rawValue, number($0.value)) })))
+                        })),
+                "rule_items": .object(
+                    Dictionary(
+                        uniqueKeysWithValues: rules.keys.map { rule in
+                            (rule, counts(figures.ruleItems[rule] ?? [:]) { $0.rawValue })
                         })),
                 "silent": count(figures.silent),
                 "with_bar": number(figures.withBar),
@@ -590,9 +611,10 @@ extension LiveHelperDaemon {
                 "advised": share(figures.advised),
                 "closed": counts(figures.closed) { $0.rawValue },
                 "closed_all": count(figures.closedAll),
+                "untyped": count(figures.untyped),
                 "hours": figures.hours.map(JSONValue.number) ?? .null,
                 "wait_share": figures.waitShare.map(JSONValue.number) ?? .null,
-                "timed": number(figures.timed),
+                "timed": count(figures.timed),
             ])
         }
         // The returns with words the marks leave: as the feed writes the
@@ -686,19 +708,12 @@ extension LiveHelperDaemon {
                         "stage": change.stage.map(JSONValue.string) ?? .null,
                     ])
                 }),
-            "reviewers": .array(
-                analytics.reviewers.map { reviewer in
-                    .object([
-                        "model": .string(cutWords(reviewer.model)), "rounds": number(reviewer.rounds),
-                        "first_rounds": number(reviewer.firstRounds), "first_defects": number(reviewer.firstDefects),
-                        "findings": number(reviewer.findings), "defects": number(reviewer.defects),
-                        "followed": number(reviewer.followed), "found_more": number(reviewer.foundMore),
-                        "items": items(reviewer.items),
-                    ])
-                }),
+            "reviewers": reviewers(analytics.reviewers),
+            "previous_reviewers": analytics.previousReviewers.map(reviewers) ?? .null,
             "gates": .array(analytics.gates.map(JSONValue.string)),
             "stages": .array(stages),
             "bar_known": .bool(analytics.barKnown),
+            "bar_since": moment(analytics.barSince),
             "rules": .array(rules),
         ] }
         // What the answer takes without the lists: they share the rest.

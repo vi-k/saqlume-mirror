@@ -353,6 +353,87 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
         XCTAssertEqual(results().last?.findings, [finding])
     }
 
+    // A result is corrected after the task went on from review: the
+    // owner's later answer changes a verdict (review of task 269, finding
+    // 2). A new round there is still refused.
+    func testAResultIsCorrectedAfterTheTaskWentOn() async throws {
+        let desk = try await working("build")
+        _ = try await desk.apply(step("review"))
+        _ = try await desk.apply(review(1, findings: [TrackerFinding(title: "А", verdict: .defect, rule: nil, fate: .offer)]))
+        _ = try await desk.apply(step("trial"))
+        let finding = TrackerFinding(title: "А", verdict: .notDefect, rule: "Н3", fate: .none)
+        _ = try await desk.apply(review(1, findings: [finding], bar: ["Н3"], corrected: true))
+        XCTAssertEqual(value("stage"), "trial")
+        XCTAssertEqual(value("reviewed"), "review 1")
+        XCTAssertTrue(notes().last?.hasPrefix("findings corrected of round 1 at stage review by a") == true)
+        XCTAssertEqual(results().map(\.findings), [[finding]])
+        let wrong = await refusal(desk, review(2, corrected: true))
+        XCTAssertEqual(wrong, .noRound(1, accepts: nil, last: 1, corrected: true))
+        guard case .noRound? = await refusal(desk, review(2)) else { return XCTFail("a new round off review") }
+    }
+
+    // After the owner's Return, which counts the stage anew, the last
+    // result is still corrected (review of task 269, round 2, finding 1).
+    func testAResultIsCorrectedAfterTheOwnersReturn() async throws {
+        let desk = try await working("build")
+        _ = try await desk.apply(step("review"))
+        _ = try await desk.apply(review(1, findings: [TrackerFinding(title: "А", verdict: .defect, rule: nil, fate: .offer)]))
+        _ = try await desk.apply(step("trial"))
+        _ = try await desk.apply(.returnToStage(number: 1, stage: "build", text: nil, workflow: workflow))
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: a, status: .working, slug: nil, expecting: nil, workflow: workflow))
+        XCTAssertEqual(value("stage"), "build")
+        let finding = TrackerFinding(title: "А", verdict: .notDefect, rule: "Н3", fate: .none)
+        _ = try await desk.apply(review(1, findings: [finding], bar: ["Н3"], corrected: true))
+        XCTAssertTrue(notes().last?.hasPrefix("findings corrected of round 1 at stage review by a") == true)
+        XCTAssertEqual(results().map(\.findings), [[finding]])
+    }
+
+    // The owner took findings off the stage since: its last result is
+    // still corrected (review of task 269, round 3, finding 1); a new round
+    // there is no longer asked.
+    func testAResultIsCorrectedAfterTheWorkflowDroppedFindings() async throws {
+        let desk = try await working("build")
+        _ = try await desk.apply(step("review"))
+        _ = try await desk.apply(review(1, findings: [TrackerFinding(title: "А", verdict: .defect, rule: nil, fate: .offer)]))
+        _ = try await desk.apply(step("trial"))
+        let text = """
+            # Task
+
+            ## Build {id: build}
+            Build it.
+
+            ## Review {id: review, rounds: 2}
+            Review it.
+
+            ## Trial {id: trial, gate}
+            Try it.
+
+            ## Verify {id: verify}
+            Check it.
+
+            ## Acceptance {id: acceptance, gate}
+            Hand it over.
+            """
+        guard case let .success(parsed) = TrackerWorkflow.parse(text) else { return XCTFail("the workflow") }
+        let dropped = TrackerWorkflowChoice(workflow: parsed, origin: .project, files: [], standardIsNewer: false)
+        func post(_ round: Int, _ findings: [TrackerFinding], corrected: Bool) -> TrackerChange {
+            .agentReview(
+                number: 1, by: a,
+                review: TrackerReviewPost(
+                    round: round, reviewer: "codex", model: "gpt-6.2-sol", effort: "xhigh", author: "claude-opus-5-5",
+                    findings: findings, bar: ["Н3"], corrected: corrected),
+                workflow: dropped)
+        }
+        let finding = TrackerFinding(title: "А", verdict: .notDefect, rule: "Н3", fate: .none)
+        _ = try await desk.apply(post(1, [finding], corrected: true))
+        XCTAssertEqual(results().map(\.findings), [[finding]])
+        XCTAssertEqual(results().last?.stage, "review")
+        guard case .noRound? = await refusal(desk, post(2, [], corrected: false)) else {
+            return XCTFail("a new round where none is asked")
+        }
+    }
+
     // No round open: the next round's result is the step onto the stage the
     // session forgot, begun and closed at once (#169).
     func testAForgottenStepIsBegunAndClosed() async throws {

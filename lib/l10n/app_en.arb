@@ -9897,7 +9897,7 @@
   "@trackerAnalyticsTimesHint": {
     "description": "Under the heading of the block Times."
   },
-  "trackerAnalyticsType": "{type, select, feature{features} bug{bugs} other{tech debt}}",
+  "trackerAnalyticsType": "{type, select, feature{features} bug{bugs} debt{tech debt} other{no type}}",
   "@trackerAnalyticsType": {
     "description": "A bar of the closed tasks of a type.",
     "placeholders": {
@@ -9918,6 +9918,10 @@
         "type": "String"
       }
     }
+  },
+  "trackerAnalyticsBeforeTasks": "In the period before:",
+  "@trackerAnalyticsBeforeTasks": {
+    "description": "Over the tasks of the period before, under those of the period a number opens."
   },
   "trackerAnalyticsMore": "and {count} more",
   "@trackerAnalyticsMore": {

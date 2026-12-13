@@ -716,6 +716,9 @@ final class TrackerHistoryTests: XCTestCase {
     /// after stdout, a git that filled stderr first would wait forever.
     /// The script itself writes both, and a watch of its own kills it after
     /// 30 s: a reading gone wrong fails here rather than hangs the run.
+    /// The watch is waited for with stderr shut: a shell that sees its job
+    /// end before it exits says «Terminated» on stderr (the mirror's CI,
+    /// 2026-12-13).
     func testRunReadsBothPipesWholeWithTheExitStatus() throws {
         try standIn(
             """
@@ -725,7 +728,7 @@ final class TrackerHistoryTests: XCTestCase {
             watch=$!
             printf %s "$e" >&2
             printf %s "$o"
-            kill $watch
+            { kill $watch && wait $watch; } 2>/dev/null
             exit 3
             """)
 

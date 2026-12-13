@@ -17,7 +17,7 @@ final class TrackerAnalyticsPayloadTests: XCTestCase {
         TrackerAnalytics(
             from: nil, to: moment, before: nil, step: .week, figures: figures, previous: nil,
             openOffers: TrackerAnalyticsCount(), rows: [], changes: changes, reviewers: [], gates: [],
-            barKnown: true, returns: [:])
+            barKnown: true, barSince: moment, returns: [:])
     }
 
     private func field(_ value: JSONValue?, _ name: String) -> JSONValue? {
@@ -133,6 +133,51 @@ final class TrackerAnalyticsPayloadTests: XCTestCase {
         XCTAssertLessThan(items.count, 30_000)
         guard case let .array(findings)? = payload["findings"] else { return XCTFail("no findings") }
         XCTAssertEqual(findings.count, 1)
+    }
+
+    // The tasks behind every number go with it: closed with no type, the
+    // medians', each point of the bar's by verdict; and since when the bar
+    // is known (review of task 269, findings 9, 13 and 15).
+    func testTheAnswerNamesTheTasksBehindEveryNumber() throws {
+        var figures = TrackerAnalyticsFigures()
+        figures.untyped.add(4)
+        figures.timed.add(4)
+        figures.timed.add(2)
+        figures.byRule = ["Д1": [.defect: 2]]
+        figures.ruleItems["Д1", default: [:]][.defect, default: TrackerAnalyticsCount()].add(3, 2)
+        let payload = LiveHelperDaemon.analyticsPayload(
+            analytics(figures), cycle: nil, notes: [:], titles: [:], zone: zone)
+        let shown = payload["figures"]
+        XCTAssertEqual(field(shown, "untyped"), .object(["count": .number(1), "items": .array([.number(4)])]))
+        XCTAssertEqual(field(field(shown, "timed"), "items"), .array([.number(4), .number(2)]))
+        XCTAssertEqual(
+            field(field(field(shown, "rule_items"), "Д1"), "defect"),
+            .object(["count": .number(2), "items": .array([.number(3)])]))
+        XCTAssertEqual(payload["bar_since"], .string(ISO8601DateFormatter().string(from: moment)))
+    }
+
+    // Review of task 269, round 3: the results handed (finding 3) and the
+    // reviewers of the period before (finding 4) go out too.
+    func testTheAnswerHasTheResultsAndThePreviousReviewers() throws {
+        var figures = TrackerAnalyticsFigures()
+        figures.results.add(5)
+        var shown = analytics(figures)
+        var old = TrackerAnalyticsReviewer(model: "old-model xhigh")
+        old.rounds = 1
+        old.firstItems = [45]
+        shown.previousReviewers = [old]
+        let payload = LiveHelperDaemon.analyticsPayload(shown, cycle: nil, notes: [:], titles: [:], zone: zone)
+        XCTAssertEqual(
+            field(payload["figures"], "results"), .object(["count": .number(1), "items": .array([.number(5)])]))
+        guard case let .array(before)? = payload["previous_reviewers"] else {
+            return XCTFail("no reviewers of the period before")
+        }
+        XCTAssertEqual(field(before.first, "model"), .string("old-model xhigh"))
+        XCTAssertEqual(field(before.first, "first_items"), .array([.number(45)]))
+        XCTAssertEqual(
+            LiveHelperDaemon.analyticsPayload(analytics(figures), cycle: nil, notes: [:], titles: [:], zone: zone)[
+                "previous_reviewers"],
+            .null)
     }
 
     // Codex review of task 165, round 4, finding 9; round 5, finding 8: a

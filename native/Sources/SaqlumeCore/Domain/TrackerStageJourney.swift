@@ -14,6 +14,11 @@ struct TrackerStageWait: Equatable, Sendable {
     let from: Date
     var to: Date?
     var end: TrackerWaitEnd?
+    /// The session withdrew this handing over with no change asked, though
+    /// the owner's words had ended the wait before: the next handing goes
+    /// on with it (task 269's design; review of task 269, round 2,
+    /// finding 3).
+    var withdrawn = false
 }
 
 /// How a gate was passed: the owner's Accept stage, their words a session
@@ -213,6 +218,11 @@ struct TrackerStageJourney: Equatable, Sendable {
             } else if text.hasPrefix("ready for review by ") {
                 handOver(at)
             } else if text.hasPrefix("review withdrawn by ") {
+                if let last = journey.visits.indices.last, journey.visits[last].left == nil,
+                    let wait = journey.visits[last].waits.indices.last
+                {
+                    journey.visits[last].waits[wait].withdrawn = true
+                }
                 endWait(at, .withdrawn)
             } else if text.hasPrefix("review withdrawn for rework by ") {
                 rework(at)

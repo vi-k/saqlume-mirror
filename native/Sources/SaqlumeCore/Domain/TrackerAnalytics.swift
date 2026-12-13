@@ -11,6 +11,9 @@ struct TrackerAnalyticsItem: Equatable, Sendable {
     /// The keys of the cycle the task went by, in order: an archived one's
     /// as its row keeps them. Nil reads no step as a return but the owner's.
     var order: [String]? = nil
+    /// The gates of the cycle it went by: an archived one's as its row
+    /// keeps them; nil reads them from the workflow now.
+    var gates: Set<String>? = nil
 }
 
 /// A rule of a stage the owner made of their words, with the moment it was
@@ -132,6 +135,9 @@ struct TrackerAnalyticsFigures: Equatable, Sendable {
     var byRounds: [Int: TrackerAnalyticsCount] = [:]
     var limited = TrackerAnalyticsCount()
     var defectsByRound: [Int: TrackerAnalyticsCount] = [:]
+    /// The results handed, of tasks not dropped: a clean later round is
+    /// review too (review of task 269, round 3, finding 3).
+    var results = TrackerAnalyticsCount()
     var firstRounds = TrackerAnalyticsCount()
     // The bar: findings by verdict and by point, the findings it said
     // nothing of where it was known, the points of the bars handed that
@@ -139,8 +145,12 @@ struct TrackerAnalyticsFigures: Equatable, Sendable {
     var findings: [TrackerAnalyticsFinding] = []
     var byVerdict: [TrackerFindingVerdict: TrackerAnalyticsCount] = [:]
     var byRule: [String: [TrackerFindingVerdict: Int]] = [:]
+    /// The tasks behind each count of [byRule].
+    var ruleItems: [String: [TrackerFindingVerdict: TrackerAnalyticsCount]] = [:]
     var silent = TrackerAnalyticsCount()
     var withBar = 0
+    /// The tasks of the [withBar] findings.
+    var withBarItems: [Int] = []
     var unused: [String] = []
     // What reached the owner.
     var gates: [TrackerAnalyticsGate] = []
@@ -153,9 +163,12 @@ struct TrackerAnalyticsFigures: Equatable, Sendable {
     // take to the close, and the median share of it waiting for the owner.
     var closed: [TrackerTaskType: TrackerAnalyticsCount] = [:]
     var closedAll = TrackerAnalyticsCount()
+    /// Closed done with no type said, nor in its row nor in its header.
+    var untyped = TrackerAnalyticsCount()
     var hours: Double?
     var waitShare: Double?
-    var timed = 0
+    /// The tasks the two medians are of: closed done with a take before.
+    var timed = TrackerAnalyticsCount()
 }
 
 /// One point of a row: the step it starts at, its value (a share, a mean
@@ -200,6 +213,11 @@ struct TrackerAnalyticsReviewer: Equatable, Sendable {
     var followed = 0
     var foundMore = 0
     var items: [Int] = []
+    /// The tasks behind its first rounds, its findings and its rounds a
+    /// next one followed (review of task 269, round 2, finding 8).
+    var firstItems: [Int] = []
+    var findingItems: [Int] = []
+    var followedItems: [Int] = []
 }
 
 /// The analytics of a project's tracker (task 269): what review, the bar,
@@ -219,10 +237,16 @@ struct TrackerAnalytics: Equatable, Sendable {
     let rows: [TrackerAnalyticsRow]
     let changes: [TrackerAnalyticsChange]
     let reviewers: [TrackerAnalyticsReviewer]
+    /// The reviewers of the period before; nil for all time (review of
+    /// task 269, round 3, finding 4).
+    var previousReviewers: [TrackerAnalyticsReviewer]? = nil
     /// The gates the owner looks at the work at, in the cycle's order.
     let gates: [String]
     /// Some result handed a bar: the bar's block has something to show.
     let barKnown: Bool
+    /// The first result that handed a bar: a finding of no point from it
+    /// on is one the bar said nothing of.
+    let barSince: Date?
     /// The returns to each stage and the changes asked at it, of all time,
     /// of tasks not dropped: what a rule's «returns after» counts by.
     let returns: [String: [TrackerStageReturnTime]]
@@ -236,6 +260,9 @@ struct TrackerAnalytics: Equatable, Sendable {
     ) -> TrackerAnalytics {
         let facts = items.map { Facts($0, cycle: cycle, zone: zone) }
         let gates = watchedGates(cycle)
+        // A finding is one the bar said nothing of from the first result
+        // that handed a bar on: a result handing none still had it.
+        let barSince = facts.flatMap { $0.results.filter { !$0.result.bar.isEmpty }.map(\.at) }.min()
         let from: Date?
         switch period {
         case let .days(days): from = now.addingTimeInterval(-Double(days) * 86_400)
@@ -249,17 +276,23 @@ struct TrackerAnalytics: Equatable, Sendable {
         let step = from == nil && span <= 7 * 86_400 ? .week : TrackerAnalyticsStep.of(span: span)
         // The period goes to now and takes what happened this very moment;
         // the one before ends where it begins.
-        let figures = Self.figures(facts, from: from, to: now, gates: gates, through: true)
-        let previous = before.map { Self.figures(facts, from: $0, to: from ?? now, gates: gates) }
+        let figures = Self.figures(facts, from: from, to: now, gates: gates, barSince: barSince, through: true)
+        let previous = before.map { Self.figures(facts, from: $0, to: from ?? now, gates: gates, barSince: barSince) }
         var steps = Int((max(span, 1) / step.seconds).rounded(.up))
         steps = min(max(steps, 1), mostSteps)
-        let starts = (0..<steps).map { now.addingTimeInterval(-Double(steps - $0) * step.seconds) }
+        // The first step is cut at the period's start: thirty days are
+        // five weeks but the first, and nothing before the period counts.
+        let starts = (0..<steps).map { place -> Date in
+            let start = now.addingTimeInterval(-Double(steps - place) * step.seconds)
+            return from.map { max($0, start) } ?? start
+        }
         let buckets = starts.enumerated().map { place, start in
             (
                 start,
                 Self.figures(
-                    facts, from: start, to: start.addingTimeInterval(step.seconds), gates: gates,
-                    through: place == starts.count - 1)
+                    facts, from: start,
+                    to: now.addingTimeInterval(-Double(steps - place - 1) * step.seconds), gates: gates,
+                    barSince: barSince, through: place == starts.count - 1)
             )
         }
         let open = facts.flatMap { fact in
@@ -269,8 +302,9 @@ struct TrackerAnalytics: Equatable, Sendable {
             from: from, to: now, before: before, step: step, figures: figures, previous: previous,
             openOffers: TrackerAnalyticsCount(count: open.count, items: Array(Set(open)).sorted(by: >)),
             rows: rows(buckets, gates: gates), changes: changes(facts, rules: rules),
-            reviewers: reviewers(facts, from: from, to: now), gates: gates,
-            barKnown: facts.contains { $0.results.contains { !$0.result.bar.isEmpty } },
+            reviewers: reviewers(facts, from: from, to: now, through: true),
+            previousReviewers: before.map { reviewers(facts, from: $0, to: from ?? now) }, gates: gates,
+            barKnown: barSince != nil, barSince: barSince,
             returns: returns(facts))
     }
 
@@ -324,20 +358,28 @@ struct TrackerAnalytics: Equatable, Sendable {
             isEpic = item.isEpic
             let order = item.order ?? cycle?.order
             journey = item.isEpic ? TrackerStageJourney() : TrackerStageJourney.read(item.entries, order: order, zone: zone)
-            let asking = Set(cycle?.stages.filter(\.limits.findings).map(\.id) ?? [])
+            // The stages asking results: those the task's own results were
+            // handed on, so a workflow changed since does not rewrite how a
+            // closed task went (review of task 269, round 1, finding 8;
+            // round 2, finding 5). With no result, nothing of review counts.
+            let asking = Set(item.entries.compactMap { TrackerFormat.reviewResult(in: $0)?.stage })
+            func isGate(_ key: String) -> Bool { item.gates?.contains(key) ?? (cycle?.stage(key)?.gate == true) }
             // The series: the owner's Return, and a step back from a gate
             // after the first stage asking results, begin a new one.
             let review = order?.firstIndex { asking.contains($0) }
             let breakers: Set<String> = {
-                guard let order, let review, let cycle else { return [] }
-                return Set(order.enumerated().filter { place, key in
-                    place > review && cycle.stage(key)?.gate == true
-                }.map(\.element))
+                guard let order, let review else { return [] }
+                return Set(order.enumerated().filter { place, key in place > review && isGate(key) }.map(\.element))
             }()
             var series = 0
             var inSeries = 0
             var stage: String?
             var latest: Date?
+            // The stages a result was handed on so far: a stage asks results
+            // only past its first round closed by one, so a limit there with
+            // none before it was met while the stage asked none, however the
+            // workflow changed later (review of task 269, round 3, finding 2).
+            var handedOn: Set<String> = []
             for entry in item.entries {
                 guard var at = TrackerFormat.moment(entry.at, zone: zone) else { continue }
                 if let latest, at < latest { at = latest }
@@ -346,6 +388,7 @@ struct TrackerAnalytics: Equatable, Sendable {
                 guard entry.author == "note" else { continue }
                 let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if let result = TrackerFormat.reviewResult(in: entry) {
+                    handedOn.insert(result.stage)
                     if result.corrected, let last = results.last {
                         results[results.count - 1] = Result(result: result, at: last.at, series: last.series, nth: last.nth)
                     } else {
@@ -379,7 +422,7 @@ struct TrackerAnalytics: Equatable, Sendable {
                     stage = key
                 } else if text.hasPrefix("ready for review by "), let head = text.range(of: ": stage "),
                     let tail = text.range(of: " reached its limit of ", range: head.upperBound..<text.endIndex),
-                    asking.contains(String(text[head.upperBound..<tail.lowerBound]))
+                    handedOn.contains(String(text[head.upperBound..<tail.lowerBound]))
                 {
                     limited = true
                 }
@@ -414,7 +457,7 @@ struct TrackerAnalytics: Equatable, Sendable {
     /// The figures of what happened from [from] (all before [to] when
     /// nil) to [to], [to] itself [through].
     static func figures(
-        _ facts: [Facts], from: Date?, to: Date, gates: [String], through: Bool = false
+        _ facts: [Facts], from: Date?, to: Date, gates: [String], barSince: Date? = nil, through: Bool = false
     ) -> TrackerAnalyticsFigures {
         func within(_ date: Date?) -> Bool {
             guard let date else { return false }
@@ -442,14 +485,19 @@ struct TrackerAnalytics: Equatable, Sendable {
             }
             guard !fact.isEpic else { continue }
             let journey = fact.journey
-            // The bar and the rounds, of dropped tasks too, by the result.
+            // The bar, of dropped tasks too, and the rounds, of tasks not
+            // dropped, by the result.
             for result in fact.results where within(result.at) {
                 let defects = result.defects
-                if defects > 0 {
-                    figures.defectsByRound[min(result.nth, 3), default: TrackerAnalyticsCount()].add(number, defects)
+                if !journey.dropped {
+                    figures.results.add(number)
+                    if defects > 0 {
+                        figures.defectsByRound[min(result.nth, 3), default: TrackerAnalyticsCount()].add(number, defects)
+                    }
+                    if result.nth == 1 { figures.firstRounds.add(number) }
                 }
-                if result.nth == 1 { figures.firstRounds.add(number) }
                 let bar = result.result.bar
+                let barKnown = !bar.isEmpty || barSince.map { result.at >= $0 } == true
                 bars.formUnion(bar)
                 for finding in result.result.findings {
                     figures.findings.append(
@@ -458,9 +506,12 @@ struct TrackerAnalytics: Equatable, Sendable {
                     if let rule = finding.rule {
                         used.insert(rule)
                         figures.byRule[rule, default: [:]][finding.verdict, default: 0] += 1
+                        figures.ruleItems[rule, default: [:]][finding.verdict, default: TrackerAnalyticsCount()]
+                            .add(number)
                     }
-                    if !bar.isEmpty {
+                    if barKnown {
                         figures.withBar += 1
+                        if !figures.withBarItems.contains(number) { figures.withBarItems.append(number) }
                         if finding.rule == nil { figures.silent.add(number) }
                     }
                 }
@@ -469,7 +520,7 @@ struct TrackerAnalytics: Equatable, Sendable {
             for stage in Set(journey.returns.map(\.to) + journey.reworks.map(\.to)).sorted() {
                 for (back, nth) in journey.returnsAndReworks(to: stage) where within(back.at) {
                     let words = back.words.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                        .filter { !$0.isEmpty }
+                        .filter { !$0.isEmpty && !Self.onlyLetsShow($0) }
                     guard !words.isEmpty, !journey.dropped else { continue }
                     figures.words.append(
                         TrackerAnalyticsWords(
@@ -483,22 +534,25 @@ struct TrackerAnalytics: Equatable, Sendable {
                 let gate = figures.gates[place].stage
                 let visits = journey.visits.filter { $0.stage == gate }
                 for visit in visits {
-                    for wait in visit.waits where within(wait.to) {
+                    for wait in Self.handings(visit) where within(wait.to) {
                         figures.gates[place].handed.add(number)
                     }
                 }
                 // Decided as the stage figures decided it: passed by the
                 // owner, changed there, left back or come to again; at the
                 // first handing over when passed once by the owner with no
-                // change asked. A gate a change to auto let go nobody judged.
+                // change asked; a withdrawal with none is no second handing. A gate a change to auto let go nobody judged.
                 if let visit = visits.first, visit.passed != .auto {
                     let reworked = journey.reworks.contains { $0.to == gate }
                     let byOwner = visit.passed?.byOwner == true
                     let decided =
                         visits.count > 1 || byOwner || reworked || journey.returns.contains { $0.from == gate }
-                    if decided, within(visit.waits.first?.to ?? visit.left) {
+                    // Dated by the end of the first handing, as the
+                    // handings are counted (review of task 269, round 2,
+                    // finding 3).
+                    if decided, within(Self.handings(visit).first?.to ?? visit.left) {
                         figures.gates[place].firstTime.add(
-                            number, hit: visits.count == 1 && byOwner && visit.handovers <= 1 && !reworked)
+                            number, hit: visits.count == 1 && byOwner && Self.handings(visit).count <= 1 && !reworked)
                     }
                 }
                 for back in journey.reworks where back.to == gate && within(back.at) {
@@ -511,7 +565,11 @@ struct TrackerAnalytics: Equatable, Sendable {
             // Review and times, by the close.
             guard let done = journey.done, within(done) else { continue }
             figures.closedAll.add(number)
-            if let type = fact.type { figures.closed[type, default: TrackerAnalyticsCount()].add(number) }
+            if let type = fact.type {
+                figures.closed[type, default: TrackerAnalyticsCount()].add(number)
+            } else {
+                figures.untyped.add(number)
+            }
             if !fact.results.isEmpty {
                 figures.reviewed.add(number)
                 figures.byRounds[min(fact.longestSeries, 3), default: TrackerAnalyticsCount()].add(number)
@@ -522,15 +580,24 @@ struct TrackerAnalytics: Equatable, Sendable {
                 hours.append(span / 3_600)
                 let waited = journey.visits.reduce(0.0) { $0 + $1.waited }
                 shares.append(min(1, waited / span))
+                figures.timed.add(number)
             }
         }
         figures.unused = bars.subtracting(used).sorted()
         figures.hours = median(hours)
         figures.waitShare = median(shares)
-        figures.timed = hours.count
         figures.words.sort { ($0.at, $0.task, $0.nth) > ($1.at, $1.task, $1.nth) }
         figures.decided.sort { ($0.item, $0.offer) > ($1.item, $1.offer) }
         return figures
+    }
+
+    /// The waits of [visit] that are handings over: one the session
+    /// withdrew with no change asked goes on in the next (task 269's
+    /// design; review of task 269, finding 7).
+    static func handings(_ visit: TrackerStageVisit) -> [TrackerStageWait] {
+        visit.waits.enumerated().filter { place, wait in
+            !(wait.end == .withdrawn || wait.withdrawn) || place == visit.waits.count - 1
+        }.map(\.element)
     }
 
     static func median(_ values: [Double]) -> Double? {
@@ -588,13 +655,13 @@ struct TrackerAnalytics: Equatable, Sendable {
                 figures.byVerdict[.defect]?.count ?? 0, figures.findings.count,
                 Array(Set(figures.findings.map(\.task))))
         case "bar_silent":
-            return share(figures.silent.count, figures.withBar, Array(Set(figures.findings.map(\.task))))
+            return share(figures.silent.count, figures.withBar, figures.withBarItems)
         case "advised":
             return share(figures.advised.hits, figures.advised.cases, figures.advised.items)
         case "hours":
             return TrackerAnalyticsPoint(
-                start: start, value: figures.hours, hits: 0, cases: figures.timed,
-                items: figures.closedAll.items.sorted(by: >))
+                start: start, value: figures.hours, hits: 0, cases: figures.timed.count,
+                items: figures.timed.sortedItems)
         default:
             let gate = key.hasPrefix("gate_first:") ? String(key.dropFirst("gate_first:".count)) : ""
             let figures = figures.gates.first { $0.stage == gate }?.firstTime ?? TrackerAnalyticsShare()
@@ -616,11 +683,17 @@ struct TrackerAnalytics: Equatable, Sendable {
             (.author, { $0.result.models.author }),
         ]
         for (kind, value) in tracks {
-            let seen = results.compactMap { task, result in value(result).map { (task, result.at, $0) } }
+            // A result that names no model is in the run too: three running
+            // are three results in a row, none of them without it.
+            let seen = results.map { task, result in (task, result.at, value(result)) }
             var current: String?
             var place = 0
             while place < seen.count {
-                let (task, at, model) = seen[place]
+                guard let model = seen[place].2 else {
+                    place += 1
+                    continue
+                }
+                let (task, at) = (seen[place].0, seen[place].1)
                 guard let was = current else {
                     current = model
                     place += 1
@@ -649,26 +722,64 @@ struct TrackerAnalytics: Equatable, Sendable {
         return changes.sorted { ($0.at, $0.kind.rawValue) < ($1.at, $1.kind.rawValue) }
     }
 
+    // MARK: The owner's words
+
+    /// The words that let the session show its work, in each language the
+    /// window speaks, and the words that may stand beside them.
+    static let showWords: Set<String> = [
+        "покажи", "покажите", "показывай", "показывайте", "показать", "show",
+    ]
+    static let showFiller: Set<String> = [
+        "да", "давай", "ок", "окей", "и", "пожалуйста", "можно", "теперь", "yes", "ok", "okay", "and", "it",
+        "me", "please", "go", "now",
+    ]
+
+    /// Whether the owner's entry [said] does no more than let the work be
+    /// shown, as «показывай», «показывай #219», «да, покажи #209 и #219»:
+    /// no reason of a change, so no words before a return (task 269, the
+    /// owner's acceptance). An entry with a remark beside it stays whole.
+    static func onlyLetsShow(_ said: String) -> Bool {
+        var shows = false
+        for word in said.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "#" }) {
+            if word.first == "#", word.dropFirst().allSatisfy(\.isNumber), word.count > 1 { continue }
+            if showWords.contains(String(word)) {
+                shows = true
+            } else if !showFiller.contains(String(word)) {
+                return false
+            }
+        }
+        return shows
+    }
+
     // MARK: Reviewers
 
     /// The period's results by the reviewer's model and effort, the most
     /// rounds first.
-    static func reviewers(_ facts: [Facts], from: Date?, to: Date) -> [TrackerAnalyticsReviewer] {
+    static func reviewers(
+        _ facts: [Facts], from: Date?, to: Date, through: Bool = false
+    ) -> [TrackerAnalyticsReviewer] {
         var by: [String: TrackerAnalyticsReviewer] = [:]
-        for fact in facts where !fact.isEpic {
+        // Of tasks not dropped, as review's numbers are (review of task 269,
+        // round 2, finding 4).
+        for fact in facts where !fact.isEpic && !fact.journey.dropped {
             for (place, result) in fact.results.enumerated() {
-                guard (from.map { result.at >= $0 } ?? true), result.at <= to else { continue }
+                guard (from.map { result.at >= $0 } ?? true), result.at < to || through && result.at == to
+                else { continue }
                 var reviewer = by[result.reviewer] ?? TrackerAnalyticsReviewer(model: result.reviewer)
                 reviewer.rounds += 1
                 reviewer.findings += result.result.findings.count
                 reviewer.defects += result.defects
+                func add(_ list: inout [Int]) { if !list.contains(fact.number) { list.append(fact.number) } }
                 if result.nth == 1 {
                     reviewer.firstRounds += 1
                     reviewer.firstDefects += result.defects
+                    add(&reviewer.firstItems)
                 }
+                if !result.result.findings.isEmpty { add(&reviewer.findingItems) }
                 if place + 1 < fact.results.count, fact.results[place + 1].series == result.series {
                     reviewer.followed += 1
                     if fact.results[place + 1].defects > 0 { reviewer.foundMore += 1 }
+                    add(&reviewer.followedItems)
                 }
                 if !reviewer.items.contains(fact.number) { reviewer.items.append(fact.number) }
                 by[result.reviewer] = reviewer

@@ -93,7 +93,10 @@ final class TrackerStageJourneyTests: XCTestCase {
                     to: "build", from: "trial", at: at("20:11"), stamp: "2026-12-05 20:11", byOwner: false,
                     words: ["есть ощущение, что рамка уже, чем надо"])
             ])
-        XCTAssertEqual(journey.visits[1].waits, [TrackerStageWait(from: at("20:03"), to: at("20:08"), end: .word)])
+        // The session withdrew it after the owner's words (review of task 269,
+        // round 2, finding 3).
+        XCTAssertEqual(
+            journey.visits[1].waits, [TrackerStageWait(from: at("20:03"), to: at("20:08"), end: .word, withdrawn: true)])
         XCTAssertNil(journey.visits[1].passed)
         XCTAssertEqual(journey.visits[3].passed, .words)
         XCTAssertEqual(journey.current?.stage, "review")

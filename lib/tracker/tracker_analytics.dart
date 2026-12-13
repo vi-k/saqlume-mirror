@@ -140,6 +140,7 @@ final class TrackerAnalyticsFigures {
     this.limited = TrackerAnalyticsCount.none,
     this.defectsByRound = const {},
     this.firstRounds = TrackerAnalyticsCount.none,
+    this.results = TrackerAnalyticsCount.none,
     this.verdicts = const {},
     this.rules = const {},
     this.silent = TrackerAnalyticsCount.none,
@@ -151,9 +152,11 @@ final class TrackerAnalyticsFigures {
     this.advised = const TrackerAnalyticsShare(),
     this.closed = const {},
     this.closedAll = TrackerAnalyticsCount.none,
+    this.untyped = TrackerAnalyticsCount.none,
     this.hours,
     this.waitShare,
-    this.timed = 0,
+    this.timed = TrackerAnalyticsCount.none,
+    this.ruleItems = const {},
   });
 
   factory TrackerAnalyticsFigures.fromJson(Map<String, Object?> json) =>
@@ -163,6 +166,7 @@ final class TrackerAnalyticsFigures {
         limited: TrackerAnalyticsCount.fromJson(json['limited']),
         defectsByRound: _counts(json['defects_by_round']),
         firstRounds: TrackerAnalyticsCount.fromJson(json['first_rounds']),
+        results: TrackerAnalyticsCount.fromJson(json['results']),
         verdicts: _counts(json['verdicts']),
         rules: Map.unmodifiable({
           for (final MapEntry(:key, :value) in _object(json['rules']).entries)
@@ -170,6 +174,12 @@ final class TrackerAnalyticsFigures {
               for (final verdict in _object(value).entries)
                 verdict.key: _int(verdict.value),
             }),
+        }),
+        ruleItems: Map.unmodifiable({
+          for (final MapEntry(:key, :value) in _object(
+            json['rule_items'],
+          ).entries)
+            key: _counts(value),
         }),
         silent: TrackerAnalyticsCount.fromJson(json['silent']),
         withBar: _int(json['with_bar']),
@@ -185,9 +195,10 @@ final class TrackerAnalyticsFigures {
         advised: TrackerAnalyticsShare.fromJson(json['advised']),
         closed: _counts(json['closed']),
         closedAll: TrackerAnalyticsCount.fromJson(json['closed_all']),
+        untyped: TrackerAnalyticsCount.fromJson(json['untyped']),
         hours: _double(json['hours']),
         waitShare: _double(json['wait_share']),
-        timed: _int(json['timed']),
+        timed: TrackerAnalyticsCount.fromJson(json['timed']),
       );
 
   /// Tasks closed done with a result of review, and by the rounds of
@@ -203,10 +214,16 @@ final class TrackerAnalyticsFigures {
   final Map<String, TrackerAnalyticsCount> defectsByRound;
   final TrackerAnalyticsCount firstRounds;
 
+  /// The results handed, of any round: a clean later one is review too.
+  final TrackerAnalyticsCount results;
+
   /// Findings by verdict (`defect`, `not_defect`, `unconfirmed`), and by
   /// point of the bar and verdict.
   final Map<String, TrackerAnalyticsCount> verdicts;
   final Map<String, Map<String, int>> rules;
+
+  /// The tasks behind each number of [rules], by point and verdict.
+  final Map<String, Map<String, TrackerAnalyticsCount>> ruleItems;
 
   /// Findings the bar said nothing of, of the [withBar] with a bar known;
   /// all [findings]; the points of the bars handed that caught nothing.
@@ -223,14 +240,19 @@ final class TrackerAnalyticsFigures {
   final Map<String, TrackerAnalyticsCount> offers;
   final TrackerAnalyticsShare advised;
 
-  /// Tasks closed done, by type and all; the median hours from the first
-  /// take to the close and the median share of it waiting for the owner,
-  /// of the [timed] tasks.
+  /// Tasks closed done, by type, all and those with no type said; the
+  /// median hours from the first take to the close and the median share
+  /// of it waiting for the owner, of the [timed] tasks.
   final Map<String, TrackerAnalyticsCount> closed;
   final TrackerAnalyticsCount closedAll;
+  final TrackerAnalyticsCount untyped;
   final double? hours;
   final double? waitShare;
-  final int timed;
+  final TrackerAnalyticsCount timed;
+
+  /// The tasks the findings are of, whatever their verdict.
+  List<int> get findingTasks =>
+      {for (final count in verdicts.values) ...count.items}.toList();
 
   /// Of [reviewed], the share passed at the first round.
   double? get firstPass =>
@@ -453,6 +475,9 @@ final class TrackerAnalyticsReviewer {
     this.followed = 0,
     this.foundMore = 0,
     this.items = const [],
+    this.firstItems = const [],
+    this.findingItems = const [],
+    this.followedItems = const [],
   });
 
   factory TrackerAnalyticsReviewer.fromJson(Map<String, Object?> json) =>
@@ -466,6 +491,9 @@ final class TrackerAnalyticsReviewer {
         followed: _int(json['followed']),
         foundMore: _int(json['found_more']),
         items: _items(json['items']),
+        firstItems: _items(json['first_items']),
+        findingItems: _items(json['finding_items']),
+        followedItems: _items(json['followed_items']),
       );
 
   final String model;
@@ -480,6 +508,12 @@ final class TrackerAnalyticsReviewer {
   final int followed;
   final int foundMore;
   final List<int> items;
+
+  /// The tasks of its first rounds, of its findings, and of its rounds a
+  /// next one followed: what each of its numbers came of.
+  final List<int> firstItems;
+  final List<int> findingItems;
+  final List<int> followedItems;
 }
 
 /// A stage of the task cycle: its key, name and whether it is a gate.
@@ -498,9 +532,11 @@ final class TrackerAnalytics {
     this.rows = const [],
     this.changes = const [],
     this.reviewers = const [],
+    this.previousReviewers,
     this.gates = const [],
     this.stages = const [],
     this.barKnown = false,
+    this.barSince,
     this.rules = const [],
     this.findings = const [],
     this.findingsMore = 0,
@@ -534,6 +570,13 @@ final class TrackerAnalytics {
         reviewers: List.unmodifiable(
           _objects(json['reviewers']).map(TrackerAnalyticsReviewer.fromJson),
         ),
+        previousReviewers: switch (json['previous_reviewers']) {
+          final List<Object?> _ => List.unmodifiable(
+            _objects(json['previous_reviewers'])
+                .map(TrackerAnalyticsReviewer.fromJson),
+          ),
+          _ => null,
+        },
         gates: List.unmodifiable([
           for (final gate in (json['gates'] as List<Object?>? ?? const []))
             if (gate is String) gate,
@@ -547,6 +590,7 @@ final class TrackerAnalytics {
             ),
         ]),
         barKnown: json['bar_known'] == true,
+        barSince: _moment(json['bar_since']),
         rules: List.unmodifiable(
           _objects(json['rules']).map(TrackerAnalyticsRule.fromJson),
         ),
@@ -586,6 +630,9 @@ final class TrackerAnalytics {
   final List<TrackerAnalyticsChange> changes;
   final List<TrackerAnalyticsReviewer> reviewers;
 
+  /// The reviewers of the period before; null for all time.
+  final List<TrackerAnalyticsReviewer>? previousReviewers;
+
   /// The gates the owner looks at the work at, by key, in the cycle's
   /// order, and the stages of the cycle with their names.
   final List<String> gates;
@@ -593,6 +640,10 @@ final class TrackerAnalytics {
 
   /// Some result handed a bar: the bar's block has something to show.
   final bool barKnown;
+
+  /// The first result that handed a bar: a finding of no point from it on
+  /// is one the bar said nothing of.
+  final DateTime? barSince;
 
   /// The rules of every stage, with the returns after each.
   final List<TrackerAnalyticsRule> rules;

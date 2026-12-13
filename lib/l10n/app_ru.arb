@@ -2009,9 +2009,10 @@
   "trackerAnalyticsRulesTitle": "Правила из твоих слов",
   "trackerAnalyticsOffersHint": "Что ты решил о находках за рамками задач",
   "trackerAnalyticsTimesHint": "Закрытые задачи",
-  "trackerAnalyticsType": "{type, select, feature{фичи} bug{баги} other{техдолг}}",
+  "trackerAnalyticsType": "{type, select, feature{фичи} bug{баги} debt{техдолг} other{без типа}}",
   "trackerAnalyticsReviewersBy": "По моделям, за выбранный срок",
   "trackerAnalyticsReviewerColumn": "{column, select, rounds{кругов} first{дефектов за 1-й круг} share{находок — дефекты} other{пропустил дефект}}",
+  "trackerAnalyticsBeforeTasks": "В прошлом периоде:",
   "trackerAnalyticsMore": "и ещё {count}",
   "trackerAnalyticsMoreTasks": "и ещё {count, plural, one{{count} задача} few{{count} задачи} other{{count} задач}}",
   "trackerAnalyticsNow": "сейчас {value}"

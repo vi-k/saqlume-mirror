@@ -3085,15 +3085,18 @@ actor TrackerDesk {
         let post = try Self.checked(review, lastBar: results.last?.bar ?? [])
         var counts = doc.stageCounts
         // The stage: the one the task stands on when it asks results, else
-        // the one whose round is open behind it.
+        // the one whose round is open behind it; a correction, the stage of
+        // the last result handed, wherever the task went since and whatever
+        // a return reset, even a stage the workflow no longer asks results
+        // of: the owner's later answer changes a verdict (review of task 269,
+        // round 1, finding 2; round 2, finding 1; round 3, finding 1).
         let asking = cycle.stages.filter(\.limits.findings)
-        guard let stage = asking.first(where: { $0.id == doc.stage })
+        let stage = asking.first(where: { $0.id == doc.stage })
             ?? asking.first(where: { counts[$0.id]?.isOpen == true })
-        else {
+        guard let key = (post.corrected ? results.last?.stage : nil) ?? stage?.id else {
             if post.noRound != nil, results.isEmpty { throw TrackerRefusal.reviewFirst(number) }
             throw TrackerRefusal.noRound(number, accepts: nil, last: 0, corrected: post.corrected)
         }
-        let key = stage.id
         let onIt = doc.stage == key
         // A task from before findings: its round under way is open.
         func state(_ counts: [String: TrackerStageCount]) -> (begun: Int, handed: Int) {
@@ -3116,9 +3119,10 @@ actor TrackerDesk {
             }
             notes.append(TrackerFormat.noRoundNote(stage: key, by: by.name, reason: reason))
         } else if post.corrected {
-            guard handed > 0, post.round == handed else {
+            guard let last = results.last, last.stage == key, post.round == last.round else {
                 throw TrackerRefusal.noRound(
-                    number, accepts: begun > handed ? begun : nil, last: handed, corrected: true)
+                    number, accepts: begun > handed ? begun : nil, last: results.last?.round ?? handed,
+                    corrected: true)
             }
         } else if begun > handed {
             guard post.round == begun else {
@@ -3156,7 +3160,9 @@ actor TrackerDesk {
                 }
             }
             let next = begun + 1
-            let limits = stage.limits
+            guard let limits = stage?.limits else {
+                throw TrackerRefusal.noRound(number, accepts: nil, last: handed, corrected: false)
+            }
             guard TrackerStageLimits.mayBegin(round: next, count: counts[key], limit: limits) else {
                 // Past the limit: the stop of set_stage, nothing counted; the
                 // result is handed again once the owner gives one more.
@@ -3179,7 +3185,7 @@ actor TrackerDesk {
             notes.append("round \(next) of stage \(key) by \(by.name)")
         }
         if post.noRound == nil {
-            let round = post.corrected ? handed : counts[key]?.reviewed ?? begun
+            let round = post.corrected ? results.last?.round ?? handed : counts[key]?.reviewed ?? begun
             notes.append(
                 TrackerFormat.reviewNote(
                     TrackerReviewResult(

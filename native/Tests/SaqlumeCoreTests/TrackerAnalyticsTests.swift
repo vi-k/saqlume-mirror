@@ -210,6 +210,182 @@ final class TrackerAnalyticsTests: XCTestCase {
         XCTAssertEqual(figures.reviewed.count, 0)
         XCTAssertEqual(figures.closedAll.count, 0)
         XCTAssertEqual(figures.gates.map(\.handed.count), [0, 0])
+        // Nor in the rounds: its first round found a defect of work let go
+        // (review of task 269, finding 6).
+        XCTAssertNil(figures.defectsByRound[1])
+        XCTAssertEqual(figures.firstRounds.count, 0)
+        // Nor in the reviewers (review of task 269, round 2, finding 4).
+        XCTAssertEqual(count([TrackerAnalyticsItem(number: 3, entries: feed.entries)]).reviewers, [])
+    }
+
+    // A task closed with no type said counts apart: the closed by type add
+    // up to all closed (review of task 269, finding 15). The medians name
+    // the tasks they are of.
+    func testAClosedTaskWithNoTypeCountsApart() {
+        var untyped = closedTask(2, daysAgo: 2, rounds: [[]])
+        untyped.type = nil
+        let figures = count([closedTask(1, daysAgo: 3, rounds: [[]]), untyped]).figures
+        XCTAssertEqual(figures.closed[.feature]?.items, [1])
+        XCTAssertEqual(figures.untyped.items, [2])
+        XCTAssertEqual(figures.closedAll.count, 2)
+        XCTAssertEqual(figures.timed.sortedItems, [2, 1])
+    }
+
+    // The owner's «show it» is no reason of a change: it stays out of the
+    // words before a return, a remark beside it stays (task 269, the
+    // owner's acceptance: «показывай #219» in the list could make no rule).
+    func testAPermissionToShowIsNoWordBeforeAReturn() {
+        var feed = feed(daysAgo: 2)
+        feed.note("taken by a")
+        feed.note("stage build by a")
+        feed.note("stage trial by a")
+        feed.note("ready for review by a")
+        feed.owner("показывай #219")
+        feed.note("review withdrawn by a")
+        feed.owner("пусть Esc сворачивает предложения")
+        feed.note("stage build by a")
+        feed.note("stage trial by a")
+        feed.note("ready for review by a")
+        feed.owner("Да, покажи #209 и #219.")
+        feed.note("review withdrawn by a")
+        feed.note("stage build by a")
+        feed.note("stage trial by a")
+        feed.note("ready for review by a")
+        feed.owner("показывай, а стрелки убери")
+        feed.note("review withdrawn by a")
+        feed.note("stage build by a")
+        let words = count([TrackerAnalyticsItem(number: 219, entries: feed.entries)]).figures.words
+        XCTAssertEqual(words.map(\.words), ["показывай, а стрелки убери", "пусть Esc сворачивает предложения"])
+        XCTAssertTrue(TrackerAnalytics.onlyLetsShow("show it #12"))
+        XCTAssertTrue(TrackerAnalytics.onlyLetsShow("#219 показывай"))
+        XCTAssertFalse(TrackerAnalytics.onlyLetsShow("покажи, что вышло с отступом"))
+        XCTAssertFalse(TrackerAnalytics.onlyLetsShow("#219"))
+    }
+
+    // A clean later round alone in the period is review handed: it counts
+    // among the results, though no number of defects shows it (review of
+    // task 269, round 3, finding 3).
+    func testACleanLaterRoundCountsAsAResult() {
+        var feed = feed(daysAgo: 20)
+        feed.note("taken by a")
+        feed.note("stage build by a")
+        feed.note("stage review by a")
+        feed.result(1, [defect("A")])
+        var late = feed
+        late.at = now.addingTimeInterval(-86_400)
+        late.note("round 2 of stage review by a")
+        late.result(2)
+        let item = TrackerAnalyticsItem(number: 5, entries: late.entries)
+        let week = count([item], .days(7))
+        XCTAssertEqual(week.figures.results.items, [5])
+        XCTAssertEqual(week.figures.firstRounds.count, 0)
+        XCTAssertTrue(week.figures.defectsByRound.isEmpty)
+        XCTAssertEqual(week.previous?.results.count, 0)
+    }
+
+    // Two models, one in each period: the period before has its reviewers
+    // too, to set beside (review of task 269, round 3, finding 4).
+    func testThePeriodBeforeHasItsReviewers() {
+        let old = closedTask(45, daysAgo: 10, rounds: [[defect("A")]], model: "old-model")
+        let new = closedTask(46, daysAgo: 2, rounds: [[defect("B")]], model: "new-model")
+        let week = count([old, new], .days(7))
+        XCTAssertEqual(week.reviewers.map(\.model), ["new-model xhigh"])
+        XCTAssertEqual(week.previousReviewers?.map(\.model), ["old-model xhigh"])
+        XCTAssertEqual(week.previousReviewers?.first?.firstItems, [45])
+        XCTAssertNil(count([old, new], .all).previousReviewers)
+    }
+
+    // A point of «the bar said nothing» opens the tasks of the findings it
+    // counts: none from before the bar was known (review of task 269,
+    // round 2, finding 6).
+    func testThePointOfTheBarsSilenceOpensItsOwnTasks() {
+        let before = closedTask(21, daysAgo: 1.95, rounds: [[defect("A")]], bar: [])
+        let first = closedTask(22, daysAgo: 1.9, rounds: [[defect("B", "Д1")]], bar: ["Д1"])
+        let after = closedTask(23, daysAgo: 1.85, rounds: [[defect("C")]], bar: [])
+        let week = count([before, first, after], .days(7))
+        let silent = try! XCTUnwrap(week.rows.first { $0.key == "bar_silent" })
+        let point = try! XCTUnwrap(silent.points.first { $0.cases > 0 })
+        XCTAssertEqual(point.hits, 1)
+        XCTAssertEqual(point.cases, 2)
+        XCTAssertEqual(point.items, [23, 22])
+    }
+
+    // A stage the workflow gave findings since a closed task went by it:
+    // the task's limit met there before is no limit of review (review of
+    // task 269, round 2, finding 5).
+    func testFindingsMovedSinceDoNotMakeALimitOfReview() {
+        let moved: TrackerCycle = {
+            let text = """
+                # Task
+
+                ## Build {id: build, rounds: 3, findings}
+                Build it.
+
+                ## Review {id: review, rounds: 3, findings}
+                Review it.
+
+                ## Trial {id: trial, gate}
+                Try it.
+
+                ## Verify {id: verify}
+                Check it.
+
+                ## Acceptance {id: acceptance, gate}
+                Hand it over.
+                """
+            guard case let .success(parsed) = TrackerWorkflow.parse(text), let cycle = parsed.cycles[.task] else {
+                fatalError("the moved workflow does not parse")
+            }
+            return cycle
+        }()
+        var task = closedTask(2, daysAgo: 2, rounds: [[defect("A")]])
+        task.entries.insert(
+            TrackerEntry(
+                at: task.entries[1].at, author: "note",
+                text: "ready for review by a: stage build reached its limit of 3 rounds"),
+            at: 2)
+        // Moved while the task was at work: its first result on build came
+        // after the limit, which was still build's own (review of task 269,
+        // round 3, finding 2); one met after a result there was review's.
+        func onBuild(_ task: TrackerAnalyticsItem, at place: Int) -> TrackerEntry {
+            TrackerEntry(
+                at: task.entries[place - 1].at, author: "note",
+                text: TrackerFormat.reviewNote(
+                    TrackerReviewResult(
+                        round: 1, stage: "build", by: "a", reviewer: "codex",
+                        models: TrackerReviewModels(reviewer: "gpt-6.2-sol", effort: "xhigh", judge: nil, author: nil),
+                        bar: [], findings: [], corrected: false)))
+        }
+        var crossing = closedTask(3, daysAgo: 2, rounds: [[defect("A")]])
+        crossing.entries.insert(task.entries[2], at: 2)
+        crossing.entries.insert(onBuild(crossing, at: 3), at: 3)
+        var after = closedTask(4, daysAgo: 2, rounds: [[defect("A")]])
+        after.entries.insert(onBuild(after, at: 2), at: 2)
+        after.entries.insert(
+            TrackerEntry(
+                at: after.entries[2].at, author: "note",
+                text: "ready for review by a: stage build reached its limit of 3 rounds"),
+            at: 3)
+        let figures = TrackerAnalytics.count(
+            [task, crossing, after], cycle: moved, period: .days(30), now: now, zone: utc
+        ).figures
+        XCTAssertEqual(figures.reviewed.items.sorted(), [2, 3, 4])
+        XCTAssertEqual(figures.limited.items, [4])
+    }
+
+    // A result that handed no bar after the bar was known still had one:
+    // its finding of no point is one the bar said nothing of, as the page
+    // lists it (review of task 269, finding 9).
+    func testAFindingOfNoPointAfterTheBarIsSilent() {
+        let first = closedTask(1, daysAgo: 4, rounds: [[defect("A", "Д1")]], bar: ["Д1"])
+        let second = closedTask(2, daysAgo: 2, rounds: [[defect("B")]], bar: [])
+        let figures = count([first, second]).figures
+        XCTAssertEqual(figures.withBar, 2)
+        XCTAssertEqual(figures.silent.items, [2])
+        // Before any bar was handed, a finding of no point is no silence.
+        let alone = count([second]).figures
+        XCTAssertEqual(alone.withBar, 0)
+        XCTAssertEqual(alone.silent.count, 0)
     }
 
     // An epic's offers count; open ones do not.
@@ -252,6 +428,55 @@ final class TrackerAnalyticsTests: XCTestCase {
         XCTAssertEqual(figures.words.map(\.words), ["сделай кнопку синей"])
         XCTAssertEqual(figures.words.first?.stage, "trial")
         XCTAssertEqual(figures.words.first?.rework, true)
+        XCTAssertEqual(trial.handed.count, 2)
+    }
+
+    // A handing over the session withdrew with no change asked and handed
+    // again is one handing: accepted then, it is accepted at the first
+    // (task 269's design; review of task 269, finding 7).
+    func testAWithdrawalWithNoChangeIsNoSecondHanding() {
+        var feed = feed(daysAgo: 4)
+        feed.note("taken by a")
+        feed.note("stage build by a")
+        feed.note("stage review by a")
+        feed.result(1)
+        feed.note("stage trial by a")
+        feed.note("ready for review by a")
+        feed.note("review withdrawn by a")
+        feed.note("ready for review by a")
+        feed.note("stage trial accepted by owner")
+        let trial = count([TrackerAnalyticsItem(number: 4, entries: feed.entries)]).figures.gates[0]
+        XCTAssertEqual(trial.handed.count, 1)
+        XCTAssertEqual(trial.firstTime.cases, 1)
+        XCTAssertEqual(trial.firstTime.hits, 1)
+    }
+
+    // The owner's «show it» ends the wait; the session withdraws, shows and
+    // hands again: still one handing, and accepted at the first. Withdrawn
+    // in one week and accepted in the next, it counts in the week of its
+    // handing (review of task 269, round 2, finding 3).
+    func testAWithdrawalAfterTheOwnersWordsIsNoSecondHanding() {
+        var feed = feed(daysAgo: 9)
+        feed.note("taken by a")
+        feed.note("stage build by a")
+        feed.note("stage review by a")
+        feed.result(1)
+        feed.note("stage trial by a")
+        feed.note("ready for review by a")
+        feed.owner("показывай")
+        feed.note("review withdrawn by a", after: 24)
+        feed.note("ready for review by a", after: 48)
+        feed.note("stage trial accepted by owner")
+        let item = TrackerAnalyticsItem(number: 4, entries: feed.entries)
+        let all = count([item], .all).figures.gates[0]
+        XCTAssertEqual(all.handed.count, 1)
+        XCTAssertEqual(all.firstTime.hits, 1)
+        XCTAssertEqual(all.firstTime.cases, 1)
+        let week = count([item], .days(7))
+        XCTAssertEqual(week.figures.gates[0].handed.count, 1)
+        XCTAssertEqual(week.figures.gates[0].firstTime.cases, 1)
+        XCTAssertEqual(week.previous?.gates[0].handed.count, 0)
+        XCTAssertEqual(week.previous?.gates[0].firstTime.cases, 0)
     }
 
     // A rework reads apart from the returns, numbered after the returns of
@@ -321,6 +546,63 @@ final class TrackerAnalyticsTests: XCTestCase {
         XCTAssertEqual(month.rows[0].points.last.map { $0.start.addingTimeInterval(7 * 86_400) }, now)
     }
 
+    // The first step of thirty days by weeks begins at the period's start:
+    // what closed before it is not in the row (review of task 269,
+    // finding 5).
+    func testTheFirstStepBeginsAtThePeriodsStart() {
+        let month = count([closedTask(1, daysAgo: 33, rounds: [[]])], .days(30))
+        let pass = month.rows[0]
+        XCTAssertEqual(pass.points.first?.start, now.addingTimeInterval(-30 * 86_400))
+        XCTAssertEqual(pass.points[1].start, now.addingTimeInterval(-28 * 86_400))
+        XCTAssertEqual(pass.points.compactMap(\.value), [])
+        XCTAssertEqual(month.figures.reviewed.count, 0)
+    }
+
+    // An archived task's series break by the gates of the cycle it went
+    // by, and its review stage is the one its results name, though the
+    // workflow has changed since (review of task 269, finding 8).
+    func testAnArchivedTaskReadsByItsOwnCycle() {
+        let today: TrackerCycle = {
+            let text = """
+                # Task
+
+                ## Build {id: build}
+                Build it.
+
+                ## Review {id: review}
+                Review it.
+
+                ## Trial {id: trial}
+                Try it.
+
+                ## Verify {id: verify}
+                Check it.
+
+                ## Acceptance {id: acceptance, gate}
+                Hand it over.
+                """
+            guard case let .success(parsed) = TrackerWorkflow.parse(text), let cycle = parsed.cycles[.task] else {
+                fatalError("today's test workflow does not parse")
+            }
+            return cycle
+        }()
+        var feed = feed(daysAgo: 5)
+        feed.note("taken by a")
+        feed.note("stage build by a")
+        feed.note("stage review by a")
+        feed.result(1, [defect("A")])
+        feed.note("stage trial by a")
+        feed.note("stage build by a")
+        feed.note("stage review by a")
+        feed.result(2, [defect("B")])
+        let item = TrackerAnalyticsItem(
+            number: 7, entries: feed.entries, order: ["build", "review", "trial", "verify", "acceptance"],
+            gates: ["trial", "acceptance"])
+        let facts = TrackerAnalytics.Facts(item, cycle: today, zone: utc)
+        XCTAssertEqual(facts.results.map(\.series), [0, 1])
+        XCTAssertEqual(facts.results.map(\.nth), [1, 1])
+    }
+
     // MARK: Changes
 
     // A model three results running is a change, marked at the first of
@@ -347,6 +629,25 @@ final class TrackerAnalyticsTests: XCTestCase {
         XCTAssertTrue(changes.filter { $0.kind == .judge || $0.kind == .author }.isEmpty)
     }
 
+    // A result that names no judge breaks a run of another: two results of
+    // a new judge around one without are not three running (review of
+    // task 269, finding 10).
+    func testAResultWithNoModelBreaksARun() {
+        func task(_ number: Int, _ daysAgo: Double, judge: String?) -> TrackerAnalyticsItem {
+            var feed = feed(daysAgo: daysAgo)
+            feed.note("taken by a")
+            feed.note("stage review by a")
+            feed.result(1, judge: judge)
+            return TrackerAnalyticsItem(number: number, entries: feed.entries)
+        }
+        let tasks = [
+            task(1, 20, judge: "a"), task(2, 18, judge: "b"), task(3, 16, judge: nil), task(4, 14, judge: "b"),
+        ]
+        XCTAssertTrue(count(tasks, .all).changes.filter { $0.kind == .judge }.isEmpty)
+        let running = tasks + [task(5, 12, judge: "b"), task(6, 10, judge: "b")]
+        XCTAssertEqual(count(running, .all).changes.filter { $0.kind == .judge }.map(\.task), [4])
+    }
+
     // MARK: Reviewers
 
     // The results by the reviewer's model and effort: rounds, defects of
@@ -365,5 +666,11 @@ final class TrackerAnalyticsTests: XCTestCase {
         XCTAssertEqual(codex.defects, 3)
         XCTAssertEqual(codex.followed, 2)
         XCTAssertEqual(codex.foundMore, 1)
+        // Each number with its tasks (review of task 269, round 2,
+        // finding 8).
+        XCTAssertEqual(codex.firstItems, [1])
+        XCTAssertEqual(codex.findingItems, [1])
+        XCTAssertEqual(codex.followedItems, [1])
+        XCTAssertEqual(reviewers[1].findingItems, [])
     }
 }

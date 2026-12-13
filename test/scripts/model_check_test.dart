@@ -51,7 +51,10 @@ void main() {
     });
   });
 
-  test('a change runs again the worlds that read it, and only them', () async {
+  // Each change a case of its own: eleven changes of two runs each under
+  // one case's three minutes did not end at the load of a full check
+  // (2026-12-12, task 279).
+  group('a change runs again the worlds that read it, and only them:', () {
     final changes = <String, (void Function(), Set<String>)>{
       'its root module': (
         () => write('MC.tla', '---- MODULE MC ----\nEXTENDS Core\nY == 2\n'),
@@ -99,9 +102,11 @@ void main() {
     };
     for (final MapEntry(key: what, value: (change, worlds))
         in changes.entries) {
-      await ran(all);
-      change();
-      expect(await ran(all), worlds, reason: what);
+      test(what, () async {
+        expect(await ran(all), all.toSet(), reason: 'the first run');
+        change();
+        expect(await ran(all), worlds, reason: what);
+      });
     }
   });
 

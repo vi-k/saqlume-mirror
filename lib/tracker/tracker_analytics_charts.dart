@@ -59,10 +59,15 @@ class TrackerAnalyticsCharts extends StatefulWidget {
     super.key,
     required this.data,
     required this.onSince,
+    this.period,
     this.onOpenTask,
   });
 
   final TrackerAnalytics data;
+
+  /// The period chosen [data] was counted for: a new count of the same
+  /// leaves the point open, though its start has moved on.
+  final TrackerAnalyticsAsk? period;
   final ValueChanged<TrackerAnalyticsChange> onSince;
   final ValueChanged<int>? onOpenTask;
 
@@ -78,9 +83,13 @@ class _TrackerAnalyticsChartsState extends State<TrackerAnalyticsCharts> {
   @override
   void didUpdateWidget(TrackerAnalyticsCharts old) {
     super.didUpdateWidget(old);
-    // A point of another period is not this one's.
-    if (old.data.step != widget.data.step ||
-        old.data.from != widget.data.from) {
+    // A point of another period is not this one's; a new count of the
+    // same period keeps it (review of task 269, finding 12).
+    int steps(TrackerAnalytics data) =>
+        data.rows.firstOrNull?.points.length ?? 0;
+    if (old.period != widget.period ||
+        old.data.step != widget.data.step ||
+        steps(old.data) != steps(widget.data)) {
       _hover = null;
       _open = null;
     }
@@ -247,16 +256,23 @@ class _TrackerAnalyticsChartsState extends State<TrackerAnalyticsCharts> {
     final faint = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
-    final half = trackerAnalyticsStepLength(data.step).inMilliseconds / 2;
     final share = _isShare(row.key);
     double y(double value) => share ? value * 100 : value;
+    // A point stands in the middle of its step as counted: the first,
+    // cut at the period's start, and the last, to now, are shorter (review
+    // of task 269, round 2, finding 2).
+    double middle(int place) {
+      final start = row.points[place].start.millisecondsSinceEpoch;
+      final end = place + 1 < row.points.length
+          ? row.points[place + 1].start.millisecondsSinceEpoch
+          : data.to.millisecondsSinceEpoch;
+      return (start + math.max(end, start)) / 2;
+    }
+
     final spots = [
-      for (final point in row.points)
+      for (final (place, point) in row.points.indexed)
         switch (point.value) {
-          final value? => FlSpot(
-            point.start.millisecondsSinceEpoch + half,
-            y(value),
-          ),
+          final value? => FlSpot(middle(place), y(value)),
           null => FlSpot.nullSpot,
         },
     ];

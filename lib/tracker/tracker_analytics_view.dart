@@ -104,6 +104,7 @@ final class _Figure {
     this.was,
     this.amount,
     this.items = const [],
+    this.wasItems = const [],
     this.findings,
   });
 
@@ -113,9 +114,15 @@ final class _Figure {
   final String? was;
   final double? amount;
   final List<int> items;
+
+  /// The tasks the number of the period before came of.
+  final List<int> wasItems;
   final List<TrackerAnalyticsFinding>? findings;
 
-  bool get opens => items.isNotEmpty || (findings?.isNotEmpty ?? false);
+  bool get opens =>
+      items.isNotEmpty ||
+      wasItems.isNotEmpty ||
+      (findings?.isNotEmpty ?? false);
 }
 
 /// The most tasks or findings' tasks a number opens before «and N more».
@@ -220,21 +227,35 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
     try {
       final data = await widget.call(asked);
       if (!mounted) return;
-      setState(() {
-        _data = data;
-        _dataFor = asked;
-        _line = null;
-      });
+      // An answer for a choice the owner has left is not shown under the
+      // one they made: the next request is already coming.
+      if (asked == _asked) {
+        setState(() {
+          _data = data;
+          _dataFor = asked;
+          _line = null;
+        });
+      } else {
+        _stale = true;
+      }
     } on Object catch (error) {
       if (!mounted) return;
-      final words = AppLocalizations.of(context)!;
-      setState(() {
-        if (_dataFor != asked) _data = null;
-        _line = words.trackerStagesUnread(switch (error) {
-          HelperProtocolException(:final message) => message,
-          _ => error.toString(),
+      if (asked == _asked) {
+        final words = AppLocalizations.of(context)!;
+        setState(() {
+          if (_dataFor != asked) _data = null;
+          _line = words.trackerStagesUnread(switch (error) {
+            HelperProtocolException(:final message) => message,
+            // In the owner's words, as the rest of the window says it: the
+            // exception's own text is English for the log.
+            HelperDisconnectedException() => words.failureHelperDisconnected,
+            // An answer this build cannot read: no exception's text either.
+            _ => words.failureRequestFailed,
+          });
         });
-      });
+      } else {
+        _stale = true;
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -314,7 +335,9 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
     final theme = Theme.of(context);
     final small = theme.textTheme.bodySmall;
     final faint = small?.copyWith(color: theme.colorScheme.onSurfaceVariant);
-    final data = _data;
+    // Only the numbers of the choice made: those of the one left wait out
+    // of sight until its answer comes.
+    final data = _dataFor == _asked ? _data : null;
     final since = _since;
     return Column(
       key: const Key('tracker-analytics'),
@@ -431,6 +454,7 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
             TrackerAnalyticsMode.numbers => _numbers(context, words, data),
             TrackerAnalyticsMode.overTime => TrackerAnalyticsCharts(
               data: data,
+              period: _dataFor,
               onOpenTask: widget.onOpenTask,
               onSince: (change) => _choose(() {
                 _since = change.at;
@@ -572,6 +596,12 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
     double? share(int hits, int cases) => cases == 0 ? null : hits / cases;
     String ofAll(TrackerAnalyticsShare share) =>
         share.cases == 0 ? '—' : words.trackerStagesOf(share.hits, share.cases);
+    // Either period has [what]: a block empty now shows the period before
+    // with its numbers, zero now.
+    bool either(bool Function(TrackerAnalyticsFigures) what) =>
+        what(now) || (was != null && what(was));
+    List<int> wasOf(List<int> Function(TrackerAnalyticsFigures) of) =>
+        was == null ? const [] : of(was);
 
     _Figure counted(
       String key,
@@ -585,11 +615,18 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
       was: before((figures) => count(of(figures))),
       amount: (of(now)?.count ?? 0).toDouble(),
       items: of(now)?.items ?? const [],
+      wasItems: wasOf((figures) => of(figures)?.items ?? const []),
       findings: findings,
     );
 
     // Review.
-    final reviewed = now.reviewed.count > 0 || now.firstRounds.count > 0;
+    final reviewed = either(
+      (figures) =>
+          figures.reviewed.count > 0 ||
+          figures.firstRounds.count > 0 ||
+          figures.results.count > 0 ||
+          figures.defectsByRound.values.any((count) => count.count > 0),
+    );
     final review = _card(
       context,
       key: 'review',
@@ -618,6 +655,8 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
             label: words.trackerAnalyticsFirstPass,
             value: percent(now.firstPass),
             was: before((figures) => percent(figures.firstPass)),
+            items: now.reviewed.items,
+            wasItems: wasOf((figures) => figures.reviewed.items),
           ),
         ),
         _sub(context, words.trackerAnalyticsDefectsFound),
@@ -627,9 +666,14 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
               'defects:$round',
               words.trackerAnalyticsRoundsOf(int.parse(round)),
               (figures) => figures.defectsByRound[round],
+              // Only of the tasks the number counts: a dropped task's
+              // findings stay the bar's (review of task 269, round 2,
+              // finding 4).
               findings: [
                 for (final found in data.findings)
                   if (found.verdict == 'defect' &&
+                      (now.defectsByRound[round]?.items.contains(found.task) ??
+                          false) &&
                       switch (round) {
                         '1' => found.round == 1,
                         '2' => found.round == 2,
@@ -655,6 +699,8 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
                 figures.firstRounds.count,
               ),
             ),
+            items: now.firstRounds.items,
+            wasItems: wasOf((figures) => figures.firstRounds.items),
           ),
         ),
       ],
@@ -664,27 +710,35 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
     Widget? bar;
     if (data.barKnown) {
       List<_Figure> why(String verdict) {
+        int of(TrackerAnalyticsFigures? figures, String point) =>
+            figures?.rules[point]?[verdict] ?? 0;
+        // The points of either period: one that caught nothing now still
+        // shows what it caught before.
         final points =
-            [
-              for (final MapEntry(key: point, value: verdicts)
-                  in now.rules.entries)
-                if ((verdicts[verdict] ?? 0) > 0) point,
-            ]..sort((a, b) {
-              final byCount = (now.rules[b]![verdict] ?? 0).compareTo(
-                now.rules[a]![verdict] ?? 0,
-              );
-              return byCount != 0 ? byCount : a.compareTo(b);
+            {
+              for (final figures in [now, ?was])
+                for (final MapEntry(key: point, value: verdicts)
+                    in figures.rules.entries)
+                  if ((verdicts[verdict] ?? 0) > 0) point,
+            }.toList()..sort((a, b) {
+              final byCount = of(now, b).compareTo(of(now, a));
+              if (byCount != 0) return byCount;
+              final byBefore = of(was, b).compareTo(of(was, a));
+              return byBefore != 0 ? byBefore : a.compareTo(b);
             });
         return [
           for (final point in points)
             _Figure(
               key: 'rule:$verdict:$point',
               label: point,
-              value: '${now.rules[point]![verdict]}',
-              was: before(
-                (figures) => '${figures.rules[point]?[verdict] ?? 0}',
+              value: '${of(now, point)}',
+              was: before((figures) => '${of(figures, point)}'),
+              amount: of(now, point).toDouble(),
+              items: now.ruleItems[point]?[verdict]?.items ?? const [],
+              wasItems: wasOf(
+                (figures) =>
+                    figures.ruleItems[point]?[verdict]?.items ?? const [],
               ),
-              amount: (now.rules[point]![verdict] ?? 0).toDouble(),
               findings: [
                 for (final found in data.findings)
                   if (found.rule == point && found.verdict == verdict) found,
@@ -700,7 +754,9 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
         key: 'bar',
         title: words.trackerAnalyticsBar,
         hint: words.trackerAnalyticsBarHint,
-        empty: now.findings == 0 ? words.trackerAnalyticsBarNone : null,
+        empty: either((figures) => figures.findings > 0)
+            ? null
+            : words.trackerAnalyticsBarNone,
         children: [
           _inline(context, data, [
             for (final verdict in const ['defect', 'not_defect', 'unconfirmed'])
@@ -717,9 +773,16 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
               'bar_silent',
               words.trackerAnalyticsSilent,
               (figures) => figures.silent,
+              // As the helper counts them: of no point once the bar was
+              // known.
               findings: [
                 for (final found in data.findings)
-                  if (found.rule == null) found,
+                  if (found.rule == null &&
+                      switch ((found.at, data.barSince)) {
+                        (final at?, final since?) => !at.isBefore(since),
+                        _ => false,
+                      })
+                    found,
               ],
             ),
           ]),
@@ -731,6 +794,8 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
               label: words.trackerAnalyticsDefectShare,
               value: percent(now.defectShare),
               was: before((figures) => percent(figures.defectShare)),
+              items: now.findingTasks,
+              wasItems: wasOf((figures) => figures.findingTasks),
             ),
           ),
           if (defects.isNotEmpty) ...[
@@ -762,7 +827,9 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
     // What reached the owner at the gates, with their words and the rules.
     TrackerAnalyticsGate? gateBefore(TrackerAnalyticsGate gate) =>
         was?.gates.where((other) => other.stage == gate.stage).firstOrNull;
-    final handed = now.gates.any((gate) => gate.handed.count > 0);
+    final handed = either(
+      (figures) => figures.gates.any((gate) => gate.handed.count > 0),
+    );
     final noted =
         data.rules.isNotEmpty || data.words.isNotEmpty || data.wordsMore > 0;
     final gates = _card(
@@ -788,10 +855,16 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
                       }),
                 amount: gate.firstTime.value ?? 0,
                 items: gate.firstTime.items,
+                wasItems: gateBefore(gate)?.firstTime.items ?? const [],
               ),
           ], share: true),
           for (final gate in now.gates)
-            if (gate.reworks.count + gate.returns.count > 0)
+            if (gate.reworks.count + gate.returns.count > 0 ||
+                switch (gateBefore(gate)) {
+                  final before? =>
+                    before.reworks.count + before.returns.count > 0,
+                  null => false,
+                })
               _sum(
                 context,
                 data,
@@ -804,10 +877,26 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
                     gate.reworks.count,
                     gate.returns.count,
                   ),
+                  was: switch (gateBefore(gate)) {
+                    final before? => words.trackerAnalyticsWas(
+                      words.trackerAnalyticsReworksReturns(
+                        before.reworks.count,
+                        before.returns.count,
+                      ),
+                    ),
+                    null => null,
+                  },
                   items: {
                     ...gate.reworks.items,
                     ...gate.returns.items,
                   }.toList(),
+                  wasItems: switch (gateBefore(gate)) {
+                    final before? => {
+                      ...before.reworks.items,
+                      ...before.returns.items,
+                    }.toList(),
+                    null => const [],
+                  },
                 ),
                 faint: true,
               ),
@@ -817,13 +906,15 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
     );
 
     // Offers.
-    final decided = now.offers.values.fold(0, (sum, c) => sum + c.count);
+    final decided = either(
+      (figures) => figures.offers.values.any((count) => count.count > 0),
+    );
     final offers = _card(
       context,
       key: 'offers',
       title: words.trackerAnalyticsOffers,
       hint: words.trackerAnalyticsOffersHint,
-      empty: decided == 0 && data.openOffers.count == 0
+      empty: !decided && data.openOffers.count == 0
           ? words.trackerAnalyticsOffersNone
           : null,
       children: [
@@ -844,6 +935,7 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
             value: ofAll(now.advised),
             was: before((figures) => ofAll(figures.advised)),
             items: now.advised.items,
+            wasItems: wasOf((figures) => figures.advised.items),
           ),
         ),
         _sum(
@@ -872,7 +964,9 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
       key: 'times',
       title: words.trackerAnalyticsTimes,
       hint: words.trackerAnalyticsTimesHint,
-      empty: now.closedAll.count == 0 ? words.trackerAnalyticsTimesNone : null,
+      empty: either((figures) => figures.closedAll.count > 0)
+          ? null
+          : words.trackerAnalyticsTimesNone,
       children: [
         _bars(context, data, [
           for (final type in const ['feature', 'bug', 'debt'])
@@ -880,6 +974,13 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
               'closed:$type',
               words.trackerAnalyticsType(type),
               (figures) => figures.closed[type],
+            ),
+          // Closed with no type said: the bars add up to all closed.
+          if (either((figures) => figures.untyped.count > 0))
+            counted(
+              'closed:none',
+              words.trackerAnalyticsType('none'),
+              (figures) => figures.untyped,
             ),
         ]),
         _sum(
@@ -890,6 +991,8 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
             label: words.trackerAnalyticsHours,
             value: hours(now.hours),
             was: before((figures) => hours(figures.hours)),
+            items: now.timed.items,
+            wasItems: wasOf((figures) => figures.timed.items),
           ),
         ),
         _sum(
@@ -900,13 +1003,43 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
             label: words.trackerAnalyticsWaitShare,
             value: percent(now.waitShare),
             was: before((figures) => percent(figures.waitShare)),
+            items: now.timed.items,
+            wasItems: wasOf((figures) => figures.timed.items),
           ),
         ),
       ],
     );
 
-    // The reviewers, once two models gave results.
-    final reviewers = data.reviewers.length < 2
+    // The reviewers, once two models gave results in either period, each
+    // number with the period before's beside it (review of task 269,
+    // round 3, finding 4).
+    final previousReviewers = data.previousReviewers;
+    final models = <String>[
+      for (final reviewer in data.reviewers) reviewer.model,
+      for (final reviewer in previousReviewers ?? const [])
+        if (!data.reviewers.any((other) => other.model == reviewer.model))
+          reviewer.model,
+    ];
+    TrackerAnalyticsReviewer of(
+      List<TrackerAnalyticsReviewer>? list,
+      String model,
+    ) =>
+        list?.where((reviewer) => reviewer.model == model).firstOrNull ??
+        TrackerAnalyticsReviewer(model: model);
+    List<(String, List<int>)> numbers(TrackerAnalyticsReviewer reviewer) => [
+      ('${reviewer.rounds}', reviewer.items),
+      (mean(reviewer.firstDefects, reviewer.firstRounds), reviewer.firstItems),
+      (
+        percent(share(reviewer.defects, reviewer.findings)),
+        reviewer.findingItems,
+      ),
+      (
+        words.trackerStagesOf(reviewer.foundMore, reviewer.followed),
+        reviewer.followedItems,
+      ),
+    ];
+    const columns = ['rounds', 'first', 'share', 'missed'];
+    final reviewers = models.length < 2
         ? null
         : _card(
             context,
@@ -915,24 +1048,42 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
             hint: words.trackerAnalyticsReviewersBy,
             children: [
               _reviewers(context, words, data, [
-                for (final reviewer in data.reviewers)
-                  (
-                    figure: _Figure(
-                      key: 'reviewer:${reviewer.model}',
-                      label: reviewer.model,
-                      value: '${reviewer.rounds}',
-                      items: reviewer.items,
-                    ),
-                    cells: [
-                      '${reviewer.rounds}',
-                      mean(reviewer.firstDefects, reviewer.firstRounds),
-                      percent(share(reviewer.defects, reviewer.findings)),
-                      words.trackerStagesOf(
-                        reviewer.foundMore,
-                        reviewer.followed,
+                for (final model in models)
+                  if ((
+                        of(data.reviewers, model),
+                        previousReviewers == null
+                            ? null
+                            : of(previousReviewers, model),
+                      )
+                      case (final now, final before))
+                    (
+                      figure: _Figure(
+                        key: 'reviewer:$model',
+                        label: model,
+                        value: '${now.rounds}',
+                        items: now.items,
+                        wasItems: before?.items ?? const [],
                       ),
-                    ],
-                  ),
+                      cells: [
+                        for (final (place, (value, items)) in numbers(
+                          now,
+                        ).indexed)
+                          _Figure(
+                            key: 'reviewer:$model:${columns[place]}',
+                            label: '',
+                            value: value,
+                            was: before == null
+                                ? null
+                                : words.trackerAnalyticsWas(
+                                    numbers(before)[place].$1,
+                                  ),
+                            items: items,
+                            wasItems: before == null
+                                ? const []
+                                : numbers(before)[place].$2,
+                          ),
+                      ],
+                    ),
               ]),
               _faint(context, words.trackerAnalyticsReviewersHint),
             ],
@@ -1219,7 +1370,7 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
     BuildContext context,
     AppLocalizations words,
     TrackerAnalytics data,
-    List<({_Figure figure, List<String> cells})> rows,
+    List<({_Figure figure, List<_Figure> cells})> rows,
   ) {
     final theme = Theme.of(context);
     final faint = theme.textTheme.bodySmall?.copyWith(
@@ -1227,9 +1378,38 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
     );
     final body = theme.textTheme.bodyMedium;
     final open = rows
-        .map((row) => row.figure)
+        .expand((row) => [row.figure, ...row.cells])
         .where((figure) => figure.key == _open)
         .firstOrNull;
+    // A number of a model opens the tasks it came of (review of task 269,
+    // round 2, finding 8), in the look of the table's numbers.
+    Widget number(_Figure figure) => InkWell(
+      key: Key('tracker-analytics-fig-${figure.key}'),
+      borderRadius: BorderRadius.circular(4),
+      onTap: figure.opens ? () => _toggle(figure) : null,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              figure.value,
+              textAlign: TextAlign.end,
+              style: body?.copyWith(
+                decoration: figure.opens ? TextDecoration.underline : null,
+                decorationStyle: _open == figure.key
+                    ? TextDecorationStyle.solid
+                    : TextDecorationStyle.dotted,
+                color: _open == figure.key ? theme.colorScheme.primary : null,
+              ),
+            ),
+            if (figure.was case final was?)
+              Text(was, textAlign: TextAlign.end, style: faint),
+          ],
+        ),
+      ),
+    );
     Widget cell(String text, TextStyle? style, {bool first = false}) => Padding(
       padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 6),
       child: Text(
@@ -1287,7 +1467,7 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
                       ),
                     ),
                   ),
-                  for (final text in row.cells) cell(text, body),
+                  for (final figure in row.cells) number(figure),
                 ],
               ),
           ],
@@ -1332,10 +1512,10 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
         ),
       ),
     );
-    Widget more(String text) => Align(
+    Widget more(String text, {String place = ''}) => Align(
       alignment: Alignment.centerLeft,
       child: InkWell(
-        key: Key('tracker-analytics-more-${figure.key}'),
+        key: Key('tracker-analytics-more-${figure.key}$place'),
         borderRadius: BorderRadius.circular(4),
         onTap: () => setState(() => _openAll = true),
         child: Padding(
@@ -1344,12 +1524,39 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
         ),
       ),
     );
-    final findings = figure.findings;
     final children = <Widget>[];
+    void plain(List<int> numbers, {String place = ''}) {
+      final shown = _openAll ? numbers : numbers.take(trackerAnalyticsOpenMost);
+      for (final number in shown) {
+        children.add(
+          task(
+            number,
+            key: Key('tracker-analytics-task-${figure.key}$place-$number'),
+          ),
+        );
+      }
+      if (!_openAll && numbers.length > trackerAnalyticsOpenMost) {
+        children.add(
+          more(
+            words.trackerAnalyticsMore(
+              numbers.length - trackerAnalyticsOpenMost,
+            ),
+            place: place,
+          ),
+        );
+      }
+    }
+
+    final findings = figure.findings;
     if (findings != null && findings.isNotEmpty) {
       final tasks = <int, List<TrackerAnalyticsFinding>>{};
       for (final found in findings) {
         (tasks[found.task] ??= []).add(found);
+      }
+      // A task whose findings the answer had no room for is still behind
+      // the number.
+      for (final number in figure.items) {
+        tasks.putIfAbsent(number, () => []);
       }
       final shown = _openAll
           ? tasks.entries
@@ -1395,26 +1602,21 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
         );
       }
     } else {
-      final items = _openAll
-          ? figure.items
-          : figure.items.take(trackerAnalyticsOpenMost);
-      for (final number in items) {
-        children.add(
-          task(
-            number,
-            key: Key('tracker-analytics-task-${figure.key}-$number'),
+      plain(figure.items);
+    }
+    // Then the tasks the number of the period before came of.
+    if (figure.wasItems.isNotEmpty) {
+      children.add(
+        Padding(
+          padding: const EdgeInsets.only(top: 6, bottom: 2),
+          child: Text(
+            words.trackerAnalyticsBeforeTasks,
+            key: Key('tracker-analytics-before-${figure.key}'),
+            style: faint,
           ),
-        );
-      }
-      if (!_openAll && figure.items.length > trackerAnalyticsOpenMost) {
-        children.add(
-          more(
-            words.trackerAnalyticsMore(
-              figure.items.length - trackerAnalyticsOpenMost,
-            ),
-          ),
-        );
-      }
+        ),
+      );
+      plain(figure.wasItems, place: '-was');
     }
     return Padding(
       key: Key('tracker-analytics-open-${figure.key}'),

@@ -92,7 +92,7 @@ Map<String, Object?> _figures({int scale = 1}) => {
   'closed_all': _count(3, [12, 11, 10]),
   'hours': 5.5,
   'wait_share': 0.25,
-  'timed': 3,
+  'timed': _count(3, [12, 11, 10]),
 };
 
 Map<String, Object?> _full({Map<String, Object?> also = const {}}) => {
@@ -162,6 +162,9 @@ Map<String, Object?> _full({Map<String, Object?> also = const {}}) => {
       'followed': 1,
       'found_more': 0,
       'items': [12, 11],
+      'first_items': [12, 11],
+      'finding_items': [12],
+      'followed_items': [11],
     },
   ],
   'gates': ['trial', 'acceptance'],
@@ -390,11 +393,17 @@ void main() {
     expect(list, findsOneWidget);
     expect(
       find.descendant(
-        of: list,
+        of: _key('tracker-analytics-task-rounds:1-12'),
         matching: find.text('#12  Pay by card', findRichText: true),
       ),
       findsOneWidget,
     );
+    // Then the tasks of the period before, under their heading.
+    expect(
+      tester.widget<Text>(_key('tracker-analytics-before-rounds:1')).data,
+      _words.trackerAnalyticsBeforeTasks,
+    );
+    expect(_key('tracker-analytics-task-rounds:1-was-12'), findsOneWidget);
     // Under its own line, over the next.
     expect(
       tester.getTopLeft(list).dy,
@@ -407,13 +416,17 @@ void main() {
     await _press(tester, 'tracker-analytics-fig-verdict:defect');
     expect(list, findsNothing);
     final findings = _key('tracker-analytics-open-verdict:defect');
+    expect(findings, findsOneWidget);
     expect(
       find.descendant(
-        of: findings,
+        of: _key('tracker-analytics-task-verdict:defect-12'),
         matching: find.text('#12  Pay by card', findRichText: true),
       ),
       findsOneWidget,
     );
+    // A task behind the number whose findings the answer had no room
+    // for is still listed (review of task 269, finding 13).
+    expect(_key('tracker-analytics-task-verdict:defect-11'), findsOneWidget);
     expect(
       find.text('round 1 · Data loss: The file is lost on a crash'),
       findsOneWidget,
@@ -448,6 +461,23 @@ void main() {
       _words.trackerStagesUnread('no tracker'),
     );
     expect(_key('tracker-analytics-block-review'), findsNothing);
+
+    // The helper gone, or an answer it cannot read: said in the owner's
+    // words, not as the exception's English (the trial of task 269).
+    helper.refuse = const HelperDisconnectedException();
+    await tester.tap(find.text(_words.trackerAnalyticsDays(30)));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<Text>(_key('tracker-analytics-line')).data,
+      _words.trackerStagesUnread(_words.failureHelperDisconnected),
+    );
+    helper.refuse = StateError('helper_unavailable');
+    await tester.tap(find.text(_words.trackerAnalyticsAll));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<Text>(_key('tracker-analytics-line')).data,
+      _words.trackerStagesUnread(_words.failureRequestFailed),
+    );
   });
 
   testWidgets('a change of the tracker counts again, at most every five '
@@ -721,6 +751,9 @@ void main() {
   // Review of task 103, finding 3: while the numbers are asked again,
   // nothing among the notes is pressed.
   testWidgets('a rule waits for the numbers asked again', (tester) async {
+    final changes = ChangeNotifier();
+    addTearDown(changes.dispose);
+    var revision = 1;
     final helper = _Helper(
       (_) => _full(
         also: {
@@ -737,16 +770,304 @@ void main() {
         },
       ),
     );
-    await _pump(tester, helper);
+    await _pump(tester, helper, changes: changes, mark: () => revision);
     final drop = _key('tracker-stages-rule-drop-125-2026-12-05 10:20');
+    // Past the calm after the first asking: the change counts at once.
+    await tester.pump(const Duration(seconds: 6));
     helper.held = Completer<void>();
-    await tester.tap(find.text(_words.trackerAnalyticsDays(7)));
+    revision = 2;
+    changes.notifyListeners();
     await tester.pump();
+    expect(helper.asks, hasLength(2));
     expect(tester.widget<TextButton>(drop).onPressed, isNull);
     helper.held!.complete();
     helper.held = null;
     await tester.pumpAndSettle();
     expect(tester.widget<TextButton>(drop).onPressed, isNotNull);
+
+    // Another period: the numbers of the one left are not shown under it
+    // while its answer is coming (review of task 269, finding 11).
+    helper.held = Completer<void>();
+    await tester.tap(find.text(_words.trackerAnalyticsDays(7)));
+    await tester.pump();
+    expect(drop, findsNothing);
+    expect(_key('tracker-analytics-block-review'), findsNothing);
+    helper.held!.complete();
+    helper.held = null;
+    await tester.pumpAndSettle();
+    expect(helper.asks.last, const TrackerAnalyticsAsk.days(7));
+    expect(_key('tracker-analytics-block-review'), findsOneWidget);
+  });
+
+  // Review of task 269, finding 11: an answer for a period the owner has
+  // left is not shown under the one they chose.
+  testWidgets('a late answer of a period left stays out of sight', (
+    tester,
+  ) async {
+    final helper = _Helper(
+      (ask) => _full(
+        also: {
+          if (ask == const TrackerAnalyticsAsk.days(7))
+            'figures': _figures(scale: 3),
+        },
+      ),
+    );
+    await _pump(tester, helper);
+    String texts(String key) => [
+      for (final text in tester.widgetList<RichText>(
+        find.descendant(
+          of: _key('tracker-analytics-fig-$key'),
+          matching: find.byType(RichText),
+        ),
+      ))
+        text.text.toPlainText(),
+    ].join(' | ');
+    final week = helper.held = Completer<void>();
+    await tester.tap(find.text(_words.trackerAnalyticsDays(7)));
+    await tester.pump();
+    await tester.tap(find.text(_words.trackerAnalyticsAll));
+    await tester.pump();
+    // The week's answer comes while all time is chosen: not shown.
+    final all = helper.held = Completer<void>();
+    week.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(helper.asks.last, const TrackerAnalyticsAsk.all());
+    expect(_key('tracker-analytics-fig-rounds:1'), findsNothing);
+    all.complete();
+    helper.held = null;
+    await tester.pumpAndSettle();
+    expect(texts('rounds:1'), 'at the first | 2  was 4');
+  });
+
+  // Review of task 269, finding 13: every number opens the tasks it came
+  // of, now and before.
+  testWidgets('every number opens the tasks it came of', (tester) async {
+    final helper = _Helper((_) => _full());
+    await _pump(tester, helper);
+    for (final (key, now, before) in [
+      ('first_pass', [12, 11, 10], [12, 11, 10]),
+      ('first_defects', [12, 11], [12, 11]),
+      ('defect_share', [12, 11], [12, 11]),
+      ('hours', [12, 11, 10], [12, 11, 10]),
+      ('wait_share', [12, 11, 10], [12, 11, 10]),
+      ('rule:defect:Data loss', [12], <int>[]),
+    ]) {
+      await _press(tester, 'tracker-analytics-fig-$key');
+      expect(_key('tracker-analytics-open-$key'), findsOneWidget, reason: key);
+      for (final task in now) {
+        expect(
+          _key('tracker-analytics-task-$key-$task'),
+          findsOneWidget,
+          reason: '$key $task',
+        );
+      }
+      for (final task in before) {
+        expect(
+          _key('tracker-analytics-task-$key-was-$task'),
+          findsOneWidget,
+          reason: '$key was $task',
+        );
+      }
+    }
+  });
+
+  // Review of task 269, round 2: a number of a model opens the tasks it
+  // came of (finding 8); a round's defects open only the tasks the number
+  // counts, not a dropped one's (finding 4); defects of later rounds alone
+  // still show the block of review (finding 9).
+  testWidgets('a model\'s numbers open their tasks; a round opens only its '
+      'own; later rounds alone show review', (tester) async {
+    final helper = _Helper(
+      (_) => _full(
+        also: {
+          'findings': [
+            for (final task in [12, 9])
+              {
+                'task': task,
+                'round': 1,
+                'at': '2026-12-01T10:00:00Z',
+                'title': 'Lost of $task',
+                'verdict': 'defect',
+                'rule': 'Data loss',
+                'fate': 'fix',
+              },
+          ],
+        },
+      ),
+    );
+    await _pump(tester, helper);
+    await _press(
+      tester,
+      'tracker-analytics-fig-reviewer:gpt-6.2-sol xhigh:share',
+    );
+    expect(
+      _key('tracker-analytics-task-reviewer:gpt-6.2-sol xhigh:share-12'),
+      findsOneWidget,
+    );
+    expect(
+      _key('tracker-analytics-task-reviewer:gpt-6.2-sol xhigh:share-11'),
+      findsNothing,
+    );
+    await _press(tester, 'tracker-analytics-fig-reviewer:opus:rounds');
+    expect(
+      _key('tracker-analytics-task-reviewer:opus:rounds-10'),
+      findsOneWidget,
+    );
+
+    await _press(tester, 'tracker-analytics-fig-defects:1');
+    expect(find.textContaining('Lost of 12'), findsOneWidget);
+    expect(find.textContaining('Lost of 9'), findsNothing);
+
+    final late = {
+      'defects_by_round': {
+        '2': _count(1, [11]),
+      },
+      'gates': [
+        {'stage': 'trial'},
+        {'stage': 'acceptance'},
+      ],
+    };
+    helper.answer = (_) => _full(also: {'figures': late, 'previous': late});
+    await tester.tap(find.text(_words.trackerAnalyticsDays(7)));
+    await tester.pumpAndSettle();
+    expect(find.text(_words.trackerAnalyticsReviewNone), findsNothing);
+    expect(_key('tracker-analytics-fig-defects:2'), findsOneWidget);
+  });
+
+  // Review of task 269, round 3: a clean later round alone still shows
+  // review (finding 3); with a model in each period the table shows both,
+  // each number beside the period before's, opening its tasks (finding 4).
+  testWidgets('a clean later round shows review; the models of both '
+      'periods stand side by side', (tester) async {
+    final clean = {
+      'results': _count(1, [11]),
+      'gates': [
+        {'stage': 'trial'},
+        {'stage': 'acceptance'},
+      ],
+    };
+    final helper = _Helper(
+      (_) => _full(
+        also: {
+          'figures': clean,
+          'previous': clean,
+          'reviewers': [
+            {
+              'model': 'new-model',
+              'rounds': 3,
+              'first_rounds': 3,
+              'first_defects': 6,
+              'findings': 3,
+              'defects': 2,
+              'items': [46],
+              'first_items': [46],
+              'finding_items': [46],
+            },
+          ],
+          'previous_reviewers': [
+            {
+              'model': 'old-model',
+              'rounds': 1,
+              'first_rounds': 1,
+              'first_defects': 1,
+              'findings': 1,
+              'defects': 1,
+              'items': [45],
+              'first_items': [45],
+              'finding_items': [45],
+            },
+          ],
+        },
+      ),
+    );
+    await _pump(tester, helper);
+    expect(find.text(_words.trackerAnalyticsReviewNone), findsNothing);
+    expect(
+      _key('tracker-analytics-fig-reviewer:new-model:share'),
+      findsOneWidget,
+    );
+    expect(
+      _key('tracker-analytics-fig-reviewer:old-model:share'),
+      findsOneWidget,
+    );
+    expect(find.text(_words.trackerAnalyticsWas('100%')), findsOneWidget);
+    await _press(tester, 'tracker-analytics-fig-reviewer:old-model:first');
+    expect(
+      _key('tracker-analytics-task-reviewer:old-model:first-was-45'),
+      findsOneWidget,
+    );
+  });
+
+  // Review of task 269, finding 14: a block empty now still shows the
+  // period before, zero now; finding 15: tasks closed with no type have
+  // their line; finding 9: the bar said nothing of findings of no point
+  // from the first bar on, as the helper counts them.
+  testWidgets('an empty period shows the one before; closed with no type '
+      'and the bar\'s silence count as the helper does', (tester) async {
+    final empty = {
+      'gates': [
+        {'stage': 'trial'},
+        {'stage': 'acceptance'},
+      ],
+    };
+    final previous = {
+      ..._figures(scale: 2),
+      'closed_all': _count(4, [12, 11, 10, 9]),
+      'untyped': _count(1, [9]),
+    };
+    final helper = _Helper(
+      (_) => _full(also: {'figures': empty, 'previous': previous}),
+    );
+    await _pump(tester, helper);
+    String texts(String key) => [
+      for (final text in tester.widgetList<RichText>(
+        find.descendant(
+          of: _key('tracker-analytics-fig-$key'),
+          matching: find.byType(RichText),
+        ),
+      ))
+        text.text.toPlainText(),
+    ].join(' | ');
+    expect(find.text(_words.trackerAnalyticsReviewNone), findsNothing);
+    expect(texts('rounds:1'), 'at the first | 0  was 4');
+    expect(find.text(_words.trackerAnalyticsBarNone), findsNothing);
+    expect(texts('rule:defect:Data loss'), 'Data loss | 0  was 3');
+    expect(find.text(_words.trackerAnalyticsGatesNone), findsNothing);
+    expect(find.text(_words.trackerAnalyticsOffersNone), findsNothing);
+    expect(find.text(_words.trackerAnalyticsTimesNone), findsNothing);
+    expect(texts('closed:none'), 'no type | 0  was 1');
+
+    // The bar known from 1 Dec: of the two findings of no point, only the
+    // later is the bar's silence.
+    helper.answer = (_) => _full(
+      also: {
+        'bar_since': '2026-12-01T00:00:00Z',
+        'findings': [
+          {
+            'task': 11,
+            'round': 1,
+            'at': '2026-11-20T10:00:00Z',
+            'title': 'Before the bar',
+            'verdict': 'defect',
+            'fate': 'fix',
+          },
+          {
+            'task': 12,
+            'round': 1,
+            'at': '2026-12-02T10:00:00Z',
+            'title': 'After the bar',
+            'verdict': 'defect',
+            'fate': 'fix',
+          },
+        ],
+      },
+    );
+    await tester.tap(find.text(_words.trackerAnalyticsDays(7)));
+    await tester.pumpAndSettle();
+    await _press(tester, 'tracker-analytics-fig-bar_silent');
+    expect(find.textContaining('After the bar'), findsOneWidget);
+    expect(find.textContaining('Before the bar'), findsNothing);
   });
 
   // Task 165: closed tasks the history lost are said beside the choice,
@@ -900,18 +1221,28 @@ void main() {
         'opens its tasks', (tester) async {
       final helper = _Helper((_) => _full());
       final opened = <int>[];
-      await _pump(tester, helper, opened: opened);
+      final changes = ChangeNotifier();
+      addTearDown(changes.dispose);
+      var revision = 1;
+      await _pump(
+        tester,
+        helper,
+        opened: opened,
+        changes: changes,
+        mark: () => revision,
+      );
       await tester.tap(find.text(_words.trackerAnalyticsOverTime));
       await tester.pumpAndSettle();
 
-      // The point of the week from 28 Nov: its middle on the axis from
-      // 12 Nov to 12 Dec, past the room of the values on the left.
+      // The point of the last step, from 28 Nov to now: in the middle of
+      // the step as counted, not of a week (review of task 269, round 2,
+      // finding 2), on the axis from 12 Nov to 12 Dec, past the room of
+      // the values on the left.
       final chart = tester.getRect(_key('tracker-analytics-chart-first_pass'));
       final from = DateTime.utc(2026, 11, 12, 12).millisecondsSinceEpoch;
       final to = DateTime.utc(2026, 12, 12, 12).millisecondsSinceEpoch;
       final middle =
-          DateTime.utc(2026, 11, 28).millisecondsSinceEpoch +
-          const Duration(days: 7).inMilliseconds / 2;
+          (DateTime.utc(2026, 11, 28).millisecondsSinceEpoch + to) / 2;
       const left = 32.0;
       final x =
           chart.left +
@@ -949,6 +1280,18 @@ void main() {
         tester.widget<Text>(point).data,
         'Week from Nov 28: 100% — 4 of 4',
       );
+
+      // Counted again, the same thirty days from a few seconds on: the
+      // point stays open (review of task 269, finding 12).
+      helper.answer = (_) => _full(
+        also: {'from': '2026-11-12T12:00:07Z', 'to': '2026-12-12T12:00:07Z'},
+      );
+      await tester.pump(const Duration(seconds: 6));
+      revision = 2;
+      changes.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(helper.asks, hasLength(2));
+      expect(tasks, findsOneWidget);
     });
   });
 }

@@ -250,7 +250,11 @@ final class PermissionAskTests: XCTestCase {
     }
 
     /// Long lines are read in one pass: a quote never closed, a run of
-    /// names, a value that runs to the end.
+    /// names, a value that runs to the end. The bound is 3 s a line: one
+    /// pass takes 0.03 s on a developer's Mac and 0.57 s on the mirror's CI
+    /// runner beside two other shards (2026-12-13), while a quote looked
+    /// for again to the line's end from every quote takes 12 s on the same
+    /// Mac. 0.5 s failed on the runner.
     func testALongLineIsMaskedInTime() {
         let lines = [
             String(repeating: "key=\"", count: 16_000),
@@ -273,7 +277,7 @@ final class PermissionAskTests: XCTestCase {
         for line in lines {
             let start = Date()
             _ = PermissionAsk.masked(line)
-            XCTAssertLessThan(Date().timeIntervalSince(start), 0.5, String(line.prefix(12)))
+            XCTAssertLessThan(Date().timeIntervalSince(start), 3, String(line.prefix(12)))
         }
     }
 
