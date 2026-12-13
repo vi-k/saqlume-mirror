@@ -209,9 +209,11 @@ task does not close while one of its findings waits: **Accept**, **DONE**,
 buttons, and **Fix it here** among them keeps the task open for its session.
 
 **Questions.** When the choice is yours, a session asks you with its own
-answers, each on a line of its own, the one it recommends with a ★ and the
-reason on hover. Press an answer, or type your own in the field under them and
-press Enter; what you type is kept until you send it. Until you answer, the
+answers, each on a line of its own. A fresh judge has looked at the question
+first: what it found stands in yellow over the session's words, and the answer
+it recommends wears a yellow ★, with the reason on hover. Only whether to show
+a change in the window comes unjudged, in saqlume's own words. Press an
+answer, or type your own in the field under them and press Enter; what you type is kept until you send it. Until you answer, the
 session does not go on to the next stage and the stage is not accepted:
 **Accept** is quiet, and **Answer first: question 2** over it takes you to the
 question. Words in the session's console answer too: the session closes the

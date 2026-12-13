@@ -486,7 +486,8 @@ enum SaqlumeTools {
             + "question that is optional. "
             + "With review, pass recommend accept and recommend_reason, why you advise the owner to "
             + "accept, in one line: the window stars Accept, as it stars a question's advised answer. "
-            + "To advise skipping the optional stage after, ask the owner with ask_owner instead.",
+            + "To advise skipping the optional stage after, ask the owner with ask_owner instead, optional, "
+            + "with the judge's verdict, so the question does not hold the stage.",
         properties: [
             "task": taskNumber,
             "epic": epicNumber,
@@ -955,8 +956,8 @@ enum SaqlumeTools {
             + "Every question is judged first (tracker_question_no_verdict), as a finding is: see whether the "
             + "rules, the request or the design decide it, and if not give a fresh agent, neither you nor "
             + "whoever asked it, the question, its options and text, the rules, the code and the project's "
-            + "bar; ask only if the judge says to, with verdict, what it found, and recommend, the option it "
-            + "recommends. Whether to show the change in the window is asked with show: true alone: the "
+            + "bar; ask only if the judge says to, with verdict, what it found, and, with options, recommend, "
+            + "the option it recommends. Whether to show the change in the window is asked with show: true alone: the "
             + "tracker asks it in its own words, optional; ask it and hand the stage over at once. "
             + "optional: a question the owner may leave, such as which class of finding the bar is to "
             + "call: it holds nothing, and their next acceptance takes it away. "

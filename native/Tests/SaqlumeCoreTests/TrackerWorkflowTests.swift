@@ -691,11 +691,15 @@ final class TrackerWorkflowTests: XCTestCase {
                 "So too every question you ask the owner with ask_owner",
                 "Only whether to show the change goes unjudged: ask it with show: true alone.",
                 "propose to the owner to skip it with ask_owner, optional, the reason and the judge's verdict",
+                "and, when it has options, recommend, the option it advises.",
+                "skipping the next stage, ask them with ask_owner, optional, and the judge's verdict",
             ]
             case .ru: [
                 "Так же и каждый вопрос владельцу через ask_owner",
                 "Без судьи — только вопрос о показе правки: его задают одним show: true.",
                 "предложи владельцу пропустить его через ask_owner с optional, причиной и вердиктом судьи",
+                "а с вариантами и с recommend — вариант, который он советует.",
+                "Пропустить следующий этап советуй вопросом через ask_owner с optional и вердиктом судьи",
             ]
             }
             for phrase in phrases {

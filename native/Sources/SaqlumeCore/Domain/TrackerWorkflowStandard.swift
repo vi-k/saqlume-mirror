@@ -31,12 +31,14 @@ If the judge does not say to offer it, make no offer; if the judge found
 your text wrong, correct it first. So too every question you ask the owner
 with ask_owner: the judge says whether it is the owner's to decide and
 whether the options are right and whole, and you ask it with verdict, what
-the judge found, and recommend, the option it advises. Only whether to show
-the change goes unjudged: ask it with show: true alone.
+the judge found, and, when it has options, recommend, the option it
+advises. Only whether to show the change goes unjudged: ask it with show:
+true alone.
 
 Handing a stage over to the owner with set_task review, say why you advise
 them to accept: recommend accept with recommend_reason, one line. To advise
-skipping the next stage, ask them with ask_owner.
+skipping the next stage, ask them with ask_owner, optional, and the
+judge's verdict: the stage then is not held by it.
 
 # Task
 
@@ -365,13 +367,14 @@ with set_release.
 Судья не велел предлагать — не предлагай; нашёл ошибки в твоём тексте —
 сначала исправь их. Так же и каждый вопрос владельцу через ask_owner: судья
 говорит, решать ли это владельцу и верны ли и полны варианты, а ты задаёшь
-вопрос с verdict — что нашёл судья — и recommend — вариант, который он
-советует. Без судьи — только вопрос о показе правки: его задают одним
-show: true.
+вопрос с verdict — что нашёл судья, — а с вариантами и с recommend —
+вариант, который он советует. Без судьи — только вопрос о показе правки:
+его задают одним show: true.
 
 Сдавая этап владельцу через set_task review, скажи, почему советуешь
 принять: recommend accept и recommend_reason — строкой. Пропустить
-следующий этап советуй вопросом через ask_owner.
+следующий этап советуй вопросом через ask_owner с optional и вердиктом
+судьи: этап он тогда не держит.
 
 # Задача
 

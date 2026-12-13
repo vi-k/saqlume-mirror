@@ -883,10 +883,15 @@ class _ConversationOffersState extends State<ConversationOffers> {
         (aside == null ? 0 : consoleWrap(aside, wide).length) +
         presses +
         (refused == null ? 0 : consoleWrap(refused, wide).length);
+    // The text keeps a line of its own, which scrolls: else a verdict in a
+    // low room took the last line of it, and the owner chose with no word
+    // of what the choice is about (codex review of task 266, round 3).
+    final text = offerText(offer) ?? '';
+    final textShown = text.isEmpty ? 0 : 1;
     final verdictShown = verdict.isEmpty
         ? 0
-        : math.max(1, math.min(verdict.length, lines - over));
-    final least = (over + verdictShown) * cell.height;
+        : math.max(1, math.min(verdict.length, lines - over - textShown));
+    final least = (over + verdictShown + textShown) * cell.height;
     final fixed = <Widget>[
       if (offers.length > 1)
         ConsoleTabs(
@@ -981,7 +986,6 @@ class _ConversationOffersState extends State<ConversationOffers> {
           key: const ValueKey('conversation-offer-refused'),
         ),
     ];
-    final text = offerText(offer) ?? '';
     final body = text.isEmpty
         ? const SizedBox.shrink()
         : Padding(

@@ -257,6 +257,10 @@ final class MCPServerTests: XCTestCase {
         }
         let setTask = try XCTUnwrap(tools.first { $0["name"] as? String == "set_task" })
         XCTAssertTrue(try XCTUnwrap(setTask["description"] as? String).contains("a release takes only review"))
+        // The codex review of task 266, round 3: advised without optional,
+        // a skip held the acceptance until answered.
+        XCTAssertTrue(try XCTUnwrap(setTask["description"] as? String).contains(
+            "ask the owner with ask_owner instead, optional, with the judge's verdict"))
         XCTAssertTrue(SaqlumeTools.advice(for: "tracker_not_held")?.contains("take_release") == true)
     }
 

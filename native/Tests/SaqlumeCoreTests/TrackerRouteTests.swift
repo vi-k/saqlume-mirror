@@ -1476,6 +1476,12 @@ final class TrackerRouteTests: XCTestCase {
                 .task(1), question: TrackerQuestion(number: 0, title: "", text: "", by: ""), optional: true,
                 show: ["question", "verdict"]))
         XCTAssertEqual(try ask(["show": .bool(false)]), try ask([:]))
+        // A session started before the update sends the flag new to it as a
+        // string (the trial of task 266).
+        XCTAssertEqual(
+            try HelperRouteRequest.decode(kind: .askOwner, payload: ["task": .number(1), "show": .string("true")]),
+            try HelperRouteRequest.decode(kind: .askOwner, payload: ["task": .number(1), "show": .bool(true)]))
+        XCTAssertEqual(try ask(["show": .string("false")]), try ask([:]))
         for bad: [String: JSONValue] in [
             ["question": .string(" ")], ["question": .string(String(repeating: "q", count: 301))],
             ["question": .null], ["verdict": .number(1)], ["show": .string("yes")],

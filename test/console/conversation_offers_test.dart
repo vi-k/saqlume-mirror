@@ -876,6 +876,9 @@ void main() {
     testWidgets('the arrows go over the answers into the field and out of '
         'it; Enter sends the one lit, or the words typed', (tester) async {
       await show(tester, [_asked(267, 2)], start: open);
+      // Its text keeps a line, and the tab, higher than its room, opens at
+      // its foot: the title comes into sight by the scroll.
+      await tester.ensureVisible(find.text('How to show the list?'));
       await tester.tap(find.text('How to show the list?'));
       await tester.pump();
       bool lit(int option) => tester
@@ -1418,6 +1421,37 @@ void main() {
         moreOrLessEquals(scroll.bottom, epsilon: 0.5),
         reason: 'its last line comes up into the lines it has',
       );
+    });
+
+    testWidgets('in a low room a judged question keeps a line of its text, '
+        'and the card scrolls to the rest', (tester) async {
+      // The codex review of task 266, round 3: the verdict took the last
+      // line of the text, and the owner chose with no word of what about.
+      const judged = TrackerQuestion(
+        number: 2,
+        by: 'saqlume#207',
+        title: 'How to show the list?',
+        text: 'A long list is longer, but shows all.',
+        options: ['Tabs', 'One long list'],
+        recommended: 1,
+        verdict: "The owner's: the rules leave it open, and both fit.",
+      );
+      await show(
+        tester,
+        [_asked(5, 2, question: judged)],
+        start: const OffersPlace(open: true),
+        room: 120,
+        width: 400,
+      );
+      final text = tester.getRect(
+        find.byKey(
+          const ValueKey((
+            'conversation-offer-text',
+            (project: _project, item: 5, offer: 2),
+          )),
+        ),
+      );
+      expect(text.height, greaterThanOrEqualTo(lineHeight() - 0.5));
     });
 
     testWidgets('another tab\'s verdict opens at its start, whatever the '

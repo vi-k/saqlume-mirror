@@ -869,7 +869,7 @@ extension HelperRouteRequest {
             if case .release = target { throw HelperRouteValidationError.invalidPayload }
             // The tracker's own question whether to show the change (task
             // 266): the route refuses it with any of the session's words.
-            if try nullable(payload["show"], flag) == true {
+            if try nullable(payload["show"], newFlag) == true {
                 return .askOwner(
                     target, question: TrackerQuestion(number: 0, title: "", text: "", by: ""), optional: true,
                     show: asked.filter { payload[$0].map { $0 != .null } ?? false })
@@ -2091,6 +2091,17 @@ extension HelperRouteRequest {
             throw HelperRouteValidationError.invalidPayload
         }
         return type
+    }
+
+    /// A flag new to a tool, which a session that read the tool before the
+    /// update knows no type of and sends as a string: `"true"` and `"false"`
+    /// are read too (task 266: `show` came from such a session as `"true"`).
+    private static func newFlag(_ value: JSONValue?) throws -> Bool {
+        switch value {
+        case .string("true"): true
+        case .string("false"): false
+        default: try flag(value)
+        }
     }
 
     private static func flag(_ value: JSONValue?) throws -> Bool {
