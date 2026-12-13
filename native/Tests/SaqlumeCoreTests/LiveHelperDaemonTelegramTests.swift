@@ -525,7 +525,7 @@ final class LiveHelperDaemonTelegramTests: XCTestCase {
         let persistence = try await runtime.daemon.requireStore().persistence
 
         let session = try await runtime.daemon.makeTelegramSession(
-            token: "100000:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw",
+            token: "123456:fixture-token-for-the-composed-session",
             persistence: persistence
         )
 
