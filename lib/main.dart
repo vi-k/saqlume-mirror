@@ -388,7 +388,7 @@ Future<void> main() async {
         ),
       ),
       links: ConsoleLinks(
-        opener: const SystemLinkOpener(),
+        opener: SystemLinkOpener(finder: native.selectInFinder),
         home: home,
         hostNames: thisMacNames(),
         note: note,

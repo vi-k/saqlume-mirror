@@ -595,6 +595,24 @@ void main() {
     },
   );
 
+  test(
+    'the host selects a file in the Finder, an older one does not know how',
+    () async {
+      final host = FakeNativeHost()..reply('selectInFinder', true);
+
+      expect(await const NativeControl().selectInFinder('/p/a.html'), isTrue);
+      host.reply('selectInFinder', false);
+      expect(await const NativeControl().selectInFinder('/p/b.html'), isFalse);
+      host.fail('selectInFinder', PlatformException(code: 'bad_arguments'));
+      expect(await const NativeControl().selectInFinder('p/a.html'), isFalse);
+      host.fail('selectInFinder', MissingPluginException());
+      expect(await const NativeControl().selectInFinder('/p/a.html'), isNull);
+
+      expect(host.calls.first.method, 'selectInFinder');
+      expect(host.calls.first.arguments, {'path': '/p/a.html'});
+    },
+  );
+
   test('the folder items are told which has a folder', () async {
     final host = FakeNativeHost()..reply('setFolderMenu', null);
 

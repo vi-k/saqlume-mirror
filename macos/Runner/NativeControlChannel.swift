@@ -311,7 +311,10 @@ final class NativeControlChannel {
     setWorldMenu: @escaping (_ available: Bool) -> Void = { _ in },
     setTrackerMenu: @escaping (_ title: String?) -> Void = { _ in },
     applyMenuBarWords: @escaping ([String: String]) -> Void = { _ in },
-    windowInSight: @escaping () -> Bool = { true }
+    windowInSight: @escaping () -> Bool = { true },
+    selectInFinder: @escaping (URL) -> Void = {
+      NSWorkspace.shared.activateFileViewerSelecting([$0])
+    }
   ) {
     self.helperService = helperService
     self.mainAppService = mainAppService
@@ -362,6 +365,7 @@ final class NativeControlChannel {
     self.setTrackerMenu = setTrackerMenu
     self.applyMenuBarWords = applyMenuBarWords
     self.windowInSight = windowInSight
+    self.selectInFinder = selectInFinder
     self.servesTheAccountsOwnInstallation = servesTheAccountsOwnInstallation
   }
 
@@ -621,6 +625,11 @@ final class NativeControlChannel {
   /// Asked once by the window as it starts; every change after that the
   /// host tells it, as `windowInSight` on the window's channel.
   private let windowInSight: () -> Bool
+
+  /// Selects a file in a window of the Finder and brings the Finder to the
+  /// front.
+  private let selectInFinder: (URL) -> Void
+
   private let setAboutLines: ([String]) -> Void
 
   /// What the window remembers of its launches, kept like its layout, and
@@ -1123,6 +1132,17 @@ final class NativeControlChannel {
         return result(Self.badArguments)
       }
       result(CodeEditors.isText(atPath: path))
+    case "selectInFinder":
+      // «Show in Finder» of a file's menu. `open -R`, run by the window,
+      // answered 0 and left the Finder behind it (the owner, 2026-12-13:
+      // «меню есть, жму «Показать в Finder» — ничего»); the workspace brings
+      // the Finder to the front. Only a whole path of something there.
+      guard let path = call.arguments(named: "path") as String?, path.hasPrefix("/") else {
+        return result(Self.badArguments)
+      }
+      guard FileManager.default.fileExists(atPath: path) else { return result(false) }
+      selectInFinder(URL(fileURLWithPath: path))
+      result(true)
     case "openInBrowser":
       // A Cmd-click on a page in the console: the browser, by name.
       guard let path = call.arguments(named: "path") as String?, path.hasPrefix("/") else {

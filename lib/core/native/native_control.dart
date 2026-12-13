@@ -884,6 +884,23 @@ final class NativeControl {
     }
   }
 
+  /// Selects the file at [path], absolute, in a window of the Finder over
+  /// its folder, and brings the Finder to the front. False when there is
+  /// nothing at [path] or the host could not read the call; null when the
+  /// host is older than the question.
+  Future<bool?> selectInFinder(String path) async {
+    try {
+      return await _channel.invokeMethod<bool>('selectInFinder', {
+            'path': path,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return false;
+    }
+  }
+
   Future<NativeServiceStatus> _status(
     String method, [
     Object? arguments,

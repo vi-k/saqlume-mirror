@@ -1509,6 +1509,25 @@ void main() {
       );
     });
   });
+
+  // `open -R`, run by the window, answered 0 and left the Finder behind it:
+  // the owner, 2026-12-13, «меню есть, жму «Показать в Finder» — ничего».
+  // The host's Finder brings it to the front.
+  test("the system's opener selects a file by the host's Finder", () async {
+    final asked = <String>[];
+    var answer = true;
+    final opener = SystemLinkOpener(
+      finder: (path) async {
+        asked.add(path);
+        return answer;
+      },
+    );
+
+    expect(await opener.select('/p/docs/diagram.html'), isTrue);
+    answer = false;
+    expect(await opener.select('/p/docs/gone.html'), isFalse);
+    expect(asked, ['/p/docs/diagram.html', '/p/docs/gone.html']);
+  });
 }
 
 final class _Opener implements LinkOpener {

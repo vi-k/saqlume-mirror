@@ -504,9 +504,18 @@ abstract interface class LinkOpener {
 }
 
 /// The system's own opener, `/usr/bin/open`: a file with the program the
-/// Finder would choose, an address with the browser.
+/// Finder would choose, an address with the browser; a file selected in
+/// the Finder by [finder], the host's, when it is given.
 final class SystemLinkOpener implements LinkOpener {
-  const SystemLinkOpener();
+  const SystemLinkOpener({this.finder});
+
+  /// Selects the file at an absolute path in the Finder and brings the
+  /// Finder to the front, as the host's `selectInFinder` does it:
+  /// whether it did; null when the host does not know how, and `open -R`
+  /// does it then. `open -R`, run by the window, answered 0 and left the
+  /// Finder behind it: the owner, 2026-12-13, «меню есть, жму «Показать
+  /// в Finder» — ничего».
+  final Future<bool?> Function(String path)? finder;
 
   @override
   Future<bool> open(Uri target) async {
@@ -521,9 +530,11 @@ final class SystemLinkOpener implements LinkOpener {
     }
   }
 
-  /// `open -R`. The path is absolute, so it is not read as an option.
+  /// [finder], or `open -R` without it. The path is absolute, so it is not
+  /// read as an option.
   @override
   Future<bool> select(String path) async {
+    if (await finder?.call(path) case final selected?) return selected;
     try {
       final result = await Process.run('/usr/bin/open', ['-R', path]);
       return result.exitCode == 0;

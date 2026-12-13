@@ -210,6 +210,33 @@ final class NativeControlChannelTests: XCTestCase {
     XCTAssertEqual(world.call("windowInSight") as? Bool, false)
   }
 
+  /// «Show in Finder» of a file's menu: the Finder told to select it, which
+  /// brings the Finder to the front. `open -R` run by the window answered 0
+  /// and left the Finder behind it (the owner, 2026-12-13: «меню есть, жму
+  /// «Показать в Finder» — ничего»). A relative path is no call; a path that
+  /// names nothing says no and selects nothing.
+  func testItSelectsAFileInTheFinder() throws {
+    let room = FileManager.default.temporaryDirectory
+      .appendingPathComponent("saqlume-select-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: room, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: room) }
+    let file = room.appendingPathComponent("diagram.html")
+    FileManager.default.createFile(atPath: file.path, contents: Data("<p>".utf8))
+    let world = World()
+
+    XCTAssertEqual(world.call("selectInFinder", ["path": file.path]) as? Bool, true)
+    XCTAssertEqual(world.selectedInFinder, [file])
+
+    XCTAssertEqual(
+      world.call("selectInFinder", ["path": room.appendingPathComponent("gone.html").path])
+        as? Bool,
+      false)
+    let relative = try XCTUnwrap(
+      world.call("selectInFinder", ["path": "docs/diagram.html"]) as? FlutterError)
+    XCTAssertEqual(relative.code, "bad_arguments")
+    XCTAssertEqual(world.selectedInFinder, [file])
+  }
+
   func testItAsksForScreenRecordingWhenTold() {
     let world = World()
 
@@ -1285,6 +1312,7 @@ private final class World {
   var foundWindow: ScreenCaptureWindow?
   var recordingAllowed = false
   var windowInSight = true
+  var selectedInFinder: [URL] = []
   var screenRecordingRequests = 0
   var searches: [(app: String, title: String?)] = []
   var picture: Result<Data, ScreenCaptureFailure> = .failure(.failed("no picture in this case"))
@@ -1396,7 +1424,8 @@ private final class World {
     setFolderMenu: { [unowned self] editor, finder in folderMenu.append("\(editor) \(finder)") },
     setTrackerMenu: { [unowned self] title in trackerMenu.append(title) },
     applyMenuBarWords: { [unowned self] words in menuBarWords.append(words) },
-    windowInSight: { [unowned self] in windowInSight })
+    windowInSight: { [unowned self] in windowInSight },
+    selectInFinder: { [unowned self] url in selectedInFinder.append(url) })
 
   func call(_ method: String, _ arguments: Any? = nil) -> Any? {
     var captured: Any?
